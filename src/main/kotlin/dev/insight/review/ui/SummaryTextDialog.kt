@@ -128,6 +128,7 @@ internal class SummaryTextDialog(
     }
 
     override fun createActions(): Array<Action> = arrayOf(cancelAction)
+    override fun getDimensionServiceKey(): String = "Insight.SummaryTextDialog"
     override fun getPreferredFocusedComponent(): JComponent = text
     override fun getInitialLocation(): Point {
         val screen = ScreenUtil.getScreenRectangle(parent)

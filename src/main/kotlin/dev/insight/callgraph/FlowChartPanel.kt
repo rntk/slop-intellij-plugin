@@ -1,5 +1,6 @@
 package dev.insight.callgraph
 
+import com.intellij.ui.components.JBCheckBox
 import dev.insight.context.showElementContext
 
 import com.google.gson.Gson
@@ -91,7 +92,7 @@ internal class FlowChartPanel(
     private var flowJob: Job? = null
     private var summaryJob: Job? = null
     private val regionPlans = HashMap<String, List<FlowRegionPlan>>()
-    private val compact = JCheckBox("Compact subflows", true)
+    private val compact = JBCheckBox("Compact subflows", true)
     private val summarizeButton = JButton("Summarize subflows")
     private val collapseButton = JButton("Collapse subflows")
     /** Progress and outcome of summarizing; shown beside the status so it stays visible with Subflows collapsed. */
@@ -340,7 +341,7 @@ internal class FlowChartPanel(
             scopedChats[panel] = scope
             val title = target.label?.take(25)?.ifBlank { null } ?: target.kind
             chatTabs.addTab(title, panel)
-            chatTabs.setTabComponentAt(chatTabs.indexOfComponent(panel), JPanel(FlowLayout(FlowLayout.LEFT, 4, 0)).apply {
+            chatTabs.setTabComponentAt(chatTabs.indexOfComponent(panel), JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
                 add(JLabel(title))
                 add(JButton("×").apply {
                     toolTipText = "Close scoped chat"
@@ -387,7 +388,7 @@ internal class FlowChartPanel(
     /** The active chat story: title, beat position and caption, stepped without the assistant. */
     internal val storyBar = JPanel(BorderLayout(JBUI.scale(8), JBUI.scale(2))).apply {
         border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(com.intellij.ui.JBColor.border()), JBUI.Borders.empty(4, 6))
-        add(JPanel(FlowLayout(FlowLayout.LEFT, 4, 0)).apply {
+        add(JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
             add(storyTitle); add(storyPrevious); add(storyPosition); add(storyNext); add(saveTourButton)
         }, BorderLayout.NORTH)
         add(JPanel(BorderLayout(0, JBUI.scale(2))).apply {
@@ -424,8 +425,8 @@ internal class FlowChartPanel(
         flowCanvas.onStoryChange = ::updateStoryBar
         storyPrevious.addActionListener { flowCanvas.stepStory(-1) }
         storyNext.addActionListener { flowCanvas.stepStory(1) }
-        fun row(vararg controls: Component) = JPanel(FlowLayout(FlowLayout.LEFT, 4, 0)).apply { controls.forEach(::add) }
-        add(JPanel(BorderLayout(0, 4)).apply {
+        fun row(vararg controls: Component) = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply { controls.forEach(::add) }
+        add(JPanel(BorderLayout(0, JBUI.scale(4))).apply {
             add(CollapsibleControls(project, "chart", this@FlowChartPanel).apply {
                 command(PanelCommand("Refresh", "Rebuild the application graph") { project.publishGraphEvent { rebuildRequested() } })
                 command(enrichAction)
@@ -446,7 +447,7 @@ internal class FlowChartPanel(
                 searchSection = section("search", "Search", row(JLabel("Search chart:"), search, previousMatch, nextMatch, matchCount))
                 chatSection = toggle("chat", "Chat", chatTabs)
             }, BorderLayout.NORTH)
-            add(JPanel(BorderLayout(0, 4)).apply {
+            add(JPanel(BorderLayout(0, JBUI.scale(4))).apply {
                 add(status, BorderLayout.NORTH)
                 add(summaryNotice, BorderLayout.SOUTH)
             }, BorderLayout.SOUTH)

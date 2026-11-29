@@ -1,5 +1,6 @@
 package dev.insight.callgraph
 
+import com.intellij.ui.components.JBCheckBox
 import dev.insight.context.showElementContext
 
 import com.intellij.codeInsight.hint.HintManager
@@ -271,7 +272,7 @@ internal class ProjectGraphPanel(private val project: Project) : JPanel(BorderLa
     /** Suppresses [lensChanged] while the controls are updated programmatically. */
     private var updatingLens = false
     private val colorBy = ComboBox(ColorBy.entries.toTypedArray()).apply { selectedItem = options.colorBy }
-    private val hideTests = JCheckBox("Hide tests")
+    private val hideTests = JBCheckBox("Hide tests")
     private val hideUtilities = JCheckBox("Hide utilities")
     private val edgeFilter = ComboBox(EdgeFilter.entries.toTypedArray()).apply { selectedItem = options.edges }
     private val flowChoice = flowChoiceControl()
@@ -365,7 +366,7 @@ internal class ProjectGraphPanel(private val project: Project) : JPanel(BorderLa
         }
         changesBase.addActionListener { refreshChanges() }
         changesHops.addActionListener { refreshChanges() }
-        add(JPanel(BorderLayout(0, 4)).apply {
+        add(JPanel(BorderLayout(0, JBUI.scale(4))).apply {
             add(CollapsibleControls(project, "graph", this@ProjectGraphPanel).apply {
                 command(PanelCommand("Refresh", "Rebuild the application graph") { rebuild() })
                 command(PanelCommand("Current file") { showCurrentFile() })
@@ -373,13 +374,13 @@ internal class ProjectGraphPanel(private val project: Project) : JPanel(BorderLa
                 command(reportAction.apply { isEnabled = enrichment.latest != null })
                 separator()
                 section("view", "View", toolbar())
-                filtersSection = section("filters", "Filters", JPanel(FlowLayout(FlowLayout.LEFT, 4, 0)).apply {
+                filtersSection = section("filters", "Filters", JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
                     add(JLabel("Colour:")); add(colorBy)
                     add(hideTests); add(hideUtilities)
                     add(JLabel("Calls:")); add(edgeFilter)
                     add(JLabel("Flow:")); add(flowChoice); add(previousStep); add(nextStep)
                 })
-                searchSection = section("search", "Search", JPanel(FlowLayout(FlowLayout.LEFT, 4, 0)).apply {
+                searchSection = section("search", "Search", JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
                     add(JLabel("Search:")); add(search); add(searchMode)
                     add(previousMatch); add(nextMatch); add(matchCount)
                 })
@@ -387,17 +388,17 @@ internal class ProjectGraphPanel(private val project: Project) : JPanel(BorderLa
                 command(resetFilters)
             }, BorderLayout.NORTH)
             add(activeFile, BorderLayout.CENTER)
-            add(JPanel(BorderLayout(0, 4)).apply {
+            add(JPanel(BorderLayout(0, JBUI.scale(4))).apply {
                 add(status, BorderLayout.NORTH)
                 add(filterSummary, BorderLayout.CENTER)
                 add(changesStatus, BorderLayout.SOUTH)
             }, BorderLayout.SOUTH)
         }, BorderLayout.NORTH)
         add(scroll, BorderLayout.CENTER)
-        add(JPanel(BorderLayout(0, 4)).apply {
+        add(JPanel(BorderLayout(0, JBUI.scale(4))).apply {
             add(selection, BorderLayout.NORTH)
             add(CollapsibleControls(project, "graph", this@ProjectGraphPanel).apply {
-                section("legend", "Legend", JPanel(GridLayout(0, 1, 0, 4)).apply {
+                section("legend", "Legend", JPanel(GridLayout(0, 1, 0, JBUI.scale(4))).apply {
                     add(JLabel("Click: node menu / Side by side · Enter: expand/collapse a group, open a symbol · drag/arrows to pan · scroll to zoom"))
                     add(JLabel("Filled: current file · outlined: dependencies/users · thick: many relationships · dashed: imports · dotted: references"))
                     add(JLabel("Stripe: colour-by · ▶ Start: entry point (groups contain starting points) · numbered: flow step · red dashed: error path"))
@@ -431,7 +432,7 @@ internal class ProjectGraphPanel(private val project: Project) : JPanel(BorderLa
         }
     }
 
-    private fun toolbar() = JPanel(FlowLayout(FlowLayout.LEFT, 4, 0)).apply {
+    private fun toolbar() = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
         add(JLabel("Detail:"))
         add(detail.apply { addActionListener { resetDetail() } })
         add(JLabel("View:"))
@@ -447,7 +448,7 @@ internal class ProjectGraphPanel(private val project: Project) : JPanel(BorderLa
         add(zoomControl({ canvas.zoom }, { canvas.zoom = it }, canvas))
     }
 
-    private fun changesRow() = JPanel(FlowLayout(FlowLayout.LEFT, 4, 0)).apply {
+    private fun changesRow() = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
         add(JLabel("Changes:"))
         add(changesMode)
         add(JLabel("vs"))

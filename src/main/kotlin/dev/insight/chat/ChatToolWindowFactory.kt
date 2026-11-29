@@ -1,6 +1,9 @@
 package dev.insight.chat
 
+import com.intellij.ui.components.JBTabbedPane
+import com.intellij.ide.ui.LafManagerListener
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.service
 import com.intellij.openapi.options.ShowSettingsUtil
 import com.intellij.openapi.project.DumbAware
@@ -16,6 +19,7 @@ import com.intellij.ui.JBColor
 import com.intellij.util.ui.HTMLEditorKitBuilder
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import com.intellij.util.messages.MessageBusConnection
 import dev.insight.agent.ChatMessage
 import dev.insight.agent.ChatRole
 import dev.insight.dashboard.openDashboard
@@ -37,7 +41,6 @@ import javax.swing.JPanel
 import javax.swing.KeyStroke
 import javax.swing.Scrollable
 import javax.swing.SwingUtilities
-import javax.swing.JTabbedPane
 import javax.swing.event.HyperlinkEvent
 
 class ChatToolWindowFactory : ToolWindowFactory, DumbAware {
@@ -85,15 +88,16 @@ class ChatPanel(
     }
     private val status = JLabel()
     private val subscription: Disposable
+    private val themeConnection: MessageBusConnection?
 
     init {
         border = JBUI.Borders.empty(12)
-        add(JPanel(BorderLayout(0, 8)).apply {
-            add(JPanel(BorderLayout(0, 4)).apply {
+        add(JPanel(BorderLayout(0, JBUI.scale(8))).apply {
+            add(JPanel(BorderLayout(0, JBUI.scale(4))).apply {
                 add(heading(title ?: if (chartMode) "Chart Chat" else "Insight Chat"), BorderLayout.NORTH)
                 scopeLabel?.let { label -> add(JLabel(label).apply { toolTipText = label }, BorderLayout.SOUTH) }
             }, BorderLayout.NORTH)
-            add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 4)).apply {
+            add(JPanel(FlowLayout(FlowLayout.LEFT, 0, JBUI.scale(4))).apply {
                 if (showDashboard) add(JButton("Open dashboard").apply { addActionListener { openDashboard(project) } })
                 add(clear)
                 if (chartMode) add(undoChart)
@@ -105,15 +109,15 @@ class ChatPanel(
                 })
             }, BorderLayout.CENTER)
         }, BorderLayout.NORTH)
-        add(fileTrace?.let { report -> JTabbedPane().apply {
+        add(fileTrace?.let { report -> JBTabbedPane().apply {
             addTab("Chat", scroll)
             addTab("Files", report)
             setToolTipTextAt(1, "Files read, percentage of content read, and clickable line ranges")
             addChangeListener { if (selectedComponent === report) report.render(service.fileTraces) }
         } } ?: scroll, BorderLayout.CENTER)
-        add(JPanel(BorderLayout(0, 8)).apply {
+        add(JPanel(BorderLayout(0, JBUI.scale(8))).apply {
             add(status, BorderLayout.NORTH)
-            add(JPanel(BorderLayout(0, 4)).apply {
+            add(JPanel(BorderLayout(0, JBUI.scale(4))).apply {
                 add(filePicker, BorderLayout.NORTH)
                 add(JBScrollPane(input), BorderLayout.CENTER)
                 add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply { add(attachFile) }, BorderLayout.SOUTH)
@@ -133,6 +137,10 @@ class ChatPanel(
             override fun actionPerformed(e: ActionEvent?) = submit()
         })
         subscription = service.subscribe { render() }
+        // Reply panes bake theme colors into their <style>, so rebuild them after a theme switch.
+        themeConnection = if (chartMode) ApplicationManager.getApplication()?.messageBus?.connect(this)?.apply {
+            subscribe(LafManagerListener.TOPIC, LafManagerListener { if (!disposed) render() })
+        } else null
         render()
     }
 
@@ -174,7 +182,7 @@ class ChatPanel(
                 return@forEachIndexed
             }
             val chart = service.chartReferences?.takeIf { chartMode && message.role == ChatRole.ASSISTANT }
-            transcript.add(JPanel(BorderLayout(0, 6)).apply {
+            transcript.add(JPanel(BorderLayout(0, JBUI.scale(6))).apply {
                 border = JBUI.Borders.empty(8)
                 add(heading(if (message.role == ChatRole.USER) "You" else "Insight", 13f), BorderLayout.NORTH)
                 add(if (chart != null) replyPane(message, chart) else JBTextArea(message.text).apply {
@@ -260,6 +268,7 @@ class ChatPanel(
         filePicker.dispose()
         hovered?.let { (revision, _) -> service.chartReferences?.hoverReference(revision, null) }
         subscription.dispose()
+        themeConnection?.disconnect()
         transcript.removeAll()
         input.text = ""
     }

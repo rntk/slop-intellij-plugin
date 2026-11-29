@@ -1,5 +1,6 @@
 package dev.insight.prompts
 
+import com.intellij.ui.JBSplitter
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.AnActionEvent
@@ -14,6 +15,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.DialogWrapper
+import com.intellij.openapi.ui.ValidationInfo
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
@@ -47,7 +49,6 @@ import javax.swing.JComponent
 import javax.swing.JEditorPane
 import javax.swing.JLabel
 import javax.swing.JPanel
-import javax.swing.JSplitPane
 import javax.swing.KeyStroke
 import javax.swing.ListSelectionModel
 import javax.swing.Timer
@@ -70,7 +71,7 @@ class OpenPromptConstructorAction : DumbAwareAction() {
     }
 }
 
-internal class PromptConstructorPanel(private val project: Project) : JPanel(BorderLayout(0, 8)), Disposable {
+internal class PromptConstructorPanel(private val project: Project) : JPanel(BorderLayout(0, JBUI.scale(8))), Disposable {
     private val state get() = project.service<PromptConstructorState>().state
     private val scope = uiCoroutineScope(project)
     private var root = Path.of(state.libraryPath?.takeIf { it.isNotBlank() }
@@ -105,10 +106,12 @@ internal class PromptConstructorPanel(private val project: Project) : JPanel(Bor
             }, BorderLayout.NORTH)
             add(libraryLocation, BorderLayout.SOUTH)
         }, BorderLayout.NORTH)
-        val left = JPanel(BorderLayout(0, 8)).apply {
-            add(JPanel(BorderLayout(4, 0)).apply { add(search); add(category, BorderLayout.EAST) }, BorderLayout.NORTH)
-            add(JSplitPane(JSplitPane.VERTICAL_SPLIT, JBScrollPane(library), JBScrollPane(itemText)).apply {
-                resizeWeight = 0.5
+        val left = JPanel(BorderLayout(0, JBUI.scale(8))).apply {
+            add(JPanel(BorderLayout(JBUI.scale(4), 0)).apply { add(search); add(category, BorderLayout.EAST) }, BorderLayout.NORTH)
+            add(JBSplitter(true, 0.5f).apply {
+                setSplitterProportionKey("Insight.PromptConstructor.librarySplitter")
+                firstComponent = JBScrollPane(library)
+                secondComponent = JBScrollPane(itemText)
             }, BorderLayout.CENTER)
             add(JPanel(FlowLayout(FlowLayout.LEFT)).apply {
                 add(button("Append") { selected()?.let { editor.text = appendPrompt(editor.text, it.content) } })
@@ -120,7 +123,7 @@ internal class PromptConstructorPanel(private val project: Project) : JPanel(Bor
         tabs.addTab("Edit", JBScrollPane(editor))
         tabs.addTab("Preview", JBScrollPane(preview))
         tabs.addChangeListener { updatePreview() }
-        val right = JPanel(BorderLayout(0, 8)).apply {
+        val right = JPanel(BorderLayout(0, JBUI.scale(8))).apply {
             add(counts, BorderLayout.NORTH)
             add(tabs, BorderLayout.CENTER)
             add(JPanel(FlowLayout(FlowLayout.LEFT)).apply {
@@ -130,7 +133,11 @@ internal class PromptConstructorPanel(private val project: Project) : JPanel(Bor
                 add(button("Clear") { if (discardDraft()) editor.text = "" })
             }, BorderLayout.SOUTH)
         }
-        add(JSplitPane(JSplitPane.HORIZONTAL_SPLIT, left, right).apply { resizeWeight = 0.35 }, BorderLayout.CENTER)
+        add(JBSplitter(false, 0.35f).apply {
+            setSplitterProportionKey("Insight.PromptConstructor.splitter")
+            firstComponent = left
+            secondComponent = right
+        }, BorderLayout.CENTER)
         add(status, BorderLayout.SOUTH)
         search.document.addDocumentListener(change { filter() })
         category.addActionListener { filter() }
@@ -194,13 +201,20 @@ internal class PromptConstructorPanel(private val project: Project) : JPanel(Bor
     private fun save() {
         val kind = ComboBox(PromptKind.entries.toTypedArray()).apply { selectedItem = selected()?.kind ?: PromptKind.PROMPT }
         val name = JBTextField(selected()?.filename ?: "my-prompt.md", 28)
-        val form = JPanel(BorderLayout(8, 8)).apply {
+        val form = JPanel(BorderLayout(JBUI.scale(8), JBUI.scale(8))).apply {
             add(kind, BorderLayout.NORTH)
             add(name, BorderLayout.CENTER)
         }
         val dialog = object : DialogWrapper(project) {
             init { title = "Save to Prompt Library"; setOKButtonText("Save"); init() }
             override fun createCenterPanel(): JComponent = form
+            override fun getDimensionServiceKey(): String = "Insight.SavePromptDialog"
+            override fun getPreferredFocusedComponent(): JComponent = name
+            override fun doValidate(): ValidationInfo? = try {
+                PromptLibrary.safeFilename(name.text); null
+            } catch (e: IllegalArgumentException) {
+                ValidationInfo(e.message ?: "Invalid file name", name)
+            }
         }
         if (!dialog.showAndGet()) return
         val filename = try { PromptLibrary.safeFilename(name.text) } catch (e: IllegalArgumentException) {

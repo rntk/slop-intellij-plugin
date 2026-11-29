@@ -1,5 +1,6 @@
 package dev.insight.callgraph
 
+import com.intellij.ui.components.JBCheckBox
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
@@ -48,19 +49,19 @@ internal class CanvasPanel(
     }
     private val enrichAction = PanelCommand("Enrich") { project.publishGraphEvent { enrichRequested() } }
     internal val readingView = CanvasReadingView(::navigate)
-    private val mode = JCheckBox("Summary mode")
+    private val mode = JBCheckBox("Summary mode")
     private val depth = ComboBox(arrayOf(1, 2, 3, 4, 5, 6)).apply { selectedItem = 3 }
 
     init {
         border = JBUI.Borders.empty(8)
-        add(JPanel(BorderLayout(0, 4)).apply {
+        add(JPanel(BorderLayout(0, JBUI.scale(4))).apply {
             add(CollapsibleControls(project, "canvas", this@CanvasPanel).apply {
                 command(PanelCommand("Refresh") { project.publishGraphEvent { rebuildRequested() } })
                 command(enrichAction)
                 command(generateAction)
                 separator()
-                section("controls", "Controls", JPanel(BorderLayout(0, 4)).apply {
-                    add(JPanel(FlowLayout(FlowLayout.LEFT, 4, 0)).apply {
+                section("controls", "Controls", JPanel(BorderLayout(0, JBUI.scale(4))).apply {
+                    add(JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
                         add(JLabel("Flow:")); add(flowChoice); add(scopeLabel)
                         add(JButton("Application scope").apply { addActionListener { root = null; flowChoice.selectedIndex = 0; scopeLabel.text = "Application functions"; invalidateReading() } })
                         add(JLabel("Depth:")); add(depth); add(mode)

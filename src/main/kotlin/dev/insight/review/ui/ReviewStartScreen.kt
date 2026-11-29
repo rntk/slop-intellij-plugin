@@ -1,5 +1,7 @@
 package dev.insight.review.ui
 
+import com.intellij.ui.components.JBTextArea
+import com.intellij.ui.components.JBCheckBox
 import com.intellij.icons.AllIcons
 import com.intellij.ide.ui.laf.darcula.ui.DarculaButtonUI
 import com.intellij.ide.util.PropertiesComponent
@@ -32,7 +34,6 @@ import javax.swing.JCheckBox
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
-import javax.swing.JTextArea
 import javax.swing.SwingConstants
 import kotlin.math.max
 import kotlin.math.min
@@ -69,7 +70,7 @@ internal class ReviewStartScreen(
     /** The checkbox of each pipeline; internal for tests. */
     internal val pipelineBoxes: Map<ReviewPipeline, JCheckBox> = ReviewPipeline.parse(preferences.getValue(pipelinesKey)).let { saved ->
         pipelines.associateWith { pipeline ->
-            JCheckBox(pipeline.label, pipeline in saved).apply {
+            JBCheckBox(pipeline.label, pipeline in saved).apply {
                 name = "review-start-pipeline-${pipeline.name.lowercase()}"
                 isOpaque = false
                 toolTipText = pipeline.tooltip
@@ -229,7 +230,7 @@ internal class ReviewStartScreen(
 }
 
 /** Read-only wrapping text in the context-help color. */
-private fun wrappedText(text: String, small: Boolean) = JTextArea(text).apply {
+private fun wrappedText(text: String, small: Boolean) = JBTextArea(text).apply {
     isEditable = false; isFocusable = false; lineWrap = true; wrapStyleWord = true
     isOpaque = false; border = null
     font = if (small) JBFont.small() else JBFont.label()

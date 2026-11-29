@@ -7,6 +7,7 @@ import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import dev.insight.callgraph.CallGraphService
@@ -123,14 +124,14 @@ internal fun openLinkedFilesOnCanvas(project: Project, files: List<CanvasLinkedF
             }
             openCanvasSessionTab(project, prepared.file)
             if (prepared.unavailable.isNotEmpty()) {
-                notify("Not shown: ${prepared.unavailable.joinToString(", ")}", NotificationType.INFORMATION)
+                notify("Not shown: ${StringUtil.escapeXmlEntities(prepared.unavailable.joinToString(", "))}", NotificationType.INFORMATION)
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
             if (e is ControlFlowException) throw e
             LOG.warn("Unable to open linked files on canvas", e)
-            notify("Unable to open these files on canvas: ${e.message ?: e.javaClass.simpleName}", NotificationType.ERROR)
+            notify("Unable to open these files on canvas: ${StringUtil.escapeXmlEntities(e.message ?: e.javaClass.simpleName)}", NotificationType.ERROR)
         }
     }
 }

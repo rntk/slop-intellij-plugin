@@ -1,5 +1,7 @@
 package dev.insight.diff.walk.ui
 
+import dev.insight.ui.AccessibleCanvas
+import dev.insight.ui.accessibleAs
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.editor.colors.EditorColorsManager
@@ -24,6 +26,7 @@ import dev.insight.diff.walk.Walkthrough
 import dev.insight.review.wall.WallHighlights
 import dev.insight.review.wall.WallLine
 import dev.insight.review.wall.wallSegments
+import dev.insight.ui.contrastTextOn
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.cancel
 import java.awt.AlphaComposite
@@ -83,7 +86,7 @@ internal class WalkCanvas(
     project: Project?,
     private val actions: WalkCanvasActions = WalkCanvasActions(),
     highlight: Boolean = project != null,
-) : JComponent(), Disposable {
+) : AccessibleCanvas(), Disposable {
     var walkthrough: Walkthrough = Walkthrough(emptyList())
         private set
     private var files: Map<String, ReviewFile> = emptyMap()
@@ -156,6 +159,7 @@ internal class WalkCanvas(
         isFocusable = true
         focusTraversalKeysEnabled = false
         name = "walkthrough-canvas"
+        accessibleAs("Walkthrough canvas", "No walkthrough shown")
         loadFonts()
         ToolTipManager.sharedInstance().registerComponent(this)
         val mouse = object : MouseAdapter() {
@@ -210,6 +214,7 @@ internal class WalkCanvas(
         board.retain(hunks.keys - stale, walkthrough.steps.mapTo(HashSet()) { it.id })
         animatedCards.retainAll(board.cards.mapTo(HashSet()) { it.id })
         if (board.cards.size != before) actions.boardChanged()
+        accessibleContext.accessibleDescription = "${walkthrough.steps.size} steps and ${walkthrough.hunks.size} changed code blocks of ${files.size} files"
         repaint()
     }
 
@@ -778,7 +783,7 @@ internal class WalkCanvas(
         val chatWidth = if (actions.toggleChat != null) paintChatChip(g2, card.id, chip.x - JBUI.scale(8) - statsWidth, chip, text) else 0
         if (text) {
             g2.font = smallFont
-            g2.color = Color.WHITE
+            g2.color = contrastTextOn(statusColor(status))
             g2.drawString(statusText, chip.x + JBUI.scale(6), chip.y + JBUI.scale(2) + m.small.ascent)
             g2.color = UIUtil.getContextHelpForeground()
             g2.drawString(stats, chip.x - JBUI.scale(8) - statsWidth, y + (m.title + m.small.ascent) / 2)

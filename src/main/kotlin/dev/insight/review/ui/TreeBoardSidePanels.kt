@@ -1,5 +1,7 @@
 package dev.insight.review.ui
 
+import dev.insight.ui.keyboardReachable
+import com.intellij.ui.components.JBTextArea
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.project.Project
 import com.intellij.ui.JBColor
@@ -286,7 +288,7 @@ internal class TreeBoardSummaryPanel(
         return outer.top + outer.bottom + header.preferredSize.height + contentHost.preferredSize.height
     }
 
-    private fun readOnlyText(value: String, textFont: Font, color: Color): JTextArea = JTextArea(value).apply {
+    private fun readOnlyText(value: String, textFont: Font, color: Color): JTextArea = JBTextArea(value).apply {
         isEditable = false
         isOpaque = false
         lineWrap = true

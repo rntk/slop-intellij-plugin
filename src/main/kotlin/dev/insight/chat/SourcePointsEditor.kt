@@ -1,5 +1,6 @@
 package dev.insight.chat
 
+import com.intellij.ui.components.JBTextArea
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
@@ -161,7 +162,7 @@ internal class SourcePointsEditor(private val project: Project, private val file
                     toolTipText = text
                 }, BorderLayout.NORTH)
                 point.comment?.let { comment ->
-                    add(JBScrollPane(JTextArea(comment, 3, 40).apply {
+                    add(JBScrollPane(JBTextArea(comment, 3, 40).apply {
                         isEditable = false
                         lineWrap = true
                         wrapStyleWord = true

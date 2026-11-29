@@ -1,5 +1,7 @@
 package dev.insight.diff
 
+import dev.insight.ui.AccessibleCanvas
+import dev.insight.ui.accessibleAs
 import com.intellij.ui.ColorUtil
 import com.intellij.ui.Gray
 import com.intellij.ui.JBColor
@@ -37,7 +39,7 @@ internal class SemanticComplexityChart(
     chartWidth: Int,
     chartHeight: Int,
     private val open: (DeclarationMetrics) -> Unit,
-) : JComponent() {
+) : AccessibleCanvas() {
     /** [before] is 0 for an added function and [after] 0 for a removed one; [center] is the point's pixel, after jitter. */
     internal data class Placed(val declaration: DeclarationMetrics, val before: Int, val after: Int, val center: Point, val radius: Int) {
         val added get() = declaration.before == null
@@ -57,6 +59,7 @@ internal class SemanticComplexityChart(
             .first { highest.toDouble() / it <= 8 }
         axisMax = maxOf(axisStep, ceil(highest.toDouble() / axisStep).toInt() * axisStep)
         placed = place()
+        accessibleAs("${metric.label} change chart", "${functions.size} functions plotted by ${metric.label} before and after the change")
         preferredSize = Dimension(chartWidth, chartHeight)
         toolTipText = ""
         addMouseListener(object : MouseAdapter() {

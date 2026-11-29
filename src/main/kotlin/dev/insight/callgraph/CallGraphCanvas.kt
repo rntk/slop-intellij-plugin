@@ -1,5 +1,6 @@
 package dev.insight.callgraph
 
+import dev.insight.ui.accessibleAs
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.ui.ColorUtil
 import com.intellij.ui.Gray
@@ -186,6 +187,7 @@ class CallGraphCanvas(
 
     init {
         isFocusable = true
+        accessibleAs("Call graph", "No call graph shown")
         ToolTipManager.sharedInstance().registerComponent(this)
         val mouse = object : MouseAdapter() {
             private var start: Point? = null
@@ -279,6 +281,7 @@ class CallGraphCanvas(
         highlight = FileGraphHighlight(emptySet(), emptySet())
         matches = null
         currentMatch = null
+        describe()
         select(null)
         revalidate()
         repaint()
@@ -297,8 +300,17 @@ class CallGraphCanvas(
     fun select(id: Int?) {
         if (id == selected) return
         selected = id
+        describe()
         onSelect(id)
         repaint()
+    }
+
+    /** Keeps the accessible description in step with the graph shown and the selected node. */
+    private fun describe() {
+        val shown = graph
+        val picked = shown?.nodes?.firstOrNull { it.id == selected }
+        accessibleContext.accessibleDescription = if (shown == null) "No call graph shown" else
+            "${shown.nodes.size} nodes and ${shown.edges.size} calls" + (shown.nodes.firstOrNull()?.let { " around ${it.name}" } ?: "") + (picked?.let { "; selected ${it.name}" } ?: "")
     }
 
     private fun nodeAt(point: Point) = layout?.boxes?.entries?.firstOrNull { it.value.contains(point.x / zoom, point.y / zoom) }?.key

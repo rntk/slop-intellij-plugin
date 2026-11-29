@@ -1,5 +1,6 @@
 package dev.insight.knowledge.ui
 
+import com.intellij.ui.components.JBCheckBox
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.ide.CopyPasteManager
@@ -37,7 +38,6 @@ import java.awt.event.MouseEvent
 import javax.swing.BoxLayout
 import javax.swing.DefaultListModel
 import javax.swing.JButton
-import javax.swing.JCheckBox
 import javax.swing.JComponent
 import javax.swing.JEditorPane
 import javax.swing.JList
@@ -215,7 +215,7 @@ internal class KnowledgePage(
         emptyText.text = "The ledger is empty"
         cellRenderer = LedgerRenderer()
     }
-    private val rejectedOnly = JCheckBox("Only rejected").apply {
+    private val rejectedOnly = JBCheckBox("Only rejected").apply {
         name = "knowledge-rejected-only"
         toolTipText = "Show only the ops the ratchet rejected"
         addActionListener { redrawLedger() }

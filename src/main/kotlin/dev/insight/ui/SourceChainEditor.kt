@@ -1,5 +1,7 @@
 package dev.insight.ui
 
+import com.intellij.openapi.ui.ComboBox
+import com.intellij.ui.components.JBTextArea
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.ReadAction
@@ -68,7 +70,7 @@ private class SourceChainEditor(private val project: Project, private val file: 
     }.apply { layout = BoxLayout(this, BoxLayout.X_AXIS) }
     private val scroll = JBScrollPane(columns)
     private val panes = file.locations.mapIndexed { index, location -> Column(index, location) }
-    private val choice = JComboBox(file.locations.mapIndexed { index, location -> "${index + 1}. ${location.title}" }.toTypedArray())
+    private val choice = ComboBox(file.locations.mapIndexed { index, location -> "${index + 1}. ${location.title}" }.toTypedArray())
     private val panel = JPanel(BorderLayout()).apply {
         border = JBUI.Borders.empty(8)
         add(JPanel(FlowLayout(FlowLayout.LEFT)).apply {
@@ -144,7 +146,7 @@ private class SourceChainEditor(private val project: Project, private val file: 
             add(JPanel(BorderLayout(0, JBUI.scale(6))).apply {
                 add(heading, BorderLayout.NORTH)
                 step.summary?.takeIf { it.isNotBlank() }?.let { summary ->
-                    add(JBScrollPane(JTextArea(summary, 4, 0).apply {
+                    add(JBScrollPane(JBTextArea(summary, 4, 0).apply {
                         name = "source-chain-summary"
                         isEditable = false
                         lineWrap = true

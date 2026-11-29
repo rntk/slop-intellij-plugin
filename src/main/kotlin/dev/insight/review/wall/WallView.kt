@@ -1,5 +1,7 @@
 package dev.insight.review.wall
 
+import dev.insight.ui.AccessibleCanvas
+import dev.insight.ui.accessibleAs
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionUpdateThread
@@ -418,6 +420,7 @@ internal class WallView(
             label.text = base
             loadMoreLink.isVisible = false
         }
+        surface.accessibleContext.accessibleDescription = "${label.text}; Tab steps through the file blocks"
     }
 
     /** Shows [content]; a new scope relays the blocks out, the same scope keeps where they were moved. */
@@ -1991,11 +1994,12 @@ internal class WallView(
     }
 
     /** The null-layout, focusable surface: empty space pans the enclosing page, Ctrl/Cmd + wheel zooms, keys scroll and step. */
-    internal inner class Surface : JComponent() {
+    internal inner class Surface : AccessibleCanvas() {
         override fun isOptimizedDrawingEnabled(): Boolean = false
 
         init {
             name = "${labels.id}-surface"
+            accessibleAs("Code wall", "No files shown")
             layout = null
             isFocusable = true
             // Tab and Shift+Tab step through blocks rather than leaving the wall.

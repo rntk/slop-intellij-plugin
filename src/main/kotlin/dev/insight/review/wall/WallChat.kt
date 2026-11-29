@@ -1,5 +1,6 @@
 package dev.insight.review.wall
 
+import dev.insight.ui.keyboardReachable
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.project.Project
@@ -215,8 +216,8 @@ internal class WallChatPanel(
         emptyText.text = words.placeholder
         border = JBUI.Borders.empty(4)
     }
-    private val send = JButton("Send").apply { isFocusable = false }
-    private val stop = JButton("Stop").apply { isFocusable = false }
+    private val send = JButton("Send").apply { keyboardReachable() }
+    private val stop = JButton("Stop").apply { keyboardReachable() }
     private val delete = iconButton(AllIcons.Actions.GC, "Delete the shown chat and stop its reply") { chats.deleteActive(path) }.apply {
         name = "$id-delete-chat"
     }

@@ -1,5 +1,7 @@
 package dev.insight.diff
 
+import dev.insight.ui.AccessibleCanvas
+import dev.insight.ui.accessibleAs
 import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
@@ -23,7 +25,7 @@ internal class DiffOverviewChart(
     private val chartWidth: Int,
     private val chartHeight: Int,
     private val open: (WordChange) -> Unit,
-) : JComponent() {
+) : AccessibleCanvas() {
     internal data class Placed(val change: WordChange, val added: Boolean, val text: String, val bounds: Rectangle)
     private val wordFont = Font(Font.MONOSPACED, Font.PLAIN, JBUI.scale(10))
     private val lineChart = DiffLineChart(changes.lines)
@@ -36,6 +38,7 @@ internal class DiffOverviewChart(
         }
 
     init {
+        accessibleAs("Diff overview chart", "${changes.lines.deleted} deleted and ${changes.lines.added} added lines; most frequent changed words around them")
         preferredSize = Dimension(chartWidth, chartHeight)
         toolTipText = ""
         addMouseListener(object : MouseAdapter() {

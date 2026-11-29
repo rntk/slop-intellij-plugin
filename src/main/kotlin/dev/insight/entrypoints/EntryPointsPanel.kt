@@ -1,5 +1,6 @@
 package dev.insight.entrypoints
 
+import com.intellij.ui.JBSplitter
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.readAction
 import com.intellij.openapi.components.service
@@ -50,9 +51,10 @@ internal class EntryPointsPanel(
 
     init {
         border = JBUI.Borders.empty(8)
-        add(JSplitPane(JSplitPane.HORIZONTAL_SPLIT, llm, decisions).apply {
-            resizeWeight = 0.5
-            setDividerLocation(0.5)
+        add(JBSplitter(false, 0.5f).apply {
+            setSplitterProportionKey("Insight.EntryPoints.splitter")
+            firstComponent = llm
+            secondComponent = decisions
         }, BorderLayout.CENTER)
         add(JLabel("Double-click or Enter: open the entry point in the editor"), BorderLayout.SOUTH)
         project.messageBus.connect(this).subscribe(APPLICATION_GRAPH_TOPIC, object : ApplicationGraphListener {
@@ -60,7 +62,7 @@ internal class EntryPointsPanel(
         })
     }
 
-    private inner class ResultPane(private val api: EntryPointApi) : JPanel(BorderLayout(0, 8)) {
+    private inner class ResultPane(private val api: EntryPointApi) : JPanel(BorderLayout(0, JBUI.scale(8))) {
         private var job: Job? = null
         private val findLabel = "Find with ${api.label}"
         private val button = JButton(findLabel)
@@ -76,9 +78,9 @@ internal class EntryPointsPanel(
         init {
             border = JBUI.Borders.empty(4)
             button.addActionListener { if (job?.isActive == true) job?.cancel() else start() }
-            add(JPanel(BorderLayout(0, 4)).apply {
+            add(JPanel(BorderLayout(0, JBUI.scale(4))).apply {
                 add(JLabel(api.label), BorderLayout.NORTH)
-                add(JPanel(FlowLayout(FlowLayout.LEFT, 4, 0)).apply {
+                add(JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
                     add(button)
                     add(JButton("Clear ${api.label} cache").apply {
                         addActionListener {

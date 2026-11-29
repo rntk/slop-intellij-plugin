@@ -29,7 +29,8 @@ class ReviewControlsTest {
         assertTrue(component is JCheckBox)
         assertEquals("wrap", box.name)
         assertEquals("Soft wrap", box.toolTipText)
-        assertFalse(box.isFocusable)
+        assertTrue("Tab reaches the pill", box.isFocusable)
+        assertFalse("A mouse click leaves focus where it was", box.isRequestFocusEnabled)
         assertEquals(JBUI.scale(TREE_CONTROL_HEIGHT_DP), box.preferredSize.height)
         assertTrue(box.preferredSize.width > JBUI.scale(18))
 

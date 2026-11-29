@@ -173,6 +173,7 @@ internal class ExplainDialog(project: Project, private val heading: String, priv
         add(chart)
     }
 
+    override fun getDimensionServiceKey(): String = "Insight.ExplainDialog"
     override fun getPreferredFocusedComponent(): JComponent = text
 }
 

@@ -236,7 +236,7 @@ internal class NoteCanvas(
     internal var animatedDocuments: Boolean? = null
 
     init {
-        minimumSize = Dimension(100, 100)
+        minimumSize = JBUI.size(100, 100)
         background = UIUtil.getPanelBackground()
         add(tabs, BorderLayout.CENTER)
         extension?.attach(::refreshCard)

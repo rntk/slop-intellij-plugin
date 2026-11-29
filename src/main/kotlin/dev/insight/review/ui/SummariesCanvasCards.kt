@@ -4,7 +4,6 @@ import dev.insight.review.PatchSource
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.vfs.LocalFileSystem
 import dev.insight.canvas.OpenCanvasSessionAction
 import com.intellij.openapi.ui.popup.IconButton
@@ -32,6 +31,7 @@ import dev.insight.review.ReviewedFiles
 import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
 import dev.insight.review.resummaryRequest
+import dev.insight.ui.notifyWorkbench
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
 import java.awt.BorderLayout
@@ -288,7 +288,7 @@ internal class SummariesCanvasCards(
                     val path = node.file?.absolutePath?.replace('\\', '/')
                     val file = path?.let { LocalFileSystem.getInstance().refreshAndFindFileByPath(it) }
                     if (file != null && file.isValid && !file.isDirectory) OpenCanvasSessionAction().open(project, file, node.lines?.first)
-                    else Messages.showInfoMessage(project, "This file is not in the working tree, so it cannot be opened on a canvas.", "Open on Canvas")
+                    else notifyWorkbench(project, "Open on Canvas", "This file is not in the working tree, so it cannot be opened on a canvas.")
                 }
                 open
             },

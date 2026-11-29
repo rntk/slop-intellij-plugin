@@ -1,9 +1,11 @@
 package dev.insight.apilog
 
+import com.intellij.ui.components.JBTabbedPane
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.intellij.ide.actions.RevealFileAction
 import com.intellij.openapi.Disposable
+import com.intellij.notification.NotificationType
 import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.fileChooser.FileChooserFactory
@@ -29,6 +31,7 @@ import dev.insight.core.ApiExchange
 import dev.insight.core.ApiTrafficLog
 import dev.insight.core.describeFailure
 import dev.insight.core.runCatchingReported
+import dev.insight.ui.notifyWorkbench
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -44,7 +47,6 @@ import java.time.format.DateTimeFormatter
 import javax.swing.JButton
 import javax.swing.JPanel
 import javax.swing.JTree
-import javax.swing.JTabbedPane
 import javax.swing.SwingUtilities
 import javax.swing.tree.DefaultMutableTreeNode
 import javax.swing.tree.DefaultTreeModel
@@ -129,7 +131,7 @@ class ApiLogPanel(private val project: Project, log: () -> ApiTrafficLog) : JPan
                         })
                     }, BorderLayout.EAST)
                 }, BorderLayout.NORTH)
-                add(JTabbedPane().apply {
+                add(JBTabbedPane().apply {
                     addTab("Structured", structured)
                     addTab("Raw", JBScrollPane(detail))
                 }, BorderLayout.CENTER)
@@ -271,7 +273,7 @@ class ApiLogPanel(private val project: Project, log: () -> ApiTrafficLog) : JPan
             }.onSuccess {
                 if (!disposed) onSuccess(it)
             }.onFailure {
-                if (!disposed) Messages.showErrorDialog(project, describeFailure(it), title)
+                if (!disposed) notifyWorkbench(project, title, describeFailure(it), NotificationType.ERROR)
             }
         }
     }

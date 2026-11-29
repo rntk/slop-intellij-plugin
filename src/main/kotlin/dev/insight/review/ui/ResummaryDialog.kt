@@ -49,5 +49,6 @@ internal class ResummaryDialog(parent: Component, node: SummaryNode, recursive: 
         add(JBScrollPane(text))
     }
 
+    override fun getDimensionServiceKey(): String = "Insight.ResummaryDialog"
     override fun getPreferredFocusedComponent(): JComponent = text
 }

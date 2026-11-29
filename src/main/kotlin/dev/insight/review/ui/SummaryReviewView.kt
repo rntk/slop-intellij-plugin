@@ -1,5 +1,6 @@
 package dev.insight.review.ui
 
+import com.intellij.ui.components.JBCheckBox
 import com.intellij.openapi.util.Key
 import com.intellij.ui.ClientProperty
 import com.intellij.ui.components.panels.VerticalLayout
@@ -9,7 +10,6 @@ import dev.insight.review.ReviewedFiles
 import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
 import java.awt.Font
-import javax.swing.JCheckBox
 import javax.swing.JComponent
 import javax.swing.JMenuItem
 import javax.swing.JPanel
@@ -69,7 +69,7 @@ internal class SummaryReviewPresentation(
 
     fun control(node: SummaryNode, font: Font): JComponent? {
         if (node.files.isEmpty() || node.kind == SummaryKind.CHUNK) return null
-        return JCheckBox("Reviewed", reviewed.isReviewed(node)).apply {
+        return JBCheckBox("Reviewed", reviewed.isReviewed(node)).apply {
             name = "reviewed:${node.identity}"
             isOpaque = false
             this.font = font

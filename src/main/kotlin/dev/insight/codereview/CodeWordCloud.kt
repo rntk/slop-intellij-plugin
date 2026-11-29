@@ -1,5 +1,7 @@
 package dev.insight.codereview
 
+import dev.insight.ui.AccessibleCanvas
+import dev.insight.ui.accessibleAs
 import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
@@ -30,11 +32,12 @@ internal class CodeWordCloud(
     private val chartWidth: Int,
     private val chartHeight: Int,
     private val open: (CodeWord, MouseEvent) -> Unit,
-) : JComponent() {
+) : AccessibleCanvas() {
     private data class Placed(val word: CodeWord, val bounds: Rectangle, val font: Font, val baseline: Int, val color: Color)
     private var placed: List<Placed>? = null
 
     init {
+        accessibleAs("Word cloud", "${words.words.size} most frequent words of ${words.distinctWords} distinct words; larger words occur more often")
         preferredSize = Dimension(chartWidth, chartHeight)
         toolTipText = ""
         addMouseListener(object : MouseAdapter() {

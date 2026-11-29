@@ -1,5 +1,6 @@
 package dev.insight.codereview
 
+import com.intellij.util.ui.JBUI
 import dev.insight.agent.ChatProfile
 import dev.insight.settings.configuredChatBudget
 import com.intellij.openapi.application.ApplicationManager
@@ -56,7 +57,6 @@ import dev.insight.review.summariesFocus
 import dev.insight.review.summariesReply
 import dev.insight.review.topicsReply
 import java.awt.BorderLayout
-import java.awt.Dimension
 import javax.swing.JLabel
 import javax.swing.JPanel
 import kotlinx.coroutines.CancellationException
@@ -412,7 +412,7 @@ internal class CodeReviewTab(
     override val chatInput get() = chat.input
 
     init {
-        minimumSize = Dimension(300, 200)
+        minimumSize = JBUI.size(300, 200)
         chat.input.emptyText.text = "/summaries, /topics, /explain or ask about the code in scope…"
         add(tileArea(scopeLabel) { state.clearNotes(); closeFileView() }, BorderLayout.CENTER)
         Disposer.register(this, chat)

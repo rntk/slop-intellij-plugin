@@ -1,9 +1,12 @@
 package dev.insight.diff
 
+import dev.insight.ui.AccessibleCanvas
+import dev.insight.ui.accessibleAs
 import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.ui.contrastTextOn
 import java.awt.Color
 import java.awt.Dimension
 import java.awt.Graphics
@@ -22,8 +25,9 @@ internal data class WordBalance(val removed: Int, val matched: Int, val added: I
 }
 
 /** A stacked bar of net removed, matched and net added words, in proportion to their counts. */
-internal class WordBalanceChart(internal val balance: WordBalance, private val chartWidth: Int) : JComponent() {
+internal class WordBalanceChart(internal val balance: WordBalance, private val chartWidth: Int) : AccessibleCanvas() {
     init {
+        accessibleAs("Word balance chart", "Net removed ${balance.removed}, matched ${balance.matched}, net added ${balance.added} words")
         preferredSize = Dimension(chartWidth, JBUI.scale(HEIGHT))
         toolTipText = "<html>Words removed and added equally often count as matched, as when code only moves.<br>" +
             "Net removed: ${balance.removed} · Matched: ${balance.matched} (on each side) · Net added: ${balance.added}</html>"
@@ -55,7 +59,7 @@ internal class WordBalanceChart(internal val balance: WordBalance, private val c
                 g2.color = color
                 g2.fillRect(x, top, end - x, barHeight)
                 if (metrics.stringWidth(text) + 2 * margin <= end - x) {
-                    g2.color = Color.WHITE
+                    g2.color = contrastTextOn(color)
                     g2.drawString(text, x + (end - x - metrics.stringWidth(text)) / 2, top + (barHeight + metrics.ascent) / 2 - 1)
                 }
                 x = end

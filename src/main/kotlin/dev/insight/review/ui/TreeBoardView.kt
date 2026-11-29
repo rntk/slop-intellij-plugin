@@ -1,5 +1,7 @@
 package dev.insight.review.ui
 
+import dev.insight.ui.keyboardReachable
+import com.intellij.openapi.ui.ComboBox
 import com.intellij.icons.AllIcons
 import com.intellij.ide.ui.UISettings
 import com.intellij.openapi.application.EDT
@@ -314,7 +316,7 @@ internal class TreeBoardPanel(
 
     private val railLevelSelector: JComboBox<String>? = railModel?.takeIf { rail != null && it.depth > 1 }?.let { model ->
         val options = (0 until model.depth - 1).map { "Level ${it + 1}" } + "All levels"
-        object : JComboBox<String>(options.toTypedArray()) {
+        object : ComboBox<String>(options.toTypedArray()) {
             override fun getPreferredSize(): Dimension {
                 val base = super.getPreferredSize()
                 return Dimension(base.width, JBUI.scale(TREE_CONTROL_HEIGHT_DP))

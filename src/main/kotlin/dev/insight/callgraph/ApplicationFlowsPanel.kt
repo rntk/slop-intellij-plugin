@@ -150,19 +150,19 @@ internal class ApplicationFlowsPanel(
             for (canvas in canvases) canvas.zoom = zoom
             list.revalidate()
         }
-        add(JPanel(BorderLayout(0, 4)).apply {
+        add(JPanel(BorderLayout(0, JBUI.scale(4))).apply {
             add(CollapsibleControls(project, "flows", this@ApplicationFlowsPanel).apply {
                 command(PanelCommand("Refresh", "Rebuild the application graph") { project.publishGraphEvent { rebuildRequested() } })
                 command(splitAction)
                 separator()
-                controlsSection = section("controls", "Controls", JPanel(BorderLayout(0, 4)).apply {
-                    add(JPanel(FlowLayout(FlowLayout.LEFT, 4, 0)).apply {
+                controlsSection = section("controls", "Controls", JPanel(BorderLayout(0, JBUI.scale(4))).apply {
+                    add(JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
                         add(JLabel("Show flows:"))
                         add(entryChoice)
                         add(JLabel("Zoom:"))
                         add(zoomChoice)
                     }, BorderLayout.NORTH)
-                    add(JPanel(FlowLayout(FlowLayout.LEFT, 4, 4)).apply {
+                    add(JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), JBUI.scale(4))).apply {
                         add(chooseEntryButton)
                         add(discoveredButton)
                         add(sourceLabel)
@@ -172,7 +172,7 @@ internal class ApplicationFlowsPanel(
             add(status, BorderLayout.SOUTH)
         }, BorderLayout.NORTH)
         add(scroll, BorderLayout.CENTER)
-        add(JPanel(BorderLayout(0, 4)).apply {
+        add(JPanel(BorderLayout(0, JBUI.scale(4))).apply {
             add(selection, BorderLayout.NORTH)
             add(JLabel("One graph per flow, read left to right from its entrypoint · Click: select · Double-click/Enter: open source · " +
                 "Right-click: menu · Drag: pan · Ctrl/Cmd + wheel: zoom"), BorderLayout.SOUTH)
@@ -281,7 +281,7 @@ internal class ApplicationFlowsPanel(
         SwingUtilities.invokeLater { scroll.verticalScrollBar.value = 0 }
     }
 
-    private fun entryHeader(entry: EntryPoint, flows: Int) = Row(BorderLayout(0, 2)).apply {
+    private fun entryHeader(entry: EntryPoint, flows: Int) = Row(BorderLayout(0, JBUI.scale(2))).apply {
         alignmentX = LEFT_ALIGNMENT
         border = JBUI.Borders.empty(4, 0)
         add(JLabel("▶ ${entry.title}").apply { font = font.deriveFont(Font.BOLD, font.size2D + 2f) }, BorderLayout.NORTH)
@@ -324,10 +324,10 @@ internal class ApplicationFlowsPanel(
         }
         canvas.addPropertyChangeListener("zoom") { view.revalidate(); list.revalidate() }
 
-        return Row(BorderLayout(0, 4)).apply {
+        return Row(BorderLayout(0, JBUI.scale(4))).apply {
             alignmentX = LEFT_ALIGNMENT
             border = JBUI.Borders.empty(6, 12, 10, 0)
-            add(JPanel(BorderLayout(0, 2)).apply {
+            add(JPanel(BorderLayout(0, JBUI.scale(2))).apply {
                 add(JLabel("${if (of > 1) "$number. " else ""}${flow.title}").apply { font = font.deriveFont(Font.BOLD) }, BorderLayout.NORTH)
                 add(wrapped(listOfNotNull(
                     if (flow.inferred) "LLM grouping" else "structural branch",

@@ -1,5 +1,7 @@
 package dev.insight.review.ui
 
+import dev.insight.ui.keyboardReachable
+import dev.insight.ui.paintFocusRing
 import com.intellij.ide.ui.UISettings
 import com.intellij.ui.JBColor
 import com.intellij.ui.ScreenUtil
@@ -157,7 +159,7 @@ private fun AbstractButton.configurePill(name: String?, tooltip: String?) {
     if (name != null) this.name = name
     toolTipText = tooltip?.takeIf { it.isNotEmpty() }
     font = JBFont.small()
-    isFocusable = false
+    keyboardReachable()
     isOpaque = false
     isContentAreaFilled = false
     isBorderPainted = false
@@ -206,6 +208,7 @@ internal class PillCheckBox(
         }
         paintPillBackground(g, this, state, accentProvider(), partial)
         paintPillContent(g, pillForeground(this, muted = !(isSelected || hovered || partial)))
+        paintFocusRing(g, this)
     }
 }
 
@@ -248,6 +251,7 @@ internal class PillButton(
         }
         paintPillBackground(g, this, state, accentProvider())
         paintPillContent(g, pillForeground(this, muted = false))
+        paintFocusRing(g, this)
     }
 }
 
@@ -295,7 +299,9 @@ internal class PillComboBox<T>(
 
     private fun configurePill() {
         isOpaque = false
-        isFocusable = false
+        // Tab reaches the combo, but a mouse click keeps focus where it was; the UI repaints the focus ring itself.
+        isFocusable = true
+        isRequestFocusEnabled = false
         border = PILL_COMBO_BORDER()
         cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
     }
@@ -403,6 +409,7 @@ internal class PillComboBoxUI : BasicComboBoxUI() {
             }
         }
         if (!comboBox.isEditable) paintCurrentValue(g, rectangleForCurrentValue(), false)
+        paintFocusRing(g, comboBox)
     }
 
     override fun paintCurrentValueBackground(g: Graphics, bounds: Rectangle, hasFocus: Boolean) = Unit

@@ -121,7 +121,7 @@ private class CallGraphPanel(private val project: Project, private var root: Sma
 
     init {
         border = JBUI.Borders.empty(20)
-        add(JPanel(BorderLayout(0, 8)).apply {
+        add(JPanel(BorderLayout(0, JBUI.scale(8))).apply {
             add(title, BorderLayout.NORTH)
             add(JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0)).apply {
                 add(direction); add(JLabel("Depth")); add(depth); add(libraries); add(refresh); add(focus); add(exploreFlow)

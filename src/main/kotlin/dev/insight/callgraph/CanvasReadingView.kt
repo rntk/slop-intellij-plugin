@@ -1,5 +1,7 @@
 package dev.insight.callgraph
 
+import dev.insight.ui.AccessibleCanvas
+import dev.insight.ui.accessibleAs
 import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBUI
 import dev.insight.enrichment.CanvasData
@@ -10,9 +12,9 @@ import javax.swing.*
 import kotlin.math.roundToInt
 
 /** A single scrolling surface keeps topic spans aligned with the code or summaries they describe. */
-internal class CanvasReadingView(private val openSource: (CanvasLine) -> Unit) : JComponent() {
+internal class CanvasReadingView(private val openSource: (CanvasLine) -> Unit) : AccessibleCanvas() {
     var data: CanvasData? = null
-        set(value) { field = value; selectedTopic = 0; rebuild() }
+        set(value) { field = value; selectedTopic = 0; describe(); rebuild() }
     var summaryMode = false
         set(value) { field = value; rebuild(); scrollToTopic() }
     var depth = 3
@@ -37,6 +39,7 @@ internal class CanvasReadingView(private val openSource: (CanvasLine) -> Unit) :
     init {
         isOpaque = true
         isFocusable = true
+        accessibleAs("Code reading view", "No code shown")
         toolTipText = "Click a topic to focus it. Double-click source to open it. Drag to pan; Ctrl/Cmd + wheel to zoom."
         addMouseListener(object : MouseAdapter() {
             override fun mousePressed(e: MouseEvent) {
@@ -109,6 +112,11 @@ internal class CanvasReadingView(private val openSource: (CanvasLine) -> Unit) :
             return selectedLines().getOrNull((point.y - topicY[selectedTopic] - 48) / lineHeight)?.takeUnless { it.header }
         }
         return null
+    }
+
+    /** Keeps the accessible description in step with the code and topics shown. */
+    private fun describe() {
+        accessibleContext.accessibleDescription = data?.let { "Code grouped into ${it.topics.size} topics; Up and Down move between topics" } ?: "No code shown"
     }
 
     private fun rebuild() {

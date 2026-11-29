@@ -1,5 +1,8 @@
 package dev.insight.review.ui
 
+import com.intellij.ide.ui.LafManagerListener
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
@@ -190,7 +193,7 @@ internal class ChangeSummaryTreePanel(
         }
         collect(root, 0)
         val levels = branches.maxOfOrNull { it.second + 1 } ?: return null
-        return JComboBox((1..levels).toList().toTypedArray()).apply {
+        return ComboBox((1..levels).toList().toTypedArray()).apply {
             name = "summary-tree-level-selector"
             selectedItem = ((1..levels).firstOrNull { level ->
                 branches.all { (node, depth) -> !folded(node, depth) == (depth < level) }
@@ -418,6 +421,9 @@ internal class ChangeSummaryTreePanel(
     init {
         name = "summary-link-tree"; background = UIUtil.getListBackground(); installNavigation(); rebuild()
         installReviewPresentationUpdate(this) { restyle(); repaint() }
+        // Labels embed the help color in their HTML, so restyle them after a theme switch.
+        ApplicationManager.getApplication()?.messageBus?.connect(this)
+            ?.subscribe(LafManagerListener.TOPIC, LafManagerListener { restyle(); repaint() })
     }
 
     /** Reviewed parts and branches dim; the marks are read live, so the tree keeps its folds and viewport. */

@@ -738,19 +738,18 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
     fun `test opening diffs wall during refresh explains why it cannot open`() {
         val tab = DiffReviewTab(project, null, { emptyList() }, {})
         val files = listOf(file("src/a.kt"))
-        var message: String? = null
-        val previous = com.intellij.openapi.ui.TestDialogManager.setTestDialog { text ->
-            message = text
-            com.intellij.openapi.ui.Messages.OK
-        }
+        val shown = mutableListOf<com.intellij.notification.Notification>()
+        project.messageBus.connect(testRootDisposable).subscribe(com.intellij.notification.Notifications.TOPIC,
+            object : com.intellij.notification.Notifications {
+                override fun notify(notification: com.intellij.notification.Notification) { shown += notification }
+            })
         try {
             tab.update(ReviewSnapshot(files, emptyList()))
             tab.state.refreshing = true
             tab.openDiffsWall(files, "Selection")
-            assertEquals("The diff is refreshing. Retry after refresh completes.", message)
+            assertEquals(listOf("The diff is refreshing. Retry after refresh completes."), shown.map { it.content })
             assertNull(tab.state.wallScope)
         } finally {
-            com.intellij.openapi.ui.TestDialogManager.setTestDialog(previous)
             Disposer.dispose(tab)
         }
     }

@@ -1,5 +1,7 @@
 package dev.insight.review.ui
 
+import dev.insight.ui.keyboardReachable
+import dev.insight.ui.paintFocusRing
 import com.intellij.icons.AllIcons
 import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBFont
@@ -63,7 +65,7 @@ internal class PillToggleButton(
         this.name = name
         toolTipText = tooltip.takeIf { it.isNotEmpty() }
         font = JBFont.small()
-        isFocusable = false
+        keyboardReachable()
         isOpaque = false
         isContentAreaFilled = false
         isBorderPainted = false
@@ -128,6 +130,7 @@ internal class PillToggleButton(
         }
         foreground = if (active || hovered || partial) UIUtil.getLabelForeground() else UIUtil.getContextHelpForeground()
         super.paintComponent(g)
+        paintFocusRing(g, this)
     }
 }
 
@@ -143,7 +146,7 @@ internal class ToolbarIconButton(
     init {
         this.name = name
         toolTipText = tooltip
-        isFocusable = false
+        keyboardReachable()
         isOpaque = false
         isContentAreaFilled = false
         isBorderPainted = false
@@ -181,6 +184,7 @@ internal class ToolbarIconButton(
             }
         }
         super.paintComponent(g)
+        paintFocusRing(g, this, 8)
     }
 }
 
@@ -271,7 +275,7 @@ internal class SegmentedPillControl<T>(
             name = segment.componentName
             toolTipText = segment.tooltip
             font = JBFont.small()
-            isFocusable = false
+            keyboardReachable()
             isOpaque = false
             isContentAreaFilled = false
             isBorderPainted = false
@@ -319,6 +323,7 @@ internal class SegmentedPillControl<T>(
             }
             foreground = if (active || hovered) UIUtil.getLabelForeground() else UIUtil.getContextHelpForeground()
             super.paintComponent(g)
+            paintFocusRing(g, this, 8)
         }
     }
 

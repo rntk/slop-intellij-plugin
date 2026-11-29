@@ -1,5 +1,6 @@
 package dev.insight.diff.walk.ui
 
+import com.intellij.util.ui.HTMLEditorKitBuilder
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.project.Project
@@ -167,7 +168,7 @@ internal class WalkthroughPage(
         })
     }
     private val explanation: JEditorPane = (if (project != null && scope != null) LinkedTextPane(project, scope) else
-        JEditorPane("text/html", "").apply { isEditable = false; isOpaque = false }).apply { name = "walkthrough-explanation" }
+        JEditorPane().apply { editorKit = HTMLEditorKitBuilder().withWordWrapViewFactory().build(); isEditable = false; isOpaque = false }).apply { name = "walkthrough-explanation" }
     private val explanationTitle = JLabel().apply { font = JBFont.label().asBold(); border = JBUI.Borders.empty(6, 6, 2, 6) }
     private val explanationPanel = JPanel(BorderLayout()).apply {
         isVisible = false

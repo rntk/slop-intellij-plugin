@@ -3,17 +3,16 @@ package dev.insight.review.ui
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.fileEditor.FileDocumentManager
-import com.intellij.openapi.fileTypes.PlainTextFileType
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.DialogWrapper
-import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.vcs.CodeSmellDetector
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.util.ui.JBUI
 import dev.insight.review.ReviewSource
+import dev.insight.ui.notifyWorkbench
 import java.awt.Dimension
 import java.awt.datatransfer.StringSelection
 import java.awt.event.ActionEvent
@@ -47,7 +46,7 @@ private fun plural(count: Int, word: String) = "$count $word${if (count == 1) ""
 /** Runs the IDE's highlighting and local inspections over the working-tree copies of [sources], then lists what they found. */
 internal fun inspectReviewFiles(project: Project, scope: String, sources: List<ReviewSource>) {
     if (DumbService.isDumb(project)) {
-        Messages.showInfoMessage(project, "Inspections need the project indexes. Try again when indexing finishes.", "Inspect Code")
+        notifyWorkbench(project, "Inspect Code", "Inspections need the project indexes. Try again when indexing finishes.")
         return
     }
     val files = LocalFileSystem.getInstance()
@@ -55,7 +54,7 @@ internal fun inspectReviewFiles(project: Project, scope: String, sources: List<R
     val virtualFiles = found.values.filterNotNull().distinct()
     val skipped = found.filterValues { it == null }.keys.map { it.path }
     if (virtualFiles.isEmpty()) {
-        Messages.showInfoMessage(project, "None of these files are in the working tree, so there is nothing to inspect.", "Inspect Code")
+        notifyWorkbench(project, "Inspect Code", "None of these files are in the working tree, so there is nothing to inspect.")
         return
     }
     // Shows its own cancellable modal progress, so it runs from the event thread. The exception only reports that the
@@ -78,10 +77,10 @@ private fun relativeTo(root: String?, path: String): String {
     return if (file.startsWith(base)) base.relativize(file).toString().replace('\\', '/') else path
 }
 
-/** An editable plain-text report, so a reader can trim it before handing it to an agent. */
+/** A read-only plain-text report the reader can select from and copy for an agent. */
 private class InspectionReportDialog(project: Project, scope: String, report: String) : DialogWrapper(project, false) {
     private val editor: Editor = EditorFactory.getInstance().let { factory ->
-        factory.createEditor(factory.createDocument(report), project, PlainTextFileType.INSTANCE, false)
+        factory.createViewer(factory.createDocument(report), project)
     }.apply {
         settings.isUseSoftWraps = true
         settings.isLineNumbersShown = false
@@ -103,6 +102,7 @@ private class InspectionReportDialog(project: Project, scope: String, report: St
         override fun actionPerformed(e: ActionEvent) = CopyPasteManager.getInstance().setContents(StringSelection(editor.document.text))
     }, cancelAction)
 
+    override fun getDimensionServiceKey(): String = "Insight.InspectionReportDialog"
     override fun getPreferredFocusedComponent(): JComponent = editor.contentComponent
 
     override fun dispose() {

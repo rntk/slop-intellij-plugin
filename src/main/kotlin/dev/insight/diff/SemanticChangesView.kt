@@ -1,5 +1,7 @@
 package dev.insight.diff
 
+import dev.insight.ui.AccessibleCanvas
+import dev.insight.ui.accessibleAs
 import com.intellij.ui.Gray
 import com.intellij.ui.ColorUtil
 import com.intellij.ui.JBColor
@@ -70,7 +72,7 @@ internal class SemanticMetricsTable(
     internal val changes: SemanticChanges,
     private val tableWidth: Int,
     private val open: (Metric) -> Unit,
-) : JComponent() {
+) : AccessibleCanvas() {
     /** A group header when [metric] is null. */
     internal data class Row(val group: MetricGroup, val metric: Metric?, val before: Int, val after: Int) {
         val delta get() = after - before
@@ -88,6 +90,7 @@ internal class SemanticMetricsTable(
     private var hovered = -1
 
     init {
+        accessibleAs("Semantic metrics table", "${rows.count { it.metric != null }} metrics before and after the change, grouped by kind")
         preferredSize = Dimension(tableWidth, rowHeight * (rows.size + 1))
         toolTipText = ""
         addMouseListener(object : MouseAdapter() {

@@ -1,5 +1,7 @@
 package dev.insight.diff
 
+import dev.insight.ui.AccessibleCanvas
+import dev.insight.ui.accessibleAs
 import dev.insight.review.WordScope
 import dev.insight.review.pathWordScopes
 import com.intellij.ui.JBColor
@@ -100,12 +102,13 @@ internal class WordChangeChart(
     private val chartWidth: Int,
     private val chartHeight: Int,
     private val open: (WordChange) -> Unit,
-) : JComponent() {
+) : AccessibleCanvas() {
     private data class Placed(val change: WordChange, val bounds: Rectangle, val font: Font, val baseline: Int)
     private var placed: List<Placed>? = null
 
     init {
         preferredSize = Dimension(chartWidth, chartHeight)
+        accessibleAs("Word changes chart", "${changes.words.size} most frequent changed words, ${changes.removedWords} removed and ${changes.addedWords} added occurrences; removed words on the left, added on the right")
         toolTipText = ""
         addMouseListener(object : MouseAdapter() {
             override fun mouseClicked(e: MouseEvent) { at(e)?.let { open(it.change) } }

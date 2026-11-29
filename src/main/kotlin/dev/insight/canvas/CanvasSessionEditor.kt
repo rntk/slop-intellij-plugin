@@ -24,6 +24,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.UserDataHolderBase
+import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.ide.progress.withBackgroundProgress
@@ -161,7 +162,7 @@ class OpenCanvasSessionAction : AnAction() {
                 }
                 if (e is ControlFlowException) throw e
                 log.warn("Unable to open canvas session for ${file.path}", e)
-                showNotice("Unable to open canvas session: ${e.message ?: e.javaClass.simpleName}. See the IDE log for details.",
+                showNotice("Unable to open canvas session: ${StringUtil.escapeXmlEntities(e.message ?: e.javaClass.simpleName)}. See the IDE log for details.",
                     NotificationType.ERROR)
             }
         }

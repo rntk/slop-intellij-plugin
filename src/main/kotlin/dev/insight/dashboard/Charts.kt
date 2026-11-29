@@ -1,10 +1,11 @@
 package dev.insight.dashboard
 
 import com.intellij.ui.JBColor
+import com.intellij.ui.scale.JBUIScale
 import com.intellij.util.ui.JBUI
 import dev.insight.ui.accent
+import dev.insight.ui.accessibleAs
 import java.awt.BasicStroke
-import java.awt.Dimension
 import java.awt.Graphics
 import java.awt.Graphics2D
 import java.awt.RenderingHints
@@ -14,7 +15,7 @@ import javax.swing.JPanel
 abstract class Chart : JPanel() {
     init {
         preferredSize = JBUI.size(420, 220)
-        minimumSize = Dimension(150, 160)
+        minimumSize = JBUI.size(150, 160)
     }
     final override fun paintComponent(g: Graphics) {
         super.paintComponent(g)
@@ -30,7 +31,13 @@ abstract class Chart : JPanel() {
 
 class ActivityChart(values: List<Int>) : Chart() {
     var values: List<Int> = values
-        set(value) { field = value; repaint() }
+        set(value) { field = value; describe(); repaint() }
+
+    init { describe() }
+
+    private fun describe() {
+        accessibleAs("Activity chart", if (values.isEmpty()) "No activity data" else "Daily activity over the last ${values.size} days, from ${values.min()} to ${values.max()}")
+    }
 
     override fun draw(g: Graphics2D) {
         if (values.isEmpty() || width < 100 || height < 80) return
@@ -44,7 +51,7 @@ class ActivityChart(values: List<Int>) : Chart() {
             g.color = JBColor.border()
             g.drawLine(left, y, left + plotWidth, y)
             g.color = JBColor.foreground()
-            g.drawString("${maximum * (4 - i) / 4}", 2, y + 4)
+            g.drawString("${maximum * (4 - i) / 4}", JBUI.scale(2), y + JBUI.scale(4))
         }
         val path = Path2D.Double()
         values.forEachIndexed { i, value ->
@@ -56,37 +63,41 @@ class ActivityChart(values: List<Int>) : Chart() {
         g.stroke = BasicStroke(JBUI.scale(3).toFloat())
         g.draw(path)
         g.color = JBColor.foreground()
-        g.drawString("${values.size - 1} days ago", left, height - 4)
-        g.drawString("Today", width - JBUI.scale(42), height - 4)
+        g.drawString("${values.size - 1} days ago", left, height - JBUI.scale(4))
+        g.drawString("Today", width - JBUI.scale(42), height - JBUI.scale(4))
     }
 }
 
 class CoverageChart : Chart() {
+    init { accessibleAs("Module coverage chart", DemoData.modules.joinToString(", ") { "${it.name} ${it.coverage}%" }) }
+
     override fun draw(g: Graphics2D) {
-        val rowHeight = (height - 16) / DemoData.modules.size
+        val rowHeight = (height - JBUI.scale(16)) / DemoData.modules.size
         DemoData.modules.forEachIndexed { i, module ->
-            val y = 8 + rowHeight * i
+            val y = JBUI.scale(8) + rowHeight * i
             val start = JBUI.scale(80)
             val available = maxOf(0, width - start - JBUI.scale(45))
             g.color = JBColor.foreground()
-            g.drawString(module.name, 0, y + 16)
+            g.drawString(module.name, 0, y + JBUI.scale(16))
             g.color = JBColor.border()
-            g.fillRoundRect(start, y, available, 22, 6, 6)
+            g.fillRoundRect(start, y, available, JBUI.scale(22), JBUI.scale(6), JBUI.scale(6))
             g.color = accent
-            g.fillRoundRect(start, y, available * module.coverage / 100, 22, 6, 6)
+            g.fillRoundRect(start, y, available * module.coverage / 100, JBUI.scale(22), JBUI.scale(6), JBUI.scale(6))
             g.color = JBColor.foreground()
-            g.drawString("${module.coverage}%", start + available + 6, y + 16)
+            g.drawString("${module.coverage}%", start + available + JBUI.scale(6), y + JBUI.scale(16))
         }
     }
 }
 
 class ModuleGraph : Chart() {
+    init { accessibleAs("Module relationships graph", "Sample graph: the Core module connects to UI, Analysis and Storage") }
+
     override fun draw(g: Graphics2D) {
         val nodes = listOf("UI" to (0.2 to 0.25), "Core" to (0.5 to 0.5),
             "Analysis" to (0.8 to 0.25), "Storage" to (0.5 to 0.85))
         val coordinates = nodes.map { (_, p) -> (width * p.first).toInt() to (height * p.second).toInt() }
         g.color = JBColor.border()
-        g.stroke = BasicStroke(2f)
+        g.stroke = BasicStroke(JBUIScale.scale(2f))
         for (i in listOf(0, 2, 3)) {
             g.drawLine(coordinates[1].first, coordinates[1].second, coordinates[i].first, coordinates[i].second)
         }
@@ -94,9 +105,9 @@ class ModuleGraph : Chart() {
             val (x, y) = coordinates[i]
             val nodeWidth = JBUI.scale(76)
             g.color = accent
-            g.drawRoundRect(x - nodeWidth / 2, y - 16, nodeWidth, 32, 12, 12)
+            g.drawRoundRect(x - nodeWidth / 2, y - JBUI.scale(16), nodeWidth, JBUI.scale(32), JBUI.scale(12), JBUI.scale(12))
             g.color = JBColor.foreground()
-            g.drawString(node.first, x - g.fontMetrics.stringWidth(node.first) / 2, y + 5)
+            g.drawString(node.first, x - g.fontMetrics.stringWidth(node.first) / 2, y + JBUI.scale(5))
         }
     }
 }

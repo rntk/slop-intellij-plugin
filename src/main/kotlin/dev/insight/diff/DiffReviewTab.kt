@@ -1,5 +1,6 @@
 package dev.insight.diff
 
+import com.intellij.util.ui.JBUI
 import dev.insight.agent.ChatProfile
 import dev.insight.settings.configuredChatBudget
 import com.intellij.openapi.application.EDT
@@ -54,7 +55,6 @@ import dev.insight.settings.configuredContextChars
 import dev.insight.settings.configuredContextCharsForOutput
 import dev.insight.settings.ChatSettings
 import java.awt.BorderLayout
-import java.awt.Dimension
 import javax.swing.JLabel
 import javax.swing.JPanel
 import kotlinx.coroutines.*
@@ -103,6 +103,7 @@ import dev.insight.diff.walk.ui.walkCoverageText
 import dev.insight.diff.walk.ui.walkProgressText
 import dev.insight.diff.walk.ui.walkStoryCount
 import dev.insight.diff.walk.ui.walkTileStats
+import dev.insight.ui.notifyWorkbench
 import dev.insight.ui.runOnEdtWithWriteIntent
 
 private val LOG = logger<DiffReviewTab>()
@@ -470,7 +471,7 @@ internal class DiffReviewTab(
     override val chatInput get() = chat.input
 
     init {
-        minimumSize = Dimension(300, 200)
+        minimumSize = JBUI.size(300, 200)
         chat.input.emptyText.text = "/summaries, /topics, /grouping, /walkthrough, /explain or ask about this tab's changes…"
         add(tileArea(scopeLabel) { state.clearNotes(); renderCanvas() }, BorderLayout.CENTER)
         diffCards.walkthroughActions = WalkthroughActions(run = { startWalkthrough(it) }, stop = { walkJob?.cancel() },
@@ -679,8 +680,7 @@ internal class DiffReviewTab(
     fun openDiffsWall(files: List<ReviewFile>, title: String) {
         if (disposed) return
         if (state.refreshing) {
-            com.intellij.openapi.ui.Messages.showInfoMessage(project,
-                "The diff is refreshing. Retry after refresh completes.", "Open on Diffs Wall")
+            notifyWorkbench(project, "Open on Diffs Wall", "The diff is refreshing. Retry after refresh completes.")
             return
         }
         val paths = files.map { it.path }.distinct()

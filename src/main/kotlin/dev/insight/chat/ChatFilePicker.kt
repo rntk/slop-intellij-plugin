@@ -37,7 +37,7 @@ import javax.swing.event.DocumentEvent
 import javax.swing.text.Position
 
 /** Shared composer control for regular, chart and scoped chats. All UI state stays on the EDT. */
-internal class ChatFilePicker(project: Project, private val input: JBTextArea) : JPanel(BorderLayout(0, 4)), Disposable {
+internal class ChatFilePicker(project: Project, private val input: JBTextArea) : JPanel(BorderLayout(0, JBUI.scale(4))), Disposable {
     private val search = project.service<ChatFileSearch>()
     private val scope = CoroutineScope(search.scope.coroutineContext + SupervisorJob(search.scope.coroutineContext[Job]) + Dispatchers.EDT)
     private val query = JBTextField().apply {
@@ -63,7 +63,7 @@ internal class ChatFilePicker(project: Project, private val input: JBTextArea) :
 
     init {
         isVisible = false
-        add(JPanel(BorderLayout(4, 0)).apply {
+        add(JPanel(BorderLayout(JBUI.scale(4), 0)).apply {
             add(query, BorderLayout.CENTER)
             add(JButton("×").apply {
                 toolTipText = "Close file search (Esc)"

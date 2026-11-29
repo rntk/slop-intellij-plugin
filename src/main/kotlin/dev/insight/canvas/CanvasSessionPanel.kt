@@ -1,5 +1,6 @@
 package dev.insight.canvas
 
+import dev.insight.ui.keyboardReachable
 import dev.insight.context.showFileContext
 
 import com.intellij.openapi.Disposable
@@ -195,7 +196,7 @@ internal class CanvasSessionPanel(
     private val unreveal = Timer(1_500) { clearReveal() }.apply { isRepeats = false }
     private val selectionButton = JButton("Open card").apply {
         isVisible = false
-        isFocusable = false
+        keyboardReachable()
         toolTipText = "Open a card for the selected code"
         addActionListener { selectionPane?.let(::openSelection) }
     }
@@ -211,30 +212,30 @@ internal class CanvasSessionPanel(
     private var swallowClick = false
 
     private val sessions = JButton("Sessions").apply {
-        isFocusable = false
+        keyboardReachable()
         toolTipText = "Browse saved canvas sessions and search by file name"
         addActionListener { ToolWindowManager.getInstance(project).getToolWindow(CANVAS_SESSIONS_WINDOW)?.activate(null) }
     }
     private val sessionActions = JButton("Session ▾").apply {
-        isFocusable = false
+        keyboardReachable()
         toolTipText = "Start a new session, switch to another saved session of this file, or delete this one"
         addActionListener { showSessions(this) }
     }
     private val findCard = JButton("Find card").apply {
-        isFocusable = false
+        keyboardReachable()
         toolTipText = "Fuzzy search the cards on the canvas and move to one (Ctrl/⌘ + F outside source text, where it finds in the text)"
         addActionListener { openCardSearch() }
     }
     private val refreshButton = JButton("Refresh").apply {
         name = "canvas-refresh"
-        isFocusable = false
+        keyboardReachable()
         toolTipText = "Read the code again after it changed, keeping the cards, chats and layout"
         addActionListener { refresh() }
     }
     private val loadMoreButton = JButton().apply {
         name = "canvas-load-more"
         isVisible = false
-        isFocusable = false
+        keyboardReachable()
         addActionListener { loadMore() }
     }
     private val controls = FloatingPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
@@ -244,18 +245,18 @@ internal class CanvasSessionPanel(
         add(refreshButton)
         add(loadMoreButton)
         add(JButton("Fold all").apply {
-            isFocusable = false
+            keyboardReachable()
             toolTipText = "Fold the file and every card's summary, source and chat; again to unfold them"
             addActionListener { foldAll() }
         })
         add(JButton("−").apply {
-            isFocusable = false
+            keyboardReachable()
             toolTipText = "Zoom out (− or Ctrl/⌘ + wheel)"
             addActionListener { zoomStep(1 / ZOOM_STEP) }
         })
         add(zoomLevel.apply { toolTipText = "Reset zoom (0)" }.onLeftClick { glideZoom(1.0) })
         add(JButton("+").apply {
-            isFocusable = false
+            keyboardReachable()
             toolTipText = "Zoom in (+ or Ctrl/⌘ + wheel)"
             addActionListener { zoomStep(ZOOM_STEP) }
         })
@@ -1328,7 +1329,7 @@ internal class CanvasSessionPanel(
             if (index > 0) breadcrumbs.add(JLabel("›").apply { foreground = UIUtil.getContextHelpForeground() })
             breadcrumbs.add(ActionLink(title) { moveTo(id) }.apply {
                 name = "canvas-crumb"
-                isFocusable = false
+                keyboardReachable()
                 toolTipText = if (id == CANVAS_ROOT) "Move to ${file.rootPath}" else this@CanvasSessionPanel.model.card(id)?.let { "Move to ${describe(it)}" }
                 if (index == steps.lastIndex) font = font.deriveFont(Font.BOLD)
             })

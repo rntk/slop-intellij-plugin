@@ -1,5 +1,6 @@
 package dev.insight.diff
 
+import com.intellij.openapi.ui.ComboBox
 import com.intellij.diff.util.Side
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.project.Project
@@ -15,7 +16,6 @@ import dev.insight.review.ui.highlightLines
 import java.awt.BorderLayout
 import java.awt.FlowLayout
 import java.awt.GridLayout
-import javax.swing.JComboBox
 import javax.swing.JLabel
 import javax.swing.JPanel
 
@@ -49,7 +49,7 @@ internal class CodeMoveDetail(
             border = JBUI.Borders.emptyBottom(6)
             add(JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
                 isOpaque = false
-                if (blocks.size > 1) add(JComboBox(blocks.toTypedArray()).apply {
+                if (blocks.size > 1) add(ComboBox(blocks.toTypedArray()).apply {
                     name = "move-block"
                     font = JBFont.small()
                     renderer = SimpleListCellRenderer.create("") { "Block ${blocks.indexOf(it) + 1} of ${blocks.size} · ${describe(it)}" }

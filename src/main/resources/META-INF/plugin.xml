@@ -53,6 +53,8 @@
                            key="notification.group.insight.canvas.session"/>
         <notificationGroup id="Insight Review Summaries" displayType="BALLOON" isLogByDefault="true"
                            key="notification.group.insight.review.summaries"/>
+        <notificationGroup id="Insight Workbench" displayType="BALLOON" isLogByDefault="true"
+                           key="notification.group.insight.workbench"/>
         <toolWindow id="Prompt Constructor" anchor="right" icon="/icons/prompts.svg"
                     factoryClass="dev.insight.prompts.PromptConstructorToolWindowFactory"/>
         <toolWindow id="Application Graph" anchor="right" icon="/icons/application-graph.svg"

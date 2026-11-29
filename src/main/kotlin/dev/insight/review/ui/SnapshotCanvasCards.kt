@@ -1,5 +1,6 @@
 package dev.insight.review.ui
 
+import com.intellij.ui.components.JBTextArea
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.fileTypes.FileTypeManager
@@ -107,7 +108,7 @@ internal class SnapshotCanvasCards(
                 })
                 add(DiffSymbolDiagram(evidence, textWidth, zoom, sourceActions.openSymbol))
             }
-            add(JTextArea(note.text).apply {
+            add(JBTextArea(note.text).apply {
                 isEditable = false; isOpaque = false; lineWrap = true; wrapStyleWord = true
                 font = scaledFont(JBFont.label()); border = null
                 // A wrapping text area reports its height for the width it currently has.

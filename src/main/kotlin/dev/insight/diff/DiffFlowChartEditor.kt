@@ -1,5 +1,6 @@
 package dev.insight.diff
 
+import com.intellij.ui.components.JBCheckBox
 import dev.insight.context.showElementContext
 
 import com.intellij.openapi.application.readAction
@@ -34,7 +35,6 @@ import java.awt.BorderLayout
 import java.awt.FlowLayout
 import java.beans.PropertyChangeListener
 import javax.swing.JButton
-import javax.swing.JCheckBox
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JMenuItem
@@ -64,7 +64,7 @@ private class DiffFlowChartEditor(private val project: Project, private val file
     private var disposed = false
     private val status = JLabel()
     private val selection = JLabel(HINT)
-    private val compact = JCheckBox("Compact", true).apply {
+    private val compact = JBCheckBox("Compact", true).apply {
         toolTipText = "Group calls into subflows and fold helpers; changed code always stays visible"
     }
     private val summarize = JButton("Summarize subflows").apply {

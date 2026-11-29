@@ -1,5 +1,6 @@
 package dev.insight.callgraph
 
+import dev.insight.ui.accessibleAs
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.ui.ColorUtil
 import com.intellij.ui.JBColor
@@ -224,6 +225,7 @@ class FlowChartCanvas(
 
     init {
         isFocusable = true
+        accessibleAs("Flow chart", emptyText)
         ToolTipManager.sharedInstance().registerComponent(this)
         val mouse = object : MouseAdapter() {
             private var start: Point? = null
@@ -477,7 +479,15 @@ class FlowChartCanvas(
             onRegionSelect(null)
         }
         repaint()
+        describe()
         onChart(chart)
+    }
+
+    /** Keeps the accessible description in step with what is on the chart. */
+    private fun describe() {
+        val shown = geometry
+        accessibleContext.accessibleDescription = if (chart == null || shown == null) (message ?: emptyText) else
+            "${board.starts.size} starting functions with ${shown.cards.size} steps"
     }
 
     private fun metrics() = FlowMetrics(

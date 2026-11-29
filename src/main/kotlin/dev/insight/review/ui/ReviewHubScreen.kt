@@ -1,5 +1,6 @@
 package dev.insight.review.ui
 
+import com.intellij.ui.components.JBTextArea
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.project.Project
@@ -17,7 +18,6 @@ import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
-import javax.swing.JTextArea
 
 /**
  * A review panel's hub in the editor area, "Diff Review: Views": the review tabs strip, where each tab shows its scope and
@@ -45,7 +45,7 @@ internal class ReviewHubScreen(
         add(JPanel(VerticalLayout(JBUI.scale(10))).apply {
             border = JBUI.Borders.emptyBottom(12)
             add(JLabel(vocabulary.hubHeading).apply { font = JBFont.label().asBold().biggerOn(4f) })
-            add(JTextArea(vocabulary.hubHint).apply {
+            add(JBTextArea(vocabulary.hubHint).apply {
                 isEditable = false; isFocusable = false; lineWrap = true; wrapStyleWord = true
                 isOpaque = false; border = null; font = JBFont.label(); foreground = UIUtil.getContextHelpForeground()
             })

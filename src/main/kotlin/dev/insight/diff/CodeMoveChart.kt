@@ -1,5 +1,7 @@
 package dev.insight.diff
 
+import dev.insight.ui.AccessibleCanvas
+import dev.insight.ui.accessibleAs
 import com.intellij.ui.ColorUtil
 import com.intellij.ui.JBColor
 import com.intellij.ui.scale.JBUIScale
@@ -34,7 +36,7 @@ internal class CodeMoveChart(
     private val select: (MoveSelection) -> Unit,
     /** Shows one source file on its own. */
     private val focusSource: (String) -> Unit,
-) : JComponent() {
+) : AccessibleCanvas() {
     internal data class Node(val label: String, val tooltip: String, val selection: MoveSelection?, val color: Color,
                              val left: Boolean, val y: Int, val bounds: Rectangle, val source: String? = null)
     internal data class Link(val from: Node, val to: Node, val selection: MoveSelection, val lines: Int, val stroke: Float,
@@ -57,6 +59,7 @@ internal class CodeMoveChart(
         val built = if (source != null) fan(source) else flows()
         nodes = built.first
         links = built.second
+        accessibleAs("Code move chart", "${links.size} moves of code between ${nodes.size} files" + (focus?.let { ", from $it" } ?: ""))
         preferredSize = Dimension(chartWidth, top + maxOf(1, nodes.count { it.left }, nodes.count { !it.left }) * row + JBUI.scale(8))
         toolTipText = ""
         addMouseListener(object : MouseAdapter() {
