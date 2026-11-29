@@ -266,6 +266,8 @@ internal class CodeReviewTab(
             "Read the code grouped by topic, broad to specific, with each file's summary (/topics)") { topicStats(state.topics, "topic") },
         ReviewViewOption(CanvasTabKey.Charts, "Charts",
             "Explore source lines, byte sizes and file counts by directory, or compare code structure on a radar"),
+        ReviewViewOption(CanvasTabKey.ErrorHandling, "Errors handling",
+            "Find exceptions, panics, error checks, Result/Option and other error handling across files with line ranges") { errorHandlingStats() },
         ReviewViewOption(CanvasTabKey.Wall, ReviewVocabulary.CODE.wallName,
             "Lay out the source of every file in scope as a movable block on one canvas") { listOf(countStat(state.snapshot.files.size, "file")) },
         ReviewViewOption(CanvasTabKey.Words, "Words",
@@ -752,7 +754,8 @@ internal class CodeReviewTab(
         codeCards.knowledge = if (state.knowledgeVisible) knowledge.content() else null
         codeCards.wall = state.wallScope?.let { CodeWallContent(it, state.wallFiles, snapshot.files) }
         canvas.showNotes(CanvasState(state.notes, state.sources, summaries = summariesCard(snapshot), topics = topicsCard(), fileView = fileViewCard(),
-            explanation = explanations.result, charts = chartsCard(snapshot), reportViewer = reportViewerCard()))
+            explanation = explanations.result, charts = chartsCard(snapshot), reportViewer = reportViewerCard(),
+            errorHandling = errorHandlingCard()))
         canvas.highlight(selectedPaths().toSet())
         scheduleTileRefresh()
     }

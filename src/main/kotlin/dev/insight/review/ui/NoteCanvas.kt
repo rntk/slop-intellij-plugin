@@ -136,10 +136,23 @@ internal class NoteCanvas(
         reviewed = reviewed, markViewed = ::toggleViewedPaths)
     internal val chartsView get() = chartsCardBuilder.view
     private val reportViewer: ReportViewerCard? get() = state.reportViewer
+    private val errorHandling: ErrorHandlingCard? get() = state.errorHandling
     /** What the Report viewer's close button does: take the page off the canvas. */
     internal var onRemoveReportViewer: () -> Unit = {}
+    /** What the Errors handling close button does: take the page off the canvas. */
+    internal var onRemoveErrorHandling: () -> Unit = {}
+    /** Opens a file at a 1-based line from the Errors handling page. */
+    internal var onOpenErrorHandlingFile: (String, Int) -> Unit = { _, _ -> }
     /** Called when a report finishes rendering or clears, so tile stats can refresh. */
     internal var onReportViewerChanged: () -> Unit = {}
+    private val errorHandlingView = lazy {
+        ErrorHandlingPage(
+            project = project,
+            onClose = { onRemoveErrorHandling() },
+            onOpenInEditor = { path, line -> onOpenErrorHandlingFile(path, line) },
+        ).also { Disposer.register(this, it) }
+    }
+    private val errorHandlingPage by errorHandlingView
     private val reportViewerCardBuilder = ReportViewerCanvasCard(vocabulary,
         refresh = { refreshCard(CanvasTabKey.ReportViewer) },
         close = { onRemoveReportViewer() },
@@ -273,6 +286,7 @@ internal class NoteCanvas(
             summaryCards +
             listOfNotNull(
                 charts?.let { CanvasTabKey.Charts to chartsCardBuilder.card(it) },
+                errorHandling?.let { CanvasTabKey.ErrorHandling to errorHandlingCard(it) },
                 reportViewer?.let { CanvasTabKey.ReportViewer to reportViewerCardBuilder.card(it) },
             ).toMap() +
             listOfNotNull(fileView?.let { CanvasTabKey.FileView to fileViewCard(it) }, flow?.let { CanvasTabKey.SymbolFlow to snapshotCards.flowCard(it) }).toMap() +
@@ -319,7 +333,7 @@ internal class NoteCanvas(
     fun highlight(paths: Set<String>) {
         highlighted = paths
         cards.forEach { (key, card) ->
-            if (card !is TreeChartCard) {
+            if (card !is TreeChartCard && card !is ErrorHandlingPage.Card) {
                 card.border = cardBorder(key == focused || (key as? ReviewNoteKey)?.paths.orEmpty().any { it in paths })
             }
         }
@@ -337,6 +351,7 @@ internal class NoteCanvas(
 
     internal fun focusTopics() { focusCard(CanvasTabKey.Topics) }
     internal fun focusCharts() { focusCard(CanvasTabKey.Charts) }
+    internal fun focusErrorHandling() { focusCard(CanvasTabKey.ErrorHandling) }
     internal fun focusReportViewer() { focusCard(CanvasTabKey.ReportViewer) }
     internal fun focusKnowledge() { focusCard(CanvasTabKey.Knowledge) }
     internal fun focusGrouping() { focusCard(CanvasTabKey.Grouping) }
@@ -384,6 +399,7 @@ internal class NoteCanvas(
         CanvasTabKey.Grouping -> "Grouping"
         is CanvasTabKey.SummaryPage, is CanvasTabKey.SummarySearch -> summariesCardBuilder.title(key)
         CanvasTabKey.Charts -> "Charts"
+        CanvasTabKey.ErrorHandling -> "Errors handling"
         CanvasTabKey.ReportViewer -> "Report viewer"
         CanvasTabKey.FileView -> "File · ${fileView?.file?.path?.substringAfterLast('/').orEmpty()}"
         CanvasTabKey.Words, CanvasTabKey.Semantic, CanvasTabKey.Moves -> key.toString()
@@ -409,7 +425,7 @@ internal class NoteCanvas(
             override fun getScrollableUnitIncrement(r: Rectangle, orientation: Int, direction: Int) = scaled(16)
             override fun getScrollableBlockIncrement(r: Rectangle, orientation: Int, direction: Int) =
                 if (orientation == SwingConstants.VERTICAL) r.height else r.width
-            private fun fillsViewport() = components.firstOrNull() is TreeChartCard
+            private fun fillsViewport() = components.firstOrNull().let { it is TreeChartCard || it is ErrorHandlingPage.Card }
             override fun getScrollableTracksViewportWidth() = fillsViewport() || parent.width >= preferredSize.width
             override fun getScrollableTracksViewportHeight() = fillsViewport() || parent.height >= preferredSize.height
         }
@@ -1015,6 +1031,21 @@ internal class NoteCanvas(
         }
     }
 
+    private fun errorHandlingCard(content: ErrorHandlingCard): JPanel =
+        errorHandlingPage.card.also { errorHandlingPage.show(content) }
+
+    /** Follows the latest error-handling scan results without rebuilding the other canvas pages. */
+    fun updateErrorHandling(content: ErrorHandlingCard?) {
+        if ((content == null) != (errorHandling == null) || (content != null && cards[CanvasTabKey.ErrorHandling] == null)) {
+            showNotes(state.copy(errorHandling = content))
+            return
+        }
+        val previous = errorHandling
+        if (content == previous) return
+        state = state.copy(errorHandling = content)
+        if (content != null) errorHandlingPage.show(content)
+    }
+
     private fun replaceSummaryCard(key: CanvasTabKey, card: JPanel) {
         replaceCard(key, card)
         pages[key]?.let { page -> tabs.indexOfComponent(page).takeIf { it >= 0 } }?.let { index ->
@@ -1053,6 +1084,7 @@ internal class NoteCanvas(
             is CanvasTabKey.SummaryPage, is CanvasTabKey.SummarySearch ->
                 summariesCardBuilder.card(key)
             CanvasTabKey.Charts -> charts?.let(chartsCardBuilder::card)
+            CanvasTabKey.ErrorHandling -> errorHandling?.let(::errorHandlingCard)
             CanvasTabKey.ReportViewer -> reportViewer?.let(reportViewerCardBuilder::card)
             CanvasTabKey.FileView -> fileView?.let(::fileViewCard)
             CanvasTabKey.SymbolFlow -> snapshotCards.flowCard(changeFlow(notes))

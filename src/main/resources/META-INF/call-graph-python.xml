@@ -1,5 +1,6 @@
 <idea-plugin>
     <extensions defaultExtensionNs="dev.insight">
         <callGraphLanguageSupport implementation="dev.insight.callgraph.python.PythonCallGraphSupport"/>
+        <errorHandlingLanguageSupport implementation="dev.insight.review.errors.python.PythonErrorHandlingSupport"/>
     </extensions>
 </idea-plugin>

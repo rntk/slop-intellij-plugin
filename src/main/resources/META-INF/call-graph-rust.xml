@@ -1,5 +1,6 @@
 <idea-plugin>
     <extensions defaultExtensionNs="dev.insight">
         <callGraphLanguageSupport implementation="dev.insight.callgraph.rust.RustCallGraphSupport"/>
+        <errorHandlingLanguageSupport implementation="dev.insight.review.errors.rust.RustErrorHandlingSupport"/>
     </extensions>
 </idea-plugin>

@@ -266,6 +266,8 @@ internal class DiffReviewTab(
             "Read the change grouped by shared change cause and affected code (/grouping)") { topicStats(state.grouping, "group") },
         ReviewViewOption(CanvasTabKey.Charts, "Charts",
             "Explore added or removed lines by directory and file, or compare changes on a radar"),
+        ReviewViewOption(CanvasTabKey.ErrorHandling, "Errors handling",
+            "Find exceptions, panics, error checks, Result/Option and other error handling across files with line ranges") { errorHandlingStats() },
         ReviewViewOption(CanvasTabKey.Wall, ReviewVocabulary.DIFF.wallName,
             "Lay out every changed file's raw diff as a movable block on one canvas") { listOf(countStat(state.snapshot.files.size, "file")) },
         ReviewViewOption(CanvasTabKey.Words, "Words",
@@ -749,7 +751,7 @@ internal class DiffReviewTab(
             wall = state.wallScope?.let { DiffsWallContent(it, state.wallFiles, snapshot.files) },
             walkthrough = walkthroughContent())
         canvas.showNotes(CanvasState(state.notes, state.sources, summariesCard(snapshot), topicsCard(), explanation = explanations.result, grouping = groupingCard(),
-            charts = chartsCard(snapshot), reportViewer = reportViewerCard()))
+            charts = chartsCard(snapshot), reportViewer = reportViewerCard(), errorHandling = errorHandlingCard()))
         countSemantic()
         canvas.highlight(selectedPaths().toSet())
         scheduleTileRefresh()

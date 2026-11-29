@@ -31,6 +31,7 @@ internal fun viewTileId(key: CanvasTabKey): String = when (key) {
     CanvasTabKey.Document -> "view-document"
     CanvasTabKey.Charts -> "view-charts"
     CanvasTabKey.ReportViewer -> "view-report-viewer"
+    CanvasTabKey.ErrorHandling -> "view-error-handling"
     CanvasTabKey.Topics -> "view-topics"
     CanvasTabKey.Grouping -> "view-grouping"
     CanvasTabKey.Wall -> "view-wall"

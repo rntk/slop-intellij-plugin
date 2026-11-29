@@ -41,6 +41,8 @@
     <extensionPoints>
         <extensionPoint qualifiedName="dev.insight.callGraphLanguageSupport"
                         interface="dev.insight.callgraph.CallGraphLanguageSupport" dynamic="true"/>
+        <extensionPoint qualifiedName="dev.insight.errorHandlingLanguageSupport"
+                        interface="dev.insight.review.errors.ErrorHandlingLanguageSupport" dynamic="true"/>
         <extensionPoint qualifiedName="dev.insight.diffBaseProvider"
                         interface="dev.insight.callgraph.DiffBaseProvider" dynamic="true"/>
         <extensionPoint qualifiedName="dev.insight.contextAction"

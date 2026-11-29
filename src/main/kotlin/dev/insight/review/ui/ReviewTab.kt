@@ -11,8 +11,13 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.readAction
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
+import com.intellij.platform.ide.progress.withBackgroundProgress
 import dev.insight.InsightBundle
+import dev.insight.agent.findSourceFile
+import dev.insight.review.errors.ErrorHandlingAnalyzer
+import dev.insight.review.errors.ErrorHandlingResult
 import dev.insight.context.ContextData
 import dev.insight.context.embeddedPickerEvidence
 import dev.insight.review.ReviewCodeLocation
@@ -67,9 +72,13 @@ import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.SwingUtilities
 import dev.insight.ui.uiCoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -156,6 +165,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
             CanvasTabKey.Topics -> openTopics()
             CanvasTabKey.Grouping -> openGrouping()
             CanvasTabKey.Charts -> openCharts()
+            CanvasTabKey.ErrorHandling -> openErrorHandling()
             CanvasTabKey.ReportViewer -> openReportViewer()
             else -> {}
         }
@@ -340,6 +350,16 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
             state.hideReportViewer()
             renderCanvas()
         }
+        canvas.onRemoveErrorHandling = {
+            state.hideErrorHandling()
+            renderCanvas()
+        }
+        canvas.onOpenErrorHandlingFile = { path, line ->
+            val file = state.snapshotFiles.firstOrNull { it.path == path }
+            findSourceFile(project, path, file?.absolutePath)?.let { virtualFile ->
+                OpenFileDescriptor(project, virtualFile, (line - 1).coerceAtLeast(0), 0).navigate(true)
+            }
+        }
         canvas.onReportViewerChanged = { scheduleTileRefresh() }
         return session.subscribe {
             if (!session.busy) {
@@ -503,6 +523,78 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         showCanvas { canvas.focusReportViewer() }
     }
 
+    private var errorHandlingJob: Job? = null
+    private var errorHandlingAnalyzedRevision = -1
+    private var errorHandlingRunningRevision = -1
+    private var errorHandlingResult: ErrorHandlingResult? = null
+
+    /** Puts the Errors handling page on the canvas, scans the files in scope with PSI, and focuses it. */
+    fun openErrorHandling() {
+        state.showErrorHandling()
+        analyzeErrorHandling()
+        renderCanvas()
+        showCanvas { canvas.focusErrorHandling() }
+    }
+
+    private fun analyzeErrorHandling() {
+        if (disposed || state.refreshing) return
+        val revision = state.revision
+        if (revision == errorHandlingAnalyzedRevision || revision == errorHandlingRunningRevision) return
+        val files = state.snapshotFiles
+        errorHandlingJob?.cancel()
+        errorHandlingRunningRevision = revision
+        errorHandlingResult = ErrorHandlingResult.Loading
+        errorHandlingJob = scope.launch {
+            val result = try {
+                ErrorHandlingResult.Ready(
+                    withBackgroundProgress(project, "Scanning error handling") {
+                        withContext(Dispatchers.Default) {
+                            val job = currentCoroutineContext().job
+                            ErrorHandlingAnalyzer(project).analyze(files) {
+                                job.ensureActive()
+                            }
+                        }
+                    },
+                )
+            } catch (e: CancellationException) {
+                currentCoroutineContext().ensureActive()
+                ErrorHandlingResult.Failed("Error-handling scan cancelled.")
+            } catch (e: Throwable) {
+                if (e is com.intellij.openapi.diagnostic.ControlFlowException || e is VirtualMachineError) throw e
+                logger<ReviewTab<*, *>>().warn("Error-handling analysis failed", e)
+                ErrorHandlingResult.Failed(e.message ?: e.javaClass.simpleName)
+            }
+            if (disposed) return@launch
+            if (errorHandlingRunningRevision == revision) errorHandlingRunningRevision = -1
+            if (state.revision != revision) return@launch
+            errorHandlingAnalyzedRevision = revision
+            errorHandlingResult = result
+            canvas.updateErrorHandling(errorHandlingCard())
+            scheduleTileRefresh()
+        }
+    }
+
+    protected fun errorHandlingCard(): ErrorHandlingCard? {
+        if (!state.errorHandlingVisible) return null
+        if (!state.refreshing && state.revision != errorHandlingAnalyzedRevision && state.revision != errorHandlingRunningRevision) {
+            analyzeErrorHandling()
+        }
+        return ErrorHandlingCard(
+            files = state.snapshotFiles,
+            result = errorHandlingResult ?: ErrorHandlingResult.Loading,
+            isDiff = vocabulary == ReviewVocabulary.DIFF,
+            revision = state.revision,
+        )
+    }
+
+    protected fun errorHandlingStats(): List<ReviewTileStat> {
+        if (errorHandlingAnalyzedRevision != state.revision) return emptyList()
+        val ready = errorHandlingResult as? ErrorHandlingResult.Ready ?: return emptyList()
+        val total = ready.report.totalRanges
+        val fileCount = ready.report.filesWithErrors.size
+        return listOf(countStat(total, "occurrence"), countStat(fileCount, "file"))
+    }
+
     fun openTopics() {
         state.showTopics()
         renderCanvas()
@@ -628,6 +720,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         canvasTimer.stop()
         canvas.updateSummaries(summariesCard(snapshot))
         canvas.updateCharts(chartsCard(snapshot))
+        canvas.updateErrorHandling(errorHandlingCard())
         canvas.updateReportViewer(reportViewerCard())
         canvas.updateTopics(topicsCard())
         canvas.updateGrouping(groupingCard())
@@ -640,6 +733,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
 
     override fun dispose() {
         disposed = true
+        errorHandlingJob?.cancel()
         scopedSummaryFill.cancel()
         pipelines.clear()
         onCanvasSelected = {}
@@ -650,6 +744,8 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         canvas.onPageFocused = {}
         canvas.onPagesChanged = {}
         canvas.onRemoveCharts = {}
+        canvas.onRemoveErrorHandling = {}
+        canvas.onOpenErrorHandlingFile = { _, _ -> }
         canvas.onRemoveReportViewer = {}
         canvas.onReportViewerChanged = {}
         canvas.onTopicSummariesFinished = {}

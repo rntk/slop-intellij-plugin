@@ -1,6 +1,7 @@
 <idea-plugin>
     <extensions defaultExtensionNs="dev.insight">
         <callGraphLanguageSupport implementation="dev.insight.callgraph.kotlin.KotlinCallGraphSupport"/>
+        <errorHandlingLanguageSupport implementation="dev.insight.review.errors.kotlin.KotlinErrorHandlingSupport"/>
     </extensions>
     <!-- K2 compatibility is declared once in plugin.xml, where the plugin structure check reads it. -->
 </idea-plugin>

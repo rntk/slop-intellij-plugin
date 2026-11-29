@@ -4,6 +4,7 @@ import dev.insight.callgraph.CallGraphLanguageSupport
 import dev.insight.callgraph.DiffBaseProvider
 import dev.insight.context.ContextAction
 import dev.insight.diff.ReviewDiffProvider
+import dev.insight.review.errors.ErrorHandlingLanguageSupport
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -97,6 +98,7 @@ class PluginDescriptorTest {
         assertEquals(
             mapOf(
                 CallGraphLanguageSupport.EP_NAME.name to CallGraphLanguageSupport::class.java.name,
+                ErrorHandlingLanguageSupport.EP_NAME.name to ErrorHandlingLanguageSupport::class.java.name,
                 DiffBaseProvider.EP_NAME.name to DiffBaseProvider::class.java.name,
                 ContextAction.EP_NAME.name to ContextAction::class.java.name,
                 ReviewDiffProvider.EP_NAME.name to ReviewDiffProvider::class.java.name,
