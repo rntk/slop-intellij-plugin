@@ -6,10 +6,11 @@ import com.intellij.navigation.NavigationItem
 import com.intellij.navigation.PsiElementNavigationItem
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.smartReadAction
+import com.intellij.openapi.components.Service
+import com.intellij.openapi.components.service
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectFileIndex
-import com.intellij.openapi.util.Key
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
@@ -40,15 +41,9 @@ object ProjectSymbols {
         filter: IdFilter? = if (ApplicationManager.getApplication()?.isUnitTestMode == true) null else IdFilter.getProjectIdFilter(project, false),
     ): SymbolNames =
         CachedValuesManager.getManager(project).getCachedValue(project) {
-            CachedValueProvider.Result.create(stableNames(project, collectNames(project, filter)), PsiModificationTracker.getInstance(project))
+            val names = project.service<ProjectSymbolNames>().stableNames(collectNames(project, filter))
+            CachedValueProvider.Result.create(names, PsiModificationTracker.getInstance(project))
         }
-
-    private fun stableNames(project: Project, names: Set<String>): SymbolNames {
-        project.getUserData(LAST_NAMES)?.takeIf { it.first == names }?.let { return it.second }
-        val next = if (names.isEmpty()) SymbolNames.NONE else SymbolNames { it in names }
-        project.putUserData(LAST_NAMES, names to next)
-        return next
-    }
 
     /**
      * Declarations named [name] in project sources, unordered and at most [limit]. The limit only bounds the scan; callers
@@ -121,5 +116,18 @@ object ProjectSymbols {
     }
 
     private const val MAX_CANDIDATES = 2_000
-    private val LAST_NAMES = Key.create<Pair<Set<String>, SymbolNames>>("insight.projectSymbolNames")
+}
+
+/** Keeps name identity across PSI invalidations for the lifetime of the plugin in this project. */
+@Service(Service.Level.PROJECT)
+internal class ProjectSymbolNames {
+    private var lastNames: Pair<Set<String>, SymbolNames>? = null
+
+    @Synchronized
+    fun stableNames(names: Set<String>): SymbolNames {
+        lastNames?.takeIf { it.first == names }?.let { return it.second }
+        val next = if (names.isEmpty()) SymbolNames.NONE else SymbolNames { it in names }
+        lastNames = names to next
+        return next
+    }
 }
