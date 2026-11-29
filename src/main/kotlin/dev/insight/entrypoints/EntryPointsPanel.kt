@@ -1,15 +1,13 @@
 package dev.insight.entrypoints
 
-import dev.insight.context.showFileContext
-
 import com.intellij.openapi.Disposable
-import com.intellij.openapi.application.EDT
-import com.intellij.openapi.application.runReadAction
+import com.intellij.openapi.application.readAction
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.platform.util.progress.reportRawProgress
 import com.intellij.ui.ColoredListCellRenderer
@@ -22,8 +20,10 @@ import dev.insight.agent.ToolInputException
 import dev.insight.agent.describeChatFailure
 import dev.insight.callgraph.APPLICATION_GRAPH_TOPIC
 import dev.insight.callgraph.ApplicationGraphListener
+import dev.insight.context.showFileContext
 import dev.insight.core.runCatchingReported
 import dev.insight.graph.CallGraphResult
+import dev.insight.ui.uiCoroutineScope
 import java.awt.BorderLayout
 import java.awt.FlowLayout
 import java.awt.event.KeyAdapter
@@ -40,6 +40,8 @@ internal class EntryPointsPanel(
     private val project: Project,
 ) : JPanel(BorderLayout(0, JBUI.scale(8))), Disposable {
     private val service = project.service<EntryPointService>()
+    private val scope = uiCoroutineScope(project, service.scope)
+    private var fileActionJob: Job? = null
     private var disposed = false
     /** The latest application graph, mirrored from the graph panel via the Application Graph topic. */
     private var latestGraph: CallGraphResult? = null
@@ -94,9 +96,9 @@ internal class EntryPointsPanel(
             add(details, BorderLayout.SOUTH)
             list.componentPopupMenu = javax.swing.JPopupMenu().apply {
                 add(javax.swing.JMenuItem("Context…").apply { addActionListener {
-                    val entry = list.selectedValue ?: return@addActionListener
-                    val file = runReadAction { try { ProjectFiles(project).resolve(entry.path) } catch (_: ToolInputException) { null } } ?: return@addActionListener
-                    showFileContext(project, file, entry.line, list)
+                    withSelectedFile { entry, file ->
+                        if (list.isShowing) showFileContext(project, file, entry.line, list)
+                    }
                 } })
             }
             list.addMouseListener(object : MouseAdapter() {
@@ -109,7 +111,7 @@ internal class EntryPointsPanel(
 
         private fun start() {
             if (disposed || job?.isActive == true) return
-            job = service.scope.launch(Dispatchers.EDT) {
+            job = scope.launch {
                 button.text = "Cancel ${api.label}"
                 status.text = "Finding entry points…"
                 status.toolTipText = null
@@ -155,15 +157,21 @@ internal class EntryPointsPanel(
         }
 
         private fun open() {
-            val entry = list.selectedValue ?: return
-            // resolve() queries the project file index, which requires a read action even on the EDT.
-            val file = runReadAction {
-                try { ProjectFiles(project).resolve(entry.path) } catch (_: ToolInputException) { null }
-            } ?: return
-            OpenFileDescriptor(project, file, entry.line - 1, 0).navigate(true)
+            withSelectedFile { entry, file -> OpenFileDescriptor(project, file, entry.line - 1, 0).navigate(true) }
         }
 
-        fun cancel() { job?.cancel() }
+        private fun withSelectedFile(action: (EntryPoint, VirtualFile) -> Unit) {
+            val entry = list.selectedValue ?: return
+            fileActionJob?.cancel()
+            fileActionJob = scope.launch {
+                val file = withContext(Dispatchers.Default) {
+                    readAction {
+                        try { ProjectFiles(project).resolve(entry.path) } catch (_: ToolInputException) { null }
+                    }
+                } ?: return@launch
+                if (!disposed && file.isValid) action(entry, file)
+            }
+        }
     }
 
     private class Renderer : ColoredListCellRenderer<EntryPoint>() {
@@ -178,5 +186,8 @@ internal class EntryPointsPanel(
         }
     }
 
-    override fun dispose() { disposed = true; llm.cancel(); decisions.cancel() }
+    override fun dispose() {
+        disposed = true
+        scope.cancel()
+    }
 }

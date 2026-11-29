@@ -5,17 +5,16 @@ import com.google.gson.JsonParser
 import com.intellij.ide.actions.RevealFileAction
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.PathManager
+import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.fileChooser.FileChooserFactory
 import com.intellij.openapi.fileChooser.FileSaverDescriptor
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.progress.ProgressIndicator
-import com.intellij.openapi.progress.ProgressManager
-import com.intellij.openapi.progress.Task
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
+import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.ui.ColoredTreeCellRenderer
 import com.intellij.ui.JBSplitter
 import com.intellij.ui.SimpleTextAttributes
@@ -28,6 +27,13 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.core.ApiExchange
 import dev.insight.core.ApiTrafficLog
+import dev.insight.core.describeFailure
+import dev.insight.core.runCatchingReported
+import dev.insight.ui.uiCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
 import java.awt.FlowLayout
 import java.awt.datatransfer.StringSelection
@@ -68,6 +74,7 @@ class ApiLogToolWindowFactory : ToolWindowFactory, DumbAware {
  * next to the raw text of the selected node. [log] is resolved off the EDT because it loads history from disk.
  */
 class ApiLogPanel(private val project: Project, log: () -> ApiTrafficLog) : JPanel(BorderLayout()), Disposable {
+    private val scope = uiCoroutineScope(project)
     private val root = DefaultMutableTreeNode()
     private val model = DefaultTreeModel(root)
     private val tree = Tree(model).apply {
@@ -94,9 +101,8 @@ class ApiLogPanel(private val project: Project, log: () -> ApiTrafficLog) : JPan
         add(JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
             border = JBUI.Borders.empty(4)
             add(button("Copy all", "Copy every exchange as JSON") { log ->
-                runLogTask("Copying API log") {
-                    val json = ApiTrafficLog.toPrettyJson(log.entries())
-                    SwingUtilities.invokeLater { if (!disposed) copy(json) }
+                runLogTask("Copying API log", onSuccess = ::copy) {
+                    ApiTrafficLog.toPrettyJson(log.entries())
                 }
             })
             add(button("Export…", "Save every exchange to a JSON file") { log -> export(log) })
@@ -130,21 +136,20 @@ class ApiLogPanel(private val project: Project, log: () -> ApiTrafficLog) : JPan
             }
         }, BorderLayout.CENTER)
         tree.addTreeSelectionListener { if (!refreshing) showSelection() }
-        runLogTask("Loading API log") {
-            val loaded = log()
-            SwingUtilities.invokeLater {
-                if (disposed) return@invokeLater
-                traffic = loaded
-                tree.emptyText.text = "No ${loaded.api} requests yet"
-                unsubscribe = loaded.subscribe { SwingUtilities.invokeLater { if (!disposed) refresh() } }
-                refresh()
-            }
-        }
+        runLogTask("Loading API log", onSuccess = ::showLog, task = log)
     }
 
     override fun dispose() {
         disposed = true
+        scope.cancel()
         unsubscribe?.invoke()
+    }
+
+    private fun showLog(log: ApiTrafficLog) {
+        traffic = log
+        tree.emptyText.text = "No ${log.api} requests yet"
+        unsubscribe = log.subscribe { SwingUtilities.invokeLater { if (!disposed) refresh() } }
+        refresh()
     }
 
     /** Rebuilds the tree, newest first, keeping which exchanges are unfolded and the selection. */
@@ -195,18 +200,17 @@ class ApiLogPanel(private val project: Project, log: () -> ApiTrafficLog) : JPan
         shownSelection = current
         val version = ++selectionVersion
         structured.show(null)
-        runLogTask("Preparing structured API log") {
+        runLogTask("Preparing structured API log", onSuccess = { value ->
+            if (selectionVersion == version) structured.show(value)
+        }) {
             val json = ApiTrafficLog.toJson(exchange)
-            val value = when (row.part) {
+            when (row.part) {
                 Part.EXCHANGE -> json
                 Part.REQUEST -> json.getAsJsonObject("request")
                 Part.RESPONSE -> JsonObject().apply {
                     json.get("response")?.let { add("response", it) }
                     exchange.error?.let { addProperty("error", it) }
                 }
-            }
-            SwingUtilities.invokeLater {
-                if (!disposed && selectionVersion == version) structured.show(value)
             }
         }
         val text = when (row.part) {
@@ -257,18 +261,19 @@ class ApiLogPanel(private val project: Project, log: () -> ApiTrafficLog) : JPan
         }
     }
 
-    /** Log parsing/serialization can involve large bodies; disk writes must finish once started. */
-    private fun runLogTask(title: String, task: () -> Unit) {
-        ProgressManager.getInstance().run(object : Task.Backgroundable(project, title, false) {
-            override fun run(indicator: ProgressIndicator) {
-                indicator.isIndeterminate = true
-                if (!disposed) task()
+    /** Keep progress non-cancellable so an in-flight disk operation can finish. */
+    private fun <T> runLogTask(title: String, onSuccess: (T) -> Unit = {}, task: () -> T) {
+        scope.launch {
+            runCatchingReported(LOG, title) {
+                withBackgroundProgress(project, title, cancellable = false) {
+                    withContext(Dispatchers.IO) { task() }
+                }
+            }.onSuccess {
+                if (!disposed) onSuccess(it)
+            }.onFailure {
+                if (!disposed) Messages.showErrorDialog(project, describeFailure(it), title)
             }
-
-            override fun onThrowable(error: Throwable) {
-                if (!disposed) Messages.showErrorDialog(project, error.message ?: error.javaClass.simpleName, title)
-            }
-        })
+        }
     }
 
     private fun reveal(directory: Path) {
@@ -318,6 +323,7 @@ class ApiLogPanel(private val project: Project, log: () -> ApiTrafficLog) : JPan
     }
 
     private companion object {
+        val LOG = logger<ApiLogPanel>()
         val TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault())
 
         fun formatDuration(ms: Long) = if (ms < 1000) "$ms ms" else "%.1f s".format(ms / 1000.0)

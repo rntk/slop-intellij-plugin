@@ -41,7 +41,7 @@ internal class CodeOutlines(private val project: Project, private val parent: Di
                 LOG.warn("Could not outline ${file.path}", e)
                 SourceOutline.EMPTY
             }
-        }.expireWith(parent).coalesceBy(this, key).finishOnUiThread(ModalityState.any()) { outline ->
+        }.expireWith(parent).coalesceBy(this, key).finishOnUiThread(ModalityState.defaultModalityState()) { outline ->
             cache[key] = outline
             waiting.remove(key)?.forEach { it() }
         }.submit(AppExecutorUtil.getAppExecutorService())

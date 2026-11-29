@@ -53,7 +53,7 @@ internal class WallHighlights<K>(private val scope: CoroutineScope, private val 
             }
         }
         if (pending.isEmpty() || worker?.isActive == true) return
-        worker = scope.launch(ModalityState.any().asContextElement()) {
+        worker = scope.launch(ModalityState.defaultModalityState().asContextElement()) {
             while (pending.isNotEmpty()) {
                 ensureActive()
                 val (key, request) = pending.entries.first()

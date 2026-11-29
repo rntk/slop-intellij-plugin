@@ -356,7 +356,7 @@ internal class WallView(
     private val schemeConnection = highlighter?.let {
         ApplicationManager.getApplication()?.messageBus?.connect()?.apply {
             subscribe(EditorColorsManager.TOPIC, EditorColorsListener {
-                ApplicationManager.getApplication().invokeLater({ if (!disposed) rehighlight() }, ModalityState.any())
+                ApplicationManager.getApplication().invokeLater({ if (!disposed) rehighlight() }, ModalityState.stateForComponent(surface))
             })
         }
     }
