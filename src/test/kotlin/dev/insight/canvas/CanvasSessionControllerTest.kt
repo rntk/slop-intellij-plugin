@@ -574,7 +574,9 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
 
     fun testRootSectionsMatchCardOrderAndSummaryRunsOnlyOnClick() {
         val file = myFixture.configureByText("Flow.java", source)
-        val store = CanvasSessionStore(Files.createTempDirectory("canvas-root-summary"))
+        val storeDir = Files.createTempDirectory("canvas-root-summary")
+        Disposer.register(testRootDisposable) { storeDir.toFile().deleteRecursively() }
+        val store = CanvasSessionStore(storeDir)
         val calls = java.util.concurrent.atomic.AtomicInteger()
         val services = CanvasSessionServices(store, { {
             calls.incrementAndGet()
@@ -685,6 +687,7 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
     fun testTheRootFileChatsLikeACardBeforeAnyCardIsOpen() {
         val file = myFixture.configureByText("Flow.java", source)
         val directory = Files.createTempDirectory("canvas-sessions")
+        Disposer.register(testRootDisposable) { directory.toFile().deleteRecursively() }
         val store = CanvasSessionStore(directory)
         val asked = java.util.Collections.synchronizedList(mutableListOf<Pair<String?, String>>())
         val services = CanvasSessionServices(store, { { Completion("Summary", finishReason = FinishReason.COMPLETE) } },
@@ -738,6 +741,7 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
     fun testPanelOpensCardsSummarizesChatsAndSavesTheSession() {
         val file = myFixture.configureByText("Flow.java", source)
         val directory = Files.createTempDirectory("canvas-sessions")
+        Disposer.register(testRootDisposable) { directory.toFile().deleteRecursively() }
         val store = CanvasSessionStore(directory)
         val asked = java.util.Collections.synchronizedList(mutableListOf<List<ChatMessage>>())
         val slowReply = CompletableDeferred<Unit>()

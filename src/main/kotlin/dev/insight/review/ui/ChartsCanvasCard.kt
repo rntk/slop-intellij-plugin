@@ -84,6 +84,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private val LOG = logger<ChartsCanvasCard>()
+
 /** The scope's folder and file tree and its available summaries. */
 internal data class ChartsCard(
     val summarySnapshot: ReviewSummarySnapshot,
@@ -637,7 +639,7 @@ internal class ChartsCanvasCard(
         throw e
     } catch (e: Exception) {
         if (e is ControlFlowException) throw e
-        logger<ChartsCanvasCard>().warn("Could not resolve code connections for $path", e)
+        LOG.warn("Could not resolve code connections for $path", e)
         TreeConnectionSelection(path, message = "Could not resolve code connections. See the IDE log.")
     }
 
@@ -820,7 +822,7 @@ internal class ChartsCanvasCard(
                 throw e
             } catch (e: Exception) {
                 if (e is ControlFlowException) throw e
-                logger<ChartsCanvasCard>().warn("Could not resolve linked files for $path", e)
+                LOG.warn("Could not resolve linked files for $path", e)
                 TreeFocusSelection(path, directory, message = "Could not resolve linked files. See the IDE log.")
             }
             if (isActive) showTreeFocus(selection)
@@ -959,7 +961,7 @@ internal class ChartsCanvasCard(
             actions.search()
         } catch (e: Exception) {
             if (e is CancellationException || e is ControlFlowException) throw e
-            logger<ChartsCanvasCard>().warn("Could not start the Charts search", e)
+            LOG.warn("Could not start the Charts search", e)
             view.searchStatus = "The search could not start. See the IDE log."
             return refresh()
         }
@@ -980,7 +982,7 @@ internal class ChartsCanvasCard(
                 }
             } catch (e: Exception) {
                 if (e is CancellationException || e is ControlFlowException) throw e
-                logger<ChartsCanvasCard>().warn("Charts search failed", e)
+                LOG.warn("Charts search failed", e)
                 view.searchStatus = "The search failed: ${e.message ?: e.javaClass.simpleName}"
             } finally {
                 view.searchRunning = false
@@ -1087,7 +1089,7 @@ internal class ChartsCanvasCard(
                 symbolErrors[key] = e.message ?: "The summary failed."
             } catch (e: Exception) {
                 if (e is CancellationException || e is ControlFlowException) throw e
-                logger<ChartsCanvasCard>().warn("Could not load or summarize ${source.path}", e)
+                LOG.warn("Could not load or summarize ${source.path}", e)
                 symbolErrors[key] = "The summary failed. See the IDE log."
             } finally {
                 pendingSymbols.remove(key)

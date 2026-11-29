@@ -41,6 +41,8 @@ import javax.swing.ListSelectionModel
 import javax.swing.Timer
 import javax.swing.event.DocumentEvent
 
+private val LOG = logger<CanvasSessionsPanel>()
+
 internal const val CANVAS_SESSIONS_WINDOW = "Canvas Sessions"
 
 class CanvasSessionsToolWindowFactory : ToolWindowFactory, DumbAware {
@@ -201,7 +203,7 @@ internal class CanvasSessionsPanel(private val project: Project) : JPanel(Border
                 }
             } catch (e: Throwable) {
                 if (e is CancellationException || e is ControlFlowException) throw e
-                logger<CanvasSessionsPanel>().warn("Could not open canvas session ${entry.id}", e)
+                LOG.warn("Could not open canvas session ${entry.id}", e)
                 status.text = "Could not open session. See the IDE log."
             } finally {
                 opening = false

@@ -14,6 +14,7 @@ import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.platform.ide.progress.withBackgroundProgress
@@ -52,12 +53,31 @@ import javax.swing.tree.DefaultMutableTreeNode
 import javax.swing.tree.DefaultTreeModel
 import javax.swing.tree.TreePath
 
-/** Application-wide raw traffic logs, stored under the IDE log directory so they survive restarts. */
+/**
+ * Application-wide raw traffic logs, stored under the IDE system directory so they survive restarts.
+ *
+ * The bodies hold full prompts and responses, including project source code, so they deliberately do not live under
+ * the IDE log directory: users zip that folder and attach it to bug reports.
+ */
 object ApiLogs {
-    val directory: Path get() = Path.of(PathManager.getLogPath(), "insight-api")
+    private val LOG = logger<ApiLogs>()
+
+    val directory: Path get() = Path.of(PathManager.getSystemPath(), "insight-api")
     // LLM bodies carry whole prompts and tool schemas, so keep a shorter history.
-    val llm: ApiTrafficLog by lazy { ApiTrafficLog("LLM", directory.resolve("llm.jsonl"), maxEntries = 300) }
-    val decisions: ApiTrafficLog by lazy { ApiTrafficLog("Decisions", directory.resolve("decisions.jsonl")) }
+    val llm: ApiTrafficLog by lazy { legacyCleanup; ApiTrafficLog("LLM", directory.resolve("llm.jsonl"), maxEntries = 300) }
+    val decisions: ApiTrafficLog by lazy { legacyCleanup; ApiTrafficLog("Decisions", directory.resolve("decisions.jsonl")) }
+
+    // Runs with the first log load (off the EDT, like the file reads), not on object init, which the panel triggers on the EDT.
+    private val legacyCleanup by lazy { deleteLegacyDirectory(Path.of(PathManager.getLogPath(), "insight-api")) }
+
+    /** Earlier versions wrote the logs under the IDE log directory; remove them once, without migrating. Never throws. */
+    internal fun deleteLegacyDirectory(legacy: Path) {
+        try {
+            if (Files.exists(legacy) && !FileUtil.delete(legacy.toFile())) LOG.warn("Could not delete legacy API traffic logs $legacy")
+        } catch (e: Exception) {
+            LOG.warn("Could not delete legacy API traffic logs $legacy", e)
+        }
+    }
 }
 
 class ApiLogToolWindowFactory : ToolWindowFactory, DumbAware {
@@ -137,6 +157,12 @@ class ApiLogPanel(private val project: Project, log: () -> ApiTrafficLog) : JPan
                 }, BorderLayout.CENTER)
             }
         }, BorderLayout.CENTER)
+        add(JBLabel("Full request and response bodies (including code sent to the model) are stored locally in ${ApiLogs.directory}; " +
+            "credentials are redacted. Use Clear to delete.").apply {
+            componentStyle = UIUtil.ComponentStyle.SMALL
+            foreground = JBUI.CurrentTheme.ContextHelp.FOREGROUND
+            border = JBUI.Borders.empty(2, 6)
+        }, BorderLayout.SOUTH)
         tree.addTreeSelectionListener { if (!refreshing) showSelection() }
         runLogTask("Loading API log", onSuccess = ::showLog, task = log)
     }
