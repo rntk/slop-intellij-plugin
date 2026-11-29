@@ -73,7 +73,7 @@ class DiffReviewToolWindowFactory : ToolWindowFactory, DumbAware {
     }
 }
 
-/** Tools → Open Diff Review: opens the hub in the editor area; the tool window stays hidden until a chat is opened. */
+/** Opens the hub in the editor area. The tool window stays hidden until a chat is opened. */
 class OpenDiffReviewAction : DumbAwareAction() {
     override fun getActionUpdateThread() = ActionUpdateThread.BGT
     override fun update(e: AnActionEvent) { e.presentation.isEnabledAndVisible = e.project != null }

@@ -21,8 +21,8 @@ import javax.swing.JTextArea
 
 /**
  * A review panel's hub in the editor area, "Diff Review: Views": the review tabs strip, where each tab shows its scope and
- * the tiles of its views (see [ReviewTab]), with a New tab button above it. The tool window's stripe button and Tools → Open
- * Diff/Code Review open this page; the side panel itself holds only the selected tab's chat.
+ * the tiles of its views (see [ReviewTab]), with a New tab button above it. The tool window's stripe button and the Open
+ * Diff/Code Review actions open this page; the side panel itself holds only the selected tab's chat.
  */
 internal class ReviewHubScreen(
     private val project: Project,

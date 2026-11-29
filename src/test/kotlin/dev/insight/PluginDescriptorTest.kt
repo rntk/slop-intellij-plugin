@@ -1,5 +1,9 @@
 package dev.insight
 
+import dev.insight.callgraph.CallGraphLanguageSupport
+import dev.insight.callgraph.DiffBaseProvider
+import dev.insight.context.ContextAction
+import dev.insight.diff.ReviewDiffProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -9,11 +13,6 @@ import java.util.Locale
 import java.util.ResourceBundle
 import javax.xml.parsers.DocumentBuilderFactory
 
-/**
- * Guards the K2-compatibility declaration required by `verifyPluginStructure`:
- * a plugin that depends on `org.jetbrains.kotlin` must declare
- * `supportsKotlinPluginMode` in the main `plugin.xml`.
- */
 class PluginDescriptorTest {
     @Test fun `settings and action labels resolve from their declared resource bundles`() {
         val descriptor = loadDescriptor("plugin.xml")
@@ -24,13 +23,30 @@ class PluginDescriptorTest {
         assertEquals("Insight Chat", settingsBundle.getString(configurable.getAttribute("key")))
 
         val actions = childElements(descriptor).single { it.tagName == "actions" }
-        val actionBundle = ResourceBundle.getBundle(actions.getAttribute("resource-bundle"), Locale.ROOT)
-        for (action in childElements(actions).filter { it.tagName == "action" }) {
+        val bundleName = childElements(descriptor).single { it.tagName == "resource-bundle" }.textContent.trim()
+        val pluginBundle = ResourceBundle.getBundle(bundleName, Locale.ROOT)
+        val actionBundle = ResourceBundle.getBundle(actions.getAttribute("resource-bundle").ifBlank { bundleName }, Locale.ROOT)
+        for (action in descendants(actions).filter { it.tagName == "action" }) {
             val id = action.getAttribute("id")
             for (attribute in listOf("text", "description")) {
                 assertFalse("$id must use its resource bundle for $attribute", action.hasAttribute(attribute))
                 assertTrue("$id has an empty $attribute", actionBundle.getString("action.$id.$attribute").isNotBlank())
             }
+        }
+        for (group in descendants(actions).filter { it.tagName == "group" }) {
+            val id = group.getAttribute("id")
+            assertFalse("$id must use its resource bundle for text", group.hasAttribute("text"))
+            assertTrue("$id has an empty text", actionBundle.getString("group.$id.text").isNotBlank())
+        }
+        for (window in descendants(descriptor).filter { it.tagName == "toolWindow" }) {
+            val id = window.getAttribute("id")
+            val key = "toolwindow.stripe.${id.replace(' ', '_')}"
+            assertTrue("$id has an empty stripe title", pluginBundle.getString(key).isNotBlank())
+        }
+        for (group in descendants(descriptor).filter { it.tagName == "notificationGroup" }) {
+            val bundle = ResourceBundle.getBundle(group.getAttribute("bundle").ifBlank { bundleName }, Locale.ROOT)
+            val id = group.getAttribute("id")
+            assertTrue("$id has an empty display name", bundle.getString(group.getAttribute("key")).isNotBlank())
         }
         assertEquals("Open Prompt Constructor", actionBundle.getString("action.Insight.OpenPromptConstructor.text"))
     }
@@ -40,10 +56,53 @@ class PluginDescriptorTest {
         val window = childElements(descriptor).filter { it.tagName == "extensions" }
             .flatMap { childElements(it) }.single { it.tagName == "toolWindow" && it.getAttribute("id") == "Prompt Constructor" }
         assertEquals("dev.insight.prompts.PromptConstructorToolWindowFactory", window.getAttribute("factoryClass"))
-        val action = childElements(descriptor).filter { it.tagName == "actions" }
-            .flatMap { childElements(it) }.single { it.getAttribute("id") == "Insight.OpenPromptConstructor" }
+        val action = descendants(descriptor).single { it.getAttribute("id") == "Insight.OpenPromptConstructor" }
         assertEquals("dev.insight.prompts.OpenPromptConstructorAction", action.getAttribute("class"))
-        assertEquals("ToolsMenu", childElements(action).single().getAttribute("group-id"))
+        val group = descendants(descriptor).single { it.getAttribute("id") == "Insight.ToolsMenu" }
+        assertEquals("ToolsMenu", childElements(group).single { it.tagName == "add-to-group" }.getAttribute("group-id"))
+        assertEquals("Insight.ToolsMenu", childElements(action).single().getAttribute("group-id"))
+    }
+
+    @Test fun `descriptor files and classes resolve`() {
+        val descriptor = loadDescriptor("plugin.xml")
+        val optionalDescriptors = childElements(descriptor)
+            .filter { it.tagName == "depends" && it.hasAttribute("config-file") }
+            .map {
+                val file = it.getAttribute("config-file")
+                assertEquals("$file must belong to an optional dependency", "true", it.getAttribute("optional"))
+                file to loadDescriptor(file)
+            }
+
+        for ((file, root) in sequenceOf("plugin.xml" to descriptor) + optionalDescriptors) {
+            for (element in descendants(root)) {
+                for (attribute in listOf("implementation", "factoryClass", "class", "instance", "interface")) {
+                    if (!element.hasAttribute(attribute)) continue
+                    val name = element.getAttribute(attribute)
+                    try {
+                        Class.forName(name, false, javaClass.classLoader)
+                    } catch (error: ClassNotFoundException) {
+                        throw AssertionError("$file <${element.tagName}> $attribute references missing class $name", error)
+                    } catch (error: LinkageError) {
+                        throw AssertionError("$file <${element.tagName}> $attribute cannot link class $name", error)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun `extension point names and interfaces match their Kotlin declarations`() {
+        val points = descendants(loadDescriptor("plugin.xml")).filter { it.tagName == "extensionPoint" }.toList()
+        val declared = points.associate { it.getAttribute("qualifiedName") to it.getAttribute("interface") }
+        assertEquals(points.size, declared.size)
+        assertEquals(
+            mapOf(
+                CallGraphLanguageSupport.EP_NAME.name to CallGraphLanguageSupport::class.java.name,
+                DiffBaseProvider.EP_NAME.name to DiffBaseProvider::class.java.name,
+                ContextAction.EP_NAME.name to ContextAction::class.java.name,
+                ReviewDiffProvider.EP_NAME.name to ReviewDiffProvider::class.java.name,
+            ),
+            declared,
+        )
     }
 
     private fun loadDescriptor(name: String): Element =
@@ -59,6 +118,9 @@ class PluginDescriptorTest {
         (0 until element.childNodes.length).asSequence()
             .map { element.childNodes.item(it) }
             .filterIsInstance<Element>()
+
+    private fun descendants(element: Element): Sequence<Element> =
+        childElements(element).flatMap { sequenceOf(it) + descendants(it) }
 
     /** All `supportsKotlinPluginMode` declarations, each paired with its descriptor file name. */
     private fun kotlinModeDeclarations(): List<Pair<String, Element>> =
