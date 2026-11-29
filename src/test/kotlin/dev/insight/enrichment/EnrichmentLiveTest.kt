@@ -19,7 +19,7 @@ import kotlinx.coroutines.runBlocking
 
 /**
  * Enriches this plugin's own sources against the live servers and writes `build/enrichment-report.json` for review.
- * Does nothing unless `INSIGHT_LIVE=1`; `INSIGHT_LLM_URL`, `INSIGHT_ENDPOINT`, and `INSIGHT_DECISIONS_KEY` override the local defaults.
+ * Excluded from the Gradle test task unless `INSIGHT_LIVE=1` (platform tests are JUnit 3 style and cannot skip); `INSIGHT_LLM_URL`, `INSIGHT_ENDPOINT`, and `INSIGHT_DECISIONS_KEY` override the local defaults.
  * Judgments are cached in `build/enrichment-cache.json`, so reruns are fast.
  */
 class EnrichmentLiveTest : LightJavaCodeInsightFixtureTestCase() {
@@ -39,7 +39,6 @@ class EnrichmentLiveTest : LightJavaCodeInsightFixtureTestCase() {
     }
 
     fun `test enriches the plugin's own sources`() {
-        if (System.getenv("INSIGHT_LIVE") != "1") return // Platform tests are JUnit 3 style, where assumptions fail instead of skipping.
         myFixture.copyDirectoryToProject("dev/insight", "dev/insight")
         val result = ProjectGraphAnalyzer.build(project)
         val facts = SymbolFactsExtractor.extract(project, result)

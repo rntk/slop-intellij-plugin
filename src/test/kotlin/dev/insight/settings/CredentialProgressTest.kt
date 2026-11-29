@@ -1,10 +1,21 @@
 package dev.insight.settings
 
 import com.intellij.openapi.application.ApplicationManager
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.testFramework.ApplicationRule
+import com.intellij.testFramework.runInEdtAndWait
+import org.junit.Assert.*
+import org.junit.ClassRule
+import org.junit.Test
 
-class CredentialProgressTest : BasePlatformTestCase() {
-    fun testCredentialOperationRunsOffEdt() {
+class CredentialProgressTest {
+    companion object {
+        @ClassRule
+        @JvmField
+        val application = ApplicationRule()
+    }
+
+    @Test
+    fun testCredentialOperationRunsOffEdt() = runInEdtAndWait {
         assertTrue(ApplicationManager.getApplication().isDispatchThread)
         var operationWasOnEdt = true
         withCredentialProgress("Testing credential operation") {

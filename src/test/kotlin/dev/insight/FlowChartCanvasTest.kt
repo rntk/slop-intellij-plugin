@@ -1,14 +1,15 @@
 package dev.insight
 
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.callgraph.*
 import dev.insight.graph.*
 import java.awt.Point
 import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
 import javax.swing.JMenuItem
+import org.junit.Assert.*
+import org.junit.Test
 
-class FlowChartCanvasTest : BasePlatformTestCase() {
+class FlowChartCanvasTest {
     /** 0 → 1 → (2, 3); 0 → 4; callers 5 → 0 and 6 → 0; 5 → 8; 7 → 5 → 7. */
     private fun source(): FlowSource {
         val edges = listOf(0 to 1, 1 to 2, 1 to 3, 0 to 4, 5 to 0, 6 to 0, 5 to 8, 7 to 5, 5 to 7).map { (from, to) -> CallGraphEdge(from, to) }
@@ -44,6 +45,7 @@ class FlowChartCanvasTest : BasePlatformTestCase() {
 
     private fun centre(bounds: java.awt.Rectangle) = Point(bounds.centerX.toInt(), bounds.centerY.toInt())
 
+    @Test
     fun `test entrypoint updates reserve label space and preserve chart navigation`() {
         val source = source()
         val canvas = canvas()
@@ -68,6 +70,7 @@ class FlowChartCanvasTest : BasePlatformTestCase() {
         assertEquals(1, canvas.selectedNode)
     }
 
+    @Test
     fun `test chat menu captures cards callers and connectors at the current zoom`() {
         val targets = mutableListOf<FlowChatTarget>()
         val canvas = FlowChartCanvas({}, {}, onToChat = { targets += it }).apply {
@@ -94,6 +97,7 @@ class FlowChartCanvasTest : BasePlatformTestCase() {
         assertEquals(5, targets.single().owner)
     }
 
+    @Test
     fun `test region chat scopes keep their owning function and occurrence evidence`() {
         val sites = listOf(CallSite(1, 10), CallSite(2, 20))
         val source = FlowSource(mapOf(0 to listOf(CallGraphEdge(0, 1), CallGraphEdge(0, 2))), emptyMap(),
@@ -115,6 +119,7 @@ class FlowChartCanvasTest : BasePlatformTestCase() {
         assertEquals(sites, target.region.sites)
     }
 
+    @Test
     fun `test decision and branch connectors retain owner instead of a nearby callee`() {
         val frame = ControlFrame(ControlKind.BRANCH, 10, 12, "ready")
         val canvas = FlowChartCanvas({}, {}, onToChat = {}).apply {
@@ -136,6 +141,7 @@ class FlowChartCanvasTest : BasePlatformTestCase() {
         assertTrue(branchLines.all { canvas.geometry!!.chatTargets[it]!!.owner == 0 })
     }
 
+    @Test
     fun `test painting leaves the layout unchanged`() {
         val canvas = canvas()
         canvas.toggleCalls(1)
@@ -146,6 +152,7 @@ class FlowChartCanvasTest : BasePlatformTestCase() {
         assertEquals(before.size, canvas.geometry!!.size)
     }
 
+    @Test
     fun `test an added function shows its direct calls and is selected`() {
         val canvas = canvas()
         assertEquals(setOf(0, 1, 4), canvas.nodes())
@@ -153,6 +160,7 @@ class FlowChartCanvasTest : BasePlatformTestCase() {
         assertEquals("Flow", canvas.chart!!.lanes.single().title)
     }
 
+    @Test
     fun `test clicking a card selects it, a double click opens it and arrows step through the chart`() {
         val opened = mutableListOf<Int>()
         val canvas = canvas(opened)
@@ -167,6 +175,7 @@ class FlowChartCanvasTest : BasePlatformTestCase() {
         assertEquals(0, canvas.step(-10))
     }
 
+    @Test
     fun `test the calls pill shows and hides calls, and a hidden selection is cleared`() {
         val canvas = canvas()
         val closed = canvas.geometry!!
@@ -179,6 +188,7 @@ class FlowChartCanvasTest : BasePlatformTestCase() {
         assertNull(canvas.selectedNode)
     }
 
+    @Test
     fun `test callers open level by level and a caller opens its own calls on the same chart`() {
         val canvas = canvas()
         click(canvas, centre(canvas.pill(0, callers = true).bounds))
@@ -205,6 +215,7 @@ class FlowChartCanvasTest : BasePlatformTestCase() {
         paint(canvas)
     }
 
+    @Test
     fun `test a function opened in a new column heads it and is a reference in the first`() {
         val canvas = canvas()
         canvas.add(FlowStart(4))
@@ -220,6 +231,7 @@ class FlowChartCanvasTest : BasePlatformTestCase() {
         assertTrue(canvas.geometry!!.shapes.none { it is FlowRefBox })
     }
 
+    @Test
     fun `test the board and selection survive a new source and a rebuilt graph`() {
         val canvas = canvas()
         canvas.toggleCalls(1)
@@ -244,6 +256,7 @@ class FlowChartCanvasTest : BasePlatformTestCase() {
         assertNull(canvas.selectedNode)
     }
 
+    @Test
     fun `test compact cards expand on click retain evidence and collapse with the frame pill`() {
         val sites = listOf(CallSite(1, 10), CallSite(2, 20), CallSite(1, 30))
         val candidate = FlowRegionEvidence(0, sites)
@@ -283,6 +296,7 @@ class FlowChartCanvasTest : BasePlatformTestCase() {
         paint(canvas)
     }
 
+    @Test
     fun `test scenes render typed links badges dimming and caption and explain links in tooltips`() {
         val canvas = canvas()
         canvas.toggleCallers(0)
@@ -307,6 +321,7 @@ class FlowChartCanvasTest : BasePlatformTestCase() {
         assertEquals(saved.board, canvas.board)
     }
 
+    @Test
     fun `test group boxes cluster per column and around contiguous members and never take clicks`() {
         val canvas = canvas()
         canvas.add(FlowStart(5))
@@ -336,6 +351,7 @@ class FlowChartCanvasTest : BasePlatformTestCase() {
         assertEquals(1, canvas.selectedNode)
     }
 
+    @Test
     fun `test externals snippets and link chips are stacked without overlapping cards or each other`() {
         val canvas = canvas()
         val snippet = SceneSnippet(1, 3, 5, "the write", "src/Service.kt", listOf("\tif (ready) {", "\t\tsave(it)", "\t}"), "hash")
@@ -368,6 +384,7 @@ class FlowChartCanvasTest : BasePlatformTestCase() {
         assertNull(canvas.overlay)
     }
 
+    @Test
     fun `test fitScene adjusts zoom when the scene is larger than the viewport`() {
         val canvas = canvas()
         canvas.add(FlowStart(5))

@@ -5,7 +5,6 @@ import dev.insight.review.SummaryNode
 import dev.insight.review.SummarySegment
 import dev.insight.review.SummarySource
 import dev.insight.review.summarize
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.review.ChatFocus
 import dev.insight.review.ContextSummaryLauncher
 import dev.insight.review.ContextSummaryRequest
@@ -33,8 +32,10 @@ import dev.insight.review.ui.SummaryCanvasActions
 import dev.insight.review.ui.TopicCanvasActions
 import dev.insight.review.ui.TopicsCard
 import dev.insight.review.ui.selectionMenu
+import org.junit.Assert.*
+import org.junit.Test
 
-class ContextSummariesTest : BasePlatformTestCase() {
+class ContextSummariesTest {
     private val files = listOf("app/a.kt", "app/b.kt", "docs/c.kt", "docs/d.kt").map {
         ReviewFile(it, "/repo/$it", null, "modified", "-old\n+new\n", "1")
     }
@@ -94,6 +95,7 @@ class ContextSummariesTest : BasePlatformTestCase() {
     }
 
     // Tree renders claim occurrences; its branch and diff interactions are covered by SummaryTreeViewTest.
+    @Test
     fun testEntryActionsSelectScopeAndPassInstructionsInEveryLayout() {
         for (mode in ReviewSummariesMode.entries.filter { it != ReviewSummariesMode.DIFF && it != ReviewSummariesMode.TREE }) {
             val launcher = ContextLauncher()
@@ -123,6 +125,7 @@ class ContextSummariesTest : BasePlatformTestCase() {
         }
     }
 
+    @Test
     fun testResummarizeAllIncludesFoldedDescendantsAndCanBeCancelled() {
         val launcher = ContextLauncher()
         val canvas = canvas(launcher)
@@ -147,6 +150,7 @@ class ContextSummariesTest : BasePlatformTestCase() {
         } finally { canvas.dispose() }
     }
 
+    @Test
     fun testTopicFileChatKeepsItsDisplayedAncestry() {
         val topics = ReviewTopics(files, files.associate { it.path to "Storage > Wallet" })
         val topicTree = buildTopicSummaryTree(topics)
@@ -173,6 +177,7 @@ class ContextSummariesTest : BasePlatformTestCase() {
         } finally { canvas.dispose() }
     }
 
+    @Test
     fun testTopicHierarchyEntriesFillAndResummarizeOneTopic() {
         val topics = ReviewTopics(files, mapOf("app/a.kt" to "Storage > Wallet", "app/b.kt" to "Storage > Wallet",
             "docs/c.kt" to "UI", "docs/d.kt" to "UI"))
@@ -221,6 +226,7 @@ class ContextSummariesTest : BasePlatformTestCase() {
         } finally { canvas.dispose() }
     }
 
+    @Test
     fun testTopicAndVersionRunsExcludeEachOtherIncludingStaleMenus() {
         val launcher = ContextLauncher()
         val canvas = NoteCanvas({}, {}, summaryActions = SummaryCanvasActions(contextSummaries = launcher), topicActions = TopicCanvasActions(saveTopicSummaries = { _, _ -> }))
@@ -255,6 +261,7 @@ class ContextSummariesTest : BasePlatformTestCase() {
         } finally { canvas.dispose() }
     }
 
+    @Test
     fun testLeavesHaveOnlyOneResummaryAction() {
         val actions = ChangeSummaryActions({}, {}, {}, {}, resummarize = { _, _ -> })
         for (node in tree.nodes) {
@@ -265,6 +272,7 @@ class ContextSummariesTest : BasePlatformTestCase() {
         }
     }
 
+    @Test
     fun testContextVersionsKeepOriginalSwitchPerTabAndDeleteAcrossTabs() {
         val launcher = ContextLauncher()
         val canvas = canvas(launcher)
@@ -298,6 +306,7 @@ class ContextSummariesTest : BasePlatformTestCase() {
         } finally { canvas.dispose() }
     }
 
+    @Test
     fun testDeletingRunningVersionCancelsAndIgnoresLateResults() {
         val launcher = ContextLauncher()
         val canvas = canvas(launcher)
@@ -314,6 +323,7 @@ class ContextSummariesTest : BasePlatformTestCase() {
         } finally { canvas.dispose() }
     }
 
+    @Test
     fun testSourceChangesCancelRewriteAndLateResultsCannotReplaceNewSnapshot() {
         val launcher = ContextLauncher()
         val canvas = canvas(launcher)
@@ -330,6 +340,7 @@ class ContextSummariesTest : BasePlatformTestCase() {
         } finally { canvas.dispose() }
     }
 
+    @Test
     fun testFailedRewriteKeepsOriginalAndAllowsAnotherVersion() {
         val launcher = ContextLauncher()
         val canvas = canvas(launcher)

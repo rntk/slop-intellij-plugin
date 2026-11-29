@@ -22,12 +22,7 @@ class PromptConstructorPanelTest : BasePlatformTestCase() {
         val panel = PromptConstructorPanel(project)
         try {
             val refresh = descendants(panel).filterIsInstance<JButton>().single { it.text == "Refresh" }
-            val deadline = System.nanoTime() + 10_000_000_000L
-            while (!refresh.isEnabled && System.nanoTime() < deadline) {
-                PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
-                Thread.sleep(10)
-            }
-            assertTrue("Library should load", refresh.isEnabled)
+            PlatformTestUtil.waitWithEventsDispatching("Library should load", { refresh.isEnabled }, 10)
             val list = descendants(panel).filterIsInstance<JList<*>>().single()
             assertEquals(1, list.model.size)
             list.selectedIndex = 0

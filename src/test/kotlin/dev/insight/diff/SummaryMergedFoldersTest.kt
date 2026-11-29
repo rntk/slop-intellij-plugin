@@ -1,7 +1,6 @@
 package dev.insight.diff
 
 import dev.insight.review.summarize
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummariesMode
 import dev.insight.review.SummaryKind
@@ -20,8 +19,10 @@ import dev.insight.review.ui.SummaryWord
 import dev.insight.review.ui.summaryNodeTitle
 import dev.insight.review.ui.levelsBelow
 import dev.insight.review.ui.selectSummariesMode
+import org.junit.Assert.*
+import org.junit.Test
 
-class SummaryMergedFoldersTest : BasePlatformTestCase() {
+class SummaryMergedFoldersTest {
     private fun file(path: String) = ReviewFile(path, "/repo/$path", null, "modified", "-old\n+new\n", "1")
     private val files get() = listOf("src/main/kotlin/dev/insight/a.kt", "src/main/kotlin/dev/insight/b.kt", "README.md").map(::file)
 
@@ -33,6 +34,7 @@ class SummaryMergedFoldersTest : BasePlatformTestCase() {
             .summarize(mapOf(tree.root.id to "Everything."))
     }
 
+    @Test
     fun testChainOfSingleFoldersShowsAsItsLastFolder() {
         val tree = summaries().tree
         fun node(path: String) = tree.nodes.single { it.kind == SummaryKind.DIRECTORY && it.path == path }
@@ -50,6 +52,7 @@ class SummaryMergedFoldersTest : BasePlatformTestCase() {
         assertEquals(2, ChangeSummariesViewState.branchLevels(tree))
     }
 
+    @Test
     fun testOutlineShowsOneEntryAndOneSummaryForTheChain() {
         val summaries = summaries()
         val canvas = NoteCanvas({}, {}).apply { setSize(1600, 900) }
@@ -65,6 +68,7 @@ class SummaryMergedFoldersTest : BasePlatformTestCase() {
         } finally { canvas.dispose() }
     }
 
+    @Test
     fun testLevelsAndTraceCandidatesSkipMergedFolders() {
         val summaries = summaries()
         val tree = summaries.tree
@@ -78,6 +82,7 @@ class SummaryMergedFoldersTest : BasePlatformTestCase() {
         assertEquals(listOf(insight.id to 1), candidates.filter { tree[it.id].kind == SummaryKind.DIRECTORY }.map { it.id to it.levelsBelow })
     }
 
+    @Test
     fun testFuzzyMatchInMergedAncestorKeepsItsDisplayedFolder() {
         val initial = summaries()
         val tree = initial.tree
@@ -102,6 +107,7 @@ class SummaryMergedFoldersTest : BasePlatformTestCase() {
         } finally { canvas.dispose() }
     }
 
+    @Test
     fun testExplorerRefreshNormalizesMergedAndNewlyUnmergedBreadcrumbs() {
         val initial = buildSummaryTree(listOf(file("src/a.kt"), file("src/nested/b.kt"), file("README.md")))
         val merged = buildSummaryTree(listOf(file("src/nested/b.kt"), file("README.md")))
@@ -128,6 +134,7 @@ class SummaryMergedFoldersTest : BasePlatformTestCase() {
         assertEquals(listOf("root", "directory:src/nested"), state.explorerBreadcrumbs(merged).map { it.identity })
     }
 
+    @Test
     fun testFuzzyAncestorMatchRespectsSearchTabExclusions() {
         val initial = summaries()
         val tree = initial.tree
@@ -148,6 +155,7 @@ class SummaryMergedFoldersTest : BasePlatformTestCase() {
         listOf(it) + if (it is Container) descendants(it) else emptyList()
     }
 
+    @Test
     fun testRootAbsorbsFoldersThatAreItsOnlyEntry() {
         val tree = buildSummaryTree(listOf(file("src/main/a.kt"), file("src/main/sub/b.kt")))
         fun node(path: String) = tree.nodes.single { it.kind == SummaryKind.DIRECTORY && it.path == path }

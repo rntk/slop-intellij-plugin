@@ -1,11 +1,13 @@
 package dev.insight.review.ui
 
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.codereview.CodeFile
 import dev.insight.review.ReviewSource
 import java.awt.event.MouseEvent
+import org.junit.Assert.*
+import org.junit.Test
 
-class DocumentSummariesTest : BasePlatformTestCase() {
+class DocumentSummariesTest {
+    @Test
     fun testFullSummaryAppearsOnlyWhileFileIsHoveredAndCanExceedSectionHeight() {
         val file = CodeFile("Entry.kt", "/repo/Entry.kt", "fun run() {}")
         val panel = object : DocumentColumnsPanel(1.0) {

@@ -1,11 +1,13 @@
 package dev.insight.callgraph
 
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import org.junit.Assert.*
+import org.junit.Test
 
 /** Hunks from the IDE's line comparison, the way [DiffService] computes them for a modified file. */
-class DiffHunksTest : BasePlatformTestCase() {
+class DiffHunksTest {
     private val before = (1..20).joinToString("\n", postfix = "\n") { "line $it" }
 
+    @Test
     fun `test modified line maps to its new-side range`() {
         val after = before.replace("line 8\n", "line 8 changed\n")
         val changes = DiffService.lineChanges(before, after)
@@ -17,6 +19,7 @@ class DiffHunksTest : BasePlatformTestCase() {
         assertEquals(listOf(5..11), fileDiffOf("/p/a.kt", null, changes, lineCount(after)).hunks)
     }
 
+    @Test
     fun `test insertion and deletion`() {
         val after = before.replace("line 3\n", "line 3\nnew a\nnew b\n").replace("line 15\nline 16\n", "")
         val diff = fileDiffOf("/p/a.kt", null, DiffService.lineChanges(before, after), lineCount(after), contextLines = 0)
@@ -26,6 +29,7 @@ class DiffHunksTest : BasePlatformTestCase() {
         assertEquals(2, diff.removed)
     }
 
+    @Test
     fun `test identical texts have no hunks`() {
         assertEquals(emptyList<LineChange>(), DiffService.lineChanges(before, before))
     }

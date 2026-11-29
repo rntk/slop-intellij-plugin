@@ -1,7 +1,6 @@
 package dev.insight.diff
 
 import dev.insight.review.summarize
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.components.ActionLink
 import dev.insight.context.ContextSummaryActions
 import dev.insight.review.CanvasTabKey
@@ -33,11 +32,14 @@ import dev.insight.review.ui.SummaryLinks
 import dev.insight.review.ui.SummaryTrace
 import dev.insight.review.ui.SummaryWord
 import dev.insight.review.ui.selectSummariesMode
+import org.junit.Assert.*
+import org.junit.Test
 
-class SummaryExplorerTest : BasePlatformTestCase() {
+class SummaryExplorerTest {
     private fun file(path: String) = ReviewFile(path, "/repo/$path", null, "modified", "-old\n+new\n", "1")
     private val files get() = listOf("src/a.kt", "src/nested/b.kt", "src/nested/c.kt", "docs/readme.md").map(::file)
 
+    @Test
     fun testPagesKeepSummariesAndNavigateWithSingleClicksBackAndBreadcrumbs() {
         val tree = buildSummaryTree(files)
         val summaries = ReviewSummaries(tree, tree.nodes.associate { it.id to "Summary of ${it.identity}." })
@@ -81,6 +83,7 @@ class SummaryExplorerTest : BasePlatformTestCase() {
         } finally { canvas.dispose() }
     }
 
+    @Test
     fun testHierarchyFillsMissingFilesAndFoldersInTheOriginalSummary() {
         val tree = buildSummaryTree(files)
         val original = ReviewSummaries(tree)
@@ -111,6 +114,7 @@ class SummaryExplorerTest : BasePlatformTestCase() {
         } finally { canvas.dispose() }
     }
 
+    @Test
     fun testScopedFolderResultAppearsOnItsCollapsedRootRow() {
         val tree = buildSummaryTree(files.filter { it.path.startsWith("src/nested/") })
         val original = ReviewSummaries(tree)
@@ -144,6 +148,7 @@ class SummaryExplorerTest : BasePlatformTestCase() {
         } finally { canvas.dispose() }
     }
 
+    @Test
     fun testFiltersAndSearchResultsChooseAPage() {
         val tree = buildSummaryTree(files)
         val summaries = ReviewSummaries(tree, tree.nodes.associate { it.id to "Summary of ${it.identity}." })
@@ -182,6 +187,7 @@ class SummaryExplorerTest : BasePlatformTestCase() {
         assertEquals(listOf(target.identity), search.explorerEntries(summaries).map { it.identity })
     }
 
+    @Test
     fun testRemovedFoldersReturnToSurvivingAncestorAndEmptyScopesHaveNoRows() {
         val tree = buildSummaryTree(files)
         val state = ChangeSummariesViewState().apply { update(tree); browse("directory:src/nested", tree) }
@@ -197,6 +203,7 @@ class SummaryExplorerTest : BasePlatformTestCase() {
         } finally { canvas.dispose() }
     }
 
+    @Test
     fun testFilesOpenTheirSourceAndPartsRemainAvailableOnTheirOwnPages() {
         val tree = buildSummaryTree(listOf(file("big.kt")), chunks = {
             listOf(SourceChunk(0, 1..10, "first"), SourceChunk(1, 11..20, "second"))

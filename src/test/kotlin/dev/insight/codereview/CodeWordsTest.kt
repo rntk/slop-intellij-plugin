@@ -1,9 +1,11 @@
 package dev.insight.codereview
 
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import java.awt.image.BufferedImage
+import org.junit.Assert.*
+import org.junit.Test
 
-class CodeWordsTest : BasePlatformTestCase() {
+class CodeWordsTest {
+    @Test
     fun testCountsEveryWordOfTwoOrMoreCharactersAndTheFilesOfTheMostFrequent() {
         val words = codeWords(listOf(
             codeFile("a.kt", "val total = load(x)\nval count = total + 1\n"),
@@ -16,6 +18,7 @@ class CodeWordsTest : BasePlatformTestCase() {
         assertEquals(5, words.distinctWords)
     }
 
+    @Test
     fun testCloudPlacesFrequentWordsInTheMiddleWithoutOverlap() {
         val files = (1..60).map { i -> codeFile("f$i.kt", "common ".repeat(40) + "word$i ".repeat(1 + i % 5)) }
         val cloud = CodeWordCloud(codeWords(files), 1000, 600) { _, _ -> }.apply { setSize(preferredSize) }

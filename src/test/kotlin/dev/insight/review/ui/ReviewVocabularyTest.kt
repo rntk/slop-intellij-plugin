@@ -2,7 +2,6 @@ package dev.insight.review.ui
 
 import dev.insight.review.Summary
 import dev.insight.review.summarize
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.InplaceButton
 import com.intellij.ui.components.ActionLink
 import dev.insight.codereview.CodeFile
@@ -24,9 +23,11 @@ import java.awt.event.MouseEvent
 import javax.swing.JComponent
 import javax.swing.RepaintManager
 import javax.swing.text.JTextComponent
+import org.junit.Assert.*
+import org.junit.Test
 
 /** The canvas serves a code base as well as a diff: other words, parts of large files, and a canvas owned by another tab. */
-class ReviewVocabularyTest : BasePlatformTestCase() {
+class ReviewVocabularyTest {
     private data class Source(override val path: String, override val facts: List<String> = listOf("420 lines")) : ReviewSource {
         override val absolutePath: String get() = "/repo/$path"
         override val fingerprint: String get() = "1"
@@ -52,6 +53,7 @@ class ReviewVocabularyTest : BasePlatformTestCase() {
         layoutTree(canvas)
     }
 
+    @Test
     fun testCodeTopicsDefaultToACompleteSourceDocumentAndSpeakOfSourceFiles() {
         val files = listOf(Source("src/wallet.kt"), Source("src/auth.kt"), Source("src/pending.kt"))
         val topics = ReviewTopics(files).assign("src/wallet.kt", "Storage>Wallet").assign("src/auth.kt", "Storage>Auth")
@@ -87,6 +89,7 @@ class ReviewVocabularyTest : BasePlatformTestCase() {
         } finally { canvas.dispose() }
     }
 
+    @Test
     fun testTopicsTagsCloudWeightsSourceAndDiffSummariesAcrossReadingModes() {
         for (vocabulary in listOf(ReviewVocabulary.CODE, ReviewVocabulary.DIFF)) {
             val file = if (vocabulary == ReviewVocabulary.CODE) Source("src/a.kt") else
@@ -133,6 +136,7 @@ class ReviewVocabularyTest : BasePlatformTestCase() {
         }
     }
 
+    @Test
     fun testCodeSummariesLeafCardsUseOpenFileAndDimFacts() {
         val files = listOf(Source("src/a.kt"), Source("src/b.kt"), Source("lib/c.kt"))
         val tree = buildSummaryTree(files, rootLabel = ReviewVocabulary.CODE.rootName)
@@ -151,6 +155,7 @@ class ReviewVocabularyTest : BasePlatformTestCase() {
         } finally { canvas.dispose() }
     }
 
+    @Test
     fun testCodeSummaryDocumentShowsWholeFilesAndPathCardsIncludingChunkedAndEmptyFiles() {
         val big = CodeFile("src/Big.kt", "/repo/src/Big.kt", (1..620).joinToString("\n", postfix = "\n") { "val line$it = $it" },
             chunks = listOf(SourceChunk(0, 1..300, "first"), SourceChunk(1, 301..620, "second")))
@@ -199,6 +204,7 @@ class ReviewVocabularyTest : BasePlatformTestCase() {
         } finally { canvas.dispose() }
     }
 
+    @Test
     fun testSourceDocumentPreservesBlankLinesAndPatchLikeSourceWithoutTruncation() {
         val text = "+source\n-ordinary source\n\n\tindented\n" + "line\n".repeat(800) + "last"
         val view = SourceTextView(text, 600, 1.0)
@@ -213,6 +219,7 @@ class ReviewVocabularyTest : BasePlatformTestCase() {
         assertEquals(0, SourceTextView("", 600, 1.0).lineCount)
     }
 
+    @Test
     fun testIdleSourceDocumentLayoutAndPaintingDoNotKeepInvalidatingText() {
         val files = listOf(CodeFile("src/main/kotlin/example/Document.kt", "/repo/Document.kt", "val answer = 42\n".repeat(620)))
         val tree = buildSummaryTree(files, rootLabel = ReviewVocabulary.CODE.rootName)
@@ -246,6 +253,7 @@ class ReviewVocabularyTest : BasePlatformTestCase() {
         }
     }
 
+    @Test
     fun testChunkedFileIsABranchAndItsChunkLeavesOpenTheirNode() {
         val big = Source("src/Big.kt", listOf("30 lines", "3 parts"))
         val tree = buildSummaryTree(listOf(big, Source("src/Small.kt")), rootLabel = "Whole scope",
@@ -294,6 +302,7 @@ class ReviewVocabularyTest : BasePlatformTestCase() {
         } finally { canvas.dispose() }
     }
 
+    @Test
     fun testLevelsAndFilesOpenOnlyFolderBranchesNotChunkedFiles() {
         val big = Source("a/Big.kt")
         val files = listOf(big, Source("a/Other.kt"), Source("b/Small.kt"), Source("b/Other2.kt"))
@@ -324,6 +333,7 @@ class ReviewVocabularyTest : BasePlatformTestCase() {
         assertEquals(levels, state.shownLevel(chunked))
     }
 
+    @Test
     fun testLevelSelectionOverridesSearchExpansionAndAppliesToNewFolders() {
         val files = listOf(Source("root.kt")) + (1..6).map { depth ->
             Source((1..depth).joinToString("/") { "dir$it" } + "/file$depth.kt")
@@ -348,6 +358,7 @@ class ReviewVocabularyTest : BasePlatformTestCase() {
         assertFalse("directory:dir1/dir2/dir3/new" in state.expanded)
     }
 
+    @Test
     fun testCanvasFileTitleComesFromTheOwner() {
         val owner = object : ReviewCanvasOwner {
             override val canvas = NoteCanvas({}, {})
@@ -364,6 +375,7 @@ class ReviewVocabularyTest : BasePlatformTestCase() {
         } finally { owner.canvas.dispose() }
     }
 
+    @Test
     fun testLargeTopicOutlinesStartAtTheFirstLevelOnlyWhenAsked() {
         val files = List(250) { Source("src/f$it.kt") }
         var topics = ReviewTopics(files)
@@ -388,6 +400,7 @@ class ReviewVocabularyTest : BasePlatformTestCase() {
         assertNull(smallState.level)
     }
 
+    @Test
     fun testHugeOutlinesStopAtTheRowCapWithANote() {
         val files = List(2100) { Source("pkg/f$it.kt") }
         val tree = buildSummaryTree(files)

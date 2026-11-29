@@ -1,13 +1,14 @@
 package dev.insight
 
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.callgraph.CanvasReadingView
 import dev.insight.enrichment.*
 import java.awt.event.ActionEvent
 import java.awt.image.BufferedImage
 import javax.swing.JScrollPane
+import org.junit.Assert.*
+import org.junit.Test
 
-class CanvasReadingViewTest : BasePlatformTestCase() {
+class CanvasReadingViewTest {
     private fun data() = CanvasData(CanvasDocument(listOf(
         CanvasLine("=== first ===", 0, "/src/Service.kt", 12, true),
         CanvasLine("fun first() { second() }", 0, "/src/Service.kt", 12),
@@ -18,6 +19,7 @@ class CanvasReadingViewTest : BasePlatformTestCase() {
         CanvasTopic("Service>Worker>Finish request", listOf(CanvasRange(2, 3)), "Finishes the operation."),
     ))
 
+    @Test
     fun `test selection opens exact source in either reading mode`() {
         val opened = mutableListOf<CanvasLine>()
         val view = CanvasReadingView { opened += it }
@@ -34,6 +36,7 @@ class CanvasReadingViewTest : BasePlatformTestCase() {
         assertEquals(0, view.selectedTopic)
     }
 
+    @Test
     fun `test hierarchy modes zoom and disjoint ranges paint without losing topics`() {
         val view = CanvasReadingView { }
         JScrollPane(view)

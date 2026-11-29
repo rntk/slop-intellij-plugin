@@ -1,6 +1,5 @@
 package dev.insight.review.ui
 
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.codereview.CodeFile
 import dev.insight.diff.ReviewFile
 import dev.insight.review.ReviewSource
@@ -14,8 +13,11 @@ import java.awt.Component
 import java.awt.Container
 import javax.swing.JButton
 import javax.swing.JPanel
+import org.junit.Assert.*
+import org.junit.Test
 
-class TopicsFillSummariesTest : BasePlatformTestCase() {
+class TopicsFillSummariesTest {
+    @Test
     fun testFillSummariesInDocumentAndHierarchyForDiffTopicsGroupingAndCodeTopics() {
         val diff = ReviewFile("Entry.kt", "/repo/Entry.kt", null, "modified", "@@ -1 +1 @@\n-old\n+new\n", "1")
         val code = CodeFile("Entry.kt", "/repo/Entry.kt", "fun run() {}")

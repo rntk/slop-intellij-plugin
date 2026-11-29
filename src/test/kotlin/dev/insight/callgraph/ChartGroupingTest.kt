@@ -1,7 +1,6 @@
 package dev.insight.callgraph
 
 import com.google.gson.JsonParser
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.agent.ToolInputException
 import dev.insight.graph.CallGraph
 import dev.insight.graph.CallGraphEdge
@@ -19,8 +18,10 @@ import dev.insight.graph.FlowStart
 import dev.insight.graph.SourceSite
 import dev.insight.graph.occurrenceId
 import dev.insight.graph.presentation
+import org.junit.Assert.*
+import org.junit.Test
 
-class ChartGroupingTest : BasePlatformTestCase() {
+class ChartGroupingTest {
     private val graph = CallGraph((0..6).map {
         CallGraphNode(it, "function$it", "Example", "Example.kt:${it + 1}", 0, true)
     }, (1..6).mapTo(linkedSetOf()) { CallGraphEdge(0, it) }, false)
@@ -33,6 +34,7 @@ class ChartGroupingTest : BasePlatformTestCase() {
     private val block get() = FlowRegionEvidence(0, sites)
     private fun group(vararg members: Int) = ChartCallGroup(members.map { sites[it].occurrenceId }, "Prepare request", "Checks inputs. Example.kt:1")
 
+    @Test
     fun `test named groups collapse calls preserve effects and drill down without losing repeated occurrences`() {
         val canvas = canvas()
         val json = JsonParser.parseString(groupChartCalls(graph, canvas, 1, 1, 0, block.key, listOf(group(0, 1, 2)))).asJsonObject
@@ -67,6 +69,7 @@ class ChartGroupingTest : BasePlatformTestCase() {
         assertFalse(canvas.chart!!.regions.single().expanded)
     }
 
+    @Test
     fun `test rejects stale blocks invented reordered disconnected and overlapping groups atomically`() {
         val canvas = canvas()
         var checkpoints = 0
@@ -92,6 +95,7 @@ class ChartGroupingTest : BasePlatformTestCase() {
         assertThrows(ToolInputException::class.java) { apply(listOf(group(0, 1))) }
     }
 
+    @Test
     fun `test grouping and ungrouping are undoable and reset on graph rebuild`() {
         val canvas = canvas()
         val restore = ChartRestorePoint(canvas)
@@ -109,6 +113,7 @@ class ChartGroupingTest : BasePlatformTestCase() {
         assertTrue(canvas.board.map { it }.regionOverrides.isEmpty())
     }
 
+    @Test
     fun `test enabling compact mode keeps the nested owner visible`() {
         val graph = graph.copy(edges = graph.edges + CallGraphEdge(6, 0) + CallGraphEdge(6, 5))
         val source = source().copy(calls = graph.edges.groupBy { it.caller },
@@ -122,6 +127,7 @@ class ChartGroupingTest : BasePlatformTestCase() {
         assertTrue(canvas.chart!!.regions.single { it.plan.evidence.owner == 6 }.expanded)
     }
 
+    @Test
     fun `test outline offers bounded occurrence blocks with branch and exit boundaries and folding`() {
         val branch = ControlFrame(ControlKind.BRANCH, 50, 0, "valid", subject = "valid")
         val extra = listOf(CallSite(4, 50, listOf(branch)), CallSite(5, 60, listOf(branch)),

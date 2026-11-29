@@ -1,15 +1,17 @@
 package dev.insight.diff
 
 import com.intellij.openapi.util.Disposer
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import java.awt.Container
 import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
 import dev.insight.review.ui.NoteCanvas
+import org.junit.Assert.*
+import org.junit.Test
 
-class WordChangeChartTest : BasePlatformTestCase() {
+class WordChangeChartTest {
     private fun file(path: String, patch: String) = ReviewFile(path, "/$path", null, "modified", patch, path)
 
+    @Test
     fun testCountsOnlyRemovedAndAddedLinesOfEveryHunk() {
         val changes = wordChanges(listOf(
             file("a.kt", "@@ -1,3 +1,3 @@\n context stays\n-val oldName = load()\n+val newName = load()\n"),
@@ -27,6 +29,7 @@ class WordChangeChartTest : BasePlatformTestCase() {
         assertTrue(changes.side(byWord.getValue("newName")) > 0.5)
     }
 
+    @Test
     fun testCanvasShowsChartInItsOwnTabAndPlacesWordsWithoutOverlap() {
         val files = listOf(file("a.kt", "@@ -1,2 +1,2 @@\n" + (1..80).joinToString("") { "-removed$it common\n+added$it common\n" }))
         val cards = DiffCanvasCards({})
@@ -47,6 +50,7 @@ class WordChangeChartTest : BasePlatformTestCase() {
         } finally { Disposer.dispose(canvas) }
     }
 
+    @Test
     fun testWordsOfOneSideStayOnThatSideWhenTheOtherHasNoWords() {
         val added = wordChanges(listOf(file("a.kt", "@@ -0,0 +1,40 @@\n" + (1..40).joinToString("") { "+val added$it = shared\n" })))
         assertEquals(0, added.removedWords)
@@ -61,6 +65,7 @@ class WordChangeChartTest : BasePlatformTestCase() {
         placed.forEach { (word, bounds) -> assertTrue("$word at $bounds", bounds.x >= chart.width / 2) }
     }
 
+    @Test
     fun testScopesListEveryFileAndDirectoryAndLimitTheChart() {
         val files = listOf(
             file("src/a/One.kt", "@@ -1 +1 @@\n-oldOne\n+newOne\n"),
@@ -86,6 +91,7 @@ class WordChangeChartTest : BasePlatformTestCase() {
         } finally { Disposer.dispose(canvas) }
     }
 
+    @Test
     fun testLineCountsIncludeBlankAndPunctuationLinesAndIgnoreHeadersContextAndTheWordLimit() {
         val changes = wordChanges(listOf(
             file("a.kt", "diff --git a/a.kt b/a.kt\n--- a/a.kt\n+++ b/a.kt\n" +
@@ -97,6 +103,7 @@ class WordChangeChartTest : BasePlatformTestCase() {
         assertEquals(ChangedLineCounts(deleted = 3, added = 6), changes.lines)
     }
 
+    @Test
     fun testLineCountsHandleEmptyAndOneSidedChanges() {
         assertEquals(ChangedLineCounts(), wordChanges(emptyList()).lines)
         assertEquals(ChangedLineCounts(), wordChanges(listOf(file("image.png", "Binary files differ"))).lines)
@@ -104,6 +111,7 @@ class WordChangeChartTest : BasePlatformTestCase() {
         assertEquals(ChangedLineCounts(2, 0), wordChanges(listOf(file("a.kt", "@@ -1,2 +0,0 @@\n-\n-}\n"))).lines)
     }
 
+    @Test
     fun testWordClicksAndTooltipsRemainAvailableAroundTheLineChart() {
         val changes = wordChanges(listOf(file("a.kt", "@@ -1 +1 @@\n-oldWord\n+newWord\n")))
         val opened = mutableListOf<WordChange>()

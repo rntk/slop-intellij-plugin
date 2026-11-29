@@ -1,7 +1,6 @@
 package dev.insight.diff
 
 import com.intellij.openapi.util.Disposer
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.graph.SymbolKind
 import dev.insight.review.ui.CanvasState
 import dev.insight.review.ui.NoteCanvas
@@ -11,8 +10,10 @@ import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
 import javax.swing.JComboBox
 import javax.swing.JLabel
+import org.junit.Assert.*
+import org.junit.Test
 
-class SemanticChangesViewTest : BasePlatformTestCase() {
+class SemanticChangesViewTest {
     private fun file(path: String) = ReviewFile(path, "/$path", null, "modified", "", path)
 
     private val modified = DeclarationMetrics(
@@ -35,6 +36,7 @@ class SemanticChangesViewTest : BasePlatformTestCase() {
         FileMetrics("logo.png", "modified", null, null, emptyList(), skipped = "binary file"),
     ))
 
+    @Test
     fun testConstructChangesSumDeclarationDeltasAndFallBackToFileDeltas() {
         val words = constructChanges(changes)
         assertEquals(listOf(
@@ -48,6 +50,7 @@ class SemanticChangesViewTest : BasePlatformTestCase() {
         assertTrue(constructChanges(SemanticChanges(emptyList())).words.isEmpty())
     }
 
+    @Test
     fun testCanvasShowsCardInItsOwnTabWithTwoModesAndKeepsTheMode() {
         val opened = mutableListOf<String>()
         val directories = mutableListOf<List<String>>()
@@ -88,6 +91,7 @@ class SemanticChangesViewTest : BasePlatformTestCase() {
         } finally { Disposer.dispose(canvas) }
     }
 
+    @Test
     fun testWordsOffersConstructsAfterRequestingTheCountAndScopesThem() {
         val requested = mutableListOf<Unit>()
         val opened = mutableListOf<String>()
@@ -115,6 +119,7 @@ class SemanticChangesViewTest : BasePlatformTestCase() {
         } finally { Disposer.dispose(canvas) }
     }
 
+    @Test
     fun testCardShowsCountingAndErrorPlaceholders() {
         val cards = DiffCanvasCards({})
         val canvas = NoteCanvas({}, {}, extension = cards).apply { setSize(1200, 800) }
@@ -129,6 +134,7 @@ class SemanticChangesViewTest : BasePlatformTestCase() {
         } finally { Disposer.dispose(canvas) }
     }
 
+    @Test
     fun testTableHidesZeroRowsAndShowsSignedDeltas() {
         val table = SemanticMetricsTable(changes, 900) {}.apply { setSize(preferredSize) }
         table.paint(BufferedImage(table.width, table.height, BufferedImage.TYPE_INT_ARGB).createGraphics())
@@ -146,6 +152,7 @@ class SemanticChangesViewTest : BasePlatformTestCase() {
         assertEquals("−2", signed(-2))
     }
 
+    @Test
     fun testApproximateMetricsAreMarkedInTheTooltip() {
         val fanOut = SemanticChanges(listOf(FileMetrics("a.kt", "modified", mapOf(Metric.FAN_OUT to 1), mapOf(Metric.FAN_OUT to 4), emptyList())))
         val table = SemanticMetricsTable(fanOut, 900) {}
@@ -153,6 +160,7 @@ class SemanticChangesViewTest : BasePlatformTestCase() {
         assertTrue(table.getToolTipText(MouseEvent(table, MouseEvent.MOUSE_MOVED, 0, 0, 10, y, 0, false))!!.contains("≈"))
     }
 
+    @Test
     fun testScatterPlacesAddedFunctionsOnXZeroAndRemovedOnYZeroAndHitTestsPoints() {
         val opened = mutableListOf<DeclarationMetrics>()
         val chart = SemanticComplexityChart(changes, Metric.CYCLOMATIC, 900, 500) { opened += it }.apply { setSize(preferredSize) }
@@ -179,6 +187,7 @@ class SemanticChangesViewTest : BasePlatformTestCase() {
         assertTrue(tooltip, tooltip.contains("A.gone") && tooltip.contains("a.kt:30") && tooltip.contains("4 → –"))
     }
 
+    @Test
     fun testScatterSeparatesFunctionsWithTheSameValuesDeterministically() {
         val twins = (1..6).map { DeclarationMetrics("a.kt", "T.f$it", SymbolKind.FUNCTION, it, mapOf(Metric.CYCLOMATIC to 2), mapOf(Metric.CYCLOMATIC to 5)) }
         val data = SemanticChanges(listOf(FileMetrics("a.kt", "modified", null, null, twins)))
@@ -187,6 +196,7 @@ class SemanticChangesViewTest : BasePlatformTestCase() {
         assertEquals(centers(), centers())
     }
 
+    @Test
     fun testScatterShowsEmptyStateWithoutFunctions() {
         val data = SemanticChanges(listOf(FileMetrics("a.kt", "modified", null, null, listOf(owner))))
         val cards = DiffCanvasCards({})

@@ -1,6 +1,5 @@
 package dev.insight.review.ui
 
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.review.ReviewSource
 import java.awt.Dimension
 import java.awt.Point
@@ -9,8 +8,11 @@ import javax.swing.JPanel
 import javax.swing.JScrollPane
 import javax.swing.JTextField
 import javax.swing.KeyStroke
+import org.junit.Assert.*
+import org.junit.Test
 
-class DocumentNavigationTest : BasePlatformTestCase() {
+class DocumentNavigationTest {
+    @Test
     fun testOverviewKeysMoveCanvas() {
         val fixture = Fixture()
         fixture.press("DOWN")
@@ -35,6 +37,7 @@ class DocumentNavigationTest : BasePlatformTestCase() {
         assertEquals(Point(), fixture.canvas.viewport.viewPosition)
     }
 
+    @Test
     fun testFocusedBodyOwnsBothAxesIncludingAtEdges() {
         val fixture = Fixture()
         fun press(stroke: String) {
@@ -67,6 +70,7 @@ class DocumentNavigationTest : BasePlatformTestCase() {
         assertTrue(fixture.body.viewport.viewPosition.x > 0)
     }
 
+    @Test
     fun testUnscrollableBodyAxisMovesCanvasAndScrollableAxisStaysInBody() {
         val fixture = Fixture(bodyHeight = 200)
         fixture.press("DOWN", fixture.body.viewport.view)
@@ -77,6 +81,7 @@ class DocumentNavigationTest : BasePlatformTestCase() {
         assertEquals(canvas, fixture.canvas.viewport.viewPosition)
     }
 
+    @Test
     fun testOuterPageHandlesOverflowWhenDocumentDoesNotScrollOnThatAxis() {
         val fixture = Fixture()
         fixture.canvas.viewport.viewSize = fixture.canvas.viewport.extentSize
@@ -88,6 +93,7 @@ class DocumentNavigationTest : BasePlatformTestCase() {
         assertEquals(Point(), fixture.canvas.viewport.viewPosition)
     }
 
+    @Test
     fun testInitiallyFocusedEditorPageMovesDocument() {
         val fixture = Fixture()
         fixture.navigation.install(fixture.canvas)
@@ -96,6 +102,7 @@ class DocumentNavigationTest : BasePlatformTestCase() {
         assertEquals(Point(), fixture.body.viewport.viewPosition)
     }
 
+    @Test
     fun testTextInputsKeepTheirKeysAndNestedScrollBindingsAreInstalled() {
         val fixture = Fixture()
         val text = JTextField()

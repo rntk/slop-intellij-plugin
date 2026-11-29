@@ -1,7 +1,6 @@
 package dev.insight.diff
 
 import dev.insight.review.summarize
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummariesMode
 import dev.insight.review.buildSummaryTree
@@ -21,9 +20,21 @@ import dev.insight.review.ui.CanvasState
 import dev.insight.review.ui.NoteCanvas
 import dev.insight.review.ui.SummariesCard
 import dev.insight.review.ui.WrappedSummaryText
+import com.intellij.testFramework.ApplicationRule
+import com.intellij.testFramework.runInEdtAndWait
+import org.junit.Assert.*
+import org.junit.ClassRule
+import org.junit.Test
 
-class SummaryTextLayoutTest : BasePlatformTestCase() {
-    fun testEverySummaryLayoutStopsRequestingWorkWhenIdle() {
+class SummaryTextLayoutTest {
+    companion object {
+        @ClassRule
+        @JvmField
+        val application = ApplicationRule()
+    }
+
+    @Test
+    fun testEverySummaryLayoutStopsRequestingWorkWhenIdle() = runInEdtAndWait {
         val previous = RepaintManager.currentManager(null)
         val manager = SummaryRepaints()
         RepaintManager.setCurrentManager(manager)
@@ -58,6 +69,7 @@ class SummaryTextLayoutTest : BasePlatformTestCase() {
         } finally { RepaintManager.setCurrentManager(previous) }
     }
 
+    @Test
     fun testSummaryMeasurementUpdatesAfterContentAndAppearanceChanges() {
         val summary = WrappedSummaryText("Short summary.", 240, Font(Font.DIALOG, Font.PLAIN, 14), emptyMap())
         val short = summary.preferredSize
@@ -77,6 +89,7 @@ class SummaryTextLayoutTest : BasePlatformTestCase() {
         assertTrue(summary.preferredSize.height < long.height)
     }
 
+    @Test
     fun testMeasuringAndPaintingSummaryTextSettlesAtTheAllocatedWidth() {
         val previous = RepaintManager.currentManager(null)
         val manager = SummaryRepaints()

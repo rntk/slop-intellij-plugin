@@ -1,7 +1,6 @@
 package dev.insight.review.ui
 
 import com.intellij.openapi.ui.ComboBox
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.components.JBList
 import com.intellij.ui.components.JBTextField
 import java.awt.BorderLayout
@@ -15,8 +14,11 @@ import javax.swing.JEditorPane
 import javax.swing.JPanel
 import javax.swing.JScrollPane
 import javax.swing.KeyStroke
+import org.junit.Assert.*
+import org.junit.Test
 
-class ReportViewerNavigationTest : BasePlatformTestCase() {
+class ReportViewerNavigationTest {
+    @Test
     fun testReaderKeysMoveBothAxesAndKeepOuterScrollStillAtEdges() {
         val fixture = Fixture()
         fun press(stroke: String, owner: java.awt.Component = fixture.pane) {
@@ -86,6 +88,7 @@ class ReportViewerNavigationTest : BasePlatformTestCase() {
         assertEquals(Point(), fixture.body.viewport.viewPosition)
     }
 
+    @Test
     fun testUnscrollableAxisFallsBackToOuterScrollPane() {
         val verticalOnly = Fixture(bodyWidth = 300, bodyHeight = 1000)
         verticalOnly.navigation.navigate(verticalOnly.pane, KeyStroke.getKeyStroke("RIGHT"))
@@ -110,6 +113,7 @@ class ReportViewerNavigationTest : BasePlatformTestCase() {
         assertEquals(0, horizontalOnly.outer.viewport.viewPosition.x)
     }
 
+    @Test
     fun testInstallOnHostSupportsHostFocusAndReinstallReplacesShortcuts() {
         val fixture = Fixture()
         val host = JPanel(BorderLayout())
@@ -140,6 +144,7 @@ class ReportViewerNavigationTest : BasePlatformTestCase() {
         assertNull(host.getClientProperty("report.viewer.navigation.actions"))
     }
 
+    @Test
     fun testInteractiveControlsAreRejectedAndEditorPaneHasFocusedBindings() {
         val fixture = Fixture()
         val filterField = JBTextField()

@@ -1,6 +1,5 @@
 package dev.insight.review.ui
 
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.components.ActionLink
 import dev.insight.codereview.CodeFile
 import dev.insight.diff.ReviewFile
@@ -9,8 +8,10 @@ import dev.insight.review.ReviewTopics
 import dev.insight.review.buildSummaryTree
 import java.awt.Component
 import java.awt.Container
+import org.junit.Assert.*
+import org.junit.Test
 
-class DocumentPagingTest : BasePlatformTestCase() {
+class DocumentPagingTest {
     private val page = DocumentColumnsPanel.DOCUMENT_PAGE_FILES
 
     private fun diffs(count: Int) = List(count) { ReviewFile("src/f$it.kt", "/repo/src/f$it.kt", null, "modified", "@@ -1,1 +1,1 @@\n-a\n+b\n", "1") }
@@ -21,6 +22,7 @@ class DocumentPagingTest : BasePlatformTestCase() {
     private fun sections(panel: DocumentColumnsPanel) = panel.components.count { it.name?.startsWith("file:") == true }
     private fun moreLinks(panel: DocumentColumnsPanel) = descendants(panel).filterIsInstance<ActionLink>().filter { it.name == "document-more" }
 
+    @Test
     fun testTopicsDocumentBuildsOnePageAndItsLinkLoadsTheRestAcrossRebuilds() {
         val files = diffs(page + 1)
         val topics = files.fold(ReviewTopics(files)) { result, file -> result.assign(file.path, "Product>Feature") }
@@ -52,6 +54,7 @@ class DocumentPagingTest : BasePlatformTestCase() {
         assertEquals(1, moreLinks(panel).size)
     }
 
+    @Test
     fun testSmallDocumentsHaveNoMoreLink() {
         val files = diffs(3)
         val topics = files.fold(ReviewTopics(files)) { result, file -> result.assign(file.path, "Product>Feature") }
@@ -62,6 +65,7 @@ class DocumentPagingTest : BasePlatformTestCase() {
         assertTrue(panel.components.none { it.name == "document-more-files" })
     }
 
+    @Test
     fun testSummariesDocumentPagesAndRevealsAFileBeyondThePage() {
         val files = List(page + 5) { CodeFile("pkg/f$it.kt", "/repo/pkg/f$it.kt", "fun f$it() {}\n") }
         val card = SummariesCard(ReviewSummaries(buildSummaryTree(files)), running = false, canRun = true)
@@ -84,6 +88,7 @@ class DocumentPagingTest : BasePlatformTestCase() {
         assertEquals(2 * page, revealing.documentFiles)
     }
 
+    @Test
     fun testHugePatchParsesOnlyThePaintedLines() {
         val lines = 100_000
         val view = PatchView("@@ -1,0 +1,$lines @@\n" + "+x\n".repeat(lines), 400, 1.0)
@@ -94,6 +99,7 @@ class DocumentPagingTest : BasePlatformTestCase() {
         assertEquals(0, PatchView("@@ -1,0 +1,1 @@\n" + "+x\n".repeat(PatchView.MAX_LINES - 1), 400, 1.0).hiddenLines)
     }
 
+    @Test
     fun testLongSourceIsAsWideAsItsLongestLine() {
         val long = "\tval longest = " + "x".repeat(300)
         val huge = SourceTextView("short\n".repeat(5_000) + long + "\n" + "short\n".repeat(10), 0, 1.0, digits = 6)

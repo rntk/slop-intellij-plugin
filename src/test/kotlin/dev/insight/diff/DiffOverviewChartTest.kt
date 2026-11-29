@@ -1,18 +1,20 @@
 package dev.insight.diff
 
 import com.intellij.openapi.util.Disposer
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import javax.swing.JComboBox
 import java.awt.Container
 import java.awt.image.BufferedImage
 import dev.insight.review.ui.NoteCanvas
+import org.junit.Assert.*
+import org.junit.Test
 
-class DiffOverviewChartTest : BasePlatformTestCase() {
+class DiffOverviewChartTest {
     private fun file(path: String, patch: String) = ReviewFile(path, "/$path", null, "modified", patch, path)
     private fun chart(words: List<WordChange>) = DiffOverviewChart(
         WordChanges(words, words.sumOf { it.removed }, words.sumOf { it.added }), 1000, 600, {},
     ).apply { setSize(preferredSize) }
 
+    @Test
     fun testDenseListsFillOppositeCornersWithoutOverlappingTheChartOrEachOther() {
         val words = (1..100).map { WordChange("word" + "Long".repeat(it % 4) + it, it % 5 + 1, it % 3 + 1, setOf("a.kt")) }
         val chart = chart(words)
@@ -37,6 +39,7 @@ class DiffOverviewChartTest : BasePlatformTestCase() {
         try { chart.paint(graphics) } finally { graphics.dispose() }
     }
 
+    @Test
     fun testEachListUsesOnlyItsOwnWordsIncludingSharedWords() {
         val chart = chart(listOf(WordChange("removed", 3, 0, setOf("a.kt")), WordChange("added", 0, 4, setOf("a.kt")),
             WordChange("shared", 2, 8, setOf("a.kt"))))
@@ -46,6 +49,7 @@ class DiffOverviewChartTest : BasePlatformTestCase() {
         assertTrue(chart(emptyList()).placedWords().isEmpty())
     }
 
+    @Test
     fun testBothViewsShareOneTabAndFollowScopeChanges() {
         val files = listOf(file("a.kt", "@@ -1 +1 @@\n-oldOne\n+newOne\n"), file("b.kt", "@@ -0,0 +1 @@\n+newTwo\n"))
         val counts = wordChanges(files)
@@ -79,6 +83,7 @@ class DiffOverviewChartTest : BasePlatformTestCase() {
         } finally { Disposer.dispose(canvas) }
     }
 
+    @Test
     fun testChangesWithoutWordsStillShowTheLineChart() {
         val files = listOf(file("a.kt", "@@ -1 +1,2 @@\n-\n+\n+}\n"))
         val counts = wordChanges(files)

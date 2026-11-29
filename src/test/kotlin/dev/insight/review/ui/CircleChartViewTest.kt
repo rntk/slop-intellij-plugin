@@ -1,6 +1,5 @@
 package dev.insight.review.ui
 
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBTabbedPane
 import com.intellij.util.ui.JBUI
@@ -18,8 +17,11 @@ import javax.swing.SwingUtilities
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import org.junit.Assert.*
+import org.junit.Test
 
-class CircleChartViewTest : BasePlatformTestCase() {
+class CircleChartViewTest {
+    @Test
     fun testCircleChartControlsAndDirectoryHeaderUseCompactRows() {
         val file = CodeFile("src/a.kt", "/repo/src/a.kt", "one\n")
         val scope = CoroutineScope(SupervisorJob())
@@ -53,6 +55,7 @@ class CircleChartViewTest : BasePlatformTestCase() {
         }
     }
 
+    @Test
     fun testCirclesDrillDownOnClickOpenFilesWalkUpAndShareTheDirectory() {
         val files = listOf("src/a.kt", "src/nested/b.kt", "readme.md").map { CodeFile(it, "/repo/$it", "one\ntwo\n") }
         val opened = mutableListOf<String>()

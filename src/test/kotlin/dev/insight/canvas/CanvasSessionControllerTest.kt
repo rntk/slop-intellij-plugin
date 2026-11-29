@@ -7,6 +7,7 @@ import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiFile
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase
+import com.intellij.util.TimeoutUtil
 import dev.insight.agent.ChatBackend
 import dev.insight.agent.ChatMessage
 import dev.insight.agent.ChatRole
@@ -741,7 +742,8 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
         val asked = java.util.Collections.synchronizedList(mutableListOf<List<ChatMessage>>())
         val slowReply = CompletableDeferred<Unit>()
         val closedReply = CompletableDeferred<Unit>()
-        val services = CanvasSessionServices(store, { { Completion("Calls the helper.", finishReason = FinishReason.COMPLETE) } }, summaryTools = { emptyList() }) { _, _ ->
+        val summaryCalls = java.util.concurrent.atomic.AtomicInteger()
+        val services = CanvasSessionServices(store, { { summaryCalls.incrementAndGet(); Completion("Calls the helper.", finishReason = FinishReason.COMPLETE) } }, summaryTools = { emptyList() }) { _, _ ->
             object : ChatBackend {
                 override suspend fun reply(messages: List<ChatMessage>, onToolCall: suspend (ToolCallEvent) -> Unit): String {
                     asked += messages
@@ -766,8 +768,12 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
             val card = panel.model.cards.drop(1).single()
             val view = panel.cardViews.getValue(card.id)
             assertNotNull(view.sourcePane)
-            Thread.sleep(300)
-            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+            val quietUntil = System.nanoTime() + 300_000_000L
+            while (System.nanoTime() < quietUntil) { // Pump events rather than blocking the EDT.
+                PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+                TimeoutUtil.sleep(10)
+            }
+            assertEquals("Opening a card does not request a summary", 0, summaryCalls.get())
             assertNull("Opening a card does not summarize it", panel.model.card(card.id)!!.summary)
             val summaryBody = view.components.filterIsInstance<CanvasFoldSection>().single { it.section == CardSection.SUMMARY }.body
             val summaryStatus = summaryBody.components.filterIsInstance<JLabel>().single()

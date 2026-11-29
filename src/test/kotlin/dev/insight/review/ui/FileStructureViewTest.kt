@@ -1,7 +1,6 @@
 package dev.insight.review.ui
 
 import dev.insight.review.summarize
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.components.ActionLink
 import dev.insight.codereview.CodeFile
 import dev.insight.review.ReviewSummaries
@@ -12,8 +11,11 @@ import java.awt.Component
 import java.awt.Container
 import java.awt.event.MouseEvent
 import javax.swing.JTextArea
+import org.junit.Assert.*
+import org.junit.Test
 
-class FileStructureViewTest : BasePlatformTestCase() {
+class FileStructureViewTest {
+    @Test
     fun testNeighborTopicsSitOnRightAndSummariesFollowHoveredLinesAndCards() {
         val entry = CodeFile("Entry.kt", "/repo/Entry.kt", "fun run() {\n  orders.place()\n  mail.send()\n\n  orders.place(); mail.send()\n}\n")
         val orders = CodeFile("Orders.kt", "/repo/Orders.kt", "fun place() {}\n")
@@ -83,6 +85,7 @@ class FileStructureViewTest : BasePlatformTestCase() {
         }
     }
 
+    @Test
     fun testPendingAndOutsideScopeNeighborsHaveHoverCardsAndLongSummariesFit() {
         val entry = CodeFile("Entry.kt", "/repo/Entry.kt", "work()\n")
         val pending = CodeFile("Pending.kt", "/repo/Pending.kt", "fun work() {}\n")

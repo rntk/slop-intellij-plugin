@@ -1,6 +1,5 @@
 package dev.insight
 
-import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase
 import dev.insight.callgraph.*
 import dev.insight.graph.*
 import java.awt.Dimension
@@ -8,8 +7,10 @@ import java.awt.Point
 import java.awt.event.MouseEvent
 import java.awt.event.MouseWheelEvent
 import javax.swing.JViewport
+import org.junit.Assert.*
+import org.junit.Test
 
-class CallGraphCanvasTest : LightJavaCodeInsightFixtureTestCase() {
+class CallGraphCanvasTest {
     private fun canvas(onOpen: (Int) -> Unit = {}): Pair<CallGraphCanvas, JViewport> {
         val canvas = CallGraphCanvas({}, onOpen)
         canvas.show(CallGraph((0..79).map { CallGraphNode(it, "node$it", "", "", it % 4, true) }, emptySet(), false))
@@ -24,6 +25,7 @@ class CallGraphCanvasTest : LightJavaCodeInsightFixtureTestCase() {
     private fun mouse(canvas: CallGraphCanvas, type: Int, point: Point, clicks: Int = 1): MouseEvent =
         MouseEvent(canvas, type, System.currentTimeMillis(), 0, point.x, point.y, clicks, false, MouseEvent.BUTTON1)
 
+    @Test
     fun `test wheel zoom preserves point under cursor and consumes scrolling`() {
         val (canvas, viewport) = canvas()
         viewport.viewPosition = Point(100, 100)
@@ -37,12 +39,13 @@ class CallGraphCanvasTest : LightJavaCodeInsightFixtureTestCase() {
         assertEquals(screen.x.toDouble(), anchor.x * canvas.zoom - viewport.viewPosition.x, 1.0)
         assertEquals(screen.y.toDouble(), anchor.y * canvas.zoom - viewport.viewPosition.y, 1.0)
         canvas.zoomAt(100.0, anchor)
-        assertEquals(2.0, canvas.zoom)
+        assertEquals(2.0, canvas.zoom, 0.0)
         canvas.zoomAt(0.001, anchor)
-        assertEquals(0.15, canvas.zoom)
+        assertEquals(0.15, canvas.zoom, 0.0)
         assertTrue(viewport.viewPosition.x >= 0 && viewport.viewPosition.y >= 0)
     }
 
+    @Test
     fun `test drag pans without selecting or opening a node and double click still navigates`() {
         var opened: Int? = null
         val (canvas, viewport) = canvas { opened = it }
@@ -61,6 +64,7 @@ class CallGraphCanvasTest : LightJavaCodeInsightFixtureTestCase() {
         assertNull(opened)
     }
 
+    @Test
     fun `test arrow keys pan and clamp to graph bounds`() {
         val (canvas, viewport) = canvas()
         viewport.viewPosition = Point(100, 100)
@@ -75,6 +79,7 @@ class CallGraphCanvasTest : LightJavaCodeInsightFixtureTestCase() {
         assertEquals(canvas.preferredSize.height - viewport.extentSize.height, viewport.viewPosition.y)
     }
 
+    @Test
     fun `test right click selects the node and shows its menu and Enter opens the selection`() {
         var opened: Int? = null
         var menuFor: Int? = null
@@ -89,6 +94,7 @@ class CallGraphCanvasTest : LightJavaCodeInsightFixtureTestCase() {
         assertEquals(0, opened)
     }
 
+    @Test
     fun `test application node menu opens on a single click but not a drag or background click`() {
         val menuIds = mutableListOf<Int>()
         val canvas = CallGraphCanvas({}, {}, popup = { menuIds += it; null }, menuOnClick = true)
@@ -114,6 +120,7 @@ class CallGraphCanvasTest : LightJavaCodeInsightFixtureTestCase() {
         assertNotNull(viewport.view)
     }
 
+    @Test
     fun `test sections view lays out titled columns, paints them and explains a section on hover`() {
         val files = listOf("Intake.kt" to listOf("receive", "validate"), "Care.kt" to listOf("coordinate", "house", "treat", "employ"),
             "Exit.kt" to listOf("relocate", "settle"))
@@ -176,6 +183,7 @@ class CallGraphCanvasTest : LightJavaCodeInsightFixtureTestCase() {
         assertTrue(tooltipAt(careFrame, 140)!!.contains("4 symbols"))
     }
 
+    @Test
     fun `test highlighting a file keeps it, its neighbours and the selection in focus`() {
         val canvas = CallGraphCanvas({}, {})
         canvas.show(CallGraph((0..4).map { CallGraphNode(it, "n$it", "", "", it, true) },

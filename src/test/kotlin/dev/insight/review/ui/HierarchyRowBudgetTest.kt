@@ -1,15 +1,16 @@
 package dev.insight.review.ui
 
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.components.ActionLink
 import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopics
 import dev.insight.review.SummaryKind
 import dev.insight.review.buildSummaryTree
+import org.junit.Assert.*
+import org.junit.Test
 
 /** A huge scope places a bounded number of cards and offers to show more, a page at a time. */
-class HierarchyRowBudgetTest : BasePlatformTestCase() {
+class HierarchyRowBudgetTest {
     private data class Source(override val path: String, override val facts: List<String> = emptyList()) : ReviewSource {
         override val absolutePath: String get() = "/repo/$path"
         override val fingerprint: String get() = "1"
@@ -43,6 +44,7 @@ class HierarchyRowBudgetTest : BasePlatformTestCase() {
     private fun topicPanel(state: ChangeTopicsViewState, card: TopicsCard) =
         ChangeTopicHierarchyPanel(card, state, 1200, 1.0, ChangeTopicActions({}, {}, refresh = { refreshes++ }))
 
+    @Test
     fun testSummaryHierarchyCountsBranchCardsAndShowsMoreAPageAtATime() {
         val state = ChangeSummariesViewState()
         val tree = buildSummaryTree(files, maxChildren = files.size + 1)
@@ -64,6 +66,7 @@ class HierarchyRowBudgetTest : BasePlatformTestCase() {
         assertTrue(links(panel).isEmpty())
     }
 
+    @Test
     fun testSummaryBudgetStartsOverWhenTheLevelOrTheSearchChanges() {
         val state = ChangeSummariesViewState()
         val tree = buildSummaryTree(files, maxChildren = files.size + 1)
@@ -79,6 +82,7 @@ class HierarchyRowBudgetTest : BasePlatformTestCase() {
         assertEquals(page, cards(summaryPanel(state)))
     }
 
+    @Test
     fun testSummaryRevealOfAnEntryBeyondTheBudgetExtendsIt() {
         val state = ChangeSummariesViewState()
         val tree = buildSummaryTree(files, maxChildren = files.size + 1)
@@ -92,12 +96,14 @@ class HierarchyRowBudgetTest : BasePlatformTestCase() {
         assertEquals(files.size + 1, cards(panel))
     }
 
+    @Test
     fun testSmallSummaryTreesShowNoLink() {
         val state = ChangeSummariesViewState()
         state.update(buildSummaryTree(files.take(20)))
         assertTrue(links(summaryPanel(state, files.take(20))).isEmpty())
     }
 
+    @Test
     fun testTopicHierarchyCountsTopicCardsAndShowsMoreAPageAtATime() {
         val card = topicCard(files) { "Product>Storage" }
         val state = ChangeTopicsViewState()
@@ -114,6 +120,7 @@ class HierarchyRowBudgetTest : BasePlatformTestCase() {
         assertEquals(1, links(panel).size)
     }
 
+    @Test
     fun testTopicBudgetCoversEveryCardOfADeepTopicTree() {
         // Many small topics: branch cards alone would exceed the cap if only leaf rows counted.
         val card = topicCard(files.take(3000)) { "T${it / 3}>S${it / 3}>U${it / 3}" }
@@ -122,6 +129,7 @@ class HierarchyRowBudgetTest : BasePlatformTestCase() {
         assertTrue(links(panel).isNotEmpty())
     }
 
+    @Test
     fun testTopicRevealOfAFileBeyondTheBudgetExtendsIt() {
         val card = topicCard(files) { "Product>Storage" }
         val state = ChangeTopicsViewState()
@@ -131,6 +139,7 @@ class HierarchyRowBudgetTest : BasePlatformTestCase() {
         assertTrue(topicPanel(state, card).anchors.containsKey("file:${last.path}"))
     }
 
+    @Test
     fun testSmallTopicTreesShowNoLink() {
         val small = files.take(20)
         assertTrue(links(topicPanel(ChangeTopicsViewState(), topicCard(small) { "Product>Storage" })).isEmpty())

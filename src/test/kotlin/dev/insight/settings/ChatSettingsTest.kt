@@ -1,11 +1,13 @@
 package dev.insight.settings
 
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.util.xmlb.XmlSerializer
 import dev.insight.llm.LlmProvider
 import org.jdom.Element
+import org.junit.Assert.*
+import org.junit.Test
 
-class ChatSettingsTest : BasePlatformTestCase() {
+class ChatSettingsTest {
+    @Test
     fun `test legacy llama settings load and provider profiles survive serialization`() {
         val legacy = Element("state")
             .addContent(Element("option").setAttribute("name", "serverUrl").setAttribute("value", "http://localhost:8080"))
@@ -47,6 +49,7 @@ class ChatSettingsTest : BasePlatformTestCase() {
         assertEquals(300, restored.configuration().requestTimeoutSeconds)
     }
 
+    @Test
     fun `test nested profile edits mark settings modified`() {
         val state = ChatSettings.State()
         val before = state.modificationCount
