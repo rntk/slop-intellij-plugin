@@ -11,12 +11,11 @@ import dev.insight.agent.ChatProfile
 import dev.insight.agent.projectFileTools
 import dev.insight.settings.ChatSettings
 import dev.insight.settings.configuredChatBudget
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
+import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.cancel
 
 internal fun openReportSelectionChat(project: Project, excerpt: String, parent: Disposable) {
-    val scope = CoroutineScope(SupervisorJob())
+    val scope = uiCoroutineScope(project)
     val session = ChatSession(project, scope, backendFactory = {
         val client = ChatSettings.getInstance().createClient()
         LlmChatBackend(

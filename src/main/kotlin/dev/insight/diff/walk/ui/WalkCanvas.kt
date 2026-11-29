@@ -2,12 +2,8 @@ package dev.insight.diff.walk.ui
 
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.application.ModalityState
-import com.intellij.openapi.application.runReadAction
-import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.editor.colors.EditorColorsManager
 import com.intellij.openapi.editor.colors.EditorFontType
-import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.ui.JBColor
@@ -25,10 +21,11 @@ import dev.insight.diff.walk.WalkRelation
 import dev.insight.diff.walk.WalkStep
 import dev.insight.diff.walk.WalkStepKind
 import dev.insight.diff.walk.Walkthrough
-import dev.insight.review.wall.WallBlock
+import dev.insight.review.wall.WallHighlights
 import dev.insight.review.wall.WallLine
-import dev.insight.review.wall.WallSpan
 import dev.insight.review.wall.wallSegments
+import dev.insight.ui.uiCoroutineScope
+import kotlinx.coroutines.cancel
 import java.awt.AlphaComposite
 import java.awt.BasicStroke
 import java.awt.Color
@@ -57,8 +54,6 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.roundToInt
 
-private val LOG = logger<WalkCanvas>()
-
 /** What the walkthrough canvas asks its page to do. */
 internal class WalkCanvasActions(
     /** Opens the native diff of [hunk]'s file, at [line] when a row was double-clicked. */
@@ -85,17 +80,17 @@ internal data class WalkChatMark(val open: Boolean = false, val started: Boolean
  * hundreds stay cheap; their rows reuse the Diffs wall's parsing and syntax colours.
  */
 internal class WalkCanvas(
-    private val project: Project?,
+    project: Project?,
     private val actions: WalkCanvasActions = WalkCanvasActions(),
-    private val highlight: Boolean = project != null,
+    highlight: Boolean = project != null,
 ) : JComponent(), Disposable {
     var walkthrough: Walkthrough = Walkthrough(emptyList())
         private set
     private var files: Map<String, ReviewFile> = emptyMap()
     private val rows = HashMap<String, Pair<WalkHunk, WalkHunkRows>>()
-    private val spans = HashMap<String, Pair<WallBlock, List<List<WallSpan>?>?>>()
-    private val highlighting = HashSet<String>()
-    private var highlightGeneration = 0
+    private val highlightScope = if (highlight && ApplicationManager.getApplication() != null) uiCoroutineScope(project) else null
+    private val highlights = highlightScope?.let { WallHighlights<String>(it) { repaint() } }
+    private val highlighter = diffsWallHighlighter(project) { path -> files[path] }
     internal val board = WalkBoard(::measureHunk, ::measureNote,
         WalkSpacing(JBUI.scale(140), JBUI.scale(20), JBUI.scale(14), JBUI.scale(72), JBUI.scale(40), JBUI.scale(40)))
     internal var zoom = 1.0
@@ -114,7 +109,6 @@ internal class WalkCanvas(
     private var hover: Hit? = null
     private var pan: Pan? = null
     private var pendingReveal: String? = null
-    private var disposed = false
     private var metricsCache: Metrics? = null
     private var codeFont = Font(Font.MONOSPACED, Font.PLAIN, JBUI.scale(12))
     private var uiFont: Font = UIUtil.getLabelFont()
@@ -186,8 +180,7 @@ internal class WalkCanvas(
         super.updateUI()
         loadFonts()
         metricsCache = null
-        highlightGeneration++
-        spans.clear(); highlighting.clear()
+        highlights?.clear()
     }
 
     private fun loadFonts() {
@@ -209,7 +202,10 @@ internal class WalkCanvas(
         this.files = files.associateBy { it.path }
         val hunks = walkthrough.hunks.associateBy { it.id }
         val stale = rows.filter { (id, cached) -> hunks[id]?.patch != cached.first.patch }.keys
-        stale.forEach { rows.remove(it); spans.remove(it) }
+        stale.forEach {
+            rows.remove(it)
+            highlights?.remove(it)
+        }
         val before = board.cards.size
         board.retain(hunks.keys - stale, walkthrough.steps.mapTo(HashSet()) { it.id })
         animatedCards.retainAll(board.cards.mapTo(HashSet()) { it.id })
@@ -856,7 +852,7 @@ internal class WalkCanvas(
     private fun paintRows(g2: Graphics2D, cardId: String, hunk: WalkHunk, rect: Rectangle, top: Int) {
         val m = metrics()
         val rows = rowsOf(hunk)
-        val rowSpans = spans[hunk.id]?.takeIf { it.first == rows.block }?.second
+        val rowSpans = highlights?.rowSpans(hunk.id, rows.block)
         val sketch = codeFont.size2D * zoom < MIN_TEXT_SIZE
         val clip = g2.create() as Graphics2D
         try {
@@ -1035,44 +1031,14 @@ internal class WalkCanvas(
 
     /** Works out the syntax colours of [hunkIds]' rows in the background, as the Diffs wall does; each card repaints when done. */
     private fun requestHighlights(hunkIds: List<String>) {
-        if (!highlight || disposed) return
-        val app = ApplicationManager.getApplication() ?: return
-        val highlighter = diffsWallHighlighter(project) { path -> files[path] }
-        val work = hunkIds.mapNotNull { id ->
-            val block = rows[id]?.second?.block ?: return@mapNotNull null
-            if (id in highlighting || spans[id]?.first == block) return@mapNotNull null
-            val job = highlighter.prepare(block)
-            if (job == null) { spans[id] = block to null; return@mapNotNull null }
-            highlighting += id
-            Triple(id, block, job)
-        }
-        if (work.isEmpty()) return
-        val generation = highlightGeneration
-        app.executeOnPooledThread {
-            for ((id, block, job) in work) {
-                if (disposed || generation != highlightGeneration) return@executeOnPooledThread
-                val result = try {
-                    runReadAction { job() }
-                } catch (e: ProcessCanceledException) {
-                    null
-                } catch (e: Exception) {
-                    LOG.warn("Could not highlight $id on the walkthrough", e)
-                    null
-                }
-                app.invokeLater({
-                    if (disposed || generation != highlightGeneration) return@invokeLater
-                    highlighting.remove(id)
-                    spans[id] = block to result
-                    repaint()
-                }, ModalityState.any())
-            }
-        }
+        val queue = highlights ?: return
+        queue.request(hunkIds.mapNotNull { id -> rows[id]?.second?.block?.let { id to it } }, highlighter)
     }
 
     override fun dispose() {
-        disposed = true
+        highlightScope?.cancel()
+        highlights?.clear()
         frames.stop()
-        highlightGeneration++
         ToolTipManager.sharedInstance().unregisterComponent(this)
     }
 

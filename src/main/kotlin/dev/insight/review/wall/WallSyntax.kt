@@ -6,6 +6,7 @@ import com.intellij.openapi.editor.highlighter.EditorHighlighterFactory
 import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.openapi.fileTypes.PlainTextFileType
 import com.intellij.openapi.fileTypes.UnknownFileType
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import java.awt.Font
 
@@ -37,6 +38,7 @@ internal object WallSyntax {
         val tokens = mutableListOf<WallToken>()
         val iterator = highlighter.createIterator(0)
         while (!iterator.atEnd()) {
+            ProgressManager.checkCanceled()
             val attributes = iterator.textAttributes
             val color = attributes?.foregroundColor?.takeIf { it != plain }
             val style = (attributes?.fontType ?: Font.PLAIN) and (Font.BOLD or Font.ITALIC)

@@ -16,7 +16,6 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.application.EDT
 import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.event.DocumentEvent
 import com.intellij.openapi.editor.event.DocumentListener
@@ -61,6 +60,7 @@ import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ui.ReviewTabsController
 import dev.insight.review.ui.openFilesOnActivate
 import dev.insight.review.ui.selectedFilePaths
+import dev.insight.ui.uiCoroutineScope
 
 private val LOG = logger<DiffReviewPanel>()
 
@@ -96,7 +96,7 @@ internal class DiffReviewPanel(
     startupReady: Boolean = ApplicationManager.getApplication().isUnitTestMode ||
         StartupManager.getInstance(project).postStartupActivityPassed(),
 ) : JPanel(BorderLayout()), Disposable {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
+    private val scope = uiCoroutineScope(project)
     private val reviewCache = ReviewDiskCache.forProject(project)
     private val state = DiffReviewState()
     private val included = linkedSetOf<String>()

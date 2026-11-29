@@ -9,17 +9,13 @@ import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CustomShortcutSet
 import com.intellij.openapi.actionSystem.KeyboardShortcut
 import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ModalityState
-import com.intellij.openapi.application.runReadAction
-import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.editor.colors.EditorColorsListener
 import com.intellij.openapi.diff.DiffColors
 import com.intellij.openapi.editor.colors.EditorColorsManager
 import com.intellij.openapi.editor.colors.EditorColorsScheme
 import com.intellij.openapi.editor.colors.EditorFontType
 import com.intellij.openapi.editor.colors.TextAttributesKey
-import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.JBPopupFactory
@@ -46,9 +42,8 @@ import dev.insight.review.ui.LinkedTextPane
 import dev.insight.review.ui.ReviewTab
 import dev.insight.review.ui.openReportFile
 import dev.insight.ui.pixelBorder
+import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import java.awt.BasicStroke
 import java.awt.BorderLayout
@@ -136,9 +131,8 @@ internal class WallView(
     internal val loadChunk: Int = WALL_LOAD_CHUNK,
 ) : Disposable {
     private var project: Project? = null
-    private var externalScope: CoroutineScope? = null
     private var ownedScope: CoroutineScope? = null
-    private val textScope: CoroutineScope? get() = externalScope ?: ownedScope
+    private val textScope: CoroutineScope? get() = ownedScope
     private var linkHost: WallLinkHost? = null
     private var canSummarize: ((path: String) -> Boolean)? = null
     private var onRemoveBlock: ((path: String) -> Unit)? = null
@@ -158,12 +152,11 @@ internal class WallView(
         loadChunk: Int = WALL_LOAD_CHUNK,
     ) : this(labels, openLine, showAll, chats, highlighter, openOnCanvas, onContext, summarize, cardWidthScale, loadChunk) {
         project = links.project
-        externalScope = links.coroutineScope
         linkHost = links.linkHost
         canSummarize = links.canSummarize
         onRemoveBlock = links.onRemoveBlock
-        ownedScope = if (links.project != null && links.coroutineScope == null) {
-            CoroutineScope(SupervisorJob() + Dispatchers.EDT)
+        ownedScope = if (links.project != null || links.coroutineScope != null) {
+            uiCoroutineScope(links.project, links.coroutineScope)
         } else null
     }
 
@@ -364,13 +357,8 @@ internal class WallView(
         if (linkSitesPanels.isNotEmpty()) placeLinkSites()
         if (summarized.size > WALL_ACTIVE_SUMMARY_LIMIT && activePath == prevActive) reconcileActiveSummaries()
     }
-    /** Each block's row colours once worked out, by path, with the block they were worked out for; null rows for a plain block. */
-    private val highlights = mutableMapOf<String, Pair<WallBlock, List<List<WallSpan>?>?>>()
-    /** Blocks whose row colours are being worked out, by path. */
-    private val highlighting = mutableMapOf<String, WallBlock>()
-    /** Bumped when the colour scheme changes, so colours worked out for the old one are dropped. */
-    @Volatile private var highlightGeneration = 0
-    @Volatile private var disposed = false
+    private var highlights: WallHighlights<String>? = null
+    private var disposed = false
     private val schemeConnection = highlighter?.let {
         ApplicationManager.getApplication()?.messageBus?.connect()?.apply {
             subscribe(EditorColorsManager.TOPIC, EditorColorsListener {
@@ -887,9 +875,7 @@ internal class WallView(
 
     /** Drops every block's colours and works them out again, as after a colour scheme change. */
     private fun rehighlight() {
-        highlightGeneration++
-        highlights.clear()
-        highlighting.clear()
+        highlights?.clear()
         requestHighlights()
         views.forEach { it.repaint() }
     }
@@ -900,10 +886,13 @@ internal class WallView(
      */
     private fun requestHighlights() {
         val highlighter = highlighter ?: return
-        val app = ApplicationManager.getApplication() ?: return
+        if (disposed || ApplicationManager.getApplication() == null) return
         val paths = views.map { it.block.path }.toSet()
-        highlights.keys.retainAll(paths)
-        highlighting.keys.retainAll(paths)
+        highlights?.retain(paths)
+        if (views.isEmpty()) return
+        val queue = highlights ?: WallHighlights<String>(
+            ownedScope ?: uiCoroutineScope(project).also { ownedScope = it },
+        ) { path -> views.firstOrNull { it.block.path == path }?.repaint() }.also { highlights = it }
         val vp = currentLogicalViewport()
         val prioritizedViews = if (vp == null || positions.isEmpty() || views.size <= 1) views else {
             val cx = vp.x + vp.width / 2.0
@@ -922,42 +911,11 @@ internal class WallView(
                     },
             )
         }
-        val work = prioritizedViews.mapNotNull { view ->
-            val block = view.block
-            if (highlights[block.path]?.first == block || highlighting[block.path] == block) return@mapNotNull null
-            val job = highlighter.prepare(block)
-            if (job == null) {
-                highlights[block.path] = block to null
-                return@mapNotNull null
-            }
-            highlighting[block.path] = block
-            block to job
-        }
-        if (work.isEmpty()) return
-        val generation = highlightGeneration
-        app.executeOnPooledThread {
-            for ((block, job) in work) {
-                if (disposed || generation != highlightGeneration) return@executeOnPooledThread
-                val rows = try {
-                    runReadAction { job() }
-                } catch (e: ProcessCanceledException) {
-                    null
-                } catch (e: Exception) {
-                    LOG.warn("Could not highlight ${block.path} on the wall", e)
-                    null
-                }
-                app.invokeLater({
-                    if (disposed || generation != highlightGeneration || highlighting[block.path] != block) return@invokeLater
-                    highlighting.remove(block.path)
-                    highlights[block.path] = block to rows
-                    views.firstOrNull { it.block == block }?.repaint()
-                }, ModalityState.any())
-            }
-        }
+        queue.request(prioritizedViews.map { it.block.path to it.block }, highlighter)
     }
 
     /** [block]'s row colours, once worked out for it. */
-    internal fun rowSpans(block: WallBlock): List<List<WallSpan>?>? = highlights[block.path]?.takeIf { it.first == block }?.second
+    internal fun rowSpans(block: WallBlock): List<List<WallSpan>?>? = highlights?.rowSpans(block.path, block)
 
     private fun viewport(): JViewport? = SwingUtilities.getAncestorOfClass(JViewport::class.java, surface) as? JViewport
 
@@ -1778,6 +1736,8 @@ internal class WallView(
     override fun dispose() {
         disposed = true
         schemeConnection?.disconnect()
+        ownedScope?.cancel()
+        highlights?.clear()
         stopAnimation()
         stopHighlightTimer()
         chatSubscription?.dispose()
@@ -1788,7 +1748,6 @@ internal class WallView(
         canvasChatPanel = null
         canvasChatOpen = false
         surface.removeAll()
-        ownedScope?.cancel()
         watch(null)
     }
 
@@ -3189,7 +3148,6 @@ internal class WallView(
     }
 
     private companion object {
-        val LOG = Logger.getInstance(WallView::class.java)
         val CHAT_TAB_WIDTH = JBUI.scale(18)
         val CHAT_TAB_HEIGHT = JBUI.scale(60)
         const val MIN_TAB_FONT_SIZE = 7f

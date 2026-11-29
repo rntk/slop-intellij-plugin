@@ -66,10 +66,9 @@ import javax.swing.Timer
 import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.SwingUtilities
-import kotlinx.coroutines.CoroutineScope
+import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -91,7 +90,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
 ) : JPanel(BorderLayout()), Disposable, ReviewCanvasOwner {
     init { state.showSummaries() }
 
-    protected val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
+    protected val scope = uiCoroutineScope(project)
     private var initialSnapshotJob: Job? = null
 
     internal fun initializeSnapshot(context: Any, apply: () -> Unit) {

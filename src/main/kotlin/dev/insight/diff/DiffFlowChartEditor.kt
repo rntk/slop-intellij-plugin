@@ -2,7 +2,6 @@ package dev.insight.diff
 
 import dev.insight.context.showElementContext
 
-import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.readAction
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
@@ -25,11 +24,9 @@ import dev.insight.core.runCatchingReported
 import dev.insight.enrichment.EnrichmentService
 import dev.insight.graph.FlowRegion
 import dev.insight.graph.FlowRegionPlan
+import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -62,7 +59,7 @@ private class DiffFlowChartEditor(private val project: Project, private val file
     private val chart = file.chart
     private val regionPlans = HashMap<String, List<FlowRegionPlan>>()
     private var source = chart.source(regionPlans)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
+    private val scope = uiCoroutineScope(project)
     private var summaryJob: Job? = null
     private var disposed = false
     private val status = JLabel()

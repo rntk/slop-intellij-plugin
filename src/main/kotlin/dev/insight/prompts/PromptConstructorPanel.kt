@@ -3,7 +3,6 @@ package dev.insight.prompts
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.AnActionEvent
-import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.fileChooser.FileChooser
 import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
@@ -27,10 +26,9 @@ import com.intellij.ui.components.JBTextField
 import com.intellij.ui.content.ContentFactory
 import com.intellij.util.ui.HTMLEditorKitBuilder
 import com.intellij.util.ui.JBUI
+import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -73,7 +71,7 @@ class OpenPromptConstructorAction : DumbAwareAction() {
 
 internal class PromptConstructorPanel(private val project: Project) : JPanel(BorderLayout(0, 8)), Disposable {
     private val state = project.service<PromptConstructorState>().state
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
+    private val scope = uiCoroutineScope(project)
     private var root = Path.of(state.libraryPath?.takeIf { it.isNotBlank() }
         ?: Path.of(project.basePath ?: System.getProperty("user.home"), ".insight", "prompt-library").toString())
     private var items = emptyList<PromptItem>()

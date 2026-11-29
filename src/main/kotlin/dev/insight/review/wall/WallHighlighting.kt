@@ -1,5 +1,6 @@
 package dev.insight.review.wall
 
+import com.intellij.openapi.progress.ProgressManager
 import java.awt.Color
 import java.awt.Font
 
@@ -27,8 +28,10 @@ internal class WallSideHighlight(val lines: List<String>, val spans: List<List<W
             val starts = IntArray(raw.size)
             for (index in 1 until raw.size) starts[index] = starts[index - 1] + raw[index - 1].length + 1
             val spans = List(raw.size) { mutableListOf<WallSpan>() }
+            val columnsByLine = arrayOfNulls<IntArray>(raw.size)
             var line = 0
             for (token in tokens.sortedBy { it.start }) {
+                ProgressManager.checkCanceled()
                 if (token.end <= token.start) continue
                 while (line + 1 < raw.size && starts[line + 1] <= token.start) line++
                 var at = line
@@ -36,7 +39,7 @@ internal class WallSideHighlight(val lines: List<String>, val spans: List<List<W
                     val from = (token.start - starts[at]).coerceAtLeast(0)
                     val to = (token.end - starts[at]).coerceAtMost(raw[at].length)
                     if (to > from) {
-                        val columns = wallColumns(raw[at])
+                        val columns = columnsByLine[at] ?: wallColumns(raw[at]).also { columnsByLine[at] = it }
                         spans[at] += WallSpan(columns[from], columns[to], token.style)
                     }
                     at++
@@ -62,6 +65,7 @@ internal fun wallColumns(line: String): IntArray {
  */
 internal fun wallRowSpans(rows: List<WallLine>, before: WallSideHighlight?, after: WallSideHighlight?): List<List<WallSpan>?> =
     rows.map { row ->
+        ProgressManager.checkCanceled()
         val (side, number, shift) = when (row.kind) {
             WallLine.Kind.SOURCE -> Triple(after, row.new, 0)
             WallLine.Kind.ADDED, WallLine.Kind.CONTEXT -> Triple(after, row.new, 1)

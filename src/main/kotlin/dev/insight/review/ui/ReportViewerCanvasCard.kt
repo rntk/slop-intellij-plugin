@@ -4,7 +4,6 @@ import com.intellij.diff.DiffManager
 import com.intellij.icons.AllIcons
 import com.intellij.ide.BrowserUtil
 import com.intellij.openapi.Disposable
-import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.application.WriteIntentReadAction
 import com.intellij.openapi.command.WriteCommandAction
@@ -107,11 +106,10 @@ import javax.swing.event.DocumentEvent
 import javax.swing.event.HyperlinkEvent
 import javax.swing.text.html.HTML
 import javax.swing.text.html.HTMLDocument
+import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -189,7 +187,8 @@ internal class ReportViewerCanvasCard(
     val view = ReportViewerState()
     var onStatsChanged: () -> Unit = {}
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
+    private val reportScope = lazy { uiCoroutineScope(project) }
+    private val scope by reportScope
     private val reportChats = Disposer.newDisposable("report selection chats")
     private val textEdits = mutableMapOf<Boolean, ReportTextEdits>()
     private var disposed = false
@@ -1081,6 +1080,7 @@ internal class ReportViewerCanvasCard(
     }
 
     private fun ensureProjectIndex(content: ReportViewerCard, forceReload: Boolean, rerender: Boolean) {
+        if (disposed) return
         val proj = project
         val reportDir = view.source?.reportFileDir
         if (proj == null || proj.isDisposed) {
@@ -1155,6 +1155,7 @@ internal class ReportViewerCanvasCard(
     }
 
     private fun loadAndRenderCurrent(content: ReportViewerCard?) {
+        if (disposed) return
         val src = view.source ?: return
         renderJob?.cancel()
         view.loading = true
@@ -1202,6 +1203,7 @@ internal class ReportViewerCanvasCard(
     }
 
     private fun renderTextContent(text: String, content: ReportViewerCard?) {
+        if (disposed) return
         val src = view.source ?: return
         renderJob?.cancel()
         view.loading = true
@@ -1338,7 +1340,7 @@ internal class ReportViewerCanvasCard(
         symbolJob?.cancel()
         indexJob?.cancel()
         renderJob?.cancel()
-        scope.cancel()
+        if (reportScope.isInitialized()) scope.cancel()
         navigation?.dispose()
         navigation = null
         currentCard = null

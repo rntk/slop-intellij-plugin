@@ -17,7 +17,6 @@ import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.fileTypes.FileTypeManager
@@ -68,12 +67,10 @@ import javax.swing.tree.DefaultMutableTreeNode
 import javax.swing.tree.DefaultTreeCellRenderer
 import javax.swing.tree.DefaultTreeModel
 import javax.swing.tree.TreePath
+import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -224,7 +221,7 @@ internal class CodeReviewPanel(
         StartupManager.getInstance(project).postStartupActivityPassed(),
     private val complete: CompletionFn? = null,
 ) : JPanel(BorderLayout()), Disposable {
-    private val coroutines = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
+    private val coroutines = uiCoroutineScope(project)
     private val reviewCache = ReviewDiskCache.forProject(project)
     private var pendingWall: VirtualFile? = null
     private var disposed = false

@@ -2,7 +2,6 @@ package dev.insight.review.ui
 
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
-import com.intellij.openapi.application.EDT
 import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.platform.util.progress.reportRawProgress
@@ -56,6 +55,7 @@ import dev.insight.review.buildTreeRailModel
 import dev.insight.review.collectRelatedFiles
 import dev.insight.review.oneLineBrief
 import dev.insight.review.summaryRadar
+import dev.insight.ui.uiCoroutineScope
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
 import java.awt.BorderLayout
@@ -75,10 +75,8 @@ import javax.swing.JPopupMenu
 import javax.swing.ScrollPaneConstants
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -195,9 +193,10 @@ internal class ChartsCanvasCard(
     private var activeSymbolKey: String? = null
     private val pendingSymbols = mutableSetOf<String>()
     private val symbolErrors = mutableMapOf<String, String>()
-    private val treeConnectionScope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
+    private val treeScope = lazy { uiCoroutineScope(project) }
+    private val treeConnectionScope by treeScope
     // The Tree and a link window asking for the same link brief at once share one model request.
-    private val linkBriefCalls = SharedCalls<TreeConnectionSite, String>(treeConnectionScope)
+    private val linkBriefCalls by lazy { SharedCalls<TreeConnectionSite, String>(treeConnectionScope) }
     private var treeConnectionJob: Job? = null
     private var treeFocusJob: Job? = null
     private var treeConnectionIndex: TreeFileConnectionIndex? = null
@@ -1149,7 +1148,7 @@ internal class ChartsCanvasCard(
     private fun scaledFont(font: java.awt.Font) = font.zoomed(zoom)
 
     override fun dispose() {
-        treeConnectionScope.cancel()
+        if (treeScope.isInitialized()) treeConnectionScope.cancel()
         resetTreeConnections()
         currentTreeBoard?.releasePreviews()
         currentTreeBoard = null
