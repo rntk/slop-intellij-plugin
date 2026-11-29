@@ -1,6 +1,7 @@
 package dev.insight.codereview
 
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.Disposer
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.ui.popup.IconButton
 import com.intellij.openapi.ui.popup.JBPopupFactory
@@ -121,7 +122,7 @@ internal class CodeCanvasCards(
     private val wallView = lazy {
         CodeWallView(openWallFile, showAllFiles, wallChats, project, reviewDestinations, contextSummaryActions,
             wallLinks?.scope, { wallLinks?.allWallFiles?.invoke() ?: wall?.files.orEmpty() },
-            wallLinks?.summaryTree, wallLinks?.openOnWall)
+            wallLinks?.summaryTree, wallLinks?.openOnWall).also { Disposer.register(this, it) }
     }
     private val wallPage by wallView
     /** Placing the words is slow, so the cloud is kept across rebuilds while its counts are the same. */
@@ -271,7 +272,6 @@ internal class CodeCanvasCards(
         wall = null
         knowledge = null
         cloud = null
-        if (wallView.isInitialized()) wallPage.dispose()
         if (knowledgeView.isInitialized()) knowledgePage.dispose()
     }
 

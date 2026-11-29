@@ -1,5 +1,7 @@
 package dev.insight.chat
 
+import com.intellij.openapi.components.service
+import com.intellij.openapi.util.io.FileUtil
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import kotlinx.coroutines.*
@@ -12,6 +14,18 @@ import dev.insight.llm.LlmMessage
 import com.google.gson.JsonObject
 
 class ChatSessionTest : BasePlatformTestCase() {
+    fun `test closing the project discards the sidebar conversation`() {
+        val directory = FileUtil.createTempDirectory("insight-chat", "project", true)
+        val chatProject = PlatformTestUtil.loadAndOpenProject(directory.toPath(), testRootDisposable)
+        val session = chatProject.service<ChatService>()
+        assertTrue(session.messages.isNotEmpty())
+
+        PlatformTestUtil.forceCloseProjectWithoutSaving(chatProject)
+
+        assertTrue(chatProject.isDisposed)
+        assertTrue(session.messages.isEmpty())
+    }
+
     fun `test clear and discard release the injected factory resources`() {
         val scope = CoroutineScope(SupervisorJob())
         val lifecycle = mutableListOf<String>()

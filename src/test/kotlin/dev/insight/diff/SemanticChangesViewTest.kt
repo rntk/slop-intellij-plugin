@@ -1,5 +1,6 @@
 package dev.insight.diff
 
+import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.graph.SymbolKind
 import dev.insight.review.ui.CanvasState
@@ -84,7 +85,7 @@ class SemanticChangesViewTest : BasePlatformTestCase() {
             assertEquals(Metric.CODE_LINES, descendants(canvas).filterIsInstance<SemanticComplexityChart>().single().metric)
 
             assertTrue("constructs moved to Words", descendants(canvas).none { it is WordChangeChart })
-        } finally { canvas.dispose() }
+        } finally { Disposer.dispose(canvas) }
     }
 
     fun testWordsOffersConstructsAfterRequestingTheCountAndScopesThem() {
@@ -111,7 +112,7 @@ class SemanticChangesViewTest : BasePlatformTestCase() {
 
             canvas.showNotes(cards, DiffCanvasContent(words = words, wordFiles = files, constructs = SemanticResult.Failed("boom")))
             assertEquals("Could not count constructs: boom", descendants(canvas).filterIsInstance<JLabel>().single { it.name == "semantic-error" }.text)
-        } finally { canvas.dispose() }
+        } finally { Disposer.dispose(canvas) }
     }
 
     fun testCardShowsCountingAndErrorPlaceholders() {
@@ -125,7 +126,7 @@ class SemanticChangesViewTest : BasePlatformTestCase() {
             assertEquals("Semantic changes", canvas.tabs.getTitleAt(0))
             canvas.showNotes(cards, DiffCanvasContent())
             assertTrue(descendants(canvas).none { it.name == "semantic-error" })
-        } finally { canvas.dispose() }
+        } finally { Disposer.dispose(canvas) }
     }
 
     fun testTableHidesZeroRowsAndShowsSignedDeltas() {
@@ -195,7 +196,7 @@ class SemanticChangesViewTest : BasePlatformTestCase() {
             selectView(descendants(canvas), "semantic-mode", "COMPLEXITY")
             assertTrue(descendants(canvas).none { it is SemanticComplexityChart })
             assertTrue(descendants(canvas).filterIsInstance<JLabel>().any { it.text == "No functions in the changed files." })
-        } finally { canvas.dispose() }
+        } finally { Disposer.dispose(canvas) }
     }
 
     private fun descendants(component: Container): List<java.awt.Component> = component.components.flatMap {

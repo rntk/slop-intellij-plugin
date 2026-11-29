@@ -205,9 +205,6 @@ internal class CanvasSessionPanel(
     /** Whether an Alt + drag pan is under way, and whether the click after its release is still to be swallowed. */
     private var altPanning = false
     private var swallowClick = false
-    private val altPanDispatcher = Disposer.newDisposable("canvas Alt pan").also {
-        IdeEventQueue.getInstance().addDispatcher(::altPan, it)
-    }
 
     private val sessions = JButton("Sessions").apply {
         isFocusable = false
@@ -312,6 +309,7 @@ internal class CanvasSessionPanel(
     private val subscription = model.subscribe(::changed)
 
     init {
+        IdeEventQueue.getInstance().addDispatcher(::altPan, this)
         content.isFocusable = true
         content.add(selectionButton)
         content.addMouseWheelListener(::wheel)
@@ -1903,7 +1901,6 @@ internal class CanvasSessionPanel(
         viewSave.stop()
         unreveal.stop()
         mouseEvents.dispose()
-        Disposer.dispose(altPanDispatcher)
         endDrag()
         subscription.dispose()
         views.values.forEach(Disposer::dispose)

@@ -124,7 +124,7 @@ internal class DiffCanvasCards(
                 WallReviewSupport(r::isReviewed, { path, value ->
                     toggleReviewed?.invoke(listOf(path), value) ?: r.set(listOf(path), value)
                 })
-            })
+            }).also { Disposer.register(this, it) }
     }
     private val wall by wallView
     /** What the Walkthrough page asks of the review; set by the tab before the page is shown. */
@@ -259,7 +259,6 @@ internal class DiffCanvasCards(
         diffEditors.values.forEach { Disposer.dispose(it) }
         diffEditors.clear()
         metricsCards.dispose()
-        if (wallView.isInitialized()) wall.dispose()
         if (walkView.isInitialized()) Disposer.dispose(walkthroughPage)
     }
 }

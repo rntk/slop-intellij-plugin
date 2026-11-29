@@ -70,7 +70,7 @@ class OpenPromptConstructorAction : DumbAwareAction() {
 }
 
 internal class PromptConstructorPanel(private val project: Project) : JPanel(BorderLayout(0, 8)), Disposable {
-    private val state = project.service<PromptConstructorState>().state
+    private val state get() = project.service<PromptConstructorState>().state
     private val scope = uiCoroutineScope(project)
     private var root = Path.of(state.libraryPath?.takeIf { it.isNotBlank() }
         ?: Path.of(project.basePath ?: System.getProperty("user.home"), ".insight", "prompt-library").toString())

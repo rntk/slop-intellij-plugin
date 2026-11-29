@@ -5,9 +5,7 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonNull
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
-import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.diagnostic.logger
-import com.intellij.openapi.project.Project
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -172,12 +170,5 @@ class FileEnrichmentCache(private val file: Path) : EnrichmentCache {
         const val VERSION = 1
         private val LOG = logger<FileEnrichmentCache>()
         private val GSON = GsonBuilder().setPrettyPrinting().create()
-        private val instances = ConcurrentHashMap<Path, FileEnrichmentCache>()
-
-        /** One shared instance per project, stored in the IDE system directory. */
-        fun forProject(project: Project): FileEnrichmentCache {
-            val path = Path.of(PathManager.getSystemPath(), "insight-enrichment", "${project.locationHash}.json")
-            return instances.computeIfAbsent(path, ::FileEnrichmentCache)
-        }
     }
 }

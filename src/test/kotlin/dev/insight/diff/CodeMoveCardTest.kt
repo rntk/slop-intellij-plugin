@@ -1,5 +1,6 @@
 package dev.insight.diff
 
+import com.intellij.openapi.util.Disposer
 import com.intellij.diff.util.Side
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.InplaceButton
@@ -78,8 +79,7 @@ class CodeMoveCardTest : BasePlatformTestCase() {
             assertTrue(descendants(canvas).none { it is CodeMoveChart })
             assertTrue("Viewers are released when the moves change", last.shown.isEmpty())
         } finally {
-            cards.dispose()
-            canvas.dispose()
+            Disposer.dispose(canvas)
         }
     }
 

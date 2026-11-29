@@ -18,7 +18,6 @@ import com.intellij.openapi.project.guessProjectDir
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.popup.IconButton
 import com.intellij.openapi.ui.popup.JBPopupFactory
-import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.ReadonlyStatusHandler
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.ui.ColorUtil
@@ -189,7 +188,6 @@ internal class ReportViewerCanvasCard(
 
     private val reportScope = lazy { uiCoroutineScope(project) }
     private val scope by reportScope
-    private val reportChats = Disposer.newDisposable("report selection chats")
     private val textEdits = mutableMapOf<Boolean, ReportTextEdits>()
     private var disposed = false
     private var currentCard: JPanel? = null
@@ -741,7 +739,7 @@ internal class ReportViewerCanvasCard(
             val proj = project ?: return
             val actions = ReportSelectionActions(
                 openChat = { excerpt ->
-                    if (!disposed) openReportSelectionChat(proj, excerpt, reportChats)
+                    if (!disposed) openReportSelectionChat(proj, excerpt, this)
                 },
                 delete = { deleteSelection(selection) },
             )
@@ -1336,7 +1334,6 @@ internal class ReportViewerCanvasCard(
 
     override fun dispose() {
         disposed = true
-        Disposer.dispose(reportChats)
         symbolJob?.cancel()
         indexJob?.cancel()
         renderJob?.cancel()

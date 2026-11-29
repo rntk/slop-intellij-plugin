@@ -68,9 +68,9 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
             assertTrue(restored.isDisposed)
             canvas.showNotes(content)
             val last = viewer()
-            canvas.dispose()
+            Disposer.dispose(canvas)
             assertTrue(last.isDisposed)
-        } finally { canvas.dispose() }
+        } finally { Disposer.dispose(canvas) }
     }
 
     fun testFilteringUsesOnlyMatchingFilesAndEmptyResultsReleaseTheViewer() {
@@ -88,7 +88,7 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
             canvas.showNotes(content)
             assertTrue(viewer.isDisposed)
             assertTrue(descendants(canvas).none { it is DiffFileEditor })
-        } finally { canvas.dispose() }
+        } finally { Disposer.dispose(canvas) }
     }
 
     fun testContextMenusKeepSummaryActionsWithoutReplacingNativeEditorMenus() {
@@ -194,7 +194,7 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
             click(canvas, "summary-diff-tree:file:docs/readme.md")
             assertEquals(listOf("docs/readme.md"), viewers().map { it.file.path })
             assertTrue(eager.filter { it.file.path != "docs/readme.md" }.all { it.isDisposed })
-        } finally { canvas.dispose() }
+        } finally { Disposer.dispose(canvas) }
     }
 
     private fun named(root: Component, name: String) = descendants(root).single { it.name == name } as JComponent

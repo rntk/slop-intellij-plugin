@@ -353,13 +353,6 @@ internal class WallView(
     }
     private var highlights: WallHighlights<String>? = null
     private var disposed = false
-    private val schemeConnection = highlighter?.let {
-        ApplicationManager.getApplication()?.messageBus?.connect()?.apply {
-            subscribe(EditorColorsManager.TOPIC, EditorColorsListener {
-                ApplicationManager.getApplication().invokeLater({ if (!disposed) rehighlight() }, ModalityState.stateForComponent(surface))
-            })
-        }
-    }
     private val resized = object : ComponentAdapter() {
         override fun componentResized(e: ComponentEvent) {
             if (!arranged || mode == WallMode.SKIM) { surface.revalidate(); surface.repaint() }
@@ -877,13 +870,20 @@ internal class WallView(
      */
     private fun requestHighlights() {
         val highlighter = highlighter ?: return
-        if (disposed || ApplicationManager.getApplication() == null) return
+        if (disposed) return
+        val app = ApplicationManager.getApplication() ?: return
         val paths = views.map { it.block.path }.toSet()
         highlights?.retain(paths)
         if (views.isEmpty()) return
-        val queue = highlights ?: WallHighlights<String>(
-            ownedScope ?: uiCoroutineScope(project).also { ownedScope = it },
-        ) { path -> views.firstOrNull { it.block.path == path }?.repaint() }.also { highlights = it }
+        val queue = highlights ?: run {
+            val bus = project?.messageBus ?: app.messageBus
+            bus.connect(this).subscribe(EditorColorsManager.TOPIC, EditorColorsListener {
+                app.invokeLater({ if (!disposed) rehighlight() }, ModalityState.stateForComponent(surface))
+            })
+            WallHighlights<String>(ownedScope ?: uiCoroutineScope(project).also { ownedScope = it }) { path ->
+                views.firstOrNull { it.block.path == path }?.repaint()
+            }.also { highlights = it }
+        }
         val vp = currentLogicalViewport()
         val prioritizedViews = if (vp == null || positions.isEmpty() || views.size <= 1) views else {
             val cx = vp.x + vp.width / 2.0
@@ -1716,7 +1716,6 @@ internal class WallView(
 
     override fun dispose() {
         disposed = true
-        schemeConnection?.disconnect()
         ownedScope?.cancel()
         highlights?.clear()
         stopAnimation()

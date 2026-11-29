@@ -1,5 +1,6 @@
 package dev.insight.diff
 
+import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import javax.swing.JComboBox
 import java.awt.Container
@@ -75,7 +76,7 @@ class DiffOverviewChartTest : BasePlatformTestCase() {
 
             chooseView(canvas, 0)
             assertSame(scoped, descendants(canvas).filterIsInstance<WordChangeChart>().single().changes)
-        } finally { canvas.dispose() }
+        } finally { Disposer.dispose(canvas) }
     }
 
     fun testChangesWithoutWordsStillShowTheLineChart() {
@@ -92,7 +93,7 @@ class DiffOverviewChartTest : BasePlatformTestCase() {
             chart.setSize(chart.preferredSize)
             val graphics = BufferedImage(chart.width, chart.height, BufferedImage.TYPE_INT_ARGB).createGraphics()
             try { chart.paint(graphics) } finally { graphics.dispose() }
-        } finally { canvas.dispose() }
+        } finally { Disposer.dispose(canvas) }
     }
 
     private fun chooseView(canvas: NoteCanvas, index: Int) {

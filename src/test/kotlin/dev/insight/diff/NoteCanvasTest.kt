@@ -1,5 +1,6 @@
 package dev.insight.diff
 
+import com.intellij.openapi.util.Disposer
 import dev.insight.agent.SourceSide
 import dev.insight.review.SummarySource
 import dev.insight.review.SummarySegment
@@ -117,7 +118,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
             canvas.showNotes(cards, DiffCanvasContent(), CanvasState(notes = listOf(note)))
             assertEquals(1, canvas.tabs.tabCount)
             assertTrue(descendants(canvas).none { it is WordChangeChart || it is DiffOverviewChart || it.name == "semantic-counting" })
-        } finally { canvas.dispose() }
+        } finally { Disposer.dispose(canvas) }
     }
 
     fun testOpeningAndClosingSummarySearchTabsPreservesMetricCards() {
@@ -150,7 +151,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
             assertTrue(descendants(canvas).any { it.name == "semantic-counting" })
             cards.chooseWordScope(wordScopes(listOf(file)).single { it.path == file.path })
             assertEquals(words, descendants(canvas).filterIsInstance<WordChangeChart>().single().changes)
-        } finally { canvas.dispose() }
+        } finally { Disposer.dispose(canvas) }
     }
 
     fun testSummaryWordSizesUseChildFrequenciesInEveryView() = ReviewSummariesMode.entries.filter { it != ReviewSummariesMode.DIFF && it != ReviewSummariesMode.TREE }.forEach { mode ->
@@ -1432,7 +1433,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
                 }
             }
         } finally {
-            canvas.dispose()
+            Disposer.dispose(canvas)
             settings.diffToolsOrder = originalToolOrder
         }
     }
@@ -1503,10 +1504,10 @@ class NoteCanvasTest : BasePlatformTestCase() {
             canvas.showNotes(cards, DiffCanvasContent(listOf(fileB)), CanvasState(listOf(note), listOf(source)))
             assertTrue(viewerA.isDisposed && viewerA.editors.all { it.isDisposed })
             assertFalse(viewerB.isDisposed)
-            canvas.dispose()
+            Disposer.dispose(canvas)
             assertTrue(viewerB.isDisposed)
         } finally {
-            canvas.dispose()
+            Disposer.dispose(canvas)
             settings.diffToolsOrder = originalToolOrder
         }
     }

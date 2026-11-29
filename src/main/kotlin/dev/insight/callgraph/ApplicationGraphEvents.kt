@@ -12,7 +12,8 @@ import javax.swing.JComponent
  * Project-level events that coordinate the panels of the Application Graph tool window. Panels subscribe to this
  * topic instead of holding references to each other, so the tool window factory only creates the panels.
  */
-val APPLICATION_GRAPH_TOPIC = Topic(ApplicationGraphListener::class.java, Topic.BroadcastDirection.TO_CHILDREN)
+@Topic.ProjectLevel
+val APPLICATION_GRAPH_TOPIC = Topic(ApplicationGraphListener::class.java, Topic.BroadcastDirection.NONE)
 
 interface ApplicationGraphListener : EventListener {
     /** A rebuild of the application graph was scheduled, including any debounce delay. */

@@ -1,5 +1,7 @@
 package dev.insight.review.wall
 
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.editor.colors.EditorColorsManager
 import dev.insight.review.FileSummaries
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
@@ -32,6 +34,44 @@ import javax.swing.JViewport
 import javax.swing.KeyStroke
 
 class WallNavigationPlatformTest : BasePlatformTestCase() {
+    fun testProjectWallRehighlightsOnApplicationColorChangesUntilDisposed() {
+        var requests = 0
+        val wall = WallView(
+            DIFFS_WALL_LABELS,
+            openLine = { _, _ -> },
+            showAll = {},
+            chats = null,
+            highlighter = WallHighlighter {
+                requests++
+                null
+            },
+            openOnCanvas = null,
+            onContext = null,
+            summarize = null,
+            cardWidthScale = 1.0,
+            links = WallLinkSupport(project),
+        )
+        val owner = Disposer.newDisposable(testRootDisposable)
+        Disposer.register(owner, wall)
+        val block = WallBlock("A.kt", "A.kt", "", listOf(WallLine.source(1, "val a = 1")), 0)
+        val publisher = ApplicationManager.getApplication().messageBus.syncPublisher(EditorColorsManager.TOPIC)
+        val scheme = EditorColorsManager.getInstance().globalScheme
+
+        wall.show(WallContent(WallScope(null, "All files"), listOf(block)))
+        val blockView = wall.blocks.single()
+        assertEquals(1, requests)
+        publisher.globalSchemeChange(scheme)
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+        assertEquals(2, requests)
+
+        publisher.globalSchemeChange(scheme)
+        Disposer.dispose(owner)
+        assertNull(blockView.parent)
+        publisher.globalSchemeChange(scheme)
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+        assertEquals(2, requests)
+    }
+
     fun testFocusedNavigationScrollsTheBodyAndKeepsTheCanvasStillAtTheEdges() = withWall { wall, pane, surface ->
         val first = wall.blocks.first()
         assertTrue(first.active && first.isCompact)

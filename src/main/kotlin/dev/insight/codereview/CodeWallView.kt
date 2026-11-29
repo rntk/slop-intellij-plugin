@@ -2,6 +2,7 @@ package dev.insight.codereview
 
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.Disposer
 import com.intellij.ui.awt.RelativePoint
 import dev.insight.context.ContextOrigin
 import dev.insight.context.ContextData
@@ -204,7 +205,7 @@ internal class CodeWallView(
             onRemoveBlock = ::removeAdded,
         ),
         loadChunk = loadChunk,
-    )
+    ).also { Disposer.register(this, it) }
     val card: JPanel get() = view.card
 
     private fun openWallTarget(path: String, line: WallLine?) {
@@ -284,7 +285,7 @@ internal class CodeWallView(
         view.show(wall)
     }
 
-    override fun dispose() = view.dispose()
+    override fun dispose() = Unit
 }
 
 /** Colours a source block from its file's whole text, lexed only as far as the block shows. */

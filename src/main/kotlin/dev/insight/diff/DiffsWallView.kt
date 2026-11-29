@@ -3,6 +3,7 @@ package dev.insight.diff
 import com.intellij.diff.DiffManager
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.Disposer
 import com.intellij.ui.awt.RelativePoint
 import dev.insight.agent.SourceSide
 import dev.insight.context.ContextData
@@ -239,7 +240,7 @@ internal class DiffsWallView(
         ),
         loadChunk = loadChunk,
         review = review?.let { r -> r.copy(canReview = { path -> path !in addedSources && r.canReview(path) }) },
-    )
+    ).also { Disposer.register(this, it) }
     val card: JPanel get() = view.card
 
     /** Updates the wall after reviewed marks change in another view. */
@@ -332,7 +333,7 @@ internal class DiffsWallView(
         view.show(wall)
     }
 
-    override fun dispose() = view.dispose()
+    override fun dispose() = Unit
 }
 
 /**

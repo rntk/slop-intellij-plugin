@@ -1,5 +1,6 @@
 package dev.insight.diff
 
+import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import java.awt.Container
 import java.awt.event.MouseEvent
@@ -43,7 +44,7 @@ class WordChangeChartTest : BasePlatformTestCase() {
             assertTrue(placed.getValue("removed1").centerX < middle)
             assertTrue(placed.getValue("added1").centerX > middle)
             assertTrue(placed.getValue("common").let { it.x < middle && it.x + it.width > middle })
-        } finally { canvas.dispose() }
+        } finally { Disposer.dispose(canvas) }
     }
 
     fun testWordsOfOneSideStayOnThatSideWhenTheOtherHasNoWords() {
@@ -82,7 +83,7 @@ class WordChangeChartTest : BasePlatformTestCase() {
             assertEquals("src/b/ · 1", descendants(canvas).filterIsInstance<javax.swing.JButton>().single { it.name == "word-scope" }.text)
             canvas.showNotes(cards, DiffCanvasContent(words = wordChanges(files.take(1)), wordFiles = files.take(1)))
             assertEquals("a scope without changed files falls back to all files", setOf("oldOne", "newOne"), chartWords())
-        } finally { canvas.dispose() }
+        } finally { Disposer.dispose(canvas) }
     }
 
     fun testLineCountsIncludeBlankAndPunctuationLinesAndIgnoreHeadersContextAndTheWordLimit() {

@@ -234,8 +234,7 @@ class WalkthroughPageTest : BasePlatformTestCase() {
             assertFalse(CanvasTabKey.Walkthrough in canvas.pageKeys)
             assertFalse(cards.updateWalkthrough(content))
         } finally {
-            cards.dispose()
-            canvas.dispose()
+            Disposer.dispose(canvas)
         }
     }
 

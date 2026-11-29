@@ -1,6 +1,7 @@
 package dev.insight.review.ui
 
 import com.intellij.ide.BrowserUtil
+import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
@@ -87,7 +88,7 @@ internal data class PlainTextLinks(val matches: List<LineLinkMatch>, val index: 
  * render again. Rendering runs off the EDT; texts shown again come from a cache.
  */
 @Service(Service.Level.PROJECT)
-internal class LinkedTextLinks(private val project: Project, private val scope: CoroutineScope) {
+internal class LinkedTextLinks(private val project: Project, private val scope: CoroutineScope) : Disposable {
     private data class RenderKey(
         val markdown: String,
         val colors: ReportThemeColors,
@@ -113,6 +114,7 @@ internal class LinkedTextLinks(private val project: Project, private val scope: 
     /** The scope links are followed in, for views without a scope of their own. */
     internal val coroutineScope: CoroutineScope get() = scope
     private var watching: MessageBusConnection? = null
+    private var disposed = false
     private val refreshQueued = AtomicBoolean()
     @Volatile private var changedAt = 0L
 
@@ -186,6 +188,7 @@ internal class LinkedTextLinks(private val project: Project, private val scope: 
 
     /** Calls [listener] on the EDT whenever texts link differently, until it is removed. EDT. */
     fun addListener(listener: () -> Unit) {
+        if (disposed || project.isDisposed) return
         listeners += listener
         watch()
     }
@@ -198,20 +201,26 @@ internal class LinkedTextLinks(private val project: Project, private val scope: 
         }
     }
 
+    override fun dispose() {
+        disposed = true
+        watching = null
+        listeners.clear()
+    }
+
     /** Refreshes after project changes that may link texts differently, for as long as any pane is shown. */
     private fun watch() {
-        if (watching != null || project.isDisposed) return
-        watching = project.messageBus.connect().also { connection ->
-            connection.subscribe(VirtualFileManager.VFS_CHANGES, object : BulkFileListener {
-                override fun after(events: List<VFileEvent>) {
-                    if (events.any { it !is VFileContentChangeEvent }) scheduleRefresh()
-                }
-            })
-            connection.subscribe(PsiModificationTracker.TOPIC, PsiModificationTracker.Listener { scheduleRefresh() })
-            connection.subscribe(DumbService.DUMB_MODE, object : DumbService.DumbModeListener {
-                override fun exitDumbMode() = scheduleRefresh()
-            })
-        }
+        if (watching != null) return
+        val connection = project.messageBus.connect(this)
+        watching = connection
+        connection.subscribe(VirtualFileManager.VFS_CHANGES, object : BulkFileListener {
+            override fun after(events: List<VFileEvent>) {
+                if (events.any { it !is VFileContentChangeEvent }) scheduleRefresh()
+            }
+        })
+        connection.subscribe(PsiModificationTracker.TOPIC, PsiModificationTracker.Listener { scheduleRefresh() })
+        connection.subscribe(DumbService.DUMB_MODE, object : DumbService.DumbModeListener {
+            override fun exitDumbMode() = scheduleRefresh()
+        })
     }
 
     /** Refreshes once changes have been quiet for a moment, so typing does not collect names on every keystroke. Any thread. */

@@ -32,7 +32,7 @@ class EnrichmentSnapshot(val graph: CallGraph, val input: EnrichmentInput, val e
 class EnrichmentService(private val project: Project, val scope: CoroutineScope) {
     @Volatile var latest: EnrichmentSnapshot? = null
         private set
-    private val cache by lazy { FileEnrichmentCache.forProject(project) }
+    private val cache = FileEnrichmentCache(Path.of(PathManager.getSystemPath(), "insight-enrichment", "${project.locationHash}.json"))
     private val reportLock = Mutex()
 
     /** Where [enrich] writes the readable [EnrichmentReport]; outside the project so nothing is added to version control. */

@@ -63,7 +63,9 @@ internal class SourcePoints(private val project: Project, title: String) : Dispo
     }
 
     fun clear() {
-        FileEditorManager.getInstance(project).closeFile(file)
+        if (!project.isDisposed) {
+            project.getServiceIfCreated(FileEditorManager::class.java)?.closeFile(file)
+        }
         points.clear()
     }
 

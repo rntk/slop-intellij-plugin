@@ -22,6 +22,7 @@ import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectFileIndex
+import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.UserDataHolderBase
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
@@ -254,12 +255,13 @@ private class CanvasSessionEditor(private val project: Project, private val file
     }
 
     private fun create(session: CanvasSession) = CanvasSessionPanel(project, file, session, services, onSwitch = ::switchTo).also {
+        Disposer.register(this, it)
         holder.add(it, BorderLayout.CENTER)
     }
 
     private fun switchTo(session: CanvasSession) {
         if (disposed) return
-        panel.dispose()
+        Disposer.dispose(panel)
         holder.remove(panel)
         file.session = session
         panel = create(session)
@@ -278,6 +280,6 @@ private class CanvasSessionEditor(private val project: Project, private val file
     override fun removePropertyChangeListener(listener: PropertyChangeListener) = Unit
     override fun dispose() {
         disposed = true
-        panel.dispose()
+        Disposer.dispose(panel)
     }
 }

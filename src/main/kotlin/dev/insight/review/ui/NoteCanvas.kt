@@ -3,6 +3,7 @@ package dev.insight.review.ui
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.Disposer
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.panels.VerticalLayout
@@ -240,6 +241,7 @@ internal class NoteCanvas(
         add(tabs, BorderLayout.CENTER)
         extension?.attach(::refreshCard)
         extension?.attachReviewed(reviewed, ::toggleViewedPaths)
+        extension?.let { Disposer.register(this, it) }
     }
 
     fun showNotes(state: CanvasState) {
@@ -1083,9 +1085,8 @@ internal class NoteCanvas(
         topicsCardBuilder.dispose()
         groupingCardBuilder.dispose()
         chartsCardBuilder.dispose()
-        reportViewerCardBuilder.dispose()
+        Disposer.dispose(reportViewerCardBuilder)
         snapshotCards.dispose()
-        extension?.dispose()
     }
 
     private companion object {

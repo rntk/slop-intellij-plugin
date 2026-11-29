@@ -1,5 +1,6 @@
 package dev.insight.diff
 
+import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.util.ui.UIUtil
@@ -344,7 +345,7 @@ class SummaryReviewViewTest : BasePlatformTestCase() {
             assertEquals(listOf("src/b.kt"), descendants(canvas).filterIsInstance<WallView.BlockView>().map { it.block.path })
             assertTrue(descendants(canvas).filterIsInstance<JCheckBox>().single { it.name == "reviewed:file:src/a.kt" }.isSelected)
         } finally {
-            canvas.dispose()
+            Disposer.dispose(canvas)
         }
     }
 }
