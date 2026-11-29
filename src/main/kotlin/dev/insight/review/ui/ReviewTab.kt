@@ -234,11 +234,17 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         }, BorderLayout.SOUTH)
     }
 
-    /** View tiles open only while the tab has files and is not refreshing; the reason shows on the disabled tiles. */
+    /**
+     * View tiles open only while the tab has files and is not refreshing; the reason shows on the disabled tiles. The Report
+     * viewer stays open: it reads project, external and pasted reports, and uses the review's files only to enrich links.
+     */
     protected fun updateViewTiles() {
         val enabled = !state.refreshing && state.snapshotFiles.isNotEmpty()
         val reason = if (state.refreshing) "Loading the files; the views open once they are loaded" else vocabulary.noFiles
-        views.forEach { tileGrid.setTileEnabled(viewTileId(it.key), enabled, reason.takeUnless { enabled }) }
+        views.forEach {
+            val open = enabled || it.key == CanvasTabKey.ReportViewer
+            tileGrid.setTileEnabled(viewTileId(it.key), open, reason.takeUnless { open })
+        }
         scheduleTileRefresh()
     }
 

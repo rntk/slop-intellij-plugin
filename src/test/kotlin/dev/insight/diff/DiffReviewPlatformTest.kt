@@ -50,6 +50,7 @@ import dev.insight.review.ui.NoteCanvas
 import dev.insight.review.ui.ReviewSidePages
 import dev.insight.review.ui.chooseView
 import dev.insight.review.ui.shownView
+import dev.insight.review.ui.reportViewerEnabled
 import dev.insight.review.ui.viewLabels
 import dev.insight.review.ui.viewsEnabled
 import dev.insight.review.ui.tileStats
@@ -106,6 +107,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             assertEquals(listOf("Diff", "Summaries", "Hierarchy", "Document", "Topics", "Grouping", "Charts", "Diffs wall", "Words", "Metrics", "Moves", "Walkthrough", "Report viewer",
                 "Open chat"), tab.tileGrid.tiles.map { it.title })
             assertFalse("No files, nothing to open", viewsEnabled(tab))
+            assertTrue("The Report viewer needs no files", reportViewerEnabled(tab))
             assertTrue("The source and chat tiles stay enabled", tab.tileGrid.isTileEnabled("source") && tab.tileGrid.isTileEnabled("chat"))
             tab.update(ReviewSnapshot(listOf(file("a.kt").copy(patch = "@@ -1 +1 @@\n-oldWord\n+newWord\n")), emptyList()))
             assertTrue(viewsEnabled(tab))
@@ -161,6 +163,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             // While the files refresh nothing can be chosen, and the tiles say why.
             tab.invalidate(false)
             assertFalse(viewsEnabled(tab))
+            assertTrue("The Report viewer stays open while refreshing", reportViewerEnabled(tab))
             assertTrue(tab.tileGrid.tileComponents.getValue("view-words").toolTipText.startsWith("Loading"))
             chooseView(tab, "Summaries")
             assertEquals("Words", shownView(tab))

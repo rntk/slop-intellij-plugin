@@ -14,8 +14,14 @@ internal fun viewLabels(tab: ReviewTab<*, *>): List<String> = viewTiles(tab).map
 /** The title of the selected view tile: the view whose page the editor shows. */
 internal fun shownView(tab: ReviewTab<*, *>): String? = tab.tileGrid.selectedId?.let { id -> viewTiles(tab).singleOrNull { it.id == id }?.title }
 
-/** Whether every view tile of [tab] can be opened. */
-internal fun viewsEnabled(tab: ReviewTab<*, *>): Boolean = viewTiles(tab).all { tab.tileGrid.isTileEnabled(it.id) }
+/** Whether every view tile of [tab] that needs the review's files can be opened; the Report viewer tile is always open. */
+internal fun viewsEnabled(tab: ReviewTab<*, *>): Boolean =
+    viewTiles(tab).filter { it.id != REPORT_VIEWER_TILE }.all { tab.tileGrid.isTileEnabled(it.id) }
+
+/** Whether [tab]'s Report viewer tile can be opened, which needs no files. */
+internal fun reportViewerEnabled(tab: ReviewTab<*, *>): Boolean = tab.tileGrid.isTileEnabled(REPORT_VIEWER_TILE)
+
+private const val REPORT_VIEWER_TILE = "view-report-viewer"
 
 /** The stats on [tab]'s tile [id] after an immediate refresh, as "value label" texts. */
 internal fun tileStats(tab: ReviewTab<*, *>, id: String): List<String> {

@@ -37,6 +37,8 @@ private val LOG = logger<SemanticMetrics>()
  */
 internal class SemanticMetrics(private val project: Project) {
     private val supports get() = CallGraphLanguageSupport.EP_NAME.extensionList
+    private val wordsByClass = ConcurrentHashMap<String, Set<String>>()
+    private fun words(element: PsiElement): Set<String> = wordsByClass.getOrPut(element.javaClass.name) { CallSiteAnalyzer.words(element) }
 
     fun changes(files: List<ReviewFile>): SemanticChanges = SemanticChanges(files.map { ProgressManager.checkCanceled(); file(it) })
 
@@ -469,9 +471,6 @@ internal class SemanticMetrics(private val project: Project) {
         const val MAX_TEXT = 1_000_000
         /** Resolved calls per side; resolution dominates the cost on large files. */
         const val MAX_RESOLVED = 5_000
-
-        private val WORDS = ConcurrentHashMap<Class<*>, Set<String>>()
-        private fun words(element: PsiElement): Set<String> = WORDS.getOrPut(element.javaClass) { CallSiteAnalyzer.words(element) }
 
         /** Words of parts of a construct rather than the construct (as in [CallSiteAnalyzer]). */
         private val PARTS = setOf("Part", "Clause", "Entry", "Label", "Labeled", "Rule", "Condition", "Body", "Section", "Block", "List", "Node")
