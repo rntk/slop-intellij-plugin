@@ -4,6 +4,7 @@ import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.review.ReviewPipeline
+import dev.insight.settings.PreferenceKeys
 import dev.insight.review.ReviewVocabulary
 import javax.swing.JPanel
 
@@ -14,7 +15,7 @@ class ReviewStartScreenTest : BasePlatformTestCase() {
             ReviewVocabulary.DIFF to ReviewPipeline.diff,
         )) {
             val preferences = PropertiesComponent.getInstance(project)
-            val key = "Insight.${vocabulary.canvasTitle.replace(" ", "")}.StartPipelines"
+            val key = PreferenceKeys.startPipelines(vocabulary.canvasTitle)
             preferences.setValue(key, ReviewPipeline.SUMMARIES.name)
             val screen = createScreen(vocabulary, pipelines)
             try {
@@ -38,7 +39,7 @@ class ReviewStartScreenTest : BasePlatformTestCase() {
     }
 
     fun testFillSelectionsRequireTheirOwnParent() {
-        val key = "Insight.DiffReview.StartPipelines"
+        val key = PreferenceKeys.startPipelines(ReviewVocabulary.DIFF.canvasTitle)
         val preferences = PropertiesComponent.getInstance(project)
         preferences.setValue(key, "TOPIC_SUMMARIES,GROUPING,GROUPING_SUMMARIES")
         val screen = createScreen(ReviewVocabulary.DIFF, ReviewPipeline.diff)

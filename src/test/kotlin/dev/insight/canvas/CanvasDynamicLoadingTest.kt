@@ -86,6 +86,8 @@ class CanvasDynamicLoadingTest : LightJavaCodeInsightFixtureTestCase() {
                 panel.model.session
             } finally {
                 Disposer.dispose(panel)
+                PlatformTestUtil.waitWithEventsDispatching("Autosave flush should complete",
+                    { panel.lastFlushJob?.isCompleted != false }, 10)
             }
 
             val restored = store.load(saved.id)!!
@@ -106,6 +108,8 @@ class CanvasDynamicLoadingTest : LightJavaCodeInsightFixtureTestCase() {
                 assertFalse(buttons(reopened).single { it.name == "canvas-load-more" }.isVisible)
             } finally {
                 Disposer.dispose(reopened)
+                PlatformTestUtil.waitWithEventsDispatching("Autosave flush should complete",
+                    { reopened.lastFlushJob?.isCompleted != false }, 10)
             }
         } finally {
             storePath.toFile().deleteRecursively()
@@ -258,6 +262,8 @@ class CanvasDynamicLoadingTest : LightJavaCodeInsightFixtureTestCase() {
                 assertEquals(1, panel1.controller.pendingLinkedFiles.size)
             } finally {
                 Disposer.dispose(panel1)
+                PlatformTestUtil.waitWithEventsDispatching("Autosave flush should complete",
+                    { panel1.lastFlushJob?.isCompleted != false }, 10)
             }
 
             // Switching to an unrelated session on the same CanvasSessionFile must not inherit pendingFiles.
@@ -271,6 +277,8 @@ class CanvasDynamicLoadingTest : LightJavaCodeInsightFixtureTestCase() {
                 assertEquals(1, panelOther.cardViews.size)
             } finally {
                 Disposer.dispose(panelOther)
+                PlatformTestUtil.waitWithEventsDispatching("Autosave flush should complete",
+                    { panelOther.lastFlushJob?.isCompleted != false }, 10)
             }
 
             // Reopening the first session from store preserves only the remaining unconsumed pending file.
@@ -290,6 +298,8 @@ class CanvasDynamicLoadingTest : LightJavaCodeInsightFixtureTestCase() {
                 assertTrue(panelReopened.moreCards.isEmpty())
             } finally {
                 Disposer.dispose(panelReopened)
+                PlatformTestUtil.waitWithEventsDispatching("Autosave flush should complete",
+                    { panelReopened.lastFlushJob?.isCompleted != false }, 10)
             }
         } finally {
             storePath.toFile().deleteRecursively()
@@ -645,6 +655,8 @@ class CanvasDynamicLoadingTest : LightJavaCodeInsightFixtureTestCase() {
                 assertTrue("Deferred card should scroll to line 80", deferredPane.editor.scrollingModel.visibleArea.y > 0)
             } finally {
                 Disposer.dispose(panel)
+                PlatformTestUtil.waitWithEventsDispatching("Autosave flush should complete",
+                    { panel.lastFlushJob?.isCompleted != false }, 10)
             }
         } finally {
             storePath.toFile().deleteRecursively()

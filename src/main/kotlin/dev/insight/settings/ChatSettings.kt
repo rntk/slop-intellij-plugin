@@ -21,7 +21,10 @@ import dev.insight.decisions.DecisionsClient
 import dev.insight.llm.LlmClient
 import dev.insight.llm.LlmConfiguration
 import dev.insight.llm.LlmProvider
+import com.intellij.util.concurrency.annotations.RequiresBackgroundThread
 import java.time.Duration
+import java.util.Optional
+import java.util.concurrent.ConcurrentHashMap
 
 /** Shared by chat and background analyses. Each provider keeps its own options and credentials. */
 @Service(Service.Level.APP)
@@ -65,12 +68,14 @@ class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State())
     }
 
     /** Reading the password safe can block; call on IO outside settings dialogs. */
+    @RequiresBackgroundThread
     fun createClient(): LlmClient {
         val configuration = state.configuration()
         return configuration.createClient(apiKey(configuration.provider), ApiLogs.llm)
     }
 
     /** Reading the password safe can block; call on IO outside settings dialogs. */
+    @RequiresBackgroundThread
     fun createDecisionsClient(requestTimeout: Duration = Duration.ofSeconds(120), maxRetries: Int = 4): DecisionsClient =
         decisionsClient(state.decisionsUrl.orEmpty(), decisionsApiKey, requestTimeout, maxRetries, ApiLogs.decisions, state.decisionsContextWindowTokens)
 
@@ -85,18 +90,35 @@ class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State())
         ApiRequestLimits.decisions.resize(state.maxConcurrentDecisionRequests.coerceAtLeast(1))
     }
 
+    // Resolved keys stay in memory so per-request client creation doesn't hit the keychain each time.
+    // Writes go through this class and refresh the entry; changes made outside the IDE show after a restart.
+    private val keyCache = ConcurrentHashMap<CredentialAttributes, Optional<String>>()
+
+    private fun read(attributes: CredentialAttributes): String? =
+        keyCache.computeIfAbsent(attributes) {
+            Optional.ofNullable(PasswordSafe.instance.getPassword(it)?.takeIf { key -> key.isNotBlank() })
+        }.orElse(null)
+
+    private fun write(attributes: CredentialAttributes, value: String?) {
+        val key = value?.trim()?.takeIf { it.isNotEmpty() }
+        PasswordSafe.instance.setPassword(attributes, key)
+        keyCache[attributes] = Optional.ofNullable(key)
+    }
+
+    /** Reads or writes the password safe, which can block: background threads only. */
     var apiKey: String?
-        get() = apiKey(state.provider)
-        set(value) = setApiKey(state.provider, value)
+        @RequiresBackgroundThread get() = apiKey(state.provider)
+        @RequiresBackgroundThread set(value) = setApiKey(state.provider, value)
 
-    fun apiKey(provider: LlmProvider): String? = PasswordSafe.instance.getPassword(credentials(provider))?.takeIf { it.isNotBlank() }
+    @RequiresBackgroundThread
+    fun apiKey(provider: LlmProvider): String? = read(credentials(provider))
 
-    fun setApiKey(provider: LlmProvider, value: String?) =
-        PasswordSafe.instance.setPassword(credentials(provider), value?.trim()?.takeIf { it.isNotEmpty() })
+    @RequiresBackgroundThread
+    fun setApiKey(provider: LlmProvider, value: String?) = write(credentials(provider), value)
 
     var decisionsApiKey: String?
-        get() = PasswordSafe.instance.getPassword(decisionsCredentials)?.takeIf { it.isNotBlank() }
-        set(value) = PasswordSafe.instance.setPassword(decisionsCredentials, value?.trim()?.takeIf { it.isNotEmpty() })
+        @RequiresBackgroundThread get() = read(decisionsCredentials)
+        @RequiresBackgroundThread set(value) = write(decisionsCredentials, value)
 
     companion object {
         private fun credentials(provider: LlmProvider) = CredentialAttributes(generateServiceName("Insight Workbench",

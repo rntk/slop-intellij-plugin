@@ -40,6 +40,7 @@ import dev.insight.review.ui.LinkedTextNavigator
 import dev.insight.review.ui.LinkedTextPane
 import dev.insight.review.ui.ReviewTab
 import dev.insight.review.ui.openReportFile
+import dev.insight.settings.PreferenceKeys
 import dev.insight.ui.pixelBorder
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CoroutineScope
@@ -761,7 +762,7 @@ internal class WallView(
         if (!app.isUnitTestMode) PropertiesComponent.getInstance().setValue(modeKey(), mode.name, WallMode.CARDS.name)
     }
 
-    private fun modeKey() = "dev.insight.wall.${labels.id}.mode"
+    private fun modeKey() = PreferenceKeys.wallMode(labels.id)
 
     private fun modeLinkText() = if (mode == WallMode.SKIM) "Cards" else "Skim"
 

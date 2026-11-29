@@ -349,7 +349,14 @@ internal object TourJson {
 class ChartTourStore : SimplePersistentStateComponent<ChartTourStore.ToursState>(ToursState()) {
     class ToursState : BaseState() { var json by string() }
 
-    val tours: List<SavedTour> get() = TourJson.read(state.json)
+    private var parsed: Pair<String?, List<SavedTour>>? = null
+
+    /** Parsed once per stored JSON value, so find/put/rename/delete don't re-parse an unchanged document. */
+    val tours: List<SavedTour> get() {
+        val json = state.json
+        parsed?.takeIf { it.first == json }?.let { return it.second }
+        return TourJson.read(json).also { parsed = json to it }
+    }
 
     fun find(name: String): SavedTour? = tours.firstOrNull { it.name == name.trim() } ?: tours.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) }
 

@@ -366,7 +366,7 @@ internal class ProjectGraphPanel(private val project: Project) : JPanel(BorderLa
         changesBase.addActionListener { refreshChanges() }
         changesHops.addActionListener { refreshChanges() }
         add(JPanel(BorderLayout(0, 4)).apply {
-            add(CollapsibleControls(project, "insight.graph.controls", this@ProjectGraphPanel).apply {
+            add(CollapsibleControls(project, "graph", this@ProjectGraphPanel).apply {
                 command(PanelCommand("Refresh", "Rebuild the application graph") { rebuild() })
                 command(PanelCommand("Current file") { showCurrentFile() })
                 command(enrichAction)
@@ -396,7 +396,7 @@ internal class ProjectGraphPanel(private val project: Project) : JPanel(BorderLa
         add(scroll, BorderLayout.CENTER)
         add(JPanel(BorderLayout(0, 4)).apply {
             add(selection, BorderLayout.NORTH)
-            add(CollapsibleControls(project, "insight.graph.controls", this@ProjectGraphPanel).apply {
+            add(CollapsibleControls(project, "graph", this@ProjectGraphPanel).apply {
                 section("legend", "Legend", JPanel(GridLayout(0, 1, 0, 4)).apply {
                     add(JLabel("Click: node menu / Side by side · Enter: expand/collapse a group, open a symbol · drag/arrows to pan · scroll to zoom"))
                     add(JLabel("Filled: current file · outlined: dependencies/users · thick: many relationships · dashed: imports · dotted: references"))

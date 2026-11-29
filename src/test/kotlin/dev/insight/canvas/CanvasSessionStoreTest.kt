@@ -41,7 +41,7 @@ class CanvasSessionStoreTest {
         assertEquals(listOf("other", "new", "old"), store.list().map { it.id })
         assertEquals(listOf(CanvasSessionEntry("new", "src/Main.kt", "Main", 20, 2), CanvasSessionEntry("old", "src/Main.kt", "Main", 10, 2)),
             store.list("src/Main.kt"))
-        assertEquals("*\n", Files.readString(directory.resolve(".gitignore")))
+        assertFalse(Files.exists(directory.resolve(".gitignore")))
         assertTrue(store.delete("old"))
         assertFalse(store.delete("old"))
         assertNull(store.load("old"))
@@ -217,6 +217,27 @@ class CanvasSessionStoreTest {
     }
 
     @Test
+    fun `flushAsync persists pending state on target scope even after autosave scope is cancelled`() = runBlocking {
+        val store = CanvasSessionStore(directory)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val targetScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val autosave = CanvasSessionAutosave(store, scope, delayMs = 60_000)
+            assertNull(autosave.flushAsync(targetScope))
+            autosave.request(session("s", "a", 1))
+            autosave.request(session("s", "a", 2))
+            val flushJob = autosave.flushAsync(targetScope)!!
+            scope.cancel()
+            flushJob.join()
+            assertFalse(autosave.dirty)
+            assertEquals(2L, store.load("s")!!.updated)
+        } finally {
+            scope.cancel()
+            targetScope.cancel()
+        }
+    }
+
+    @Test
     fun `card sizes round trip, each dimension optional, and older cards have none`() {
         val store = CanvasSessionStore(directory)
         val base = session("sized", "src/Main.kt", 10)
@@ -286,5 +307,39 @@ class CanvasSessionStoreTest {
             listOf(CanvasPendingFile("src/A.kt", null, 0), CanvasPendingFile("src/B.kt", "src/A.kt", 12)),
             store.load("dirty-pending")!!.pendingFiles,
         )
+    }
+
+    @Test
+    fun `legacy project sessions migrate once into the new directory without resurrecting deleted sessions`() {
+        val emptyLegacy = folder.root.toPath().resolve("empty-legacy")
+        Files.createDirectories(emptyLegacy)
+        val missingLegacy = folder.root.toPath().resolve("missing-legacy")
+        val targetFromEmpty = folder.root.toPath().resolve("target-empty")
+        val targetFromMissing = folder.root.toPath().resolve("target-missing")
+        assertTrue(CanvasSessionStore(targetFromEmpty, emptyLegacy).list().isEmpty())
+        assertTrue(CanvasSessionStore(targetFromMissing, missingLegacy).list().isEmpty())
+        assertFalse(Files.exists(targetFromEmpty))
+        assertFalse(Files.exists(targetFromMissing))
+
+        val legacyDir = folder.root.toPath().resolve("legacy-sessions")
+        CanvasSessionStore(legacyDir).apply {
+            save(session("keep", "src/Main.kt", 10))
+            save(session("drop", "src/Main.kt", 20))
+        }
+        Files.writeString(legacyDir.resolve(".gitignore"), "*\n")
+        Files.writeString(legacyDir.resolve("notes.txt"), "ignored")
+
+        val migratedDir = folder.root.toPath().resolve("system-sessions")
+        val migratedStore = CanvasSessionStore(migratedDir, legacyDir)
+        assertEquals(listOf("drop", "keep"), migratedStore.list().map { it.id })
+        assertTrue(Files.exists(migratedDir.resolve("keep.json")))
+        assertTrue(Files.exists(migratedDir.resolve("drop.json")))
+        assertFalse(Files.exists(migratedDir.resolve(".gitignore")))
+        assertFalse(Files.exists(migratedDir.resolve("notes.txt")))
+
+        assertTrue(migratedStore.delete("drop"))
+        val reopenedStore = CanvasSessionStore(migratedDir, legacyDir)
+        assertEquals(listOf("keep"), reopenedStore.list().map { it.id })
+        assertNull(reopenedStore.load("drop"))
     }
 }

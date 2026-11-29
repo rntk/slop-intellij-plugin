@@ -1,5 +1,7 @@
 package dev.insight.settings
 
+import com.intellij.openapi.options.ConfigurationException
+import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.ui.DialogPanel
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.llm.LlmProvider
@@ -214,5 +216,65 @@ class ChatSettingsConfigurableTest : BasePlatformTestCase() {
         assertTrue(panel.validateAll().any { "non-HTTPS" in it.message })
         configurable.reset()
         assertTrue(panel.validateAll().isEmpty())
+    }
+
+    fun `test cancelling credential loading shows fallback panel and blocks apply`() {
+        val cancelled = ChatSettingsConfigurable { _, _ -> throw ProcessCanceledException() }
+        try {
+            val fallback = cancelled.createComponent() as DialogPanel
+            cancelled.reset()
+            assertTrue(descendants(fallback).filterIsInstance<JLabel>().any { "cancelled" in it.text.lowercase() })
+            assertFalse(cancelled.isModified)
+            try {
+                cancelled.apply()
+                fail("Expected ConfigurationException when credential loading was cancelled")
+            } catch (expected: ConfigurationException) {
+                assertTrue(expected.message!!.lowercase().contains("cancelled"))
+            }
+        } finally {
+            cancelled.disposeUIResources()
+        }
+    }
+
+    fun `test failed credential save keeps non-secret state unchanged and preserves edits for retry`() {
+        var failSave = true
+        val failing = ChatSettingsConfigurable { title, operation ->
+            if (title == "Saving API keys" && failSave) throw IllegalStateException("Keychain locked")
+            operation()
+        }
+        try {
+            val ui = failing.createComponent() as DialogPanel
+            failing.reset()
+            val modelField = descendants(ui).filterIsInstance<JTextField>().single { it.text == "local-model" }
+            val concurrency = descendants(ui).filterIsInstance<JLabel>()
+                .single { it.text == "Max concurrent LLM requests:" }.labelFor as JTextField
+            val keyField = descendants(ui).filterIsInstance<JTextField>().single { it.text == "local-key" } as JPasswordField
+
+            modelField.text = "updated-local-model"
+            concurrency.text = "9"
+            keyField.text = "updated-local-key"
+            assertTrue(failing.isModified)
+
+            try {
+                failing.apply()
+                fail("Expected ConfigurationException on credential write failure")
+            } catch (expected: ConfigurationException) {
+                assertTrue(expected.message!!.contains("Keychain locked"))
+            }
+
+            assertEquals("local-model", settings.state.model)
+            assertEquals(4, settings.state.maxConcurrentLlmRequests)
+            assertEquals("local-key", settings.apiKey(LlmProvider.LLAMA_CPP))
+            assertTrue(failing.isModified)
+
+            failSave = false
+            failing.apply()
+            assertEquals("updated-local-model", settings.state.model)
+            assertEquals(9, settings.state.maxConcurrentLlmRequests)
+            assertEquals("updated-local-key", settings.apiKey(LlmProvider.LLAMA_CPP))
+            assertFalse(failing.isModified)
+        } finally {
+            failing.disposeUIResources()
+        }
     }
 }

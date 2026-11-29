@@ -143,6 +143,8 @@ class DiffCanvasSessionTest : BasePlatformTestCase() {
                 assertEquals(c2.id, leaf.parentId)
             } finally {
                 Disposer.dispose(panel)
+                PlatformTestUtil.waitWithEventsDispatching("Autosave flush should complete",
+                    { panel.lastFlushJob?.isCompleted != false }, 10)
             }
         } finally {
             storePath.toFile().deleteRecursively()

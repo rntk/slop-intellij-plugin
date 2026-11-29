@@ -617,6 +617,8 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
             val saved = opened.model.session
             assertTrue(store.save(saved))
             Disposer.dispose(opened)
+            PlatformTestUtil.waitWithEventsDispatching("Autosave flush should complete",
+                { opened.lastFlushJob?.isCompleted != false }, 10)
             panel = null
             val restored = open(store.load(saved.id)!!)
             assertEquals(saved.root, restored.model.session.root)
@@ -727,6 +729,8 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
             assertEquals(panel.model.session.root, store.load(session.id)!!.root)
         } finally {
             Disposer.dispose(panel)
+            PlatformTestUtil.waitWithEventsDispatching("Autosave flush should complete",
+                { panel.lastFlushJob?.isCompleted != false }, 10)
         }
     }
 
@@ -839,6 +843,8 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
             assertEquals(2, panel.cardViews.size)
         } finally {
             Disposer.dispose(panel)
+            PlatformTestUtil.waitWithEventsDispatching("Autosave flush should complete",
+                { panel.lastFlushJob?.isCompleted != false }, 10)
         }
         assertNull(switched)
         val saved = store.load(session.id)!!

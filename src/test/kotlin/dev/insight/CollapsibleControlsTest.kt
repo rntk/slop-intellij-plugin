@@ -5,6 +5,7 @@ import com.intellij.openapi.actionSystem.ActionToolbar
 import com.intellij.openapi.actionSystem.ToggleAction
 import com.intellij.testFramework.TestActionEvent
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import dev.insight.settings.PreferenceKeys
 import dev.insight.ui.CollapsibleControls
 import dev.insight.ui.PanelCommand
 import javax.swing.JPanel
@@ -14,9 +15,9 @@ class CollapsibleControlsTest : BasePlatformTestCase() {
     private fun toolbar(controls: CollapsibleControls) = controls.components.filterIsInstance<ActionToolbar>().single()
 
     fun `test collapsed settings retain values and persisted visibility can be revealed`() {
-        val key = "insight.test.controls"
+        val key = "test"
         val preferences = PropertiesComponent.getInstance(project)
-        preferences.unsetValue("$key.search")
+        preferences.unsetValue(PreferenceKeys.controlsSection(key, "search"))
         try {
             val target = JPanel()
             val controls = CollapsibleControls(project, key, target)
@@ -36,8 +37,8 @@ class CollapsibleControlsTest : BasePlatformTestCase() {
             toggle.setSelected(TestActionEvent.createTestEvent(toggle), false)
             assertFalse(restoredSearch.parent.isVisible)
             assertEquals("another query", restoredSearch.text)
-            assertFalse(preferences.getBoolean("$key.search", false))
-        } finally { preferences.unsetValue("$key.search") }
+            assertFalse(preferences.getBoolean(PreferenceKeys.controlsSection(key, "search"), false))
+        } finally { preferences.unsetValue(PreferenceKeys.controlsSection(key, "search")) }
     }
 
     fun `test commands update existing toolbar and overflow presentations after background work`() {

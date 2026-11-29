@@ -14,6 +14,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.DialogWrapper
+import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.openapi.wm.ToolWindowManager
@@ -211,21 +212,32 @@ internal class PromptConstructorPanel(private val project: Project) : JPanel(Bor
                 "Overwrite Library Item", Messages.getQuestionIcon()) != Messages.YES) return
         val content = editor.text
         val repository = PromptLibrary(root)
-        work("Saving…", { repository.save(type, filename, content, overwrite) }) { reload() }
+        work("Saving…", {
+            repository.save(type, filename, content, overwrite)
+            refreshVfs(root, recursive = true)
+        }) { reload() }
     }
 
     private fun deleteSelected() {
         val item = selected() ?: return
         if (Messages.showYesNoDialog(project, "Delete ${item.kind.folder}/${item.filename}?", "Delete Library Item", Messages.getQuestionIcon()) != Messages.YES) return
         val repository = PromptLibrary(root)
-        work("Deleting…", { repository.delete(item) }) { reload() }
+        work("Deleting…", {
+            repository.delete(item)
+            refreshVfs(root, recursive = true)
+        }) { reload() }
     }
 
     private fun export() {
         val file = FileChooserFactory.getInstance().createSaveFileDialog(
             FileSaverDescriptor("Export Prompt", "Save the workbench as Markdown", "md"), project).save("prompt.md") ?: return
         val content = editor.text
-        work("Exporting…", { Files.writeString(file.file.toPath(), content) }) { status.text = "Exported ${it.fileName}" }
+        work("Exporting…", {
+            val target = file.file.toPath()
+            Files.writeString(target, content)
+            refreshVfs(target)
+            target
+        }) { status.text = "Exported ${it.fileName}" }
     }
 
     private fun copy() {
@@ -246,6 +258,7 @@ internal class PromptConstructorPanel(private val project: Project) : JPanel(Bor
             )) {
                 try { repository.save(kind, filename, text) } catch (_: FileAlreadyExistsException) { /* Preserve user files. */ }
             }
+            refreshVfs(root, recursive = true)
         }) { reload() }
     }
 
@@ -276,6 +289,10 @@ internal class PromptConstructorPanel(private val project: Project) : JPanel(Bor
                 status.toolTipText = status.text
             }
         }
+    }
+
+    private fun refreshVfs(path: Path, recursive: Boolean = false) {
+        LocalFileSystem.getInstance().refreshNioFiles(listOf(path), /* async = */ true, recursive, null)
     }
 
     override fun dispose() { previewTimer.stop(); scope.cancel() }

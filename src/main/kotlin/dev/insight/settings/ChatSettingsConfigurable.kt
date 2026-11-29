@@ -17,9 +17,11 @@ import com.intellij.ui.layout.selectedValueIs
 import com.intellij.platform.ide.progress.ModalTaskOwner
 import com.intellij.platform.ide.progress.TaskCancellation
 import com.intellij.platform.ide.progress.runWithModalProgressBlocking
+import dev.insight.InsightBundle
 import dev.insight.decisions.DEFAULT_DECISIONS_URL
 import dev.insight.llm.LlmConfiguration
 import dev.insight.llm.LlmProvider
+import javax.swing.JPasswordField
 import javax.swing.JTextField
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -27,37 +29,47 @@ import kotlinx.coroutines.withContext
 
 private val LOG = logger<ChatSettingsConfigurable>()
 
-class ChatSettingsConfigurable : BoundConfigurable("Insight Chat") {
+class ChatSettingsConfigurable internal constructor(
+    private val runCredentialOperation: (String, () -> Unit) -> Unit,
+) : BoundConfigurable(InsightBundle.message("configurable.insight.chat.display.name")) {
+    constructor() : this(::withCredentialProgress)
+
     private val settings = ChatSettings.getInstance()
     private val storedApiKeys = mutableMapOf<LlmProvider, String>()
     private val apiKeys = mutableMapOf<LlmProvider, String>()
+    private val apiKeyFields = mutableMapOf<LlmProvider, JPasswordField>()
     private var storedDecisionsApiKey = ""
     private var decisionsApiKey = ""
-    private var credentialLoadFailure: Exception? = null
+    private var decisionsApiKeyField: JPasswordField? = null
+    private var credentialLoadError: String? = null
 
     override fun createPanel(): DialogPanel {
         storedApiKeys.clear()
         apiKeys.clear()
+        apiKeyFields.clear()
+        decisionsApiKeyField = null
         val state = settings.state
         // Load before exposing editable fields, but keep the credential store off the EDT.
-        credentialLoadFailure = null
+        credentialLoadError = null
         try {
-            withCredentialProgress("Loading API keys") {
+            runCredentialOperation("Loading API keys") {
                 storedDecisionsApiKey = settings.decisionsApiKey.orEmpty()
                 for (provider in LlmProvider.entries) {
                     storedApiKeys[provider] = settings.apiKey(provider).orEmpty()
                 }
             }
-        } catch (failure: ProcessCanceledException) {
-            throw failure
-        } catch (failure: CancellationException) {
-            throw failure
         } catch (failure: Exception) {
-            LOG.warn("Could not load API keys", failure)
             storedApiKeys.clear()
             storedDecisionsApiKey = ""
-            credentialLoadFailure = failure
-            return panel { row { label("Could not load API keys. Close and reopen settings to retry.") } }
+            val message = if (failure is ProcessCanceledException || failure is CancellationException) {
+                LOG.info("API key loading was cancelled", failure)
+                "API key loading was cancelled. Close and reopen settings to retry."
+            } else {
+                LOG.warn("Could not load API keys", failure)
+                "Could not load API keys. Close and reopen settings to retry."
+            }
+            credentialLoadError = message
+            return panel { row { label(message) } }
         }
         decisionsApiKey = storedDecisionsApiKey
         apiKeys.putAll(storedApiKeys)
@@ -102,13 +114,14 @@ class ChatSettingsConfigurable : BoundConfigurable("Insight Chat") {
                         }
                 }
                 row("API key:") {
-                    passwordField()
+                    decisionsApiKeyField = passwordField()
                         .bindText({ decisionsApiKey }, { decisionsApiKey = it })
                         .columns(COLUMNS_LARGE)
                         .comment("Optional for local servers. Stored in the IDE password safe.")
                         .validationOnApply { field ->
                             runCatching { ChatSettings.decisionsClient("", String(field.password)) }.exceptionOrNull()?.message?.let { error(it) }
                         }
+                        .component
                 }
             }
             lateinit var selection: ComboBox<LlmProvider>
@@ -148,7 +161,7 @@ class ChatSettingsConfigurable : BoundConfigurable("Insight Chat") {
                             }
                     }
                     row("API key:") {
-                        passwordField()
+                        apiKeyFields[provider] = passwordField()
                             .bindText({ apiKeys.getValue(provider) }, { apiKeys[provider] = it })
                             .columns(COLUMNS_LARGE)
                             .comment((if (provider == LlmProvider.LLAMA_CPP) "Optional. " else "Required. ") +
@@ -162,6 +175,7 @@ class ChatSettingsConfigurable : BoundConfigurable("Insight Chat") {
                                     failure?.let { error(it) }
                                 }
                             }
+                            .component
                     }
                     row("Context window (tokens):") {
                         intTextField(0..Int.MAX_VALUE)
@@ -216,20 +230,17 @@ class ChatSettingsConfigurable : BoundConfigurable("Insight Chat") {
     }
 
     override fun apply() {
-        credentialLoadFailure?.let { throw ConfigurationException("Could not load API keys. Close and reopen settings to retry.") }
-        super.apply()
-        // The panel's non-credential bindings have already been committed.
-        settings.updateRequestLimits()
-        val keysToSave = apiKeys.mapValues { it.value.trim() }.filter { (provider, key) ->
+        credentialLoadError?.let { throw ConfigurationException(it) }
+        val keysToSave = apiKeyFields.mapValues { String(it.value.password).trim() }.filter { (provider, key) ->
             key != storedApiKeys[provider]
         }
-        val decisionsKey = decisionsApiKey.trim()
+        val decisionsKey = decisionsApiKeyField?.let { String(it.password).trim() } ?: decisionsApiKey.trim()
         val saveDecisionsKey = decisionsKey != storedDecisionsApiKey
         val savedKeys = mutableMapOf<LlmProvider, String>()
         var savedDecisionsKey = false
         try {
             if (keysToSave.isNotEmpty() || saveDecisionsKey) {
-                withCredentialProgress("Saving API keys") {
+                runCredentialOperation("Saving API keys") {
                     keysToSave.forEach { (provider, key) ->
                         settings.setApiKey(provider, key)
                         savedKeys[provider] = key
@@ -241,7 +252,7 @@ class ChatSettingsConfigurable : BoundConfigurable("Insight Chat") {
                 }
             }
         } catch (failure: Exception) {
-            // Keep controls modified for retry, tracking writes that succeeded.
+            // Keep controls modified for retry, tracking writes that succeeded before committing non-secret state.
             storedApiKeys.putAll(savedKeys)
             if (savedDecisionsKey) storedDecisionsApiKey = decisionsKey
             apiKeys.clear()
@@ -253,8 +264,10 @@ class ChatSettingsConfigurable : BoundConfigurable("Insight Chat") {
         }
         storedApiKeys.putAll(savedKeys)
         if (savedDecisionsKey) storedDecisionsApiKey = decisionsKey
+        super.apply()
         apiKeys.replaceAll { _, value -> value.trim() }
         decisionsApiKey = decisionsKey
+        settings.updateRequestLimits()
     }
 
     // Don't keep plaintext keys around after the dialog closes.
@@ -262,14 +275,16 @@ class ChatSettingsConfigurable : BoundConfigurable("Insight Chat") {
         super.disposeUIResources()
         storedApiKeys.clear()
         apiKeys.clear()
+        apiKeyFields.clear()
         storedDecisionsApiKey = ""
         decisionsApiKey = ""
-        credentialLoadFailure = null
+        decisionsApiKeyField = null
+        credentialLoadError = null
     }
 }
 
 internal fun withCredentialProgress(title: String, operation: () -> Unit) {
-    runWithModalProgressBlocking(ModalTaskOwner.guess(), title, TaskCancellation.nonCancellable()) {
+    runWithModalProgressBlocking(ModalTaskOwner.guess(), title, TaskCancellation.cancellable()) {
         withContext(Dispatchers.IO) { operation() }
     }
 }

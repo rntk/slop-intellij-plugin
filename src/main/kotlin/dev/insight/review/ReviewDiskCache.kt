@@ -3,6 +3,7 @@ package dev.insight.review
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
@@ -24,7 +25,7 @@ import java.util.concurrent.ConcurrentHashMap
 private val LOG = logger<ReviewDiskCache>()
 
 /** Generated review results keyed by evidence. A damaged or unwritable cache never prevents a review. */
-class ReviewDiskCache internal constructor(private val directory: Path, scope: CoroutineScope?) {
+class ReviewDiskCache internal constructor(internal val directory: Path, scope: CoroutineScope?) {
     constructor(directory: Path) : this(directory, null)
 
     /** Results per slot, shared by every tab of the scope so one tab's save never drops another's entries. */
@@ -60,11 +61,6 @@ class ReviewDiskCache internal constructor(private val directory: Path, scope: C
         runCatching {
             val file = file(category, slot)
             Files.createDirectories(file.parent)
-            // Keep generated results out of Git in every project, without editing its ignore rules.
-            val ignore = directory.resolve(".gitignore")
-            if (!Files.exists(ignore)) runCatching {
-                Files.writeString(ignore, "*\n", java.nio.file.StandardOpenOption.CREATE_NEW)
-            }.onFailure { rethrowCancellation(it); LOG.debug("Could not create $ignore", it) }
             val temp = Files.createTempFile(file.parent, "review-", ".tmp")
             try {
                 val root = JsonObject().apply {
@@ -153,7 +149,7 @@ class ReviewDiskCache internal constructor(private val directory: Path, scope: C
         // Bump when generation rules or the stored representation change.
         private const val VERSION = 2
         private const val WRITE_BATCH_MS = 100L
-        const val DIRECTORY = ".insight"
+        const val DIRECTORY = "review-cache"
         private const val RESULTS = "results"
         internal const val SUMMARIES = "summaries"
         internal const val TOPICS = "topics"
@@ -169,7 +165,10 @@ class ReviewDiskCache internal constructor(private val directory: Path, scope: C
 
 @Service(Service.Level.PROJECT)
 internal class ProjectReviewDiskCache(project: Project, scope: CoroutineScope) {
-    val cache = project.basePath?.let { ReviewDiskCache(Path.of(it, ReviewDiskCache.DIRECTORY, "review-cache"), scope) }
+    val cache = ReviewDiskCache(
+        Path.of(PathManager.getSystemPath(), "insight", project.locationHash, ReviewDiskCache.DIRECTORY),
+        scope,
+    )
 }
 
 /**

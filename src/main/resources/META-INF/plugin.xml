@@ -70,7 +70,7 @@
         <toolWindow id="Insight API Logs" anchor="bottom" icon="/icons/api-logs.svg"
                     secondary="true" doNotActivateOnStart="true"
                     factoryClass="dev.insight.apilog.ApiLogToolWindowFactory"/>
-        <applicationConfigurable parentId="tools" id="dev.insight.chat"
+        <applicationConfigurable parentId="tools" id="dev.insight.workbench.chat"
                                  bundle="messages.InsightBundle" key="configurable.insight.chat.display.name"
                                  instance="dev.insight.settings.ChatSettingsConfigurable"/>
         <fileEditorProvider implementation="dev.insight.dashboard.DashboardEditorProvider"/>

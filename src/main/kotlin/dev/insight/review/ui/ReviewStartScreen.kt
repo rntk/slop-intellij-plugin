@@ -15,6 +15,7 @@ import com.intellij.util.ui.UIUtil
 import dev.insight.review.ReviewCanvasFile
 import dev.insight.review.ReviewCanvasOwner
 import dev.insight.review.ReviewPipeline
+import dev.insight.settings.PreferenceKeys
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.openReviewCanvas
 import java.awt.BasicStroke
@@ -64,7 +65,7 @@ internal class ReviewStartScreen(
 ) : Disposable {
     private var disposed = false
     private val preferences = PropertiesComponent.getInstance(project)
-    private val pipelinesKey = "Insight.${vocabulary.canvasTitle.replace(" ", "")}.StartPipelines"
+    private val pipelinesKey = PreferenceKeys.startPipelines(vocabulary.canvasTitle)
     /** The checkbox of each pipeline; internal for tests. */
     internal val pipelineBoxes: Map<ReviewPipeline, JCheckBox> = ReviewPipeline.parse(preferences.getValue(pipelinesKey)).let { saved ->
         pipelines.associateWith { pipeline ->

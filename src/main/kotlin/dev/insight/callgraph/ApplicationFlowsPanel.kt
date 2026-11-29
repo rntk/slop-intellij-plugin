@@ -151,7 +151,7 @@ internal class ApplicationFlowsPanel(
             list.revalidate()
         }
         add(JPanel(BorderLayout(0, 4)).apply {
-            add(CollapsibleControls(project, "insight.flows.controls", this@ApplicationFlowsPanel).apply {
+            add(CollapsibleControls(project, "flows", this@ApplicationFlowsPanel).apply {
                 command(PanelCommand("Refresh", "Rebuild the application graph") { project.publishGraphEvent { rebuildRequested() } })
                 command(splitAction)
                 separator()

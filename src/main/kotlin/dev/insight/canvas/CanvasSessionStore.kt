@@ -3,6 +3,7 @@ package dev.insight.canvas
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.project.Project
@@ -14,11 +15,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
-import java.nio.file.StandardOpenOption
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.CoroutineContext
 import kotlin.io.path.isRegularFile
@@ -34,9 +35,40 @@ data class CanvasSessionEntry(val id: String, val rootPath: String, val title: S
  * Canvas sessions saved as one JSON file each in [directory]. Every call does file IO, so call it off the EDT. A
  * damaged, unreadable or newer-version file is skipped and logged; a failed write is logged. Nothing throws to callers.
  */
-class CanvasSessionStore(private val directory: Path) {
+class CanvasSessionStore @JvmOverloads constructor(
+    internal val directory: Path,
+    private val legacyDirectory: Path? = null,
+) {
+    @Volatile private var migrated = legacyDirectory == null
+
+    private fun migrateLegacyIfNeeded() {
+        if (migrated) return
+        synchronized(this) {
+            if (migrated) return
+            migrated = true
+            val legacy = legacyDirectory ?: return
+            if (legacy == directory || Files.exists(directory) || !Files.isDirectory(legacy)) return
+            runCatching {
+                val files = legacy.listDirectoryEntries("*$SUFFIX").filter { it.isRegularFile() }
+                if (files.isEmpty()) return
+                Files.createDirectories(directory)
+                for (source in files) {
+                    val target = directory.resolve(source.fileName)
+                    if (!Files.exists(target)) {
+                        runCatching { Files.copy(source, target) }
+                            .onFailure {
+                                rethrowCancellation(it)
+                                if (it !is FileAlreadyExistsException) LOG.warn("Could not migrate canvas session $source", it)
+                            }
+                    }
+                }
+            }.onFailure { rethrowCancellation(it); LOG.warn("Could not migrate canvas sessions from $legacy", it) }
+        }
+    }
+
     /** Saved sessions, newest first; only those of [rootPath] when it is set. */
     fun list(rootPath: String? = null): List<CanvasSessionEntry> {
+        migrateLegacyIfNeeded()
         val files = runCatching { if (Files.isDirectory(directory)) directory.listDirectoryEntries("*$SUFFIX") else emptyList() }
             .onFailure { rethrowCancellation(it); LOG.warn("Could not list canvas sessions in $directory", it) }.getOrDefault(emptyList())
         return files.filter { it.isRegularFile() }.mapNotNull { file -> read(file)?.let(::entry) }
@@ -45,17 +77,17 @@ class CanvasSessionStore(private val directory: Path) {
     }
 
     /** The saved session [id], or null when it is missing or unreadable. */
-    fun load(id: String): CanvasSession? = file(id)?.let(::read)?.let(::decode)
+    fun load(id: String): CanvasSession? {
+        migrateLegacyIfNeeded()
+        return file(id)?.let(::read)?.let(::decode)
+    }
 
     /** Saves [session] atomically, replacing an earlier save; returns whether it was written. */
     fun save(session: CanvasSession): Boolean = synchronized(this) {
+        migrateLegacyIfNeeded()
         val file = file(session.id) ?: return false
         runCatching {
             Files.createDirectories(directory)
-            // Sessions hold the reader's chats; keep them out of Git without editing the project's ignore rules.
-            val ignore = directory.resolve(".gitignore")
-            if (!Files.exists(ignore)) runCatching { Files.writeString(ignore, "*\n", StandardOpenOption.CREATE_NEW) }
-                .onFailure { rethrowCancellation(it); LOG.debug("Could not create $ignore", it) }
             val temp = Files.createTempFile(directory, "canvas-", ".tmp")
             try {
                 Files.writeString(temp, json.toJson(encode(session)))
@@ -73,6 +105,7 @@ class CanvasSessionStore(private val directory: Path) {
 
     /** Deletes the saved session [id]; returns whether a file was removed. */
     fun delete(id: String): Boolean = synchronized(this) {
+        migrateLegacyIfNeeded()
         val file = file(id) ?: return false
         runCatching { Files.deleteIfExists(file) }
             .onFailure { rethrowCancellation(it); LOG.warn("Could not delete canvas session $id", it) }.getOrDefault(false)
@@ -263,12 +296,14 @@ class CanvasSessionStore(private val directory: Path) {
         private val ID = Regex("[A-Za-z0-9_-]{1,64}")
         private val json = GsonBuilder().disableHtmlEscaping().create()
 
-        /** Below the project's `.insight` directory. */
+        /** Subdirectory under the IDE's per-project insight system path (and formerly under `.insight`). */
         const val DIRECTORY = "canvas-sessions"
 
-        /** The store of [project], or null when it has no base directory. */
-        fun forProject(project: Project): CanvasSessionStore? =
-            project.basePath?.let { CanvasSessionStore(Path.of(it, ".insight", DIRECTORY)) }
+        /** The store of [project], stored in the IDE system directory with one-time migration from legacy `.insight`. */
+        fun forProject(project: Project): CanvasSessionStore? = CanvasSessionStore(
+            Path.of(PathManager.getSystemPath(), "insight", project.locationHash, DIRECTORY),
+            legacyDirectory = project.basePath?.let { Path.of(it, ".insight", DIRECTORY) },
+        )
 
         private inline fun <reified E : Enum<E>> enumOrNull(name: String?): E? = enumValues<E>().firstOrNull { it.name == name }
     }
@@ -302,10 +337,22 @@ class CanvasSessionAutosave(private val store: CanvasSessionStore, private val s
     /** True while a requested state has not been written yet. */
     val dirty: Boolean get() = pending.get() != null
 
-    /** Writes a pending state now, on the calling thread; the file write is small, so the EDT may call it when closing. */
+    /** Writes a pending state now, on the calling thread; must be called off the EDT. */
     fun flush() {
         synchronized(lock) { job?.cancel(); job = null }
         write()
+    }
+
+    /**
+     * Cancels any delayed save and writes a pending state asynchronously on [targetScope] (in [context]), so the EDT
+     * can flush when closing without blocking on file IO or an in-flight write. Returns the launched job, or null
+     * when nothing was pending.
+     */
+    fun flushAsync(targetScope: CoroutineScope): Job? = synchronized(lock) {
+        job?.cancel()
+        job = null
+        if (pending.get() == null) return@synchronized null
+        targetScope.launch(context) { write() }.also { job = it }
     }
 
     /** Waits for a scheduled save, for tests. */

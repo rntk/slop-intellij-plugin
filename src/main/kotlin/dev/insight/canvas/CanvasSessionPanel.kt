@@ -45,6 +45,7 @@ import dev.insight.graph.CallGraphNode
 import dev.insight.links.SymbolCandidate
 import dev.insight.links.SymbolMention
 import dev.insight.review.ui.LinkedTextNavigator
+import dev.insight.ui.ApplicationUiCoroutineScope
 import dev.insight.ui.ComponentMouseEvents
 import dev.insight.ui.FloatingPanel
 import dev.insight.ui.CanvasZoomAnchor
@@ -128,6 +129,9 @@ internal class CanvasSessionPanel(
         CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
     }
     private val autosave = services.store?.let { CanvasSessionAutosave(it, scope) }
+    /** Last asynchronous flush launched on disposal, exposed for tests to await completion. */
+    internal var lastFlushJob: Job? = null
+        private set
     /** Off once the session is deleted, so nothing writes it again. */
     private var persist = true
     override var zoom = 1.0
@@ -1906,7 +1910,7 @@ internal class CanvasSessionPanel(
         views.values.forEach(Disposer::dispose)
         views.clear()
         moreViews.clear()
-        if (persist) autosave?.flush()
+        if (persist) lastFlushJob = autosave?.flushAsync(service<ApplicationUiCoroutineScope>().scope)
         scope.cancel()
         Disposer.dispose(controller)
     }

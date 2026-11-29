@@ -239,9 +239,9 @@ class ReviewDiskCacheTest {
         assertNull(ReviewDiskCache(blocked).read("test", "slot", "hash"))
     }
 
-    @Test fun `generated cache ignores only its own directory`() {
+    @Test fun `generated cache does not write gitignore files into its directory`() {
         cache().write("test", "slot", "hash", JsonPrimitive("saved"))
-        assertEquals("*\n", Files.readString(directory.resolve(".gitignore")))
+        assertFalse(Files.exists(directory.resolve(".gitignore")))
         assertFalse(Files.exists(directory.parent.resolve(".gitignore")))
         assertEquals("saved", cache().read("test", "slot", "hash")?.asString)
     }

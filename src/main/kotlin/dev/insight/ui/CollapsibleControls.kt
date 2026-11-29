@@ -7,16 +7,17 @@ import com.intellij.openapi.actionSystem.toolbarLayout.ToolbarLayoutStrategy
 import com.intellij.openapi.project.DumbAwareToggleAction
 import com.intellij.openapi.project.Project
 import com.intellij.util.ui.JBUI
+import dev.insight.settings.PreferenceKeys
 import java.awt.BorderLayout
 import javax.swing.BoxLayout
 import javax.swing.JComponent
 import javax.swing.JPanel
 
 /** Native toolbar overflow keeps commands and section toggles reachable in narrow tool windows. */
-internal class CollapsibleControls(project: Project, private val key: String, target: JComponent) : JPanel(BorderLayout()) {
+internal class CollapsibleControls(project: Project, private val name: String, target: JComponent) : JPanel(BorderLayout()) {
     private val preferences = PropertiesComponent.getInstance(project)
     private val actions = DefaultActionGroup()
-    private val toolbar = ActionManager.getInstance().createActionToolbar(key, actions, true).apply {
+    private val toolbar = ActionManager.getInstance().createActionToolbar("insight.$name.controls", actions, true).apply {
         setTargetComponent(target)
         setLayoutStrategy(ToolbarLayoutStrategy.AUTOLAYOUT_STRATEGY)
     }
@@ -32,7 +33,7 @@ internal class CollapsibleControls(project: Project, private val key: String, ta
 
     inner class Section internal constructor(id: String, private val title: String,
                                              private val content: JComponent, private val expanded: Boolean) {
-        private val property = "$key.$id"
+        private val property = PreferenceKeys.controlsSection(name, id)
         private var shown = preferences.getBoolean(property, expanded)
         var hint: String = ""
             set(value) {

@@ -54,7 +54,7 @@ internal class CanvasPanel(
     init {
         border = JBUI.Borders.empty(8)
         add(JPanel(BorderLayout(0, 4)).apply {
-            add(CollapsibleControls(project, "insight.canvas.controls", this@CanvasPanel).apply {
+            add(CollapsibleControls(project, "canvas", this@CanvasPanel).apply {
                 command(PanelCommand("Refresh") { project.publishGraphEvent { rebuildRequested() } })
                 command(enrichAction)
                 command(generateAction)
