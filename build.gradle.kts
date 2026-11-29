@@ -1,9 +1,11 @@
+import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
+import org.jetbrains.intellij.platform.gradle.models.ProductRelease
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     id("org.jetbrains.kotlin.jvm") version "2.1.20"
-    id("org.jetbrains.intellij.platform") version "2.10.5"
+    id("org.jetbrains.intellij.platform") version "2.20.1"
 }
 
 group = "dev.insight"
@@ -52,12 +54,26 @@ tasks.withType<JavaExec>().configureEach {
 intellijPlatform {
     pluginConfiguration {
         ideaVersion {
-            // Build against the lowest supported platform (2025.2, Java 21) so the
-            // same artifact stays binary-compatible across the range; the ceiling
-            // must cover the newest supported IDE (2026.3, branch 263).
+            // Build against the oldest supported platform (2025.2, Java 21).
+            // Leave the upper bound open so Marketplace can restrict incompatible releases.
             sinceBuild = "252"
-            untilBuild = "263.*"
+            untilBuild = provider { null }
         }
     }
-    pluginVerification { ides { create(org.jetbrains.intellij.platform.gradle.IntelliJPlatformType.IntellijIdeaUltimate, "2025.3.6") } }
+    pluginVerification {
+        ides {
+            current()
+            // IntelliJ IDEA uses the unified product type starting with the 253 branch.
+            select {
+                types = listOf(IntelliJPlatformType.IntellijIdea)
+                channels = listOf(ProductRelease.Channel.RELEASE)
+                sinceBuild = "253"
+            }
+            // Exercise the plugin in an IDE without the bundled Java and Kotlin plugins.
+            latest {
+                types = listOf(IntelliJPlatformType.WebStorm)
+                channels = listOf(ProductRelease.Channel.RELEASE)
+            }
+        }
+    }
 }

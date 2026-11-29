@@ -29,7 +29,7 @@ Use `./build.sh` for compile, test, and packaging. Don't call `./gradlew` or `./
 - Use the narrowest command while editing: `./build.sh compile`, then `./build.sh test --tests '<Class or pattern>'` for affected tests. Run `./build.sh check` at the end.
 - Add `--offline` when dependencies haven't changed to avoid downloads.
 - Avoid `--rerun-tasks`, `clean`, and `--refresh-dependencies` unless diagnosing a build issue; incremental builds and up-to-date tests are faster.
-- `./build.sh verify` (`verifyPlugin`) downloads another full IDE (IntelliJ IDEA Ultimate 2025.3.6); use it only for binary compatibility checks.
+- `./build.sh verify` (`verifyPlugin`) checks binary compatibility against the build SDK, stable IntelliJ IDEA branches from 2025.3 onward, and the latest stable WebStorm. It can download several full IDEs.
 - `runIde` requires a display and won't work in agent containers.
 - Reports: `build/reports/tests/test/index.html`; per-class XML: `build/test-results/test/`. Find failures with `grep -l '<failure' build/test-results/test/*.xml`.
 - Tests run headless. Swing and Java2D use fonts already installed in the agent image.
@@ -55,7 +55,7 @@ When delegating tasks to subagents, optimize for speed and cost. High-reasoning 
 - `src/main/resources/META-INF/`: `plugin.xml` and optional per-language descriptors (`call-graph-*.xml`, `diff-git.xml`).
 - `src/test/kotlin/dev/insight/`: JUnit 4 and IntelliJ Platform tests mirroring the main package structure.
 - `flows/`: design notes for the larger features.
-- `build.gradle.kts`: target platform (built against IU 2025.2.4, `sinceBuild` 252, `untilBuild` 263.*).
+- `build.gradle.kts`: target platform (built against IU 2025.2.4, `sinceBuild` 252, open-ended compatibility range).
 
 ## LLM workflow design
 

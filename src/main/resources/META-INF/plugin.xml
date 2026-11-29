@@ -1,12 +1,12 @@
 <idea-plugin>
     <id>dev.insight.workbench</id>
     <name>Insight Workbench</name>
-    <vendor>Insight Workbench</vendor>
+    <vendor url="https://github.com/rntk/slop-intellij-plugin">Insight Workbench</vendor>
     <description><![CDATA[
-        A Kotlin workbench with a project chat sidebar and an editor-area visualization dashboard.
+        Explore your codebase with interactive application and call graphs, review source and VCS changes, and ask questions about your project from the IDE.
+        <br/>
         The chat answers with a llama.cpp (or other OpenAI-compatible) server configured in Settings → Tools → Insight Chat,
-        using read-only tools to list, search, and read project files; without a server it uses local demo responses.
-        The dashboard shows explicitly labeled sample data.
+        using read-only tools to list, search, and read project files. Without a server, it uses local demo responses.
         <br/>Application Graph shows Java, Kotlin, Python, Go, Rust, JavaScript and TypeScript project symbols and relationships, highlighting the active file.
         <br/>Entry Points (an Application Graph tab) compares application entry points found with the LLM API and Decisions API.
         <br/>Show Call Graph (editor context menu, Tools menu) draws the callers and callees of a function in any of those languages.
@@ -15,6 +15,14 @@
         <br/>Insight API Logs shows LLM and Decisions API requests and responses, with copying, export and persistent history for debugging.
         <br/>Code Review (Tools menu, or Review Code in Directory in the Project view) reviews the code in the project, a folder, or an entry file and the files it depends on, with a chat, summaries from the whole scope down to each file, and topics.
     ]]></description>
+    <change-notes><![CDATA[
+        <p>Version 0.1.0 includes:</p>
+        <ul>
+            <li>Application and call graphs for Java, Kotlin, Python, Go, Rust, JavaScript, and TypeScript when the corresponding language plugins are installed.</li>
+            <li>Code and diff review workspaces with navigation, summaries, and notes.</li>
+            <li>Project chat with configurable LLM providers, a Markdown prompt constructor, and API request logs.</li>
+        </ul>
+    ]]></change-notes>
     <depends>com.intellij.modules.platform</depends>
     <!-- Language support for the call graph is optional, so the plugin loads in any IDE and covers whichever languages it has. -->
     <depends optional="true" config-file="call-graph-java.xml">com.intellij.java</depends>

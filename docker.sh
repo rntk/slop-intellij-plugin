@@ -25,7 +25,7 @@ Examples:
   ./docker.sh test --rerun-tasks
   ./docker.sh gradle clean test buildPlugin verifyPluginStructure
 
-Packages the plugin for IDE builds 252 through 263. The SDK baseline and
+Packages the plugin for IDE builds 252 and later. The SDK baseline and
 compatibility range are configured in build.gradle.kts, shared with build.sh.
 
 Docker commands use sudo. Run this script as your regular user; containers

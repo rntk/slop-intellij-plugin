@@ -22,7 +22,7 @@ Examples:
   ./build.sh test --tests 'dev.insight.chat.*'
   ./build.sh gradle compileKotlin compileTestKotlin --offline
 
-Packages the plugin for IDE builds 252 through 263. The SDK baseline and
+Packages the plugin for IDE builds 252 and later. The SDK baseline and
 compatibility range are configured in build.gradle.kts, shared with docker.sh.
 
 The Docker-free counterpart of ./docker.sh, intended for coding agents that
