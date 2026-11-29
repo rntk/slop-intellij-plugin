@@ -16,7 +16,7 @@ import dev.insight.context.ContextSummaryActions
 import dev.insight.context.ContextData
 import dev.insight.context.ReviewDestination
 import dev.insight.context.ContextPick
-import dev.insight.context.editorPick
+import dev.insight.context.captureEditorPick
 import dev.insight.context.toMarkdown
 import dev.insight.context.directoryScope
 import dev.insight.diff.ReviewFile
@@ -38,7 +38,7 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
 
     private fun pick(): ContextPick {
         val file = myFixture.configureByText("Outer.java", source)
-        return editorPick(project, ContextOrigin.EDITOR, myFixture.editor, file.virtualFile, file)
+        return captureEditorPick(project, ContextOrigin.EDITOR, myFixture.editor, file.virtualFile)()
     }
 
     private fun request(pick: ContextPick, kind: ContextScopeKind, symbolName: String? = null): ContextRequest {

@@ -18,6 +18,7 @@ import com.intellij.ui.tabs.JBTabsFactory
 import com.intellij.ui.tabs.TabInfo
 import com.intellij.ui.tabs.TabsListener
 import com.intellij.ui.treeStructure.Tree
+import dev.insight.InsightBundle
 import dev.insight.review.ChatFocus
 import dev.insight.review.chatFocusTabName
 import java.awt.event.ActionEvent
@@ -212,7 +213,7 @@ internal class ReviewTabsController<T : ReviewTab<*, *>>(
             }
         }
         info.setTabLabelActions(DefaultActionGroup(object : DumbAwareAction(
-            "Close Tab", "Discard this tab's chat history, draft and canvas", AllIcons.Actions.Close,
+            InsightBundle.message("action.inline.close.tab"), InsightBundle.message("action.inline.close.tab.description"), AllIcons.Actions.Close,
         ) {
             override fun getActionUpdateThread() = ActionUpdateThread.EDT
             override fun actionPerformed(e: AnActionEvent) { close(info) }
@@ -242,7 +243,7 @@ internal class ReviewTabsController<T : ReviewTab<*, *>>(
      * the selection is outside that tab, [outside] is reported.
      */
     fun toChatAction(description: String, enabled: () -> Boolean, entries: () -> List<String>, outside: () -> Unit): AnAction =
-        object : DumbAwareAction("To Chat", description, AllIcons.Toolwindows.ToolWindowMessages) {
+        object : DumbAwareAction(InsightBundle.message("action.inline.to.chat"), description, AllIcons.Toolwindows.ToolWindowMessages) {
             override fun getActionUpdateThread() = ActionUpdateThread.EDT
             override fun update(e: AnActionEvent) { e.presentation.isEnabled = enabled() && entries().isNotEmpty() }
             override fun actionPerformed(e: AnActionEvent) {

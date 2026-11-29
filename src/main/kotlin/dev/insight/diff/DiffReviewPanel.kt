@@ -1,5 +1,6 @@
 package dev.insight.diff
 
+import dev.insight.InsightBundle
 import dev.insight.context.*
 import dev.insight.agent.SourceSide
 import com.intellij.ui.awt.RelativePoint
@@ -211,7 +212,7 @@ internal class DiffReviewPanel(
         }
         tree.openFilesOnActivate("showDiff") { selectedFile()?.let { showDiff(it.path); true } ?: false }
         PopupHandler.installPopupMenu(tree, DefaultActionGroup(
-            object : com.intellij.openapi.actionSystem.AnAction("Context…") {
+            object : DumbAwareAction(InsightBundle.message("action.Insight.PickContext.text")) {
                 override fun getActionUpdateThread() = ActionUpdateThread.EDT
                 override fun update(e: AnActionEvent) { e.presentation.isEnabledAndVisible = tree.selectionCount == 1 && selectedEntries().isNotEmpty() }
                 override fun actionPerformed(e: AnActionEvent) {
@@ -238,18 +239,17 @@ internal class DiffReviewPanel(
                             if (files.isNotEmpty()) tab.openDiffsWall(files, context.label)
                         }
                     }
-                    val pick = if (file != null) {
-                        val side = if (file.after != null) SourceSide.AFTER else SourceSide.BEFORE
-                        reviewDiffPick(project, ContextOrigin.OTHER, file, null, side, snapshot.files, data)
-                    } else {
-                        if (folderFiles.isEmpty()) return
-                        ContextPick(ContextOrigin.OTHER, listOf(directoryScope(path, folderFiles)), data)
+                    if (file == null && folderFiles.isEmpty()) return
+                    prepareContextPicker(project, tree, RelativePoint.getCenterOf(tree)) {
+                        if (file != null) {
+                            val side = if (file.after != null) SourceSide.AFTER else SourceSide.BEFORE
+                            reviewDiffPick(project, ContextOrigin.OTHER, file, null, side, snapshot.files, data)
+                        } else ContextPick(ContextOrigin.OTHER, listOf(directoryScope(path, folderFiles)), data)
                     }
-                    showContextPicker(project, pick, tree, RelativePoint.getCenterOf(tree))
                 }
             },
-            object : com.intellij.openapi.actionSystem.AnAction("Open on flowchart",
-                "Chart the flow of this file's changes and related changed files, one step above the source", null) {
+            object : DumbAwareAction(InsightBundle.message("action.inline.open.flowchart"),
+                InsightBundle.message("action.inline.open.flowchart.description"), null) {
                 override fun getActionUpdateThread() = ActionUpdateThread.EDT
                 override fun update(e: AnActionEvent) {
                     e.presentation.isEnabled = !state.refreshing && openJob?.isActive != true &&

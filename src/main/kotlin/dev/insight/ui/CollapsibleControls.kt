@@ -7,6 +7,7 @@ import com.intellij.openapi.actionSystem.toolbarLayout.ToolbarLayoutStrategy
 import com.intellij.openapi.project.DumbAwareToggleAction
 import com.intellij.openapi.project.Project
 import com.intellij.util.ui.JBUI
+import dev.insight.InsightBundle
 import dev.insight.settings.PreferenceKeys
 import java.awt.BorderLayout
 import javax.swing.BoxLayout
@@ -51,7 +52,7 @@ internal class CollapsibleControls(project: Project, private val name: String, t
                 super.update(e)
                 val note = hint.takeIf { !shown && it.isNotBlank() }
                 e.presentation.text = title + note?.let { " · ${it.take(40)}" }.orEmpty()
-                e.presentation.description = "${if (shown) "Hide" else "Show"} $title" + note?.let { " ($it)" }.orEmpty()
+                e.presentation.description = InsightBundle.message(if (shown) "action.inline.hide.section" else "action.inline.show.section", title) + note?.let { " ($it)" }.orEmpty()
             }
         }
 

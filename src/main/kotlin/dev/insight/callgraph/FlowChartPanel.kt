@@ -1,6 +1,7 @@
 package dev.insight.callgraph
 
 import com.intellij.ui.components.JBCheckBox
+import dev.insight.InsightBundle
 import dev.insight.context.showElementContext
 
 import com.google.gson.Gson
@@ -114,8 +115,8 @@ internal class FlowChartPanel(
     private val callersButton = JButton("Show callers")
     private val removeButton = JButton("Remove column")
     private val clearButton = JButton("Clear chart")
-    private val enrichAction = PanelCommand("Enrich") { project.publishGraphEvent { enrichRequested() } }
-    private val reportAction = PanelCommand("Report") { project.publishGraphEvent { reportRequested() } }
+    private val enrichAction = PanelCommand(InsightBundle.message("action.inline.enrich")) { project.publishGraphEvent { enrichRequested() } }
+    private val reportAction = PanelCommand(InsightBundle.message("action.inline.report")) { project.publishGraphEvent { reportRequested() } }
     private var updatingLens = false
     private val search = SearchTextField(false).apply {
         textEditor.columns = 24
@@ -252,7 +253,7 @@ internal class FlowChartPanel(
         }
     }
 
-    private val toursAction = object : DumbAwareAction("Tours", "Play, rename, delete or export saved tours", null) {
+    private val toursAction = object : DumbAwareAction(InsightBundle.message("action.inline.tours"), InsightBundle.message("action.inline.tours.description"), null) {
         init { templatePresentation.putClientProperty(ActionUtil.SHOW_TEXT_IN_TOOLBAR, true) }
         override fun getActionUpdateThread() = ActionUpdateThread.EDT
         override fun actionPerformed(e: AnActionEvent) {
@@ -428,7 +429,7 @@ internal class FlowChartPanel(
         fun row(vararg controls: Component) = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply { controls.forEach(::add) }
         add(JPanel(BorderLayout(0, JBUI.scale(4))).apply {
             add(CollapsibleControls(project, "chart", this@FlowChartPanel).apply {
-                command(PanelCommand("Refresh", "Rebuild the application graph") { project.publishGraphEvent { rebuildRequested() } })
+                command(PanelCommand(InsightBundle.message("action.inline.refresh"), InsightBundle.message("action.inline.refresh.description")) { project.publishGraphEvent { rebuildRequested() } })
                 command(enrichAction)
                 command(reportAction)
                 command(toursAction)

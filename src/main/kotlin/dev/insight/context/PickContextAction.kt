@@ -8,6 +8,8 @@ import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.PlatformDataKeys
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.DumbAwareAction
+import com.intellij.openapi.project.DumbService
+import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.openapi.roots.ProjectRootManager
 import com.intellij.openapi.ui.popup.JBPopupFactory
@@ -52,38 +54,40 @@ internal class PickContextAction : DumbAwareAction() {
         val selectedFile = e.getData(CommonDataKeys.VIRTUAL_FILE)
         if (editor == null || selectedFile?.isDirectory == true && diffRequest == null) {
             val file = selectedFile ?: return
-            val path = if (file.path == project.basePath) "" else relativePath(project, file.path)
-            val pick = if (file.isDirectory) {
-                val data = ContextData().put(ContextKeys.VIRTUAL_FILE, file)
-                val preview = file.children.joinToString("\n", limit = 250) { it.name + if (it.isDirectory) "/" else "" }
-                val scope = CodeContext(ContextScopeKind.DIRECTORY, "Directory ${path.ifEmpty { "." }}", path, file.path,
-                    null, SourceSide.CURRENT, capContext(preview), files = emptyList())
-                ContextPick(ContextOrigin.OTHER, listOf(scope), data)
-            } else {
-                val document = FileDocumentManager.getInstance().getDocument(file) ?: return
-                val element = e.getData(CommonDataKeys.PSI_ELEMENT)?.takeIf { it !is PsiFile && it.containingFile?.virtualFile == file }
-                val line = element?.textRange?.startOffset?.coerceIn(0, document.textLength)?.let { document.getLineNumber(it) + 1 }
-                capturedSourcePick(project, ContextOrigin.OTHER, path, file.path, document.text, line)
-            }
             val owner = e.getData(PlatformDataKeys.CONTEXT_COMPONENT) ?: e.inputEvent?.component ?: return
-            showContextPicker(project, pick, owner, RelativePoint(owner, Point(owner.width / 2, owner.height / 2)))
+            val element = if (file.isDirectory || DumbService.isDumb(project)) null else e.getData(CommonDataKeys.PSI_ELEMENT)
+            prepareContextPicker(project, owner, RelativePoint(owner, Point(owner.width / 2, owner.height / 2))) {
+                if (!file.isValid) return@prepareContextPicker null
+                val path = if (file.path == project.basePath) "" else relativePath(project, file.path)
+                if (file.isDirectory) {
+                    val data = ContextData().put(ContextKeys.VIRTUAL_FILE, file)
+                    val preview = file.children.joinToString("\n", limit = 250) { it.name + if (it.isDirectory) "/" else "" }
+                    val scope = CodeContext(ContextScopeKind.DIRECTORY, "Directory ${path.ifEmpty { "." }}", path, file.path,
+                        null, SourceSide.CURRENT, capContext(preview), files = emptyList())
+                    ContextPick(ContextOrigin.OTHER, listOf(scope), data)
+                } else {
+                    val document = FileDocumentManager.getInstance().getDocument(file) ?: return@prepareContextPicker null
+                    val line = element?.takeIf { it.isValid && it !is PsiFile && it.containingFile?.virtualFile == file }
+                        ?.textRange?.startOffset?.coerceIn(0, document.textLength)?.let { document.getLineNumber(it) + 1 }
+                    capturedSourcePick(project, ContextOrigin.OTHER, path, file.path, document.text, line)
+                }
+            }
             return
         }
-        val pick = if (diff != null) reviewDiffPick(project, diff, diffRequest?.getUserData(REVIEW_DIFF_SESSION)) else {
-            val psi = e.getData(CommonDataKeys.PSI_FILE)
+        val prepare = if (diff != null) captureReviewDiffPick(project, diff, diffRequest?.getUserData(REVIEW_DIFF_SESSION)) else {
             val standaloneDiff = (diffRequest as? ContentDiffRequest)?.let { request ->
-                standaloneDiffPick(project, e, editor, request) { file ->
-                    editorPick(project, ContextOrigin.IDE_DIFF, editor, file, psi?.takeIf { it.virtualFile == file })
+                captureStandaloneDiffPick(project, e, editor, request) { file ->
+                    captureEditorPick(project, ContextOrigin.IDE_DIFF, editor, file)
                 }
             }
             val origin = if (diffRequest != null) ContextOrigin.IDE_DIFF else ContextOrigin.EDITOR
-            standaloneDiff ?: (e.getData(CommonDataKeys.VIRTUAL_FILE) ?: FileDocumentManager.getInstance().getFile(editor.document))
-                ?.let { editorPick(project, origin, editor, it, psi) } ?: return
+            standaloneDiff ?: (selectedFile ?: FileDocumentManager.getInstance().getFile(editor.document))
+                ?.let { captureEditorPick(project, origin, editor, it) } ?: return
         }
-        showContextPicker(project, pick, editor.contentComponent, JBPopupFactory.getInstance().guessBestPopupLocation(editor))
+        prepareContextPicker(project, editor.contentComponent, JBPopupFactory.getInstance().guessBestPopupLocation(editor), prepare)
     }
 
-    private fun reviewDiffPick(project: com.intellij.openapi.project.Project, caret: ReviewDiffCaret, sessionProvider: (() -> ReviewDiffSession?)?): ContextPick {
+    private fun captureReviewDiffPick(project: Project, caret: ReviewDiffCaret, sessionProvider: (() -> ReviewDiffSession?)?): () -> ContextPick {
         val session = sessionProvider?.invoke()
         val side = if (caret.side == 0) SourceSide.BEFORE else SourceSide.AFTER
         val location = reviewDiffLocation(caret) ?: ReviewCodeLocation(caret.file.path, caret.file.fullFileText.orEmpty(),
@@ -96,6 +100,9 @@ internal class PickContextAction : DumbAwareAction() {
             captured.summaryActionsFor(caret.file)?.let { data.put(ContextKeys.SUMMARY_GENERATION, it) }
             data.put(ContextKeys.OPEN_ON_DIFFS_WALL) { context -> captured.openContext(caret.file, context) }
         }
-        return reviewDiffPick(project, ContextOrigin.IDE_DIFF, caret.file, caret.line?.plus(1), side, session?.files, data)
+        val file = caret.file
+        val line = caret.line?.plus(1)
+        val files = session?.files
+        return { reviewDiffPick(project, ContextOrigin.IDE_DIFF, file, line, side, files, data) }
     }
 }

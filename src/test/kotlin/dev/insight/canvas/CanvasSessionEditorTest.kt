@@ -64,7 +64,7 @@ class CanvasSessionEditorTest : FileEditorManagerTestCase() {
         val source = myFixture.configureByText("LongFlow.java", longCode).virtualFile
         val manager = FileEditorManager.getInstance(project)
         try {
-            OpenCanvasSessionAction().open(project, source, line = 65)
+            openCanvasSession(project, source, line = 65)
             PlatformTestUtil.waitWithEventsDispatching("Canvas tab should open and load", {
                 val tab = manager.openFiles.filterIsInstance<CanvasSessionFile>().firstOrNull { it.source == source }
                     ?: return@waitWithEventsDispatching false

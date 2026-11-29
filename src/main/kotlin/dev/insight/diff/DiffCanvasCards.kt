@@ -5,13 +5,13 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.ui.awt.RelativePoint
 import dev.insight.agent.SourceSide
 import dev.insight.agent.findSourceFile
-import dev.insight.canvas.OpenCanvasSessionAction
+import dev.insight.canvas.openCanvasSession
 import dev.insight.context.ContextData
 import dev.insight.context.ContextKeys
 import dev.insight.context.ContextOrigin
 import dev.insight.context.ContextSummaryActions
 import dev.insight.context.reviewDiffPick
-import dev.insight.context.showContextPicker
+import dev.insight.context.prepareContextPicker
 import dev.insight.diff.walk.WalkCanvasView
 import dev.insight.diff.walk.WalkHunk
 import dev.insight.diff.walk.ui.WalkthroughActions
@@ -221,15 +221,17 @@ internal class DiffCanvasCards(
             data.put(ContextKeys.OPEN_ON_DIFFS_WALL) { context -> it.openContext(file, context) }
         }
         val (side, number) = wallLineSide(line)
-        findSourceFile(project, file.path, file.absolutePath)?.let { currentFile ->
-            data.put(ContextKeys.OPEN_ON_CANVAS) { context ->
-                val currentLine = context.lines?.first?.takeIf { context.side == SourceSide.AFTER }
-                    ?: line?.new ?: hunk.newStart.takeIf { it > 0 }
-                if (currentFile.isValid) OpenCanvasSessionAction().open(project, currentFile, currentLine)
-            }
-        }
         val files = session?.files ?: content.walkthrough?.files
-        showContextPicker(project, reviewDiffPick(project, ContextOrigin.OTHER, file, number, side, files, data), point.component, point)
+        prepareContextPicker(project, point.component, point) {
+            findSourceFile(project, file.path, file.absolutePath)?.let { currentFile ->
+                data.put(ContextKeys.OPEN_ON_CANVAS) { context ->
+                    val currentLine = context.lines?.first?.takeIf { context.side == SourceSide.AFTER }
+                        ?: line?.new ?: hunk.newStart.takeIf { it > 0 }
+                    if (currentFile.isValid) openCanvasSession(project, currentFile, currentLine)
+                }
+            }
+            reviewDiffPick(project, ContextOrigin.OTHER, file, number, side, files, data)
+        }
     }
 
     /** Shows a run's latest walkthrough on its page without rebuilding the canvas; false when the page is not on it. */

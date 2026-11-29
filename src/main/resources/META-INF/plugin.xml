@@ -9,7 +9,7 @@
         using read-only tools to list, search, and read project files. Without a server, it uses local demo responses.
         <br/>Application Graph shows Java, Kotlin, Python, Go, Rust, JavaScript and TypeScript project symbols and relationships, highlighting the active file.
         <br/>Entry Points (an Application Graph tab) compares application entry points found with the LLM API and Decisions API.
-        <br/>Show Call Graph (editor context menu, Tools menu) draws the callers and callees of a function in any of those languages.
+        <br/>Show Call Graph (Tools menu) draws the callers and callees of a function in any of those languages.
         <br/>Diff Review provides a canvas for reviewing working-tree or historical VCS changes, with scoped tabs, summaries and notes.
         <br/>Prompt Constructor searches Markdown prompt and appendix libraries and composes drafts for preview, copying and export.
         <br/>Insight API Logs shows LLM and Decisions API requests and responses, with copying, export and persistent history for debugging.
@@ -137,11 +137,15 @@
         <group id="Insight.ToolsMenu" popup="true" icon="/icons/insight.svg">
             <add-to-group group-id="ToolsMenu" anchor="last"/>
         </group>
-        <!-- The context picker; Alt+Shift+K is unassigned in the default keymaps. -->
+        <!-- The context picker; retain the default shortcut only on non-macOS keymaps. -->
         <action id="Insight.PickContext" class="dev.insight.context.PickContextAction" icon="/icons/insight.svg">
             <add-to-group group-id="Insight.ContextMenu" anchor="first"/>
             <add-to-group group-id="Diff.EditorPopupMenu" anchor="first"/>
             <keyboard-shortcut keymap="$default" first-keystroke="alt shift K"/>
+            <keyboard-shortcut keymap="Mac OS X" first-keystroke="alt shift K" remove="true"/>
+            <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="alt shift K" remove="true"/>
+            <keyboard-shortcut keymap="Mac OS X" first-keystroke="control alt K"/>
+            <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="control alt K"/>
         </action>
         <action id="Insight.OpenCodeWall" class="dev.insight.codereview.OpenCodeWallAction" icon="/icons/insight.svg">
             <add-to-group group-id="Insight.ContextMenu" anchor="last"/>

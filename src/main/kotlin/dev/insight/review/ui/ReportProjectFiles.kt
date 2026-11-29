@@ -220,11 +220,8 @@ internal fun openReportFile(
     return true
 }
 
-/**
- * Builds a [ContextPick] for a file or directory link clicked inside a report, wiring review destinations,
- * walls, canvas sessions, and summary generation when the target belongs to the active review.
- */
-internal fun reportLinkContextPick(
+/** Captures review action eligibility before resolving the link in a background read action. */
+internal fun captureReportLinkContextPick(
     project: Project,
     kind: ReportTargetKind,
     path: String,
@@ -236,16 +233,22 @@ internal fun reportLinkContextPick(
     openOnWall: ((List<ReviewSource>, String) -> Unit)?,
     openOnCanvas: ((SummaryNode) -> Unit)?,
     absolutePath: String? = null,
-): ContextPick? {
-    if (project.isDisposed) return null
-    return when (kind) {
-        ReportTargetKind.EXTERNAL_URL, ReportTargetKind.SYMBOL -> null
-        ReportTargetKind.FILE -> buildFileContextPick(
-            project, path, lines, reviewFiles, summaryTree, reviewDestinations, summaryActions, openOnWall, openOnCanvas, absolutePath,
-        )
-        ReportTargetKind.DIRECTORY -> buildDirectoryContextPick(
-            project, path, reviewFiles, summaryTree, reviewDestinations, summaryActions, openOnWall, absolutePath,
-        )
+): () -> ContextPick? {
+    if (project.isDisposed) return { null }
+    val source = if (kind == ReportTargetKind.FILE) matchingReviewSource(reviewFiles, path, absolutePath) else null
+    val actions = if (source is ReviewFile) summaryActions?.takeIf { it.matchesDiff(source) } else summaryActions
+    return prepare@{
+        if (project.isDisposed) return@prepare null
+        when (kind) {
+            ReportTargetKind.EXTERNAL_URL, ReportTargetKind.SYMBOL -> null
+            ReportTargetKind.FILE -> buildFileContextPick(
+                project, path, lines, source, reviewFiles, summaryTree, reviewDestinations, actions,
+                openOnWall, openOnCanvas, absolutePath,
+            )
+            ReportTargetKind.DIRECTORY -> buildDirectoryContextPick(
+                project, path, reviewFiles, summaryTree, reviewDestinations, actions, openOnWall, absolutePath,
+            )
+        }
     }
 }
 
@@ -263,6 +266,7 @@ private fun buildFileContextPick(
     project: Project,
     path: String,
     lines: IntRange?,
+    reviewSource: ReviewSource?,
     reviewFiles: List<ReviewSource>,
     summaryTree: ReviewSummaryTree?,
     reviewDestinations: Map<ReviewDestination, () -> Unit>,
@@ -271,7 +275,6 @@ private fun buildFileContextPick(
     openOnCanvas: ((SummaryNode) -> Unit)?,
     absolutePath: String?,
 ): ContextPick? {
-    val reviewSource = matchingReviewSource(reviewFiles, path, absolutePath)
     val effectiveAbs = absolutePath ?: reviewSource?.absolutePath?.takeIf { it.isNotBlank() }
     val vf = findReportSourceFile(project, reviewSource?.path ?: path, effectiveAbs)
     val data = ContextData()
@@ -285,7 +288,7 @@ private fun buildFileContextPick(
         val liveText = vf?.let(::readVirtualFileText).orEmpty()
         val lineBasis = sideText.ifEmpty { liveText }
         val clamped = if (lineBasis.isNotEmpty()) clampLineRange(lines, lineBasis) else null
-        summaryActions?.takeIf { it.matchesDiff(reviewSource) }?.let { data.put(ContextKeys.SUMMARY_GENERATION, it) }
+        summaryActions?.let { data.put(ContextKeys.SUMMARY_GENERATION, it) }
         openOnWall?.let { open ->
             data.put(ContextKeys.OPEN_ON_DIFFS_WALL) { context ->
                 val selected = allDiffs.filter { it.path in context.files.toSet() }

@@ -396,7 +396,7 @@ internal class ChartsCanvasCard(
             summaryLinkNavigator = project?.let { ownerProject ->
                 { filePath ->
                     summaryTextNavigator(ownerProject, filePath, listOf(filePath), treeScopeFiles, diff) { link, path, absolutePath ->
-                        reportLinkContextPick(ownerProject, link.kind, path, link.lines, treeContextSources, content.tree,
+                        captureReportLinkContextPick(ownerProject, link.kind, path, link.lines, treeContextSources, content.tree,
                             reviewDestinations(), summaryActions, openOnWall, openOnCanvas, absolutePath)
                     }
                 }
@@ -424,7 +424,7 @@ internal class ChartsCanvasCard(
             summaryLinkContext = project?.let { ownerProject ->
                 { sourcePath, entryFiles ->
                     val nav = summaryTextNavigator(ownerProject, sourcePath, entryFiles, treeScopeFiles, diff) { link, path, absolutePath ->
-                        reportLinkContextPick(ownerProject, link.kind, path, link.lines, treeContextSources, content.tree,
+                        captureReportLinkContextPick(ownerProject, link.kind, path, link.lines, treeContextSources, content.tree,
                             reviewDestinations(), summaryActions, openOnWall, openOnCanvas, absolutePath)
                     }
                     SummaryTextLinkContext(

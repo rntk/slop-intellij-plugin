@@ -5,7 +5,7 @@ import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.LocalFileSystem
-import dev.insight.canvas.OpenCanvasSessionAction
+import dev.insight.canvas.openCanvasSession
 import com.intellij.openapi.ui.popup.IconButton
 import com.intellij.openapi.util.Disposer
 import com.intellij.ui.DocumentAdapter
@@ -287,7 +287,7 @@ internal class SummariesCanvasCards(
                 val open: (SummaryNode) -> Unit = { node ->
                     val path = node.file?.absolutePath?.replace('\\', '/')
                     val file = path?.let { LocalFileSystem.getInstance().refreshAndFindFileByPath(it) }
-                    if (file != null && file.isValid && !file.isDirectory) OpenCanvasSessionAction().open(project, file, node.lines?.first)
+                    if (file != null && file.isValid && !file.isDirectory) openCanvasSession(project, file, node.lines?.first)
                     else notifyWorkbench(project, "Open on Canvas", "This file is not in the working tree, so it cannot be opened on a canvas.")
                 }
                 open

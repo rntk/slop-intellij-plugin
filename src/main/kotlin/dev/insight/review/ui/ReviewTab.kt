@@ -12,6 +12,7 @@ import com.intellij.openapi.application.readAction
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.project.Project
+import dev.insight.InsightBundle
 import dev.insight.context.ContextData
 import dev.insight.context.embeddedPickerEvidence
 import dev.insight.review.ReviewCodeLocation
@@ -385,7 +386,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         logger<ReviewTab<*, *>>().warn("Summarizing $targets failed: ${failure.reason}")
         val content = StringUtil.escapeXmlEntities("$targets · $remaining. ${failure.reason.take(500)}")
         val notification = Notification("Insight Review Summaries", "Summary generation incomplete", content, NotificationType.WARNING)
-        notification.addAction(object : NotificationAction("Retry") {
+        notification.addAction(object : NotificationAction(InsightBundle.message("action.inline.retry")) {
             override fun getActionUpdateThread() = ActionUpdateThread.EDT
 
             override fun update(e: AnActionEvent) {

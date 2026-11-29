@@ -41,7 +41,7 @@ import dev.insight.chat.openReportSelectionChat
 import dev.insight.context.ContextSummaryActions
 import dev.insight.context.ReportSelectionActions
 import dev.insight.context.ReviewDestination
-import dev.insight.context.showContextPicker
+import dev.insight.context.prepareContextPicker
 import dev.insight.diff.ReviewDiffSession
 import dev.insight.diff.ReviewFile
 import dev.insight.diff.createDiffRequest
@@ -758,9 +758,12 @@ internal class ReportViewerCanvasCard(
                 delete = { deleteSelection(selection) },
             )
             val links = reportLinksIn(pane.document, selection.start, selection.end, rendered.links)
-            val pick = reportSelectionContextPick(selection, actions, reviewDestinations(), links,
-                absolutePath = { snapshot?.index?.absolutePathFor(it) }, reviewFiles = content.reviewFiles, openOnWall = openOnWall)
-            showContextPicker(proj, pick, pane, RelativePoint(pane, point))
+            val index = snapshot?.index
+            val destinations = reviewDestinations()
+            prepareContextPicker(proj, pane, RelativePoint(pane, point)) {
+                reportSelectionContextPick(selection, actions, destinations, links,
+                    absolutePath = { index?.absolutePathFor(it) }, reviewFiles = content.reviewFiles, openOnWall = openOnWall)
+            }
         }
 
         pane.addHyperlinkListener { event ->
@@ -1016,7 +1019,7 @@ internal class ReportViewerCanvasCard(
                 ReportTargetKind.DIRECTORY -> snapshot?.index?.absoluteDirPathFor(path)
                 ReportTargetKind.EXTERNAL_URL, ReportTargetKind.SYMBOL -> null
             }
-            val pick = reportLinkContextPick(
+            val prepare = captureReportLinkContextPick(
                 project = proj,
                 kind = link.kind,
                 path = path,
@@ -1028,8 +1031,8 @@ internal class ReportViewerCanvasCard(
                 openOnWall = openOnWall,
                 openOnCanvas = openOnCanvas,
                 absolutePath = abs,
-            ) ?: return
-            showContextPicker(proj, pick, owner, RelativePoint(owner, point))
+            )
+            prepareContextPicker(proj, owner, RelativePoint(owner, point), prepare)
         }
         if (link.isAmbiguous) {
             val title = if (link.kind == ReportTargetKind.DIRECTORY) "Choose matching directory…" else "Choose matching file…"

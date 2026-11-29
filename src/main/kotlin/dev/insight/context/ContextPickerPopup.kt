@@ -304,7 +304,10 @@ internal class ContextPicker(
     private fun showPreview(context: CodeContext?) {
         previewLine = context?.let(::previewFirstLine) ?: 1
         preview.settings.isLineNumbersShown = context != null && previewFirstLine(context) != null
-        WriteAction.run<RuntimeException> { document.setText(context?.text.orEmpty()) }
+        val previewText = context?.text.orEmpty()
+        if (!previewText.contentEquals(document.immutableCharSequence)) {
+            WriteAction.run<RuntimeException> { document.setText(previewText) }
+        }
         val type = FileTypeManager.getInstance().getFileTypeByFileName(context?.let(::previewFileName) ?: "context.txt")
         preview.highlighter = EditorHighlighterFactory.getInstance().createEditorHighlighter(project, type)
         preview.caretModel.moveToOffset(0)

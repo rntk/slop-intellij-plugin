@@ -12,6 +12,7 @@ import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBUI
+import dev.insight.InsightBundle
 import dev.insight.core.describeFailure
 import dev.insight.core.runCatchingReported
 import dev.insight.core.withPhaseProgress
@@ -44,10 +45,10 @@ internal class CanvasPanel(
     private val scopeLabel = JLabel("Application functions")
     private val status = JLabel("Building application graph…")
     private val flowChoice = flowChoiceControl()
-    private val generateAction = PanelCommand("Generate canvas", "Group source lines into topics and summarize them using the configured LLM.") {
+    private val generateAction = PanelCommand(InsightBundle.message("action.inline.generate.canvas"), InsightBundle.message("action.inline.generate.canvas.description")) {
         if (job?.isActive == true) job?.cancel() else generateCanvas()
     }
-    private val enrichAction = PanelCommand("Enrich") { project.publishGraphEvent { enrichRequested() } }
+    private val enrichAction = PanelCommand(InsightBundle.message("action.inline.enrich")) { project.publishGraphEvent { enrichRequested() } }
     internal val readingView = CanvasReadingView(::navigate)
     private val mode = JBCheckBox("Summary mode")
     private val depth = ComboBox(arrayOf(1, 2, 3, 4, 5, 6)).apply { selectedItem = 3 }
@@ -56,7 +57,7 @@ internal class CanvasPanel(
         border = JBUI.Borders.empty(8)
         add(JPanel(BorderLayout(0, JBUI.scale(4))).apply {
             add(CollapsibleControls(project, "canvas", this@CanvasPanel).apply {
-                command(PanelCommand("Refresh") { project.publishGraphEvent { rebuildRequested() } })
+                command(PanelCommand(InsightBundle.message("action.inline.refresh")) { project.publishGraphEvent { rebuildRequested() } })
                 command(enrichAction)
                 command(generateAction)
                 separator()

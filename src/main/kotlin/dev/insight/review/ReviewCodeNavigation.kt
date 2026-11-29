@@ -7,9 +7,11 @@ import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.util.Key
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.VirtualFile
+import dev.insight.InsightBundle
 import dev.insight.agent.findSourceFile
 import dev.insight.agent.SourceSide
 import dev.insight.context.ContextPick
@@ -19,9 +21,8 @@ import dev.insight.context.CodeContext
 import dev.insight.context.ContextScopeKind
 import dev.insight.context.ContextOrigin
 import dev.insight.context.capturedSourcePick
-import dev.insight.context.showContextPicker
+import dev.insight.context.prepareContextPicker
 import dev.insight.diff.ReviewFile
-import dev.insight.ui.runOnEdtWithWriteIntent
 import com.intellij.ui.awt.RelativePoint
 import java.awt.Point
 import java.awt.Component
@@ -78,51 +79,56 @@ internal object ReviewCodeNavigation {
 
     private fun pickerAction(project: Project, target: ReviewCodeLocation?, owner: JComponent, point: Point,
         selection: IntRange? = null): AnAction =
-        object : AnAction("Context…") {
+        object : DumbAwareAction(InsightBundle.message("action.Insight.PickContext.text")) {
             override fun actionPerformed(e: AnActionEvent) {
                 val location = target ?: return
-                val source = capturedSourcePick(project, ContextOrigin.OTHER, location.path,
-                    location.absolutePath, location.text, location.line,
-                    reviewContext(owner, location))
-                val scopes = source.candidates.map { it.copy(side = location.side) }.toMutableList()
-                selection?.let { lines ->
-                    val selectedText = location.text.lineSequence().drop(lines.first - 1).take(lines.last - lines.first + 1).joinToString("\n")
-                    scopes.add(0, CodeContext(ContextScopeKind.SELECTION, "Selection", location.path, location.absolutePath,
-                        lines, location.side, selectedText))
+                val data = reviewContext(owner, location)
+                prepareContextPicker(project, owner, RelativePoint(owner, point)) {
+                    val source = capturedSourcePick(project, ContextOrigin.OTHER, location.path,
+                        location.absolutePath, location.text, location.line, data)
+                    val scopes = source.candidates.map { it.copy(side = location.side) }.toMutableList()
+                    selection?.let { lines ->
+                        val selectedText = location.text.lineSequence().drop(lines.first - 1).take(lines.last - lines.first + 1).joinToString("\n")
+                        scopes.add(0, CodeContext(ContextScopeKind.SELECTION, "Selection", location.path, location.absolutePath,
+                            lines, location.side, selectedText))
+                    }
+                    ContextPick(source.origin, scopes, source.data)
                 }
-                val pick = ContextPick(source.origin, scopes, source.data)
-                showContextPicker(project, pick, owner, RelativePoint(owner, point))
             }
             override fun update(e: AnActionEvent) { e.presentation.isEnabled = target != null }
             override fun getActionUpdateThread() = ActionUpdateThread.EDT
         }
 
-    fun actions(project: Project?, location: (AnActionEvent) -> ReviewCodeLocation?): List<AnAction> =
-        listOf(IdeActions.ACTION_GOTO_DECLARATION to "Go to Declaration", IdeActions.ACTION_FIND_USAGES to "Find Usages").map { (id, title) ->
-            object : AnAction(title, "Use current project source; available when the displayed snapshot still matches", null) {
+    fun actions(project: Project?, location: (AnActionEvent) -> ReviewCodeLocation?): List<AnAction> {
+        // Share validation across the two actions during each popup update.
+        val available = Key.create<Boolean>("insight.review.navigation.available")
+        return listOf(IdeActions.ACTION_GOTO_DECLARATION to InsightBundle.message("action.inline.goto.declaration"), IdeActions.ACTION_FIND_USAGES to InsightBundle.message("action.inline.find.usages")).map { (id, title) ->
+            object : AnAction(title, InsightBundle.message("action.inline.project.source.description"), null) {
                 override fun getActionUpdateThread() = ActionUpdateThread.BGT
                 override fun update(e: AnActionEvent) {
                     e.presentation.isEnabled = project != null && !project.isDisposed &&
-                        location(e)?.resolve(project) != null && ActionManager.getInstance().getAction(id) != null
+                        ActionManager.getInstance().getAction(id) != null && e.updateSession.sharedData(available) {
+                            val captured = e.updateSession.compute(this, "reviewLocation", ActionUpdateThread.EDT) { location(e) }
+                            captured?.resolve(project) != null
+                        }
                 }
 
                 override fun actionPerformed(e: AnActionEvent) {
                     if (project == null || project.isDisposed) return
                     val captured = location(e) ?: return
-                    runOnEdtWithWriteIntent navigate@{
-                        val (file, offset) = captured.resolve(project) ?: return@navigate
-                        val action = ActionManager.getInstance().getAction(id) ?: return@navigate
-                        val editor = FileEditorManager.getInstance(project)
-                            .openTextEditor(OpenFileDescriptor(project, file, offset), true) as? EditorEx ?: return@navigate
-                        editor.caretModel.moveToOffset(offset)
-                        editor.selectionModel.removeSelection()
-                        val event = AnActionEvent.createEvent(action, editor.dataContext, null,
-                            "InsightReviewNavigation", ActionUiKind.POPUP, e.inputEvent)
-                        ActionUtil.performAction(action, event)
-                    }
+                    val (file, offset) = captured.resolve(project) ?: return
+                    val action = ActionManager.getInstance().getAction(id) ?: return
+                    val editor = FileEditorManager.getInstance(project)
+                        .openTextEditor(OpenFileDescriptor(project, file, offset), true) as? EditorEx ?: return
+                    editor.caretModel.moveToOffset(offset)
+                    editor.selectionModel.removeSelection()
+                    val event = AnActionEvent.createEvent(action, editor.dataContext, null,
+                        "InsightReviewNavigation", ActionUiKind.POPUP, e.inputEvent)
+                    ActionUtil.performAction(action, event)
                 }
             }
         }
+    }
 
     fun install(component: JComponent, project: Project?, location: (Point) -> ReviewCodeLocation?) {
         if (project == null) return

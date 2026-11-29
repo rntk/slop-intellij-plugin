@@ -14,7 +14,6 @@ import dev.insight.agent.ToolCallEvent
 import dev.insight.codereview.CodeReviewTab
 import dev.insight.codereview.codeFile
 import dev.insight.codereview.codeSnapshot
-import dev.insight.context.ContextPick
 import dev.insight.diff.DIFFS_WALL_LABELS
 import dev.insight.diff.DiffReviewTab
 import dev.insight.diff.DiffsWallContent
@@ -722,7 +721,6 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
             override fun ensureCard(path: String, absolutePath: String?, lines: IntRange?): String? = null
             override fun ensureLineLoaded(path: String, targetLine: Int): Boolean = false
             override fun isAddedCard(path: String): Boolean = false
-            override fun contextPick(link: ReportLink, path: String, absolutePath: String?): ContextPick? = null
         }
         val wall = WallView(
             DIFFS_WALL_LABELS,

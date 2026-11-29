@@ -23,7 +23,7 @@ import com.intellij.util.ui.HTMLEditorKitBuilder
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.context.ContextPick
-import dev.insight.context.showContextPicker
+import dev.insight.context.prepareContextPicker
 import dev.insight.links.ProjectSymbols
 import dev.insight.links.SymbolCandidate
 import dev.insight.links.SymbolCandidateFile
@@ -149,22 +149,29 @@ internal class LinkedTextLinks(private val project: Project, private val scope: 
 
     /** The links of plain [text], as spans of it; call on the EDT, the search itself runs in the background. */
     suspend fun findPlain(text: String, defaultFile: String? = null, extraFiles: List<String> = emptyList()): PlainTextLinks {
-        val key = RenderKey(text, ReportThemeColors.DEFAULT, defaultFile, missingExtras(extraFiles))
-        plainCache[key]?.let { return it }
-        return plainPending.getOrPut(key) {
-            val linkedIndex = if (key.missingExtras.isEmpty()) index else index.withExtraFiles(key.missingExtras)
+        while (true) {
+            val key = RenderKey(text, ReportThemeColors.DEFAULT, defaultFile, missingExtras(extraFiles))
+            plainCache[key]?.let { return it }
+            val projectIndex = index
             val names = symbols
-            lateinit var finding: Deferred<PlainTextLinks>
-            finding = scope.async(Dispatchers.EDT, start = CoroutineStart.LAZY) {
-                try {
-                    val matches = withContext(Dispatchers.Default) { findReportTextLinks(key.markdown, linkedIndex, names, key.defaultFile) }
-                    PlainTextLinks(matches, linkedIndex).also { if (plainPending[key] === finding) plainCache[key] = it }
-                } finally {
-                    if (plainPending[key] === finding) plainPending.remove(key)
+            val resolved = plainPending.getOrPut(key) {
+                val linkedIndex = if (key.missingExtras.isEmpty()) projectIndex else projectIndex.withExtraFiles(key.missingExtras)
+                lateinit var finding: Deferred<PlainTextLinks>
+                finding = scope.async(Dispatchers.EDT, start = CoroutineStart.LAZY) {
+                    try {
+                        val matches = withContext(Dispatchers.Default) {
+                            findReportTextLinks(key.markdown, linkedIndex, names, key.defaultFile)
+                        }
+                        PlainTextLinks(matches, linkedIndex).also { if (plainPending[key] === finding) plainCache[key] = it }
+                    } finally {
+                        if (plainPending[key] === finding) plainPending.remove(key)
+                    }
                 }
-            }
-            finding
-        }.await()
+                finding
+            }.await()
+            // A refresh can publish after the deferred completes and before this waiter resumes.
+            if (projectIndex === index && names === symbols) return resolved
+        }
     }
 
     /** Renders [key]'s text in the background, caching it unless the links changed meanwhile. EDT. */
@@ -190,7 +197,11 @@ internal class LinkedTextLinks(private val project: Project, private val scope: 
     fun addListener(listener: () -> Unit) {
         if (disposed || project.isDisposed) return
         listeners += listener
-        watch()
+        if (watching == null) {
+            watch()
+            // Changes made while no view was listening may have invalidated the last snapshot.
+            if (job?.isActive == true) scheduleRefresh() else refresh(throttle = false)
+        }
     }
 
     fun removeListener(listener: () -> Unit) {
@@ -209,7 +220,6 @@ internal class LinkedTextLinks(private val project: Project, private val scope: 
 
     /** Refreshes after project changes that may link texts differently, for as long as any pane is shown. */
     private fun watch() {
-        if (watching != null) return
         val connection = project.messageBus.connect(this)
         watching = connection
         connection.subscribe(VirtualFileManager.VFS_CHANGES, object : BulkFileListener {
@@ -326,8 +336,8 @@ internal interface ContextualLinkedTextNavigator : LinkedTextNavigator {
     /** Custom tooltip for [link] in this view, or null for the default. */
     fun linkTooltip(link: ReportLink): String? = null
 
-    /** Context pick for right-clicking / Shift+clicking [link] resolved to [path], or null for the default. */
-    fun contextPick(link: ReportLink, path: String, absolutePath: String?): ContextPick? = null
+    /** Captures the link's context inputs on the EDT for a background read action. */
+    fun captureContextPick(link: ReportLink, path: String, absolutePath: String?): (() -> ContextPick?)? = null
 
     /**
      * Whether a symbol naming several declarations lists one entry per file, handing the chosen file's declarations to
@@ -342,7 +352,7 @@ internal interface ContextualLinkedTextNavigator : LinkedTextNavigator {
 /**
  * Read-only Markdown text whose file paths, line references, URLs and code symbols link the way they do in the report viewer:
  * a click opens the file or declaration in the editor (listing the candidates when several match), Shift+click or right-click
- * on a link offers its [Context picker][showContextPicker]. A [navigator] can make links lead elsewhere in the view, in which
+ * on a link offers its Context picker. A [navigator] can make links lead elsewhere in the view, in which
  * case Ctrl/Cmd+click still opens the editor. The text can still be selected and copied. Its height follows its
  * width, so it suits wrapping layouts; [onRendered] runs when a text finishes rendering in the background or the project's
  * files or names change how it links while it is shown, as its height may have changed with them.
@@ -497,7 +507,7 @@ internal class LinkedTextPane(private val project: Project, private val scope: C
 /**
  * Follows the links of text shown in [component] the way [LinkedTextPane] does: a click opens the file or declaration through
  * the [navigator] (in the editor without one, or when asked), listing candidates when several match; Shift+click, directories
- * and right-click offer the [Context picker][showContextPicker]. Shared by views that draw linked text their own way, such as
+ * and right-click offer the Context picker. Shared by views that draw linked text their own way, such as
  * summaries traced word by word. [index] resolves the absolute paths of the links shown.
  */
 internal class LinkedTextFollower(
@@ -550,7 +560,7 @@ internal class LinkedTextFollower(
         }
     }
 
-    /** Offers the [Context picker][showContextPicker] for what [link] names, choosing among its candidates first. */
+    /** Offers the Context picker for what [link] names, choosing among its candidates first. */
     fun showContext(link: ReportLink, point: Point) {
         val index = index() ?: return
         when (link.kind) {
@@ -566,11 +576,15 @@ internal class LinkedTextFollower(
                 val candidates = if (link.kind == ReportTargetKind.FILE) ctx?.rankFiles(link.candidates) ?: link.candidates else link.candidates
                 choosePath(candidates, point, title) { path ->
                     val absolute = if (link.kind == ReportTargetKind.FILE) index.absolutePathFor(path) else index.absoluteDirPathFor(path)
-                    val pick = ctx?.contextPick(link, path, absolute)
-                        ?: reportLinkContextPick(project, link.kind, path, link.lines, reviewFiles = emptyList(), summaryTree = null,
-                            reviewDestinations = emptyMap(), summaryActions = null, openOnWall = null, openOnCanvas = null,
-                            absolutePath = absolute) ?: return@choosePath
-                    showContextPicker(project, pick, component, RelativePoint(component, point))
+                    val prepare = ctx?.captureContextPick(link, path, absolute)
+                    val prepareDefault = captureReportLinkContextPick(
+                        project, link.kind, path, link.lines, reviewFiles = emptyList(), summaryTree = null,
+                        reviewDestinations = emptyMap(), summaryActions = null, openOnWall = null, openOnCanvas = null,
+                        absolutePath = absolute,
+                    )
+                    prepareContextPicker(project, component, RelativePoint(component, point)) {
+                        prepare?.invoke() ?: prepareDefault()
+                    }
                 }
             }
         }

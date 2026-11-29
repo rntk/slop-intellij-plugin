@@ -45,7 +45,7 @@ internal interface WallLinkHost {
     fun ensureCard(path: String, absolutePath: String?, lines: IntRange?): String?
     fun ensureLineLoaded(path: String, targetLine: Int): Boolean
     fun isAddedCard(path: String): Boolean
-    fun contextPick(link: ReportLink, path: String, absolutePath: String?): ContextPick?
+    fun captureContextPick(link: ReportLink, path: String, absolutePath: String?): (() -> ContextPick?)? = null
 }
 
 /** A row index resolved in a [WallBlock], whether it matched an exact line number, and all matched row indices to highlight. */

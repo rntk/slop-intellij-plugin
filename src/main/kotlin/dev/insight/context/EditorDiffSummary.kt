@@ -39,11 +39,11 @@ internal class EditorDiffSummary(
 
 /**
  * Captures text and coordinates directly from the two contents of an IDE diff request.
- * [editorPick] builds the richer PSI-backed pick, used only when the caret is in the right-side editor of a
+ * [captureEditor] captures the richer PSI-backed pick, used only when the caret is in the right-side editor of a
  * side-by-side viewer showing a local file; the unified viewer and the left side map lines from the captured text.
  */
-internal fun standaloneDiffPick(project: Project, event: AnActionEvent, editor: Editor, request: ContentDiffRequest,
-    editorPick: (VirtualFile) -> ContextPick?): ContextPick? {
+internal fun captureStandaloneDiffPick(project: Project, event: AnActionEvent, editor: Editor, request: ContentDiffRequest,
+    captureEditor: (VirtualFile) -> (() -> ContextPick)?): (() -> ContextPick)? {
     val contents = request.contents.takeIf { it.size == 2 } ?: return null
     val (left, right) = contents
     val before = left.capturedText() ?: return null
@@ -56,8 +56,9 @@ internal fun standaloneDiffPick(project: Project, event: AnActionEvent, editor: 
         right is EmptyContent -> "deleted"
         else -> "modified"
     }
-    val evidence = EditorDiffSummary(path, file?.path, before, after, status,
-        request.contentTitles.getOrNull(0) ?: "Before", request.contentTitles.getOrNull(1) ?: "After")
+    val absolutePath = file?.path
+    val beforeLabel = request.contentTitles.getOrNull(0) ?: "Before"
+    val afterLabel = request.contentTitles.getOrNull(1) ?: "After"
     val editorLine = editor.caretModel.logicalPosition.line
     val viewer = event.getData(DiffDataKeys.DIFF_VIEWER)
     val (index, line) = if (viewer is UnifiedDiffViewer && viewer.isContentGood) {
@@ -67,24 +68,32 @@ internal fun standaloneDiffPick(project: Project, event: AnActionEvent, editor: 
         val side = contents.indexOfFirst { (it as? DocumentContent)?.document === editor.document }
         side to if (side >= 0) editorLine else -1
     }
-    if (viewer !is UnifiedDiffViewer && index == 1) {
-        val editorFile = FileDocumentManager.getInstance().getFile(editor.document)?.takeIf { it.isLocalSource() }
-        editorFile?.let(editorPick)?.let { existing ->
+    val buildEditorPick = if (viewer !is UnifiedDiffViewer && index == 1) {
+        FileDocumentManager.getInstance().getFile(editor.document)?.takeIf { it.isLocalSource() }?.let(captureEditor)
+    } else null
+    val side = if (index == 0 || index < 0 && right is EmptyContent) SourceSide.BEFORE else SourceSide.AFTER
+    val offset = editor.caretModel.offset
+    return {
+        val beforeText = before.toString()
+        val afterText = after.toString()
+        val evidence = EditorDiffSummary(path, absolutePath, beforeText, afterText, status, beforeLabel, afterLabel)
+        val existing = buildEditorPick?.invoke()
+        if (existing != null) {
             existing.data.put(EDITOR_DIFF_SUMMARY, evidence)
-            return existing
+            existing
+        } else {
+            val text = if (side == SourceSide.BEFORE) beforeText else afterText
+            val data = ContextData().put(EDITOR_DIFF_SUMMARY, evidence)
+                .put(ContextKeys.EDITOR, editor).put(ContextKeys.OFFSET, offset)
+            val pick = capturedSourcePick(project, ContextOrigin.IDE_DIFF, path, absolutePath, text,
+                line.takeIf { it >= 0 }?.plus(1), data)
+            ContextPick(pick.origin, pick.candidates.map { it.copy(side = side) }, pick.data)
         }
     }
-    val side = if (index == 0 || index < 0 && right is EmptyContent) SourceSide.BEFORE else SourceSide.AFTER
-    val text = if (side == SourceSide.BEFORE) before else after
-    val data = ContextData().put(EDITOR_DIFF_SUMMARY, evidence)
-        .put(ContextKeys.EDITOR, editor).put(ContextKeys.OFFSET, editor.caretModel.offset)
-    val pick = capturedSourcePick(project, ContextOrigin.IDE_DIFF, path, file?.path, text,
-        line.takeIf { it >= 0 }?.plus(1), data)
-    return ContextPick(pick.origin, pick.candidates.map { it.copy(side = side) }, pick.data)
 }
 
-private fun DiffContent.capturedText(): String? = when (this) {
-    is DocumentContent -> document.text
+private fun DiffContent.capturedText(): CharSequence? = when (this) {
+    is DocumentContent -> document.immutableCharSequence
     is EmptyContent -> ""
     else -> null
 }

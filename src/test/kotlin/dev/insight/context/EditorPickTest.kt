@@ -1,5 +1,7 @@
 package dev.insight.context
 
+import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.psi.PsiDocumentManager
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.agent.SourceSide
 
@@ -18,7 +20,7 @@ class EditorPickTest : BasePlatformTestCase() {
 
     private fun pick(): ContextPick {
         val file = myFixture.configureByText("Outer.java", source)
-        return editorPick(project, ContextOrigin.EDITOR, myFixture.editor, file.virtualFile, file)
+        return captureEditorPick(project, ContextOrigin.EDITOR, myFixture.editor, file.virtualFile)()
     }
 
     fun testCaretGivesLineSymbolsAndFileNarrowToWide() {
@@ -45,7 +47,7 @@ class EditorPickTest : BasePlatformTestCase() {
         val file = myFixture.configureByText("Outer.java", source)
         val document = myFixture.editor.document
         myFixture.editor.selectionModel.setSelection(document.getLineStartOffset(4), document.getLineStartOffset(6))
-        val pick = editorPick(project, ContextOrigin.EDITOR, myFixture.editor, file.virtualFile, file)
+        val pick = captureEditorPick(project, ContextOrigin.EDITOR, myFixture.editor, file.virtualFile)()
         val first = pick.candidates.first()
         assertEquals(ContextScopeKind.SELECTION, first.kind)
         // The selection ends where line 7 starts, so it covers lines 5 and 6 only.
@@ -53,13 +55,31 @@ class EditorPickTest : BasePlatformTestCase() {
         assertEquals(0, pick.defaultIndex)
     }
 
-    fun testWithoutPsiOnlyTextScopesRemain() {
+    fun testPlainTextOnlyProvidesTextScopes() {
         val file = myFixture.configureByText("notes.txt", "one\ntwo\n")
         myFixture.editor.caretModel.moveToOffset(5)
-        val pick = editorPick(project, ContextOrigin.IDE_DIFF, myFixture.editor, file.virtualFile, null)
+        val pick = captureEditorPick(project, ContextOrigin.IDE_DIFF, myFixture.editor, file.virtualFile)()
         assertEquals(listOf(ContextScopeKind.LINE, ContextScopeKind.FILE), pick.candidates.map { it.kind })
         assertEquals("two", pick.candidates[0].text)
-        assertNull(pick.data[ContextKeys.PSI_FILE])
         assertEquals(ContextOrigin.IDE_DIFF, pick.origin)
+    }
+
+    fun testScopesStayWithTheCapturedEditorTextAfterAnEditCommits() {
+        val file = myFixture.configureByText("Outer.java", source)
+        val editor = myFixture.editor
+        val document = editor.document
+        val originalOffset = editor.caretModel.offset
+        val original = document.text
+        val prepare = captureEditorPick(project, ContextOrigin.EDITOR, editor, file.virtualFile)
+
+        WriteCommandAction.runWriteCommandAction(project) {
+            document.setText(original.replace("render", "renamed"))
+        }
+        PsiDocumentManager.getInstance(project).commitDocument(document)
+
+        val pick = prepare()
+        assertEquals(original, pick.data[SUMMARY_SOURCE_TEXT])
+        assertEquals(originalOffset, pick.data[ContextKeys.OFFSET])
+        assertEquals("Function render", pick.candidates.first { it.kind == ContextScopeKind.SYMBOL }.label)
     }
 }

@@ -1,7 +1,9 @@
 package dev.insight.context
 
+import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.editor.Editor
+import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vcs.ex.LineStatusTrackerI
@@ -11,14 +13,17 @@ import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiManager
 import com.intellij.ui.awt.RelativePoint
+import com.intellij.util.concurrency.AppExecutorUtil
 import dev.insight.agent.SourceSide
 import dev.insight.agent.findSourceFile
 import dev.insight.canvas.relativePath
 import dev.insight.diff.ReviewFile
 import java.awt.Component
+import java.util.concurrent.Callable
 
 /** Full source behind the picker scopes, whose previews may be truncated. */
 internal val SUMMARY_SOURCE_TEXT = ContextKey<String>("summarySourceText")
+private object ContextPickerPreparation
 
 /** What a host hands the picker: the candidate scopes, the one to select first, and the host's extras. */
 internal class ContextPick(
@@ -34,15 +39,28 @@ internal fun showContextPicker(project: Project, pick: ContextPick, owner: Compo
     showContextPicker(project, pick.candidates, pick.defaultIndex, pick.origin, pick.data, owner, at)
 }
 
+/** Builds scopes from data captured by the host on the EDT and displays them while the owner is still showing. */
+internal fun prepareContextPicker(project: Project, owner: Component, at: RelativePoint, prepare: () -> ContextPick?) {
+    ReadAction.nonBlocking(Callable { prepare() })
+        .expireWith(project)
+        .coalesceBy(ContextPickerPreparation, owner)
+        .finishOnUiThread(ModalityState.defaultModalityState()) { pick ->
+            if (pick != null && owner.isShowing) showContextPicker(project, pick, owner, at)
+        }
+        .submit(AppExecutorUtil.getAppExecutorService())
+}
+
 /**
  * The declarations around 1-based [line] of [text], the captured text of the project file [path]. The file's PSI is used while the
  * file on disk still holds [text]; otherwise (a diff's before side, an edited file) [text] is parsed on its own. Takes a read action.
  */
 internal fun symbolsForCapturedText(project: Project, path: String, absolutePath: String?, text: String, line: Int): List<SymbolSpan> =
     ReadAction.compute<List<SymbolSpan>, RuntimeException> {
+        if (DumbService.isDumb(project)) return@compute emptyList()
+        val normalized = StringUtil.convertLineSeparators(text)
         val onDisk = findSourceFile(project, path, absolutePath)?.let { PsiManager.getInstance(project).findFile(it) }
-            ?.takeIf { StringUtil.convertLineSeparators(it.text) == StringUtil.convertLineSeparators(text) }
-        if (onDisk != null) enclosingSymbols(onDisk, lineOffset(text, line)) else symbolsInText(project, path, text, line)
+            ?.takeIf { it.text == normalized }
+        if (onDisk != null) enclosingSymbols(onDisk, lineOffset(normalized, line)) else symbolsInText(project, path, normalized, line)
     }
 
 /**
@@ -75,10 +93,10 @@ internal fun capturedSourcePick(project: Project, origin: ContextOrigin, path: S
 }
 
 /**
- * The picker's scopes at the caret of [editor] showing [file]: its selection, line, enclosing symbols from [psi], the lines the VCS
- * changed around the caret, and the whole file. Works on the editor's current text, saved or not.
+ * Captures the caret, selection, VCS hunk and document text on the EDT. The returned builder resolves PSI and assembles
+ * scopes under a background read action. Symbol offsets refer to the captured text, including uncommitted edits.
  */
-internal fun editorPick(project: Project, origin: ContextOrigin, editor: Editor, file: VirtualFile, psi: PsiFile?): ContextPick {
+internal fun captureEditorPick(project: Project, origin: ContextOrigin, editor: Editor, file: VirtualFile): () -> ContextPick {
     val document = editor.document
     val caret = editor.caretModel.currentCaret
     val offset = caret.offset
@@ -90,16 +108,28 @@ internal fun editorPick(project: Project, origin: ContextOrigin, editor: Editor,
         val last = if (it.selectionEnd > it.selectionStart && document.getLineStartOffset(endLine) == it.selectionEnd) endLine else endLine + 1
         first..maxOf(first, last)
     }
-    // Offsets of the editor and of its PSI agree only once the document is committed.
-    val psiDocuments = PsiDocumentManager.getInstance(project)
-    if (psi != null && psiDocuments.isUncommited(document)) psiDocuments.commitDocument(document)
-    val symbols = psi?.let { enclosingSymbols(it, offset) }.orEmpty()
-    val text = document.text
-    val scopes = sourceScopes(relativePath(project, file.path), file.path, text, line, selection, symbols, vcsHunk(project, editor, line))
-    val data = ContextData().put(ContextKeys.VIRTUAL_FILE, file).put(ContextKeys.EDITOR, editor).put(ContextKeys.OFFSET, offset)
-        .put(SUMMARY_SOURCE_TEXT, text)
-    psi?.let { data.put(ContextKeys.PSI_FILE, it) }
-    return ContextPick(origin, scopes, data)
+    val text = document.immutableCharSequence
+    val hunk = vcsHunk(project, editor, line)
+    val absolutePath = file.path
+    val path = relativePath(project, absolutePath)
+    return {
+        val snapshot = text.toString()
+        val psi = if (DumbService.isDumb(project)) null else {
+            PsiDocumentManager.getInstance(project).getPsiFile(document)
+                ?.takeIf { it.isValid && it.virtualFile == file }
+        }
+        val matchingPsi = psi?.takeIf { it.text == snapshot }
+        val symbols = when {
+            matchingPsi != null -> enclosingSymbols(matchingPsi, offset)
+            psi != null -> symbolsAtOffsetInText(project, path, snapshot, offset, psi.fileType)
+            else -> emptyList()
+        }
+        val scopes = sourceScopes(path, absolutePath, snapshot, line, selection, symbols, hunk)
+        val data = ContextData().put(ContextKeys.VIRTUAL_FILE, file).put(ContextKeys.EDITOR, editor)
+            .put(ContextKeys.OFFSET, offset).put(SUMMARY_SOURCE_TEXT, snapshot)
+        matchingPsi?.let { data.put(ContextKeys.PSI_FILE, it) }
+        ContextPick(origin, scopes, data)
+    }
 }
 
 /** The 1-based lines of the VCS change around 1-based [line], when the editor's file is tracked and changed there. */

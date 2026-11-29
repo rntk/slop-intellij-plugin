@@ -69,7 +69,7 @@ class ContextHostsTest : BasePlatformTestCase() {
         val factory = DiffContentFactory.getInstance()
         val comparison = SimpleDiffRequest("A.java", factory.create(project, before), factory.create(project, editor.document),
             "Base commit", "Other commit")
-        val pick = standaloneDiffPick(project, TestActionEvent.createTestEvent(), editor, comparison) { null }!!
+        val pick = captureStandaloneDiffPick(project, TestActionEvent.createTestEvent(), editor, comparison) { null }!!.invoke()
         val evidence = pick.data[EDITOR_DIFF_SUMMARY]!!
         val captured = evidence.reviewFile()
         assertEquals(before, captured.before)

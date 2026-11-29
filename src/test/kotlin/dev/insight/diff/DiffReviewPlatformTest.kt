@@ -44,6 +44,7 @@ import javax.swing.JTree
 import javax.swing.tree.DefaultMutableTreeNode
 import javax.swing.tree.DefaultTreeModel
 import javax.swing.tree.TreePath
+import kotlin.math.roundToInt
 import kotlinx.coroutines.*
 import dev.insight.review.ui.DiffSourceEditor
 import dev.insight.review.ui.NoteCanvas
@@ -303,9 +304,16 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             assertTrue(a.preferredSize.height < pane.height)
 
             // Tab focuses the card so its body scrolls under the wheel.
+            fun expectedFocusZoom(block: WallView.BlockView): String {
+                val margin = block.metrics.gap
+                val widthFit = (pane.viewport.width - 2.0 * margin) / block.logical.width
+                val heightFit = (pane.viewport.height - 2.0 * margin) / block.logical.height
+                return "${(minOf(widthFit, heightFit).coerceIn(1.0, 1.5) * 100).roundToInt()}%"
+            }
+            val firstFocusZoom = expectedFocusZoom(a)
             press("TAB")
             assertTrue(a.active)
-            assertEquals("150%", zoom())
+            assertEquals(firstFocusZoom, zoom())
             surface.doLayout()
             val y = a.preferredSize.height / 2
             val before = a.lineAt(y)!!
@@ -314,10 +322,11 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             assertTrue(a.lineAt(y)!!.new!! > before.new!!)
 
             // Tab steps in reading order and Escape returns to the overview.
-            press("TAB")
             val b = blocks().single { it.block.path == "src/b.kt" }
+            val secondFocusZoom = expectedFocusZoom(b)
+            press("TAB")
             assertTrue(b.active && !a.active)
-            assertEquals("150%", zoom())
+            assertEquals(secondFocusZoom, zoom())
             press("ESCAPE")
             assertEquals("100%", zoom())
             assertTrue(b.active)

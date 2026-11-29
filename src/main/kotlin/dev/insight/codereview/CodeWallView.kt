@@ -11,7 +11,7 @@ import dev.insight.context.ContextPick
 import dev.insight.context.ContextSummaryActions
 import dev.insight.context.ReviewDestination
 import dev.insight.context.capturedSourcePick
-import dev.insight.context.showContextPicker
+import dev.insight.context.prepareContextPicker
 import dev.insight.review.ReportLink
 import dev.insight.review.ReportProjectIndex
 import dev.insight.review.ReviewSummaryTree
@@ -21,7 +21,7 @@ import dev.insight.review.ui.findReportSourceFile
 import dev.insight.review.ui.matchingReviewSource
 import dev.insight.review.ui.openReportFile
 import dev.insight.review.ui.readVirtualFileText
-import dev.insight.review.ui.reportLinkContextPick
+import dev.insight.review.ui.captureReportLinkContextPick
 import dev.insight.review.wall.AddedWallSource
 import dev.insight.review.wall.MAX_ADDED_BLOCK_LINES
 import dev.insight.review.wall.MAX_ADDED_FILE_BYTES
@@ -170,9 +170,9 @@ internal class CodeWallView(
 
         override fun isAddedCard(path: String): Boolean = path in addedScopeFiles || path in addedProjectFiles
 
-        override fun contextPick(link: ReportLink, path: String, absolutePath: String?): ContextPick? {
+        override fun captureContextPick(link: ReportLink, path: String, absolutePath: String?): (() -> ContextPick?)? {
             val p = project ?: return null
-            return reportLinkContextPick(
+            return captureReportLinkContextPick(
                 p, link.kind, path, link.lines,
                 reviewFiles = snapshotFiles(),
                 summaryTree = summaryTree?.invoke(),
@@ -234,8 +234,10 @@ internal class CodeWallView(
         val text = file?.text ?: addedProjectFiles[block.path]?.text ?: return
         val data = ContextData().put(ContextKeys.REVIEW_DESTINATIONS, reviewDestinations())
         if (file != null) summaryActions?.let { data.put(ContextKeys.SUMMARY_GENERATION, it) }
-        showContextPicker(project, capturedSourcePick(project, ContextOrigin.CODE_WALL, path, abs, text, line?.new, data),
-            point.component, point)
+        val lineNumber = line?.new
+        prepareContextPicker(project, point.component, point) {
+            capturedSourcePick(project, ContextOrigin.CODE_WALL, path, abs, text, lineNumber, data)
+        }
     }
 
     /** Shows [content]; a new scope relays the blocks out, the same scope keeps where they were moved. */

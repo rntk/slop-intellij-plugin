@@ -1292,8 +1292,8 @@ internal class WallView(
             return wallLinkTooltip(link, wallPaths, scopePaths, linkHost?.isDiffWall == true, preferred)
         }
 
-        override fun contextPick(link: ReportLink, path: String, absolutePath: String?) =
-            linkHost?.contextPick(link, path, absolutePath)
+        override fun captureContextPick(link: ReportLink, path: String, absolutePath: String?) =
+            linkHost?.captureContextPick(link, path, absolutePath)
 
         override val groupsDeclarationsByFile: Boolean get() = true
 

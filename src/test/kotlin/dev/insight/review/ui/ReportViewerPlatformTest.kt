@@ -134,7 +134,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
         val codeTab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
         try {
             codeTab.update(codeSnapshot(codeFile("src/demo/Widget.java", sampleJava)))
-            val filePick = reportLinkContextPick(
+            val filePick = captureReportLinkContextPick(
                 project = project,
                 kind = ReportTargetKind.FILE,
                 path = "src/demo/Widget.java",
@@ -145,7 +145,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
                 summaryActions = codeTab.contextSummaryActions,
                 openOnWall = { files, title -> codeTab.openCodeWall(files.filterIsInstance<dev.insight.codereview.CodeFile>(), title) },
                 openOnCanvas = null,
-            )!!
+            ).invoke()!!
             val kinds = filePick.candidates.map { it.kind }
             assertTrue(ContextScopeKind.SELECTION in kinds)
             assertTrue(ContextScopeKind.LINE in kinds)
@@ -160,7 +160,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
             assertTrue("explore.codeWall" in codeActions)
             assertTrue("review.report_viewer" in codeActions)
 
-            val dirPick = reportLinkContextPick(
+            val dirPick = captureReportLinkContextPick(
                 project = project,
                 kind = ReportTargetKind.DIRECTORY,
                 path = "src/demo",
@@ -171,7 +171,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
                 summaryActions = codeTab.contextSummaryActions,
                 openOnWall = { files, title -> codeTab.openCodeWall(files.filterIsInstance<dev.insight.codereview.CodeFile>(), title) },
                 openOnCanvas = null,
-            )!!
+            ).invoke()!!
             assertEquals(ContextScopeKind.DIRECTORY, dirPick.candidates.single().kind)
         } finally {
             Disposer.dispose(codeTab)
@@ -194,7 +194,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
             diffTab.reviewDestinations().getValue(ReviewDestination.REPORT_VIEWER)()
             assertEquals(CanvasTabKey.ReportViewer, diffTab.canvas.selectedKey)
 
-            val diffPick = reportLinkContextPick(
+            val diffPick = captureReportLinkContextPick(
                 project = project,
                 kind = ReportTargetKind.FILE,
                 path = "src/demo/Widget.java",
@@ -205,7 +205,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
                 summaryActions = diffTab.contextSummaryActions,
                 openOnWall = { files, title -> diffTab.openDiffsWall(files.filterIsInstance<ReviewFile>(), title) },
                 openOnCanvas = null,
-            )!!
+            ).invoke()!!
             val diffKinds = diffPick.candidates.map { it.kind }
             assertTrue(ContextScopeKind.SELECTION in diffKinds)
             assertTrue(ContextScopeKind.FILE_DIFF in diffKinds)
@@ -235,7 +235,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
             )
             diffTab.update(ReviewSnapshot(listOf(deletedFile), emptyList()))
 
-            val pick = reportLinkContextPick(
+            val pick = captureReportLinkContextPick(
                 project = project,
                 kind = ReportTargetKind.FILE,
                 path = "src/demo/Deleted.java",
@@ -246,7 +246,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
                 summaryActions = diffTab.contextSummaryActions,
                 openOnWall = { files, title -> diffTab.openDiffsWall(files.filterIsInstance<ReviewFile>(), title) },
                 openOnCanvas = null,
-            )
+            ).invoke()
             assertNotNull(pick)
             val nonNullPick = pick!!
             val selection = nonNullPick.candidates.firstOrNull { it.kind == ContextScopeKind.SELECTION }
@@ -711,7 +711,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
         val codeTab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
         try {
             codeTab.update(codeSnapshot(codeFile("src/demo/Widget.java", sampleJava)))
-            val linePick = reportLinkContextPick(
+            val linePick = captureReportLinkContextPick(
                 project = project,
                 kind = ReportTargetKind.FILE,
                 path = "src/demo/Widget.java",
@@ -722,7 +722,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
                 summaryActions = codeTab.contextSummaryActions,
                 openOnWall = null,
                 openOnCanvas = null,
-            )!!
+            ).invoke()!!
             assertEquals(0, linePick.defaultIndex)
             assertEquals(ContextScopeKind.LINE, linePick.candidates[linePick.defaultIndex].kind)
             assertEquals(6..6, linePick.candidates[linePick.defaultIndex].lines)
@@ -741,7 +741,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
             after = sampleJava,
         )
         var openedNode: SummaryNode? = null
-        val diffPick = reportLinkContextPick(
+        val diffPick = captureReportLinkContextPick(
             project = project,
             kind = ReportTargetKind.FILE,
             path = "src/demo/Widget.java",
@@ -752,7 +752,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
             summaryActions = null,
             openOnWall = null,
             openOnCanvas = { node -> openedNode = node },
-        )!!
+        ).invoke()!!
         assertEquals(0, diffPick.defaultIndex)
         assertEquals(ContextScopeKind.LINE, diffPick.candidates[diffPick.defaultIndex].kind)
         val callback = diffPick.data[ContextKeys.OPEN_ON_CANVAS]

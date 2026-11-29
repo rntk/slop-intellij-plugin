@@ -108,7 +108,6 @@ internal class CanvasSessionFile(
 
 /** Opens a canvas session of the selected file: the most recent saved one, else a new one. */
 class OpenCanvasSessionAction : AnAction() {
-    private val log = logger<OpenCanvasSessionAction>()
     override fun getActionUpdateThread() = ActionUpdateThread.BGT
 
     override fun update(e: AnActionEvent) {
@@ -121,50 +120,52 @@ class OpenCanvasSessionAction : AnAction() {
     override fun actionPerformed(e: AnActionEvent) {
         val project = e.project ?: return
         val file = e.getData(CommonDataKeys.VIRTUAL_FILE) ?: return
-        open(project, file)
+        openCanvasSession(project, file)
     }
+}
 
-    /** Shows the canvas session of [file] in an editor tab: the open one, else a saved or new one. */
-    internal fun open(project: Project, file: VirtualFile, line: Int? = null) {
-        val targetLine = line?.let { (it - 1).coerceAtLeast(0) }
-        val manager = FileEditorManager.getInstance(project)
-        manager.openFiles.filterIsInstance<CanvasSessionFile>().firstOrNull { it.source == file }?.let { existing ->
-            existing.initialLine = targetLine
-            openCanvasSessionTab(project, existing)
-            return
-        }
-        fun showNotice(text: String, type: NotificationType = NotificationType.WARNING) {
-            if (project.isDisposed) return
-            Notification("Insight Canvas Session", "Canvas session: ${file.name}", text, type).notify(project)
-        }
-        project.service<CallGraphService>().scope.launch(Dispatchers.EDT) {
-            try {
-                log.info("Opening canvas session for ${file.path}")
-                val opened = withBackgroundProgress(project, "Opening canvas session: ${file.name}") { openCanvasSessionFile(project, file) }
-                if (opened == null) {
-                    log.warn("Canvas session source is unavailable or unsupported: ${file.path}")
-                    showNotice("This file cannot be shown. Check that its language plugin is enabled and the file is included in project content.")
-                } else {
-                    val target = manager.openFiles.filterIsInstance<CanvasSessionFile>().firstOrNull { it.source == file } ?: opened
-                    if (targetLine != null) target.initialLine = targetLine
-                    openCanvasSessionTab(project, target)
-                    log.info("Opened canvas session ${target.session.id} for ${file.path}")
-                }
-            } catch (e: CancellationException) {
-                log.info("Canvas session cancelled for ${file.path}")
+private val canvasSessionLog = logger<OpenCanvasSessionAction>()
+
+/** Shows the canvas session of [file] in an editor tab: the open one, else a saved or new one. */
+internal fun openCanvasSession(project: Project, file: VirtualFile, line: Int? = null) {
+    val targetLine = line?.let { (it - 1).coerceAtLeast(0) }
+    val manager = FileEditorManager.getInstance(project)
+    manager.openFiles.filterIsInstance<CanvasSessionFile>().firstOrNull { it.source == file }?.let { existing ->
+        existing.initialLine = targetLine
+        openCanvasSessionTab(project, existing)
+        return
+    }
+    fun showNotice(text: String, type: NotificationType = NotificationType.WARNING) {
+        if (project.isDisposed) return
+        Notification("Insight Canvas Session", "Canvas session: ${file.name}", text, type).notify(project)
+    }
+    project.service<CallGraphService>().scope.launch(Dispatchers.EDT) {
+        try {
+            canvasSessionLog.info("Opening canvas session for ${file.path}")
+            val opened = withBackgroundProgress(project, "Opening canvas session: ${file.name}") { openCanvasSessionFile(project, file) }
+            if (opened == null) {
+                canvasSessionLog.warn("Canvas session source is unavailable or unsupported: ${file.path}")
+                showNotice("This file cannot be shown. Check that its language plugin is enabled and the file is included in project content.")
+            } else {
+                val target = manager.openFiles.filterIsInstance<CanvasSessionFile>().firstOrNull { it.source == file } ?: opened
+                if (targetLine != null) target.initialLine = targetLine
+                openCanvasSessionTab(project, target)
+                canvasSessionLog.info("Opened canvas session ${target.session.id} for ${file.path}")
+            }
+        } catch (e: CancellationException) {
+            canvasSessionLog.info("Canvas session cancelled for ${file.path}")
+            showNotice("Canvas session cancelled. Choose Canvas Session to retry.")
+            throw e
+        } catch (e: Throwable) {
+            if (e is ProcessCanceledException) {
+                canvasSessionLog.info("Canvas session cancelled for ${file.path}")
                 showNotice("Canvas session cancelled. Choose Canvas Session to retry.")
                 throw e
-            } catch (e: Throwable) {
-                if (e is ProcessCanceledException) {
-                    log.info("Canvas session cancelled for ${file.path}")
-                    showNotice("Canvas session cancelled. Choose Canvas Session to retry.")
-                    throw e
-                }
-                if (e is ControlFlowException) throw e
-                log.warn("Unable to open canvas session for ${file.path}", e)
-                showNotice("Unable to open canvas session: ${StringUtil.escapeXmlEntities(e.message ?: e.javaClass.simpleName)}. See the IDE log for details.",
-                    NotificationType.ERROR)
             }
+            if (e is ControlFlowException) throw e
+            canvasSessionLog.warn("Unable to open canvas session for ${file.path}", e)
+            showNotice("Unable to open canvas session: ${StringUtil.escapeXmlEntities(e.message ?: e.javaClass.simpleName)}. See the IDE log for details.",
+                NotificationType.ERROR)
         }
     }
 }

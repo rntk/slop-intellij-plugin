@@ -126,7 +126,7 @@ internal class ChangeSummaryActions(
         val diff = linkDiff
         val wall: ((List<ReviewSource>, String) -> Unit)? = openOnWall?.let { open -> { files, _ -> open(node.copy(files = files.map { it.path })) } }
         val navigator = summaryTextNavigator(project, node.file?.path, node.files, scope, diff) { link, path, absolutePath ->
-            reportLinkContextPick(project, link.kind, path, link.lines, contextSources, summaryTree, reviewDestinations(),
+            captureReportLinkContextPick(project, link.kind, path, link.lines, contextSources, summaryTree, reviewDestinations(),
                 contextSummaryActions, wall, openOnCanvas, absolutePath)
         }
         installSummaryTextLinks(area, text, project, SummaryTextLinkContext(navigator, reviewDestinations, contextSources, wall) { path, _ ->

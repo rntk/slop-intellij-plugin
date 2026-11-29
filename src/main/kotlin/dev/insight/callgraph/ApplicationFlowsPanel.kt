@@ -1,5 +1,6 @@
 package dev.insight.callgraph
 
+import dev.insight.InsightBundle
 import dev.insight.context.showElementContext
 
 import com.intellij.openapi.Disposable
@@ -107,7 +108,7 @@ internal class ApplicationFlowsPanel(
             .createPopup().showUnderneathOf(chooseEntryButton)
     }
 
-    private val splitAction = PanelCommand("Split flows", "Split selected entrypoints into logical flows with the LLM") {
+    private val splitAction = PanelCommand(InsightBundle.message("action.inline.split.flows"), InsightBundle.message("action.inline.split.flows.description")) {
         if (job?.isActive == true) job?.cancel() else splitFlows()
     }
     private val entryChoice = ComboBox<EntryChoice>().apply {
@@ -152,7 +153,7 @@ internal class ApplicationFlowsPanel(
         }
         add(JPanel(BorderLayout(0, JBUI.scale(4))).apply {
             add(CollapsibleControls(project, "flows", this@ApplicationFlowsPanel).apply {
-                command(PanelCommand("Refresh", "Rebuild the application graph") { project.publishGraphEvent { rebuildRequested() } })
+                command(PanelCommand(InsightBundle.message("action.inline.refresh"), InsightBundle.message("action.inline.refresh.description")) { project.publishGraphEvent { rebuildRequested() } })
                 command(splitAction)
                 separator()
                 controlsSection = section("controls", "Controls", JPanel(BorderLayout(0, JBUI.scale(4))).apply {

@@ -103,7 +103,7 @@ internal class ReportViewerNavigation(
     }
 
     init {
-        // Override JEditorPane's default WHEN_FOCUSED caret navigation bindings while keeping copy/select/Alt+Shift+K intact.
+        // Override JEditorPane's default WHEN_FOCUSED caret navigation bindings while keeping copy/select and the context-picker shortcut intact.
         pane?.let { bind(it, shortcuts = false, ancestorMap = false) }
         // Override JBScrollPane's standard bindings so it cannot steal keys before outer fallback runs.
         body?.let { bind(it, shortcuts = false, ancestorMap = true) }

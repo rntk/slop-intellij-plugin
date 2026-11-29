@@ -7,7 +7,7 @@ import dev.insight.callgraph.CallGraphAnalyzer
 import dev.insight.callgraph.ProjectGraphAnalyzer
 import dev.insight.callgraph.openCallGraph
 import dev.insight.callgraph.openFlowChart
-import dev.insight.canvas.OpenCanvasSessionAction
+import dev.insight.canvas.openCanvasSession
 import dev.insight.codereview.findCodeScopeFile
 import dev.insight.codereview.showInSummaryTree
 import dev.insight.codereview.openOnCodeWall
@@ -33,12 +33,12 @@ internal class OpenCanvasSessionContextAction : ContextAction {
     override fun perform(request: ContextRequest) {
         if (request.context.kind == ContextScopeKind.DIRECTORY) {
             val directory = request.data[ContextKeys.VIRTUAL_FILE]?.takeIf { it.isValid && it.isDirectory }
-            if (directory != null) return OpenCanvasSessionAction().open(request.project, directory)
+            if (directory != null) return openCanvasSession(request.project, directory)
             val path = request.context.absolutePath ?: return
             resolveThenShow(request.project,
                 InsightBundle.message("context.action.missing.file", request.context.location()),
                 resolve = { findCodeScopeFile(request.project, path, directory = true) },
-                show = { OpenCanvasSessionAction().open(request.project, it) })
+                show = { openCanvasSession(request.project, it) })
             return
         }
         request.data[ContextKeys.OPEN_ON_CANVAS]?.let { return it(request.context) }
@@ -46,7 +46,7 @@ internal class OpenCanvasSessionContextAction : ContextAction {
         val line = request.context.lines?.first
             ?: request.candidates.firstOrNull { it.kind == ContextScopeKind.SELECTION || it.kind == ContextScopeKind.LINE }?.lines?.first
             ?: request.candidates.firstNotNullOfOrNull { it.lines?.first }
-        OpenCanvasSessionAction().open(request.project, file, line)
+        openCanvasSession(request.project, file, line)
     }
 }
 

@@ -1,6 +1,7 @@
 package dev.insight.callgraph
 
 import com.intellij.ui.components.JBCheckBox
+import dev.insight.InsightBundle
 import dev.insight.context.showElementContext
 
 import com.intellij.codeInsight.hint.HintManager
@@ -109,7 +110,7 @@ class ShowChangesInGraphAction : DumbAwareAction() {
 }
 
 /**
- * An editor or structure view action on the symbol at the caret, the symbol referenced at the caret, or the selected declaration.
+ * Searchable action on the symbol at the caret, the symbol referenced at the caret, or the selected declaration.
  * Inside a parameter or local variable, it acts on the declaration around it.
  */
 abstract class GraphSymbolAction : AnAction() {
@@ -265,8 +266,8 @@ internal class ProjectGraphPanel(private val project: Project) : JPanel(BorderLa
     private val scroll = JBScrollPane(canvas)
     private val enrichment = project.service<EnrichmentService>()
     private var enrichJob: Job? = null
-    private val enrichAction = PanelCommand("Enrich", "Classify symbols, calls and flows with the configured LLM; results are cached by content") { enrich() }
-    private val reportAction = PanelCommand("Report") { openReport() }
+    private val enrichAction = PanelCommand(InsightBundle.message("action.inline.enrich"), InsightBundle.message("action.inline.enrich.description")) { enrich() }
+    private val reportAction = PanelCommand(InsightBundle.message("action.inline.report")) { openReport() }
 
     private var options = LensOptions()
     /** Suppresses [lensChanged] while the controls are updated programmatically. */
@@ -317,7 +318,7 @@ internal class ProjectGraphPanel(private val project: Project) : JPanel(BorderLa
     private val changesStatus = JLabel()
     private lateinit var filtersSection: CollapsibleControls.Section
     private val filterSummary = JLabel().apply { isVisible = false }
-    private val resetFilters = PanelCommand("Reset filters", "Show tests, utilities, all calls and all flows") {
+    private val resetFilters = PanelCommand(InsightBundle.message("action.inline.reset.filters"), InsightBundle.message("action.inline.reset.filters.description")) {
         updatingLens = true
         try {
             hideTests.isSelected = false
@@ -368,8 +369,8 @@ internal class ProjectGraphPanel(private val project: Project) : JPanel(BorderLa
         changesHops.addActionListener { refreshChanges() }
         add(JPanel(BorderLayout(0, JBUI.scale(4))).apply {
             add(CollapsibleControls(project, "graph", this@ProjectGraphPanel).apply {
-                command(PanelCommand("Refresh", "Rebuild the application graph") { rebuild() })
-                command(PanelCommand("Current file") { showCurrentFile() })
+                command(PanelCommand(InsightBundle.message("action.inline.refresh"), InsightBundle.message("action.inline.refresh.description")) { rebuild() })
+                command(PanelCommand(InsightBundle.message("action.inline.current.file")) { showCurrentFile() })
                 command(enrichAction)
                 command(reportAction.apply { isEnabled = enrichment.latest != null })
                 separator()

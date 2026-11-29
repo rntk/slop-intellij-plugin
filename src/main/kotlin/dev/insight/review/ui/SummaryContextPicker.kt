@@ -29,16 +29,18 @@ internal fun addSummaryContextItem(menu: JPopupMenu, project: Project?, node: Su
     menu.add(JMenuItem("Context…").apply {
         name = "summary-action:Context"
         addActionListener {
-            val data = ContextData()
-            if (reviewDestinations.isNotEmpty()) data.put(ContextKeys.REVIEW_DESTINATIONS, reviewDestinations)
-            summaryActions?.let { data.put(ContextKeys.SUMMARY_GENERATION, it) }
-            putReviewWallOpeners(data, files, openOnWall)
-            openOnCanvas?.takeIf { files.size == 1 }?.let { open ->
-                data.put(ContextKeys.OPEN_ON_CANVAS) { context -> open(node.copy(lines = context.lines ?: node.lines)) }
-            }
-            val scopes = summaryPickerScopes(project, node, files, data, declaration)
             val owner = menu.invoker as? JComponent ?: return@addActionListener
-            showContextPicker(project, ContextPick(ContextOrigin.OTHER, scopes, data), owner, RelativePoint.getSouthWestOf(owner))
+            prepareContextPicker(project, owner, RelativePoint.getSouthWestOf(owner)) {
+                val data = ContextData()
+                if (reviewDestinations.isNotEmpty()) data.put(ContextKeys.REVIEW_DESTINATIONS, reviewDestinations)
+                summaryActions?.let { data.put(ContextKeys.SUMMARY_GENERATION, it) }
+                putReviewWallOpeners(data, files, openOnWall)
+                openOnCanvas?.takeIf { files.size == 1 }?.let { open ->
+                    data.put(ContextKeys.OPEN_ON_CANVAS) { context -> open(node.copy(lines = context.lines ?: node.lines)) }
+                }
+                val scopes = summaryPickerScopes(project, node, files, data, declaration)
+                ContextPick(ContextOrigin.OTHER, scopes, data)
+            }
         }
     })
 }
@@ -60,11 +62,12 @@ internal fun addTreeRailCardContextItem(
     menu.add(JMenuItem("Context…").apply {
         name = "summary-action:Context"
         addActionListener {
-            val pick = treeRailCardContextPick(
-                project, card, sources, tree, openOnCanvas, openOnWall, reviewDestinations, summaryActions,
-            ) ?: return@addActionListener
             val owner = menu.invoker as? JComponent ?: return@addActionListener
-            showContextPicker(project, pick, owner, at ?: RelativePoint.getSouthWestOf(owner))
+            prepareContextPicker(project, owner, at ?: RelativePoint.getSouthWestOf(owner)) {
+                treeRailCardContextPick(
+                    project, card, sources, tree, openOnCanvas, openOnWall, reviewDestinations, summaryActions,
+                )
+            }
         }
     })
 }

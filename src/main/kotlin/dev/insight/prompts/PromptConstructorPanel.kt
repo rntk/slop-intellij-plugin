@@ -4,6 +4,7 @@ import com.intellij.ui.JBSplitter
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.components.service
 import com.intellij.openapi.fileChooser.FileChooser
 import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
@@ -66,6 +67,12 @@ class PromptConstructorToolWindowFactory : ToolWindowFactory, DumbAware {
 }
 
 class OpenPromptConstructorAction : DumbAwareAction() {
+    override fun getActionUpdateThread() = ActionUpdateThread.BGT
+
+    override fun update(e: AnActionEvent) {
+        e.presentation.isEnabledAndVisible = e.project != null
+    }
+
     override fun actionPerformed(e: AnActionEvent) {
         e.project?.let { ToolWindowManager.getInstance(it).getToolWindow(WINDOW)?.activate(null) }
     }

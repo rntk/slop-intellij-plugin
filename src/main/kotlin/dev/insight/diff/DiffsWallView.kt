@@ -13,7 +13,7 @@ import dev.insight.context.ContextPick
 import dev.insight.context.ContextSummaryActions
 import dev.insight.context.capturedSourcePick
 import dev.insight.context.reviewDiffPick
-import dev.insight.context.showContextPicker
+import dev.insight.context.prepareContextPicker
 import dev.insight.review.SummaryKind
 import dev.insight.review.ReportLink
 import dev.insight.review.ReportProjectIndex
@@ -26,7 +26,7 @@ import dev.insight.review.ui.findReportSourceFile
 import dev.insight.review.ui.matchingReviewSource
 import dev.insight.review.ui.openReportFile
 import dev.insight.review.ui.readVirtualFileText
-import dev.insight.review.ui.reportLinkContextPick
+import dev.insight.review.ui.captureReportLinkContextPick
 import dev.insight.review.wall.AddedWallSource
 import dev.insight.review.wall.MAX_ADDED_BLOCK_LINES
 import dev.insight.review.wall.MAX_ADDED_FILE_BYTES
@@ -204,9 +204,9 @@ internal class DiffsWallView(
 
         override fun isAddedCard(path: String): Boolean = path in addedDiffs || path in addedSources
 
-        override fun contextPick(link: ReportLink, path: String, absolutePath: String?): ContextPick? {
+        override fun captureContextPick(link: ReportLink, path: String, absolutePath: String?): (() -> ContextPick?)? {
             val p = project ?: return null
-            return reportLinkContextPick(
+            return captureReportLinkContextPick(
                 p, link.kind, path, link.lines,
                 reviewFiles = snapshotFiles(),
                 summaryTree = summaryTree?.invoke(),
@@ -275,15 +275,18 @@ internal class DiffsWallView(
                 if (selected.isNotEmpty()) open(selected, context.label)
             } }
             openOnCanvas?.let { open -> data.put(ContextKeys.OPEN_ON_CANVAS) { context -> context.path?.let { open(it, context.lines?.first ?: number) } } }
-            showContextPicker(project, reviewDiffPick(project, ContextOrigin.DIFFS_WALL, file, number, side, contextFiles, data),
-                point.component, point)
+            prepareContextPicker(project, point.component, point) {
+                reviewDiffPick(project, ContextOrigin.DIFFS_WALL, file, number, side, contextFiles, data)
+            }
             return
         }
         val added = addedSources[block.path] ?: return
         val data = ContextData()
         reviewDestinations?.invoke()?.let { data.put(ContextKeys.REVIEW_DESTINATIONS, it) }
-        showContextPicker(project, capturedSourcePick(project, ContextOrigin.DIFFS_WALL, added.path, added.absolutePath, added.text, line?.new, data),
-            point.component, point)
+        val lineNumber = line?.new
+        prepareContextPicker(project, point.component, point) {
+            capturedSourcePick(project, ContextOrigin.DIFFS_WALL, added.path, added.absolutePath, added.text, lineNumber, data)
+        }
     }
 
     /** Shows [content]; a new scope relays the blocks out, the same scope keeps where they were moved. */

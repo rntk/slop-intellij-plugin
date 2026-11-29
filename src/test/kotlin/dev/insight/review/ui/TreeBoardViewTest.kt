@@ -1,12 +1,16 @@
 package dev.insight.review.ui
 
+import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.project.DumbService
+import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.components.JBTabbedPane
 import com.intellij.util.ui.JBUI
 import dev.insight.codereview.CodeFile
 import dev.insight.diff.ReviewFile
+import dev.insight.links.ProjectSymbols
 import dev.insight.review.ReportTargetKind
 import dev.insight.review.ReviewLineChart
 import dev.insight.review.ReviewSummaries
@@ -411,12 +415,27 @@ class TreeBoardViewTest : BasePlatformTestCase() {
             board.addNotify()
             board.toggleSummary("src/A.kt")
 
-            PlatformTestUtil.waitWithEventsDispatching("Tree summary links should resolve", {
-                val links = board.summaryLinksFor("src/A.kt")
-                links.any { it.link.kind == ReportTargetKind.SYMBOL } &&
-                    links.any { it.link.primaryPath == "src/B.kt" && !it.link.contextual } &&
-                    links.any { it.link.contextual && it.link.primaryPath == "src/A.kt" && it.link.lines == 2..2 }
-            }, 20)
+            try {
+                PlatformTestUtil.waitWithEventsDispatching("Tree summary links should resolve", {
+                    val links = board.summaryLinksFor("src/A.kt")
+                    links.any { it.link.kind == ReportTargetKind.SYMBOL } &&
+                        links.any { it.link.primaryPath == "src/B.kt" && !it.link.contextual } &&
+                        links.any { it.link.contextual && it.link.primaryPath == "src/A.kt" && it.link.lines == 2..2 }
+                }, 20)
+            } catch (failure: AssertionError) {
+                val diagnostics = ReadAction.compute<String, RuntimeException> {
+                    val dumb = DumbService.isDumb(project)
+                    val symbol = if (dumb) "unavailable during indexing" else
+                        runCatching { ProjectSymbols.namesNow(project).contains("computeHelper").toString() }
+                            .getOrElse { it.toString() }
+                    val index = ProjectFileIndex.getInstance(project)
+                    val sources = listOf(aPsi.virtualFile, bPsi.virtualFile).joinToString { file ->
+                        "${file.url} (valid=${file.isValid}, inContent=${index.isInContent(file)})"
+                    }
+                    "dumb=$dumb, computeHelper indexed=$symbol, files=$sources"
+                }
+                throw AssertionError("Tree summary links should resolve. Links=${board.summaryLinksFor("src/A.kt")}; $diagnostics", failure)
+            }
 
             val fileLink = board.summaryLinksFor("src/A.kt").first { it.link.primaryPath == "src/B.kt" && !it.link.contextual }
             val linkBounds = checkNotNull(board.summaryLinkScreenBounds("src/A.kt", fileLink))

@@ -1,6 +1,7 @@
 package dev.insight.context
 
 import com.intellij.openapi.application.ReadAction
+import com.intellij.openapi.fileTypes.FileType
 import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.openapi.fileTypes.LanguageFileType
 import com.intellij.openapi.progress.ProgressManager
@@ -47,11 +48,18 @@ fun enclosingSymbols(file: PsiFile, offset: Int): List<SymbolSpan> = ReadAction.
  * [enclosingSymbols] at 1-based [line] of [text] parsed as the file at [path], for a side with no PSI on disk, such as a diff's
  * before side. Empty when the file type is not a language. Takes a read action.
  */
-fun symbolsInText(project: Project, path: String, text: String, line: Int): List<SymbolSpan> {
-    val name = path.substringAfterLast('/')
-    val type = FileTypeManager.getInstance().getFileTypeByFileName(name) as? LanguageFileType ?: return emptyList()
-    val file = ReadAction.compute<PsiFile, RuntimeException> { PsiFileFactory.getInstance(project).createFileFromText(name, type, text) }
-    return enclosingSymbols(file, lineOffset(text, line))
+fun symbolsInText(project: Project, path: String, text: String, line: Int): List<SymbolSpan> =
+    symbolsAtOffsetInText(project, path, text, lineOffset(text, line))
+
+internal fun symbolsAtOffsetInText(
+    project: Project, path: String, text: String, offset: Int,
+    fileType: FileType = FileTypeManager.getInstance().getFileTypeByFileName(path.substringAfterLast('/')),
+): List<SymbolSpan> {
+    val type = fileType as? LanguageFileType ?: return emptyList()
+    return ReadAction.compute<List<SymbolSpan>, RuntimeException> {
+        val file = PsiFileFactory.getInstance(project).createFileFromText(path.substringAfterLast('/'), type, text)
+        enclosingSymbols(file, offset)
+    }
 }
 
 /** The offset of the first non-blank character of 1-based [line] in [text], so an indented caret lands inside its declaration. */

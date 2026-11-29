@@ -6,7 +6,7 @@ import dev.insight.context.ContextData
 import dev.insight.context.ContextKeys
 import dev.insight.context.ContextPick
 import dev.insight.context.directoryScope
-import dev.insight.context.showContextPicker
+import dev.insight.context.prepareContextPicker
 import com.intellij.ui.awt.RelativePoint
 
 import com.intellij.icons.AllIcons
@@ -130,17 +130,10 @@ class ReviewDirectoryAction : DumbAwareAction() {
             e.presentation.text = InsightBundle.message("action.Insight.ReviewDirectory.text")
             e.presentation.description = InsightBundle.message("action.Insight.ReviewDirectory.description")
         }
-        e.presentation.isEnabled = target != null && e.project?.let { project ->
-            ReadAction.compute<Boolean, RuntimeException> {
-                try {
-                    // Metadata validation only; file loading and dependency traversal happen after invocation.
-                    codeScope(project, target)
-                    true
-                } catch (e: IllegalArgumentException) {
-                    LOG.debug("No code review scope for the target", e)
-                    false
-                }
-            }
+        // A directory may contain a content root without itself being in content.
+        e.presentation.isEnabled = target != null && e.project?.let {
+            val index = ProjectFileIndex.getInstance(it)
+            !index.isExcluded(target) && (target.isDirectory || index.isInContent(target))
         } == true
     }
 
@@ -171,7 +164,7 @@ class OpenCodeWallAction : DumbAwareAction() {
     }
 }
 
-/** Project View, editor and editor tabs: read the file's place in the Code Review summaries, in the Tree view. */
+/** Searchable action: read the file's place in the Code Review summaries, in the Tree view. */
 class ShowInSummaryTreeAction : DumbAwareAction() {
     override fun getActionUpdateThread() = ActionUpdateThread.BGT
 
@@ -348,7 +341,7 @@ internal class CodeReviewPanel(
         }
         tree.openFilesOnActivate("openFile") { selectedFile()?.let { openFile(it.path, null); true } ?: false }
         PopupHandler.installPopupMenu(tree, DefaultActionGroup(
-            object : DumbAwareAction("Context…") {
+            object : DumbAwareAction(InsightBundle.message("action.Insight.PickContext.text")) {
                 override fun getActionUpdateThread() = ActionUpdateThread.EDT
                 override fun update(e: AnActionEvent) { e.presentation.isEnabledAndVisible = tree.selectionCount == 1 && selectedEntries().isNotEmpty() }
                 override fun actionPerformed(e: AnActionEvent) {
@@ -372,13 +365,12 @@ internal class CodeReviewPanel(
                             }
                         }
                     }
-                    val pick = if (file != null) capturedSourcePick(project, ContextOrigin.OTHER, file.path, file.absolutePath, file.text, null, data)
-                    else {
-                        if (folderFiles.isEmpty()) return
-                        if (tab != null) data.put(ContextKeys.OPEN_ON_CODE_WALL) { context -> tab.openCodeWall(folderFiles, context.label) }
-                        ContextPick(ContextOrigin.OTHER, listOf(directoryScope(path, folderFiles)), data)
+                    if (file == null && folderFiles.isEmpty()) return
+                    if (file == null && tab != null) data.put(ContextKeys.OPEN_ON_CODE_WALL) { context -> tab.openCodeWall(folderFiles, context.label) }
+                    prepareContextPicker(project, tree, RelativePoint.getCenterOf(tree)) {
+                        if (file != null) capturedSourcePick(project, ContextOrigin.OTHER, file.path, file.absolutePath, file.text, null, data)
+                        else ContextPick(ContextOrigin.OTHER, listOf(directoryScope(path, folderFiles)), data)
                     }
-                    showContextPicker(project, pick, tree, RelativePoint.getCenterOf(tree))
                 }
             },
             tabs.toChatAction("Chat about the selection in a new tab, with its summaries and source in context",
@@ -386,12 +378,12 @@ internal class CodeReviewPanel(
                 status.text = "The selection is not in this tab's scope. Choose the Whole scope tab or a tab that includes it."
                 status.toolTipText = status.text
             },
-            object : DumbAwareAction("Open in File View", "Read the file block by block with the topics of the code its calls reach", AllIcons.Actions.Preview) {
+            object : DumbAwareAction(InsightBundle.message("action.inline.open.file.view"), InsightBundle.message("action.inline.open.file.view.description"), AllIcons.Actions.Preview) {
                 override fun getActionUpdateThread() = ActionUpdateThread.EDT
                 override fun update(e: AnActionEvent) { e.presentation.isEnabledAndVisible = canViewSelectedFile() }
                 override fun actionPerformed(e: AnActionEvent) { viewSelectedFile() }
             },
-            object : DumbAwareAction("Exclude from Scope", "Leave the selected files and folders out of the review", AllIcons.Actions.Cancel) {
+            object : DumbAwareAction(InsightBundle.message("action.inline.exclude.scope"), InsightBundle.message("action.inline.exclude.scope.description"), AllIcons.Actions.Cancel) {
                 override fun getActionUpdateThread() = ActionUpdateThread.EDT
                 override fun update(e: AnActionEvent) { e.presentation.isEnabled = refreshJob?.isActive != true && excludeSelectionPatterns().isNotEmpty() }
                 override fun actionPerformed(e: AnActionEvent) { exclude(excludeSelectionPatterns()) }

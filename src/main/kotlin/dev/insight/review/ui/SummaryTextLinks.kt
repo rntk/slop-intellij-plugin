@@ -10,7 +10,7 @@ import dev.insight.chat.openReportSelectionChat
 import dev.insight.context.ContextPick
 import dev.insight.context.ReportSelectionActions
 import dev.insight.context.ReviewDestination
-import dev.insight.context.showContextPicker
+import dev.insight.context.prepareContextPicker
 import dev.insight.links.SymbolCandidate
 import dev.insight.links.SymbolMention
 import dev.insight.review.LineLinkMatch
@@ -150,14 +150,16 @@ internal fun installSummaryTextLinks(area: JTextComponent, text: String, project
         val end = area.selectionEnd
         val selected = area.selectedText?.takeIf { start != end } ?: return
         val inSelection = current?.matches.orEmpty().filter { it.start < end && it.end > start }.map { it.link }
-        val pick = reportSelectionContextPick(
-            ReportTextSelection(start, end, selected),
-            ReportSelectionActions(openChat = { excerpt -> if (!project.isDisposed) openReportSelectionChat(project, excerpt, project) }),
-            context.reviewDestinations(), inSelection,
-            absolutePath = { current?.index?.absolutePathFor(it) },
-            reviewFiles = context.reviewFiles, openOnWall = context.openOnWall, label = "Selected summary text",
-        )
-        showContextPicker(project, pick, area, RelativePoint(area, point))
+        val destinations = context.reviewDestinations()
+        prepareContextPicker(project, area, RelativePoint(area, point)) {
+            reportSelectionContextPick(
+                ReportTextSelection(start, end, selected),
+                ReportSelectionActions(openChat = { excerpt -> if (!project.isDisposed) openReportSelectionChat(project, excerpt, project) }),
+                destinations, inSelection,
+                absolutePath = { current?.index?.absolutePathFor(it) },
+                reviewFiles = context.reviewFiles, openOnWall = context.openOnWall, label = "Selected summary text",
+            )
+        }
     }
 
     fun addItems(menu: JPopupMenu, point: Point?): Boolean {
@@ -260,7 +262,7 @@ private object LinkUnderline : LayeredHighlighter.LayerPainter() {
 /**
  * Where the links of a summary lead in the Hierarchy and Document views: to the editor, as in the report viewer, preferring
  * among same-named files the summary's own [entryFiles], then the review's [scopeFiles], and binding bare line references to
- * [sourcePath]. [pick] supplies the review's Context picker for a link resolved to a path.
+ * [sourcePath]. [capturePick] captures the review's Context picker inputs for a link resolved to a path.
  */
 internal fun summaryTextNavigator(
     project: Project,
@@ -268,7 +270,7 @@ internal fun summaryTextNavigator(
     entryFiles: List<String>,
     scopeFiles: List<String>,
     isDiffReview: Boolean,
-    pick: (ReportLink, String, String?) -> ContextPick?,
+    capturePick: (ReportLink, String, String?) -> (() -> ContextPick?)?,
 ): ContextualLinkedTextNavigator = object : ContextualLinkedTextNavigator {
     private val entry = entryFiles.toSet()
     private val scope = scopeFiles.toSet()
@@ -286,7 +288,8 @@ internal fun summaryTextNavigator(
     override fun linkTooltip(link: ReportLink): String =
         dev.insight.review.linkTooltip(link, inReviewScope = link.primaryPath in scope, isDiffReview = isDiffReview)
 
-    override fun contextPick(link: ReportLink, path: String, absolutePath: String?): ContextPick? = pick(link, path, absolutePath)
+    override fun captureContextPick(link: ReportLink, path: String, absolutePath: String?): (() -> ContextPick?)? =
+        capturePick(link, path, absolutePath)
 
     override fun openFile(path: String, absolutePath: String?, lines: IntRange?, column: Int?) {
         openReportFile(project, path, lines, column, absolutePath)
