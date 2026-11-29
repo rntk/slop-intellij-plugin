@@ -3,7 +3,6 @@ package dev.insight.diff
 import dev.insight.agent.ChatProfile
 import dev.insight.settings.configuredChatBudget
 import com.intellij.openapi.application.EDT
-import com.intellij.openapi.application.WriteIntentReadAction
 import com.intellij.openapi.application.smartReadAction
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.fileEditor.FileEditorManager
@@ -104,6 +103,7 @@ import dev.insight.diff.walk.ui.walkCoverageText
 import dev.insight.diff.walk.ui.walkProgressText
 import dev.insight.diff.walk.ui.walkStoryCount
 import dev.insight.diff.walk.ui.walkTileStats
+import dev.insight.ui.runOnEdtWithWriteIntent
 
 private val LOG = logger<DiffReviewTab>()
 
@@ -213,7 +213,7 @@ internal class DiffReviewTab(
             openLines = { node, lines -> (node.file as? ReviewFile)?.let { showDiffLines(project, it, lines, ::diffSession) } },
             openWholeFile = open@{ source ->
                 val file = source as? ReviewFile ?: return@open
-                WriteIntentReadAction.run {
+                runOnEdtWithWriteIntent {
                     val snapshot = fullFileSnapshots.getOrPut(file) { createFullFileSnapshot(file) }
                     FileEditorManager.getInstance(project).openFile(snapshot, true)
                         .filterIsInstance<TextEditor>().forEach { opened ->

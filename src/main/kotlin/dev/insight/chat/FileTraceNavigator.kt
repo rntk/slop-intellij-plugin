@@ -1,6 +1,5 @@
 package dev.insight.chat
 
-import com.intellij.openapi.application.WriteIntentReadAction
 import com.intellij.openapi.editor.ScrollType
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
@@ -13,6 +12,7 @@ import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.testFramework.LightVirtualFile
 import dev.insight.agent.TraceDocument
 import dev.insight.agent.findSourceFile
+import dev.insight.ui.runOnEdtWithWriteIntent
 import java.util.IdentityHashMap
 
 /** Open live source only when it still matches; historical reads always keep their original coordinates. */
@@ -22,7 +22,7 @@ internal class FileTraceNavigator(private val project: Project) {
     fun open(document: TraceDocument, lines: IntRange) {
         if (project.isDisposed || lines.isEmpty() || lines.first < 1 || lines.last > document.starts.size) return
         // Swing link callbacks can run on the EDT without implicit read access.
-        WriteIntentReadAction.run {
+        runOnEdtWithWriteIntent {
             val text = StringUtil.convertLineSeparators(document.text)
             val live = if (document.key.kind in setOf("Source", "After") || document.key.kind.startsWith("Project")) {
                 findSourceFile(project, document.key.path, document.key.path)?.takeIf {
@@ -38,7 +38,7 @@ internal class FileTraceNavigator(private val project: Project) {
                 }
             }
             val editor = FileEditorManager.getInstance(project)
-                .openTextEditor(OpenFileDescriptor(project, file, lines.first - 1, 0), true) ?: return@run
+                .openTextEditor(OpenFileDescriptor(project, file, lines.first - 1, 0), true) ?: return@runOnEdtWithWriteIntent
             val start = editor.document.getLineStartOffset(lines.first - 1)
             val end = editor.document.getLineEndOffset(lines.last - 1)
             editor.caretModel.moveToOffset(start)

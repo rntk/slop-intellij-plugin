@@ -1,7 +1,6 @@
 package dev.insight.ui
 
 import com.intellij.openapi.application.ReadAction
-import com.intellij.openapi.application.WriteIntentReadAction
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.editor.EditorFactory
@@ -104,7 +103,7 @@ private class SourceChainEditor(private val project: Project, private val file: 
         if (disposed) return
         val left = scroll.viewport.viewPosition.x
         val right = left + maxOf(scroll.viewport.width, columnWidth)
-        WriteIntentReadAction.run {
+        runOnEdtWithWriteIntent {
             panes.forEachIndexed { index, pane ->
                 if ((index + 1) * columnWidth >= left - columnWidth && index * columnWidth <= right + columnWidth) pane.load()
                 else pane.release()
@@ -235,6 +234,6 @@ private class SourceChainEditor(private val project: Project, private val file: 
     override fun removePropertyChangeListener(listener: PropertyChangeListener) = Unit
     override fun dispose() {
         disposed = true
-        WriteIntentReadAction.run { panes.forEach { it.release() } }
+        runOnEdtWithWriteIntent { panes.forEach { it.release() } }
     }
 }

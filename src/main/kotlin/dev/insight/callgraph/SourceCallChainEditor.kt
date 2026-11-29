@@ -3,7 +3,6 @@ package dev.insight.callgraph
 import dev.insight.context.showElementContext
 
 import com.intellij.openapi.application.ReadAction
-import com.intellij.openapi.application.WriteIntentReadAction
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.editor.EditorFactory
@@ -38,6 +37,7 @@ import dev.insight.graph.CallDirection
 import dev.insight.graph.CallGraphEdge
 import dev.insight.graph.CallGraphResult
 import dev.insight.graph.hierarchy
+import dev.insight.ui.runOnEdtWithWriteIntent
 import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.Dimension
@@ -167,7 +167,7 @@ internal class SourceCallChainPanel(private val project: Project, private val fi
         val shown = next.nodes.toHashSet()
         val removed = chain.nodes.filter { it !in shown }
         chain = next
-        WriteIntentReadAction.run { removed.forEach { panes.remove(it)?.release() } }
+        runOnEdtWithWriteIntent { removed.forEach { panes.remove(it)?.release() } }
         rebuild()
         // Lay out the new columns now so the scroll target is where the column will be.
         scroll.validate()
@@ -211,12 +211,13 @@ internal class SourceCallChainPanel(private val project: Project, private val fi
     private fun updateVisibleEditors(left: Int = scroll.viewport.viewPosition.x) {
         if (disposed) return
         val right = left + scroll.viewport.extentSize.width.coerceAtLeast(columnWidth)
-        // Viewport and resize events are plain AWT events without an implicit lock; editors need one to be created and released.
-        WriteIntentReadAction.run { chain.nodes.forEachIndexed { index, id ->
-            val pane = panes[id] ?: return@forEachIndexed
-            if ((index + 1) * columnWidth >= left - columnWidth && index * columnWidth <= right + columnWidth) pane.load()
-            else pane.release()
-        } }
+        runOnEdtWithWriteIntent {
+            chain.nodes.forEachIndexed { index, id ->
+                val pane = panes[id] ?: return@forEachIndexed
+                if ((index + 1) * columnWidth >= left - columnWidth && index * columnWidth <= right + columnWidth) pane.load()
+                else pane.release()
+            }
+        }
     }
 
     /** The application graph symbol referenced at [offset], or else the one declared around it. */

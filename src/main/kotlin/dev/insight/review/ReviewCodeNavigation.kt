@@ -2,7 +2,6 @@ package dev.insight.review
 
 import com.intellij.openapi.actionSystem.*
 import com.intellij.openapi.actionSystem.ex.ActionUtil
-import com.intellij.openapi.application.WriteIntentReadAction
 import com.intellij.openapi.editor.ex.EditorEx
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
@@ -22,6 +21,7 @@ import dev.insight.context.ContextOrigin
 import dev.insight.context.capturedSourcePick
 import dev.insight.context.showContextPicker
 import dev.insight.diff.ReviewFile
+import dev.insight.ui.runOnEdtWithWriteIntent
 import com.intellij.ui.awt.RelativePoint
 import java.awt.Point
 import java.awt.Component
@@ -109,11 +109,11 @@ internal object ReviewCodeNavigation {
                 override fun actionPerformed(e: AnActionEvent) {
                     if (project == null || project.isDisposed) return
                     val captured = location(e) ?: return
-                    WriteIntentReadAction.run {
-                        val (file, offset) = captured.resolve(project) ?: return@run
-                        val action = ActionManager.getInstance().getAction(id) ?: return@run
+                    runOnEdtWithWriteIntent navigate@{
+                        val (file, offset) = captured.resolve(project) ?: return@navigate
+                        val action = ActionManager.getInstance().getAction(id) ?: return@navigate
                         val editor = FileEditorManager.getInstance(project)
-                            .openTextEditor(OpenFileDescriptor(project, file, offset), true) as? EditorEx ?: return@run
+                            .openTextEditor(OpenFileDescriptor(project, file, offset), true) as? EditorEx ?: return@navigate
                         editor.caretModel.moveToOffset(offset)
                         editor.selectionModel.removeSelection()
                         val event = AnActionEvent.createEvent(action, editor.dataContext, null,

@@ -1,7 +1,6 @@
 package dev.insight.chat
 
 import com.intellij.openapi.Disposable
-import com.intellij.openapi.application.WriteIntentReadAction
 import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.ScrollType
 import com.intellij.openapi.editor.ex.EditorEx
@@ -30,6 +29,7 @@ import dev.insight.agent.ToolInputException
 import dev.insight.context.ContextData
 import dev.insight.review.ReviewCodeNavigation
 import dev.insight.review.ReviewCodeLocation
+import dev.insight.ui.runOnEdtWithWriteIntent
 
 internal data class SourcePointView(val point: SourcePoint, val text: String, val pickerContext: (() -> ContextData)? = null)
 
@@ -134,7 +134,7 @@ internal class SourcePointsEditor(private val project: Project, private val file
         if (disposed) return
         val left = scroll.viewport.viewPosition.x
         val right = left + maxOf(scroll.viewport.width, columnWidth)
-        WriteIntentReadAction.run {
+        runOnEdtWithWriteIntent {
             panes.forEachIndexed { index, pane ->
                 if ((index + 1) * columnWidth >= left - columnWidth && index * columnWidth <= right + columnWidth) pane.load() else pane.release()
             }
@@ -227,6 +227,6 @@ internal class SourcePointsEditor(private val project: Project, private val file
     override fun dispose() {
         disposed = true
         file.source.listeners -= changed
-        WriteIntentReadAction.run { panes.forEach { it.release() } }
+        runOnEdtWithWriteIntent { panes.forEach { it.release() } }
     }
 }

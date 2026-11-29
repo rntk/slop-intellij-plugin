@@ -5,7 +5,6 @@ import com.intellij.icons.AllIcons
 import com.intellij.ide.BrowserUtil
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ReadAction
-import com.intellij.openapi.application.WriteIntentReadAction
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
@@ -67,6 +66,7 @@ import dev.insight.review.looksLikeMarkdown
 import dev.insight.review.parseReportLinkHref
 import dev.insight.review.renderMarkdownReport
 import dev.insight.review.renderPlainTextReport
+import dev.insight.ui.runOnEdtWithWriteIntent
 import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.Container
@@ -698,16 +698,16 @@ internal class ReportViewerCanvasCard(
                     return
                 }
                 val proj = project ?: return
-                WriteIntentReadAction.run {
+                runOnEdtWithWriteIntent delete@{
                     val manager = FileDocumentManager.getInstance()
                     val file = sourceFile?.takeIf { it.isValid }
                     val fileDocument = file?.let(manager::getDocument)
                     if (file == null || fileDocument == null || fileDocument.text != sourceText) {
                         notice("report.delete.sourceChanged")
-                        return@run
+                        return@delete
                     }
-                    if (ReadonlyStatusHandler.getInstance(proj).ensureFilesWritable(listOf(file)).hasReadonlyFiles()) return@run
-                    if (!isCurrentReport()) return@run
+                    if (ReadonlyStatusHandler.getInstance(proj).ensureFilesWritable(listOf(file)).hasReadonlyFiles()) return@delete
+                    if (!isCurrentReport()) return@delete
                     var edited = false
                     WriteCommandAction.runWriteCommandAction(proj, InsightBundle.message("context.action.report.delete"), null, Runnable {
                         if (file.isValid && fileDocument.isWritable && fileDocument.text == sourceText) {
@@ -717,7 +717,7 @@ internal class ReportViewerCanvasCard(
                     })
                     if (!edited) {
                         notice("report.delete.sourceChanged")
-                        return@run
+                        return@delete
                     }
                     manager.saveDocument(fileDocument)
                     val updated = fileDocument.text
