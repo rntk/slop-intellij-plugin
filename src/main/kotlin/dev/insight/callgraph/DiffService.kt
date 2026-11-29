@@ -11,6 +11,7 @@ import com.intellij.openapi.diagnostic.thisLogger
 import com.intellij.openapi.extensions.ExtensionPointName
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.progress.DumbProgressIndicator
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vcs.VcsException
@@ -68,12 +69,14 @@ class DiffService(private val project: Project, val scope: CoroutineScope) {
                     fileDiff(change, request.contextLines)
                 }
             }
-            val paths = files.filter { it.status != FileDiff.Status.DELETED }.mapTo(hashSetOf()) { it.path }
-            val ranges = smartReadAction(project) { nodeLineRanges(project, built, paths) }
-            val tree = built.graph.hierarchy()
-            val changed = keepInnermost(mapChangesToNodes(files, ranges), tree.parent)
-            val neighborhood = pruneToChangedNeighborhood(liftCalls(built.graph), changed, request.maxHops, request.maxHops)
-            DiffResult(base ?: "HEAD", files.sortedBy { it.path }, changed, neighborhood, built.graph)
+            withContext(Dispatchers.Default) {
+                val paths = files.filter { it.status != FileDiff.Status.DELETED }.mapTo(hashSetOf()) { it.path }
+                val ranges = smartReadAction(project) { nodeLineRanges(project, built, paths) }
+                val tree = built.graph.hierarchy()
+                val changed = keepInnermost(mapChangesToNodes(files, ranges), tree.parent)
+                val neighborhood = pruneToChangedNeighborhood(liftCalls(built.graph), changed, request.maxHops, request.maxHops)
+                DiffResult(base ?: "HEAD", files.sortedBy { it.path }, changed, neighborhood, built.graph)
+            }
         }
 
     private fun changes(base: String?): Collection<Change> {
@@ -152,6 +155,7 @@ internal fun nodeLineRanges(project: Project, built: CallGraphResult, paths: Set
     val documents = PsiDocumentManager.getInstance(project)
     val ranges = HashMap<Int, Pair<String, IntRange>>()
     for (node in built.graph.nodes) {
+        ProgressManager.checkCanceled()
         val path = node.filePath ?: continue
         if (path !in paths || node.kind == SymbolKind.VARIABLE || node.kind == SymbolKind.PARAMETER) continue
         val element = built.pointers.getOrNull(node.id)?.element ?: continue

@@ -170,7 +170,8 @@ class OpenCanvasSessionAction : AnAction() {
 
 /**
  * The canvas session of [file]: its graph, and the most recent saved session of it from [store] or a new one; null
- * when the file cannot be shown. [diffs] as in [CanvasSessionFile]. Off the EDT.
+ * when the file cannot be shown. Graph construction and saved-session reads run in the background.
+ * [diffs] as in [CanvasSessionFile].
  */
 internal suspend fun openCanvasSessionFile(project: Project, file: VirtualFile,
     store: CanvasSessionStore? = CanvasSessionStore.forProject(project), saved: CanvasSession? = null,

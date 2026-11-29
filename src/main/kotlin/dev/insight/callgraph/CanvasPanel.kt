@@ -153,18 +153,23 @@ internal class CanvasPanel(
         val built = result ?: return
         val requestRevision = ++revision
         val flow = (flowChoice.selectedItem as? FlowChoice)?.flow
-        val ids = root?.let { start ->
-            val calls = built.graph.edges.filter { it.kind == RelationKind.CALL }.groupBy({ it.caller }, { it.callee })
-            val seen = linkedSetOf(start); val queue = ArrayDeque<Int>().apply { add(start) }
-            while (queue.isNotEmpty()) calls[queue.removeFirst()].orEmpty().forEach { if (seen.add(it)) queue.add(it) }
-            seen.toList()
-        }
+        val start = root
         job = service.scope.launch(Dispatchers.EDT) {
             generateAction.text = "Cancel"
             status.text = "Grouping source into topics…"
             try {
                 runCatchingReported(LOG,"Canvas generation failed") {
                     val data = withBackgroundProgress(project, "Generating canvas") {
+                        val ids = if (start == null) null else withContext(Dispatchers.Default) {
+                            val calls = built.graph.edges.filter { it.kind == RelationKind.CALL }.groupBy({ it.caller }, { it.callee })
+                            val seen = linkedSetOf(start)
+                            val queue = ArrayDeque(listOf(start))
+                            while (queue.isNotEmpty()) {
+                                ensureActive()
+                                calls[queue.removeFirst()].orEmpty().forEach { if (seen.add(it)) queue.add(it) }
+                            }
+                            seen.toList()
+                        }
                         withPhaseProgress("Grouping source into topics…", "") { onProgress ->
                             enrichment.generateCanvas(built, nodeIds = ids, flow = flow,
                                 progress = { phase, done, total ->

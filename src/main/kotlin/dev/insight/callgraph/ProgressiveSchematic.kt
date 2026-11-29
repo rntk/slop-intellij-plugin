@@ -12,8 +12,10 @@ import dev.insight.graph.CallGraphResult
 import dev.insight.graph.RelationKind
 import dev.insight.graph.hierarchy
 import dev.insight.enrichment.liftCalls
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /** Thrown when explored sources changed and the graph needs a refresh before continuing. */
 internal class StaleSchematicException(message: String) : IllegalStateException(message)
@@ -142,23 +144,29 @@ internal class ProgressiveSchematic private constructor(
             CallGraphResult(CallGraph(emptyList(), emptySet(), false, projectGraph = true), emptyList()), emptyMap())
 
         /** Prepares one shared graph for files opened together. */
-        suspend fun openFiles(project: Project, files: List<VirtualFile>): ProgressiveSchematic = smartReadAction(project) {
-            val manager = PsiManager.getInstance(project)
-            val psiFiles = files.filter { it.isValid && !it.fileType.isBinary }.mapNotNull(manager::findFile)
-            val result = ProjectGraphAnalyzer.buildFileSet(project, psiFiles)
-            val paths = files.mapTo(hashSetOf()) { it.path }
-            fromResult(project, result).apply {
-                openedWhole += result.graph.nodes.filter { it.kind == dev.insight.graph.SymbolKind.FILE && it.filePath in paths }
-                    .map { it.id }
+        suspend fun openFiles(project: Project, files: List<VirtualFile>): ProgressiveSchematic =
+            withContext(Dispatchers.Default) {
+                smartReadAction(project) {
+                    val manager = PsiManager.getInstance(project)
+                    val psiFiles = files.filter { it.isValid && !it.fileType.isBinary }.mapNotNull(manager::findFile)
+                    val result = ProjectGraphAnalyzer.buildFileSet(project, psiFiles)
+                    val paths = files.mapTo(hashSetOf()) { it.path }
+                    fromResult(project, result).apply {
+                        openedWhole += result.graph.nodes.filter { it.kind == dev.insight.graph.SymbolKind.FILE && it.filePath in paths }
+                            .map { it.id }
+                    }
+                }
             }
-        }
 
-        suspend fun open(project: Project, file: VirtualFile): ProgressiveSchematic? = smartReadAction(project) {
-            val psi = PsiManager.getInstance(project).findFile(file) ?: return@smartReadAction null
-            val initial = ProjectGraphAnalyzer.buildScope(project, psi, declarationsOnly = true)
-            if (initial.graph.nodes.isEmpty()) return@smartReadAction null
-            ProgressiveSchematic(project, initial, fileStamps(initial))
-        }
+        suspend fun open(project: Project, file: VirtualFile): ProgressiveSchematic? =
+            withContext(Dispatchers.Default) {
+                smartReadAction(project) {
+                    val psi = PsiManager.getInstance(project).findFile(file) ?: return@smartReadAction null
+                    val initial = ProjectGraphAnalyzer.buildScope(project, psi, declarationsOnly = true)
+                    if (initial.graph.nodes.isEmpty()) return@smartReadAction null
+                    ProgressiveSchematic(project, initial, fileStamps(initial))
+                }
+            }
 
         // Boundary declarations have already contributed names and offsets, so their files count as read too.
         private fun fileStamps(result: CallGraphResult): Map<PsiFile, FileStamp> = result.pointers

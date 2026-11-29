@@ -23,11 +23,13 @@ import dev.insight.graph.RelationKind
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 /** Short source snippet around [highlightLine], with 1-based [firstLine] and common indentation stripped. */
 internal data class CodeSnippet(
@@ -206,20 +208,22 @@ internal class TreeFileConnectionIndex(
 
     private suspend fun buildSnapshot(): Snapshot =
         withBackgroundProgress(project, "Building code connections") {
-            reportRawProgress { reporter ->
-                reporter.text("Resolving links between files…")
-                readSources {
-                    val files = resolveFiles()
-                    val supports = CallGraphLanguageSupport.EP_NAME.extensionList
-                    val supportedPaths = files.filterValues { file -> supports.any { it.supportsFile(file) } }.keys
-                    // Unsupported files can still contribute links through the platform's generic references.
-                    val codeOnly = supportedPaths.size == sources.size
-                    val stamp = stamp(codeOnly)
-                    val links = build(files, supportedPaths) { done, total ->
-                        reporter.text("Resolving links between files ($done of $total)")
-                        reporter.fraction(if (total > 0) done.toDouble() / total else null)
+            withContext(Dispatchers.Default) {
+                reportRawProgress { reporter ->
+                    reporter.text("Resolving links between files…")
+                    readSources {
+                        val files = resolveFiles()
+                        val supports = CallGraphLanguageSupport.EP_NAME.extensionList
+                        val supportedPaths = files.filterValues { file -> supports.any { it.supportsFile(file) } }.keys
+                        // Unsupported files can still contribute links through the platform's generic references.
+                        val codeOnly = supportedPaths.size == sources.size
+                        val stamp = stamp(codeOnly)
+                        val links = build(files, supportedPaths) { done, total ->
+                            reporter.text("Resolving links between files ($done of $total)")
+                            reporter.fraction(if (total > 0) done.toDouble() / total else null)
+                        }
+                        Snapshot(stamp, codeOnly, links)
                     }
-                    Snapshot(stamp, codeOnly, links)
                 }
             }
         }

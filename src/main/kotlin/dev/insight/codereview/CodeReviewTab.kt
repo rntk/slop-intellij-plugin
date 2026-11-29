@@ -686,7 +686,9 @@ internal class CodeReviewTab(
         fileViewJob = scope.launch {
             val result = try {
                 Result.success(withBackgroundProgress(project, "Following the calls of ${file.path.substringAfterLast('/')}") {
-                    smartReadAction(project) { CodeFileStructureBuilder(project, snapshot).build(file) }
+                    withContext(Dispatchers.Default) {
+                        smartReadAction(project) { CodeFileStructureBuilder(project, snapshot).build(file) }
+                    }
                 })
             } catch (e: CancellationException) {
                 // Propagate tab/job cancellation; progress-only cancellation must clear the file card's pending state.

@@ -1,14 +1,24 @@
 package dev.insight
 
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.EDT
+import com.intellij.openapi.components.service
 import com.intellij.openapi.projectRoots.JavaSdk
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
+import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiMethod
 import com.intellij.psi.util.PsiTreeUtil
+import com.intellij.testFramework.ExtensionTestUtil
 import com.intellij.testFramework.LightProjectDescriptor
+import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.DefaultLightProjectDescriptor
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase
 import dev.insight.callgraph.*
+import dev.insight.callgraph.java.JavaCallGraphSupport
 import dev.insight.graph.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 
 /** Runs the analyzer against real Java PSI using the plugin's registered language support. */
 class JavaCallGraphTest : LightJavaCodeInsightFixtureTestCase() {
@@ -52,6 +62,31 @@ class JavaCallGraphTest : LightJavaCodeInsightFixtureTestCase() {
     fun `test caret inside a body finds the enclosing function`() {
         val offset = myFixture.file.text.indexOf("int x")
         assertEquals("leaf", (CallGraphAnalyzer.findFunction(myFixture.file.findElementAt(offset)) as PsiMethod).name)
+    }
+
+    fun `test application graph requested on EDT analyzes files in the background`() {
+        val java = JavaCallGraphSupport()
+        val support = object : CallGraphLanguageSupport by java {
+            override fun supportsFile(file: PsiFile): Boolean {
+                assertFalse("Project file analysis must run off the EDT", ApplicationManager.getApplication().isDispatchThread)
+                return java.supportsFile(file)
+            }
+        }
+        ExtensionTestUtil.maskExtensions(CallGraphLanguageSupport.EP_NAME, listOf(support), testRootDisposable)
+        val service = project.service<CallGraphService>()
+        val request = service.scope.async(Dispatchers.EDT) {
+            runCatching {
+                ApplicationManager.getApplication().assertIsDispatchThread()
+                service.buildProject()
+            }
+        }
+        try {
+            PlatformTestUtil.waitWithEventsDispatching("Application graph should finish", { request.isCompleted }, 20)
+            val graph = runBlocking { request.await() }.getOrThrow().graph
+            assertTrue(graph.nodes.any { it.kind == SymbolKind.FILE && it.name == "Sample.java" })
+        } finally {
+            request.cancel()
+        }
     }
 
     fun `test external calls retain a shared navigable boundary without analyzing library bodies`() {

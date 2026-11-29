@@ -171,8 +171,9 @@ internal class FlowChartPanel(
             val built = host.built()
             built to resolveTour(tour, built.graph, groundingEffects(currentLens(built.graph)))
         }
-        val read = if (play.beats.none { it.scene.snippets.isNotEmpty() }) play
-            else smartReadAction(project) { recaptureTourSnippets(play) { declarationSource(project, built, it) } }
+        val read = if (play.beats.none { it.scene.snippets.isNotEmpty() }) play else withContext(Dispatchers.Default) {
+            smartReadAction(project) { recaptureTourSnippets(play) { declarationSource(project, built, it) } }
+        }
         return withContext(Dispatchers.EDT) {
             if (host.built() !== built) throw ToolInputException("The graph was rebuilt while the tour was loading; play it again")
             playChartTour(built.graph, flowCanvas, chatRevision, read, groundingEffects(currentLens(built.graph)), beforeChange) { notice ->
@@ -300,10 +301,12 @@ internal class FlowChartPanel(
             val captured = try {
                 runCatchingReported(thisLogger(), "Could not capture chart chat context") {
                     withBackgroundProgress(project, "Opening scoped chart chat") {
-                        smartReadAction(project) {
-                            if (PsiModificationTracker.getInstance(project).modificationCount != sourceStamp)
-                                throw ToolInputException("Source changed while opening scoped chat; choose To chat again")
-                            scopedChartContext(project, built, revision, target)
+                        withContext(Dispatchers.Default) {
+                            smartReadAction(project) {
+                                if (PsiModificationTracker.getInstance(project).modificationCount != sourceStamp)
+                                    throw ToolInputException("Source changed while opening scoped chat; choose To chat again")
+                                scopedChartContext(project, built, revision, target)
+                            }
                         }
                     }
                 }.getOrElse {
@@ -639,9 +642,12 @@ internal class FlowChartPanel(
             val (sites, facts) = runCatchingReported(thisLogger(), "Reading call sites failed") {
                 // Automatic source loading must finish for branch conditions to appear. Rebuild/dispose still cancel its job.
                 withBackgroundProgress(project, "Reading flow chart steps", cancellable = false) {
-                    smartReadAction(project) {
+                    withContext(Dispatchers.Default) {
                         val callees = missing.flatMap { id -> lens.calls[id].orEmpty().map { it.callee } }
-                        CallSiteAnalyzer.collect(built, missing, callees) to SymbolFactsExtractor.extract(project, built, only = missing.toSet())
+                        val ids = missing.toSet()
+                        smartReadAction(project) {
+                            CallSiteAnalyzer.collect(built, missing, callees) to SymbolFactsExtractor.extract(project, built, only = ids)
+                        }
                     }
                 }
             }.getOrDefault(emptyMap<Int, List<SourceSite>>() to emptyMap()) // Without call sites the calls keep the graph's order and have no branches.
@@ -671,13 +677,16 @@ internal class FlowChartPanel(
             try {
                 runCatchingReported(thisLogger(), "Summarizing subflows failed") {
                     withBackgroundProgress(project, "Summarizing subflows") {
-                        val ids = batch.flatMap { listOf(it.owner) + it.sites.map(CallSite::callee) }.toSet()
-                        val (facts, currentSites, stamp) = smartReadAction(project) {
+                        val (facts, currentSites, stamp) = withContext(Dispatchers.Default) {
+                            val ids = batch.flatMap { listOf(it.owner) + it.sites.map(CallSite::callee) }.toSet()
                             val owners = batch.map { it.owner }.distinct()
                             val callees = owners.flatMap { lens.calls[it].orEmpty().map(CallGraphEdge::callee) }
-                            Triple(SymbolFactsExtractor.extract(project, built, only = ids),
-                                CallSiteAnalyzer.collect(built, owners, callees), PsiModificationTracker.getInstance(project).modificationCount)
+                            smartReadAction(project) {
+                                Triple(SymbolFactsExtractor.extract(project, built, only = ids),
+                                    CallSiteAnalyzer.collect(built, owners, callees), PsiModificationTracker.getInstance(project).modificationCount)
+                            }
                         }
+                        if (disposed || result !== built) return@withBackgroundProgress
                         val folded = if (flowCanvas.board.compact) lens.folded else emptySet()
                         val current = currentSites.flatMap { (owner, sites) -> flowRegionCandidates(owner, sites, folded) }.toSet()
                         if (batch.any { it !in current }) {

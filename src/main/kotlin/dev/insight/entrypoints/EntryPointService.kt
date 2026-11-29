@@ -34,10 +34,12 @@ class EntryPointService(private val project: Project, val scope: CoroutineScope)
     suspend fun find(graph: CallGraphResult?, progress: EntryPointProgress = EntryPointProgress.NONE,
         api: EntryPointApi = EntryPointApi.LLM): EntryPointResult {
         val hints = graph?.let { built ->
-            readAction {
-                EntryPointHints.fromGraph(built.graph, { path ->
-                    LocalFileSystem.getInstance().findFileByPath(path)?.takeIf(files.index::isInContent)?.let(files::display)
-                })
+            withContext(Dispatchers.Default) {
+                readAction {
+                    EntryPointHints.fromGraph(built.graph, { path ->
+                        LocalFileSystem.getInstance().findFileByPath(path)?.takeIf(files.index::isInContent)?.let(files::display)
+                    })
+                }
             }
         }.orEmpty()
         val tools = projectTools(project).filter {

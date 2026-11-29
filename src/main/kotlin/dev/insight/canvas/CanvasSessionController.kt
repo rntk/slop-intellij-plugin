@@ -791,7 +791,7 @@ internal class CanvasSessionController(
     }
 }
 
-/** A fresh exploration with a FILE symbol for a file root. Off the EDT. */
+/** A fresh exploration with a FILE symbol for a file root. */
 internal suspend fun openExploration(project: Project, file: VirtualFile): Pair<ProgressiveSchematic, Int?>? {
     if (file.isValid && file.isDirectory) return ProgressiveSchematic.empty(project) to null
     val exploration = ProgressiveSchematic.open(project, file) ?: return null

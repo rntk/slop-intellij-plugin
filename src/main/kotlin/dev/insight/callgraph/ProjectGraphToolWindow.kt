@@ -19,6 +19,7 @@ import com.intellij.openapi.fileEditor.FileEditorManagerListener
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.vcs.changes.ChangeListListener
@@ -174,13 +175,16 @@ class OpenSideBySideAction : GraphSymbolAction() {
             try {
                 val built = service.currentProject()
                 val found = withBackgroundProgress(project, "Preparing source call chain") {
-                    readAction {
-                        val element = pointer.element ?: return@readAction null
-                        val path = element.containingFile?.virtualFile?.path
-                        val node = built.graph.nodes.firstOrNull { it.filePath == path && built.pointers.getOrNull(it.id)?.element == element }
-                            ?: return@readAction null
-                        val tree = built.graph.hierarchy()
-                        tree.sourceCallChain(node.id) to tree.nodes[node.id].name
+                    withContext(Dispatchers.Default) {
+                        val node = readAction {
+                            val element = pointer.element ?: return@readAction null
+                            val path = element.containingFile?.virtualFile?.path
+                            built.graph.nodes.firstOrNull {
+                                ProgressManager.checkCanceled()
+                                it.filePath == path && built.pointers.getOrNull(it.id)?.element == element
+                            }
+                        } ?: return@withContext null
+                        built.graph.hierarchy().sourceCallChain(node.id) to node.name
                     }
                 }
                 if (found == null) {
@@ -826,7 +830,7 @@ internal class ProjectGraphPanel(private val project: Project) : JPanel(BorderLa
                 status.text = "Building application graph…"
                 runCatchingReported(thisLogger(), "Application graph failed") {
                     val built = if (force) service.buildProject() else service.currentProject()
-                    val tree = built.graph.hierarchy()
+                    val tree = withContext(Dispatchers.Default) { built.graph.hierarchy() }
                     result = built
                     hierarchy = tree
                     if (expandedKeys == null) expandedKeys = tree.expansion(detail.selectedItem as GraphDetail).mapTo(hashSetOf(), tree::key)

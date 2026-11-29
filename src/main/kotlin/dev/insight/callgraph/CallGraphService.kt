@@ -17,8 +17,10 @@ import dev.insight.graph.CallGraphResult
 import dev.insight.graph.exploreCalls
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 data class CallGraphRequest(
     val direction: CallDirection = CallDirection.BOTH,
@@ -47,30 +49,32 @@ class CallGraphService(private val project: Project, val scope: CoroutineScope) 
     suspend fun buildProject(): CallGraphResult = building.withLock { buildProjectLocked() }
 
     private suspend fun buildProjectLocked(): CallGraphResult = withBackgroundProgress(project, "Building application graph") {
-        val started = System.nanoTime()
-        var stage = "Waiting for project indexes"
-        log.info("Building application graph for ${project.name}")
-        try {
-            reportRawProgress { reporter ->
-                reporter.text(stage)
-                smartReadAction(project) {
-                    val stamp = codeStamp()
-                    ProjectGraphAnalyzer.build(project) {
-                        stage = it
-                        reporter.text(it)
-                        log.debug(it)
-                    }.also { latestProject = stamp to it }
+        withContext(Dispatchers.Default) {
+            val started = System.nanoTime()
+            var stage = "Waiting for project indexes"
+            log.info("Building application graph for ${project.name}")
+            try {
+                reportRawProgress { reporter ->
+                    reporter.text(stage)
+                    smartReadAction(project) {
+                        val stamp = codeStamp()
+                        ProjectGraphAnalyzer.build(project) {
+                            stage = it
+                            reporter.text(it)
+                            log.debug(it)
+                        }.also { latestProject = stamp to it }
+                    }
+                }.also {
+                    log.info("Built application graph: ${it.graph.nodes.size} symbols, ${it.graph.edges.size} edges in ${(System.nanoTime() - started) / 1_000_000} ms")
                 }
-            }.also {
-                log.info("Built application graph: ${it.graph.nodes.size} symbols, ${it.graph.edges.size} edges in ${(System.nanoTime() - started) / 1_000_000} ms")
+            } catch (e: Exception) {
+                if (e is CancellationException || e is ControlFlowException) {
+                    log.info("Application graph interrupted at: $stage", e)
+                } else {
+                    log.warn("Application graph failed at: $stage", e)
+                }
+                throw e
             }
-        } catch (e: Exception) {
-            if (e is CancellationException || e is ControlFlowException) {
-                log.info("Application graph interrupted at: $stage", e)
-            } else {
-                log.warn("Application graph failed at: $stage", e)
-            }
-            throw e
         }
     }
 
@@ -96,22 +100,24 @@ class CallGraphService(private val project: Project, val scope: CoroutineScope) 
      */
     suspend fun build(root: SmartPsiElementPointer<PsiElement>, request: CallGraphRequest): CallGraphResult? =
         withBackgroundProgress(project, "Building call graph") {
-            val element = smartReadAction(project) { root.element?.takeIf { it.isValid } } ?: return@withBackgroundProgress null
-            val exploration = exploreCalls(
-                element, request.direction, request.depth, request.maxNodes,
-                callers = { smartReadAction(project) { CallGraphAnalyzer.callers(it, request.maxNodes) } },
-                callees = { smartReadAction(project) { CallGraphAnalyzer.callees(it, request.includeLibraries) } },
-                expandable = { smartReadAction(project) { CallGraphAnalyzer.isInProject(project, it) } },
-            )
-            smartReadAction(project) {
-                val pointers = SmartPointerManager.getInstance(project)
-                val nodes = exploration.items.mapIndexed { id, item ->
-                    CallGraphAnalyzer.describe(project, item, id, exploration.levels[id])
-                }
-                CallGraphResult(
-                    CallGraph(nodes, exploration.edges, exploration.truncated),
-                    exploration.items.map { item -> item.takeIf { it.isValid }?.let(pointers::createSmartPsiElementPointer) },
+            withContext(Dispatchers.Default) {
+                val element = smartReadAction(project) { root.element?.takeIf { it.isValid } } ?: return@withContext null
+                val exploration = exploreCalls(
+                    element, request.direction, request.depth, request.maxNodes,
+                    callers = { smartReadAction(project) { CallGraphAnalyzer.callers(it, request.maxNodes) } },
+                    callees = { smartReadAction(project) { CallGraphAnalyzer.callees(it, request.includeLibraries) } },
+                    expandable = { smartReadAction(project) { CallGraphAnalyzer.isInProject(project, it) } },
                 )
+                smartReadAction(project) {
+                    val pointers = SmartPointerManager.getInstance(project)
+                    val nodes = exploration.items.mapIndexed { id, item ->
+                        CallGraphAnalyzer.describe(project, item, id, exploration.levels[id])
+                    }
+                    CallGraphResult(
+                        CallGraph(nodes, exploration.edges, exploration.truncated),
+                        exploration.items.map { item -> item.takeIf { it.isValid }?.let(pointers::createSmartPsiElementPointer) },
+                    )
+                }
             }
         }
 }

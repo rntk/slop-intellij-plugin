@@ -1,6 +1,7 @@
 package dev.insight.callgraph
 
 import com.intellij.navigation.NavigationItem
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.psi.PsiComment
@@ -39,6 +40,7 @@ object CallGraphAnalyzer {
         val result = LinkedHashSet<PsiElement>()
         function.accept(object : PsiRecursiveElementWalkingVisitor() {
             override fun visitElement(element: PsiElement) {
+                ProgressManager.checkCanceled()
                 // Calls inside local functions belong to those functions.
                 if (element !== function && isFunction(element)) return
                 supports.firstNotNullOfOrNull { it.callSite(element) }?.targets.orEmpty()
