@@ -377,6 +377,7 @@ internal val DIFFS_WALL_LABELS = WallLabels(
         |Esc restores canvas navigation. Press Esc again to clear the current block<br>
         |Skim above the wall, or M, reads every file whole in one column<br>
         |Only unviewed above the wall hides viewed files<br>
+        |Summaries above the wall shows every available summary in place of the diffs, or the diffs again<br>
         |Compact in a block's header, or C, caps a tall block; its diff scrolls inside<br>
         |Summary in a block's header shows the file's summary in place of its diff, writing it first when it has none<br>
         |Viewed in a block's header, or V, marks the file viewed or unviewed<br>

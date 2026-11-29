@@ -225,6 +225,12 @@ internal class WallView(
         toolTipText = unviewedLinkTooltip()
         isVisible = review != null
     }
+    /** Shows the summary of every file that has one in place of its rows, or the rows again; never asks for new summaries. */
+    private val summariesLink = ActionLink("Summaries") { toggleAllSummaries() }.apply {
+        name = "${labels.id}-summaries"
+        font = JBFont.small()
+        isVisible = false
+    }
     /** Loads the next chunk of files when a large wall is chunked. */
     private val loadMoreLink = ActionLink("") { loadMore() }.apply {
         name = "${labels.id}-load-more"
@@ -238,6 +244,7 @@ internal class WallView(
         add(zoomLabel)
         add(modeLink)
         add(unviewedLink)
+        add(summariesLink)
         add(loadMoreLink)
         add(allLink)
         add(canvasChatLink)
@@ -1034,6 +1041,7 @@ internal class WallView(
     }
 
     private fun reconcileActiveSummaries(syncAll: Boolean = false) {
+        refreshSummariesLink()
         val previous = activeSummaryPaths
         val next = if (summarized.size <= WALL_ACTIVE_SUMMARY_LIMIT) {
             summarized.toSet()
@@ -1212,6 +1220,46 @@ internal class WallView(
         summarized.retainAll(summaries::covers)
         summaryScrolls.keys.retainAll(summarized)
         summaryScrollOffsets.keys.retainAll(summarized)
+    }
+
+    /** Paths of the blocks on the wall whose file has a summary, or one being written. */
+    private fun summarizablePaths(): List<String> = views.map { it.block.path }.filter(summaries::covers)
+
+    private fun allSummariesShown(): Boolean {
+        val paths = summarizablePaths()
+        return paths.isNotEmpty() && paths.all { it in summarized }
+    }
+
+    private fun refreshSummariesLink() {
+        summariesLink.isVisible = summarizablePaths().isNotEmpty()
+        if (allSummariesShown()) {
+            summariesLink.text = "Hide summaries"
+            summariesLink.toolTipText = "Show every file's diff again"
+        } else {
+            summariesLink.text = "Summaries"
+            summariesLink.toolTipText = "Show the summary of every file that has one in place of its diff"
+        }
+    }
+
+    /** Shows every available summary, or hides them all when each is already shown. */
+    internal fun toggleAllSummaries() {
+        val paths = summarizablePaths()
+        if (paths.isEmpty()) return
+        if (allSummariesShown()) {
+            summarized.removeAll(paths.toSet())
+            summaryScrolls.keys.removeAll(paths.toSet())
+            summaryScrollOffsets.keys.removeAll(paths.toSet())
+        } else {
+            summarized.addAll(paths)
+            // The skim column shows the summary of a folded file above its rows, so they open too.
+            if (mode == WallMode.SKIM) folded.removeAll(paths.toSet())
+        }
+        reconcileActiveSummaries(syncAll = true)
+        if (mode == WallMode.SKIM) {
+            packedFor = null
+            surface.revalidate()
+        }
+        surface.repaint()
     }
 
     /** Whether the file at [path] has a summary to show, or one the wall can ask for. */
