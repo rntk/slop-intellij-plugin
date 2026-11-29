@@ -90,6 +90,8 @@ class GitReviewDiffProvider : ReviewDiffProvider {
                 }
             }
         }
-        return ReviewChanges(changes, comparison)
+        // The changelist cache can lag behind the selected repository's working tree.
+        val untrackedPaths = if (request.mode.usesWorkingTree) Git.getInstance().untrackedFilePaths(project, root, null) else emptySet()
+        return ReviewChanges(changes, comparison, untrackedPaths)
     }
 }

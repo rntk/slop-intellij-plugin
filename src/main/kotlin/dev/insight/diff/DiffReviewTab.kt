@@ -343,7 +343,7 @@ internal class DiffReviewTab(
                 }
                 return withContext(Dispatchers.EDT) { walkthroughReply() }
             }
-            val rawComplete = this@DiffReviewTab.complete ?: ChatSettings.getInstance().createClient()::complete
+            val rawComplete = this@DiffReviewTab.complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
             val complete = tracedFileCompletion(files.map { TraceFile(it.path, patch = it.patch, before = it.before, after = it.after) }, rawComplete)
             if (command == ReviewCommand.TOPICS) {
                 val run = withCountProgress("Classifying changed files…", "files classified") { onProgress ->
@@ -416,7 +416,7 @@ internal class DiffReviewTab(
                     } else null
                 }
             } ?: return "$path is no longer part of this change, so there is no diff to discuss."
-            val complete = this@DiffReviewTab.complete ?: ChatSettings.getInstance().createClient()::complete
+            val complete = this@DiffReviewTab.complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
             val budget = configuredChatBudget(ChatProfile.FOCUSED)
             return LlmChatBackend(complete, wallChatTools(context) + projectContextTools(project), prompt, budget)
                 .reply(messages, onToolCall)
@@ -433,7 +433,7 @@ internal class DiffReviewTab(
                 Triple(captureContext(), state.wallFiles, state.snapshot.comparison.summary)
             }
             if (files.isEmpty()) return "The wall shows no changed files, so there is no diff to discuss."
-            val complete = this@DiffReviewTab.complete ?: ChatSettings.getInstance().createClient()::complete
+            val complete = this@DiffReviewTab.complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
             val budget = configuredChatBudget(ChatProfile.FOCUSED)
             return LlmChatBackend(complete, wallChatTools(context) + projectContextTools(project),
                 wallCanvasChatPrompt(files, comparison, budget.pinnedChars), budget)
@@ -459,7 +459,7 @@ internal class DiffReviewTab(
                 if (view != null) walkCanvasChatPrompt(walk, view, comparison, budget.pinnedChars)
                 else walkCardChatPrompt(walk, key, comparison, budget.pinnedChars)
             } ?: return "This change is no longer part of the diff, so there is nothing to discuss about it."
-            val complete = this@DiffReviewTab.complete ?: ChatSettings.getInstance().createClient()::complete
+            val complete = this@DiffReviewTab.complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
             val tools = walkChatTools(files, walk, projectContextTools(project))
             return LlmChatBackend(complete, tools.tools, prompt, budget, registry = tools.registry)
                 .reply(messages, onToolCall)

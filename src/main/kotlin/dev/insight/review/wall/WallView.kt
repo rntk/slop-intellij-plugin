@@ -23,7 +23,6 @@ import com.intellij.ui.ColorUtil
 import com.intellij.ui.JBColor
 import com.intellij.ui.SimpleListCellRenderer
 import com.intellij.ui.components.ActionLink
-import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.scale.JBUIScale
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
@@ -80,7 +79,6 @@ import javax.swing.JViewport
 import javax.swing.JMenuItem
 import javax.swing.JPopupMenu
 import javax.swing.KeyStroke
-import javax.swing.ScrollPaneConstants
 import javax.swing.SwingUtilities
 import javax.swing.Timer
 import javax.swing.ToolTipManager
@@ -218,7 +216,7 @@ internal class WallView(
         toolTipText = unviewedLinkTooltip()
         isVisible = review != null
     }
-    /** Shows the summary of every file that has one in place of its rows, or the rows again; never asks for new summaries. */
+    /** Shows the summary of every file that has one above its rows, or hides them again; never asks for new summaries. */
     private val summariesLink = ActionLink("Summaries") { toggleAllSummaries() }.apply {
         name = "${labels.id}-summaries"
         font = JBFont.small()
@@ -261,14 +259,10 @@ internal class WallView(
     private var shown: List<WallBlock> = emptyList()
     /** File summaries and the files whose summary is being written; a block asking for one shows that until it arrives. */
     private var summaries = FileSummaries()
-    /** Blocks showing their summary in place of their rows. */
+    /** Blocks showing their summary above their rows. */
     private val summarized = mutableSetOf<String>()
     /** Paths among [summarized] currently materialized as rich HTML summary panes. */
     private var activeSummaryPaths: Set<String> = emptySet()
-    /** The first summary row shown in each block that shows its summary. */
-    private val summaryScrolls = mutableMapOf<String, Int>()
-    /** Logical (100% zoom) vertical scroll offset of each rich Markdown summary, by path. */
-    private val summaryScrollOffsets = mutableMapOf<String, Double>()
     /** Where each block sits at 100%, by path. */
     private val positions = mutableMapOf<String, Point>()
     /** Cached logical bounds recorded during layout, by path. */
@@ -458,8 +452,6 @@ internal class WallView(
             scrolls.clear()
             horizontalScrolls.clear()
             summarized.clear()
-            summaryScrolls.clear()
-            summaryScrollOffsets.clear()
             activeSummaryPaths = emptySet()
             folded.clear()
             modeStates.clear()
@@ -539,7 +531,6 @@ internal class WallView(
         expanded.retainAll(currentPaths)
         scrolls.keys.retainAll(currentPaths)
         horizontalScrolls.keys.retainAll(currentPaths)
-        summaryScrollOffsets.keys.retainAll(currentPaths)
         if (highlightedTarget?.first !in currentPaths) {
             highlightedTarget = null
             stopHighlightTimer()
@@ -629,7 +620,7 @@ internal class WallView(
         available()?.let { avail ->
             val cap = wallCompactHeight(avail.height, zoom, views.first().metrics)
             joined.filter { it.block.path !in compact && it.block.path !in expanded }
-                .filter { it.fullHeight > cap && wallDefaultCompact(it.fullHeight, avail.height, zoom) }
+                .filter { it.contentHeight > cap && wallDefaultCompact(it.contentHeight, avail.height, zoom) }
                 .forEach { compact[it.block.path] = cap }
         }
         val existingRects = views.filter { it.block.path in positions }.map(::rect).toMutableList()
@@ -1059,7 +1050,7 @@ internal class WallView(
             // A huge file opens compact rather than towering over the canvas.
             val cap = wallCompactHeight(available.height, zoom, views.first().metrics)
             views.filter { val path = it.block.path; path !in compact && path !in expanded }
-                .filter { it.fullHeight > cap && wallDefaultCompact(it.fullHeight, available.height, zoom) }
+                .filter { it.contentHeight > cap && wallDefaultCompact(it.contentHeight, available.height, zoom) }
                 .forEach { compact[it.block.path] = cap }
         }
         val heights = views.map { it.logical.height }
@@ -1095,7 +1086,8 @@ internal class WallView(
 
     private fun setZoom(value: Double) {
         // The skim column's width follows the zoom so it keeps filling the page.
-        if (mode == WallMode.SKIM && value != zoom) packedFor = null
+        // Cards pack again only while a summary is shown, whose height depends on whether it is legible at this zoom.
+        if (value != zoom && (mode == WallMode.SKIM || (!arranged && summarized.isNotEmpty()))) packedFor = null
         val changed = value != zoom
         zoom = value
         zoomLabel.text = "${(value * 100).roundToInt()}%"
@@ -1163,7 +1155,7 @@ internal class WallView(
         val path = view.block.path
         if (compact.remove(path) != null) expanded += path
         else {
-            val cap = compactCap(view.metrics)?.takeIf { view.fullHeight > it } ?: return
+            val cap = compactCap(view.metrics)?.takeIf { view.contentHeight > it } ?: return
             compact[path] = cap
             expanded -= path
             scrolls.remove(path)
@@ -1176,8 +1168,6 @@ internal class WallView(
     /** A block whose summary is gone, and is not being written, shows its rows again. */
     private fun forgetMissingSummaries() {
         summarized.retainAll(summaries::covers)
-        summaryScrolls.keys.retainAll(summarized)
-        summaryScrollOffsets.keys.retainAll(summarized)
     }
 
     /** Paths of the blocks on the wall whose file has a summary, or one being written. */
@@ -1192,10 +1182,10 @@ internal class WallView(
         summariesLink.isVisible = summarizablePaths().isNotEmpty()
         if (allSummariesShown()) {
             summariesLink.text = "Hide summaries"
-            summariesLink.toolTipText = "Show every file's diff again"
+            summariesLink.toolTipText = "Hide the summary above every file's rows"
         } else {
             summariesLink.text = "Summaries"
-            summariesLink.toolTipText = "Show the summary of every file that has one in place of its diff"
+            summariesLink.toolTipText = "Show the summary of every file that has one above its rows"
         }
     }
 
@@ -1205,19 +1195,21 @@ internal class WallView(
         if (paths.isEmpty()) return
         if (allSummariesShown()) {
             summarized.removeAll(paths.toSet())
-            summaryScrolls.keys.removeAll(paths.toSet())
-            summaryScrollOffsets.keys.removeAll(paths.toSet())
         } else {
             summarized.addAll(paths)
             // The skim column shows the summary of a folded file above its rows, so they open too.
             if (mode == WallMode.SKIM) folded.removeAll(paths.toSet())
         }
         reconcileActiveSummaries(syncAll = true)
-        if (mode == WallMode.SKIM) {
-            packedFor = null
-            surface.revalidate()
-        }
+        // Summaries add rows above the diffs, so the blocks grow or shrink.
+        views.filter { it.block.path in paths }.forEach(::blockResized)
+        surface.revalidate()
         surface.repaint()
+    }
+
+    /** Makes the layout follow [view]'s new height: an auto-packed wall packs again, an arranged one keeps its positions. */
+    private fun blockResized(view: BlockView) {
+        if (mode == WallMode.SKIM || !arranged) packedFor = null else layoutRects[view.block.path] = rect(view)
     }
 
     /** Whether the file at [path] has a summary to show, or one the wall can ask for. */
@@ -1225,15 +1217,13 @@ internal class WallView(
         summaries.covers(path) || (summarize != null && (canSummarize?.invoke(path) ?: true))
 
     /**
-     * Shows [view]'s summary in place of its rows, or its rows again; the block keeps its size. A file without a summary asks
-     * for one and shows that it is being written until it arrives.
+     * Shows [view]'s summary above its rows, or hides it again. A file without a summary asks for one and shows that it is
+     * being written until it arrives.
      */
     private fun toggleSummary(view: BlockView) {
         val path = view.block.path
         if (path in summarized) {
             summarized -= path
-            summaryScrolls.remove(path)
-            summaryScrollOffsets.remove(path)
         } else if (summaries.covers(path) || (canSummarize?.invoke(path) != false && summarize?.invoke(path) == true)) {
             summarized += path
             // The skim column shows the summary of a folded file above its rows, so it opens too.
@@ -1241,12 +1231,10 @@ internal class WallView(
         }
         reconcileActiveSummaries()
         view.syncSummary()
-        if (mode == WallMode.SKIM) {
-            // There the summary adds rows above the diff rather than taking their place, so the column restacks.
-            packedFor = null
-            surface.revalidate()
-            surface.repaint()
-        } else view.repaint()
+        // The summary adds rows above the diff, so the block grows or shrinks and the layout follows.
+        blockResized(view)
+        surface.revalidate()
+        surface.repaint()
     }
 
     /** Context-aware link navigator for summaries and chats on this wall. */
@@ -1515,13 +1503,6 @@ internal class WallView(
             view.syncSummary()
             relayout = true
         }
-        if (mode == WallMode.CARDS && rowTarget != null && path in summarized) {
-            summarized -= path
-            summaryScrolls.remove(path)
-            summaryScrollOffsets.remove(path)
-            reconcileActiveSummaries()
-            view.syncSummary()
-        }
         activate(view)
         val rowsToHighlight = rowTarget?.highlightedRows.orEmpty()
         val previousHighlighted = highlightedTarget?.first
@@ -1546,9 +1527,9 @@ internal class WallView(
                 val cap = view.capHeight
                 if (cap != null) {
                     val bodyHeight = cap - view.metrics.headerHeight - 2 * view.metrics.padding
-                    val targetY = rowTarget.rowIndex * view.metrics.lineHeight
+                    val targetY = view.summaryHeight + rowTarget.rowIndex * view.metrics.lineHeight
                     val desired = (targetY - bodyHeight / 2 + view.metrics.lineHeight / 2).coerceAtLeast(0)
-                    scrolls[path] = wallBodyScroll(0, desired, view.fullHeight, cap)
+                    scrolls[path] = wallBodyScroll(0, desired, view.contentHeight, cap)
                     horizontalScrolls.remove(path)
                     view.repaint()
                 }
@@ -1566,7 +1547,7 @@ internal class WallView(
                 val offset = surfaceOffset(viewport)
                 val pos = wallFocusPosition(rect, targetZoom, offset.x, offset.y, effWidth, viewport.height, margin)
                 if (rowTarget != null && !view.isCompact && rect.height * targetZoom > viewport.height) {
-                    val rowCenterY = offset.y + (rect.y + view.metrics.headerHeight + view.metrics.padding +
+                    val rowCenterY = offset.y + (rect.y + view.metrics.headerHeight + view.metrics.padding + view.summaryHeight +
                         rowTarget.rowIndex * view.metrics.lineHeight + view.metrics.lineHeight / 2.0) * targetZoom
                     val minY = (offset.y + rect.y * targetZoom - margin).roundToInt().coerceAtLeast(0)
                     pos.y = maxOf(minY, (rowCenterY - viewport.height / 2.0).roundToInt())
@@ -2141,42 +2122,35 @@ internal class WallView(
         private val gutter = wallGutterChars(block)
         private val skim: Boolean get() = mode == WallMode.SKIM
         /** The cap (at 100%) while the block is compact; the skim column never caps. */
-        private val cap: Int? get() = if (skim) null else compact[block.path]?.takeIf { it < fullHeight }
+        private val cap: Int? get() = if (skim) null else compact[block.path]?.takeIf { it < contentHeight }
         internal val capHeight: Int? get() = cap
         internal val isCompact: Boolean get() = cap != null
         /** Whether the skim column shows the block as its header alone. */
         internal val isFolded: Boolean get() = skim && block.path in folded
-        /** Whether the summary takes the rows' place, as on the cards; the skim column shows it above them instead. */
-        private val replacesBody: Boolean get() = showsSummary && !skim
         private var summaryPane: LinkedTextPane? = null
-        private var summaryScroll: JBScrollPane? = null
         private var inlineSummaryHolder: InlineSummaryHolder? = null
         internal val summaryTextPane: LinkedTextPane? get() = summaryPane
         private fun isSketch(): Boolean = textFont().size2D * zoom.toFloat() < SKETCH_FONT_SIZE
         private fun richSummaryAvailable(): Boolean =
             project != null && textScope != null && summary != null && !isSketch() && block.path in activeSummaryPaths
-        /** The summary rows the skim column shows above the block's rows, and the height (at 100%) they take. */
-        private val inlineSummary: List<String> get() = if (skim && showsSummary && !richSummaryAvailable()) summaryRows() else emptyList()
+        /** The summary rows shown above the block's rows when the rich summary is not available, and the height (at 100%) the summary takes. */
+        private val inlineSummary: List<String> get() = if (showsSummary && !richSummaryAvailable()) summaryRows() else emptyList()
         private val lead: Int get() = when {
-            !skim || !showsSummary -> 0
+            !showsSummary -> 0
             richSummaryAvailable() -> measureSummaryPaneLogicalHeight() + metrics.padding / 2
             else -> inlineSummary.size.takeIf { it > 0 }?.let { it * metrics.lineHeight + metrics.padding } ?: 0
         }
+        /** The height (at 100%) the summary takes above the rows; zero while it is hidden. */
+        internal val summaryHeight: Int get() = lead
+        /** The height (at 100%) of everything the block holds: its summary, when shown, and its rows. */
+        internal val contentHeight: Int get() = fullHeight + lead
         /** The block's painted size at 100%. */
-        val logical: Dimension get() = Dimension(blockWidth, when {
-            isFolded -> metrics.headerHeight
-            skim -> fullHeight + lead
-            else -> cap ?: fullHeight
-        })
+        val logical: Dimension get() = Dimension(blockWidth, if (isFolded) metrics.headerHeight else cap ?: contentHeight)
         /** Whether Tab, Enter, C and the focus outline are on this block. */
         internal val active: Boolean get() = activePath == block.path
-        private val offset: Int get() = if (isCompact && !replacesBody) scrolls[block.path] ?: 0 else 0
-        /** Current body scroll at 100%, for both the diff/source and summary views. */
-        internal val bodyScroll: Point get() = when {
-            replacesBody && summaryScroll?.parent === this -> Point(0, (summaryScrollOffsets[block.path] ?: 0.0).roundToInt())
-            replacesBody -> Point(0, (summaryScrolls[block.path] ?: 0) * metrics.lineHeight)
-            else -> Point(horizontalScrolls[block.path] ?: 0, offset)
-        }
+        private val offset: Int get() = if (isCompact) scrolls[block.path] ?: 0 else 0
+        /** Current body scroll at 100%. */
+        internal val bodyScroll: Point get() = Point(horizontalScrolls[block.path] ?: 0, offset)
         /** Where the header paints from the block's top: under the viewport's top edge while the skim column scrolls past it. */
         internal val stickyTop: Int get() {
             if (!skim) return 0
@@ -2315,49 +2289,20 @@ internal class WallView(
             ToolTipManager.sharedInstance().registerComponent(this)
         }
 
-        /** Scrolls the body without moving the canvas or header. Summary offsets are measured in rows (or logical px for rich summaries). */
+        /** Scrolls the body (the summary and the rows under it) without moving the canvas or header. */
         internal fun scrollContent(dx: Int, dy: Int) {
-            if (replacesBody && summaryScroll?.parent === this) {
-                val scroller = summaryScroll!!
-                val pane = summaryPane!!
-                val viewHeight = scroller.viewport.height.coerceAtLeast(1)
-                val contentHeight = maxOf(pane.height, pane.preferredSize.height)
-                val maxPx = (contentHeight - viewHeight).coerceAtLeast(0)
-                val currentPx = scroller.viewport.viewPosition.y
-                val nextPx = (currentPx.toDouble() + dy.toDouble() * zoom).roundToInt()
-                    .let { if (dy > 0 && dy >= Int.MAX_VALUE / 4) maxPx else if (dy < 0 && dy <= -(Int.MAX_VALUE / 4)) 0 else it }
-                    .coerceIn(0, maxPx)
-                scroller.viewport.viewPosition = Point(0, nextPx)
-                summaryScrollOffsets[block.path] = nextPx / zoom
-            } else if (replacesBody) {
-                val rows = summaryRows()
-                val delta = if (dy == 0) 0 else (dy / metrics.lineHeight).let {
-                    if (it == 0) (if (dy < 0) -1 else 1) else it
-                }
-                summaryScrolls[block.path] = wallSummaryScroll(summaryScrolls[block.path] ?: 0, delta,
-                    rows.size, wallBodyRows(logical.height, metrics))
-            } else {
-                cap?.let { scrolls[block.path] = wallBodyScroll(offset, dy, fullHeight, it) }
-                horizontalScrolls[block.path] = ((horizontalScrolls[block.path] ?: 0) + dx).coerceIn(0, maxHorizontalScroll)
-            }
+            cap?.let { scrolls[block.path] = wallBodyScroll(offset, dy, contentHeight, it) }
+            horizontalScrolls[block.path] = ((horizontalScrolls[block.path] ?: 0) + dx).coerceIn(0, maxHorizontalScroll)
+            // The summary pane is a child, so it moves with the body.
+            if (showsSummary) doLayout()
             repaint()
         }
 
         /** The characters of the block's longest row, its gutter included. */
         private val longest: Int = (block.lines.maxOfOrNull { it.text.length } ?: 0) + gutter
         private val maxHorizontalScroll: Int get() = (longest * metrics.charWidth + 2 * metrics.padding - blockWidth).coerceAtLeast(0)
-        val canScrollHorizontally: Boolean get() = !replacesBody && maxHorizontalScroll > 0
-        val canScrollVertically: Boolean
-            get() = when {
-                replacesBody && summaryScroll?.parent === this -> {
-                    val scroller = summaryScroll!!
-                    val pane = summaryPane!!
-                    scroller.verticalScrollBar.maximum > scroller.viewport.extentSize.height ||
-                        pane.preferredSize.height > scroller.viewport.height
-                }
-                replacesBody -> summaryRows().size > wallBodyRows(logical.height, metrics)
-                else -> cap != null
-            }
+        val canScrollHorizontally: Boolean get() = maxHorizontalScroll > 0
+        val canScrollVertically: Boolean get() = cap != null
 
         private fun onToggle(point: Point) = toggle?.contains(point) == true
 
@@ -2374,7 +2319,7 @@ internal class WallView(
             if (isViewed) "Mark this file as unviewed (V)" else "Mark this file as viewed (V)"
 
         internal fun canLoadMoreLines(): Boolean =
-            skim && !replacesBody && !isFolded && block.hiddenLines > 0 && block.loadMore != null
+            skim && !isFolded && block.hiddenLines > 0 && block.loadMore != null
 
         internal fun onMoreLines(point: Point): Boolean {
             if (!canLoadMoreLines()) return false
@@ -2384,7 +2329,7 @@ internal class WallView(
         }
 
         /** Only a block taller than the cap has anything to compact; every block of the skim column folds. */
-        private fun canCompact(): Boolean = skim || isCompact || compactCap(metrics)?.let { fullHeight > it } == true
+        private fun canCompact(): Boolean = skim || isCompact || compactCap(metrics)?.let { contentHeight > it } == true
 
         /** The Compact switch's word, which folds in the skim column. */
         private fun compactText(): String = when {
@@ -2456,15 +2401,13 @@ internal class WallView(
             buildMenu().show(this, at.x, at.y)
         }
 
-        /** Ensures [summaryPane] and its scroll/inline wrapper match the current mode, zoom, and summary visibility. */
+        /** Ensures [summaryPane] and its inline wrapper match the current zoom and summary visibility. */
         internal fun syncSummary() {
             val activeRich = showsSummary && !isFolded && richSummaryAvailable()
             if (!activeRich) {
-                summaryScroll?.takeIf { it.parent === this }?.let(::remove)
                 inlineSummaryHolder?.takeIf { it.parent === this }?.let(::remove)
                 if (!showsSummary || block.path !in activeSummaryPaths) {
                     summaryPane = null
-                    summaryScroll = null
                     inlineSummaryHolder = null
                 }
                 return
@@ -2520,35 +2463,12 @@ internal class WallView(
             }.also { summaryPane = it }
             updateSummaryPaneAppearance(pane)
             pane.markdown = summary.orEmpty()
-            if (skim) {
-                summaryScroll?.takeIf { it.parent === this }?.let(::remove)
-                val holder = inlineSummaryHolder ?: InlineSummaryHolder().also { inlineSummaryHolder = it }
-                if (pane.parent !== holder) {
-                    holder.removeAll()
-                    holder.add(pane)
-                }
-                if (holder.parent !== this) add(holder)
-            } else {
-                inlineSummaryHolder?.takeIf { it.parent === this }?.let(::remove)
-                val scroller = summaryScroll ?: JBScrollPane(pane).apply {
-                    border = JBUI.Borders.empty()
-                    isOpaque = false
-                    viewport.isOpaque = false
-                    horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
-                    isWheelScrollingEnabled = false
-                    addMouseWheelListener { e ->
-                        e.consume()
-                        this@BlockView.dispatchEvent(SwingUtilities.convertMouseEvent(this@apply, e, this@BlockView))
-                    }
-                    viewport.addChangeListener {
-                        if (parent === this@BlockView && !skim) {
-                            summaryScrollOffsets[block.path] = viewport.viewPosition.y / zoom
-                        }
-                    }
-                }.also { summaryScroll = it }
-                if (scroller.viewport.view !== pane) scroller.setViewportView(pane)
-                if (scroller.parent !== this) add(scroller)
+            val holder = inlineSummaryHolder ?: InlineSummaryHolder().also { inlineSummaryHolder = it }
+            if (pane.parent !== holder) {
+                holder.removeAll()
+                holder.add(pane)
             }
+            if (holder.parent !== this) add(holder)
             if (width > 0 && height > 0) doLayout()
         }
 
@@ -2564,16 +2484,10 @@ internal class WallView(
         }
 
         private fun onSummaryRendered() {
-            if (skim) {
-                packedFor = null
-                surface.revalidate()
-                surface.repaint()
-            } else {
-                summaryPane?.revalidate()
-                summaryScroll?.revalidate()
-                if (width > 0 && height > 0) doLayout()
-                repaint()
-            }
+            // The rendered text sets how much room the summary takes, so the block's height, and the layout, follow it.
+            blockResized(this)
+            surface.revalidate()
+            surface.repaint()
         }
 
         private fun measureSummaryPaneLogicalHeight(): Int {
@@ -2594,31 +2508,12 @@ internal class WallView(
         override fun doLayout() {
             if (width <= 2 || height <= 2) return
             val z = zoom
-            val headerPx = (metrics.headerHeight * z).roundToInt()
-            if (replacesBody && summaryScroll?.parent === this) {
-                val scroller = summaryScroll!!
-                val pane = summaryPane!!
-                updateSummaryPaneAppearance(pane)
-                val bw = (width - 2).coerceAtLeast(1)
-                val bh = (height - headerPx - 1).coerceAtLeast(1)
-                scroller.setBounds(1, headerPx, bw, bh)
-                scroller.doLayout()
-                scroller.viewport.doLayout()
-                val vpW = scroller.viewport.width.coerceAtLeast(1)
-                pane.setSize(vpW, maxOf(pane.height, 1))
-                val prefH = pane.preferredSize.height
-                pane.setSize(vpW, maxOf(prefH, scroller.viewport.height))
-                scroller.doLayout()
-                scroller.viewport.doLayout()
-                val saved = summaryScrollOffsets[block.path] ?: 0.0
-                val maxY = (prefH - scroller.viewport.height).coerceAtLeast(0)
-                val targetY = (saved * z).roundToInt().coerceIn(0, maxY)
-                if (scroller.viewport.viewPosition.y != targetY) scroller.viewport.viewPosition = Point(0, targetY)
-            } else if (skim && showsSummary && inlineSummaryHolder?.parent === this) {
+            if (showsSummary && inlineSummaryHolder?.parent === this) {
                 val holder = inlineSummaryHolder!!
                 val pane = summaryPane!!
                 updateSummaryPaneAppearance(pane)
-                val topPx = ((metrics.headerHeight + metrics.padding / 2.0) * z).roundToInt()
+                // A compact block scrolls its summary away with the rows under it.
+                val topPx = ((metrics.headerHeight + metrics.padding / 2.0 - offset) * z).roundToInt()
                 val bandH = (measureSummaryPaneLogicalHeight() * z).roundToInt().coerceAtLeast(1)
                 holder.setBounds(1, topPx, (width - 2).coerceAtLeast(1), bandH)
                 holder.doLayout()
@@ -2636,7 +2531,7 @@ internal class WallView(
             }
         }
 
-        /** Hosts the skim column's inline [LinkedTextPane] summary while deferring sticky-header hits to [BlockView]. */
+        /** Hosts the inline [LinkedTextPane] summary above the rows while deferring sticky-header hits to [BlockView]. */
         private inner class InlineSummaryHolder : JComponent() {
             init {
                 layout = null
@@ -2677,7 +2572,7 @@ internal class WallView(
 
         /** The row at [y] (painted, at the current zoom), or null on the header and padding. */
         internal fun lineAt(y: Int): WallLine? {
-            if (replacesBody || isFolded) return null
+            if (isFolded) return null
             val stick = stickyTop
             // The rows the sticky header covers are not under the pointer; the header is.
             if (stick > 0 && y < stick + metrics.headerHeight * zoom) return null
@@ -2723,98 +2618,82 @@ internal class WallView(
                 fun rowTop(index: Int) = (top + index * lineHeight).roundToInt()
                 val clip = g2.clipBounds ?: Rectangle(0, 0, width, height)
                 val from = floor((clip.y - top) / lineHeight).toInt().coerceAtLeast(0)
-                val wrapped = if (replacesBody && summaryScroll?.parent !== this) summaryRows() else null
-                val first = wrapped?.let { (summaryScrolls[block.path] ?: 0).coerceAtMost((it.size - 1).coerceAtLeast(0)) } ?: 0
-                val shown = wrapped?.drop(first)
-                val rowCount = shown?.size ?: block.lines.size
-                val to = (ceil((clip.y + clip.height - top) / lineHeight).toInt() + 1).coerceAtMost(rowCount)
+                val to = (ceil((clip.y + clip.height - top) / lineHeight).toInt() + 1).coerceAtMost(block.lines.size)
                 val bodyTransform = g2.transform
-                val horizontal = if (replacesBody) 0 else horizontalScrolls[block.path] ?: 0
+                val horizontal = horizontalScrolls[block.path] ?: 0
                 g2.translate(-horizontal * z, 0.0)
                 val spans = rowSpans(block)
                 val added = tint(scheme, DiffColors.DIFF_INSERTED, ADDED, background)
                 val removed = tint(scheme, DiffColors.DIFF_DELETED, REMOVED, background)
                 val highlighted = highlightedRows(block.path)
                 val focusColor = JBUI.CurrentTheme.Focus.focusColor()
-                if (replacesBody) {
-                    if (shown != null) {
-                        g2.color = scheme.defaultForeground
-                        for (index in from until to) {
-                            val y = rowTop(index)
-                            if (sketch) sketch(g2, " " + shown[index], pad, y, rowTop(index + 1) - y)
-                            else g2.drawString(shown[index], pad.toFloat(), (top + index * lineHeight + ascent).toFloat())
-                        }
-                        paintSummaryIndicator(g2, first + shown.size, first, bodyTop, muted)
-                    }
-                } else {
-                    for (index in from until to) {
-                        val line = block.lines[index]
-                        val y = rowTop(index)
-                        val next = rowTop(index + 1)
-                        val rowX = (horizontal * z).roundToInt() + 1
-                        when (line.kind) {
-                            WallLine.Kind.ADDED -> added
-                            WallLine.Kind.REMOVED -> removed
-                            else -> null
-                        }?.let { g2.color = it; g2.fillRect(rowX, y, width - 2, next - y) }
-                        if (index in highlighted) {
-                            g2.color = ColorUtil.withAlpha(focusColor, 0.14)
-                            g2.fillRect(rowX, y, width - 2, next - y)
-                            g2.color = focusColor
-                            val barW = (JBUI.scale(3) * z).roundToInt().coerceAtLeast(2)
-                            g2.fillRect(rowX, y, barW, next - y)
-                        }
-                        val baseline = (top + index * lineHeight + ascent).toFloat()
-                        if (line.kind == WallLine.Kind.SOURCE) {
-                            // A source row has no marker: its number, right-aligned in the gutter, comes before its text.
-                            val indent = pad + (gutter - 1) * metrics.charWidth * z
-                            if (!sketch) {
-                                g2.color = ColorUtil.withAlpha(muted, 0.8)
-                                g2.drawString(line.new?.toString().orEmpty().padStart(gutter - 1), pad.toFloat(), baseline)
-                            }
-                            g2.color = scheme.defaultForeground
-                            if (sketch) sketch(g2, " " + line.text, indent, y, next - y)
-                            else drawRow(g2, line.text, (indent + metrics.charWidth * z).toFloat(), baseline, spans?.getOrNull(index))
-                            continue
-                        }
-                        g2.color = when (line.kind) {
-                            WallLine.Kind.HUNK, WallLine.Kind.NOTE -> muted
-                            else -> scheme.defaultForeground
-                        }
-                        if (sketch) sketch(g2, line.text, pad, y, next - y)
-                        else drawRow(g2, line.text, pad.toFloat(), baseline, spans?.getOrNull(index))
-                    }
-                    val canExpand = canLoadMoreLines()
-                    val footer = when {
-                        block.lines.isEmpty() -> labels.emptyBlock
-                        canExpand -> labels.hiddenSkimLines(block.hiddenLines)
-                        block.hiddenLines > 0 -> labels.hiddenLines(block.hiddenLines)
+                for (index in from until to) {
+                    val line = block.lines[index]
+                    val y = rowTop(index)
+                    val next = rowTop(index + 1)
+                    val rowX = (horizontal * z).roundToInt() + 1
+                    when (line.kind) {
+                        WallLine.Kind.ADDED -> added
+                        WallLine.Kind.REMOVED -> removed
                         else -> null
+                    }?.let { g2.color = it; g2.fillRect(rowX, y, width - 2, next - y) }
+                    if (index in highlighted) {
+                        g2.color = ColorUtil.withAlpha(focusColor, 0.14)
+                        g2.fillRect(rowX, y, width - 2, next - y)
+                        g2.color = focusColor
+                        val barW = (JBUI.scale(3) * z).roundToInt().coerceAtLeast(2)
+                        g2.fillRect(rowX, y, barW, next - y)
                     }
-                    if (footer != null && !sketch) {
-                        g2.color = if (canExpand) JBUI.CurrentTheme.Link.Foreground.ENABLED else muted
-                        g2.drawString(footer, pad.toFloat(), (top + block.lines.size * lineHeight + ascent).toFloat())
+                    val baseline = (top + index * lineHeight + ascent).toFloat()
+                    if (line.kind == WallLine.Kind.SOURCE) {
+                        // A source row has no marker: its number, right-aligned in the gutter, comes before its text.
+                        val indent = pad + (gutter - 1) * metrics.charWidth * z
+                        if (!sketch) {
+                            g2.color = ColorUtil.withAlpha(muted, 0.8)
+                            g2.drawString(line.new?.toString().orEmpty().padStart(gutter - 1), pad.toFloat(), baseline)
+                        }
+                        g2.color = scheme.defaultForeground
+                        if (sketch) sketch(g2, " " + line.text, indent, y, next - y)
+                        else drawRow(g2, line.text, (indent + metrics.charWidth * z).toFloat(), baseline, spans?.getOrNull(index))
+                        continue
                     }
-                    g2.transform = bodyTransform
-                    cap?.let { paintScrollIndicator(g2, it, bodyTop, muted) }
-                    paintHorizontalScrollIndicator(g2, horizontal, muted)
+                    g2.color = when (line.kind) {
+                        WallLine.Kind.HUNK, WallLine.Kind.NOTE -> muted
+                        else -> scheme.defaultForeground
+                    }
+                    if (sketch) sketch(g2, line.text, pad, y, next - y)
+                    else drawRow(g2, line.text, pad.toFloat(), baseline, spans?.getOrNull(index))
                 }
+                val canExpand = canLoadMoreLines()
+                val footer = when {
+                    block.lines.isEmpty() -> labels.emptyBlock
+                    canExpand -> labels.hiddenSkimLines(block.hiddenLines)
+                    block.hiddenLines > 0 -> labels.hiddenLines(block.hiddenLines)
+                    else -> null
+                }
+                if (footer != null && !sketch) {
+                    g2.color = if (canExpand) JBUI.CurrentTheme.Link.Foreground.ENABLED else muted
+                    g2.drawString(footer, pad.toFloat(), (top + block.lines.size * lineHeight + ascent).toFloat())
+                }
+                g2.transform = bodyTransform
+                cap?.let { paintScrollIndicator(g2, it, bodyTop, muted) }
+                paintHorizontalScrollIndicator(g2, horizontal, muted)
             } finally {
                 g2.dispose()
             }
             if (active && surface.isFocusOwner) paintFocus(g, arc)
         }
 
-        /** The skim column's summary [rows] on a quiet band between the header and the block's rows. */
+        /** The summary [rows], painted as text where the rich summary is not available, on a quiet band between the header and the block's rows. */
         private fun paintInlineSummary(g2: Graphics2D, rows: List<String>, scheme: EditorColorsScheme, background: Color, sketch: Boolean, ascent: Int) {
             val z = zoom
             val pad = metrics.padding * z
             val lineHeight = metrics.lineHeight * z
-            val top = (metrics.headerHeight + metrics.padding / 2.0) * z
+            val top = (metrics.headerHeight + metrics.padding / 2.0 - offset) * z
             g2.color = ColorUtil.mix(background, JBUI.CurrentTheme.Link.Foreground.ENABLED, 0.07)
             g2.fillRect(1, top.roundToInt(), width - 2, (rows.size * lineHeight + pad / 2).roundToInt())
             g2.color = scheme.defaultForeground
-            val first = (metrics.headerHeight + metrics.padding) * z
+            val first = (metrics.headerHeight + metrics.padding - offset) * z
             val clip = g2.clipBounds ?: Rectangle(0, 0, width, height)
             val from = floor((clip.y - first) / lineHeight).toInt().coerceAtLeast(0)
             val to = (ceil((clip.y + clip.height - first) / lineHeight).toInt() + 1).coerceAtMost(rows.size)
@@ -2852,28 +2731,14 @@ internal class WallView(
             g2.color = color
         }
 
-        /** The same thumb for a long summary: [first] of [total] rows is at the top of the body. */
-        private fun paintSummaryIndicator(g2: Graphics2D, total: Int, first: Int, bodyTop: Int, muted: Color) {
-            val visible = wallBodyRows(logical.height, metrics)
-            if (total <= visible) return
-            val inset = (metrics.padding * zoom).roundToInt().coerceAtLeast(1)
-            val track = height - bodyTop - 2 * inset
-            if (track <= 0) return
-            val thumb = (track.toDouble() * visible / total).roundToInt().coerceIn(JBUI.scale(8).coerceAtMost(track), track)
-            val y = bodyTop + inset + ((track - thumb).toDouble() * first / (total - visible)).roundToInt()
-            val thickness = JBUI.scale(3)
-            g2.color = ColorUtil.withAlpha(muted, 0.35)
-            g2.fillRoundRect(width - thickness - JBUI.scale(2), y, thickness, thumb, thickness, thickness)
-        }
-
         /** A thin, quiet thumb at the right edge showing which part of a compact body is in view. */
         private fun paintScrollIndicator(g2: Graphics2D, cap: Int, bodyTop: Int, muted: Color) {
             val inset = (metrics.padding * zoom).roundToInt().coerceAtLeast(1)
             val track = height - bodyTop - 2 * inset
-            val body = fullHeight - metrics.headerHeight
+            val body = contentHeight - metrics.headerHeight
             if (track <= 0 || body <= 0) return
             val thumb = (track.toDouble() * (cap - metrics.headerHeight) / body).roundToInt().coerceIn(JBUI.scale(8).coerceAtMost(track), track)
-            val y = bodyTop + inset + ((track - thumb).toDouble() * offset / (fullHeight - cap)).roundToInt()
+            val y = bodyTop + inset + ((track - thumb).toDouble() * offset / (contentHeight - cap)).roundToInt()
             val thickness = JBUI.scale(3)
             g2.color = ColorUtil.withAlpha(muted, 0.35)
             g2.fillRoundRect(width - thickness - JBUI.scale(2), y, thickness, thumb, thickness, thickness)

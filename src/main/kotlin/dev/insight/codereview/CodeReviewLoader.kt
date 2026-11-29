@@ -33,7 +33,7 @@ private val LOG = logger<CodeReviewLoader>()
 internal class CodeReviewLoader(private val project: Project) {
     suspend fun load(scope: CodeScope, previous: CodeSnapshot?, limits: CodeLimits = CodeLimits(),
         progress: (String, Int, Int) -> Unit = { _, _, _ -> }): CodeSnapshot =
-        withContext(Dispatchers.IO) {
+        withContext(Dispatchers.Default) {
             progress(if (scope.entry) "Following entry-file dependencies…" else "Finding files in scope…", 0, 0)
             val start = readAction { findCodeScopeFile(project, scope.absolutePath, directory = !scope.entry) }
                 ?: throw IllegalArgumentException("The ${if (scope.entry) "file" else "folder"} ${scope.path.ifEmpty { "Project root" }} no longer exists.")
@@ -178,7 +178,12 @@ internal class CodeReviewLoader(private val project: Project) {
         val unchanged = previous?.takeIf { it.absolutePath == file.path }
         if (unsaved == null && unchanged != null && unchanged.stamp == stamp && unchanged.length == length)
             return LoadResult.Loaded(unchanged)
-        val raw = unsaved ?: try { VfsUtilCore.loadText(file) } catch (e: IOException) { LOG.warn("Could not read ${file.path}", e); return LoadResult.Skipped(SkipReason.UNREADABLE) }
+        val raw = unsaved ?: try {
+            withContext(Dispatchers.IO) { VfsUtilCore.loadText(file) }
+        } catch (e: IOException) {
+            LOG.warn("Could not read ${file.path}", e)
+            return LoadResult.Skipped(SkipReason.UNREADABLE)
+        }
         val text = StringUtil.convertLineSeparators(raw)
         if (text.length > limits.maxFileChars) return LoadResult.Skipped(SkipReason.TOO_LARGE)
         if (isMinified(text, limits.chunk)) return LoadResult.Skipped(SkipReason.MINIFIED)

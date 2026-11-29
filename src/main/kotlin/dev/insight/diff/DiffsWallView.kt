@@ -377,9 +377,9 @@ internal val DIFFS_WALL_LABELS = WallLabels(
         |Esc restores canvas navigation. Press Esc again to clear the current block<br>
         |Skim above the wall, or M, reads every file whole in one column<br>
         |Only unviewed above the wall hides viewed files<br>
-        |Summaries above the wall shows every available summary in place of the diffs, or the diffs again<br>
+        |Summaries above the wall shows every available summary above its diff, or hides them again<br>
         |Compact in a block's header, or C, caps a tall block; its diff scrolls inside<br>
-        |Summary in a block's header shows the file's summary in place of its diff, writing it first when it has none<br>
+        |Summary in a block's header shows the file's summary above its diff, writing it first when it has none<br>
         |Viewed in a block's header, or V, marks the file viewed or unviewed<br>
         |Chat on a block's right edge unfolds a chat about that file's diff; Esc in it folds it again<br>
         |Chat about these changes, above the wall, opens a chat about every diff it shows</html>""".trimMargin(),
@@ -395,8 +395,8 @@ internal val DIFFS_WALL_LABELS = WallLabels(
     hiddenLines = { count -> "⋯ $count more lines; double-click to open the diff" },
     expandTooltip = "Show the whole diff (C)",
     compactTooltip = "Cap the block's height; its diff scrolls inside (C)",
-    bodyTooltip = "Show the diff again",
-    summaryTooltip = "Show this file's summary in place of its diff",
+    bodyTooltip = "Hide this file's summary",
+    summaryTooltip = "Show this file's summary above its diff",
     chatTabTooltip = "Chat about this file's diff",
     fileChat = { path ->
         WallChatText(

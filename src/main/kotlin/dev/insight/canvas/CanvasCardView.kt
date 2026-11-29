@@ -430,12 +430,13 @@ internal class CanvasCardView(
             try {
                 val text = withBackgroundProgress(host.project, "Summarizing ${current.title}") {
                     reportRawProgress { reporter ->
-                        withContext(Dispatchers.IO) {
+                        withContext(Dispatchers.Default) {
                             if (declaration != null && symbolSummaries != null) {
                                 symbolSummaries.summarize(declaration, host.services.complete,
                                     refresh = current.summary != null || current.summaryError != null) { reporter.text(it) }
                             } else {
-                                CanvasSummarizer(host.services.complete(), tools = host.services.summaryTools(),
+                                val complete = withContext(Dispatchers.IO) { host.services.complete() }
+                                CanvasSummarizer(complete, tools = host.services.summaryTools(),
                                     maxContextChars = host.services.maxContextChars()).summarize(input) { reporter.text(it) }
                             }
                         }

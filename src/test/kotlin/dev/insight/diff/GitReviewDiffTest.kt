@@ -142,16 +142,13 @@ class GitReviewDiffTest : BasePlatformTestCase() {
                         FileDocumentManager.getInstance().getDocument(root.findFileByRelativePath(name)!!)!!
                     }
                     WriteCommandAction.runWriteCommandAction(project) { documents.forEach { it.setText("unsaved edit\n") } }
-                    val updated = CompletableDeferred<Unit>()
-                    ChangeListManager.getInstance(project).invokeAfterUpdate(true) { updated.complete(Unit) }
-                    updated.await()
                     val recreated = root.findFileByRelativePath("old.txt")!!.path
                     val working = withContext(Dispatchers.IO) {
                         loader.load(setOf(recreated), request.copy(mode = ReviewDiffMode.WORKING_TREE, base = "main"))
                     }
                     assertEquals("working copy\n", working.named("sample.txt").after)
                     assertEquals("renamed", working.named("renamed-local.txt").status)
-                    assertTrue("Expected $recreated among ${working.untracked}", working.untracked.any { it.absolutePath == recreated })
+                    assertEquals(setOf(recreated, "${root.path}/untracked.txt"), working.untracked.map { it.absolutePath }.toSet())
                     assertEquals("untracked", working.named("old.txt").status)
                     assertEquals("new untracked content\n", working.named("old.txt").after)
                     cleanPaths.forEach { name ->

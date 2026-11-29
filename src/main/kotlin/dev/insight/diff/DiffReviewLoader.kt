@@ -37,7 +37,8 @@ internal class DiffReviewLoader(private val project: Project) {
             if (before == null && after == null) null else before to after
         }
         val tracked = changes.mapNotNullTo(hashSetOf()) { (before, after) -> (after ?: before)?.file?.path }
-        val untracked = if (!selected.mode.usesWorkingTree) emptyList() else manager.unversionedFilesPaths.mapNotNull { path ->
+        val untrackedPaths = if (selected.mode.usesWorkingTree) loaded?.untrackedPaths ?: manager.unversionedFilesPaths else emptyList()
+        val untracked = untrackedPaths.mapNotNull { path ->
             path.virtualFile?.takeIf { !it.isDirectory && it.path !in tracked && !ProjectDataPaths.isInternal(it.path) &&
                 (selected.repository == null || ProjectLevelVcsManager.getInstance(project).getVcsRootFor(it)?.path == selected.repository) }
         }.distinctBy { it.path }

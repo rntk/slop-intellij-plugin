@@ -263,16 +263,6 @@ class WallModelTest {
     }
 
     @Test
-    fun summaryScrollStaysWithinTheRowsThatDoNotFit() {
-        assertEquals(0, wallSummaryScroll(0, -3, total = 10, visible = 4))
-        assertEquals(6, wallSummaryScroll(5, 9, total = 10, visible = 4))
-        assertEquals(0, wallSummaryScroll(0, 3, total = 3, visible = 4))
-        // The body shows what is left under the header and padding, and at least one row.
-        assertEquals(4, wallBodyRows(24 + 2 * 4 + 4 * 16, metrics))
-        assertEquals(1, wallBodyRows(10, metrics))
-    }
-
-    @Test
     fun chunkSelectionAndContinuationTextAreGenerousAndOrdered() {
         assertTrue(WALL_LOAD_CHUNK >= 50)
         val all = (0 until 10).map { "src/File$it.kt" }

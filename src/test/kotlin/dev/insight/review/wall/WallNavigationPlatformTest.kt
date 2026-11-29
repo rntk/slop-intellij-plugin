@@ -212,7 +212,7 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
             MouseWheelEvent.WHEEL_UNIT_SCROLL, 3, rotation))
     }
 
-    fun testFocusedSummaryNavigationUsesSummaryRowsAndPreservesDiffScroll() = withWall { wall, pane, surface ->
+    fun testFocusedSummaryShowsAboveTheRowsAndNavigationKeepsScrollingThem() = withWall { wall, pane, surface ->
         val first = wall.blocks.first()
         press(surface, "TAB")
         press(surface, "DOWN")
@@ -225,10 +225,11 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
             0L, 0, toggle.centerX.toInt(), toggle.centerY.toInt(), 1, false, java.awt.event.MouseEvent.BUTTON1))
         toggle()
         assertTrue(first.showsSummary)
-        assertEquals(Point(), first.bodyScroll)
+        assertTrue("The summary takes room above the rows", first.summaryHeight > 0)
+        assertEquals("The summary joins the rows; the scroll stays", diffScroll, first.bodyScroll)
         val canvas = pane.viewport.viewPosition
         press(surface, "SPACE")
-        assertTrue(first.bodyScroll.y > 0)
+        assertTrue(first.bodyScroll.y > diffScroll.y)
         press(surface, "END")
         val end = first.bodyScroll
         press(surface, "DOWN")
@@ -237,7 +238,8 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
         assertEquals(Point(), first.bodyScroll)
         assertEquals(canvas, pane.viewport.viewPosition)
         toggle()
-        assertEquals(diffScroll, first.bodyScroll)
+        assertFalse(first.showsSummary)
+        assertEquals(0, first.summaryHeight)
     }
 
     fun testClickFocusZoomsToTheSameViewAsTab() = withWall { wall, pane, surface ->

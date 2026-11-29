@@ -3,6 +3,7 @@ package dev.insight.diff
 import com.intellij.openapi.extensions.ExtensionPointName
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.io.FileUtil
+import com.intellij.openapi.vcs.FilePath
 import com.intellij.openapi.vcs.changes.Change
 
 enum class ReviewDiffMode(val title: String, val usesWorkingTree: Boolean) {
@@ -70,7 +71,12 @@ internal fun preferredReviewRepository(repositories: List<ReviewRepository>, act
     return (containing(activeFile) ?: containing(projectPath) ?: repositories.firstOrNull())?.path
 }
 
-data class ReviewChanges(val changes: Collection<Change>, val comparison: ReviewComparison)
+data class ReviewChanges @JvmOverloads constructor(
+    val changes: Collection<Change>,
+    val comparison: ReviewComparison,
+    /** Null uses the IDE changelist. An empty collection means the provider found no untracked paths. */
+    val untrackedPaths: Collection<FilePath>? = null,
+)
 
 /** Optional VCS integration: the local review remains usable without the Git plugin. Methods run on IO. */
 interface ReviewDiffProvider {

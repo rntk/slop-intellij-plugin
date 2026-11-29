@@ -19,6 +19,7 @@ import dev.insight.llm.JsonSchemas
 import dev.insight.llm.LlmTool
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.nio.file.FileSystems
 import java.nio.file.Path
@@ -82,9 +83,13 @@ internal class ProjectFiles(val project: Project) {
         return found.distinct().sortedBy { display(it) }
     }
 
-    fun text(file: VirtualFile): String? {
-        if (file.fileType.isBinary || file.length > MAX_FILE_BYTES) return null
-        return FileDocumentManager.getInstance().getCachedDocument(file)?.text ?: VfsUtilCore.loadText(file)
+    suspend fun text(file: VirtualFile): String? {
+        val (readable, cached) = readAction {
+            val readable = file.isValid && !file.fileType.isBinary && file.length <= MAX_FILE_BYTES
+            readable to if (readable) FileDocumentManager.getInstance().getCachedDocument(file)?.immutableCharSequence else null
+        }
+        if (!readable) return null
+        return cached?.toString() ?: withContext(Dispatchers.IO) { VfsUtilCore.loadText(file) }
     }
 
     private fun isPrivate(file: VirtualFile): Boolean =
@@ -155,19 +160,19 @@ private class ReadFileTool(private val files: ProjectFiles) : ProjectTool(
         val start = arguments.lenientInt("start_line") ?: 1
         val end = arguments.lenientInt("end_line") ?: (start + 79)
         if (start < 1 || end < start) throw ToolInputException("start_line must be at least 1 and not after end_line")
-        return readAction {
+        val (file, displayPath) = readAction {
             val file = files.resolve(path)
             if (file.isDirectory) throw ToolInputException("'$path' is a directory; use list_files.")
-            val text = files.text(file)
-                ?: throw ToolInputException("'$path' is binary or too large to read.")
-            val lines = text.lines()
-            if (start > lines.size) throw ToolInputException("'$path' has only ${lines.size} lines.")
-            val last = minOf(end, lines.size, start + MAX_LINES - 1)
-            val width = last.toString().length
-            trace?.register(listOf(TraceFile(files.display(file), project = text)))
-            "${files.display(file)} (lines $start-$last of ${lines.size})\n" +
-                (start..last).joinToString("\n") { "${it.toString().padStart(width)}| ${lines[it - 1]}" }
+            file to files.display(file)
         }
+        val text = files.text(file) ?: throw ToolInputException("'$path' is binary or too large to read.")
+        val lines = text.lines()
+        if (start > lines.size) throw ToolInputException("'$path' has only ${lines.size} lines.")
+        val last = minOf(end, lines.size, start + MAX_LINES - 1)
+        val width = last.toString().length
+        trace?.register(listOf(TraceFile(displayPath, project = text)))
+        return "$displayPath (lines $start-$last of ${lines.size})\n" +
+            (start..last).joinToString("\n") { "${it.toString().padStart(width)}| ${lines[it - 1]}" }
     }
 
     private companion object {
@@ -189,7 +194,8 @@ private class SearchTextTool(private val files: ProjectFiles) : ProjectTool(
 ) {
     override suspend fun call(arguments: JsonObject): String {
         val query = arguments.string("query") ?: throw ToolInputException("query is required")
-        val trace = currentCoroutineContext()[FileTraceContext]?.trace
+        val context = currentCoroutineContext()
+        val trace = context[FileTraceContext]?.trace
         val limit = (arguments.lenientInt("max_results") ?: 50).coerceIn(1, 200)
         val matcher = arguments.glob()
         val matches: (String) -> Boolean = if (arguments.lenientBoolean("regex") == true) {
@@ -198,28 +204,28 @@ private class SearchTextTool(private val files: ProjectFiles) : ProjectTool(
             } catch (e: PatternSyntaxException) {
                 throw ToolInputException("query is not a valid regular expression: ${e.description}")
             }
-            { line -> pattern.containsMatchIn(CancellableSearchInput(line)) }
+            { line -> pattern.containsMatchIn(CancellableSearchInput(line) { context.ensureActive() }) }
         } else {
             { line -> line.contains(query, ignoreCase = true) }
         }
-        return readAction {
-            val found = mutableListOf<String>()
-            var more = false
-            search@ for (file in files.contentFiles(directory(files, arguments.string("directory")), matcher)) {
-                ProgressManager.checkCanceled()
-                val text = files.text(file) ?: continue
-                val lines = text.lines()
-                for ((index, line) in lines.withIndex()) {
-                    ProgressManager.checkCanceled()
-                    if (!matches(line)) continue
-                    if (found.size == limit) { more = true; break@search }
-                    trace?.register(listOf(TraceFile(files.display(file), project = text)))
-                    found += "${files.display(file)}:${index + 1}: ${line.trim().take(200)}"
-                }
-            }
-            if (found.isEmpty()) "No matches for '$query'."
-            else found.joinToString("\n") + if (more) "\n[More matches not shown; narrow the search.]" else ""
+        val candidates = readAction {
+            files.contentFiles(directory(files, arguments.string("directory")), matcher).map { it to files.display(it) }
         }
+        val found = mutableListOf<String>()
+        var more = false
+        search@ for ((file, path) in candidates) {
+            context.ensureActive()
+            val text = files.text(file) ?: continue
+            for ((index, line) in text.lineSequence().withIndex()) {
+                context.ensureActive()
+                if (!matches(line)) continue
+                if (found.size == limit) { more = true; break@search }
+                trace?.register(listOf(TraceFile(path, project = text)))
+                found += "$path:${index + 1}: ${line.trim().take(200)}"
+            }
+        }
+        return if (found.isEmpty()) "No matches for '$query'."
+        else found.joinToString("\n") + if (more) "\n[More matches not shown; narrow the search.]" else ""
     }
 }
 

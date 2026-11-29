@@ -1356,9 +1356,8 @@ internal class CanvasSessionPanel(
             var failed = 0
             var problem: String? = null
             try {
-                val workflow = withContext(Dispatchers.IO) {
-                    SchematicGapWorkflow(services.maxContextChars(), services.complete())
-                }
+                val complete = withContext(Dispatchers.IO) { services.complete() }
+                val workflow = SchematicGapWorkflow(services.maxContextChars(), complete)
                 withBackgroundProgress(project, "Summarizing gaps of $name") {
                     withCountProgress("Summarizing gaps of $name", "gaps") { onProgress ->
                         for ((index, unit) in units.withIndex()) {
@@ -1367,7 +1366,9 @@ internal class CanvasSessionPanel(
                             showStatus("Summarizing gaps of $name: ${index + 1} / ${units.size}…")
                             try {
                                 val input = controller.gapSource(cardId, unit)
-                                val text = withContext(Dispatchers.IO) { workflow.summarize(input, unit) }?.trim()?.takeIf { it.isNotEmpty() }
+                                val text = withContext(Dispatchers.Default) {
+                                    workflow.summarize(input, unit)?.trim()?.takeIf { it.isNotEmpty() }
+                                }
                                 val hash = source.gapHash(unit.first, unit.last)
                                 if (text != null && hash != null && controller.source(cardId) === source) {
                                     model.addGapSummary(cardId, GapSummary(unit.first, unit.last, hash, text))

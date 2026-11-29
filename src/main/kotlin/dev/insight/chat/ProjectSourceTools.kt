@@ -35,11 +35,12 @@ internal suspend fun showProjectSource(project: Project, sourcePoints: SourcePoi
     if (point.side == SourceSide.BEFORE) throw ToolInputException(
         "${point.path} has no before-side in this snapshot. Omit side to show current project content.")
     val files = ProjectFiles(project)
-    val (path, text) = readAction {
+    val (file, path) = readAction {
         val file = files.resolve(point.path)
         if (file.isDirectory) throw ToolInputException("${point.path} is a directory; use list_files.")
-        files.display(file) to (files.text(file) ?: throw ToolInputException("${point.path} is binary or too large to read."))
+        file to files.display(file)
     }
+    val text = files.text(file) ?: throw ToolInputException("${point.path} is binary or too large to read.")
     currentCoroutineContext()[FileTraceContext]?.trace?.register(listOf(TraceFile(path, project = text)))
     val location = point.copy(path = path, side = null)
     val result = withContext(Dispatchers.EDT) { sourcePoints.show(location, text) }

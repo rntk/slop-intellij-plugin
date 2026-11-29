@@ -18,6 +18,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** One enrichment of one graph build. Ids in [enrichment] refer to [graph]. */
@@ -31,20 +33,25 @@ class EnrichmentService(private val project: Project, val scope: CoroutineScope)
     @Volatile var latest: EnrichmentSnapshot? = null
         private set
     private val cache by lazy { FileEnrichmentCache.forProject(project) }
+    private val reportLock = Mutex()
 
     /** Where [enrich] writes the readable [EnrichmentReport]; outside the project so nothing is added to version control. */
     val reportPath: Path get() = Path.of(PathManager.getSystemPath(), "insight-enrichment", "${project.locationHash}-report.json")
 
-    /** Reuses the existing LLM endpoint and persistent cache; never runs network requests on the EDT. */
+    /** Reuses the existing LLM endpoint and persistent cache. */
     suspend fun summarizeSubflows(candidates: List<FlowRegionEvidence>, facts: Map<Int, SymbolFacts>,
         known: Map<Int, FunctionSummary> = emptyMap()): SubflowSummaries =
-        withContext(Dispatchers.IO) { SubflowSummarizer(llm()::complete, cache).summarize(candidates, facts, known) }
+        withContext(Dispatchers.Default) {
+            SubflowSummarizer(llm()::complete, loadedCache()).summarize(candidates, facts, known)
+        }
 
     /** Bottom-up summaries of [input]'s functions (see [FunctionSummarizer]); cached judgments are shared with [enrich]. */
     suspend fun summarizeFunctions(input: EnrichmentInput, calls: Map<Int, List<dev.insight.graph.CallGraphEdge>>,
         heuristics: Map<Int, Heuristics>, visibility: Map<Int, Double>, options: SummaryOptions,
         progress: EnrichmentProgress = EnrichmentProgress.NONE): SummaryResult =
-        withContext(Dispatchers.IO) { FunctionSummarizer(llm()::complete, cache, options).summarize(input, calls, heuristics, visibility, progress) }
+        withContext(Dispatchers.Default) {
+            FunctionSummarizer(llm()::complete, loadedCache(), options).summarize(input, calls, heuristics, visibility, progress)
+        }
 
     /** Copies full physical source lines and groups and summarizes them off the EDT. */
     suspend fun generateCanvas(result: CallGraphResult, nodeIds: List<Int>? = null, flow: Flow? = null,
@@ -78,22 +85,29 @@ class EnrichmentService(private val project: Project, val scope: CoroutineScope)
             val graph = if (flow == null) result.graph else result.graph.copy(edges = flow.edges)
             val document = CanvasDocumentBuilder.build(graph, sources, selected, roles)
             if (document.lines.isEmpty()) return@withContext CanvasData(document, emptyList())
-            withContext(Dispatchers.IO) { CanvasPipeline(llm()::complete, cache).generate(document, progress) }
+            CanvasPipeline(llm()::complete, loadedCache()).generate(document, progress)
         }
 
     suspend fun enrich(result: CallGraphResult, options: EnrichmentOptions = EnrichmentOptions()): EnrichmentSnapshot =
         withBackgroundProgress(project, "Enriching application graph") {
             val facts = extractFacts(result)
             val input = EnrichmentInput(project.name, result.graph, facts, result.occurrences)
-            withContext(Dispatchers.IO) {
-                val pipeline = EnrichmentPipeline(decisions()::evaluate, llm()::complete, cache, options)
+            withContext(Dispatchers.Default) {
+                val pipeline = EnrichmentPipeline(decisions()::evaluate, llm()::complete, loadedCache(), options)
                 val enrichment = withPhaseProgress("Enriching application graph", "") { onProgress ->
                     pipeline.run(input) { phase, done, total -> onProgress(phase, done, total) }
                 }
                 val report = reportPath
-                Files.createDirectories(report.parent)
-                Files.writeString(report, EnrichmentReport.toJson(input, enrichment))
-                EnrichmentSnapshot(result.graph, input, enrichment, report).also { latest = it }
+                val json = EnrichmentReport.toJson(input, enrichment)
+                val snapshot = EnrichmentSnapshot(result.graph, input, enrichment, report)
+                reportLock.withLock {
+                    withContext(Dispatchers.IO) {
+                        Files.createDirectories(report.parent)
+                        Files.writeString(report, json)
+                        latest = snapshot
+                    }
+                }
+                snapshot
             }
         }
 
@@ -104,8 +118,8 @@ class EnrichmentService(private val project: Project, val scope: CoroutineScope)
             reportRawProgress { reporter ->
                 reporter.text("Reading source facts…")
                 val facts = extractFacts(result)
-                withContext(Dispatchers.IO) {
-                    dev.insight.enrichment.ApplicationFlowSplitter(llm()::complete, cache)
+                withContext(Dispatchers.Default) {
+                    dev.insight.enrichment.ApplicationFlowSplitter(llm()::complete, loadedCache())
                         .split(result.graph, entries, project.basePath, facts, latest) { message ->
                             reporter.text(message)
                             progress(message)
@@ -119,7 +133,9 @@ class EnrichmentService(private val project: Project, val scope: CoroutineScope)
             smartReadAction(project) { SymbolFactsExtractor.extract(project, result) }
         }
 
-    private fun decisions() = ChatSettings.getInstance().createDecisionsClient()
+    private suspend fun loadedCache(): EnrichmentCache = cache.also { it.preload() }
 
-    private fun llm() = configuredLlmClient()
+    private suspend fun decisions() = withContext(Dispatchers.IO) { ChatSettings.getInstance().createDecisionsClient() }
+
+    private suspend fun llm() = withContext(Dispatchers.IO) { configuredLlmClient() }
 }

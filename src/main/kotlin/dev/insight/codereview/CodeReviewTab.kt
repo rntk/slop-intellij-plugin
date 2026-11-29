@@ -316,7 +316,7 @@ internal class CodeReviewTab(
                     focus?.current(state.snapshot.byPath.keys, state.summaries, state.topicSummaries))
             }
             val question = messages.lastOrNull()?.text.orEmpty()
-            val rawComplete = this@CodeReviewTab.complete ?: ChatSettings.getInstance().createClient()::complete
+            val rawComplete = this@CodeReviewTab.complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
             val complete = tracedFileCompletion(context.snapshot.files.map { TraceFile(it.path, source = it.text) },
                 rawComplete)
             val command = ReviewCommand.parse(question, ReviewCommand.code)
@@ -382,7 +382,7 @@ internal class CodeReviewTab(
             } ?: return "$path is no longer in this review's scope, so there is no source to discuss."
             val (captured, scopeName) = turn
             val (context, file, summary) = captured
-            val complete = this@CodeReviewTab.complete ?: ChatSettings.getInstance().createClient()::complete
+            val complete = this@CodeReviewTab.complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
             val budget = configuredChatBudget(ChatProfile.FOCUSED)
             return LlmChatBackend(complete, codeWallChatTools(context) + projectContextTools(project),
                 codeWallChatPrompt(file, summary, scopeName, budget.pinnedChars), budget)
@@ -400,7 +400,7 @@ internal class CodeReviewTab(
                 Triple(captureContext(), state.wallFiles, codePromptScope(state.snapshot.scope, state.scopePaths))
             }
             if (files.isEmpty()) return "The wall shows no files, so there is no source to discuss."
-            val complete = this@CodeReviewTab.complete ?: ChatSettings.getInstance().createClient()::complete
+            val complete = this@CodeReviewTab.complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
             val budget = configuredChatBudget(ChatProfile.FOCUSED)
             return LlmChatBackend(complete, codeWallChatTools(context) + projectContextTools(project),
                 codeWallCanvasChatPrompt(files, scopeName, budget.pinnedChars), budget)

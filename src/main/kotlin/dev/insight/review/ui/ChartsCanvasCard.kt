@@ -1079,7 +1079,7 @@ internal class ChartsCanvasCard(
         if (generate) symbolErrors.remove(key)
         actions.scope.launch {
             try {
-                withContext(Dispatchers.IO) {
+                withContext(Dispatchers.Default) {
                     if (generate) actions.cache.summarize(source, actions.complete)
                     else actions.cache.read(key)
                 }

@@ -68,7 +68,7 @@ internal class ReviewContextSummaryLauncher(
                 val summarizer = create()
                 val title = request.progressTitle ?: if (request.regenerate) "Resummarizing" else "Filling summaries"
                 Result.success(withBackgroundProgress(project, title, cancellable = true) {
-                    withContext(Dispatchers.IO) {
+                    withContext(Dispatchers.Default) {
                         withCountProgress(if (request.regenerate) "Resummarizing summaries…" else "Filling missing summaries…", "summaries") { onProgress ->
                             var current = start
                             summarizer.run(start, "", save = { entries ->

@@ -319,7 +319,7 @@ internal val CODE_WALL_LABELS = WallLabels(
         |Esc restores canvas navigation. Press Esc again to clear the current block<br>
         |Skim above the wall, or M, reads every file whole in one column<br>
         |Compact in a block's header, or C, caps a tall block; its source scrolls inside<br>
-        |Summary in a block's header shows the file's summary in place of its source<br>
+        |Summary in a block's header shows the file's summary above its source<br>
         |Chat on a block's right edge unfolds a chat about that file; Esc in it folds it again<br>
         |Chat about these files, above the wall, opens a chat about every file it shows</html>""".trimMargin(),
     showAll = "Show all files",
@@ -330,8 +330,8 @@ internal val CODE_WALL_LABELS = WallLabels(
     hiddenLines = { count -> "⋯ $count more lines; double-click to open the file" },
     expandTooltip = "Show the whole file (C)",
     compactTooltip = "Cap the block's height; its source scrolls inside (C)",
-    bodyTooltip = "Show the source again",
-    summaryTooltip = "Show this file's summary in place of its source",
+    bodyTooltip = "Hide this file's summary",
+    summaryTooltip = "Show this file's summary above its source",
     chatTabTooltip = "Chat about this file",
     fileChat = { path ->
         WallChatText(

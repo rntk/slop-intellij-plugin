@@ -7,8 +7,10 @@ import dev.insight.callgraph.DeclarationSpan
 import dev.insight.core.Hashing
 import dev.insight.llm.CompletionFn
 import dev.insight.review.ReviewDiskCache
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 internal fun DeclarationSpan.summarySource(path: String, text: String): SymbolSummarySource? {
     if (offsets.isEmpty() || offsets.first < 0 || offsets.last >= text.length) return null
@@ -43,7 +45,6 @@ internal class SymbolSummaryCache(project: Project) {
     private fun remember(key: String, text: String?) { synchronized(entries) { entries[key] = text } }
     private fun lock(key: String) = locks[(key.hashCode() and Int.MAX_VALUE) % locks.size]
 
-    /** Read or generate on a background dispatcher so disk access stays off the EDT. */
     suspend fun read(key: String): String? = lock(key).withLock { load(key) }
 
     suspend fun summarize(
@@ -53,16 +54,19 @@ internal class SymbolSummaryCache(project: Project) {
         onProgress: (String) -> Unit = {},
     ): String = lock(source.key).withLock {
         if (!refresh) load(source.key)?.let { return@withLock it }
-        val text = CanvasSummarizer({ request -> complete()(request) }).summarizeDeclaration(source.input, onProgress)
+        val text = CanvasSummarizer({ request ->
+            val completion = withContext(Dispatchers.IO) { complete() }
+            completion(request)
+        }).summarizeDeclaration(source.input, onProgress)
         remember(source.key, text)
-        disk?.write(CATEGORY, source.key, source.key, JsonPrimitive(text))
+        disk?.let { withContext(Dispatchers.IO) { it.write(CATEGORY, source.key, source.key, JsonPrimitive(text)) } }
         text
     }
 
-    private fun load(key: String): String? {
+    private suspend fun load(key: String): String? {
         synchronized(entries) { if (key in entries) return entries[key] }
-        val value = (disk?.read(CATEGORY, key, key) as? JsonPrimitive)
-            ?.takeIf { it.isString }?.asString?.takeIf { it.isNotBlank() }
+        val cached = disk?.let { withContext(Dispatchers.IO) { it.read(CATEGORY, key, key) } }
+        val value = (cached as? JsonPrimitive)?.takeIf { it.isString }?.asString?.takeIf { it.isNotBlank() }
         remember(key, value)
         return value
     }

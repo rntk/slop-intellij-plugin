@@ -4,8 +4,11 @@ import com.intellij.openapi.diagnostic.logger
 import dev.insight.core.ApiCall
 import dev.insight.core.RequestLimiter
 import dev.insight.core.ApiTrafficLog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.net.URI
 import java.net.http.HttpClient
@@ -42,11 +45,13 @@ internal class JsonPostTransport(
             var call: ApiCall? = null
             val response = try {
                 limiter.withPermit {
-                    call = traffic?.begin(httpRequest, body, attempt)
                     try {
+                        traffic?.let { log ->
+                            withContext(Dispatchers.IO) { call = log.begin(httpRequest, body, attempt) }
+                        }
                         send(httpRequest)
                     } catch (e: Throwable) {
-                        call?.fail(e)
+                        call.finishLog { it.fail(e) }
                         throw e
                     }
                 }
@@ -59,21 +64,29 @@ internal class JsonPostTransport(
             val status = response.statusCode()
             if (status in 200..299) {
                 return try {
-                    decode(response.body()).also { call?.respond(response) }
+                    decode(response.body()).also { call.finishLog { it.respond(response) } }
                 } catch (e: Throwable) {
-                    call?.respond(response, e)
+                    call.finishLog { it.respond(response, e) }
                     if (!isRetryableDecodeError(e) || attempt >= retryPolicy.maxRetries) throw e
                     delay(retryPolicy.delayMillis(null, attempt++))
                     continue
                 }
             }
-            call?.respond(response)
+            call.finishLog { it.respond(response) }
             val retryAfter = response.headers().firstValue("Retry-After").orElse(null)
             if (!(status == 408 || status == 429 || status in 500..599) || attempt >= retryPolicy.maxRetries) {
                 logger.warn("JSON POST request to ${httpRequest.uri().host} failed with HTTP $status")
                 throw apiException(status, response.body(), retryAfter)
             }
             delay(retryPolicy.delayMillis(retryAfter, attempt++))
+        }
+    }
+
+    private suspend fun ApiCall?.finishLog(record: (ApiCall) -> Unit) {
+        if (this == null) return
+        // A cancelled request still needs to close its pending traffic record.
+        withContext(NonCancellable) {
+            withContext(Dispatchers.IO) { record(this@finishLog) }
         }
     }
 

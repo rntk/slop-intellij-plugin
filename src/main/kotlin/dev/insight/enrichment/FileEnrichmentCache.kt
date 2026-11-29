@@ -8,6 +8,10 @@ import com.google.gson.JsonParser
 import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.nio.charset.StandardCharsets
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
@@ -27,9 +31,14 @@ class FileEnrichmentCache(private val file: Path) : EnrichmentCache {
         val texts = ConcurrentHashMap<String, String>()
     }
 
-    private val state by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { load() }
+    private val initialState = lazy { load() }
+    private val state by initialState
     @Volatile private var dirty = false
-    private val writeLock = Any()
+    private val writeLock = Mutex()
+
+    internal suspend fun preload() {
+        if (!initialState.isInitialized()) withContext(Dispatchers.IO) { state }
+    }
 
     override fun node(key: String) = state.nodes[key]
     override fun putNode(key: String, value: NodeAnnotation) { state.nodes[key] = value; dirty = true }
@@ -38,9 +47,9 @@ class FileEnrichmentCache(private val file: Path) : EnrichmentCache {
     override fun text(key: String) = state.texts[key]
     override fun putText(key: String, value: String) { state.texts[key] = value; dirty = true }
 
-    override fun flush() = synchronized(writeLock) { writeIfDirty() }
+    override suspend fun flush() = writeLock.withLock { writeIfDirty() }
 
-    private fun writeIfDirty() {
+    private suspend fun writeIfDirty() {
         if (!dirty) return
         dirty = false
         val current = state
@@ -51,21 +60,30 @@ class FileEnrichmentCache(private val file: Path) : EnrichmentCache {
             add("texts", JsonObject().also { o -> current.texts.forEach { (k, v) -> o.addProperty(k, v) } })
         }
         try {
-            Files.createDirectories(file.toAbsolutePath().parent)
-            val temp = Files.createTempFile(file.toAbsolutePath().parent, file.fileName.toString(), ".tmp")
-            try {
-                Files.writeString(temp, GSON.toJson(root), StandardCharsets.UTF_8)
-                try {
-                    Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-                } catch (_: AtomicMoveNotSupportedException) {
-                    Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING)
-                }
-            } finally {
-                Files.deleteIfExists(temp)
-            }
+            val json = GSON.toJson(root)
+            withContext(Dispatchers.IO) { write(json) }
         } catch (e: java.io.IOException) {
             dirty = true
             LOG.warn("Cannot write enrichment cache $file", e)
+        } catch (e: Exception) {
+            dirty = true
+            throw e
+        }
+    }
+
+    private fun write(json: String) {
+        val directory = file.toAbsolutePath().parent
+        Files.createDirectories(directory)
+        val temp = Files.createTempFile(directory, file.fileName.toString(), ".tmp")
+        try {
+            Files.writeString(temp, json, StandardCharsets.UTF_8)
+            try {
+                Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING)
+            }
+        } finally {
+            Files.deleteIfExists(temp)
         }
     }
 

@@ -338,14 +338,6 @@ internal fun wallWrap(text: String, columns: Int): List<String> {
     return rows
 }
 
-/** How many rows the body of a block [height] tall (at 100%) shows: what is left under its header and padding. */
-internal fun wallBodyRows(height: Int, metrics: WallMetrics): Int =
-    ((height - metrics.headerHeight - 2 * metrics.padding) / metrics.lineHeight).coerceAtLeast(1)
-
-/** The first row shown of [total] summary rows after moving [first] by [delta] rows, with [visible] rows in view. */
-internal fun wallSummaryScroll(first: Int, delta: Int, total: Int, visible: Int): Int =
-    (first + delta).coerceIn(0, (total - visible).coerceAtLeast(0))
-
 /** The index of the row at [y] (at 100%, from the block's top) in a body scrolled by [offset], or null on the header. */
 internal fun wallRowAt(y: Double, offset: Int, metrics: WallMetrics): Int? {
     val top = metrics.headerHeight + metrics.padding

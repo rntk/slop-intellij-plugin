@@ -146,7 +146,10 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
             layoutTree(scrollPane)
             val blank = Point(summaryPane.width - 3, summaryPane.insets.top / 2)
             val blankOnCard = javax.swing.SwingUtilities.convertPoint(summaryPane, blank, blockA)
-            val cardBackground = EditorColorsManager.getInstance().globalScheme.defaultBackground
+            // The summary sits on the same quiet band as in the skim column.
+            val cardBackground = com.intellij.util.ui.UIUtil.getListBackground().let {
+                com.intellij.ui.ColorUtil.mix(it, com.intellij.util.ui.JBUI.CurrentTheme.Link.Foreground.ENABLED, 0.07)
+            }
             assertEquals(cardBackground.rgb, paintBlock(blockA).getRGB(blankOnCard.x, blankOnCard.y))
 
             fun clickSummary(point: Point) {
@@ -164,7 +167,7 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
             assertEquals(overviewWidth, blockA.preferredSize.width)
             layoutTree(scrollPane)
 
-            // Leading bare L2 resolves via defaultFile to src/A.kt, switches back from summary to diff body, and highlights line 2.
+            // Leading bare L2 resolves via defaultFile to src/A.kt, keeps the summary above the diff body, and highlights line 2.
             val text = summaryPane.document.getText(0, summaryPane.document.length)
             val linkOffset = text.indexOf("L2")
             assertTrue(linkOffset >= 0)
@@ -172,7 +175,7 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
             val linkNext = summaryPane.modelToView2D(linkOffset + 1)
             clickSummary(Point(((linkStart.x + linkNext.x) / 2).toInt(), linkStart.centerY.toInt()))
             val updatedA = blocks(tab.canvas).single { it.block.path == "src/A.kt" }
-            assertFalse("Line link on same card should reveal diff body", updatedA.showsSummary)
+            assertTrue("Line link on same card keeps the summary above the rows", updatedA.showsSummary)
             assertTrue(updatedA.active)
             assertEquals(setOf(3), updatedA.highlightedRows())
 
@@ -421,9 +424,9 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
             waitForLinks(pane) { it.document.length > 0 && it.renderedLinks.isNotEmpty() }
             layoutTree(scrollPane)
 
-            assertEquals(Point(), block.bodyScroll)
+            assertEquals("The summary joins the rows; the scroll stays", diffScroll, block.bodyScroll)
             pressKey(surface, "SPACE")
-            assertTrue("SPACE should scroll rich summary", block.bodyScroll.y > 0)
+            assertTrue("SPACE should keep scrolling the block", block.bodyScroll.y > diffScroll.y)
             pressKey(surface, "END")
             val end = block.bodyScroll
             pressKey(surface, "DOWN")
@@ -433,7 +436,6 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
 
             clickSummaryToggle(block)
             assertFalse(block.showsSummary)
-            assertEquals(diffScroll, block.bodyScroll)
         } finally {
             Disposer.dispose(tab)
         }

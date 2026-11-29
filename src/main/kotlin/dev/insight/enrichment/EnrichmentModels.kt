@@ -157,7 +157,7 @@ interface EnrichmentCache {
     fun text(key: String): String?
     fun putText(key: String, value: String)
     /** Persists pending writes; a no-op for in-memory caches. */
-    fun flush() {}
+    suspend fun flush() {}
 }
 
 class InMemoryEnrichmentCache : EnrichmentCache {

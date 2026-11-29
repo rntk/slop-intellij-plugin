@@ -63,7 +63,7 @@ open class ChatSession(
     val backendLabel: String
         get() = ChatSettings.getInstance().state.configuration().label
 
-    /** UI callers and notifications run on the EDT; backend work runs on IO. */
+    /** Replies run on the default dispatcher. UI callers and notifications run on the EDT. */
     final override fun send(text: String) {
         if (discarded || busy || text.isBlank()) return
         history += ChatMessage(ChatRole.USER, text.trim())
@@ -81,8 +81,9 @@ open class ChatSession(
         turn = scope.launch(Dispatchers.EDT) {
             try {
                 suspend fun requestReply(): String =
-                    withContext(Dispatchers.IO + FileTraceContext(fileTrace)) {
-                        backendFactory.create { proposed = it }.reply(request) { event ->
+                    withContext(Dispatchers.Default + FileTraceContext(fileTrace)) {
+                        val backend = withContext(Dispatchers.IO) { backendFactory.create { proposed = it } }
+                        backend.reply(request) { event ->
                             withContext(Dispatchers.EDT) {
                                 fileTrace.tool(event)
                                 history += ChatMessage(ChatRole.TOOL, describe(event), toolCall = event)

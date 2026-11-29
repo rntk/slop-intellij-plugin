@@ -45,17 +45,24 @@ class EntryPointService(private val project: Project, val scope: CoroutineScope)
         val tools = projectTools(project).filter {
             it.definition.name in setOf(EntryPointFinder.LIST_TOOL, EntryPointFinder.READ_TOOL, EntryPointFinder.SEARCH_TOOL)
         }
-        val result = withContext(Dispatchers.IO) {
+        val result = withContext(Dispatchers.Default) {
             when (api) {
-                EntryPointApi.LLM -> EntryPointFinder(configuredLlmClient()::complete, IdeSnapshot(files), tools, cache, maxContextChars = configuredContextChars())
-                    .find(hints, progress)
-                EntryPointApi.DECISIONS -> DecisionsEntryPointFinder(
-                    ChatSettings.getInstance().createDecisionsClient()::evaluate,
-                    IdeSnapshot(files),
-                    { path -> readAction { files.text(files.resolve(path)) } },
-                    cache = decisionsCache,
-                    contextWindowTokens = ChatSettings.getInstance().state.decisionsContextWindowTokens,
-                ).find(hints, progress)
+                EntryPointApi.LLM -> {
+                    val client = withContext(Dispatchers.IO) { configuredLlmClient() }
+                    EntryPointFinder(client::complete, IdeSnapshot(files), tools, cache, maxContextChars = configuredContextChars())
+                        .find(hints, progress)
+                }
+                EntryPointApi.DECISIONS -> {
+                    val settings = ChatSettings.getInstance()
+                    val client = withContext(Dispatchers.IO) { settings.createDecisionsClient() }
+                    DecisionsEntryPointFinder(
+                        client::evaluate,
+                        IdeSnapshot(files),
+                        { path -> files.text(readAction { files.resolve(path) }) },
+                        cache = decisionsCache,
+                        contextWindowTokens = settings.state.decisionsContextWindowTokens,
+                    ).find(hints, progress)
+                }
             }
         }
         currentCoroutineContext().ensureActive()
@@ -69,13 +76,15 @@ class EntryPointService(private val project: Project, val scope: CoroutineScope)
     private class IdeSnapshot(private val files: ProjectFiles) : ProjectSnapshot {
         override suspend fun files(): List<String> = readAction { files.contentFiles(null, null).map(files::display) }
 
-        override suspend fun identify(path: String): FileId? = readAction {
-            val file = try { files.resolve(path) } catch (_: ToolInputException) { return@readAction null }
-            if (file.isDirectory) return@readAction null
+        override suspend fun identify(path: String): FileId? {
+            val (file, displayPath) = readAction {
+                val file = try { files.resolve(path) } catch (_: ToolInputException) { return@readAction null }
+                if (file.isDirectory) null else file to files.display(file)
+            } ?: return null
             // Binary or very large files are identified by size and timestamp instead of content.
             val text = files.text(file)
             val content = text ?: "${file.length}:${file.timeStamp}"
-            FileId(files.display(file), EntryPointFinder.digest(content), text?.lines()?.size)
+            return FileId(displayPath, EntryPointFinder.digest(content), text?.lineSequence()?.count())
         }
     }
 }

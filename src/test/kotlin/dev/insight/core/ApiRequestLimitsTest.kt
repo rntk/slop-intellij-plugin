@@ -101,15 +101,17 @@ class ApiRequestLimitsTest {
 
     @Test fun `cancelling an active request cancels HTTP and frees its slot`() = runBlocking {
         for (decisions in listOf(false, true)) {
+            val log = ApiTrafficLog("test")
             val invoke: suspend () -> Unit = if (decisions) ({
-                DecisionsClient("key", decisionUrl, httpClient = transport).evaluate(decisionRequest)
-            }) else ({ LlamaCppClient(baseUrl, httpClient = transport).complete(llmRequest) })
+                DecisionsClient("key", decisionUrl, httpClient = transport, traffic = log).evaluate(decisionRequest)
+            }) else ({ LlamaCppClient(baseUrl, httpClient = transport, traffic = log).complete(llmRequest) })
             val first = async(start = CoroutineStart.UNDISPATCHED) { invoke() }
             val call = transport.sent.receive()
             val next = async(start = CoroutineStart.UNDISPATCHED) { invoke() }
             assertTrue(transport.sent.tryReceive().isFailure)
             first.cancelAndJoin()
             assertTrue(call.future.isCancelled)
+            assertEquals("Cancelled", log.entries().first().error)
             transport.sent.receive().respond()
             next.await()
         }
