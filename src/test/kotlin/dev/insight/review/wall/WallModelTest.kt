@@ -222,17 +222,17 @@ class WallModelTest {
 
     @Test
     fun compactHeightIsAShareOfTheViewportInWholeRows() {
-        assertEquals(32 + 35 * 16, wallCompactHeight(1000, 1.0, metrics))
-        assertEquals(32 + 16 * 16, wallCompactHeight(1000, 2.0, metrics))
+        assertEquals(32 + 58 * 16, wallCompactHeight(1000, 1.0, metrics))
+        assertEquals(32 + 28 * 16, wallCompactHeight(1000, 2.0, metrics))
         assertEquals(32 + 3 * 16, wallCompactHeight(10, 1.0, metrics))
     }
 
     @Test
-    fun onlyBlocksFarTallerThanTheViewportOpenCompact() {
-        assertTrue(wallDefaultCompact(1600, 1000, 1.0))
-        assertFalse(wallDefaultCompact(1400, 1000, 1.0))
-        assertFalse(wallDefaultCompact(1600, 1000, 0.5))
-        assertFalse(wallDefaultCompact(1600, 0, 1.0))
+    fun blocksTallerThanTheVisibleAreaOpenCompact() {
+        assertTrue(wallDefaultCompact(961, 1000, 1.0, metrics))
+        assertFalse(wallDefaultCompact(960, 1000, 1.0, metrics))
+        assertTrue(wallDefaultCompact(500, 1000, 2.0, metrics))
+        assertFalse(wallDefaultCompact(1600, 0, 1.0, metrics))
     }
 
     @Test

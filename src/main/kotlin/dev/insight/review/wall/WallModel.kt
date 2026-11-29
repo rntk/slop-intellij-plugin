@@ -289,23 +289,27 @@ internal fun wallFocusZoom(
 }
 
 /** The share of the viewport's height a compact block takes at most. */
-internal const val WALL_COMPACT_SHARE = 0.6
-/** Blocks taller than this many viewport heights open compact. */
-internal const val WALL_TALL_SHARE = 1.5
+internal const val WALL_COMPACT_SHARE = 1.0
 
 /**
- * The height (at 100%) a compact block is capped at: [share] of a viewport [viewportHeight] pixels high at [zoom], rounded down to
- * whole rows below the header, and at least a few rows.
+ * The height (at 100%) a compact block is capped at: [share] of a viewport [viewportHeight] pixels high minus top and bottom
+ * [WallMetrics.gap] margins at [zoom], rounded down to whole rows below the header, and at least a few rows.
  */
 internal fun wallCompactHeight(viewportHeight: Int, zoom: Double, metrics: WallMetrics, share: Double = WALL_COMPACT_SHARE): Int {
     val chrome = metrics.headerHeight + 2 * metrics.padding
-    val rows = ((viewportHeight * share / zoom - chrome) / metrics.lineHeight).toInt().coerceAtLeast(3)
+    val usable = (viewportHeight * share - 2 * metrics.gap).coerceAtLeast(0.0)
+    val rows = ((usable / zoom - chrome) / metrics.lineHeight).toInt().coerceAtLeast(3)
     return chrome + rows * metrics.lineHeight
 }
 
-/** Whether a block [height] tall (at 100%) opens compact: it would be taller than [share] viewports [viewportHeight] high at [zoom]. */
-internal fun wallDefaultCompact(height: Int, viewportHeight: Int, zoom: Double, share: Double = WALL_TALL_SHARE): Boolean =
-    viewportHeight > 0 && height * zoom > share * viewportHeight
+/** Whether a block [height] tall (at 100%) opens compact: it exceeds [wallCompactHeight] for [viewportHeight] at [zoom]. */
+internal fun wallDefaultCompact(
+    height: Int,
+    viewportHeight: Int,
+    zoom: Double,
+    metrics: WallMetrics,
+    share: Double = WALL_COMPACT_SHARE,
+): Boolean = viewportHeight > 0 && height > wallCompactHeight(viewportHeight, zoom, metrics, share)
 
 /** A compact block's body scroll after moving [offset] by [delta], within the rows its [height] hides under its [cap]. */
 internal fun wallBodyScroll(offset: Int, delta: Int, height: Int, cap: Int): Int =

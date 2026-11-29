@@ -611,9 +611,9 @@ internal class WallView(
         val joined = views.filter { it.block.path !in positions }
         if (joined.isEmpty()) return
         available()?.let { avail ->
-            val cap = wallCompactHeight(avail.height, zoom, views.first().metrics)
+            val cap = wallCompactHeight(avail.height, 1.0, views.first().metrics)
             joined.filter { it.block.path !in compact && it.block.path !in expanded }
-                .filter { it.contentHeight > cap && wallDefaultCompact(it.contentHeight, avail.height, zoom) }
+                .filter { it.contentHeight > cap }
                 .forEach { compact[it.block.path] = cap }
         }
         val existingRects = views.filter { it.block.path in positions }.map(::rect).toMutableList()
@@ -1047,11 +1047,18 @@ internal class WallView(
         if (target == packedFor) return
         packedFor = target
         if (available != null) {
-            // A huge file opens compact rather than towering over the canvas.
-            val cap = wallCompactHeight(available.height, zoom, views.first().metrics)
-            views.filter { val path = it.block.path; path !in compact && path !in expanded }
-                .filter { it.contentHeight > cap && wallDefaultCompact(it.contentHeight, available.height, zoom) }
-                .forEach { compact[it.block.path] = cap }
+            // Every non-expanded file taller than the visible canvas area opens compact rather than scrolling the canvas.
+            val cap = wallCompactHeight(available.height, 1.0, views.first().metrics)
+            views.filter { it.block.path !in expanded }.forEach { view ->
+                val path = view.block.path
+                if (view.contentHeight > cap) {
+                    compact[path] = cap
+                    scrolls[path]?.let { scrolls[path] = wallBodyScroll(it, 0, view.contentHeight, cap) }
+                } else {
+                    compact.remove(path)
+                    scrolls.remove(path)
+                }
+            }
         }
         val heights = views.map { it.logical.height }
         val width = views.first().logical.width
@@ -1145,24 +1152,35 @@ internal class WallView(
         animate(wallFitZoom(wallExtent(extentRects(), gap), viewport.width - offset.x, viewport.height - offset.y), Point(0, 0))
     }
 
+    private fun compactViewportHeight(): Int? = (available()?.height ?: viewport()?.height)?.takeIf { it > 0 }
+
     /** The height (at 100%) a block turned compact now would be capped at, or null before the page has a viewport. */
     private fun compactCap(metrics: WallMetrics): Int? =
-        viewport()?.height?.takeIf { it > 0 }?.let { wallCompactHeight(it, zoom, metrics) }
+        compactViewportHeight()?.let { wallCompactHeight(it, 1.0, metrics) }
 
     /** Turns [view] compact or back; an auto-packed wall packs again, an arranged one keeps its positions. */
     private fun toggleCompact(view: BlockView) {
         if (mode == WallMode.SKIM) return toggleFold(view)
         val path = view.block.path
-        if (compact.remove(path) != null) expanded += path
-        else {
+        var compactedNow = false
+        if (compact.remove(path) != null) {
+            expanded += path
+        } else {
             val cap = compactCap(view.metrics)?.takeIf { view.contentHeight > it } ?: return
             compact[path] = cap
             expanded -= path
             scrolls.remove(path)
+            compactedNow = true
         }
         if (!arranged) packedFor = null else layoutRects[path] = rect(view)
         surface.revalidate()
         surface.repaint()
+        if (compactedNow && view === focusedBlock) {
+            viewport()?.let { vp ->
+                layoutScrollHierarchy()
+                zoomToCard(view, vp)
+            }
+        }
     }
 
     /** A block whose summary is gone, and is not being written, shows its rows again. */
@@ -1543,7 +1561,7 @@ internal class WallView(
                     viewport.width - wallChatWidth() - JBUI.scale(16)
                 } else viewport.width
                 val targetZoom = wallFocusZoom(rect.width, effWidth, zoom, margin,
-                    blockHeight = rect.height.takeIf { view.isCompact }, viewportHeight = viewport.height)
+                    blockHeight = rect.height.takeIf { path !in expanded }, viewportHeight = viewport.height)
                 val offset = surfaceOffset(viewport)
                 val pos = wallFocusPosition(rect, targetZoom, offset.x, offset.y, effWidth, viewport.height, margin)
                 if (rowTarget != null && !view.isCompact && rect.height * targetZoom > viewport.height) {
@@ -1768,9 +1786,8 @@ internal class WallView(
     private fun zoomToCard(view: BlockView, viewport: JViewport) {
         val rect = rect(view)
         val margin = gap
-        val capped = view.block.path in compact
         val target = wallFocusZoom(rect.width, viewport.width, zoom, margin,
-            blockHeight = rect.height.takeIf { capped }, viewportHeight = viewport.height)
+            blockHeight = rect.height.takeIf { view.block.path !in expanded }, viewportHeight = viewport.height)
         val offset = surfaceOffset(viewport)
         zoomTouched = true
         animate(target, wallFocusPosition(rect, target, offset.x, offset.y, viewport.width, viewport.height, margin))

@@ -832,6 +832,87 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
         }
     }
 
+    fun testCompactHeightMatchesVisibleAreaAndSeparatesBodyFromCanvasScroll() {
+        val wall = WallView(DIFFS_WALL_LABELS, { _, _ -> }, {})
+        try {
+            fun sourceBlock(path: String, lineCount: Int) =
+                WallBlock(path, path, "", (1..lineCount).map { WallLine.source(it, "line $it") }, 0)
+            val blocks = listOf(
+                sourceBlock("tall-ish.kt", 62),
+                sourceBlock("short.kt", 38),
+                sourceBlock("long.kt", 300),
+            )
+            wall.show(WallContent(WallScope(null, "All files"), blocks))
+            val pane = JScrollPane(wall.card)
+            pane.setSize(1400, 900)
+            relayout(pane)
+            val surface = wall.blocks.first().parent as JComponent
+            val (tallIsh, shortCard, longCard) = wall.blocks
+            val vpHeight = pane.viewport.height
+
+            // A card slightly taller than the visible canvas area opens compact and stays within the viewport.
+            assertTrue(tallIsh.contentHeight > vpHeight)
+            assertTrue(tallIsh.isCompact)
+            assertTrue(tallIsh.logical.height <= vpHeight)
+            assertFalse(shortCard.isCompact)
+            assertTrue(longCard.isCompact)
+            assertEquals(tallIsh.capHeight, longCard.capHeight)
+
+            // Focusing the compact card fits it inside the viewport and scrolls its body without moving the canvas.
+            press(surface, "TAB")
+            assertTrue(tallIsh.active)
+            assertTrue(tallIsh.height <= vpHeight)
+            val canvasFocused = pane.viewport.viewPosition
+            press(surface, "DOWN")
+            assertTrue(tallIsh.bodyScroll.y > 0)
+            assertEquals(canvasFocused, pane.viewport.viewPosition)
+
+            // Switching Compact off expands the card to full height and routes scrolling to the canvas.
+            press(surface, "C")
+            relayout(pane)
+            assertFalse(tallIsh.isCompact)
+            assertEquals(tallIsh.contentHeight, tallIsh.logical.height)
+            assertTrue(tallIsh.height > vpHeight)
+            val beforeCanvas = pane.viewport.viewPosition
+            press(surface, "DOWN")
+            assertEquals(0, tallIsh.bodyScroll.y)
+            assertTrue(pane.viewport.viewPosition.y > beforeCanvas.y)
+
+            // Switching Compact back on caps it again and refits it inside the viewport.
+            press(surface, "C")
+            relayout(pane)
+            assertTrue(tallIsh.isCompact)
+            assertTrue(tallIsh.height <= vpHeight)
+
+            // Focusing a non-compact card keeps its rendered height within the viewport instead of over-zooming.
+            press(surface, "TAB")
+            assertTrue(shortCard.active)
+            assertFalse(shortCard.isCompact)
+            assertTrue(shortCard.height <= vpHeight)
+
+            // Escape back to overview and expand long.kt, then shrink the viewport: compact cards track the new height while expanded stays full.
+            press(surface, "ESCAPE")
+            press(surface, "TAB")
+            assertTrue(longCard.active)
+            press(surface, "C")
+            relayout(pane)
+            assertFalse(longCard.isCompact)
+            press(surface, "ESCAPE")
+
+            pane.setSize(1400, 620)
+            relayout(pane)
+            val smallerVpHeight = pane.viewport.height
+            assertTrue(tallIsh.isCompact)
+            assertTrue(tallIsh.logical.height <= smallerVpHeight)
+            assertTrue("Short card now exceeding the smaller viewport becomes compact", shortCard.isCompact)
+            assertTrue(shortCard.logical.height <= smallerVpHeight)
+            assertFalse("Explicitly expanded card stays full height on resize", longCard.isCompact)
+            assertEquals(longCard.contentHeight, longCard.logical.height)
+        } finally {
+            Disposer.dispose(wall)
+        }
+    }
+
     private fun relayout(component: Container) {
         component.doLayout()
         component.components.filterIsInstance<Container>().forEach(::relayout)
