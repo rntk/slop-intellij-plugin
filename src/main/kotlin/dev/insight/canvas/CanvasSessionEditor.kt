@@ -2,7 +2,7 @@ package dev.insight.canvas
 
 import dev.insight.agent.ChatProfile
 import dev.insight.settings.configuredChatBudget
-import com.intellij.notification.NotificationGroupManager
+import com.intellij.notification.Notification
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
@@ -134,8 +134,7 @@ class OpenCanvasSessionAction : AnAction() {
         }
         fun showNotice(text: String, type: NotificationType = NotificationType.WARNING) {
             if (project.isDisposed) return
-            NotificationGroupManager.getInstance().getNotificationGroup("Insight Canvas Session")
-                .createNotification("Canvas session: ${file.name}", text, type).notify(project)
+            Notification("Insight Canvas Session", "Canvas session: ${file.name}", text, type).notify(project)
         }
         project.service<CallGraphService>().scope.launch(Dispatchers.EDT) {
             try {

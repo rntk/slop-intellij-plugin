@@ -1,6 +1,6 @@
 package dev.insight.canvas
 
-import com.intellij.notification.NotificationGroupManager
+import com.intellij.notification.Notification
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
@@ -110,8 +110,7 @@ internal fun openLinkedFilesOnCanvas(project: Project, files: List<CanvasLinkedF
     if (files.isEmpty()) return
     fun notify(text: String, type: NotificationType) {
         if (project.isDisposed) return
-        NotificationGroupManager.getInstance().getNotificationGroup("Insight Canvas Session")
-            .createNotification("Canvas session: $title", text, type).notify(project)
+        Notification("Insight Canvas Session", "Canvas session: $title", text, type).notify(project)
     }
     project.service<CallGraphService>().scope.launch(Dispatchers.EDT) {
         try {

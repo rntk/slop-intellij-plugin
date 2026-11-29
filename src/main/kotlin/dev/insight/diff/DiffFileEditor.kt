@@ -15,7 +15,6 @@ import com.intellij.diff.util.Side
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.ex.EditorEx
-import com.intellij.openapi.editor.impl.EditorComponentImpl
 import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.project.Project
@@ -24,10 +23,10 @@ import com.intellij.openapi.util.Pair
 import com.intellij.openapi.util.UserDataHolder
 import com.intellij.testFramework.LightVirtualFile
 import com.intellij.util.ui.JBUI
-import com.intellij.util.ui.UIUtil
 import java.awt.BorderLayout
 import java.awt.Dimension
 import javax.swing.JPanel
+import javax.swing.SwingUtilities
 import javax.swing.Timer
 import kotlin.math.roundToInt
 import dev.insight.review.ui.LineTrace
@@ -121,7 +120,9 @@ internal class DiffFileEditor(val file: ReviewFile, project: Project?, scrollTo:
         updateRequest()
     }
     internal val editors: List<EditorEx>
-        get() = UIUtil.findComponentsOfType(panel.component, EditorComponentImpl::class.java).map { it.editor }.distinct()
+        get() = EditorFactory.getInstance().allEditors
+            .filterIsInstance<EditorEx>()
+            .filter { !it.isDisposed && SwingUtilities.isDescendingFrom(it.component, panel.component) }
     /** The editors showing one side; none when the viewer merges both sides into one document, as the unified viewer does. */
     internal fun editors(side: Side): List<EditorEx> {
         val document = (request.contents[side.index] as? DocumentContent)?.document ?: return emptyList()

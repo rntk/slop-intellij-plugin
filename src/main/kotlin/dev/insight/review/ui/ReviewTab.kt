@@ -2,7 +2,6 @@ package dev.insight.review.ui
 
 import com.intellij.notification.Notification
 import com.intellij.notification.NotificationAction
-import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.util.text.StringUtil
@@ -385,8 +384,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         val remaining = if (failure.missingCount == 1) "1 summary still missing" else "${failure.missingCount} summaries still missing"
         logger<ReviewTab<*, *>>().warn("Summarizing $targets failed: ${failure.reason}")
         val content = StringUtil.escapeXmlEntities("$targets · $remaining. ${failure.reason.take(500)}")
-        val notification = NotificationGroupManager.getInstance().getNotificationGroup("Insight Review Summaries")
-            .createNotification("Summary generation incomplete", content, NotificationType.WARNING)
+        val notification = Notification("Insight Review Summaries", "Summary generation incomplete", content, NotificationType.WARNING)
         notification.addAction(object : NotificationAction("Retry") {
             override fun getActionUpdateThread() = ActionUpdateThread.EDT
 

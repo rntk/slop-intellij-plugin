@@ -1,5 +1,7 @@
 package dev.insight.ui
 
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.editor.Editor
@@ -184,7 +186,7 @@ private class SourceChainEditor(private val project: Project, private val file: 
                     viewer.caretModel.moveToOffset(document.getLineStartOffset(first))
                 }
                 body.add(viewer.component, BorderLayout.CENTER)
-                SwingUtilities.invokeLater {
+                ApplicationManager.getApplication().invokeLater({
                     if (!disposed && editor === viewer) {
                         viewer.scrollingModel.disableAnimation()
                         if (focusRequested) {
@@ -196,7 +198,7 @@ private class SourceChainEditor(private val project: Project, private val file: 
                             viewer.scrollingModel.scrollHorizontally(horizontalOffset)
                         }
                     }
-                }
+                }, ModalityState.any())
             }
             body.revalidate()
             body.repaint()

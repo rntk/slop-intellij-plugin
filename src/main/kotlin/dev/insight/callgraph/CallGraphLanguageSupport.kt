@@ -63,7 +63,7 @@ interface CallGraphLanguageSupport {
     fun superMethods(element: PsiElement): List<PsiElement> = emptyList()
 
     companion object {
-        val EP_NAME = ExtensionPointName<CallGraphLanguageSupport>("dev.insight.callGraphLanguageSupport")
+        val EP_NAME = ExtensionPointName.create<CallGraphLanguageSupport>("dev.insight.callGraphLanguageSupport")
     }
 }
 

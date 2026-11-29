@@ -17,7 +17,6 @@ import com.intellij.openapi.wm.ex.ToolWindowManagerListener
 import com.intellij.ui.tabs.JBTabsFactory
 import com.intellij.ui.tabs.TabInfo
 import com.intellij.ui.tabs.TabsListener
-import com.intellij.ui.tabs.impl.TabLabel
 import com.intellij.ui.treeStructure.Tree
 import dev.insight.review.ChatFocus
 import dev.insight.review.chatFocusTabName
@@ -95,9 +94,7 @@ internal class ReviewTabsController<T : ReviewTab<*, *>>(
         tabs.addTabMouseListener(object : MouseAdapter() {
             override fun mouseClicked(e: MouseEvent) {
                 if (e.button != MouseEvent.BUTTON1 || e.clickCount != 2) return
-                val info = (e.component as? TabLabel
-                    ?: SwingUtilities.getAncestorOfClass(TabLabel::class.java, e.component) as? TabLabel)?.info
-                    ?: tabs.findInfo(e) ?: return
+                val info = tabs.findInfo(e) ?: return
                 val renamed = Messages.showInputDialog(project, "Tab name:", "Rename Review Tab",
                     null, info.text, null)?.trim()?.takeIf { it.isNotEmpty() } ?: return
                 info.setText(renamed)

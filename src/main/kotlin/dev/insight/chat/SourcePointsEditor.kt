@@ -1,6 +1,8 @@
 package dev.insight.chat
 
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.ScrollType
 import com.intellij.openapi.editor.ex.EditorEx
@@ -194,7 +196,7 @@ internal class SourcePointsEditor(private val project: Project, private val file
             viewer.caretModel.moveToOffset(start)
             body.add(viewer.component, BorderLayout.CENTER)
             body.revalidate()
-            SwingUtilities.invokeLater {
+            ApplicationManager.getApplication().invokeLater({
                 if (!disposed && editor === viewer) {
                     viewer.scrollingModel.disableAnimation()
                     val saved = verticalOffset
@@ -202,7 +204,7 @@ internal class SourcePointsEditor(private val project: Project, private val file
                     else viewer.scrollingModel.scrollVertically(saved)
                     viewer.scrollingModel.scrollHorizontally(horizontalOffset)
                 }
-            }
+            }, ModalityState.any())
         }
 
         fun release() {

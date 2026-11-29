@@ -2,6 +2,8 @@ package dev.insight.callgraph
 
 import dev.insight.context.showElementContext
 
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.editor.Editor
@@ -384,7 +386,7 @@ internal class SourceCallChainPanel(private val project: Project, private val fi
                 installSymbolActions(viewer)
                 body.add(viewer.component, BorderLayout.CENTER)
                 viewer.caretModel.moveToOffset(start)
-                SwingUtilities.invokeLater {
+                ApplicationManager.getApplication().invokeLater({
                     if (!disposed && editor === viewer) {
                         viewer.scrollingModel.disableAnimation()
                         val saved = verticalOffset
@@ -392,7 +394,7 @@ internal class SourceCallChainPanel(private val project: Project, private val fi
                         else viewer.scrollingModel.scrollVertically(saved)
                         viewer.scrollingModel.scrollHorizontally(horizontalOffset)
                     }
-                }
+                }, ModalityState.any())
             }
             body.revalidate()
             body.repaint()
