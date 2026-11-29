@@ -150,12 +150,12 @@ class OpenCanvasSessionAction : AnAction() {
                     log.info("Opened canvas session ${target.session.id} for ${file.path}")
                 }
             } catch (e: CancellationException) {
-                log.info("Canvas session cancelled for ${file.path}", e)
+                log.info("Canvas session cancelled for ${file.path}")
                 showNotice("Canvas session cancelled. Choose Canvas Session to retry.")
                 throw e
             } catch (e: Throwable) {
                 if (e is ProcessCanceledException) {
-                    log.info("Canvas session cancelled for ${file.path}", e)
+                    log.info("Canvas session cancelled for ${file.path}")
                     showNotice("Canvas session cancelled. Choose Canvas Session to retry.")
                     throw e
                 }

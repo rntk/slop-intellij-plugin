@@ -69,7 +69,7 @@ class CallGraphService(private val project: Project, val scope: CoroutineScope) 
                 }
             } catch (e: Exception) {
                 if (e is CancellationException || e is ControlFlowException) {
-                    log.info("Application graph interrupted at: $stage", e)
+                    log.info("Application graph interrupted at: $stage")
                 } else {
                     log.warn("Application graph failed at: $stage", e)
                 }

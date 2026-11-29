@@ -6,6 +6,7 @@ import com.intellij.openapi.editor.Document
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectRootModificationTracker
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.platform.util.progress.reportRawProgress
@@ -175,6 +176,14 @@ internal class TreeFileConnectionIndex(
         val target: PsiElement,
     )
 
+    private data class ResolvedScope(
+        val stamp: Stamp,
+        val codeOnly: Boolean,
+        val files: Map<String, VirtualFile>,
+        val paths: Map<VirtualFile, String>,
+        val packageMembers: Map<VirtualFile?, List<String>>,
+    )
+
     private val scope = CoroutineScope(ownerScope.coroutineContext + SupervisorJob(ownerScope.coroutineContext[Job]))
     private val requestLock = Any()
     private var loading: Deferred<Unit>? = null
@@ -210,20 +219,56 @@ internal class TreeFileConnectionIndex(
         withBackgroundProgress(project, "Building code connections") {
             withContext(Dispatchers.Default) {
                 reportRawProgress { reporter ->
-                    reporter.text("Resolving links between files…")
-                    readSources {
-                        val files = resolveFiles()
-                        val supports = CallGraphLanguageSupport.EP_NAME.extensionList
-                        val supportedPaths = files.filterValues { file -> supports.any { it.supportsFile(file) } }.keys
-                        // Unsupported files can still contribute links through the platform's generic references.
-                        val codeOnly = supportedPaths.size == sources.size
-                        val stamp = stamp(codeOnly)
-                        val links = build(files, supportedPaths) { done, total ->
+                    var result: Snapshot? = null
+                    while (result == null) {
+                        this@withContext.ensureActive()
+                        reporter.text("Resolving links between files…")
+                        val resolved = readSources {
+                            val psiFiles = resolveFiles()
+                            val supports = CallGraphLanguageSupport.EP_NAME.extensionList
+                            val supportedPaths = psiFiles.filterValues { file -> supports.any { it.supportsFile(file) } }.keys
+                            // Unsupported files can still contribute links through the platform's generic references.
+                            val codeOnly = supportedPaths.size == sources.size
+                            val stamp = stamp(codeOnly)
+                            val files = psiFiles.mapValues { (_, file) -> file.virtualFile }
+                            val paths = files.entries.associate { (path, file) -> file to path }
+                            val packageMembers = files.entries.filter { (path, _) -> path in supportedPaths }
+                                .groupBy({ (_, file) -> file.parent }, { (path, _) -> path })
+                            ResolvedScope(stamp, codeOnly, files, paths, packageMembers)
+                        }
+                        val incoming = mutableMapOf<String, MutableMap<String, TreeConnectionSite>>()
+                        val outgoing = mutableMapOf<String, MutableMap<String, TreeConnectionSite>>()
+                        val total = resolved.files.size
+                        var stale = false
+                        for ((done, entry) in resolved.files.entries.withIndex()) {
+                            val (from, virtualFile) = entry
                             reporter.text("Resolving links between files ($done of $total)")
                             reporter.fraction(if (total > 0) done.toDouble() / total else null)
+                            val fileOutgoing = readSources {
+                                if (stamp(resolved.codeOnly) != resolved.stamp) return@readSources null
+                                val file = virtualFile.takeIf { it.isValid }?.let(PsiManager.getInstance(project)::findFile)
+                                    ?: return@readSources emptyMap()
+                                resolveFileLinks(from, file, resolved.paths, resolved.packageMembers)
+                            }
+                            if (fileOutgoing == null) {
+                                stale = true
+                                break
+                            }
+                            if (fileOutgoing.isNotEmpty()) {
+                                outgoing.getOrPut(from, ::linkedMapOf).putAll(fileOutgoing)
+                                for ((to, site) in fileOutgoing) {
+                                    incoming.getOrPut(to, ::linkedMapOf)[from] = site
+                                }
+                            }
                         }
-                        Snapshot(stamp, codeOnly, links)
+                        if (!stale) {
+                            val links = resolved.files.keys.associateWith {
+                                TreeFileConnections(incoming[it].orEmpty(), outgoing[it].orEmpty())
+                            }
+                            result = Snapshot(resolved.stamp, resolved.codeOnly, links)
+                        }
                     }
+                    checkNotNull(result)
                 }
             }
         }
@@ -248,65 +293,56 @@ internal class TreeFileConnectionIndex(
         }.toMap()
     }
 
-    private fun build(
-        files: Map<String, PsiFile>,
-        supportedPaths: Set<String>,
-        onProgress: (done: Int, total: Int) -> Unit,
-    ): Map<String, TreeFileConnections> {
-        val paths = files.entries.associate { (path, file) -> file.virtualFile to path }
-        val packageMembers = files.entries.filter { (path, _) -> path in supportedPaths }
-            .groupBy({ (_, file) -> file.virtualFile.parent }, { (path, _) -> path })
-        val incoming = mutableMapOf<String, MutableMap<String, TreeConnectionSite>>()
-        val outgoing = mutableMapOf<String, MutableMap<String, TreeConnectionSite>>()
-        for ((done, entry) in files.entries.withIndex()) {
-            val (from, file) = entry
-            ProgressManager.checkCanceled()
-            onProgress(done, files.size)
-            val priorities = mutableMapOf<String, Int>()
-            val primaries = mutableMapOf<String, Pair<Int?, Int?>>()
-            val collected = mutableMapOf<String, MutableList<RawOccurrence>>()
-            // Name-only matches (for example `x.render()` with `x` untyped) are guesses, not links between files.
-            ProjectGraphAnalyzer.relationsWithSites(file, inferredOnly = true) { _, target, kind, site ->
-                if (kind == RelationKind.CONTAINS) return@relationsWithSites
-                // Keep the first call in traversal order, then a usage, then an import for the primary site.
-                val priority = when (kind) {
-                    RelationKind.CALL -> 2
-                    RelationKind.IMPORT -> 0
-                    else -> 1
-                }
-                fun connect(to: String) {
-                    if (from == to) return
-                    val fromLine = site.sourceLine()
-                    val toLine = if (target is PsiDirectory || target is PsiFile) null else target.sourceLine()
-                    if (priorities.getOrDefault(to, -1) < priority) {
-                        priorities[to] = priority
-                        primaries[to] = fromLine to toLine
-                    }
-                    collected.getOrPut(to, ::mutableListOf) += RawOccurrence(kind, fromLine, toLine, target)
-                }
-                if (target is PsiDirectory) {
-                    // A package import can resolve to a directory rather than a declaration.
-                    if (kind == RelationKind.IMPORT) packageMembers[target.virtualFile]?.forEach(::connect)
-                } else {
-                    target.containingFile?.virtualFile?.let(paths::get)?.let(::connect)
-                }
+    private fun resolveFileLinks(
+        from: String,
+        file: PsiFile,
+        paths: Map<VirtualFile, String>,
+        packageMembers: Map<VirtualFile?, List<String>>,
+    ): Map<String, TreeConnectionSite> {
+        ProgressManager.checkCanceled()
+        val priorities = mutableMapOf<String, Int>()
+        val primaries = mutableMapOf<String, Pair<Int?, Int?>>()
+        val collected = mutableMapOf<String, MutableList<RawOccurrence>>()
+        // Name-only matches (for example `x.render()` with `x` untyped) are guesses, not links between files.
+        ProjectGraphAnalyzer.relationsWithSites(file, inferredOnly = true) { _, target, kind, site ->
+            if (kind == RelationKind.CONTAINS) return@relationsWithSites
+            // Keep the first call in traversal order, then a usage, then an import for the primary site.
+            val priority = when (kind) {
+                RelationKind.CALL -> 2
+                RelationKind.IMPORT -> 0
+                else -> 1
             }
-            val fromDocument = file.viewProvider.document
-            for ((to, rawList) in collected) {
-                val finalized = finalizeOccurrences(rawList)
-                val occurrences = finalized.take(MAX_OCCURRENCES).map { occ ->
-                    val fromSnippet = fromDocument?.let { doc -> occ.fromLine?.let { extractCodeSnippet(doc, it) } }
-                    val toDoc = occ.target.containingFile?.viewProvider?.document
-                    val toSnippet = toDoc?.let { doc -> occ.toLine?.let { extractCodeSnippet(doc, it) } }
-                    TreeConnectionOccurrence(occ.kind, occ.fromLine, occ.toLine, fromSnippet, toSnippet)
+            fun connect(to: String) {
+                if (from == to) return
+                val fromLine = site.sourceLine()
+                val toLine = if (target is PsiDirectory || target is PsiFile) null else target.sourceLine()
+                if (priorities.getOrDefault(to, -1) < priority) {
+                    priorities[to] = priority
+                    primaries[to] = fromLine to toLine
                 }
-                val (primaryFrom, primaryTo) = primaries.getValue(to)
-                val site = TreeConnectionSite(primaryFrom, primaryTo, occurrences, finalized.size)
-                outgoing.getOrPut(from, ::linkedMapOf)[to] = site
-                incoming.getOrPut(to, ::linkedMapOf)[from] = site
+                collected.getOrPut(to, ::mutableListOf) += RawOccurrence(kind, fromLine, toLine, target)
+            }
+            if (target is PsiDirectory) {
+                // A package import can resolve to a directory rather than a declaration.
+                if (kind == RelationKind.IMPORT) packageMembers[target.virtualFile]?.forEach(::connect)
+            } else {
+                target.containingFile?.virtualFile?.let(paths::get)?.let(::connect)
             }
         }
-        return files.keys.associateWith { TreeFileConnections(incoming[it].orEmpty(), outgoing[it].orEmpty()) }
+        val fromDocument = file.viewProvider.document
+        val result = LinkedHashMap<String, TreeConnectionSite>(collected.size)
+        for ((to, rawList) in collected) {
+            val finalized = finalizeOccurrences(rawList)
+            val occurrences = finalized.take(MAX_OCCURRENCES).map { occ ->
+                val fromSnippet = fromDocument?.let { doc -> occ.fromLine?.let { extractCodeSnippet(doc, it) } }
+                val toDoc = occ.target.containingFile?.viewProvider?.document
+                val toSnippet = toDoc?.let { doc -> occ.toLine?.let { extractCodeSnippet(doc, it) } }
+                TreeConnectionOccurrence(occ.kind, occ.fromLine, occ.toLine, fromSnippet, toSnippet)
+            }
+            val (primaryFrom, primaryTo) = primaries.getValue(to)
+            result[to] = TreeConnectionSite(primaryFrom, primaryTo, occurrences, finalized.size)
+        }
+        return result
     }
 
     private fun finalizeOccurrences(rawList: List<RawOccurrence>): List<RawOccurrence> {
