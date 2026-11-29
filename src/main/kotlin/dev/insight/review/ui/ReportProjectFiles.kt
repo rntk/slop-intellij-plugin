@@ -2,6 +2,7 @@ package dev.insight.review.ui
 
 import com.intellij.codeInsight.highlighting.HighlightManager
 import com.intellij.openapi.application.ReadAction
+import com.intellij.openapi.application.readAction
 import com.intellij.openapi.editor.ScrollType
 import com.intellij.openapi.editor.colors.EditorColors
 import com.intellij.openapi.fileEditor.FileDocumentManager
@@ -44,6 +45,8 @@ import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSummaryTree
 import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private const val MAX_INDEXED_FILES = 100_000
 private val REPORT_FILE_EXTENSIONS = setOf("md", "markdown", "mdown", "mkd", "txt", "log")
@@ -55,15 +58,38 @@ internal data class ProjectReportSnapshot(
     val reportFiles: List<String>,
 )
 
-/** Collects project content paths and report file candidates inside a read action. */
-internal fun collectProjectReportSnapshot(
+/** Collects VFS paths in a read action that can restart when a write is pending. */
+internal suspend fun collectProjectReportSnapshot(
     project: Project,
     reviewFiles: Collection<ReviewSource>,
     reportFileDir: String? = null,
-): ProjectReportSnapshot = ReadAction.compute<ProjectReportSnapshot, RuntimeException> {
+): ProjectReportSnapshot = withContext(Dispatchers.Default) {
+    val entries = readAction { collectProjectReportEntries(project, reviewFiles) }
+    val index = ReportProjectIndex(
+        contentRoots = entries.roots,
+        reportFileDir = reportFileDir,
+        fileEntries = entries.files,
+        directoryEntries = entries.directories,
+    )
+    val sortedReports = entries.reports
+        .mapTo(LinkedHashSet()) { entry ->
+            entry.absolutePath?.let(index::pathForAbsolute) ?: entry.path
+        }
+        .sortedWith(compareBy<String>({ it.count { c -> c == '/' } }, { it.lowercase() }, { it }))
+    ProjectReportSnapshot(index, sortedReports)
+}
+
+private class ProjectReportEntries(
+    val roots: List<String>,
+    val files: List<ReportIndexedEntry>,
+    val directories: List<ReportIndexedEntry>,
+    val reports: List<ReportIndexedEntry>,
+)
+
+private fun collectProjectReportEntries(project: Project, reviewFiles: Collection<ReviewSource>): ProjectReportEntries {
     val roots = codeScopeRoots(project)
-    val rootPaths = (roots.mapNotNull { ReportProjectIndex.normalizeAbsPath(it.path) } +
-        listOfNotNull(project.basePath?.let(ReportProjectIndex::normalizeAbsPath))).distinct()
+    val contentRoots = (roots.map { it.path } + listOfNotNull(project.basePath)).distinct()
+    val rootPaths = contentRoots.mapNotNull(ReportProjectIndex::normalizeAbsPath).distinct()
 
     fun isUnderKnownRoots(normAbs: String): Boolean = rootPaths.any { root ->
         normAbs == root || (root == "/" && normAbs.startsWith("/")) || normAbs.startsWith("$root/")
@@ -72,6 +98,7 @@ internal fun collectProjectReportSnapshot(
     val scopeByAbs = HashSet<String>()
     val scopeByRel = HashSet<String>()
     for (rf in reviewFiles) {
+        ProgressManager.checkCanceled()
         val abs = rf.absolutePath.takeIf { it.isNotBlank() }?.let(ReportProjectIndex::normalizeAbsPath)
         if (abs != null && isUnderKnownRoots(abs)) scopeByAbs += abs else scopeByRel += rf.path
     }
@@ -116,6 +143,7 @@ internal fun collectProjectReportSnapshot(
     }
 
     for (rf in reviewFiles) {
+        ProgressManager.checkCanceled()
         val normAbs = rf.absolutePath.takeIf { it.isNotBlank() }?.let(ReportProjectIndex::normalizeAbsPath)
         val underRoots = normAbs != null && isUnderKnownRoots(normAbs)
         val shouldAddEntry = rf.path !in indexedRels || (underRoots && normAbs !in indexedAbs)
@@ -127,19 +155,7 @@ internal fun collectProjectReportSnapshot(
         }
     }
 
-    val index = ReportProjectIndex(
-        projectRoot = null,
-        contentRoots = (roots.map { it.path } + listOfNotNull(project.basePath)).distinct(),
-        reportFileDir = reportFileDir,
-        fileEntries = fileEntries,
-        directoryEntries = dirEntries,
-    )
-    val sortedReports = reportEntries
-        .mapTo(LinkedHashSet()) { entry ->
-            entry.absolutePath?.let(index::pathForAbsolute) ?: entry.path
-        }
-        .sortedWith(compareBy<String>({ it.count { c -> c == '/' } }, { it.lowercase() }, { it }))
-    ProjectReportSnapshot(index, sortedReports)
+    return ProjectReportEntries(contentRoots, fileEntries, dirEntries, reportEntries)
 }
 
 /** Finds a project source file preferring an exact [absolutePath] across VFS/local roots before relative lookup. */

@@ -111,6 +111,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
         val manager = FileEditorManager.getInstance(project)
         try {
             val tab = panel.summaryReview(snapshot)!!
+            PlatformTestUtil.waitWithEventsDispatching("The standalone review should load", { !tab.state.refreshing }, 10)
             assertSame(tab, panel.summaryReview(snapshot))
             val tabs = withStart(panel).filterIsInstance<JBTabs>().single()
             val info = tabs.tabs.single { it.component === tab }
@@ -346,6 +347,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             val selection = tabs.selectedInfo!!.component as CodeReviewTab
             assertNotSame(first, selection)
             assertEquals(setOf("review/sub"), selection.state.scopePaths)
+            PlatformTestUtil.waitWithEventsDispatching("The selected review should load", { !selection.state.refreshing }, 10)
             assertEquals(listOf("review/sub/b.kt"), selection.state.snapshot.files.map { it.path })
             assertFalse("A new tab waits on the hub until one of its views is chosen", manager.isFileOpen(selection.canvasFile))
             chooseView(selection, "Summaries")

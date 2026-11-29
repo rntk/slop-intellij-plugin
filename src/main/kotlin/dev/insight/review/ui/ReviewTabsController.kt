@@ -74,6 +74,14 @@ internal class ReviewTabsController<T : ReviewTab<*, *>>(
     val live: List<T> get() = reviewTabs.filterNot(frozenTabs::contains)
     val selectedLive: T? get() = selected?.takeUnless(frozenTabs::contains) ?: live.firstOrNull()
 
+    /** Cache loads suspend, so also prepare any live tabs opened before the new snapshot is applied. */
+    suspend fun preloadLiveCache(context: Any) {
+        while (true) {
+            val tab = live.firstOrNull { !it.state.isCacheLoaded(context) } ?: return
+            tab.state.preloadCache(context)
+        }
+    }
+
     init {
         Disposer.register(parent, this)
         hub.showTabs(tabs.component)

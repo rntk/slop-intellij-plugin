@@ -242,7 +242,7 @@ internal class LinkedTextLinks(private val project: Project, private val scope: 
             try {
                 val stamp = VirtualFileManager.VFS_STRUCTURE_MODIFICATIONS.modificationCount
                 if (stamp != indexedAt) {
-                    val loaded = withContext(Dispatchers.Default) { collectProjectReportSnapshot(project, emptyList()).index }
+                    val loaded = collectProjectReportSnapshot(project, emptyList()).index
                     indexedAt = stamp
                     publish(loaded, symbols)
                 }

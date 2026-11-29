@@ -68,8 +68,10 @@ import javax.swing.JPanel
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -90,6 +92,24 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
     init { state.showSummaries() }
 
     protected val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
+    private var initialSnapshotJob: Job? = null
+
+    internal fun initializeSnapshot(context: Any, apply: () -> Unit) {
+        if (state.isCacheLoaded(context)) apply()
+        else initialSnapshotJob = scope.launch {
+            state.preloadCache(context)
+            initialSnapshotJob = null
+            apply()
+        }
+    }
+
+    protected fun cancelInitialSnapshot() {
+        initialSnapshotJob?.cancel()
+        initialSnapshotJob = null
+    }
+
+    internal suspend fun awaitInitialSnapshot() { initialSnapshotJob?.join() }
+
     protected var disposed = false
         private set
     override val isDisposed: Boolean get() = disposed

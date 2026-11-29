@@ -12,6 +12,7 @@ import dev.insight.codereview.CodeFile
 import dev.insight.codereview.CodeReviewState
 import dev.insight.codereview.CodeScope
 import dev.insight.codereview.CodeSnapshot
+import dev.insight.codereview.reviewCacheContext
 import dev.insight.decisions.DecisionAnswer
 import dev.insight.decisions.DecisionRequest
 import dev.insight.decisions.DecisionResponse
@@ -28,6 +29,9 @@ import dev.insight.review.current
 import dev.insight.review.reviewJson
 import dev.insight.review.topicReadingSummaries
 import java.nio.file.Files
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
@@ -43,6 +47,37 @@ class ReviewDiskCacheTest {
     private fun code(snapshot: CodeSnapshot = snapshot()) = CodeReviewState(cache = cache(), marks = marks).apply { update(snapshot) }
     private fun fill(current: () -> ReviewSummaries, save: (Map<Int, String>) -> Unit) {
         while (!current().complete) save(current().ready().associateWith { "Generated summary $it" })
+    }
+
+    @Test fun `background cache restores cold slots and flushes the latest merged results on shutdown`() = runBlocking {
+        val snapshot = snapshot()
+        val otherScope = snapshot.copy(scope = CodeScope("other", "/repo/other"))
+        val original = code(snapshot)
+        fill({ original.summaries }) { original.summarize(original.revision, it) }
+
+        val job = SupervisorJob()
+        val disk = ReviewDiskCache(directory, CoroutineScope(job))
+        suspend fun open(next: CodeSnapshot) = CodeReviewState(cache = disk).apply {
+            preloadCache(next.reviewCacheContext)
+            update(next)
+        }
+        try {
+            val first = open(snapshot)
+            assertEquals(original.summaries.text(0), first.summaries.text(0))
+            val second = open(snapshot)
+            second.assignTopic(second.revision, "a.kt", "Application > Values")
+            first.clearSummaries()
+            val other = open(otherScope)
+            fill({ other.summaries }) { other.summarize(other.revision, it) }
+            assertEquals(second.topics.labels, open(snapshot).topics.labels)
+        } finally {
+            job.cancelAndJoin()
+        }
+
+        val restored = code(snapshot)
+        assertFalse(restored.summaries.complete)
+        assertEquals(mapOf("a.kt" to "Application > Values"), restored.topics.labels)
+        assertTrue(code(otherScope).summaries.complete)
     }
 
     @Test fun `focused code chat keeps the chosen version over cached summaries until generated in this tab`() {

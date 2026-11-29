@@ -51,6 +51,7 @@ import javax.swing.tree.DefaultTreeCellRenderer
 import javax.swing.tree.DefaultTreeModel
 import javax.swing.tree.TreePath
 import kotlinx.coroutines.*
+import dev.insight.review.ReviewDiskCache
 import dev.insight.review.ui.ReviewHubScreen
 import dev.insight.review.ui.ReviewSidePages
 import dev.insight.review.ReviewPipeline
@@ -84,9 +85,10 @@ class OpenDiffReviewAction : DumbAwareAction() {
 }
 
 /** Opens a review for the displayed comparison without changing the Start page's comparison. */
-internal fun diffSummaryReview(project: Project, file: ReviewFile): DiffReviewTab? =
+internal suspend fun diffSummaryReview(project: Project, file: ReviewFile): DiffReviewTab? =
     ToolWindowManager.getInstance(project).getToolWindow("Diff Review")?.contentManager?.contents
         ?.firstNotNullOfOrNull { (it.component as? DiffReviewPanel)?.summaryReview(file) }
+        ?.also { it.awaitInitialSnapshot() }
 
 /** Independent from graph analysis: the review is available even before a project graph is built. */
 internal class DiffReviewPanel(
@@ -95,6 +97,7 @@ internal class DiffReviewPanel(
         StartupManager.getInstance(project).postStartupActivityPassed(),
 ) : JPanel(BorderLayout()), Disposable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
+    private val reviewCache = ReviewDiskCache.forProject(project)
     private val state = DiffReviewState()
     private val included = linkedSetOf<String>()
     private var disposed = false
@@ -175,10 +178,13 @@ internal class DiffReviewPanel(
     private val pages = ReviewSidePages()
     private val tabs: ReviewTabsController<DiffReviewTab> = ReviewTabsController(project, this, "Diff Review", "All changes", "Insight.DiffReviewTabs", pages,
         startupReady, ::selectedPaths, hub = hub, start = start, create = { paths, focus, toChat ->
-            DiffReviewTab(project, paths, ::selectedPaths, ::showDiff, focus = focus, toChat = toChat, openOnCanvas = ::openPathOnCanvas)
+            DiffReviewTab(project, paths, ::selectedPaths, ::showDiff, focus = focus, toChat = toChat, openOnCanvas = ::openPathOnCanvas, cache = reviewCache)
         }) { tab ->
-        tab.update(state.snapshot)
-        if (state.refreshing) tab.invalidate(stop = false)
+        val initial = state.snapshot
+        tab.initializeSnapshot(initial.comparison.request) {
+            tab.update(initial)
+            if (state.refreshing) tab.invalidate(stop = false)
+        }
     }
 
     init {
@@ -345,6 +351,7 @@ internal class DiffReviewPanel(
                     val snapshot = withBackgroundProgress(project, "Loading diff review: ${selectedRequest.mode.title}") {
                         withContext(Dispatchers.IO) { DiffReviewLoader(project).load(selected, selectedRequest) }
                     }
+                    tabs.preloadLiveCache(snapshot.comparison.request)
                     state.update(snapshot)
                     val removed = tabs.live.sumOf { it.update(snapshot) }
                     if (selectedRequest.mode.usesWorkingTree)
@@ -386,9 +393,9 @@ internal class DiffReviewPanel(
             lateinit var review: DiffReviewTab
             review = DiffReviewTab(project, setOf(file.path), { emptyList() }, showDiff = {
                 DiffManager.getInstance().showDiff(project, createDiffRequest(project, file, review::diffSession))
-            }, focus = focus, toChat = toChat)
+            }, focus = focus, toChat = toChat, cache = reviewCache)
             review
-        }) { it.update(snapshot) }
+        }) { tab -> tab.initializeSnapshot(snapshot.comparison.request) { tab.update(snapshot) } }
     }
 
     /** Opens a wall block's file, which need not be the tree's selection. */

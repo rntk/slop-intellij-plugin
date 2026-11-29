@@ -89,9 +89,11 @@ class CodeReviewState(paths: Set<String>? = null, cache: ReviewDiskCache? = null
             val fresh = next.byPath
             fun changed(path: String) = fresh[path] == null || fresh[path]?.fingerprint != old[path]?.fingerprint
             // The scope alone picks the cache slot; summaries and topics are never reset by a refresh.
-            applyRevision(next.files, listOf(next.scope.path, next.scope.entry, next.scope.excludes), reset = false, ::changed)
+            applyRevision(next.files, next.reviewCacheContext, reset = false, ::changed)
         }
         snapshot = next
         refreshing = false
     }
 }
+
+internal val CodeSnapshot.reviewCacheContext: List<Any> get() = listOf(scope.path, scope.entry, scope.excludes)

@@ -3,9 +3,18 @@ package dev.insight.review
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.intellij.openapi.components.Service
+import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.diagnostic.thisLogger
 import com.intellij.openapi.project.Project
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -15,9 +24,29 @@ import java.util.concurrent.ConcurrentHashMap
 private val LOG = logger<ReviewDiskCache>()
 
 /** Generated review results keyed by evidence. A damaged or unwritable cache never prevents a review. */
-class ReviewDiskCache(private val directory: Path) {
+class ReviewDiskCache internal constructor(private val directory: Path, scope: CoroutineScope?) {
+    constructor(directory: Path) : this(directory, null)
+
     /** Results per slot, shared by every tab of the scope so one tab's save never drops another's entries. */
-    private val results = HashMap<String, Map<String, LinkedHashMap<String, String>>>()
+    private val results = ConcurrentHashMap<String, Map<String, LinkedHashMap<String, String>>>()
+    private val pendingWrites = ConcurrentHashMap.newKeySet<String>()
+    private val writeRequested = scope?.let { Channel<Unit>(Channel.CONFLATED) }
+
+    init {
+        if (scope != null && writeRequested != null) {
+            scope.launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    for (request in writeRequested) {
+                        delay(WRITE_BATCH_MS)
+                        flushResults()
+                    }
+                } finally {
+                    // Project disposal can cancel the worker during the batching delay.
+                    flushResults()
+                }
+            }
+        }
+    }
 
     fun read(category: String, slot: String, fingerprint: String): JsonElement? = runCatching {
         val root = JsonParser.parseString(Files.readString(file(category, slot))).asJsonObject
@@ -56,28 +85,51 @@ class ReviewDiskCache(private val directory: Path) {
         }.onFailure { rethrowCancellation(it); LOG.warn("Could not write cached review $category/$slot", it) }
     }
 
-    /** Reads, transforms and writes one entry under the cache's lock, so concurrent tabs merge rather than overwrite each other. */
-    internal fun update(category: String, slot: String, fingerprint: String, transform: (JsonElement?) -> JsonElement) =
-        synchronized(this) { write(category, slot, fingerprint, transform(read(category, slot, fingerprint))) }
+    internal fun isLoaded(slot: String): Boolean = writeRequested == null || results.containsKey(slot)
 
-    /**
-     * Runs [block] on the slot's text entries by content key, oldest first, then writes them when [save] is set. The lock
-     * spans the write so concurrent saves of a slot can neither interleave nor land out of order.
-     */
-    internal fun <T> results(slot: String, save: Boolean = false, block: (Map<String, LinkedHashMap<String, String>>) -> T): T =
-        synchronized(this) {
-            val entries = entries(slot)
-            block(entries).also { if (save) writeResults(slot, entries) }
+    internal suspend fun preload(slot: String) {
+        if (!isLoaded(slot)) withContext(Dispatchers.IO) { results.computeIfAbsent(slot, ::readResults) }
+    }
+
+    /** Runs [block] on the slot's in-memory entries by content key, oldest first. */
+    internal fun <T> results(slot: String, save: Boolean = false, block: (Map<String, LinkedHashMap<String, String>>) -> T): T? {
+        val entries = if (writeRequested == null) results.computeIfAbsent(slot, ::readResults) else results[slot]
+        if (entries == null) {
+            check(!save) { "Review cache slot must be loaded before saving" }
+            return null
         }
+        return synchronized(entries) {
+            block(entries).also {
+                if (save) {
+                    if (writeRequested == null) writeResults(slot, entries)
+                    else {
+                        pendingWrites.add(slot)
+                        writeRequested.trySend(Unit)
+                    }
+                }
+            }
+        }
+    }
 
-    private fun entries(slot: String): Map<String, LinkedHashMap<String, String>> = results.getOrPut(slot) {
+    private fun readResults(slot: String): Map<String, LinkedHashMap<String, String>> {
         val saved = read(RESULTS, slot, slot)?.takeIf { it.isJsonObject }?.asJsonObject
-        RESULT_KINDS.associateWith { name ->
+        return RESULT_KINDS.associateWith { name ->
             LinkedHashMap<String, String>().apply {
                 saved?.get(name)?.takeIf { it.isJsonObject }?.asJsonObject?.entrySet()?.forEach { (key, value) ->
                     if (value.isJsonPrimitive && value.asJsonPrimitive.isString && value.asString.isNotBlank()) put(key, value.asString)
                 }
             }
+        }
+    }
+
+    /** One writer takes a fresh copy of each dirty slot, then serializes it after releasing the memory lock. */
+    private fun flushResults() {
+        for (slot in pendingWrites.toList()) {
+            // An edit concurrent with the copy can queue the slot again, but cannot be lost.
+            pendingWrites.remove(slot)
+            val entries = results.getValue(slot)
+            val snapshot = synchronized(entries) { entries.mapValues { LinkedHashMap(it.value) } }
+            writeResults(slot, snapshot)
         }
     }
 
@@ -93,13 +145,14 @@ class ReviewDiskCache(private val directory: Path) {
 
     internal fun legacyReviewedKeys(slot: String): Set<String> = results(slot) { entries ->
         entries.getValue(LEGACY_REVIEWED).filterValues { it == "true" }.keys
-    }
+    }.orEmpty()
 
     private fun file(category: String, slot: String) = directory.resolve(reviewFingerprint(category)).resolve("${reviewFingerprint(slot)}.json")
 
     companion object {
         // Bump when generation rules or the stored representation change.
         private const val VERSION = 2
+        private const val WRITE_BATCH_MS = 100L
         const val DIRECTORY = ".insight"
         private const val RESULTS = "results"
         internal const val SUMMARIES = "summaries"
@@ -110,11 +163,13 @@ class ReviewDiskCache(private val directory: Path) {
         // Retain legacy marks so a cache write before the IDE saves workspace state cannot lose them.
         private const val LEGACY_REVIEWED = "reviewed"
         private val RESULT_KINDS = listOf(SUMMARIES, TOPICS, FILLED, GROUPING, GROUPING_FILLED, LEGACY_REVIEWED)
-        private val projects = ConcurrentHashMap<Path, ReviewDiskCache>()
-        fun forProject(project: Project): ReviewDiskCache? = project.basePath?.let {
-            projects.computeIfAbsent(Path.of(it, DIRECTORY, "review-cache"), ::ReviewDiskCache)
-        }
+        fun forProject(project: Project): ReviewDiskCache? = project.service<ProjectReviewDiskCache>().cache
     }
+}
+
+@Service(Service.Level.PROJECT)
+internal class ProjectReviewDiskCache(project: Project, scope: CoroutineScope) {
+    val cache = project.basePath?.let { ReviewDiskCache(Path.of(it, ReviewDiskCache.DIRECTORY, "review-cache"), scope) }
 }
 
 /**
@@ -130,8 +185,14 @@ internal class ReviewCacheSession(private val disk: ReviewDiskCache?, private va
     /** Hashed cache keys by their inputs; a run saves the same files and nodes many times. */
     private val keys = HashMap<String, String>()
 
+    private fun slotFor(context: Any) = reviewJson.toJson(listOf(mode, paths?.sorted(), context))
+
+    fun isLoaded(context: Any): Boolean = disk == null || disk.isLoaded(slotFor(context))
+
+    suspend fun preload(context: Any) { disk?.preload(slotFor(context)) }
+
     fun load(context: Any) {
-        slot = reviewJson.toJson(listOf(mode, paths?.sorted(), context))
+        slot = slotFor(context)
         lastSaved.clear()
     }
 

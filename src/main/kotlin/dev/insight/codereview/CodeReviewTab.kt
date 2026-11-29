@@ -120,7 +120,8 @@ internal class CodeReviewTab(
     focus: ChatFocus? = null,
     /** Opens a new tab whose chat is focused on a summary entry. */
     private val toChat: (ChatFocus) -> Unit = {},
-) : ReviewTab<CodeFile, CodeReviewState>(project, CodeReviewState(paths, ReviewDiskCache.forProject(project), project.service<ReviewedMarkStore>()), focus,
+    cache: ReviewDiskCache? = null,
+) : ReviewTab<CodeFile, CodeReviewState>(project, CodeReviewState(paths, cache, project.service<ReviewedMarkStore>()), focus,
     ReviewVocabulary.CODE) {
     private val sourcePoints = SourcePoints(project, "Code chat")
 
@@ -431,6 +432,7 @@ internal class CodeReviewTab(
     /** Blocks the tools until the next update; [stop] (a new scope or an explicit refresh) also ends a held run. */
     fun invalidate(stop: Boolean) {
         if (stop) {
+            cancelInitialSnapshot()
             requeueRunningPipeline()
             session.stop()
             holding = false
@@ -444,6 +446,7 @@ internal class CodeReviewTab(
 
     /** Updates even hidden tabs, retaining only notes whose evidence is unchanged. Returns the number of notes removed. */
     fun update(snapshot: CodeSnapshot): Int {
+        cancelInitialSnapshot()
         if (holding) {
             pendingSnapshot = snapshot
             updateControls()

@@ -29,6 +29,9 @@ abstract class ReviewTabState<S : ReviewSource> internal constructor(
     private val messages: ReviewStateMessages,
 ) {
     private val disk = ReviewCacheSession(cache, mode, paths)
+    internal fun isCacheLoaded(context: Any): Boolean = disk.isLoaded(context)
+    internal suspend fun preloadCache(context: Any) = disk.preload(context)
+
     val reviewed = ReviewedFiles()
     fun setReviewed(node: SummaryNode, value: Boolean) {
         setReviewedPaths(node.files, value)

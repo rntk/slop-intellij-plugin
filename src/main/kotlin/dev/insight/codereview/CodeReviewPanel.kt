@@ -50,6 +50,7 @@ import dev.insight.agent.findSourceFile
 import dev.insight.core.describeFailure
 import dev.insight.core.runCatchingReported
 import dev.insight.llm.CompletionFn
+import dev.insight.review.ReviewDiskCache
 import dev.insight.review.SummaryKind
 import java.awt.BorderLayout
 import java.awt.FlowLayout
@@ -202,9 +203,10 @@ internal fun showInSummaryTree(project: Project, file: VirtualFile) {
 }
 
 /** Opens a review for the captured source without updating the Start page's source. */
-internal fun codeSummaryReview(project: Project, snapshot: CodeSnapshot): CodeReviewTab? =
+internal suspend fun codeSummaryReview(project: Project, snapshot: CodeSnapshot): CodeReviewTab? =
     ToolWindowManager.getInstance(project).getToolWindow(CODE_REVIEW_TOOL_WINDOW)?.contentManager?.contents
         ?.firstNotNullOfOrNull { (it.component as? CodeReviewPanel)?.summaryReview(snapshot) }
+        ?.also { it.awaitInitialSnapshot() }
 
 /** A folder of the file tree: [path] is project-relative. */
 private data class FolderEntry(val name: String, val path: String) {
@@ -223,6 +225,7 @@ internal class CodeReviewPanel(
     private val complete: CompletionFn? = null,
 ) : JPanel(BorderLayout()), Disposable {
     private val coroutines = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
+    private val reviewCache = ReviewDiskCache.forProject(project)
     private var pendingWall: VirtualFile? = null
     private var disposed = false
     private var refreshJob: Job? = null
@@ -304,10 +307,16 @@ internal class CodeReviewPanel(
     private val pages = ReviewSidePages()
     private val tabs: ReviewTabsController<CodeReviewTab> = ReviewTabsController(project, this, CODE_REVIEW_TOOL_WINDOW, "Whole scope", "Insight.CodeReviewTabs", pages,
         startupReady, ::selectedPaths, hub = hub, start = start, create = { paths, focus, toChat ->
-            CodeReviewTab(project, paths, ::selectedPaths, ::openFile, complete = complete, focus = focus, toChat = toChat)
+            CodeReviewTab(project, paths, ::selectedPaths, ::openFile, complete = complete, focus = focus, toChat = toChat, cache = reviewCache)
         }) { tab ->
-        snapshot?.let { tab.update(it) }
-        if (snapshot == null || refreshJob?.isActive == true) tab.invalidate(stop = false)
+        val initial = snapshot
+        if (initial == null) tab.invalidate(stop = false)
+        else {
+            tab.initializeSnapshot(initial.reviewCacheContext) {
+                tab.update(initial)
+                if (refreshJob?.isActive == true) tab.invalidate(stop = false)
+            }
+        }
     }
 
     init {
@@ -506,6 +515,7 @@ internal class CodeReviewPanel(
                             CodeReviewLoader(project).load(scope, previous, progress = onProgress)
                         }
                     }
+                    tabs.preloadLiveCache(loaded.reviewCacheContext)
                     snapshot = loaded
                     if (loaded.scope.entry) watchedFiles = loaded.files.mapTo(hashSetOf(loaded.scope.absolutePath)) { it.absolutePath }
                     val removed = tabs.live.sumOf { it.update(loaded) }
@@ -592,8 +602,8 @@ internal class CodeReviewPanel(
         }
         return matching ?: tabs.addFrozen(snapshot.scope.absolutePath.substringAfterLast('/'), create = { focus, toChat ->
             CodeReviewTab(project, setOf(target), { emptyList() },
-                { path, line -> openFile(path, line, snapshot) }, complete = complete, focus = focus, toChat = toChat)
-        }) { it.update(snapshot) }
+                { path, line -> openFile(path, line, snapshot) }, complete = complete, focus = focus, toChat = toChat, cache = reviewCache)
+        }) { tab -> tab.initializeSnapshot(snapshot.reviewCacheContext) { tab.update(snapshot) } }
     }
 
     private fun selectedFile(): CodeFile? = (tree.lastSelectedPathComponent as? DefaultMutableTreeNode)?.userObject as? CodeFile

@@ -119,7 +119,8 @@ internal class DiffReviewTab(
     private val toChat: (ChatFocus) -> Unit = {},
     /** Opens a file of the change on a canvas session, with its related changed files. */
     openOnCanvas: ((path: String, line: Int?) -> Unit)? = null,
-) : ReviewTab<ReviewFile, DiffReviewState>(project, DiffReviewState(paths, ReviewDiskCache.forProject(project), project.service<ReviewedMarkStore>()), focus,
+    cache: ReviewDiskCache? = null,
+) : ReviewTab<ReviewFile, DiffReviewState>(project, DiffReviewState(paths, cache, project.service<ReviewedMarkStore>()), focus,
     ReviewVocabulary.DIFF) {
     private val sourcePoints = SourcePoints(project, "Diff chat")
     private val openDirectoryDiff: (List<ReviewFile>) -> Unit = { files -> showDirectoryDiff(project, files) }
@@ -487,6 +488,7 @@ internal class DiffReviewTab(
         if (affectedPaths != null && (affectedPaths.isEmpty() ||
             (state.scopePaths != null && state.scopePaths.none { it in affectedPaths } &&
                 state.snapshot.files.none { it.absolutePath in affectedPaths }))) return
+        if (stop) cancelInitialSnapshot()
         state.refreshing = true
         scopedSummaryFill.cancel()
         if (stop) { requeueRunningPipeline(); session.stop() }
@@ -496,6 +498,7 @@ internal class DiffReviewTab(
 
     /** Updates even hidden tabs, retaining only notes whose scoped evidence is unchanged. */
     fun update(snapshot: ReviewSnapshot): Int {
+        cancelInitialSnapshot()
         val previousRevision = state.revision
         val previousNotes = state.notes.size
         // Hunk ids are positions in their files, so a hunk card's chats are kept only while their id names the same change.

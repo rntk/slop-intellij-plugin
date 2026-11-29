@@ -73,7 +73,7 @@ class ProjectClaimAnchorer(
     }
 
     /** The project's file index, rebuilt only when the virtual file system or the directory to resolve against changes. */
-    private fun projectIndex(directory: String?): ReportProjectIndex {
+    private suspend fun projectIndex(directory: String?): ReportProjectIndex {
         val stamp = VirtualFileManager.getInstance().modificationCount
         cached?.takeIf { it.stamp == stamp && it.directory == directory }?.let { return it.index }
         val index = collectProjectReportSnapshot(project, emptyList(), directory).index

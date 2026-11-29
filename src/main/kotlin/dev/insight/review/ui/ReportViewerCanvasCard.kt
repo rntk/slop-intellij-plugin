@@ -1105,9 +1105,7 @@ internal class ReportViewerCanvasCard(
         val revision = content.revision
         indexJob = scope.launch {
             try {
-                val loaded = withContext(Dispatchers.Default) {
-                    collectProjectReportSnapshot(proj, reviewFilesSnapshot, reportDir)
-                }
+                val loaded = collectProjectReportSnapshot(proj, reviewFilesSnapshot, reportDir)
                 if (disposed || proj.isDisposed) return@launch
                 snapshot = loaded
                 snapshotRevision = revision
@@ -1261,9 +1259,7 @@ internal class ReportViewerCanvasCard(
             }
             return ReportProjectIndex(fileEntries = entries, reportFileDir = reportFileDir)
         }
-        val loaded = withContext(Dispatchers.Default) {
-            collectProjectReportSnapshot(proj, reviewFiles, reportFileDir)
-        }
+        val loaded = collectProjectReportSnapshot(proj, reviewFiles, reportFileDir)
         if (!disposed) {
             snapshot = loaded
             snapshotRevision = rev

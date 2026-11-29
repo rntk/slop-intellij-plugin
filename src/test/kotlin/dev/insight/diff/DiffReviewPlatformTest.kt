@@ -965,6 +965,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             val tabs = withStart(panel).filterIsInstance<JBTabs>().single()
             val scoped = tabs.selectedInfo!!.component as DiffReviewTab
             assertEquals(setOf("src/a.kt"), scoped.state.scopePaths)
+            PlatformTestUtil.waitWithEventsDispatching("The selected review should load", { !scoped.state.refreshing }, 10)
             val untracked = withStart(panel).filterIsInstance<UntrackedFilesTree>().single()
             val untrackedRoot = untracked.model.root as com.intellij.ui.CheckedTreeNode
             val checkbox = untrackedRoot.firstChild as com.intellij.ui.CheckedTreeNode
