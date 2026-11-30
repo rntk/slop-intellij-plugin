@@ -57,12 +57,15 @@ import java.awt.Color
 import java.awt.Cursor
 import java.awt.Dimension
 import java.awt.FlowLayout
+import java.awt.event.MouseAdapter
+import java.awt.event.MouseEvent
 import javax.swing.DefaultComboBoxModel
 import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.JTree
 import javax.swing.SwingConstants
+import javax.swing.SwingUtilities
 import javax.swing.Timer
 import javax.swing.tree.DefaultMutableTreeNode
 import javax.swing.tree.DefaultTreeModel
@@ -125,6 +128,7 @@ internal class ErrorHandlingPage(
     private var selectedIndex: Int = -1
     private var syncingSelection = false
     private var syncingMode = false
+    private var selectionChangedByPress = false
     private var userChosenMode: ErrorViewMode? = null
 
     private val summaryLabel = JBLabel("Errors handling").apply {
@@ -168,15 +172,22 @@ internal class ErrorHandlingPage(
         cellRenderer = TreeRenderer()
         addTreeSelectionListener {
             if (syncingSelection) return@addTreeSelectionListener
-            val node = lastSelectedPathComponent as? DefaultMutableTreeNode ?: return@addTreeSelectionListener
-            when (val userObject = node.userObject) {
-                is RangeItem -> selectFlatIndex(userObject.globalIndex, syncTree = false)
-                is ErrorFileNode -> {
-                    val first = flatItems.firstOrNull { it.file.path == userObject.file.path }
-                    if (first != null) selectFlatIndex(first.globalIndex, syncTree = true)
-                }
-            }
+            selectionChangedByPress = true
+            activateNode(lastSelectedPathComponent as? DefaultMutableTreeNode)
         }
+        addMouseListener(object : MouseAdapter() {
+            override fun mousePressed(e: MouseEvent) {
+                selectionChangedByPress = false
+            }
+
+            override fun mouseClicked(e: MouseEvent) {
+                // Clicking the already-selected node fires no selection event; re-scroll to its range anyway.
+                if (!SwingUtilities.isLeftMouseButton(e) || selectionChangedByPress) return
+                val path = getPathForLocation(e.x, e.y) ?: return
+                if (!isPathSelected(path)) return
+                activateNode(path.lastPathComponent as? DefaultMutableTreeNode)
+            }
+        })
     }
 
     private val selectionLabel = JBLabel("No selection").apply {
@@ -511,6 +522,22 @@ internal class ErrorHandlingPage(
             }
         }
         renderSelectedRange()
+    }
+
+    /** Shows the first range at or below [node] (range leaf, file, or directory). */
+    private fun activateNode(node: DefaultMutableTreeNode?) {
+        if (node == null) return
+        val first = firstRangeItem(node) ?: return
+        selectFlatIndex(first.globalIndex, syncTree = node.userObject !is RangeItem)
+    }
+
+    private fun firstRangeItem(node: DefaultMutableTreeNode): RangeItem? {
+        (node.userObject as? RangeItem)?.let { return it }
+        for (i in 0 until node.childCount) {
+            val child = node.getChildAt(i) as? DefaultMutableTreeNode ?: continue
+            firstRangeItem(child)?.let { return it }
+        }
+        return null
     }
 
     private fun findTreePath(node: DefaultMutableTreeNode, target: RangeItem): TreePath? {
