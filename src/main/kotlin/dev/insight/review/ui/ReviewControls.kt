@@ -33,9 +33,12 @@ import javax.swing.JButton
 import javax.swing.JCheckBox
 import javax.swing.JComboBox
 import javax.swing.JComponent
+import javax.swing.JList
 import javax.swing.JPanel
+import javax.swing.ListCellRenderer
 import javax.swing.SwingConstants
 import javax.swing.border.Border
+import javax.swing.border.CompoundBorder
 import javax.swing.plaf.basic.BasicComboBoxUI
 import javax.swing.plaf.basic.BasicComboPopup
 import javax.swing.plaf.basic.ComboPopup
@@ -312,6 +315,9 @@ internal class PillComboBox<T>(
     }
 }
 
+/** Popup row padding; [inside] is the renderer's own border, kept so repeated renders don't nest padding. */
+private class PaddedRowBorder(val inside: Border?) : CompoundBorder(JBUI.Borders.empty(3, 10), inside)
+
 /** Paints [PillComboBox]: pill track, grey prefix, the renderer's current value without its background, and a chevron. */
 internal class PillComboBoxUI : BasicComboBoxUI() {
     private var hovered = false
@@ -348,6 +354,26 @@ internal class PillComboBoxUI : BasicComboBoxUI() {
     override fun createArrowButton(): JButton = ChevronButton().apply { addMouseListener(hover) }
 
     override fun createPopup(): ComboPopup = object : BasicComboPopup(comboBox) {
+        /** Pads every popup row, whichever renderer the caller installed, so entries don't hug the left edge. */
+        @Suppress("UNCHECKED_CAST")
+        override fun createList(): JList<Any> = object : JList<Any>(comboBox.model as ComboBoxModel<Any>) {
+            private var source: ListCellRenderer<in Any>? = null
+            private var padded: ListCellRenderer<in Any>? = null
+
+            override fun getCellRenderer(): ListCellRenderer<in Any>? {
+                val delegate = super.getCellRenderer() ?: return null
+                if (delegate !== source) {
+                    source = delegate
+                    padded = ListCellRenderer { list, value, index, selected, focused ->
+                        val row = delegate.getListCellRendererComponent(list, value, index, selected, focused)
+                        (row as? JComponent)?.let { it.border = PaddedRowBorder((it.border as? PaddedRowBorder)?.inside ?: it.border) }
+                        row
+                    }
+                }
+                return padded
+            }
+        }
+
         override fun getPopupHeightForRowCount(maxRowCount: Int): Int {
             val listHeight = list.preferredSize.height.takeIf { it > 0 } ?: comboBox.height
             val scrollInsets = scroller.insets
