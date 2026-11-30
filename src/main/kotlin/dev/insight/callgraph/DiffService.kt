@@ -3,7 +3,8 @@ package dev.insight.callgraph
 import com.intellij.diff.comparison.ComparisonManager
 import com.intellij.diff.comparison.ComparisonPolicy
 import com.intellij.openapi.application.readAction
-import com.intellij.openapi.application.smartReadAction
+import com.intellij.openapi.application.ReadConstraint
+import com.intellij.openapi.application.constrainedReadAction
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
@@ -29,7 +30,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
 
 /**
  * Changes of the working tree against a named revision ("main", a commit hash). Provided by version control
@@ -37,7 +40,13 @@ import kotlinx.coroutines.withContext
  */
 interface DiffBaseProvider {
     /** The changes against [ref], or null when this provider does not manage the project. Throws [VcsException] for an unknown ref. */
-    fun changes(project: Project, ref: String): Collection<Change>?
+    suspend fun changes(project: Project, ref: String): Collection<Change>?
+
+    /**
+     * Tracked files of [project] that differ from [ref] only in an unsaved editor, so they are missing from the
+     * disk based changes. [listedPaths] are the files those changes already cover. Runs off the EDT.
+     */
+    suspend fun unsavedChanges(project: Project, ref: String, listedPaths: Set<String>): Collection<Change> = emptyList()
 
     companion object {
         val EP_NAME = ExtensionPointName.create<DiffBaseProvider>("dev.insight.diffBaseProvider")
@@ -62,7 +71,7 @@ class DiffService(private val project: Project, val scope: CoroutineScope) {
     suspend fun compute(built: CallGraphResult, request: DiffRequest = DiffRequest()): DiffResult =
         withBackgroundProgress(project, "Mapping changes onto the application graph") {
             val base = request.base?.trim()?.takeIf { it.isNotEmpty() }
-            val changes = withContext(Dispatchers.IO) { changes(base) }
+            val changes = changes(base)
             val files = withContext(Dispatchers.IO) {
                 changes.mapNotNull { change ->
                     coroutineContext.ensureActive()
@@ -71,7 +80,9 @@ class DiffService(private val project: Project, val scope: CoroutineScope) {
             }
             withContext(Dispatchers.Default) {
                 val paths = files.filter { it.status != FileDiff.Status.DELETED }.mapTo(hashSetOf()) { it.path }
-                val ranges = smartReadAction(project) { nodeLineRanges(project, built, paths) }
+                val ranges = constrainedReadAction(ReadConstraint.inSmartMode(project), ReadConstraint.withDocumentsCommitted(project)) {
+                    nodeLineRanges(project, built, paths)
+                }
                 val tree = built.graph.hierarchy()
                 val changed = keepInnermost(mapChangesToNodes(files, ranges), tree.parent)
                 val neighborhood = pruneToChangedNeighborhood(liftCalls(built.graph), changed, request.maxHops, request.maxHops)
@@ -79,12 +90,30 @@ class DiffService(private val project: Project, val scope: CoroutineScope) {
             }
         }
 
-    private fun changes(base: String?): Collection<Change> {
-        if (base == null) return ChangeListManager.getInstance(project).allChanges
+    private suspend fun changes(base: String?): Collection<Change> {
+        if (base == null) {
+            val listed = awaitChangeListUpdate().allChanges.toList()
+            val paths = listed.mapNotNullTo(hashSetOf()) { (it.afterRevision ?: it.beforeRevision)?.file?.path }
+            // The change list sees disk content, so tracked files edited only in an open editor are added.
+            val unsaved = withContext(Dispatchers.IO) {
+                DiffBaseProvider.EP_NAME.extensionList.flatMap { it.unsavedChanges(project, "HEAD", paths) }
+            }
+            return listed + unsaved
+        }
         val providers = DiffBaseProvider.EP_NAME.extensionList
         if (providers.isEmpty()) throw VcsException("Comparing with a revision needs the Git plugin")
-        return providers.firstNotNullOfOrNull { it.changes(project, base) }
-            ?: throw VcsException("No Git repository in this project")
+        return withContext(Dispatchers.IO) {
+            providers.firstNotNullOfOrNull { it.changes(project, base) }
+        } ?: throw VcsException("No Git repository in this project")
+    }
+
+    /** The change list once it has finished updating, so a recent edit or checkout is not read half processed. */
+    private suspend fun awaitChangeListUpdate(): ChangeListManager {
+        val manager = ChangeListManager.getInstance(project)
+        suspendCancellableCoroutine { continuation ->
+            manager.invokeAfterUpdate(false) { if (continuation.isActive) continuation.resume(Unit) }
+        }
+        return manager
     }
 
     /** Null when the change has no file on either side. Reads revision content, so call it off the EDT and outside a read action. */

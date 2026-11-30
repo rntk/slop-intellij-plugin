@@ -1,10 +1,10 @@
 package dev.insight.knowledge.ide
 
 import com.intellij.openapi.project.Project
-import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiManager
+import dev.insight.core.PsiLines
 import dev.insight.graph.SymbolKind
 import dev.insight.links.ProjectSymbols
 import dev.insight.links.SymbolCandidate
@@ -73,26 +73,20 @@ internal object SymbolLookup {
     }
 
     private fun offsetOf(project: Project, file: PsiFile, candidate: SymbolCandidate): Int? {
-        val document = PsiDocumentManager.getInstance(project).getDocument(file)
-        if (document != null) {
-            val line = (candidate.line - 1).coerceAtLeast(0)
-            if (line >= document.lineCount) return null
-            return (document.getLineStartOffset(line) + candidate.column - 1).coerceIn(0, document.textLength)
-        }
-        val lines = file.text.lines()
+        // The PSI text, not the editor document: the offset is used with findElementAt on uncommitted edits too.
+        val document = PsiLines.document(file)
         val line = (candidate.line - 1).coerceAtLeast(0)
-        if (line >= lines.size) return null
-        return lines.take(line).sumOf { it.length + 1 } + candidate.column - 1
+        if (line >= document.lineCount) return null
+        return (document.getLineStartOffset(line) + candidate.column - 1).coerceIn(0, document.textLength)
     }
 }
 
-/** 1-based inclusive lines of [element] in its file, or null when it has no document. */
+/** 1-based inclusive lines of [element] in its file, from the PSI text, or null when [element] lies outside it. */
 internal fun lineRange(project: Project, element: PsiElement): IntRange? {
     val file = element.containingFile ?: return null
-    val document = PsiDocumentManager.getInstance(project).getDocument(file) ?: return null
     val range = element.textRange
-    if (range.endOffset > document.textLength) return null
-    val first = document.getLineNumber(range.startOffset) + 1
-    val last = document.getLineNumber(maxOf(range.startOffset, range.endOffset - 1)) + 1
+    if (range.endOffset > file.textLength) return null
+    val first = PsiLines.lineOf(file, range.startOffset) + 1
+    val last = PsiLines.lineOf(file, maxOf(range.startOffset, range.endOffset - 1)) + 1
     return first..last
 }

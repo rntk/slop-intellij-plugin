@@ -5,7 +5,6 @@ import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.psi.PsiComment
-import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiNamedElement
@@ -13,6 +12,7 @@ import com.intellij.psi.PsiRecursiveElementWalkingVisitor
 import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.search.searches.ReferencesSearch
 import com.intellij.psi.util.PsiTreeUtil
+import dev.insight.core.PsiLines
 import dev.insight.graph.CallGraphNode
 
 /** PSI queries used by the call graph. Every function must be called inside a read action. */
@@ -73,9 +73,7 @@ object CallGraphAnalyzer {
         val name = presentation?.presentableText ?: (element as? PsiNamedElement)?.name ?: element.text.take(40)
         val container = presentation?.locationString.orEmpty().trim().removeSurrounding("(", ")").removePrefix("in ")
         val file = element.containingFile
-        val line = file?.let { PsiDocumentManager.getInstance(project).getDocument(it) }
-            ?.takeIf { element.textOffset in 0..it.textLength }
-            ?.let { it.getLineNumber(element.textOffset) + 1 }
+        val line = file?.takeIf { element.textOffset in 0..it.textLength }?.let { PsiLines.lineOf(it, element.textOffset) + 1 }
         val location = listOfNotNull(file?.name, line).joinToString(":")
         return CallGraphNode(id, name, container, location, level, isInProject(project, element), filePath = file?.virtualFile?.path)
     }

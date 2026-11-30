@@ -11,7 +11,7 @@ import com.intellij.openapi.components.service
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectFileIndex
-import com.intellij.psi.PsiDocumentManager
+import com.intellij.openapi.util.text.StringUtil
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiNamedElement
@@ -96,10 +96,14 @@ object ProjectSymbols {
         val file = element.containingFile ?: return null
         val virtual = file.virtualFile ?: return null
         if (!ProjectFileIndex.getInstance(project).isInContent(virtual)) return null
-        val offset = element.textOffset.coerceAtLeast(0)
-        val document = PsiDocumentManager.getInstance(project).getDocument(file)
-        val line = document?.takeIf { offset <= it.textLength }?.getLineNumber(offset) ?: file.text.take(offset).count { it == '\n' }
-        val column = document?.let { offset - it.getLineStartOffset(line) } ?: 0
+        // Lines come from the PSI text the offsets refer to, so no Document is loaded per candidate. Ranking dedupes on the line
+        // and breaks ties on it, so it is computed before ranking.
+        val text = file.viewProvider.contents
+        val offset = element.textOffset.coerceIn(0, text.length)
+        val line = StringUtil.offsetToLineNumber(text, offset).coerceAtLeast(0)
+        var lineStart = offset
+        while (lineStart > 0 && text[lineStart - 1] != '\n') lineStart--
+        val column = offset - lineStart
         val presentation = item.presentation ?: (element as? NavigationItem)?.presentation
         val container = presentation?.locationString?.trim()?.removeSurrounding("(", ")")?.removePrefix("in ")?.takeIf { it.isNotBlank() }
         val base = project.basePath?.trimEnd('/')

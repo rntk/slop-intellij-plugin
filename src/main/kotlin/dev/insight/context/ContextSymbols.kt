@@ -30,7 +30,7 @@ fun enclosingSymbols(file: PsiFile, offset: Int): List<SymbolSpan> = ReadAction.
     while (current != null && current !is PsiFile) {
         ProgressManager.checkCanceled()
         if (supported) ProjectGraphAnalyzer.kind(current)?.takeIf { it in SYMBOL_KINDS }?.let { found += current!! to it }
-        else if (current is PsiNamedElement && current.name != null && current.text.contains('\n')) found += current to null
+        else if (current is PsiNamedElement && current.name != null && current.textContains('\n')) found += current to null
         current = current.parent
     }
     val names = found.map { (it.first as? PsiNamedElement)?.name }

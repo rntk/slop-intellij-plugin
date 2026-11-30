@@ -6,6 +6,7 @@ import com.intellij.openapi.application.readAction
 import com.intellij.openapi.application.smartReadAction
 import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.io.OSAgnosticPathUtil
 import com.intellij.openapi.vfs.LocalFileSystem
@@ -493,9 +494,16 @@ internal class CanvasSessionController(
     /** Attaches any local file, including files outside the project and languages absent from the graph. */
     suspend fun attachFile(parentId: String, file: VirtualFile): CanvasCard {
         require(!file.isDirectory) { "Choose a file, not a directory." }
+        // Unsaved editor text wins, as in directoryAttachment; the stream path keeps its size bound for everything else.
+        val cached = readAction { FileDocumentManager.getInstance().getCachedDocument(file)?.immutableCharSequence }
         val content = withContext(Dispatchers.IO) {
             val mediaType = java.nio.file.Files.probeContentType(java.nio.file.Path.of(file.path)) ?: "application/octet-stream"
-            file.inputStream.use { readCanvasAttachment(it, file.length, mediaType, file.fileType.isBinary, file.charset) }
+            if (cached != null && !file.fileType.isBinary) {
+                val (text, cut) = boundCardText(cached.take(CANVAS_CARD_TEXT_LIMIT + 1).toString())
+                CanvasAttachmentContent(text, CanvasAttachment(mediaType, file.length), cut)
+            } else {
+                file.inputStream.use { readCanvasAttachment(it, file.length, mediaType, file.fileType.isBinary, file.charset) }
+            }
         }
         val path = relative(file.path).orEmpty()
         val shown = CanvasSource(content.text, emptyList(), 0, path, file, notice = attachmentNotice(content.attachment))

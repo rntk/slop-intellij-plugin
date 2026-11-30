@@ -11,6 +11,7 @@ import dev.insight.agent.ToolChatRunner
 import dev.insight.agent.ToolInputException
 import dev.insight.callgraph.CallGraphAnalyzer
 import dev.insight.callgraph.ProjectGraphAnalyzer
+import dev.insight.core.PsiLines
 import dev.insight.graph.RelationKind
 import dev.insight.graph.SymbolKind
 
@@ -65,8 +66,7 @@ internal class ReviewSymbols(
         val owners = generateSequence(target.parent) { it.parent }.takeWhile { it !is PsiFile }
             .filter { ProjectGraphAnalyzer.kind(it) != null }.mapNotNull { (it as? PsiNamedElement)?.name }.toList().asReversed()
         val qualified = (owners + name).joinToString(".")
-        val line = (file.viewProvider.document?.getLineNumber(target.textOffset)
-            ?: file.text.take(target.textOffset).count { it == '\n' }) + 1
+        val line = PsiLines.lineOf(file, target.textOffset) + 1
         return ReviewSymbol(path, virtual.path, name, qualified, kind, line, target.textOffset)
     }
 

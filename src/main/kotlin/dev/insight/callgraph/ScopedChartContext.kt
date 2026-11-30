@@ -2,8 +2,8 @@ package dev.insight.callgraph
 
 import com.google.gson.Gson
 import com.intellij.openapi.project.Project
-import com.intellij.psi.PsiDocumentManager
 import dev.insight.core.Hashing
+import dev.insight.core.PsiLines
 import dev.insight.graph.CallGraphResult
 import dev.insight.graph.RelationKind
 
@@ -14,7 +14,6 @@ internal fun scopedChartContext(project: Project, result: CallGraphResult, revis
         val node = result.graph.nodes[id]
         val element = result.pointers.getOrNull(id)?.element?.takeIf { it.isValid }
         val file = element?.containingFile
-        val document = file?.let { PsiDocumentManager.getInstance(project).getDocument(it) }
         val text = element?.text
         val range = element?.textRange
         val limit = if (id == target.owner) 4000 else 2000
@@ -22,8 +21,8 @@ internal fun scopedChartContext(project: Project, result: CallGraphResult, revis
             "file_name" to file?.name,
             "project_path" to node.filePath?.let { path -> project.basePath?.let { path.removePrefix("$it/") } ?: path },
             "language" to file?.language?.id,
-            "start_line" to range?.let { document?.getLineNumber(it.startOffset)?.plus(1) },
-            "end_line" to range?.let { document?.getLineNumber((it.endOffset - 1).coerceAtLeast(it.startOffset))?.plus(1) },
+            "start_line" to range?.let { file?.let { f -> PsiLines.lineOf(f, it.startOffset) + 1 } },
+            "end_line" to range?.let { file?.let { f -> PsiLines.lineOf(f, (it.endOffset - 1).coerceAtLeast(it.startOffset)) + 1 } },
             "declaration_start_offset" to range?.startOffset,
             "declaration_end_offset" to range?.endOffset,
             "source" to text?.take(limit), "source_truncated" to (text != null && text.length > limit),
@@ -53,10 +52,10 @@ internal fun scopedChartContext(project: Project, result: CallGraphResult, revis
 internal fun declarationSource(project: Project, result: CallGraphResult, id: Int): DeclarationSource? {
     val element = result.pointers.getOrNull(id)?.element?.takeIf { it.isValid } ?: return null
     val file = element.containingFile ?: return null
-    val document = PsiDocumentManager.getInstance(project).getDocument(file) ?: return null
+    val document = PsiLines.document(file)
     val range = element.textRange ?: return null
-    val first = document.getLineNumber(range.startOffset)
-    val last = document.getLineNumber((range.endOffset - 1).coerceAtLeast(range.startOffset))
+    val first = PsiLines.lineOf(file, range.startOffset)
+    val last = PsiLines.lineOf(file, (range.endOffset - 1).coerceAtLeast(range.startOffset))
     val path = (result.graph.nodes.getOrNull(id)?.filePath ?: file.virtualFile?.path ?: file.name)
         .let { path -> project.basePath?.let { path.removePrefix("$it/") } ?: path }
     return DeclarationSource(path, first + 1, (first..last).map { line ->

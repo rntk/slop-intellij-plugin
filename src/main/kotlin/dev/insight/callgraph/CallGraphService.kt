@@ -56,14 +56,14 @@ class CallGraphService(private val project: Project, val scope: CoroutineScope) 
             try {
                 reportRawProgress { reporter ->
                     reporter.text(stage)
-                    smartReadAction(project) {
-                        val stamp = codeStamp()
-                        ProjectGraphAnalyzer.build(project) {
-                            stage = it
-                            reporter.text(it)
-                            log.debug(it)
-                        }.also { latestProject = stamp to it }
-                    }
+                    // Taken before the first file is read: an edit during the build leaves the result stale, so the
+                    // next currentProject() rebuilds instead of reusing a graph that mixes before and after.
+                    val stamp = codeStamp()
+                    ProjectGraphAnalyzer.buildInSteps(project, {
+                        stage = it
+                        reporter.text(it)
+                        log.debug(it)
+                    }).also { latestProject = stamp to it }
                 }.also {
                     log.info("Built application graph: ${it.graph.nodes.size} symbols, ${it.graph.edges.size} edges in ${(System.nanoTime() - started) / 1_000_000} ms")
                 }

@@ -198,12 +198,12 @@ class PsiKnowledgeAdaptersTest : LightJavaCodeInsightFixtureTestCase() {
         assertTrue(runBlocking { provider.evidence(anchors, 0) }.isEmpty())
     }
 
-    fun `test partitioner expands directories and skips generated ones`() {
+    fun `test partitioner expands directories and keeps source packages named build`() {
         myFixture.addFileToProject("src/a/X.java", "class X {}")
         myFixture.addFileToProject("src/a/Y.java", "class Y {}")
         myFixture.addFileToProject("src/a/b/Z.java", "class Z {}")
-        myFixture.addFileToProject("src/a/build/Gen.java", "class Gen {}")
-        myFixture.addFileToProject("src/a/generated/Gen2.java", "class Gen2 {}")
+        myFixture.addFileToProject("src/a/build/Pkg.java", "class Pkg {}")
+        myFixture.addFileToProject("src/a/node_modules/Dep.java", "class Dep {}")
         val parts = runBlocking { DirectoryPartitioner(project, maxFilesPerPartition = 1).partitions(listOf("src", "src/a/X.java", "missing")) }
         val summary = parts.map { Triple(it.area, it.files, it.parent) }
         assertEquals(
@@ -211,9 +211,30 @@ class PsiKnowledgeAdaptersTest : LightJavaCodeInsightFixtureTestCase() {
                 Triple("src/a", listOf("src/a/X.java"), "src"),
                 Triple("src/a", listOf("src/a/Y.java"), "src"),
                 Triple("src/a/b", listOf("src/a/b/Z.java"), "src/a"),
+                Triple("src/a/build", listOf("src/a/build/Pkg.java"), "src/a"),
             ),
             summary,
         )
+    }
+
+    fun `test partitioner and anchors skip directories the project model excludes`() {
+        myFixture.addFileToProject("src/a/X.java", "class X {}")
+        myFixture.addFileToProject("src/a/out/Kept.java", "class Kept {}")
+        val excluded = myFixture.addFileToProject("src/a/build/Gen.java", "class Gen {}").virtualFile.parent
+        val before = resolve(AnchorKind.DIRECTORY, "src/a")
+        com.intellij.testFramework.PsiTestUtil.addExcludedRoot(module, excluded)
+        try {
+            val files = runBlocking { DirectoryPartitioner(project).partitions(listOf("src")) }.flatMap { it.files }
+            assertEquals(listOf("src/a/X.java", "src/a/out/Kept.java"), files)
+            val after = resolve(AnchorKind.DIRECTORY, "src/a")
+            assertFalse("excluded child leaves the fingerprint", before == after)
+            val listing = runBlocking { PsiEvidenceProvider(project).evidence(listOf(Anchor(AnchorKind.DIRECTORY, "src/a")), 10_000) }.single().text
+            assertFalse(listing, listing.contains("build/"))
+            assertTrue(listing, listing.contains("out/"))
+            assertTrue(runBlocking { PsiEvidenceProvider(project).evidence(listOf(Anchor(AnchorKind.FILE, "src/a/build/Gen.java")), 10_000) }.single().text.contains("Not found"))
+        } finally {
+            com.intellij.testFramework.PsiTestUtil.removeExcludedRoot(module, excluded)
+        }
     }
 
     fun `test partitioner skips knowledge ledger and keeps authored and ordinary siblings`() {

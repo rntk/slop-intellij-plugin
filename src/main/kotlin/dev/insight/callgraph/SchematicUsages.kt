@@ -3,11 +3,11 @@ package dev.insight.callgraph
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.psi.PsiComment
-import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiElement
 import com.intellij.psi.SmartPointerManager
 import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.search.searches.ReferencesSearch
+import dev.insight.core.PsiLines
 import dev.insight.graph.CallGraphEdge
 import dev.insight.graph.CallGraph
 import dev.insight.graph.CallGraphResult
@@ -62,8 +62,7 @@ internal fun findSchematicUsages(project: Project, initial: CallGraphResult, id:
         val (site, kind) = value
         val owner = generateSequence(site) { it.parent }.firstOrNull { ProjectGraphAnalyzer.kind(it) != null }
             ?.let(ProjectGraphAnalyzer::key)?.let(ids::get) ?: return@mapNotNull null
-        val document = PsiDocumentManager.getInstance(project).getDocument(site.containingFile)
-        SchematicUsage(owner, location.first, location.second, document?.getLineNumber(location.second)?.plus(1) ?: 1, kind)
+        SchematicUsage(owner, location.first, location.second, PsiLines.lineOf(site.containingFile, location.second) + 1, kind)
     }
     val edges = result.graph.edges + usages.map { CallGraphEdge(it.owner, id, it.kind) }
     result = CallGraphResult(result.graph.copy(edges = edges.toSet()), result.pointers, result.occurrences)

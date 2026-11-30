@@ -64,7 +64,8 @@ object SymbolFactsExtractor {
             val file = element.containingFile ?: continue
             val path = relativePath(project, index, file)
             val language = file.language.id.lowercase()
-            val parsed = parse(element.text, language, node.kind, budget)
+            val elementText = element.text
+            val parsed = parse(elementText, language, node.kind, budget)
             val doc = (parsed.doc ?: if (node.kind == SymbolKind.FILE) null else siblingDoc(element, language))
                 ?.let { cap(it, budget.docChars) }?.takeIf { it.isNotBlank() }
             var signature = parsed.signature
@@ -74,9 +75,9 @@ object SymbolFactsExtractor {
             val ordinal = seen.merge(base, 0) { old, _ -> old + 1 }!!
             drafts[node.id] = Draft(
                 node.id, if (ordinal == 0) base else "$base#$ordinal", node.kind, node.name, node.container, path, language,
-                cap(signature, budget.signatureChars), code(element.text, parsed, node.kind, budget), doc, parsed.annotations,
-                importsByFile.getOrPut(file) { imports(file.text) },
-                hash(signature, element.text, doc), element.textLength > budget.codeChars,
+                cap(signature, budget.signatureChars), code(elementText, parsed, node.kind, budget), doc, parsed.annotations,
+                importsByFile.getOrPut(file) { imports(file.viewProvider.contents) },
+                hash(signature, elementText, doc), element.textLength > budget.codeChars,
             )
         }
         val children = result.graph.edges.asSequence()
@@ -290,7 +291,7 @@ object SymbolFactsExtractor {
     }
 
     /** Import statements without their keyword, from lines at column 0 (including Go import blocks). */
-    internal fun imports(text: String): List<String> {
+    internal fun imports(text: CharSequence): List<String> {
         val result = mutableListOf<String>()
         val lines = text.lineSequence().iterator()
         var block = false

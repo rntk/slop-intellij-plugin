@@ -34,26 +34,37 @@ internal object Declarations {
     fun kindOf(element: PsiElement): SymbolKind? = ProjectGraphAnalyzer.kind(element)
 
     fun shape(element: PsiElement, withBody: Boolean): DeclarationShape {
-        val text = element.text
-        val base = element.textRange.startOffset
         val python = element.language.id.equals("Python", ignoreCase = true)
         val signature = mutableListOf<String>()
         val body = mutableListOf<String>()
+        // The declaration's source from its first token to its body, gathered from the leaves so the whole text is never built.
+        val headerText = StringBuilder()
         var doc: String? = null
         var firstCode = -1
         var cut = -1
         var depth = 0
+        var position = 0
         element.accept(object : PsiRecursiveElementWalkingVisitor() {
             override fun visitElement(e: PsiElement) {
                 if (e is PsiComment) {
                     if (doc == null && firstCode < 0 && e.text.startsWith("/**")) doc = e.text
+                    if (firstCode >= 0 && cut < 0) headerText.append(e.text)
+                    position += e.textLength
                     return
                 }
-                if (e is PsiWhiteSpace) return
+                if (e is PsiWhiteSpace) {
+                    if (firstCode >= 0 && cut < 0) headerText.append(e.text)
+                    position += e.textLength
+                    return
+                }
                 if (e.firstChild != null) return super.visitElement(e)
                 val token = e.text
-                if (token.isBlank()) return
-                val offset = e.textRange.startOffset - base
+                val offset = position
+                position += token.length
+                if (token.isBlank()) {
+                    if (firstCode >= 0 && cut < 0) headerText.append(token)
+                    return
+                }
                 if (firstCode < 0) firstCode = offset
                 if (cut >= 0) {
                     body += token
@@ -69,10 +80,11 @@ internal object Declarations {
                         return
                     }
                 }
+                headerText.append(token)
                 signature += token
             }
         })
-        val header = if (firstCode < 0) "" else text.substring(firstCode, if (cut >= 0) cut else text.length).replace(WHITESPACE, " ").trim()
+        val header = if (firstCode < 0) "" else headerText.toString().replace(WHITESPACE, " ").trim()
         return DeclarationShape(header, signature.joinToString(" "), if (withBody) body.joinToString(" ") else null, doc, cut)
     }
 

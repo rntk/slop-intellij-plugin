@@ -1,10 +1,9 @@
 package dev.insight.callgraph
 
 import com.intellij.openapi.application.smartReadAction
+import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
-import com.intellij.psi.PsiDocumentManager
-import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiManager
 import dev.insight.graph.CallGraph
 import dev.insight.graph.CallGraphNode
@@ -24,7 +23,7 @@ internal class StaleSchematicException(message: String) : IllegalStateException(
 internal class ProgressiveSchematic private constructor(
     private val project: Project,
     initial: CallGraphResult,
-    private var stamps: Map<PsiFile, FileStamp>,
+    private var stamps: Map<VirtualFile, FileStamp>,
 ) {
     @Volatile var result: CallGraphResult = initial
         private set
@@ -169,14 +168,23 @@ internal class ProgressiveSchematic private constructor(
             }
 
         // Boundary declarations have already contributed names and offsets, so their files count as read too.
-        private fun fileStamps(result: CallGraphResult): Map<PsiFile, FileStamp> = result.pointers
-            .mapNotNull { it?.element?.containingFile }.distinct().associateWith(::fileStamp)
+        // Keyed by VirtualFile, not PsiFile, so no PSI tree is retained for the life of the tab.
+        private fun fileStamps(result: CallGraphResult): Map<VirtualFile, FileStamp> = result.pointers
+            .mapNotNull { it?.element?.containingFile?.virtualFile }.distinct().associateWith(::fileStamp)
 
-        private fun fileStamp(file: PsiFile) = FileStamp(file.modificationStamp,
-            PsiDocumentManager.getInstance(file.project).getDocument(file)?.modificationStamp)
+        /**
+         * Only cached documents are consulted, so no document is loaded for files nobody has open. A document counts only
+         * while it has unsaved edits: once saved, its text is the file's, and the VirtualFile stamp covers that change.
+         * This keeps a document opened after the snapshot from reading as a change.
+         */
+        private fun fileStamp(file: VirtualFile): FileStamp {
+            val documents = FileDocumentManager.getInstance()
+            val unsaved = documents.getCachedDocument(file)?.takeIf { documents.isDocumentUnsaved(it) }
+            return FileStamp(file.modificationStamp, unsaved?.modificationStamp)
+        }
     }
 
-    private data class FileStamp(val psi: Long, val document: Long?)
+    private data class FileStamp(val file: Long, val unsaved: Long?)
 }
 
 /** The graph facts a schematic is built from, computed once per graph snapshot. */

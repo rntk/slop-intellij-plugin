@@ -3,17 +3,24 @@ package dev.insight.knowledge.ide
 import dev.insight.knowledge.KnowledgePartition
 import dev.insight.agent.ProjectDataPaths
 
-/** Directory names whose content is generated or built, never worth distilling. */
-private val EXCLUDED_DIRS = setOf(
-    "build", "out", "node_modules", ".git", ".gradle", ".idea", ".insight-review-cache", "target", "dist", "generated",
-    "__pycache__", ".venv", "venv", ".svn", ".hg",
+/**
+ * Directory names that are tooling state in any project. Ambiguous names such as `build`, `out`, `target`, `dist` or
+ * `generated` are deliberately absent: they can be legitimate source packages, so [ProjectContentFilter] decides those
+ * through the project model.
+ */
+private val TOOLING_DIRS = setOf(
+    "node_modules", ".git", ".gradle", ".idea", ".insight-review-cache", "__pycache__", ".venv", "venv", ".svn", ".hg",
 )
 
-/** Whether a project-relative [path] lies inside a generated, build or tooling directory. [isDirectory] says whether [path] itself is one. */
+/**
+ * Path-only fallback for code without a project model: whether a project-relative [path] is the plugin's private data or lies
+ * inside a tooling directory. [isDirectory] says whether [path] itself is one. Build output and generated sources are not
+ * recognized here; IDE code decides those with [ProjectContentFilter].
+ */
 internal fun isExcludedPath(path: String, isDirectory: Boolean = false): Boolean {
     if (ProjectDataPaths.isInternal(path)) return true
     val segments = normalizeProjectPath(path).split('/').filter { it.isNotEmpty() }
-    return (if (isDirectory) segments else segments.dropLast(1)).any { it in EXCLUDED_DIRS }
+    return (if (isDirectory) segments else segments.dropLast(1)).any { it in TOOLING_DIRS }
 }
 
 /**

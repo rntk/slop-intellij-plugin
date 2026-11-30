@@ -33,6 +33,23 @@ class ProjectGraphTest : LightJavaCodeInsightFixtureTestCase() {
         assertFalse(overload.id in dispatch.getValue(base.id))
     }
 
+    fun `test a step restarted by a write action builds the same graph as one read action`() {
+        myFixture.addFileToProject("Util.java", "class Util { static int twice(int x) { return x * 2; } }")
+        myFixture.configureByText("Main.java", """
+            class Main {
+                int run() { int local = Util.twice(1); return local + String.valueOf(local).length() + missing(); }
+            }
+        """.trimIndent())
+        val once = ProjectGraphAnalyzer.build(project)
+        // A restarted read action runs the block again after a partial or complete attempt.
+        val stepped = kotlinx.coroutines.runBlocking {
+            ProjectGraphAnalyzer.buildInSteps(project) { block -> block(); block() }
+        }
+        assertEquals(once.graph, stepped.graph)
+        assertEquals(once.occurrences, stepped.occurrences)
+        assertEquals(once.graph.nodes.size, stepped.pointers.size)
+    }
+
     fun `test generic Kotlin overrides resolve substituted signatures`() {
         myFixture.configureByText("Backend.kt", """
             interface Backend<T> { fun reply(value: T) }

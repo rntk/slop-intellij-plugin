@@ -5,12 +5,12 @@ import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.util.TextRange
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiComment
-import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiNameIdentifierOwner
 import com.intellij.psi.PsiNamedElement
 import com.intellij.psi.PsiRecursiveElementWalkingVisitor
+import dev.insight.core.PsiLines
 import dev.insight.graph.CallGraphEdge
 import dev.insight.graph.CallGraphResult
 import dev.insight.graph.CallOccurrence
@@ -237,7 +237,7 @@ object SchematicBuilder {
         val element = explorationSource(declaration)
         val psiFile = element.containingFile ?: return null
         val virtualFile = psiFile.virtualFile ?: return null
-        val document = PsiDocumentManager.getInstance(psiFile.project).getDocument(psiFile) ?: return null
+        val document = PsiLines.document(psiFile)
         val (first, last) = lines(document, element.textRange)
 
         // Functions below the scope fold into declarations; everything between (classes, properties, locals) is read as
@@ -443,7 +443,7 @@ object SchematicBuilder {
     private fun excerpt(result: CallGraphResult, id: Int): String? {
         val element = result.pointers.getOrNull(id)?.element?.takeIf { it.isValid } ?: return null
         val file = element.containingFile ?: return null
-        val document = PsiDocumentManager.getInstance(file.project).getDocument(file) ?: return null
+        val document = PsiLines.document(file)
         val line = document.getLineNumber(element.textOffset.coerceIn(0, document.textLength))
         return document.getText(TextRange(document.getLineStartOffset(line), document.getLineEndOffset(line))).trim()
             .let { if (it.length > EXCERPT) it.take(EXCERPT) + "…" else it }.ifEmpty { null }

@@ -3,8 +3,11 @@ package dev.insight.callgraph
 import dev.insight.context.showElementContext
 
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.ReadAction
+import com.intellij.openapi.application.smartReadAction
+import com.intellij.openapi.components.service
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.editor.EditorFactory
@@ -50,6 +53,13 @@ import java.awt.event.ComponentEvent
 import java.awt.event.InputEvent
 import java.awt.event.MouseEvent
 import java.beans.PropertyChangeListener
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.swing.*
 
 class SourceCallChainFile(val result: CallGraphResult, val chain: SourceCallChain, val rootName: String) :
@@ -111,6 +121,8 @@ internal class SourceCallChainPanel(private val project: Project, private val fi
     private val scroll = JBScrollPane(columns)
     private val panes = hashMapOf<Int, SourceColumn>()
     private var disposed = false
+    /** Resolves symbols off the EDT; cancelled with the panel. */
+    private val scope = project.service<CallGraphService>().scope.let { CoroutineScope(it.coroutineContext + SupervisorJob(it.coroutineContext[Job])) }
     /** Viewport changes are ignored until the view first scrolls to [start], so callers are not loaded first. */
     private var anchored = start == 0
 
@@ -223,12 +235,20 @@ internal class SourceCallChainPanel(private val project: Project, private val fi
     }
 
     /** The application graph symbol referenced at [offset], or else the one declared around it. */
-    private fun symbolAt(document: Document, offset: Int): Int? = ReadAction.compute<Int?, Throwable> {
-        val psi = PsiDocumentManager.getInstance(project).getPsiFile(document) ?: return@compute null
+    private suspend fun symbolAt(document: Document, offset: Int): Int? = smartReadAction(project) {
+        val psi = PsiDocumentManager.getInstance(project).getPsiFile(document) ?: return@smartReadAction null
         val reference = psi.findReferenceAt(offset)
         // A reference to library code or a local variable is not a graph symbol; do not fall back to the enclosing one.
         if (reference != null) reference.resolve()?.let { graphNode(it, enclosing = false) }
         else psi.findElementAt(offset)?.let { graphNode(it, enclosing = true) }
+    }
+
+    /** Finds the symbol at [offset] in smart mode off the EDT, then calls [then] on the EDT unless the panel was disposed. */
+    private fun withSymbolAt(document: Document, offset: Int, then: (Int?) -> Unit) {
+        scope.launch {
+            val target = symbolAt(document, offset)
+            withContext(Dispatchers.EDT) { if (!disposed) then(target) }
+        }
     }
 
     private fun graphNode(element: PsiElement, enclosing: Boolean): Int? {
@@ -271,6 +291,7 @@ internal class SourceCallChainPanel(private val project: Project, private val fi
 
     fun dispose() {
         disposed = true
+        scope.cancel()
         panes.values.forEach { it.release() }
     }
 
@@ -404,16 +425,19 @@ internal class SourceCallChainPanel(private val project: Project, private val fi
         private fun installSymbolActions(viewer: EditorEx) {
             viewer.installPopupHandler { event ->
                 val mouse = event.mouseEvent
-                symbolMenu(symbolAt(viewer.document, event.offset), id).show(mouse.component, mouse.x, mouse.y)
+                val component = mouse.component
+                val x = mouse.x
+                val y = mouse.y
+                withSymbolAt(viewer.document, event.offset) { target -> if (component.isShowing) symbolMenu(target, id).show(component, x, y) }
                 true
             }
             viewer.addEditorMouseListener(object : EditorMouseListener {
                 override fun mouseClicked(event: EditorMouseEvent) {
                     val mouse = event.mouseEvent
                     if (mouse.button != MouseEvent.BUTTON1 || (mouse.modifiersEx and (InputEvent.CTRL_DOWN_MASK or InputEvent.META_DOWN_MASK)) == 0) return
-                    val target = symbolAt(viewer.document, event.offset) ?: return
+                    // The target is not known yet, so the click is consumed whenever the modifiers match.
                     event.consume()
-                    show(chain.add(index, target, id), target)
+                    withSymbolAt(viewer.document, event.offset) { target -> if (target != null) show(chain.add(index, target, id), target) }
                 }
             })
         }

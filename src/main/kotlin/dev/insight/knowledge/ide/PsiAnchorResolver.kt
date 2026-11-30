@@ -23,7 +23,7 @@ import dev.insight.knowledge.AnchorState
  * Fingerprints are structural, so edits that change no meaning do not flag drift:
  *  - FILE: hash of the sorted declaration signatures (nested types fold in their members), ignoring comments, formatting and
  *    function bodies. A file without declarations (Markdown, XML, ...) hashes its whitespace-normalized text.
- *  - DIRECTORY: hash of the sorted direct entries, each as its name plus, for a file, its FILE fingerprint (at most
+ *  - DIRECTORY: hash of the sorted direct entries that pass [ProjectContentFilter] (no excluded, generated or ignored ones), each as its name plus, for a file, its FILE fingerprint (at most
  *    [MAX_DIRECTORY_ENTRIES] entries; subdirectories contribute their names only).
  *  - SYMBOL / ENTRYPOINT: hash of the declaration's signature and, for a function or property, its body tokens; for a class,
  *    of its signature and its sorted member signatures. Comments, doc comments and formatting are ignored.
@@ -48,7 +48,8 @@ class PsiAnchorResolver(private val project: Project) : AnchorResolver {
 
     internal fun resolveDirectoryNow(ref: String): AnchorState {
         val directory = ProjectPaths.find(project, ref)?.takeIf { it.isDirectory } ?: return AnchorState.Gone
-        val entries = directory.children.filter { ProjectPaths.contains(project, it) }.sortedBy { it.name }.take(MAX_DIRECTORY_ENTRIES).map { child ->
+        val filter = ProjectContentFilter(project)
+        val entries = directory.children.filter(filter::accepts).sortedBy { it.name }.take(MAX_DIRECTORY_ENTRIES).map { child ->
             when {
                 child.isDirectory -> child.name + "/"
                 else -> child.name + ":" + fileFingerprint(child)

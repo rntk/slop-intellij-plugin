@@ -1,12 +1,16 @@
 package dev.insight.callgraph
 
+import com.intellij.openapi.application.smartReadAction
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.openapi.util.TextRange
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.*
+import dev.insight.core.PsiLines
 import dev.insight.graph.CallGraph
 import dev.insight.graph.CallGraphEdge
+import dev.insight.graph.CallGraphNode
 import dev.insight.graph.CallGraphResult
 import dev.insight.graph.CallOccurrence
 import dev.insight.graph.CallOperation
@@ -19,7 +23,7 @@ object ProjectGraphAnalyzer {
     private val supports get() = CallGraphLanguageSupport.EP_NAME.extensionList
 
     /** Candidates kept for a call the user resolves by picking one; see [CallOccurrence.choices]. */
-    private const val MAX_CHOICES = 40
+    internal const val MAX_CHOICES = 40
 
     fun declarations(file: PsiFile): List<PsiElement> {
         if (supports.none { it.supportsFile(file) }) return emptyList()
@@ -79,15 +83,15 @@ object ProjectGraphAnalyzer {
             override fun visitElement(element: PsiElement) {
                 ProgressManager.checkCanceled()
                 if (element is PsiComment) return
-                if (lineRange != null &&
-                    (element.textRange.endOffset <= lineRange.startOffset || element.textRange.startOffset >= lineRange.endOffset)) return
+                val bounds = element.textRange
+                if (lineRange != null && (bounds.endOffset <= lineRange.startOffset || bounds.startOffset >= lineRange.endOffset)) return
                 if (foldFunctions && element !== scope && kind(element) == SymbolKind.FUNCTION) {
                     headlineReferences(element) { target -> emit(element, source(target), RelationKind.REFERENCE, element) }
                     return
                 }
                 val inRange = lineRange == null || element.textOffset in lineRange.startOffset..lineRange.endOffset
                 if (inRange && element !== file && kind(element) != null) emit(owner(element.parent), element, RelationKind.CONTAINS, element)
-                if (inRange) {
+                if (inRange && kind(element) == SymbolKind.FUNCTION) {
                     for (method in supports.flatMap { it.superMethods(element) }) {
                         emit(element, source(method), RelationKind.INHERITS, element)
                     }
@@ -99,7 +103,7 @@ object ProjectGraphAnalyzer {
                     context = context.parent
                 }
                 val from = if (relation == RelationKind.IMPORT) file else owner(element)
-                val call = if (lineRange == null || element.textRange.startOffset in lineRange.startOffset until lineRange.endOffset)
+                val call = if (lineRange == null || bounds.startOffset in lineRange.startOffset until lineRange.endOffset)
                     supports.firstNotNullOfOrNull { it.callSite(element) } else null
                 if (call != null) {
                     occurrence(from, element, call)
@@ -125,10 +129,11 @@ object ProjectGraphAnalyzer {
 
     /** Only the line displayed for a folded declaration; never resolve calls or visit hidden body lines. */
     private fun headlineReferences(declaration: PsiElement, emit: (PsiElement) -> Unit) {
-        val document = PsiDocumentManager.getInstance(declaration.project).getDocument(declaration.containingFile) ?: return
-        val line = document.getLineNumber(declaration.textOffset.coerceIn(0, document.textLength))
-        val start = document.getLineStartOffset(line)
-        val end = document.getLineEndOffset(line)
+        // Lines come from the PSI's own text so they match its offsets even when the document is not committed.
+        val file = declaration.containingFile ?: return
+        val line = PsiLines.lineOf(file, declaration.textOffset)
+        val start = PsiLines.lineStart(file, line)
+        val end = PsiLines.lineEnd(file, line)
         declaration.accept(object : PsiRecursiveElementWalkingVisitor() {
             override fun visitElement(element: PsiElement) {
                 ProgressManager.checkCanceled()
@@ -165,12 +170,13 @@ object ProjectGraphAnalyzer {
 
     private fun shownLineRange(element: PsiElement): TextRange? {
         val file = element.containingFile ?: return null
-        val document = PsiDocumentManager.getInstance(file.project).getDocument(file) ?: return null
-        val start = element.textRange.startOffset.coerceIn(0, document.textLength)
-        val end = (element.textRange.endOffset - 1).coerceIn(start, document.textLength)
-        val first = document.getLineNumber(start)
-        val last = document.getLineNumber(end)
-        return TextRange(document.getLineStartOffset(first), document.getLineEndOffset(last))
+        val range = element.textRange
+        val textLength = file.viewProvider.contents.length
+        val start = range.startOffset.coerceIn(0, textLength)
+        val end = (range.endOffset - 1).coerceIn(start, textLength)
+        val first = PsiLines.lineOf(file, start)
+        val last = PsiLines.lineOf(file, end)
+        return TextRange(PsiLines.lineStart(file, first), PsiLines.lineEnd(file, last))
     }
 
     internal fun shownContainer(element: PsiElement, lineRange: TextRange): PsiElement {
@@ -188,127 +194,228 @@ object ProjectGraphAnalyzer {
         return container
     }
 
+    /** Supported, non-internal project content files sorted by path; parses nothing. Read action only. */
+    internal fun projectFiles(project: Project): List<VirtualFile> {
+        val manager = PsiManager.getInstance(project)
+        val files = mutableListOf<VirtualFile>()
+        ProjectFileIndex.getInstance(project).iterateContent { virtualFile ->
+            ProgressManager.checkCanceled()
+            // Each language support decides which parsed files it covers; binary files are never parsed.
+            if (!virtualFile.isDirectory && !virtualFile.fileType.isBinary && !ProjectDataPaths.isInternal(virtualFile.path) &&
+                manager.findFile(virtualFile)?.let { file -> supports.any { it.supportsFile(file) } } == true) files += virtualFile
+            true
+        }
+        return files.sortedBy { it.path }
+    }
+
+    /**
+     * The application graph with each file read and resolved in its own [read] action, so a write action restarts one
+     * file rather than the whole build, and no parsed tree is kept between files.
+     */
+    suspend fun buildInSteps(project: Project, progress: (String) -> Unit = {},
+        read: suspend (() -> Unit) -> Unit = { block -> smartReadAction(project) { block() } }): CallGraphResult {
+        progress("Finding supported project files")
+        var paths = emptyList<VirtualFile>()
+        read { paths = projectFiles(project) }
+        val builder = ProjectGraphBuilder(project)
+        val manager = PsiManager.getInstance(project)
+        suspend fun step(file: VirtualFile, action: (PsiFile) -> Unit) {
+            val checkpoint = builder.checkpoint()
+            read {
+                // A restarted read action repeats the step from the same state.
+                builder.rollback(checkpoint)
+                file.takeIf { it.isValid }?.let(manager::findFile)?.let(action)
+            }
+        }
+        for (file in paths) {
+            progress("Reading declarations: ${file.path}")
+            step(file, builder::addDeclarations)
+        }
+        paths.forEachIndexed { index, file ->
+            progress("Resolving references (${index + 1}/${paths.size}): ${file.path}")
+            step(file) { builder.resolve(it) }
+        }
+        progress("Finalizing graph: ${builder.size} symbols")
+        return builder.finish()
+    }
+
     private fun buildFiles(project: Project, selectedFiles: List<PsiFile>?, scope: PsiElement? = null,
         declarationsOnly: Boolean = false, foldFunctions: Boolean = true, lineRange: TextRange? = null,
         progress: (String) -> Unit = {}): CallGraphResult {
         progress("Finding supported project files")
         val manager = PsiManager.getInstance(project)
-        val files = mutableListOf<PsiFile>()
-        if (selectedFiles != null) files.addAll(selectedFiles.filter { file ->
+        val files = selectedFiles?.filter { file ->
             val virtual = file.virtualFile
             (virtual == null || !ProjectDataPaths.isInternal(virtual.path)) && supports.any { it.supportsFile(file) }
-        })
-        else ProjectFileIndex.getInstance(project).iterateContent { virtualFile ->
-            ProgressManager.checkCanceled()
-            // Each language support decides which parsed files it covers; binary files are never parsed.
-            if (!virtualFile.isDirectory && !virtualFile.fileType.isBinary && !ProjectDataPaths.isInternal(virtualFile.path)) {
-                manager.findFile(virtualFile)?.takeIf { file -> supports.any { it.supportsFile(file) } }?.let(files::add)
-            }
-            true
-        }
-        val elements = files.sortedBy { it.virtualFile.path }.flatMap { file ->
+        } ?: projectFiles(project).mapNotNull(manager::findFile)
+        val builder = ProjectGraphBuilder(project, selectedFiles != null, foldFunctions, lineRange)
+        for (file in files.sortedBy { it.virtualFile.path }) {
             progress("Reading declarations: ${file.virtualFile.path}")
-            declarations(file)
-        }.toMutableList()
-        val ids = elements.mapIndexedNotNull { id, element -> key(element)?.let { it to id } }.toMap().toMutableMap()
-        val filesByDirectory = files.groupBy({ it.virtualFile.parent?.path }) { key(it)?.let(ids::get) }
-            .mapValues { (_, fileIds) -> fileIds.filterNotNull() }
-        val edges = linkedSetOf<CallGraphEdge>()
-        val occurrences = mutableListOf<CallOccurrence>()
-        val unresolved = mutableMapOf<Int, String>()
-        fun targetId(element: PsiElement, boundary: Boolean = false): Int? {
-            val target = source(element)
-            key(target)?.let(ids::get)?.let { return it }
-            // Implicit constructors may have no declaration node; use their source class.
-            if (!boundary && kind(target) == null) {
-                var parent = target.parent
-                while (parent != null && parent !is PsiFile) {
-                    key(parent)?.let(ids::get)?.let { return it }
-                    parent = parent.parent
-                }
-            }
-            if (!boundary || !target.isValid) return null
-            val path = target.containingFile?.virtualFile?.path ?: return null
-            val targetKey = Triple(path, target.textOffset, kind(target) ?: SymbolKind.SYMBOL)
-            ids[targetKey]?.let { return it }
-            val id = elements.size
-            elements += target
-            ids[targetKey] = id
-            // Retain the declaration's owners, without scanning sibling declarations or library bodies.
-            if (target !is PsiFile) generateSequence(target.parent) { it.parent }.firstOrNull { kind(it) != null }?.let { parent ->
-                targetId(parent, boundary = true)?.let { edges += CallGraphEdge(it, id, RelationKind.CONTAINS) }
-            }
-            return id
-        }
-        // Containment is available before any branch needs reference resolution.
-        if (selectedFiles != null) elements.toList().forEach { element ->
-            if (element !is PsiFile) {
-                val parent = generateSequence(element.parent) { it.parent }.firstOrNull { kind(it) != null }
-                val from = parent?.let(::key)?.let(ids::get)
-                val to = key(element)?.let(ids::get)
-                if (from != null && to != null) edges += CallGraphEdge(from, to, RelationKind.CONTAINS)
-            }
+            builder.addDeclarations(file)
         }
         if (!declarationsOnly) files.forEachIndexed { index, file ->
             progress("Resolving references (${index + 1}/${files.size}): ${file.virtualFile.path}")
-            relationsWithSites(file, occurrence = { from, site, resolution ->
-                val owner = key(from)?.let(ids::get) ?: return@relationsWithSites
-                val scopeElement = generateSequence(site.parent) { it.parent }.firstOrNull {
-                    it is PsiFile || kind(it) in setOf(SymbolKind.FUNCTION, SymbolKind.CLASS)
-                } ?: file
-                val scope = key(scopeElement)?.let(ids::get) ?: owner
-                val targets = resolution.targets.mapNotNull { targetId(it, boundary = true) }.distinct()
-                fun bindings(expression: PsiElement?) = expression?.navigationReferences().orEmpty()
-                    .flatMap(::resolveTargets).mapNotNull { targetId(it, boundary = true) }.distinct()
-                val receivers = bindings(resolution.receiver)
-                val bindings = bindings(resolution.callee)
-                // A call through a callable value (parameter, property, variable) continues at that binding, like Go to Declaration.
-                val held = if (targets.isEmpty()) bindings.filter { elements[it] !is PsiFile } else emptyList()
-                // Too generic to link, but the user may pick one; project declarations first, bounded so names like `get` stay cheap.
-                val choices = if (targets.isEmpty()) resolution.choices.sortedByDescending { CallGraphAnalyzer.isInProject(project, it) }
-                    .take(MAX_CHOICES).mapNotNull { targetId(it, boundary = true) }.distinct() else emptyList()
-                val missing = if (targets.isEmpty() && held.isEmpty()) elements.size.also { id ->
-                    elements += site
-                    unresolved[id] = resolution.callee.text.take(200)
-                    edges += CallGraphEdge(owner, id, RelationKind.CONTAINS)
-                } else null
-                val record = CallOccurrence(owner, scope, file.virtualFile.path, site.textRange.startOffset,
-                    site.textRange.endOffset, resolution.callee.text.take(200), site.text.take(600), resolution.operation,
-                    targets, missing, resolution.receiver?.text?.take(200), receivers, bindings,
-                    CallSiteAnalyzer.frames(site, scopeElement), resolution.receiverType,
-                    if (targets.isEmpty() && resolution.targets.isNotEmpty())
-                        "Implementation unknown: the IDE returned candidates without navigable source declarations." else null,
-                    resolution.byName, held, choices)
-                occurrences += record
-                val relation = if (resolution.operation == CallOperation.INVOKE) RelationKind.CALL else RelationKind.REFERENCE
-                record.displayTargets.forEach { edges += CallGraphEdge(owner, it, relation) }
-            }, scope = scope ?: file, foldFunctions = selectedFiles != null && foldFunctions, lineRange = lineRange) { from, to, relation, _ ->
-                val fromId = key(from)?.let(ids::get)
-                // Package imports (for example Go) resolve to a directory: link every graph file directly inside it.
-                val toIds = if (to is PsiDirectory) filesByDirectory[to.virtualFile.path].orEmpty()
-                    else listOfNotNull(targetId(to, boundary = selectedFiles != null))
-                if (fromId != null) toIds.forEach { edges += CallGraphEdge(fromId, it, relation) }
-            }
+            builder.resolve(file, scope ?: file)
         }
-        progress("Finalizing graph: ${elements.size} symbols")
-        val calls = edges.filter { it.kind == RelationKind.CALL }.mapTo(hashSetOf()) { it.caller to it.callee }
-        edges.removeIf { it.kind == RelationKind.REFERENCE && (it.caller to it.callee) in calls }
-        val pointers = SmartPointerManager.getInstance(project)
-        val nodes = elements.mapIndexed { id, element ->
-            val type = kind(element) ?: SymbolKind.SYMBOL
-            var level = 0
-            var parent = element.parent
-            while (parent != null) {
-                if (kind(parent) != null) level++
+        progress("Finalizing graph: ${builder.size} symbols")
+        return builder.finish()
+    }
+}
+
+/**
+ * Accumulates a graph file by file, holding plain node data and smart pointers rather than PSI, so steps can run in
+ * separate read actions. A step interrupted by a write action is [rollback]ed to its [checkpoint] and repeated.
+ * [selected] keeps boundary declarations outside the analyzed files and folds functions when [foldFunctions].
+ */
+internal class ProjectGraphBuilder(private val project: Project, private val selected: Boolean = false,
+    private val foldFunctions: Boolean = true, private val lineRange: TextRange? = null) {
+    private val analyzer = ProjectGraphAnalyzer
+    private val pointerManager = SmartPointerManager.getInstance(project)
+    private val nodes = mutableListOf<CallGraphNode>()
+    private val pointers = mutableListOf<SmartPsiElementPointer<PsiElement>>()
+    private val isFile = mutableListOf<Boolean>()
+    private val ids = hashMapOf<Triple<String, Int, SymbolKind>, Int>()
+    /** Each [ids] assignment with the id it replaced, so a rollback can restore it. */
+    private val idLog = mutableListOf<Pair<Triple<String, Int, SymbolKind>, Int?>>()
+    private val edges = linkedSetOf<CallGraphEdge>()
+    private val edgeLog = mutableListOf<CallGraphEdge>()
+    private val occurrences = mutableListOf<CallOccurrence>()
+    /** Analyzed file ids with their directory, for package imports that resolve to a directory. */
+    private val analyzedFiles = mutableListOf<Pair<String?, Int>>()
+    private val filesByDirectory by lazy { analyzedFiles.groupBy({ it.first }) { it.second } }
+
+    data class Checkpoint(val nodes: Int, val ids: Int, val edges: Int, val occurrences: Int, val files: Int)
+
+    val size get() = nodes.size
+
+    fun checkpoint() = Checkpoint(nodes.size, idLog.size, edgeLog.size, occurrences.size, analyzedFiles.size)
+
+    fun rollback(checkpoint: Checkpoint) {
+        while (pointers.size > checkpoint.nodes) pointerManager.removePointer(pointers.removeAt(pointers.lastIndex))
+        while (nodes.size > checkpoint.nodes) { nodes.removeAt(nodes.lastIndex); isFile.removeAt(isFile.lastIndex) }
+        while (idLog.size > checkpoint.ids) {
+            val (key, previous) = idLog.removeAt(idLog.lastIndex)
+            if (previous == null) ids.remove(key) else ids[key] = previous
+        }
+        while (edgeLog.size > checkpoint.edges) edges.remove(edgeLog.removeAt(edgeLog.lastIndex))
+        while (occurrences.size > checkpoint.occurrences) occurrences.removeAt(occurrences.lastIndex)
+        while (analyzedFiles.size > checkpoint.files) analyzedFiles.removeAt(analyzedFiles.lastIndex)
+    }
+
+    private fun edge(edge: CallGraphEdge) { if (edges.add(edge)) edgeLog += edge }
+
+    private fun assign(key: Triple<String, Int, SymbolKind>, id: Int) { idLog += key to ids.put(key, id) }
+
+    /** Describes [element] now, while it is readable, and keeps only a pointer to it. */
+    private fun register(element: PsiElement, key: Triple<String, Int, SymbolKind>? = analyzer.key(element),
+        unresolved: String? = null): Int {
+        val id = nodes.size
+        val type = analyzer.kind(element) ?: SymbolKind.SYMBOL
+        var level = 0
+        var parent = element.parent
+        while (parent != null) {
+            if (analyzer.kind(parent) != null) level++
+            parent = parent.parent
+        }
+        val node = CallGraphAnalyzer.describe(project, element, id, level).copy(kind = type, filePath = element.containingFile?.virtualFile?.path)
+        nodes += when {
+            unresolved != null -> node.copy(name = unresolved, kind = SymbolKind.SYMBOL, inProject = false, unresolved = true)
+            // Some languages present files as module names (Python shows `util` for util.py); always show the file name.
+            element is PsiFile -> node.copy(name = element.name)
+            !node.inProject -> node.copy(signature = element.text.take(400).substringBefore('\n').trim())
+            else -> node
+        }
+        isFile += element is PsiFile
+        pointers += pointerManager.createSmartPsiElementPointer(element)
+        key?.let { assign(it, id) }
+        return id
+    }
+
+    private fun id(element: PsiElement) = analyzer.key(element)?.let(ids::get)
+
+    /** Registers the declarations of [file]; every file must be added before any is [resolve]d. */
+    fun addDeclarations(file: PsiFile) {
+        val declarations = analyzer.declarations(file)
+        declarations.forEach { register(it) }
+        id(file)?.let { analyzedFiles += file.virtualFile?.parent?.path to it }
+        // Containment is available before any branch needs reference resolution.
+        if (selected) for (element in declarations) {
+            if (element is PsiFile) continue
+            val parent = generateSequence(element.parent) { it.parent }.firstOrNull { analyzer.kind(it) != null }
+            val from = parent?.let(::id)
+            val to = id(element)
+            if (from != null && to != null) edge(CallGraphEdge(from, to, RelationKind.CONTAINS))
+        }
+    }
+
+    private fun targetId(element: PsiElement, boundary: Boolean = false): Int? {
+        val target = analyzer.source(element)
+        id(target)?.let { return it }
+        // Implicit constructors may have no declaration node; use their source class.
+        if (!boundary && analyzer.kind(target) == null) {
+            var parent = target.parent
+            while (parent != null && parent !is PsiFile) {
+                id(parent)?.let { return it }
                 parent = parent.parent
             }
-            val node = CallGraphAnalyzer.describe(project, element, id, level).copy(kind = type, filePath = element.containingFile?.virtualFile?.path)
-            unresolved[id]?.let { return@mapIndexed node.copy(name = it, kind = SymbolKind.SYMBOL, inProject = false, unresolved = true) }
-            // Some languages present files as module names (Python shows `util` for util.py); always show the file name.
-            if (element is PsiFile) node.copy(name = element.name)
-            else if (!node.inProject) node.copy(signature = element.text.take(400).substringBefore('\n').trim()) else node
         }
-        return CallGraphResult(CallGraph(nodes, edges, false, projectGraph = true),
-            elements.map { pointers.createSmartPsiElementPointer(it) }, occurrences)
+        if (!boundary || !target.isValid) return null
+        val path = target.containingFile?.virtualFile?.path ?: return null
+        val targetKey = Triple(path, target.textOffset, analyzer.kind(target) ?: SymbolKind.SYMBOL)
+        ids[targetKey]?.let { return it }
+        val id = register(target, targetKey)
+        // Retain the declaration's owners, without scanning sibling declarations or library bodies.
+        if (target !is PsiFile) generateSequence(target.parent) { it.parent }.firstOrNull { analyzer.kind(it) != null }?.let { parent ->
+            targetId(parent, boundary = true)?.let { edge(CallGraphEdge(it, id, RelationKind.CONTAINS)) }
+        }
+        return id
+    }
+
+    /** Resolves the references and calls of [file] within [scope]. */
+    fun resolve(file: PsiFile, scope: PsiElement = file) {
+        analyzer.relationsWithSites(file, occurrence = { from, site, resolution ->
+            val owner = id(from) ?: return@relationsWithSites
+            val scopeElement = generateSequence(site.parent) { it.parent }.firstOrNull {
+                it is PsiFile || analyzer.kind(it) in setOf(SymbolKind.FUNCTION, SymbolKind.CLASS)
+            } ?: file
+            val scopeId = id(scopeElement) ?: owner
+            val targets = resolution.targets.mapNotNull { targetId(it, boundary = true) }.distinct()
+            fun bindings(expression: PsiElement?) = expression?.navigationReferences().orEmpty()
+                .flatMap(::resolveTargets).mapNotNull { targetId(it, boundary = true) }.distinct()
+            val receivers = bindings(resolution.receiver)
+            val bindings = bindings(resolution.callee)
+            // A call through a callable value (parameter, property, variable) continues at that binding, like Go to Declaration.
+            val held = if (targets.isEmpty()) bindings.filter { !isFile[it] } else emptyList()
+            // Too generic to link, but the user may pick one; project declarations first, bounded so names like `get` stay cheap.
+            val choices = if (targets.isEmpty()) resolution.choices.sortedByDescending { CallGraphAnalyzer.isInProject(project, it) }
+                .take(ProjectGraphAnalyzer.MAX_CHOICES).mapNotNull { targetId(it, boundary = true) }.distinct() else emptyList()
+            val missing = if (targets.isEmpty() && held.isEmpty()) {
+                register(site, key = null, unresolved = resolution.callee.text.take(200))
+                    .also { edge(CallGraphEdge(owner, it, RelationKind.CONTAINS)) }
+            } else null
+            val record = CallOccurrence(owner, scopeId, file.virtualFile.path, site.textRange.startOffset,
+                site.textRange.endOffset, resolution.callee.text.take(200), site.text.take(600), resolution.operation,
+                targets, missing, resolution.receiver?.text?.take(200), receivers, bindings,
+                CallSiteAnalyzer.frames(site, scopeElement), resolution.receiverType,
+                if (targets.isEmpty() && resolution.targets.isNotEmpty())
+                    "Implementation unknown: the IDE returned candidates without navigable source declarations." else null,
+                resolution.byName, held, choices)
+            occurrences += record
+            val relation = if (resolution.operation == CallOperation.INVOKE) RelationKind.CALL else RelationKind.REFERENCE
+            record.displayTargets.forEach { edge(CallGraphEdge(owner, it, relation)) }
+        }, scope = scope, foldFunctions = selected && foldFunctions, lineRange = lineRange) { from, to, relation, _ ->
+            val fromId = id(from)
+            // Package imports (for example Go) resolve to a directory: link every graph file directly inside it.
+            val toIds = if (to is PsiDirectory) filesByDirectory[to.virtualFile.path].orEmpty()
+                else listOfNotNull(targetId(to, boundary = selected))
+            if (fromId != null) toIds.forEach { edge(CallGraphEdge(fromId, it, relation)) }
+        }
+    }
+
+    /** The graph so far; needs no read action. */
+    fun finish(): CallGraphResult {
+        val calls = edges.filter { it.kind == RelationKind.CALL }.mapTo(hashSetOf()) { it.caller to it.callee }
+        val kept = edges.filterTo(linkedSetOf()) { it.kind != RelationKind.REFERENCE || (it.caller to it.callee) !in calls }
+        return CallGraphResult(CallGraph(nodes.toList(), kept, false, projectGraph = true), pointers.toList(), occurrences.toList())
     }
 }

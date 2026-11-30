@@ -58,11 +58,20 @@ class PartitionTreeTest {
         assertTrue(partitionFiles(emptyList(), 3).isEmpty())
     }
 
-    @Test fun `generated and build directories are excluded`() {
-        assertTrue(isExcludedPath("build/classes/X.class"))
+    @Test fun `tooling directories are excluded by name`() {
+        assertTrue(isExcludedPath(".git/config"))
         assertTrue(isExcludedPath("app/node_modules/x/index.js"))
-        assertTrue(isExcludedPath("generated", isDirectory = true))
+        assertTrue(isExcludedPath(".gradle", isDirectory = true))
+        assertTrue(isExcludedPath("pkg/__pycache__/x.pyc"))
         assertFalse(isExcludedPath("src/main/Build.kt"))
         assertFalse(isExcludedPath("build"))
+    }
+
+    @Test fun `source packages named like build output are not excluded by name`() {
+        assertFalse(isExcludedPath("src/main/kotlin/com/acme/build/Pipeline.kt"))
+        assertFalse(isExcludedPath("src/main/kotlin/com/acme/build", isDirectory = true))
+        assertFalse(isExcludedPath("build/classes/X.class"))
+        assertFalse(isExcludedPath("generated", isDirectory = true))
+        for (name in listOf("out", "target", "dist", "generated")) assertFalse(isExcludedPath("a/$name/X.kt"))
     }
 }

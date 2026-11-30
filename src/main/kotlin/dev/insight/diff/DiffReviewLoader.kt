@@ -10,6 +10,7 @@ import com.intellij.openapi.vcs.VcsException
 import com.intellij.openapi.vcs.changes.BinaryContentRevision
 import com.intellij.openapi.vcs.changes.ChangeListManager
 import com.intellij.openapi.vcs.changes.ContentRevision
+import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
 import dev.insight.callgraph.DiffService
 import dev.insight.agent.ProjectDataPaths
@@ -58,7 +59,7 @@ internal class DiffReviewLoader(private val project: Project) {
         }.toMutableList()
         for (virtual in untracked.filter { it.path in includedUntracked }) {
             currentCoroutineContext().ensureActive()
-            files += file(virtual.path, null, "untracked", "", workingText(virtual) { StringUtil.convertLineSeparators(String(virtual.contentsToByteArray(), virtual.charset)) },
+            files += file(virtual.path, null, "untracked", "", workingText(virtual) { StringUtil.convertLineSeparators(VfsUtilCore.loadText(virtual)) },
                 diskVersion(virtual), comparison)
         }
         return ReviewSnapshot(files.sortedBy { it.path }, untracked.map { UntrackedFile(relative(it.path), it.path) }.sortedBy { it.path }, comparison)
