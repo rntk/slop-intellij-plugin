@@ -359,7 +359,6 @@ internal class NoteCanvas(
     internal fun focusCharts() { focusCard(CanvasTabKey.Charts) }
     internal fun focusErrorHandling() { focusCard(CanvasTabKey.ErrorHandling) }
     internal fun focusReportViewer() { focusCard(CanvasTabKey.ReportViewer) }
-    internal fun focusKnowledge() { focusCard(CanvasTabKey.Knowledge) }
     internal fun focusGrouping() { focusCard(CanvasTabKey.Grouping) }
 
     internal fun focusWords() { focusCard(CanvasTabKey.Words) }
@@ -411,7 +410,6 @@ internal class NoteCanvas(
         CanvasTabKey.Words, CanvasTabKey.Semantic, CanvasTabKey.Moves -> key.toString()
         CanvasTabKey.Wall -> vocabulary.wallName
         CanvasTabKey.Walkthrough -> "Walkthrough"
-        CanvasTabKey.Knowledge -> "Knowledge"
         CanvasTabKey.Explanation -> if (explanation?.running == true) "Explaining…" else "Explanation"
         CanvasTabKey.SymbolFlow -> "Symbol flow"
         is ReviewNoteKey -> {
@@ -1083,7 +1081,7 @@ internal class NoteCanvas(
     private fun refreshCard(key: CanvasTabKey) {
         if (key !in cards) return
         val card = when (key) {
-            CanvasTabKey.Words, CanvasTabKey.Semantic, CanvasTabKey.Moves, CanvasTabKey.Wall, CanvasTabKey.Walkthrough, CanvasTabKey.Knowledge ->
+            CanvasTabKey.Words, CanvasTabKey.Semantic, CanvasTabKey.Moves, CanvasTabKey.Wall, CanvasTabKey.Walkthrough ->
                 extension?.card(key, snapshotCards)
             CanvasTabKey.Topics -> topics?.let(::topicsCard)
             CanvasTabKey.Grouping -> grouping?.let(::groupingCard)

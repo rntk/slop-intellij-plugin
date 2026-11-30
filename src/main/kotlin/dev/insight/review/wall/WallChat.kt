@@ -21,6 +21,7 @@ import dev.insight.chat.ChatMessageCard
 import dev.insight.chat.ChatSession
 import dev.insight.chat.ChatToolRow
 import dev.insight.chat.ChatTranscriptPanel
+import dev.insight.chat.containWheel
 import dev.insight.chat.isScrollAtBottom
 import dev.insight.review.ui.LinkedTextNavigator
 import dev.insight.review.ui.LinkedTextPane
@@ -215,6 +216,7 @@ internal class WallChatPanel(
     }
     private val transcript = ChatTranscriptPanel(JBUI.scale(6))
     private val scroll = JBScrollPane(transcript).apply {
+        containWheel()
         border = JBUI.Borders.customLine(JBColor.border(), 1, 0, 1, 0)
         horizontalScrollBarPolicy = JBScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED
         isOpaque = false
@@ -271,7 +273,7 @@ internal class WallChatPanel(
         add(scroll, BorderLayout.CENTER)
         add(JPanel(BorderLayout(0, JBUI.scale(4))).apply {
             isOpaque = false
-            add(JBScrollPane(input).apply { border = JBUI.Borders.customLine(JBColor.border(), 1) }, BorderLayout.CENTER)
+            add(JBScrollPane(input).apply { border = JBUI.Borders.customLine(JBColor.border(), 1); containWheel() }, BorderLayout.CENTER)
             add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
                 isOpaque = false
                 add(status, BorderLayout.CENTER)

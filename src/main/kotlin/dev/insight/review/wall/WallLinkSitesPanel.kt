@@ -6,6 +6,7 @@ import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.chat.containWheel
 import java.awt.BorderLayout
 import java.awt.Dimension
 import java.awt.Point
@@ -42,6 +43,7 @@ internal class WallLinkSitesPanel(
         isOpaque = false
         viewport.isOpaque = false
         horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
+        containWheel()
     }
 
     init {

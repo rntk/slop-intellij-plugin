@@ -55,10 +55,8 @@ class GitReviewDiffTest : BasePlatformTestCase() {
             write("old.txt", "rename me\n")
             write("deleted.txt", "delete me\n")
             Files.createDirectories(directory.resolve(".insight/canvas-sessions"))
-            Files.createDirectories(directory.resolve(".insight/knowledge"))
             write("going-private.txt", "moving out of view\n")
             write(".insight/canvas-sessions/coming-public.txt", "moving into view\n")
-            write(".insight/knowledge/ledger.jsonl", "ledger before\n")
             git("add", ".")
             git("commit", "-m", "base")
             val baseId = git("rev-parse", "HEAD")
@@ -70,7 +68,6 @@ class GitReviewDiffTest : BasePlatformTestCase() {
             git("mv", "old.txt", "renamed.txt")
             git("mv", "going-private.txt", ".insight/canvas-sessions/now-private.txt")
             git("mv", ".insight/canvas-sessions/coming-public.txt", "now-public.txt")
-            write(".insight/knowledge/ledger.jsonl", "ledger after\n")
             git("rm", "deleted.txt")
             git("add", ".")
             git("commit", "-m", "topic")
@@ -116,8 +113,6 @@ class GitReviewDiffTest : BasePlatformTestCase() {
                     assertEquals("", movedToPublic.before)
                     assertEquals("moving into view\n", movedToPublic.after)
                     assertFalse(direct.files.any { ".insight/canvas-sessions/" in it.path })
-                    assertEquals("ledger before\n", direct.named("ledger.jsonl").before)
-                    assertEquals("ledger after\n", direct.named("ledger.jsonl").after)
                     assertEquals(topicId, direct.comparison.targetRevision)
 
                     val branch = withContext(Dispatchers.IO) { loader.load(emptySet(), request.copy(mode = ReviewDiffMode.MERGE_BASE)) }

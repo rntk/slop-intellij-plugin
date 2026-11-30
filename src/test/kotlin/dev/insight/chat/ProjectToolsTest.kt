@@ -81,16 +81,14 @@ class ProjectToolsTest : BasePlatformTestCase() {
         val directory = Files.createTempDirectory("insight-private-links")
         try {
             val sessions = Files.createDirectories(directory.resolve(".insight/canvas-sessions"))
-            val knowledge = Files.createDirectories(directory.resolve(".insight/knowledge"))
-            val ledger = Files.writeString(knowledge.resolve("ledger.jsonl"), "private-token")
-            Files.writeString(sessions.resolve("session.txt"), "private-token")
-            Files.createSymbolicLink(directory.resolve("ledger-alias.txt"), ledger)
+            val session = Files.writeString(sessions.resolve("session.txt"), "private-token")
+            Files.createSymbolicLink(directory.resolve("session-alias.txt"), session)
             Files.createSymbolicLink(directory.resolve("sessions-alias"), sessions)
             val root = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(directory)!!
             root.refresh(false, true)
             PsiTestUtil.addContentRoot(module, root)
             try {
-                for (path in listOf("ledger-alias.txt", "sessions-alias/session.txt")) {
+                for (path in listOf("session-alias.txt", "sessions-alias/session.txt")) {
                     assertTrue(invalid("read_file", """{"path":"$path"}""").contains("private Insight data"))
                 }
                 assertTrue(invalid("list_files", """{"directory":"sessions-alias"}""").contains("private Insight data"))

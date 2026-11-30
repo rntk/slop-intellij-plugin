@@ -96,7 +96,7 @@ internal class CodeReviewLoader(private val project: Project) {
         fun ignored(file: VirtualFile) = types.isFileIgnored(file) || changes.isIgnoredFile(file) ||
             file.isDirectory && file.name == PROJECT_STORE_FOLDER || internal(file)
         // The index filter sees both a private directory and its descendants. Count the boundary once while still
-        // rejecting every file under it; a standalone private file such as knowledge/ledger.jsonl counts once too.
+        // rejecting every file under it.
         fun countsAsIgnored(file: VirtualFile): Boolean {
             if (!internal(file)) return true
             val parent = file.parent ?: return true

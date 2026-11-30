@@ -31,8 +31,6 @@ internal sealed interface CanvasTabKey {
     data object ReportViewer : CanvasTabKey
     /** Deterministic PSI scan of error-handling constructs across files in scope. */
     data object ErrorHandling : CanvasTabKey
-    /** The claims, ledger and reports of the project's knowledge base, with the runs that fill and check it. */
-    data object Knowledge : CanvasTabKey
     data object FileView : CanvasTabKey
     data object SymbolFlow : CanvasTabKey
     data class SummarySearch(val id: Int) : CanvasTabKey

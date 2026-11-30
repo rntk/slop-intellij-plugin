@@ -33,8 +33,8 @@ internal class DiffReviewLoader(private val project: Project) {
         }
         val comparison = loaded?.comparison ?: ReviewComparison()
         val changes = (loaded?.changes?.toList() ?: manager.allChanges.toList()).mapNotNull { change ->
-            val before = change.beforeRevision?.takeUnless { ProjectDataPaths.isPrivateInTrackedDiff(it.file.path) }
-            val after = change.afterRevision?.takeUnless { ProjectDataPaths.isPrivateInTrackedDiff(it.file.path) }
+            val before = change.beforeRevision?.takeUnless { ProjectDataPaths.isInternal(it.file.path) }
+            val after = change.afterRevision?.takeUnless { ProjectDataPaths.isInternal(it.file.path) }
             if (before == null && after == null) null else before to after
         }
         val tracked = changes.mapNotNullTo(hashSetOf()) { (before, after) -> (after ?: before)?.file?.path }

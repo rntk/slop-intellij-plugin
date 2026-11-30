@@ -15,6 +15,7 @@ import dev.insight.chat.CHAT_USER_FG
 import dev.insight.chat.ChatBackendFactory
 import dev.insight.chat.ChatSession
 import dev.insight.chat.ChatTranscriptPanel
+import dev.insight.chat.containWheel
 import dev.insight.chat.createCopyMessageButton
 import dev.insight.ui.pixelBorder
 import dev.insight.ui.zoomScaled
@@ -79,7 +80,7 @@ internal class CanvasChatView(
     }.apply {
         verticalScrollBarPolicy = JBScrollPane.VERTICAL_SCROLLBAR_NEVER
         horizontalScrollBarPolicy = JBScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED
-        isWheelScrollingEnabled = false
+        containWheel()
         isOpaque = false
         viewport.isOpaque = false
         border = JBUI.Borders.empty()
