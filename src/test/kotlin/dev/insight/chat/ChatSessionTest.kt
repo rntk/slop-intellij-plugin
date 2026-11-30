@@ -12,6 +12,9 @@ import dev.insight.agent.ToolCallEvent
 import dev.insight.agent.conversationHistory
 import dev.insight.llm.LlmMessage
 import com.google.gson.JsonObject
+import dev.insight.llm.LlmProvider
+import dev.insight.settings.ChatModelSelection
+import dev.insight.settings.ChatSettings
 
 class ChatSessionTest : BasePlatformTestCase() {
     fun `test closing the project discards the sidebar conversation`() {
@@ -199,6 +202,52 @@ class ChatSessionTest : BasePlatformTestCase() {
         } finally {
             session.discard()
             scope.cancel()
+        }
+    }
+
+    fun `test switching the model continues the conversation with the other model`() {
+        val settings = ChatSettings.getInstance()
+        val original = settings.state
+        settings.loadState(ChatSettings.State().apply {
+            modelList = mutableListOf("a" to "Fast", "b" to "Deep").map { (id, name) ->
+                ChatSettings.ModelState().apply { this.id = id; this.name = name; provider = LlmProvider.LLAMA_CPP }
+            }.toMutableList()
+            defaultModelId = "a"
+        })
+        val scope = CoroutineScope(SupervisorJob())
+        val created = mutableListOf<String?>()
+        val replied = mutableListOf<String?>()
+        val received = mutableListOf<List<ChatMessage>>()
+        val session = ChatSession(project, scope, backendFactory = { _ ->
+            created += ChatModelSelection.current()
+            object : ChatBackend {
+                override suspend fun reply(messages: List<ChatMessage>, onToolCall: suspend (ToolCallEvent) -> Unit): String {
+                    received += messages
+                    replied += withContext(Dispatchers.IO) { ChatModelSelection.current() }
+                    return "Reply ${received.size}"
+                }
+            }
+        })
+        try {
+            assertEquals("Fast", session.backendLabel)
+            session.send("First")
+            PlatformTestUtil.waitWithEventsDispatching("First turn", { !session.busy }, 5)
+            session.modelId = "b"
+            assertEquals("Deep", session.backendLabel)
+            session.send("Comment on that")
+            PlatformTestUtil.waitWithEventsDispatching("Second turn", { !session.busy }, 5)
+            assertEquals(listOf("a", "b"), created)
+            assertEquals(listOf("a", "b"), replied)
+            assertNull(ChatModelSelection.current())
+            assertEquals(listOf("Fast", "Deep"), session.messages.filter { it.role == ChatRole.ASSISTANT }.map { it.model })
+            assertEquals("[Reply written by another model, Fast]\n\nReply 1", received[1].single { it.role == ChatRole.ASSISTANT }.text)
+            // A model removed from settings falls back to the default.
+            session.modelId = "gone"
+            assertEquals("Fast", session.backendLabel)
+        } finally {
+            session.discard()
+            scope.cancel()
+            settings.loadState(original)
         }
     }
 }

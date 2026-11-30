@@ -13,6 +13,7 @@ import dev.insight.chat.CHAT_USER_BUBBLE_BG
 import dev.insight.chat.CHAT_USER_BUBBLE_BORDER
 import dev.insight.chat.CHAT_USER_FG
 import dev.insight.chat.ChatBackendFactory
+import dev.insight.chat.ChatModelPicker
 import dev.insight.chat.ChatSession
 import dev.insight.chat.ChatTranscriptPanel
 import dev.insight.chat.containWheel
@@ -120,10 +121,18 @@ internal class CanvasChatView(
         name = "canvas-send"
     })
 
-    /** The input, with Send (Stop while a reply runs) beside it. */
-    val ask: JComponent = JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
+    /** The model the selected tab answers with; switching keeps the conversation. */
+    private val modelPicker = host.zoomFont(ChatModelPicker(host.project) { chat }.apply {
+        name = "canvas-chat-model"
+        horizontalAlignment = javax.swing.SwingConstants.LEFT
+        minimumSize = Dimension(0, preferredSize.height)
+    }, JBUI.Fonts.smallFont())
+
+    /** The input, with Send (Stop while a reply runs) beside it and the model below. */
+    val ask: JComponent = JPanel(BorderLayout(JBUI.scale(6), JBUI.scale(2))).apply {
         isOpaque = false
         add(input, BorderLayout.CENTER)
+        add(modelPicker, BorderLayout.SOUTH)
         add(JPanel(BorderLayout()).apply {
             isOpaque = false
             add(sendOrStop, BorderLayout.SOUTH)
@@ -275,6 +284,7 @@ internal class CanvasChatView(
         transcript.isVisible = lines.isNotEmpty()
         transcriptScroll.isVisible = lines.isNotEmpty()
         busy.isVisible = chat.busy
+        modelPicker.sync()
         sendOrStop.text = if (chat.busy) "Stop" else "Send"
         sendOrStop.toolTipText = if (chat.busy) "Stop the reply" else "Send (Enter)"
         transcript.revalidate()

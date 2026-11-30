@@ -8,11 +8,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatSettingsValidationTest {
+    private val local = ModelDraft(id = "local", name = "Local", model = "m")
+
     private fun draft(
         llm: String = "4", decisions: String = "4", decisionsContext: String = "0", url: String = "", key: String = "",
-        selected: LlmProvider = LlmProvider.LLAMA_CPP, providers: Map<LlmProvider, ProviderDraft> = emptyMap(),
-    ) = ChatSettingsDraft(llm, decisions, decisionsContext, url, key, selected,
-        LlmProvider.entries.associateWith { providers[it] ?: ProviderDraft(model = "m", apiKey = "k") })
+        default: String = "local", models: List<ModelDraft> = listOf(local),
+    ) = ChatSettingsDraft(llm, decisions, decisionsContext, url, key, default, models)
 
     @Test
     fun `valid defaults pass`() {
@@ -41,22 +42,38 @@ class ChatSettingsValidationTest {
     }
 
     @Test
-    fun `selected provider needs model endpoint and key while inactive ones only need valid numbers`() {
-        val blankDeepSeek = ProviderDraft(model = "", apiKey = "")
-        assertEquals(emptyList<String>(), validateChatSettings(draft(providers = mapOf(LlmProvider.DEEPSEEK to blankDeepSeek))))
-        val problems = validateChatSettings(draft(selected = LlmProvider.DEEPSEEK, providers = mapOf(LlmProvider.DEEPSEEK to blankDeepSeek)))
-        assertTrue(problems.any { "Model is required" in it })
-        assertTrue(problems.any { "API key is required" in it })
-        val remote = ProviderDraft(serverUrl = "http://remote.example", model = "m", apiKey = "k")
-        assertTrue(validateChatSettings(draft(selected = LlmProvider.OPENAI, providers = mapOf(LlmProvider.OPENAI to remote))).any { "non-HTTPS" in it })
-        val badUrl = ProviderDraft(serverUrl = "ftp://x", model = "m", apiKey = "k")
-        assertEquals(1, validateChatSettings(draft(selected = LlmProvider.OPENAI, providers = mapOf(LlmProvider.OPENAI to badUrl))).size)
+    fun `there must be a default model among the models`() {
+        assertTrue(validateChatSettings(draft(models = emptyList())).single().contains("at least one model"))
+        assertTrue(validateChatSettings(draft(default = "gone")).single().contains("default model"))
     }
 
     @Test
-    fun `provider numeric options are checked for inactive providers too`() {
-        val bad = ProviderDraft(contextWindowTokens = "5000", maxOutputTokens = "10000")
-        assertTrue(validateChatSettings(draft(providers = mapOf(LlmProvider.ANTHROPIC to bad))).single().contains("larger than max output tokens"))
+    fun `models need unique names`() {
+        assertTrue(validateChatSettings(draft(models = listOf(local.copy(name = " ")))).single().contains("Name is required"))
+        val twins = listOf(local, local.copy(id = "other", name = "local"))
+        assertEquals(2, validateChatSettings(draft(models = twins)).count { "used by another model" in it })
+    }
+
+    @Test
+    fun `the default model needs model endpoint and key while others may lack a key`() {
+        val deepSeek = ModelDraft(id = "ds", name = "DeepSeek", provider = LlmProvider.DEEPSEEK, model = "chat")
+        assertEquals(emptyList<String>(), validateChatSettings(draft(models = listOf(local, deepSeek))))
+        val problems = validateChatSettings(draft(default = "ds", models = listOf(local, deepSeek.copy(model = ""))))
+        assertTrue(problems.any { "DeepSeek: Model is required" in it })
+        assertTrue(problems.any { "API key is required" in it })
+        // A model ID is required of every cloud model, default or not.
+        assertTrue(validateChatSettings(draft(models = listOf(local, deepSeek.copy(model = "")))).single().contains("Model is required"))
+        val remote = ModelDraft(id = "o", name = "OpenAI", provider = LlmProvider.OPENAI, serverUrl = "http://remote.example", model = "m", apiKey = "k")
+        assertTrue(validateChatSettings(draft(default = "o", models = listOf(remote))).any { "non-HTTPS" in it })
+        val badUrl = remote.copy(serverUrl = "ftp://x")
+        assertEquals(1, validateChatSettings(draft(default = "o", models = listOf(badUrl))).size)
+        assertEquals(1, validateChatSettings(draft(models = listOf(local, badUrl))).size)
+    }
+
+    @Test
+    fun `numeric options are checked for every model`() {
+        val bad = ModelDraft(id = "a", name = "Claude", provider = LlmProvider.ANTHROPIC, model = "c", contextWindowTokens = "5000", maxOutputTokens = "10000")
+        assertTrue(validateChatSettings(draft(models = listOf(local, bad))).single().contains("larger than max output tokens"))
         assertNotNull(providerTimeoutError("9"))
         assertNotNull(providerRetriesError("101"))
         assertNotNull(providerOutputError("-1"))

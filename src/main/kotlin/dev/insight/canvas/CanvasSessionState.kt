@@ -39,7 +39,8 @@ data class SymbolRef(val filePath: String, val name: String, val kind: String, v
     val line: Int = -1)
 
 /** One saved chat message; tool calls are not kept, since a restored chat only needs what was said. */
-data class SavedMessage(val role: ChatRole, val text: String)
+/** [model] names the model that wrote an assistant reply, when known. */
+data class SavedMessage(val role: ChatRole, val text: String, val model: String? = null)
 
 /** One independent conversation within a card. Ids are scoped to their card. */
 data class CanvasChat(val id: String = "chat-1", val title: String = "Chat 1",
@@ -229,10 +230,10 @@ fun newCanvasId(): String = UUID.randomUUID().toString().replace("-", "").take(1
 
 /** The messages of a chat worth restoring: what the user, the model and the app said, without tool calls. */
 fun savedMessages(messages: List<ChatMessage>): List<SavedMessage> =
-    messages.filter { it.role != ChatRole.TOOL && it.text.isNotBlank() }.map { SavedMessage(it.role, it.text) }
+    messages.filter { it.role != ChatRole.TOOL && it.text.isNotBlank() }.map { SavedMessage(it.role, it.text, it.model) }
 
 /** Saved messages as chat messages, for seeding a restored `ChatSession`. */
-fun List<SavedMessage>.toChatMessages(): List<ChatMessage> = map { ChatMessage(it.role, it.text) }
+fun List<SavedMessage>.toChatMessages(): List<ChatMessage> = map { ChatMessage(it.role, it.text, model = it.model) }
 
 /** What changed in a [CanvasSessionModel]; views redraw only what they need. */
 sealed interface CanvasChange {

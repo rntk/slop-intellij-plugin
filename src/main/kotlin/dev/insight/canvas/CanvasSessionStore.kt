@@ -188,7 +188,7 @@ class CanvasSessionStore @JvmOverloads constructor(
     }
 
     private fun encodeChats(chats: List<CanvasChat>) =
-        chats.map { StoredChat(it.id, it.title, it.messages.map { m -> StoredMessage(m.role.name, m.text) }, it.draft) }
+        chats.map { StoredChat(it.id, it.title, it.messages.map { m -> StoredMessage(m.role.name, m.text, m.model) }, it.draft) }
 
     /**
      * Lenient: missing optional fields take their defaults, unknown enum names are dropped, and a card whose parent is
@@ -263,7 +263,8 @@ class CanvasSessionStore @JvmOverloads constructor(
     }.distinctBy { it.id }
 
     private fun decodeMessages(messages: List<StoredMessage?>?): List<SavedMessage> = messages.orEmpty().mapNotNull { message ->
-        SavedMessage(enumOrNull<ChatRole>(message?.role) ?: return@mapNotNull null, message?.text ?: return@mapNotNull null)
+        SavedMessage(enumOrNull<ChatRole>(message?.role) ?: return@mapNotNull null, message?.text ?: return@mapNotNull null,
+            message?.model?.takeIf { it.isNotBlank() })
     }
 
     // The stored shape, apart from the domain types so they can change without breaking saved files. Gson leaves
@@ -285,7 +286,7 @@ class CanvasSessionStore @JvmOverloads constructor(
     private class StoredGap(val first: Int?, val last: Int?, val hash: Int?, val text: String?)
     private class StoredChat(val id: String?, val title: String?, val messages: List<StoredMessage?>?, val draft: String?)
     private class StoredSymbol(val filePath: String?, val name: String?, val kind: String?, val container: String?, val offset: Int?, val line: Int?)
-    private class StoredMessage(val role: String?, val text: String?)
+    private class StoredMessage(val role: String?, val text: String?, val model: String? = null)
 
     companion object {
         /**

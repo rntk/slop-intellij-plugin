@@ -87,6 +87,7 @@ class ChatPanel(
         toolTipText = "Restore the chart (steps, expansion, scene and selection) to before the last reply changed it"
     }
     private val status = JLabel()
+    private val modelPicker = ChatModelPicker(project, service)
     private val subscription: Disposable
     private val themeConnection: MessageBusConnection?
     private var forceScrollToBottom = false
@@ -117,7 +118,10 @@ class ChatPanel(
             addChangeListener { if (selectedComponent === report) report.render(service.fileTraces) }
         } } ?: scroll, BorderLayout.CENTER)
         add(JPanel(BorderLayout(0, JBUI.scale(6))).apply {
-            add(status, BorderLayout.NORTH)
+            add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+                add(modelPicker, BorderLayout.WEST)
+                add(status, BorderLayout.CENTER)
+            }, BorderLayout.NORTH)
             add(JPanel(BorderLayout(0, JBUI.scale(4))).apply {
                 add(filePicker, BorderLayout.NORTH)
                 add(JBScrollPane(input), BorderLayout.CENTER)
@@ -198,6 +202,7 @@ class ChatPanel(
                 body = body,
                 rawMarkdown = message.text,
                 idPrefix = if (chartMode) "chart-chat" else "chat",
+                author = message.model,
             ))
             if (index == lastReply && !service.busy && service.followups.isNotEmpty()) {
                 transcript.add(JPanel(WrapLayout(FlowLayout.LEFT, JBUI.scale(6), JBUI.scale(4))).apply {
@@ -223,7 +228,8 @@ class ChatPanel(
         stop.isEnabled = service.busy
         clear.isEnabled = !service.busy
         undoChart.isEnabled = service.chartRestorable
-        status.text = if (service.busy) "Preparing response…" else "${service.backendLabel} · Ctrl/⌘+Enter to send"
+        status.text = if (service.busy) "Preparing response…" else "Ctrl/⌘+Enter to send"
+        modelPicker.sync()
         transcript.revalidate()
         scroll.revalidate()
         transcript.repaint()

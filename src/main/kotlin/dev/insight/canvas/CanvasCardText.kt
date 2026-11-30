@@ -1,5 +1,6 @@
 package dev.insight.canvas
 
+import dev.insight.chat.chatReplyLabel
 import dev.insight.agent.ChatMessage
 import dev.insight.agent.ChatRole
 import dev.insight.graph.CallGraphNode
@@ -95,7 +96,7 @@ const val CANVAS_TOOL_LINE = 100
 fun canvasTranscript(messages: List<ChatMessage>): List<CanvasChatLine> = messages.filter { it.text.isNotBlank() }.map { message ->
     when (message.role) {
         ChatRole.USER -> CanvasChatLine(CanvasChatLineKind.USER, "You", message.text.trim())
-        ChatRole.ASSISTANT -> CanvasChatLine(CanvasChatLineKind.ASSISTANT, "Insight", message.text.trim())
+        ChatRole.ASSISTANT -> CanvasChatLine(CanvasChatLineKind.ASSISTANT, chatReplyLabel(message.model), message.text.trim())
         ChatRole.NOTICE -> CanvasChatLine(CanvasChatLineKind.NOTICE, "", message.text.trim())
         ChatRole.TOOL -> {
             val line = message.text.lineSequence().first().trim()

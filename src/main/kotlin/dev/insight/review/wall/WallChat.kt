@@ -16,6 +16,7 @@ import dev.insight.agent.ChatBackend
 import dev.insight.agent.ChatMessage
 import dev.insight.agent.ChatRole
 import dev.insight.chat.ChatBackendFactory
+import dev.insight.chat.ChatModelPicker
 import dev.insight.chat.ChatBusyRow
 import dev.insight.chat.ChatMessageCard
 import dev.insight.chat.ChatSession
@@ -237,7 +238,14 @@ internal class WallChatPanel(
         name = "$id-delete-chat"
     }
     private val status = JBLabel("", UIUtil.ComponentStyle.SMALL, UIUtil.FontColor.BRIGHTER).apply {
+        name = "$id-chat-status"
+        minimumSize = Dimension(0, preferredSize.height)
+    }
+    /** The model the shown conversation answers with; switching keeps the conversation. */
+    private val modelPicker = ChatModelPicker(chats.project) { chats.active(path) }.apply {
         name = "$id-chat-provider"
+        font = JBUI.Fonts.smallFont()
+        horizontalAlignment = javax.swing.SwingConstants.LEFT
         minimumSize = Dimension(0, preferredSize.height)
     }
     /** Each conversation's unsent text, kept while another one is shown. */
@@ -276,7 +284,11 @@ internal class WallChatPanel(
             add(JBScrollPane(input).apply { border = JBUI.Borders.customLine(JBColor.border(), 1); containWheel() }, BorderLayout.CENTER)
             add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
                 isOpaque = false
-                add(status, BorderLayout.CENTER)
+                add(JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
+                    isOpaque = false
+                    add(modelPicker, BorderLayout.CENTER)
+                    add(status, BorderLayout.EAST)
+                }, BorderLayout.CENTER)
                 add(JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(4), 0)).apply {
                     isOpaque = false
                     add(stop)
@@ -390,6 +402,7 @@ internal class WallChatPanel(
                         body = pane,
                         rawMarkdown = message.text,
                         idPrefix = id,
+                        author = message.model,
                     )
                 }
             })
@@ -399,9 +412,9 @@ internal class WallChatPanel(
         send.isEnabled = !busy
         stop.isEnabled = busy
         delete.isEnabled = !(sessions.size == 1 && active.messages.none { it.role == ChatRole.USER })
-        status.text = if (busy) "Answering…" else active.backendLabel
-        status.toolTipText = active.backendLabel
+        status.text = if (busy) "Answering…" else ""
         status.accessibleContext.accessibleName = status.text
+        modelPicker.sync()
         transcript.revalidate()
         scroll.revalidate()
         transcript.repaint()

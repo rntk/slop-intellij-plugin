@@ -10,6 +10,9 @@ import com.intellij.openapi.components.SimplePersistentStateComponent
 import com.intellij.openapi.components.State
 import com.intellij.openapi.components.Storage
 import com.intellij.openapi.components.service
+import com.intellij.util.concurrency.annotations.RequiresBackgroundThread
+import com.intellij.util.xmlb.annotations.Tag
+import com.intellij.util.xmlb.annotations.XCollection
 import dev.insight.agent.ChatBudget
 import dev.insight.agent.ChatProfile
 import dev.insight.apilog.ApiLogs
@@ -21,27 +24,37 @@ import dev.insight.decisions.DecisionsClient
 import dev.insight.llm.LlmClient
 import dev.insight.llm.LlmConfiguration
 import dev.insight.llm.LlmProvider
-import com.intellij.util.concurrency.annotations.RequiresBackgroundThread
 import java.time.Duration
 import java.util.Optional
 import java.util.concurrent.ConcurrentHashMap
 
-/** Shared by chat and background analyses. Each provider keeps its own options and credentials. */
+/**
+ * Shared by chat and background analyses. Settings hold any number of named [ModelState]s, several of one provider included,
+ * each with its own options and credential. Background analyses and new chats use the default model; each chat may pick
+ * another for its next turns.
+ */
 @Service(Service.Level.APP)
 @State(name = "InsightChatSettings", storages = [Storage("insight-chat.xml", roamingType = RoamingType.DISABLED)])
 class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State()) {
-    // Inherit the original fields so existing llama.cpp settings continue to load without migration.
+    // Inherits the original fields so settings saved before models were named still load; see [State.models].
     class State : ProviderState() {
+        /** Legacy: the provider in use before models were named. */
         var provider by enum(LlmProvider.LLAMA_CPP)
         var openAi by property(ProviderState())
         var deepSeek by property(ProviderState())
         var anthropic by property(ProviderState())
+        @get:XCollection(style = XCollection.Style.v2)
+        var modelList by list<ModelState>()
+        /** True once [modelList] replaced the legacy per-provider fields. */
+        var modelsMigrated by property(false)
+        var defaultModelId by string("")
         var maxConcurrentLlmRequests by property(ApiRequestLimits.DEFAULT_MAX_CONCURRENT_REQUESTS)
         var maxConcurrentDecisionRequests by property(ApiRequestLimits.DEFAULT_MAX_CONCURRENT_REQUESTS)
         /** Server address; blank uses [DEFAULT_DECISIONS_URL]. */
         var decisionsUrl by string("")
         var decisionsContextWindowTokens by property(0)
 
+        /** Legacy per-provider options, read only to migrate them into [models]. */
         fun options(provider: LlmProvider): ProviderState = when (provider) {
             LlmProvider.LLAMA_CPP -> this
             LlmProvider.OPENAI -> openAi
@@ -49,7 +62,46 @@ class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State())
             LlmProvider.ANTHROPIC -> anthropic
         }
 
-        fun configuration(): LlmConfiguration = options(provider).configuration(provider)
+        /**
+         * The configured models. Settings saved before models were named read as one model per legacy provider that has
+         * a model (llama.cpp and the selected provider always), keeping their options and stored API keys.
+         */
+        val models: List<ModelState> get() = if (migrated) modelList.toList() else legacyModels()
+
+        val defaultModel: ModelState? get() = models.let { all ->
+            all.firstOrNull { it.id == (if (migrated) defaultModelId.orEmpty() else legacyId(provider)) } ?: all.firstOrNull()
+        }
+
+        /** The model with [id], or the default model when [id] is null or no longer configured. */
+        fun model(id: String?): ModelState? = id?.let { wanted -> models.firstOrNull { it.id == wanted } } ?: defaultModel
+
+        /** The configuration of the model with id [model], or of the default model. */
+        fun configuration(model: String? = null): LlmConfiguration =
+            model(model)?.configuration() ?: LlmConfiguration(LlmProvider.LLAMA_CPP)
+
+        private val migrated: Boolean get() = modelsMigrated || modelList.isNotEmpty()
+
+        /** Persists the legacy reading of [models], once. */
+        internal fun migrate() {
+            if (modelsMigrated) return
+            if (modelList.isEmpty()) {
+                modelList = legacyModels().toMutableList()
+                defaultModelId = legacyId(provider)
+            }
+            modelsMigrated = true
+        }
+
+        private fun legacyModels(): List<ModelState> = LlmProvider.entries.mapNotNull { legacy ->
+            val options = options(legacy)
+            if (legacy != LlmProvider.LLAMA_CPP && legacy != provider && options.model.isNullOrBlank()) return@mapNotNull null
+            ModelState().also { model ->
+                model.copyOptions(options)
+                model.id = legacyId(legacy)
+                model.name = legacy.displayName
+                model.provider = legacy
+                model.credential = legacyCredential(legacy)
+            }
+        }
     }
 
     open class ProviderState : BaseState() {
@@ -65,14 +117,49 @@ class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State())
 
         fun configuration(provider: LlmProvider) = LlmConfiguration(provider, serverUrl.orEmpty(), model.orEmpty(),
             requestTimeoutSeconds, maxRetries, maxOutputTokens, cachePrompt, serviceTier.orEmpty(), promptCacheKey.orEmpty(), contextWindowTokens)
+
+        fun copyOptions(from: ProviderState) {
+            serverUrl = from.serverUrl
+            model = from.model
+            requestTimeoutSeconds = from.requestTimeoutSeconds
+            maxRetries = from.maxRetries
+            maxOutputTokens = from.maxOutputTokens
+            contextWindowTokens = from.contextWindowTokens
+            cachePrompt = from.cachePrompt
+            serviceTier = from.serviceTier
+            promptCacheKey = from.promptCacheKey
+        }
     }
 
-    /** Reading the password safe can block; call on IO outside settings dialogs. */
-    @RequiresBackgroundThread
-    fun createClient(): LlmClient {
-        val configuration = state.configuration()
-        return configuration.createClient(apiKey(configuration.provider), ApiLogs.llm)
+    /** One named model: a provider, its options, and the password-safe entry of its API key. */
+    @Tag("model")
+    class ModelState : ProviderState() {
+        var id by string("")
+        var name by string("")
+        var provider by enum(LlmProvider.LLAMA_CPP)
+        /** The API key's password-safe entry; blank derives one from [id]. Migrated models keep their provider's entry. */
+        var credential by string("")
+
+        fun configuration(): LlmConfiguration = configuration(provider)
+
+        /** The name shown in chats and pickers. */
+        val label: String get() = name?.trim()?.takeIf { it.isNotEmpty() } ?: configuration().label
+
+        val credentialName: String get() = credential?.takeIf { it.isNotBlank() } ?: "Model ${id.orEmpty()} API key"
     }
+
+    /**
+     * A client for the model with id [modelId]: by default the model a chat turn selected with [ChatModelSelection], else the
+     * default model. Reading the password safe can block; call on IO outside settings dialogs.
+     */
+    @RequiresBackgroundThread
+    fun createClient(modelId: String? = ChatModelSelection.current()): LlmClient {
+        val model = state.model(modelId) ?: throw IllegalStateException("No LLM model is configured. Add one in Insight Chat settings.")
+        return model.configuration().createClient(apiKey(model), ApiLogs.llm)
+    }
+
+    /** The configuration in effect: the running chat turn's selected model, else the default model. */
+    fun selectedConfiguration(): LlmConfiguration = state.configuration(ChatModelSelection.current())
 
     /** Reading the password safe can block; call on IO outside settings dialogs. */
     @RequiresBackgroundThread
@@ -80,8 +167,14 @@ class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State())
         decisionsClient(state.decisionsUrl.orEmpty(), decisionsApiKey, requestTimeout, maxRetries, ApiLogs.decisions, state.decisionsContextWindowTokens)
 
     override fun loadState(state: State) {
+        state.migrate()
         super.loadState(state)
         updateRequestLimits()
+    }
+
+    override fun noStateLoaded() {
+        state.migrate()
+        super.noStateLoaded()
     }
 
     /** Keeps the same limiters alive so Apply also affects clients already running. */
@@ -105,25 +198,30 @@ class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State())
         keyCache[attributes] = Optional.ofNullable(key)
     }
 
-    /** Reads or writes the password safe, which can block: background threads only. */
-    var apiKey: String?
-        @RequiresBackgroundThread get() = apiKey(state.provider)
-        @RequiresBackgroundThread set(value) = setApiKey(state.provider, value)
+    /** Reads the password safe, which can block: background threads only. */
+    @RequiresBackgroundThread
+    fun apiKey(model: ModelState): String? = apiKey(model.credentialName)
 
     @RequiresBackgroundThread
-    fun apiKey(provider: LlmProvider): String? = read(credentials(provider))
+    fun apiKey(credential: String): String? = read(credentials(credential))
 
+    /** Writes the password safe, which can block: background threads only. A blank [value] removes the key. */
     @RequiresBackgroundThread
-    fun setApiKey(provider: LlmProvider, value: String?) = write(credentials(provider), value)
+    fun setApiKey(credential: String, value: String?) = write(credentials(credential), value)
 
     var decisionsApiKey: String?
         @RequiresBackgroundThread get() = read(decisionsCredentials)
         @RequiresBackgroundThread set(value) = write(decisionsCredentials, value)
 
     companion object {
-        private fun credentials(provider: LlmProvider) = CredentialAttributes(generateServiceName("Insight Workbench",
-            if (provider == LlmProvider.LLAMA_CPP) "LLM server API key" else "${provider.name} API key"))
+        private fun credentials(name: String) = CredentialAttributes(generateServiceName("Insight Workbench", name))
         private val decisionsCredentials = CredentialAttributes(generateServiceName("Insight Workbench", "Decisions API key"))
+
+        /** The password-safe entry each provider's key used before models were named. */
+        internal fun legacyCredential(provider: LlmProvider) =
+            if (provider == LlmProvider.LLAMA_CPP) "LLM server API key" else "${provider.name} API key"
+
+        internal fun legacyId(provider: LlmProvider) = "legacy-${provider.name.lowercase()}"
 
         /** Validates without making a request. Also used by the settings dialog on Apply. Blank [url] uses the default. */
         fun decisionsClient(url: String, apiKey: String?, requestTimeout: Duration = Duration.ofSeconds(120),
@@ -145,20 +243,23 @@ class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State())
     }
 }
 
-/** The LLM client for background analyses. Call on IO: reading the API key from the password safe can block. */
+/**
+ * The LLM client for background analyses: the default model, or the selected one within a chat turn. Call on IO: reading
+ * the API key from the password safe can block.
+ */
 internal fun configuredLlmClient(): LlmClient = ChatSettings.getInstance().createClient()
 
 /** Read in service/UI adapters and pass into PSI-free workflows. Zero preserves their existing budgets. */
 internal fun configuredContextChars(fallback: Int = 64_000): Int {
-    val config = ChatSettings.getInstance().state.configuration()
+    val config = ChatSettings.getInstance().selectedConfiguration()
     return dev.insight.llm.contextInputChars(config.contextWindowTokens, config.defaultOutputTokens, fallback)
 }
 
 /** Snapshot settings in the adapter; explicit workflow output budgets can change between attempts. */
 internal fun configuredContextCharsForOutput(fallback: Int = 64_000): (Int) -> Int {
-    val config = ChatSettings.getInstance().state.configuration()
+    val config = ChatSettings.getInstance().selectedConfiguration()
     return { outputTokens -> dev.insight.llm.contextInputChars(config.contextWindowTokens, outputTokens, fallback) }
 }
 
-/** The budget of a chat of [profile] over the configured context window, or the profile's fallback window. */
+/** The budget of a chat of [profile] over the selected model's context window, or the profile's fallback window. */
 internal fun configuredChatBudget(profile: ChatProfile): ChatBudget = ChatBudget.of(profile, configuredContextChars(profile.fallbackContextChars))

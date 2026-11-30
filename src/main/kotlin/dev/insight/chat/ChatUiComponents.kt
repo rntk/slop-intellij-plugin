@@ -263,6 +263,8 @@ internal class ChatMessageCard(
     rawMarkdown: String = "",
     idPrefix: String = "chat",
     showCopy: Boolean = role == ChatRole.ASSISTANT && rawMarkdown.isNotBlank(),
+    /** The model that wrote an assistant reply, named beside its label. */
+    author: String? = null,
 ) : JPanel(WidthPropagatingStackLayout(JBUI.scale(3))) {
     init {
         isOpaque = false
@@ -272,7 +274,7 @@ internal class ChatMessageCard(
             else -> JBUI.Borders.empty(4, 4)
         }
         if (role == ChatRole.USER || role == ChatRole.ASSISTANT) {
-            val label = JBLabel(if (role == ChatRole.USER) "You" else "Insight").apply {
+            val label = JBLabel(if (role == ChatRole.USER) "You" else chatReplyLabel(author)).apply {
                 font = JBUI.Fonts.smallFont().deriveFont(Font.BOLD)
                 foreground = if (role == ChatRole.USER) CHAT_USER_FG else UIUtil.getContextHelpForeground()
             }
@@ -419,3 +421,6 @@ internal class ChatToolRow(
         }
     }
 }
+
+/** The heading of an assistant reply: who wrote it, when the model is known. */
+internal fun chatReplyLabel(model: String?): String = if (model.isNullOrBlank()) "Insight" else "Insight · $model"

@@ -4,8 +4,11 @@ import dev.insight.llm.DEFAULT_OUTPUT_TOKENS
 import dev.insight.llm.LlmConfiguration
 import dev.insight.llm.LlmProvider
 
-/** Raw, unparsed form values of one provider group. */
-internal data class ProviderDraft(
+/** Raw, unparsed form values of one model. [credential] is its password-safe entry; blank derives one from [id]. */
+internal data class ModelDraft(
+    val id: String,
+    val name: String,
+    val provider: LlmProvider = LlmProvider.LLAMA_CPP,
     val serverUrl: String = "",
     val model: String = "",
     val apiKey: String = "",
@@ -13,6 +16,10 @@ internal data class ProviderDraft(
     val maxOutputTokens: String = DEFAULT_OUTPUT_TOKENS.toString(),
     val requestTimeoutSeconds: String = "600",
     val maxRetries: String = "6",
+    val cachePrompt: Boolean = true,
+    val serviceTier: String = "",
+    val promptCacheKey: String = "",
+    val credential: String = "",
 )
 
 /** Raw form values assembled from the settings panel, validated as a whole before anything is persisted. */
@@ -22,8 +29,8 @@ internal data class ChatSettingsDraft(
     val decisionsContextWindowTokens: String,
     val decisionsUrl: String,
     val decisionsApiKey: String,
-    val selectedProvider: LlmProvider,
-    val providers: Map<LlmProvider, ProviderDraft>,
+    val defaultModelId: String,
+    val models: List<ModelDraft>,
 )
 
 private fun intError(text: String, range: IntRange, message: String): String? =
@@ -61,17 +68,18 @@ internal fun providerModelError(provider: LlmProvider, model: String): String? =
 internal fun providerEndpointError(provider: LlmProvider, url: String): String? =
     runCatching { LlmConfiguration(provider, serverUrl = url.trim()).endpoint }.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }
 
+private fun numericError(draft: ModelDraft): String? = listOf(
+    providerContextError(draft.provider, draft.contextWindowTokens, draft.maxOutputTokens),
+    providerOutputError(draft.maxOutputTokens), providerTimeoutError(draft.requestTimeoutSeconds),
+    providerRetriesError(draft.maxRetries),
+).firstNotNullOfOrNull { it }
+
 /** Validates the server URL, key and numeric options as the configuration that would be used. Needs no model. */
-internal fun providerClientError(provider: LlmProvider, draft: ProviderDraft): String? {
-    val numeric = listOf(
-        providerContextError(provider, draft.contextWindowTokens, draft.maxOutputTokens),
-        providerOutputError(draft.maxOutputTokens), providerTimeoutError(draft.requestTimeoutSeconds),
-        providerRetriesError(draft.maxRetries),
-    ).firstNotNullOfOrNull { it }
-    if (numeric != null) return numeric
+internal fun providerClientError(draft: ModelDraft): String? {
+    numericError(draft)?.let { return it }
     return runCatching {
         LlmConfiguration(
-            provider, serverUrl = draft.serverUrl.trim(), model = draft.model.trim().ifEmpty { "validation" },
+            draft.provider, serverUrl = draft.serverUrl.trim(), model = draft.model.trim().ifEmpty { "validation" },
             requestTimeoutSeconds = draft.requestTimeoutSeconds.trim().toInt(), maxRetries = draft.maxRetries.trim().toInt(),
             maxOutputTokens = draft.maxOutputTokens.trim().toInt(), contextWindowTokens = draft.contextWindowTokens.trim().toInt(),
         ).createClient(draft.apiKey.trim())
@@ -79,26 +87,28 @@ internal fun providerClientError(provider: LlmProvider, draft: ProviderDraft): S
 }
 
 /**
- * Every problem in [draft], or empty when it is safe to persist. Numeric options are checked for every provider;
- * endpoint, model and credentials only for the selected one, since inactive profiles may be incomplete drafts.
+ * Every problem in [draft], or empty when it is safe to persist. Every model needs a unique name, valid numbers, an endpoint
+ * and, beyond llama.cpp, a model ID; the default model's credentials are checked too, since background analyses rely on it.
+ * Others may still lack a key, which a chat using them reports.
  */
 internal fun validateChatSettings(draft: ChatSettingsDraft): List<String> = buildList {
     concurrencyLimitError(draft.maxConcurrentLlmRequests)?.let { add("Max concurrent LLM requests: $it") }
     concurrencyLimitError(draft.maxConcurrentDecisionRequests)?.let { add("Max concurrent Decisions requests: $it") }
     decisionsContextError(draft.decisionsContextWindowTokens)?.let { add("Decisions API: $it") }
     decisionsPairError(draft.decisionsUrl, draft.decisionsApiKey)?.let { add("Decisions API: $it") }
-    for (provider in LlmProvider.entries) {
-        val form = draft.providers[provider] ?: continue
-        val prefix = "${provider.displayName}: "
-        if (provider == draft.selectedProvider) {
-            providerModelError(provider, form.model)?.let { add(prefix + it) }
-            providerClientError(provider, form)?.let { add(prefix + it) }
+    if (draft.models.isEmpty()) add("Add at least one model")
+    else if (draft.models.none { it.id == draft.defaultModelId }) add("Choose the default model")
+    val names = draft.models.groupingBy { it.name.trim().lowercase() }.eachCount()
+    draft.models.forEachIndexed { index, form ->
+        val name = form.name.trim()
+        val prefix = "${name.ifEmpty { "Model ${index + 1}" }}: "
+        if (name.isEmpty()) add(prefix + "Name is required")
+        else if ((names[name.lowercase()] ?: 0) > 1) add(prefix + "Name is used by another model")
+        providerModelError(form.provider, form.model)?.let { add(prefix + it) }
+        if (form.id == draft.defaultModelId) {
+            providerClientError(form)?.let { add(prefix + it) }
         } else {
-            listOf(
-                providerContextError(provider, form.contextWindowTokens, form.maxOutputTokens),
-                providerOutputError(form.maxOutputTokens), providerTimeoutError(form.requestTimeoutSeconds),
-                providerRetriesError(form.maxRetries),
-            ).firstNotNullOfOrNull { it }?.let { add(prefix + it) }
+            (numericError(form) ?: providerEndpointError(form.provider, form.serverUrl))?.let { add(prefix + it) }
         }
     }
 }

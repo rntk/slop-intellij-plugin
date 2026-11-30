@@ -21,7 +21,10 @@ import dev.insight.agent.ChatRole
 import dev.insight.agent.FileTrace
 import dev.insight.agent.FileTraceContext
 import dev.insight.agent.ToolCallEvent
+import dev.insight.agent.attributeReplies
+import dev.insight.settings.ChatModelSelection
 import dev.insight.settings.ChatSettings
+import kotlin.coroutines.EmptyCoroutineContext
 
 /** An independently owned conversation, reusable by the sidebar and chart. */
 open class ChatSession(
@@ -59,9 +62,23 @@ open class ChatSession(
     /** The chart this session explains, for resolving references in replies (EDT); null when references are unsupported. */
     internal val chartReferences: ChartReferences? get() = chart as? ChartReferences
 
-    /** Short description of the active backend for the chat status line. */
+    /**
+     * The id of the model this conversation's next turns use; null follows the default model in settings, as does an id no longer
+     * configured. Earlier replies stay in the conversation, so another model can continue it or comment on them. EDT.
+     */
+    var modelId: String? = null
+        set(value) {
+            if (field == value) return
+            field = value
+            notifyViews()
+        }
+
+    /** The model the next turn uses, or null when no model is configured. */
+    private val model: ChatSettings.ModelState? get() = ChatSettings.getInstance().state.model(modelId)
+
+    /** The name of the model the next turn uses, for the chat status line. */
     val backendLabel: String
-        get() = ChatSettings.getInstance().state.configuration().label
+        get() = model?.label ?: "No LLM model configured"
 
     /** Replies run on the default dispatcher. UI callers and notifications run on the EDT. */
     final override fun send(text: String) {
@@ -77,11 +94,14 @@ open class ChatSession(
         chart?.beginReply()
         notifyViews()
         // The whole transcript goes to the backend: it replays the conversation and digests tool events, never sending them as messages.
-        val request = messages
+        val turnModel = this.model
+        val author = turnModel?.label
+        val request = author?.let { attributeReplies(messages, it) } ?: messages
+        val selection = turnModel?.id?.let(::ChatModelSelection) ?: EmptyCoroutineContext
         turn = scope.launch(Dispatchers.EDT) {
             try {
                 suspend fun requestReply(): String =
-                    withContext(Dispatchers.Default + FileTraceContext(fileTrace)) {
+                    withContext(Dispatchers.Default + FileTraceContext(fileTrace) + selection) {
                         val backend = withContext(Dispatchers.IO) { backendFactory.create { proposed = it } }
                         backend.reply(request) { event ->
                             withContext(Dispatchers.EDT) {
@@ -94,7 +114,7 @@ open class ChatSession(
                 val reply = replyProgressTitle(text.trim())?.let { title ->
                     withBackgroundProgress(project, title) { requestReply() }
                 } ?: requestReply()
-                history += ChatMessage(ChatRole.ASSISTANT, reply, chartReferences?.revision, chartReferences?.storyId)
+                history += ChatMessage(ChatRole.ASSISTANT, reply, chartReferences?.revision, chartReferences?.storyId, model = author)
                 followups = proposed
             } catch (e: CancellationException) {
                 // The IDE cancels the progress scope; Stop/discard cancel this entire turn instead.

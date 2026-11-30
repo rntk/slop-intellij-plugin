@@ -28,7 +28,7 @@ class CanvasSessionStoreTest {
     private fun session(id: String, root: String, updated: Long): CanvasSession {
         val symbol = CanvasCard("a1", CANVAS_ROOT, CardKind.SYMBOL, CardAnchor(3, 7, 1), SymbolRef("src/Store.kt", "save", "FUNCTION", "Store", 40, 3),
             "src/Store.kt", 3, "fun save() {\n  write()\n}", summary = "Saves.", folded = setOf(CardSection.SOURCE, CardSection.META),
-            chats = listOf(CanvasChat(messages = listOf(SavedMessage(ChatRole.USER, "why?"), SavedMessage(ChatRole.ASSISTANT, "Because.")), draft = "and")))
+            chats = listOf(CanvasChat(messages = listOf(SavedMessage(ChatRole.USER, "why?"), SavedMessage(ChatRole.ASSISTANT, "Because.", model = "Fast")), draft = "and")))
         val selection = CanvasCard("a2", "a1", CardKind.SELECTION, CardAnchor(13, 20, 4), null, "src/Store.kt", 4, "  write()",
             textTruncated = true, summaryError = "The summary failed: timeout", wholeFile = true, openedBy = CardOpenedBy.LLM,
             usages = CardUsages("save", listOf(CardUsageSite(4, true, "run()"), CardUsageSite(9, false, "Store"))))

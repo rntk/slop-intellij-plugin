@@ -102,8 +102,8 @@ class DiffsWallChatPlatformTest : BasePlatformTestCase() {
             chooseView(tab, "Diffs wall")
             descendants(tab.canvas).filterIsInstance<ActionLink>().single { it.name == "diffs-wall-canvas-chat-link" }.doClick()
             val panel = descendants(tab.canvas).filterIsInstance<WallChatPanel>().single()
-            val provider = descendants(panel).filterIsInstance<JBLabel>().single { it.name == "diffs-wall-chat-provider" }
-            assertEquals(provider.text, provider.toolTipText)
+            val provider = descendants(panel).filterIsInstance<ActionLink>().single { it.name == "diffs-wall-chat-provider" }
+            assertTrue(provider.toolTipText.contains(provider.text))
             provider.text = "OpenAI-compatible provider · " + "very-long-model-name-".repeat(20)
             val history = descendants(panel).filterIsInstance<ComboBox<*>>().single()
             val buttons = descendants(panel).filterIsInstance<JButton>()
