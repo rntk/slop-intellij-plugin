@@ -97,6 +97,14 @@ internal fun wallSkimWidth(viewportWidth: Int, zoom: Double, gap: Int, tab: Int,
 internal fun wallStickyOffset(visibleTop: Int, height: Int, headerHeight: Int): Int =
     visibleTop.coerceIn(0, (height - headerHeight).coerceAtLeast(0))
 
+/**
+ * Whether a [summary] band stays pinned under a block's [header] while its rows scroll beneath it, given the [room] the block
+ * shows at once (all at 100%). A summary taking more than half the room under the header scrolls away with the rows instead, so
+ * they keep space to be read; with no limit on the room ([room] null) nothing scrolls under the summary anyway.
+ */
+internal fun wallPinsSummary(summary: Int, header: Int, room: Int?): Boolean =
+    summary > 0 && (room == null || summary * 2 <= room - header)
+
 /** The first of the ascending [tops] below [current], or the last above it when not [forward]; null past the end. */
 internal fun wallNextTop(tops: List<Int>, current: Int, forward: Boolean): Int? =
     if (forward) tops.firstOrNull { it > current + 1 } else tops.lastOrNull { it < current - 1 }

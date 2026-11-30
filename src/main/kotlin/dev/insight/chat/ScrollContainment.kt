@@ -1,6 +1,7 @@
 package dev.insight.chat
 
 import java.awt.event.MouseWheelEvent
+import javax.swing.JComponent
 import javax.swing.JScrollBar
 import javax.swing.JScrollPane
 import javax.swing.ScrollPaneConstants
@@ -39,5 +40,18 @@ internal fun JScrollPane.containWheel() {
         } else {
             parent?.let { it.dispatchEvent(SwingUtilities.convertMouseEvent(this, e, it) as MouseWheelEvent) }
         }
+    }
+}
+
+/**
+ * Keeps every wheel turn over this component (a chat window floating on a canvas, say) away from the surface behind it, even over
+ * parts that do not scroll or a pane already at its end. Ctrl/⌘ + wheel (zoom) still goes on to the parent.
+ */
+internal fun JComponent.absorbWheel() {
+    addMouseWheelListener { e ->
+        if (e.isControlDown || e.isMetaDown) {
+            parent?.let { it.dispatchEvent(SwingUtilities.convertMouseEvent(this, e, it) as MouseWheelEvent) }
+        }
+        e.consume()
     }
 }

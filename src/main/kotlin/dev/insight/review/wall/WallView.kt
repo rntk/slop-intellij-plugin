@@ -363,6 +363,8 @@ internal class WallView(
         if (mode == WallMode.SKIM) {
             placeFileChats()
             followScroll()
+            // Pinned summaries follow their sticky headers down the page.
+            views.forEach { if (it.showsSummary && !it.visibleRect.isEmpty) it.doLayout() }
         }
         if (linkSitesPanels.isNotEmpty()) placeLinkSites()
         if (summarized.size > WALL_ACTIVE_SUMMARY_LIMIT && activePath == prevActive) reconcileActiveSummaries()
@@ -837,7 +839,7 @@ internal class WallView(
             val offset = surfaceOffset(viewport).y
             val unfolded = views.filter { it.block.path !in folded }
             val tops = unfolded.flatMap { view ->
-                view.block.lines.withIndex().filter { it.value.kind == WallLine.Kind.HUNK }.map { offset + view.y + view.rowTop(it.index) }
+                view.block.lines.withIndex().filter { it.value.kind == WallLine.Kind.HUNK }.map { offset + view.y + view.rowTop(it.index) - view.pinnedSummaryPx }
             }
             val candidate = wallNextTop(tops, current, forward)
             val toExpand = if (forward) {
@@ -1606,8 +1608,9 @@ internal class WallView(
             if (rowTarget != null && view.isCompact) {
                 val cap = view.capHeight
                 if (cap != null) {
-                    val bodyHeight = cap - view.metrics.headerHeight - 2 * view.metrics.padding
-                    val targetY = view.summaryHeight + rowTarget.rowIndex * view.metrics.lineHeight
+                    val pinned = view.pinnedSummary
+                    val bodyHeight = cap - view.metrics.headerHeight - 2 * view.metrics.padding - pinned
+                    val targetY = view.summaryHeight - pinned + rowTarget.rowIndex * view.metrics.lineHeight
                     val desired = (targetY - bodyHeight / 2 + view.metrics.lineHeight / 2).coerceAtLeast(0)
                     scrolls[path] = wallBodyScroll(0, desired, view.contentHeight, cap)
                     horizontalScrolls.remove(path)
@@ -1643,7 +1646,7 @@ internal class WallView(
                     val offset = surfaceOffset(viewport).y
                     val headerPx = (view.metrics.headerHeight * zoom).roundToInt()
                     val rowY = offset + view.y + view.rowTop(rowTarget.rowIndex)
-                    val leadIn = maxOf(headerPx + gap, viewport.height / 3)
+                    val leadIn = maxOf(headerPx + view.pinnedSummaryPx + gap, viewport.height / 3)
                     maxOf(skimTop(view), rowY - leadIn)
                 } else {
                     skimTop(view)
@@ -2308,6 +2311,31 @@ internal class WallView(
             val visible = visibleRect.takeIf { !it.isEmpty } ?: return 0
             return wallStickyOffset(visible.y, height, (metrics.headerHeight * zoom).roundToInt())
         }
+        /**
+         * Whether the summary stays under the header while the rows scroll beneath it: in a compact card and in the skim column,
+         * unless it would leave the rows too little room.
+         */
+        private val pinsSummary: Boolean get() {
+            if (!showsSummary || isFolded) return false
+            val room = cap ?: if (skim) viewport()?.height?.takeIf { it > 0 }?.let { (it / zoom).roundToInt() } else null
+            return wallPinsSummary(lead, metrics.headerHeight, room)
+        }
+        /** The height (at the current zoom) the pinned summary covers under the header; zero when the summary scrolls or is hidden. */
+        internal val pinnedSummaryPx: Int get() = (pinnedSummary * zoom).roundToInt()
+        /** The height (at 100%) the pinned summary covers under the header; zero when the summary scrolls or is hidden. */
+        internal val pinnedSummary: Int get() = if (pinsSummary) lead else 0
+        /** Where the summary band starts, from the block's top, at the current zoom: under the (sticky) header while pinned. */
+        private fun summaryTop(pinned: Boolean): Int {
+            val natural = ((metrics.headerHeight + metrics.padding / 2.0 - offset) * zoom).roundToInt()
+            if (!pinned) return natural
+            val stuck = stickyTop + ((metrics.headerHeight + metrics.padding / 2.0) * zoom).roundToInt()
+            return stuck.coerceAtMost((height - (lead * zoom).roundToInt()).coerceAtLeast(natural))
+        }
+        /** Where the rows show from, at the current zoom: under the (sticky) header, and under the summary while it is pinned. */
+        private fun rowsTop(pinned: Boolean): Int {
+            val bodyTop = stickyTop + (metrics.headerHeight * zoom).roundToInt()
+            return if (pinned) maxOf(bodyTop, summaryTop(true) + ((lead - metrics.padding / 2.0) * zoom).roundToInt()) else bodyTop
+        }
 
         /** Where row [index] is painted, from the block's top, at the current zoom. */
         internal fun rowTop(index: Int): Int =
@@ -2474,8 +2502,7 @@ internal class WallView(
 
         internal fun onMoreLines(point: Point): Boolean {
             if (!canLoadMoreLines()) return false
-            val stick = stickyTop
-            if (stick > 0 && point.y < stick + metrics.headerHeight * zoom) return false
+            if (point.y < rowsTop(pinsSummary)) return false
             return wallRowAt(point.y / zoom, offset - lead, metrics)?.let { it >= block.lines.size } == true
         }
 
@@ -2663,10 +2690,11 @@ internal class WallView(
                 val holder = inlineSummaryHolder!!
                 val pane = summaryPane!!
                 updateSummaryPaneAppearance(pane)
-                // A compact block scrolls its summary away with the rows under it.
-                val topPx = ((metrics.headerHeight + metrics.padding / 2.0 - offset) * z).roundToInt()
+                // The summary stays under the header while the rows scroll, unless it is too tall and scrolls away with them.
+                val topPx = summaryTop(pinsSummary)
                 val bandH = (measureSummaryPaneLogicalHeight() * z).roundToInt().coerceAtLeast(1)
-                holder.setBounds(1, topPx, (width - 2).coerceAtLeast(1), bandH)
+                val bounds = Rectangle(1, topPx, (width - 2).coerceAtLeast(1), bandH)
+                if (holder.bounds != bounds) holder.bounds = bounds
                 holder.doLayout()
             }
         }
@@ -2724,9 +2752,8 @@ internal class WallView(
         /** The row at [y] (painted, at the current zoom), or null on the header and padding. */
         internal fun lineAt(y: Int): WallLine? {
             if (isFolded) return null
-            val stick = stickyTop
-            // The rows the sticky header covers are not under the pointer; the header is.
-            if (stick > 0 && y < stick + metrics.headerHeight * zoom) return null
+            // The rows the sticky header and a pinned summary cover are not under the pointer; they are.
+            if (y < rowsTop(pinsSummary)) return null
             return wallRowAt(y / zoom, offset - lead, metrics)?.let(block.lines::getOrNull)
         }
 
@@ -2764,7 +2791,19 @@ internal class WallView(
                 val pad = metrics.padding * z
                 val lineHeight = metrics.lineHeight * z
                 val inline = inlineSummary
-                if (inline.isNotEmpty() && inlineSummaryHolder?.parent !== this) paintInlineSummary(g2, inline, scheme, background, sketch, ascent)
+                val pinned = pinsSummary
+                if (inline.isNotEmpty() && inlineSummaryHolder?.parent !== this) {
+                    paintInlineSummary(g2, inline, scheme, background, sketch, ascent, summaryTop(pinned))
+                }
+                // A pinned summary stays in view: the rows scroll beneath it rather than over it.
+                val rowsTop = rowsTop(pinned)
+                if (pinned && rowsTop > bodyTop) {
+                    if (offset > 0 || stick > 0) {
+                        g2.color = ColorUtil.withAlpha(JBColor.border(), 0.6)
+                        g2.drawLine(1, rowsTop - 1, width - 2, rowsTop - 1)
+                    }
+                    g2.clipRect(0, rowsTop, width, height - rowsTop)
+                }
                 val top = (metrics.headerHeight + metrics.padding + lead - offset) * z
                 fun rowTop(index: Int) = (top + index * lineHeight).roundToInt()
                 val clip = g2.clipBounds ?: Rectangle(0, 0, width, height)
@@ -2827,7 +2866,7 @@ internal class WallView(
                     g2.drawString(footer, pad.toFloat(), (top + block.lines.size * lineHeight + ascent).toFloat())
                 }
                 g2.transform = bodyTransform
-                cap?.let { paintScrollIndicator(g2, it, bodyTop, muted) }
+                cap?.let { paintScrollIndicator(g2, it, rowsTop, muted) }
                 paintHorizontalScrollIndicator(g2, horizontal, muted)
             } finally {
                 g2.dispose()
@@ -2835,16 +2874,16 @@ internal class WallView(
             if (active && surface.isFocusOwner) paintFocus(g, arc)
         }
 
-        /** The summary [rows], painted as text where the rich summary is not available, on a quiet band between the header and the block's rows. */
-        private fun paintInlineSummary(g2: Graphics2D, rows: List<String>, scheme: EditorColorsScheme, background: Color, sketch: Boolean, ascent: Int) {
+        /** The summary [rows], painted as text where the rich summary is not available, on a quiet band from [topPx] above the block's rows. */
+        private fun paintInlineSummary(g2: Graphics2D, rows: List<String>, scheme: EditorColorsScheme, background: Color, sketch: Boolean, ascent: Int, topPx: Int) {
             val z = zoom
             val pad = metrics.padding * z
             val lineHeight = metrics.lineHeight * z
-            val top = (metrics.headerHeight + metrics.padding / 2.0 - offset) * z
+            val top = topPx.toDouble()
             g2.color = ColorUtil.mix(background, JBUI.CurrentTheme.Link.Foreground.ENABLED, 0.07)
             g2.fillRect(1, top.roundToInt(), width - 2, (rows.size * lineHeight + pad / 2).roundToInt())
             g2.color = scheme.defaultForeground
-            val first = (metrics.headerHeight + metrics.padding - offset) * z
+            val first = top + pad / 2
             val clip = g2.clipBounds ?: Rectangle(0, 0, width, height)
             val from = floor((clip.y - first) / lineHeight).toInt().coerceAtLeast(0)
             val to = (ceil((clip.y + clip.height - first) / lineHeight).toInt() + 1).coerceAtMost(rows.size)

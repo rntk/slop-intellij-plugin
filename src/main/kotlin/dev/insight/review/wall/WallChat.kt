@@ -22,6 +22,7 @@ import dev.insight.chat.ChatMessageCard
 import dev.insight.chat.ChatSession
 import dev.insight.chat.ChatToolRow
 import dev.insight.chat.ChatTranscriptPanel
+import dev.insight.chat.absorbWheel
 import dev.insight.chat.containWheel
 import dev.insight.chat.isScrollAtBottom
 import dev.insight.review.ui.LinkedTextNavigator
@@ -262,6 +263,8 @@ internal class WallChatPanel(
         border = JBUI.Borders.empty(8, 10)
         getAccessibleContext().accessibleName = words.title
         toolTipText = words.titleTooltip
+        // The window floats on the wall: a wheel over any of it scrolls the chat or nothing, never the canvas behind.
+        absorbWheel()
         add(JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
             isOpaque = false
             add(history, BorderLayout.CENTER)

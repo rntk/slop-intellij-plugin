@@ -53,4 +53,20 @@ class ScrollContainmentTest {
         pane.dispatchEvent(MouseWheelEvent(pane, java.awt.event.MouseEvent.MOUSE_WHEEL, 0L, 0, 5, 5, 0, false, MouseWheelEvent.WHEEL_UNIT_SCROLL, 3, 1))
         assertFalse(parentSaw.isEmpty())
     }
+
+    @Test
+    fun `absorbing window keeps wheels from parts that do not scroll and passes zoom on`() {
+        val parentSaw = mutableListOf<MouseWheelEvent>()
+        val parent = JPanel().apply { addMouseWheelListener { parentSaw += it } }
+        val window = JPanel().apply { absorbWheel() }
+        val idle = JScrollPane(JPanel().apply { preferredSize = Dimension(50, 50) }).apply { containWheel(); size = Dimension(100, 100) }
+        window.add(idle)
+        parent.add(window)
+        idle.doLayout()
+        fun wheel(modifiers: Int) = MouseWheelEvent(idle, java.awt.event.MouseEvent.MOUSE_WHEEL, 0L, modifiers, 5, 5, 0, false, MouseWheelEvent.WHEEL_UNIT_SCROLL, 3, 1)
+        idle.dispatchEvent(wheel(0))
+        assertTrue(parentSaw.isEmpty())
+        idle.dispatchEvent(wheel(java.awt.event.InputEvent.CTRL_DOWN_MASK))
+        assertEquals(1, parentSaw.size)
+    }
 }

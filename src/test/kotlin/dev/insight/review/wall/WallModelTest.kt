@@ -73,6 +73,14 @@ class WallModelTest {
     }
 
     @Test
+    fun summaryPinsUnlessItWouldCrowdTheRows() {
+        assertTrue(wallPinsSummary(100, 24, 300))
+        assertTrue(wallPinsSummary(100, 24, null))
+        assertFalse(wallPinsSummary(200, 24, 300))
+        assertFalse(wallPinsSummary(0, 24, 300))
+    }
+
+    @Test
     fun nextTopSkipsTheCurrentPositionEitherWay() {
         val tops = listOf(100, 300, 700)
         assertEquals(300, wallNextTop(tops, 100, forward = true))
