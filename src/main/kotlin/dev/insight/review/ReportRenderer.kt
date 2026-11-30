@@ -815,11 +815,11 @@ private fun buildRenderedReport(
 /** [embedded] text sits inside another view, such as a card, so it keeps that view's background and adds no margin. */
 private fun reportCss(c: ReportThemeColors, isPlainText: Boolean, embedded: Boolean): String = """
     body { color: ${c.text}; ${if (embedded) "margin: 0;" else "background-color: ${c.background}; margin: 12px 16px;"} ${if (isPlainText) "" else "line-height: 1.45;"} }
-    h1 { font-size: 1.45em; margin: 14px 0 8px 0; border-bottom: 1px solid ${c.border}; padding-bottom: 4px; }
-    h2 { font-size: 1.25em; margin: 14px 0 6px 0; border-bottom: 1px solid ${c.border}; padding-bottom: 3px; }
-    h3 { font-size: 1.1em; margin: 12px 0 4px 0; }
-    h4, h5, h6 { font-size: 1.0em; margin: 10px 0 4px 0; }
-    p { margin: 6px 0; }
+    h1 { ${if (embedded) "font-size: 1.25em; margin: 8px 0 4px 0;" else "font-size: 1.45em; margin: 14px 0 8px 0;"} border-bottom: 1px solid ${c.border}; padding-bottom: 4px; }
+    h2 { ${if (embedded) "font-size: 1.15em; margin: 8px 0 4px 0;" else "font-size: 1.25em; margin: 14px 0 6px 0;"} border-bottom: 1px solid ${c.border}; padding-bottom: 3px; }
+    h3 { ${if (embedded) "font-size: 1.05em; margin: 6px 0 3px 0;" else "font-size: 1.1em; margin: 12px 0 4px 0;"} }
+    h4, h5, h6 { font-size: 1.0em; ${if (embedded) "margin: 6px 0 3px 0;" else "margin: 10px 0 4px 0;"} }
+    p { ${if (embedded) "margin: 4px 0;" else "margin: 6px 0;"} }
     hr { border: 0; border-top: 1px solid ${c.border}; margin: 12px 0; }
     ul, ol { margin: 4px 0 6px 20px; padding-left: 8px; }
     li { margin: 3px 0; }
@@ -829,8 +829,8 @@ private fun reportCss(c: ReportThemeColors, isPlainText: Boolean, embedded: Bool
     pre.raw-text { background-color: ${c.background}; border: none; padding: 2px 4px; }
     span.ln { color: ${c.muted}; }
     table { border-collapse: collapse; margin: 8px 0; border: 1px solid ${c.border}; }
-    th { background-color: ${c.tableHeaderBg}; border: 1px solid ${c.border}; font-weight: bold; }
-    td { border: 1px solid ${c.border}; }
+    th { background-color: ${c.tableHeaderBg}; border: 1px solid ${c.border}; font-weight: bold; padding: 3px 6px; }
+    td { border: 1px solid ${c.border}; padding: 3px 6px; }
     a.rl { color: ${c.linkFg}; background-color: ${c.linkBg}; text-decoration: underline; }
     a.rl-ambig { color: ${c.linkFg}; background-color: ${c.ambiguousLinkBg}; text-decoration: underline; }
     a.rl-dir { color: ${c.linkFg}; text-decoration: underline; }

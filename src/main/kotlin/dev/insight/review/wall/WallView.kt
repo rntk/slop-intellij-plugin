@@ -333,9 +333,11 @@ internal class WallView(
     private val chatOpen = linkedSetOf<String>()
     /** Each file's chat window once opened, kept with its draft while folded or off the wall. */
     private val chatPanels = mutableMapOf<String, WallChatPanel>()
+    private val fileChatSizes = mutableMapOf<String, Dimension>()
     private val chatSubscription = chats?.subscribe { path -> chatTabs[path]?.repaint() }
     /** The wall's own chat window once opened, kept with its draft while folded; it stays open across scopes. */
     private var canvasChatPanel: WallChatPanel? = null
+    private var canvasChatSize: Dimension? = null
     private var canvasChatOpen = false
     /** Each card's list of the places a link led to in its file, by path, laid over the card until hidden. */
     private val linkSitesPanels = linkedMapOf<String, WallLinkSitesPanel>()
@@ -667,8 +669,8 @@ internal class WallView(
         val avoidedRects = chatOpen.mapNotNull { chatPath ->
             val owner = views.firstOrNull { it.block.path == chatPath } ?: return@mapNotNull null
             val at = positions[chatPath] ?: return@mapNotNull null
-            val chatWidthLogical = ((CHAT_TAB_WIDTH * zoom + wallChatWidth()) / zoom).roundToInt()
-            val chatHeightLogical = (wallChatHeight((owner.logical.height * zoom).roundToInt()) / zoom).roundToInt()
+            val chatWidthLogical = ((CHAT_TAB_WIDTH * zoom + effectiveFileChatWidth(chatPath)) / zoom).roundToInt()
+            val chatHeightLogical = (effectiveFileChatHeight(chatPath, (owner.logical.height * zoom).roundToInt()) / zoom).roundToInt()
             WallRect(at.x + owner.logical.width, at.y, chatWidthLogical, chatHeightLogical)
         }
         val sourceRect = pendingAnchorPath?.takeIf { it in positions }
@@ -758,6 +760,7 @@ internal class WallView(
         }
         packedFor = null
         applyScrollMode()
+        chatPanels.values.forEach { it.resizeAnchor = fileChatResizeAnchor() }
         val path = activePath
         if (shown.isNotEmpty()) {
             buildViews()
@@ -1616,8 +1619,9 @@ internal class WallView(
                 beginCardFocus(viewport)
                 val rect = rect(view)
                 val margin = gap
-                val effWidth = if (canvasChatOpen && viewport.width > wallChatWidth() + JBUI.scale(300)) {
-                    viewport.width - wallChatWidth() - JBUI.scale(16)
+                val canvasW = effectiveCanvasChatWidth()
+                val effWidth = if (canvasChatOpen && viewport.width > canvasW + JBUI.scale(300)) {
+                    viewport.width - canvasW - JBUI.scale(16)
                 } else viewport.width
                 val targetZoom = wallFocusZoom(rect.width, effWidth, zoom, margin,
                     blockHeight = rect.height.takeIf { path !in expanded }, viewportHeight = viewport.height)
@@ -1669,12 +1673,58 @@ internal class WallView(
         highlightClearTimer = null
     }
 
+    private fun fileChatResizeAnchor(): WallChatResizeAnchor =
+        if (mode == WallMode.SKIM) WallChatResizeAnchor.TOP_RIGHT else WallChatResizeAnchor.TOP_LEFT
+
+    private fun effectiveFileChatWidth(path: String): Int = fileChatSizes[path]?.width ?: wallChatWidth()
+
+    private fun effectiveFileChatHeight(path: String, blockHeight: Int): Int =
+        fileChatSizes[path]?.height ?: wallChatHeight(blockHeight)
+
+    private fun effectiveCanvasChatWidth(): Int = canvasChatSize?.width ?: wallChatWidth()
+
+    private fun effectiveCanvasChatHeight(room: Int): Int = canvasChatSize?.height ?: wallCanvasChatHeight(room)
+
     /** [path]'s chat window, made when first unfolded. */
     private fun chatPanel(path: String): WallChatPanel = chatPanels.getOrPut(path) {
-        WallChatPanel(path, chats!!, labels.fileChat(path), labels.id, onClose = { if (path in chatOpen) toggleChat(path) },
+        WallChatPanel(
+            path,
+            chats!!,
+            labels.fileChat(path),
+            labels.id,
+            onClose = { if (path in chatOpen) toggleChat(path) },
             onRaise = { chatPanels[path]?.let { if (it.parent === surface) surface.setComponentZOrder(it, 0); it.repaint() } },
-            navigator = textNavigator(path, fromChat = true))
-    }
+            navigator = textNavigator(path, fromChat = true),
+            resizeAnchor = fileChatResizeAnchor(),
+            onResize = { next ->
+                fileChatSizes[path] = next
+                surface.revalidate()
+                surface.doLayout()
+                surface.repaint()
+            },
+            onResetSize = {
+                fileChatSizes.remove(path)
+                surface.revalidate()
+                surface.doLayout()
+                surface.repaint()
+            },
+            maxResizeSize = {
+                val visible = surface.visibleRect.takeIf { !it.isEmpty } ?: Rectangle(0, 0, surface.width, surface.height)
+                val maxW = if (mode == WallMode.SKIM) {
+                    val viewW = views.firstOrNull { it.block.path == path }?.width ?: visible.width
+                    maxOf(viewW - JBUI.scale(16), JBUI.scale(WALL_CHAT_MIN_WIDTH))
+                } else {
+                    JBUI.scale(960)
+                }
+                val maxH = if (mode == WallMode.SKIM) {
+                    maxOf(visible.height - JBUI.scale(48), JBUI.scale(WALL_CHAT_MIN_HEIGHT))
+                } else {
+                    JBUI.scale(900)
+                }
+                Dimension(maxW, maxH)
+            },
+        )
+    }.also { it.resizeAnchor = fileChatResizeAnchor() }
 
     /** Keeps link-site lists in front of blocks, and unfolded chat windows in front of both. */
     private fun raiseOverlays(frontLinkSites: String? = activePath) {
@@ -1687,10 +1737,35 @@ internal class WallView(
     }
 
     /** The wall's own chat window, made when first unfolded. */
-    private fun canvasChat(): WallChatPanel = canvasChatPanel ?: WallChatPanel(WALL_CANVAS_CHAT, chats!!, labels.canvasChat, labels.id,
+    private fun canvasChat(): WallChatPanel = canvasChatPanel ?: WallChatPanel(
+        WALL_CANVAS_CHAT,
+        chats!!,
+        labels.canvasChat,
+        labels.id,
         onClose = { if (canvasChatOpen) toggleCanvasChat() },
         onRaise = { canvasChatPanel?.let { if (it.parent === surface) surface.setComponentZOrder(it, 0); it.repaint() } },
         navigator = textNavigator(null, fromChat = true),
+        resizeAnchor = WallChatResizeAnchor.TOP_RIGHT,
+        onResize = { next ->
+            canvasChatSize = next
+            placeCanvasChat()
+            surface.revalidate()
+            surface.repaint()
+        },
+        onResetSize = {
+            canvasChatSize = null
+            placeCanvasChat()
+            surface.revalidate()
+            surface.repaint()
+        },
+        maxResizeSize = {
+            val visible = surface.visibleRect.takeIf { !it.isEmpty } ?: Rectangle(0, 0, surface.width, surface.height)
+            val margin = JBUI.scale(16)
+            Dimension(
+                maxOf(visible.width - margin, JBUI.scale(WALL_CHAT_MIN_WIDTH)),
+                maxOf(visible.height - margin, JBUI.scale(WALL_CHAT_MIN_HEIGHT)),
+            )
+        },
     ).apply { name = "${labels.id}-canvas-chat" }.also { canvasChatPanel = it }
 
     /**
@@ -1729,8 +1804,8 @@ internal class WallView(
         val panel = canvasChatPanel?.takeIf { canvasChatOpen && it.parent === surface } ?: return
         val margin = JBUI.scale(8)
         val visible = surface.visibleRect.takeIf { !it.isEmpty } ?: Rectangle(0, 0, surface.width, surface.height)
-        val width = wallChatWidth().coerceAtMost((surface.width - 2 * margin).coerceAtLeast(JBUI.scale(200)))
-        val height = wallCanvasChatHeight(visible.height - 2 * margin).coerceAtMost((surface.height - 2 * margin).coerceAtLeast(JBUI.scale(120)))
+        val width = effectiveCanvasChatWidth().coerceAtMost((surface.width - 2 * margin).coerceAtLeast(JBUI.scale(200)))
+        val height = effectiveCanvasChatHeight(visible.height - 2 * margin).coerceAtMost((surface.height - 2 * margin).coerceAtLeast(JBUI.scale(120)))
         val x = (visible.x + visible.width - width - margin).coerceAtLeast(visible.x + margin).coerceAtMost((surface.width - width - margin).coerceAtLeast(0))
         val y = (visible.y + margin).coerceAtMost((surface.height - height - margin).coerceAtLeast(0))
         if (panel.bounds != Rectangle(x, y, width, height)) {
@@ -1751,8 +1826,8 @@ internal class WallView(
             val panel = chatPanels[path]?.takeIf { it.parent === surface } ?: return@forEach
             val view = views.firstOrNull { it.block.path == path } ?: return@forEach
             val header = (view.metrics.headerHeight * zoom).roundToInt()
-            val width = wallChatWidth().coerceAtMost((view.width - 2 * margin).coerceAtLeast(JBUI.scale(200)))
-            val height = wallCanvasChatHeight(visible.height - header - 2 * margin)
+            val width = effectiveFileChatWidth(path).coerceAtMost((view.width - 2 * margin).coerceAtLeast(JBUI.scale(200)))
+            val height = fileChatSizes[path]?.height ?: wallCanvasChatHeight(visible.height - header - 2 * margin)
             val x = view.x + view.width - width - margin
             val y = (visible.y + header + margin).coerceAtMost(view.y + view.height - height - margin).coerceAtLeast(view.y + header + margin)
             if (panel.bounds != Rectangle(x, y, width, height)) {
@@ -2130,7 +2205,7 @@ internal class WallView(
                 val tab = chatTabs[path] ?: return@forEach
                 tab.bounds = chatTabBounds(view.bounds)
                 if (mode == WallMode.CARDS) chatPanels[path]?.takeIf { path in chatOpen }?.let { panel ->
-                    panel.setBounds(tab.x + tab.width, view.y, wallChatWidth(), wallChatHeight(view.height))
+                    panel.setBounds(tab.x + tab.width, view.y, effectiveFileChatWidth(path), effectiveFileChatHeight(path, view.height))
                     panel.validate()
                 }
             }
@@ -2165,14 +2240,14 @@ internal class WallView(
                 val at = positions[path] ?: Point(0, 0)
                 val x = (at.x * zoom).roundToInt() + view.preferredSize.width + (CHAT_TAB_WIDTH * zoom).roundToInt()
                 val y = (at.y * zoom).roundToInt()
-                width = maxOf(width, x + wallChatWidth() + gap)
-                height = maxOf(height, y + wallChatHeight(view.preferredSize.height) + gap)
+                width = maxOf(width, x + effectiveFileChatWidth(path) + gap)
+                height = maxOf(height, y + effectiveFileChatHeight(path, view.preferredSize.height) + gap)
             }
             // The wall's own chat window needs room even on a small wall.
             if (canvasChatOpen) {
                 val margin = JBUI.scale(8)
-                width = maxOf(width, wallChatWidth() + 2 * margin)
-                height = maxOf(height, wallCanvasChatHeight(0) + 2 * margin)
+                width = maxOf(width, effectiveCanvasChatWidth() + 2 * margin)
+                height = maxOf(height, effectiveCanvasChatHeight(0) + 2 * margin)
             }
             return Dimension(width, height)
         }

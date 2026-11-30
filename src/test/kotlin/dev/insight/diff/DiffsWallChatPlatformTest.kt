@@ -17,6 +17,7 @@ import dev.insight.review.ui.NoteCanvas
 import dev.insight.review.ui.chooseView
 import dev.insight.review.wall.WallChatPanel
 import dev.insight.review.wall.WallView
+import dev.insight.chat.ChatTranscriptPanel
 import java.awt.Component
 import java.awt.Container
 import java.awt.Point
@@ -249,6 +250,70 @@ class DiffsWallChatPlatformTest : BasePlatformTestCase() {
             link().doClick()
             assertSame(panel, panels().single())
             assertTrue(texts(panel).contains("Reply 2."))
+        } finally { Disposer.dispose(tab) }
+    }
+
+    fun `test wide code block in wall chat enables horizontal scrolling without clipping`() {
+        val wideCode = "val extremelyLongIdentifierThatMustNotBeClippedInWallChatPanel = computeValue(alpha, beta, gamma, delta)"
+        val tab = DiffReviewTab(project, null, { emptyList() }, {}, complete = { Completion("```kotlin\n$wideCode\n```") })
+        try {
+            tab.update(ReviewSnapshot(listOf(file("src/a.kt")), emptyList()))
+            chooseView(tab, "Diffs wall")
+            descendants(tab.canvas).filterIsInstance<ActionLink>().single { it.name == "diffs-wall-canvas-chat-link" }.doClick()
+            val panel = descendants(tab.canvas).filterIsInstance<WallChatPanel>().single()
+            panel.setSize(400, 400)
+            fun layoutTree(container: Container) {
+                container.doLayout()
+                container.components.filterIsInstance<Container>().forEach(::layoutTree)
+            }
+            layoutTree(panel)
+
+            panel.send("Show code")
+            PlatformTestUtil.waitWithEventsDispatching("Reply should finish", { !panelBusy(panel) }, 10 /* seconds */)
+            val panes = descendants(panel).filterIsInstance<LinkedTextPane>()
+            assertTrue(panes.isNotEmpty())
+            PlatformTestUtil.waitWithEventsDispatching("Markdown should render", {
+                panes.any { it.document.getText(0, it.document.length).contains(wideCode) }
+            }, 5 /* seconds */)
+            layoutTree(panel)
+
+            val transcript = descendants(panel).filterIsInstance<ChatTranscriptPanel>().single()
+            val scrollPane = SwingUtilities.getAncestorOfClass(JScrollPane::class.java, transcript) as JScrollPane
+            assertFalse("Wide code block should allow horizontal scrolling", transcript.scrollableTracksViewportWidth)
+            assertTrue("Transcript width (${transcript.width}) should exceed viewport (${scrollPane.viewport.width})",
+                transcript.width > scrollPane.viewport.width)
+        } finally { Disposer.dispose(tab) }
+    }
+
+    fun `test wall chat window can be resized by dragging edge and reset on double click`() {
+        val tab = DiffReviewTab(project, null, { emptyList() }, {}, complete = { Completion("Reply.") })
+        try {
+            tab.update(ReviewSnapshot(listOf(file("src/a.kt")), emptyList()))
+            chooseView(tab, "Diffs wall")
+            val host = tab.canvas.editorPage(CanvasTabKey.Wall)
+            host.setSize(900, 600)
+            fun layoutTree(container: Container) {
+                container.doLayout()
+                container.components.filterIsInstance<Container>().forEach(::layoutTree)
+            }
+            layoutTree(host)
+            descendants(host).filterIsInstance<ActionLink>().single { it.name == "diffs-wall-canvas-chat-link" }.doClick()
+            val panel = descendants(host).filterIsInstance<WallChatPanel>().single()
+            layoutTree(host)
+
+            val initialWidth = panel.width
+            assertTrue(initialWidth > 0)
+            val x = 2
+            val y = panel.height / 2
+            panel.dispatchEvent(MouseEvent(panel, MouseEvent.MOUSE_PRESSED, 1L, InputEvent.BUTTON1_DOWN_MASK, x, y, 500, 300, 1, false, MouseEvent.BUTTON1))
+            panel.dispatchEvent(MouseEvent(panel, MouseEvent.MOUSE_DRAGGED, 2L, InputEvent.BUTTON1_DOWN_MASK, x - 100, y, 400, 300, 1, false, MouseEvent.BUTTON1))
+            panel.dispatchEvent(MouseEvent(panel, MouseEvent.MOUSE_RELEASED, 3L, 0, x - 100, y, 400, 300, 1, false, MouseEvent.BUTTON1))
+            layoutTree(host)
+            assertEquals(initialWidth + 100, panel.width)
+
+            panel.dispatchEvent(MouseEvent(panel, MouseEvent.MOUSE_CLICKED, 4L, 0, x, y, 500, 300, 2, false, MouseEvent.BUTTON1))
+            layoutTree(host)
+            assertEquals(initialWidth, panel.width)
         } finally { Disposer.dispose(tab) }
     }
 

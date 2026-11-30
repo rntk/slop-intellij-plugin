@@ -112,6 +112,12 @@ internal class NoteCanvas(
             }
         }, topicsFinished = { onTopicSummariesFinished() })
     internal val topicSummariesRunning: Boolean get() = summarySession.topicsRunning
+
+    /** Cancels targeted topic/grouping fills and context resummarizations, so a stale run cannot keep the controls disabled. */
+    internal fun stopSummaryRuns() {
+        summarySession.stopVersions()
+        summarySession.stopTopics()
+    }
     private val summaryGenerationRunning: Boolean get() = summarySession.running
     private val summaries: SummariesCard? get() = state.summaries
     internal val summariesView get() = summariesCardBuilder.summariesView

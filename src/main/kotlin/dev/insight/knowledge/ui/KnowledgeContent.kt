@@ -187,7 +187,7 @@ internal data class KnowledgeReport(val kind: ReportKind, val title: String, val
 }
 
 /**
- * The page's content: the claims and ledger of the knowledge base ([revision] is the last ledger seq, so a view redraws them
+ * The page's content: the claims and ledger of the knowledge base ([revision] is the base's version, so a view redraws them
  * only when it changes), the run in progress, and the reports and notes of the last runs.
  */
 internal data class KnowledgeContent(

@@ -5,6 +5,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -15,6 +17,9 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class CanvasSessionStoreTest {
     @get:Rule val folder = TemporaryFolder()
@@ -211,6 +216,41 @@ class CanvasSessionStoreTest {
             assertEquals(4L, store.load("s")!!.updated)
             autosave.join()
             assertEquals(4L, store.load("s")!!.updated)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `an edit requested during a write is saved without another request`() = runBlocking {
+        val store = CanvasSessionStore(directory)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val written = CopyOnWriteArrayList<Long>()
+            val autosave = CanvasSessionAutosave(store, scope, delayMs = 20) { session ->
+                written += session.updated
+                if (session.updated == 1L) {
+                    entered.countDown()
+                    assertTrue(release.await(10, TimeUnit.SECONDS))
+                }
+                store.save(session)
+            }
+            autosave.request(session("s", "a", 1))
+            assertTrue(entered.await(10, TimeUnit.SECONDS))
+            autosave.request(session("s", "a", 2))
+            assertTrue(autosave.dirty)
+            release.countDown()
+            withTimeout(10_000) { while (autosave.dirty || written.size < 2) delay(10) }
+            autosave.join()
+            assertEquals(listOf(1L, 2L), written.toList())
+            assertEquals(2L, store.load("s")!!.updated)
+            // The worker retired, so a later request schedules a new one.
+            autosave.request(session("s", "a", 3))
+            autosave.join()
+            assertEquals(listOf(1L, 2L, 3L), written.toList())
+            assertEquals(3L, store.load("s")!!.updated)
         } finally {
             scope.cancel()
         }

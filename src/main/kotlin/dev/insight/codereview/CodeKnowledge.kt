@@ -31,11 +31,13 @@ import dev.insight.knowledge.InMemoryClaimClassCache
 import dev.insight.knowledge.KnowledgeBase
 import dev.insight.knowledge.KnowledgeDocDiff
 import dev.insight.knowledge.KnowledgeDocRenderer
+import dev.insight.knowledge.KnowledgeListener
 import dev.insight.knowledge.KnowledgeOp
 import dev.insight.knowledge.KnowledgeProgress
 import dev.insight.knowledge.KnowledgeService
 import dev.insight.knowledge.KnowledgeState
 import dev.insight.knowledge.KnowledgeStoreException
+import dev.insight.knowledge.LedgerEntry
 import dev.insight.knowledge.RatchetGuard
 import dev.insight.knowledge.RenderedDoc
 import dev.insight.knowledge.RetireEvidence
@@ -149,6 +151,7 @@ internal class CodeKnowledge(
     /** What the page shows now; reads memory only. */
     fun content(): KnowledgeContent {
         val base = service.peek()
+        val version = base?.version ?: 0 // read first: a change in between only causes one more redraw
         val state = base?.snapshot() ?: KnowledgeState.EMPTY
         if (cachedState !== state) {
             cachedState = state
@@ -156,7 +159,7 @@ internal class CodeKnowledge(
         }
         val entries = base?.entries().orEmpty()
         return KnowledgeContent(
-            counts = knowledgeCounts(state), claims = cachedClaims, entries = entries, revision = entries.lastOrNull()?.seq ?: 0,
+            counts = knowledgeCounts(state), claims = cachedClaims, entries = entries, revision = version,
             running = service.busy, progress = progress, fraction = fraction, status = status, warnings = warnings,
             activity = synchronized(activity) { activity.toList() }, reports = reports, selectedReport = selectedReport, reportSerial = reportSerial,
             docs = if (docSelection.isEmpty()) "flows/*.md" else "${docSelection.size} chosen ${if (docSelection.size == 1) "doc" else "docs"}",
@@ -404,7 +407,10 @@ internal class CodeKnowledge(
         if (disposed || subscribedTo === base) return
         unsubscribe?.invoke()
         subscribedTo = base
-        unsubscribe = base.addListener { _, _ -> scope.launch { queueRefresh() } }
+        unsubscribe = base.addListener(object : KnowledgeListener {
+            override fun onEntry(entry: LedgerEntry, state: KnowledgeState) { scope.launch { queueRefresh() } }
+            override fun onReload(state: KnowledgeState) { scope.launch { queueRefresh() } }
+        })
     }
 
     /** Redraws shortly, once for a burst of ledger entries or activity lines. */

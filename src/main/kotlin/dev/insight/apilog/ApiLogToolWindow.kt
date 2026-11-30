@@ -1,6 +1,7 @@
 package dev.insight.apilog
 
 import com.intellij.ui.components.JBTabbedPane
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.intellij.ide.actions.RevealFileAction
@@ -35,6 +36,7 @@ import dev.insight.core.runCatchingReported
 import dev.insight.ui.notifyWorkbench
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -45,6 +47,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.JButton
 import javax.swing.JPanel
 import javax.swing.JTree
@@ -111,9 +114,11 @@ class ApiLogPanel(private val project: Project, log: () -> ApiTrafficLog) : JPan
         font = JBUI.Fonts.create(java.awt.Font.MONOSPACED, UIUtil.getLabelFont().size)
     }
     private val structured = ApiLogStructuredView()
-    private var shownSelection: Pair<ApiExchange, Part>? = null
+    private var shownSelection: Pair<ApiExchange, ApiLogPart>? = null
     private var selectionVersion = 0L
+    private var selectionJob: Job? = null
     private var refreshing = false
+    private val refreshPending = AtomicBoolean(false)
     private val count = JBLabel()
     private var traffic: ApiTrafficLog? = null
     private var unsubscribe: (() -> Unit)? = null
@@ -147,7 +152,13 @@ class ApiLogPanel(private val project: Project, log: () -> ApiTrafficLog) : JPan
                         })
                         add(JButton("Copy as JSON").apply {
                             toolTipText = "Copy the selected exchange (request and response) as JSON"
-                            addActionListener { selected()?.let { copy(ApiTrafficLog.toPrettyJson(listOf(it))) } }
+                            addActionListener {
+                                selected()?.let { exchange ->
+                                    runLogTask("Copying API exchange as JSON", onSuccess = ::copy) {
+                                        ApiTrafficLog.toPrettyJson(listOf(exchange))
+                                    }
+                                }
+                            }
                         })
                     }, BorderLayout.EAST)
                 }, BorderLayout.NORTH)
@@ -169,6 +180,7 @@ class ApiLogPanel(private val project: Project, log: () -> ApiTrafficLog) : JPan
 
     override fun dispose() {
         disposed = true
+        selectionJob = null
         scope.cancel()
         unsubscribe?.invoke()
     }
@@ -176,8 +188,16 @@ class ApiLogPanel(private val project: Project, log: () -> ApiTrafficLog) : JPan
     private fun showLog(log: ApiTrafficLog) {
         traffic = log
         tree.emptyText.text = "No ${log.api} requests yet"
-        unsubscribe = log.subscribe { SwingUtilities.invokeLater { if (!disposed) refresh() } }
+        unsubscribe = log.subscribe { scheduleRefresh() }
         refresh()
+    }
+
+    private fun scheduleRefresh() {
+        if (disposed || !refreshPending.compareAndSet(false, true)) return
+        SwingUtilities.invokeLater {
+            refreshPending.set(false)
+            if (!disposed) refresh()
+        }
     }
 
     /** Rebuilds the tree, newest first, keeping which exchanges are unfolded and the selection. */
@@ -189,9 +209,9 @@ class ApiLogPanel(private val project: Project, log: () -> ApiTrafficLog) : JPan
         refreshing = true
         root.removeAllChildren()
         for (exchange in entries.asReversed()) {
-            root.add(DefaultMutableTreeNode(Row(exchange, Part.EXCHANGE)).apply {
-                add(DefaultMutableTreeNode(Row(exchange, Part.REQUEST), false))
-                if (!exchange.pending) add(DefaultMutableTreeNode(Row(exchange, Part.RESPONSE), false))
+            root.add(DefaultMutableTreeNode(Row(exchange, ApiLogPart.EXCHANGE)).apply {
+                add(DefaultMutableTreeNode(Row(exchange, ApiLogPart.REQUEST), false))
+                if (!exchange.pending) add(DefaultMutableTreeNode(Row(exchange, ApiLogPart.RESPONSE), false))
             })
         }
         model.reload()
@@ -201,7 +221,7 @@ class ApiLogPanel(private val project: Project, log: () -> ApiTrafficLog) : JPan
         }
         selection?.let { previous ->
             val node = exchangeNodes().firstOrNull { (it.userObject as Row).exchange.id == previous.exchange.id }
-            val target = if (previous.part == Part.EXCHANGE) node
+            val target = if (previous.part == ApiLogPart.EXCHANGE) node
                 else node?.children()?.toList()?.map { it as DefaultMutableTreeNode }?.firstOrNull { (it.userObject as Row).part == previous.part }
             target?.let { tree.selectionPath = TreePath(it.path) }
         }
@@ -216,6 +236,8 @@ class ApiLogPanel(private val project: Project, log: () -> ApiTrafficLog) : JPan
         // The tree is rebuilt with fresh exchange instances, so look up the current one by ID.
         val exchange = row?.let { r -> traffic?.entries()?.firstOrNull { it.id == r.exchange.id } }
         if (row == null || exchange == null) {
+            selectionJob?.cancel()
+            selectionJob = null
             detailTitle.text = "Select a request"
             detail.text = ""
             shownSelection = null
@@ -227,41 +249,29 @@ class ApiLogPanel(private val project: Project, log: () -> ApiTrafficLog) : JPan
         if (shownSelection == current) return
         shownSelection = current
         val version = ++selectionVersion
+        selectionJob?.cancel()
+        detailTitle.text = "#${exchange.id} ${row.part.title}"
+        detail.text = ""
         structured.show(null)
-        runLogTask("Preparing structured API log", onSuccess = { value ->
-            if (selectionVersion == version) structured.show(value)
-        }) {
-            val json = ApiTrafficLog.toJson(exchange)
-            when (row.part) {
-                Part.EXCHANGE -> json
-                Part.REQUEST -> json.getAsJsonObject("request")
-                Part.RESPONSE -> JsonObject().apply {
-                    json.get("response")?.let { add("response", it) }
-                    exchange.error?.let { addProperty("error", it) }
+        selectionJob = scope.launch {
+            runCatchingReported(LOG, "Preparing API log view") {
+                withContext(Dispatchers.Default) {
+                    prepareExchangeView(exchange, row.part)
+                }
+            }.onSuccess { prepared ->
+                if (!disposed && selectionVersion == version) {
+                    structured.show(prepared.structured)
+                    if (detail.text != prepared.rawText) {
+                        detail.text = prepared.rawText
+                        detail.caretPosition = 0
+                    }
+                }
+            }.onFailure {
+                if (!disposed && selectionVersion == version) {
+                    notifyWorkbench(project, "Preparing API log view", describeFailure(it), NotificationType.ERROR)
                 }
             }
         }
-        val text = when (row.part) {
-            Part.EXCHANGE -> ApiTrafficLog.toText(exchange)
-            Part.REQUEST -> buildString {
-                appendLine("${exchange.method} ${exchange.url}")
-                exchange.requestHeaders.forEach { (name, value) -> appendLine("$name: $value") }
-                appendLine()
-                append(ApiTrafficLog.pretty(exchange.requestBody))
-            }
-            Part.RESPONSE -> buildString {
-                exchange.status?.let { appendLine("HTTP $it") }
-                exchange.responseHeaders.forEach { (name, value) -> appendLine("$name: $value") }
-                exchange.error?.let { appendLine("Error: $it") }
-                appendLine()
-                append(ApiTrafficLog.pretty(exchange.responseBody))
-            }
-        }
-        if (detail.text != text) {
-            detail.text = text
-            detail.caretPosition = 0
-        }
-        detailTitle.text = "#${exchange.id} ${row.part.title}"
     }
 
     private fun selected(): ApiExchange? = ((tree.lastSelectedPathComponent as? DefaultMutableTreeNode)?.userObject as? Row)
@@ -314,16 +324,14 @@ class ApiLogPanel(private val project: Project, log: () -> ApiTrafficLog) : JPan
         if (answer == Messages.YES) runLogTask("Clearing ${log.api} API log") { log.clear() }
     }
 
-    private enum class Part(val title: String) { EXCHANGE("Request and response"), REQUEST("Request"), RESPONSE("Response") }
-
-    private data class Row(val exchange: ApiExchange, val part: Part)
+    private data class Row(val exchange: ApiExchange, val part: ApiLogPart)
 
     private class Renderer : ColoredTreeCellRenderer() {
         override fun customizeCellRenderer(tree: JTree, value: Any?, selected: Boolean, expanded: Boolean,
             leaf: Boolean, row: Int, hasFocus: Boolean) {
             val (exchange, part) = (value as? DefaultMutableTreeNode)?.userObject as? Row ?: return
             when (part) {
-                Part.EXCHANGE -> {
+                ApiLogPart.EXCHANGE -> {
                     append("#${exchange.id} ", SimpleTextAttributes.GRAYED_ATTRIBUTES)
                     append(TIME.format(exchange.startedAt) + "  ")
                     val (outcome, attributes) = when {
@@ -336,17 +344,17 @@ class ApiLogPanel(private val project: Project, log: () -> ApiTrafficLog) : JPan
                     if (exchange.attempt > 0) append("  retry ${exchange.attempt}", SimpleTextAttributes.GRAYED_ATTRIBUTES)
                     summary(exchange).takeIf { it.isNotEmpty() }?.let { append("  $it") }
                 }
-                Part.REQUEST -> {
+                ApiLogPart.REQUEST -> {
                     append("Request  ")
                     append("${exchange.method} ${size(exchange.requestBody)}", SimpleTextAttributes.GRAYED_ATTRIBUTES)
                 }
-                Part.RESPONSE -> {
+                ApiLogPart.RESPONSE -> {
                     append("Response  ", if (exchange.failed) SimpleTextAttributes.ERROR_ATTRIBUTES else SimpleTextAttributes.REGULAR_ATTRIBUTES)
                     append(listOfNotNull(exchange.status?.let { "HTTP $it" }, exchange.responseBody?.let(::size), exchange.error)
                         .joinToString(" · "), SimpleTextAttributes.GRAYED_ATTRIBUTES)
                 }
             }
-            toolTipText = if (part == Part.EXCHANGE) exchange.url else null
+            toolTipText = if (part == ApiLogPart.EXCHANGE) exchange.url else null
         }
     }
 
@@ -376,5 +384,43 @@ class ApiLogPanel(private val project: Project, log: () -> ApiTrafficLog) : JPan
 
         fun JsonObject.string(name: String) = get(name)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
     }
+}
+
+internal enum class ApiLogPart(val title: String) {
+    EXCHANGE("Request and response"),
+    REQUEST("Request"),
+    RESPONSE("Response"),
+}
+
+internal data class PreparedExchangeView(val structured: JsonElement, val rawText: String)
+
+/** Builds both the structured JSON subtree and pretty-printed raw text for a selected log node off the EDT. */
+internal fun prepareExchangeView(exchange: ApiExchange, part: ApiLogPart): PreparedExchangeView {
+    val json = ApiTrafficLog.toJson(exchange)
+    val structured: JsonElement = when (part) {
+        ApiLogPart.EXCHANGE -> json
+        ApiLogPart.REQUEST -> json.getAsJsonObject("request")
+        ApiLogPart.RESPONSE -> JsonObject().apply {
+            json.get("response")?.let { add("response", it) }
+            exchange.error?.let { addProperty("error", it) }
+        }
+    }
+    val rawText = when (part) {
+        ApiLogPart.EXCHANGE -> ApiTrafficLog.toText(exchange)
+        ApiLogPart.REQUEST -> buildString {
+            appendLine("${exchange.method} ${exchange.url}")
+            exchange.requestHeaders.forEach { (name, value) -> appendLine("$name: $value") }
+            appendLine()
+            append(ApiTrafficLog.pretty(exchange.requestBody))
+        }
+        ApiLogPart.RESPONSE -> buildString {
+            exchange.status?.let { appendLine("HTTP $it") }
+            exchange.responseHeaders.forEach { (name, value) -> appendLine("$name: $value") }
+            exchange.error?.let { appendLine("Error: $it") }
+            appendLine()
+            append(ApiTrafficLog.pretty(exchange.responseBody))
+        }
+    }
+    return PreparedExchangeView(structured, rawText)
 }
 

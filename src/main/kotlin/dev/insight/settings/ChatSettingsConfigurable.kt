@@ -19,7 +19,6 @@ import com.intellij.platform.ide.progress.TaskCancellation
 import com.intellij.platform.ide.progress.runWithModalProgressBlocking
 import dev.insight.InsightBundle
 import dev.insight.decisions.DEFAULT_DECISIONS_URL
-import dev.insight.llm.LlmConfiguration
 import dev.insight.llm.LlmProvider
 import javax.swing.JPasswordField
 import javax.swing.JTextField
@@ -43,11 +42,37 @@ class ChatSettingsConfigurable internal constructor(
     private var decisionsApiKeyField: JPasswordField? = null
     private var credentialLoadError: String? = null
 
+    // Components are read on Apply: DialogPanel.apply() does not run validationOnApply callbacks.
+    private class ProviderFields {
+        var url: JTextField? = null
+        var model: JTextField? = null
+        var context: JTextField? = null
+        var output: JTextField? = null
+        var timeout: JTextField? = null
+        var retries: JTextField? = null
+    }
+    private val providerFields = LlmProvider.entries.associateWith { ProviderFields() }
+    private var llmLimitField: JTextField? = null
+    private var decisionsLimitField: JTextField? = null
+    private var decisionsContextField: JTextField? = null
+    private var decisionsUrlField: JTextField? = null
+    private var providerSelection: ComboBox<LlmProvider>? = null
+
+    private fun clearFields() {
+        apiKeyFields.clear()
+        decisionsApiKeyField = null
+        decisionsUrlField = null
+        llmLimitField = null
+        decisionsLimitField = null
+        decisionsContextField = null
+        providerSelection = null
+        providerFields.values.forEach { it.url = null; it.model = null; it.context = null; it.output = null; it.timeout = null; it.retries = null }
+    }
+
     override fun createPanel(): DialogPanel {
         storedApiKeys.clear()
         apiKeys.clear()
-        apiKeyFields.clear()
-        decisionsApiKeyField = null
+        clearFields()
         val state = settings.state
         // Load before exposing editable fields, but keep the credential store off the EDT.
         credentialLoadError = null
@@ -76,42 +101,37 @@ class ChatSettingsConfigurable internal constructor(
         return panel {
             group("API Concurrency") {
                 row("Max concurrent LLM requests:") {
-                    intTextField(1..Int.MAX_VALUE)
+                    llmLimitField = intTextField(1..Int.MAX_VALUE)
                         .bindIntText({ state.maxConcurrentLlmRequests }, { state.maxConcurrentLlmRequests = it })
                         .comment("Shared by all providers, chats, and analyses across projects in this IDE. Individual jobs may use fewer requests.")
-                        .validationOnApply {
-                            if (it.text.toIntOrNull()?.let { value -> value > 0 } == true) null
-                            else error("Concurrent request limit must be a positive integer")
-                        }
+                        .validationOnApply { concurrencyLimitError(it.text)?.let { message -> error(message) } }
+                        .component
                 }
                 row("Max concurrent Decisions requests:") {
-                    intTextField(1..Int.MAX_VALUE)
+                    decisionsLimitField = intTextField(1..Int.MAX_VALUE)
                         .bindIntText({ state.maxConcurrentDecisionRequests }, { state.maxConcurrentDecisionRequests = it })
                         .comment("Separate limit for the Decisions API across projects. Changes apply immediately; running requests finish normally.")
-                        .validationOnApply {
-                            if (it.text.toIntOrNull()?.let { value -> value > 0 } == true) null
-                            else error("Concurrent request limit must be a positive integer")
-                        }
+                        .validationOnApply { concurrencyLimitError(it.text)?.let { message -> error(message) } }
+                        .component
                 }
             }
             group("Decisions API") {
                 row("Context window (tokens):") {
-                    intTextField(0..Int.MAX_VALUE)
+                    decisionsContextField = intTextField(0..Int.MAX_VALUE)
                         .bindIntText({ state.decisionsContextWindowTokens }, { state.decisionsContextWindowTokens = it })
-                        .validationOnApply {
-                            if (it.text.toIntOrNull()?.let { value -> value >= 0 } == true) null
-                            else error("Context window must be a non-negative integer")
-                        }
+                        .validationOnApply { decisionsContextError(it.text)?.let { message -> error(message) } }
                         .comment("Input limit supported by your server. 0 keeps existing budgets. Estimated at four serialized characters per token; the server enforces the actual limit. Applies to new jobs.")
+                        .component
                 }
                 row("Server URL:") {
-                    textField()
+                    decisionsUrlField = textField()
                         .bindText({ state.decisionsUrl.orEmpty() }, { state.decisionsUrl = it.trim() })
                         .columns(COLUMNS_LARGE)
                         .comment("host:port or URL. Leave empty to use $DEFAULT_DECISIONS_URL.")
                         .validationOnApply { field ->
-                            runCatching { ChatSettings.decisionsClient(field.text, null) }.exceptionOrNull()?.message?.let { error(it) }
+                            decisionsPairError(field.text, decisionsApiKeyField?.let { String(it.password) }.orEmpty())?.let { error(it) }
                         }
+                        .component
                 }
                 row("API key:") {
                     decisionsApiKeyField = passwordField()
@@ -119,7 +139,7 @@ class ChatSettingsConfigurable internal constructor(
                         .columns(COLUMNS_LARGE)
                         .comment("Optional for local servers. Stored in the IDE password safe.")
                         .validationOnApply { field ->
-                            runCatching { ChatSettings.decisionsClient("", String(field.password)) }.exceptionOrNull()?.message?.let { error(it) }
+                            decisionsPairError(decisionsUrlField?.text.orEmpty(), String(field.password))?.let { error(it) }
                         }
                         .component
                 }
@@ -130,35 +150,33 @@ class ChatSettingsConfigurable internal constructor(
                     .bindItem({ state.provider }, { state.provider = it ?: LlmProvider.LLAMA_CPP })
                     .comment("Used by chat, entry point discovery, enrichment, and flow analysis. Each provider keeps its own settings.")
                     .component
+                providerSelection = selection
             }
             for (provider in LlmProvider.entries) {
                 val options = state.options(provider)
-                lateinit var urlField: JTextField
+                val fields = providerFields.getValue(provider)
                 lateinit var outputTokensField: JTextField
                 group(provider.displayName) {
                     row("Server URL:") {
-                        urlField = textField()
+                        fields.url = textField()
                             .bindText({ options.serverUrl.orEmpty() }, { options.serverUrl = it.trim() })
                             .columns(COLUMNS_LARGE)
                             .comment("Leave empty to use ${provider.defaultBaseUrl}.")
                             .validationOnApply { field ->
-                                if (selection.selectedItem != provider) null else {
-                                    val failure = runCatching {
-                                        LlmConfiguration(provider, serverUrl = field.text).endpoint
-                                    }.exceptionOrNull()?.message
-                                    failure?.let { error(it) }
-                                }
+                                if (selection.selectedItem != provider) null
+                                else providerEndpointError(provider, field.text)?.let { error(it) }
                             }.component
                     }
                     row("Model:") {
-                        textField()
+                        fields.model = textField()
                             .bindText({ options.model.orEmpty() }, { options.model = it.trim() })
                             .columns(COLUMNS_LARGE)
                             .comment(if (provider == LlmProvider.LLAMA_CPP) "Optional; uses the server's loaded model when empty." else "Enter the model ID supported by your provider.")
                             .validationOnApply {
-                                if (selection.selectedItem == provider && provider != LlmProvider.LLAMA_CPP && it.text.isBlank())
-                                    error("Model is required") else null
+                                if (selection.selectedItem != provider) null
+                                else providerModelError(provider, it.text)?.let { message -> error(message) }
                             }
+                            .component
                     }
                     row("API key:") {
                         apiKeyFields[provider] = passwordField()
@@ -167,40 +185,31 @@ class ChatSettingsConfigurable internal constructor(
                             .comment((if (provider == LlmProvider.LLAMA_CPP) "Optional. " else "Required. ") +
                                 "Stored in the IDE password safe; sent only over HTTPS or to localhost.")
                             .validationOnApply { field ->
-                                if (selection.selectedItem != provider) null else {
-                                    val failure = runCatching {
-                                        LlmConfiguration(provider, serverUrl = urlField.text, model = "validation")
-                                            .createClient(String(field.password))
-                                    }.exceptionOrNull()?.message
-                                    failure?.let { error(it) }
-                                }
+                                if (selection.selectedItem != provider) null
+                                else providerClientError(provider, providerDraft(provider, String(field.password)))?.let { error(it) }
                             }
                             .component
                     }
                     row("Context window (tokens):") {
-                        intTextField(0..Int.MAX_VALUE)
+                        fields.context = intTextField(0..Int.MAX_VALUE)
                             .bindIntText({ options.contextWindowTokens }, { options.contextWindowTokens = it })
                             .validationOnApply { field ->
-                                val context = field.text.toIntOrNull()
-                                val output = outputTokensField.text.toIntOrNull()?.let {
-                                    if (it == 0 && provider == LlmProvider.ANTHROPIC) dev.insight.llm.DEFAULT_OUTPUT_TOKENS else it
-                                }
-                                if (context == null || context < 0) error("Context window must be a non-negative integer")
-                                else if (output != null && context > 0 && context <= output)
-                                    error("Context window must be larger than max output tokens") else null
+                                providerContextError(provider, field.text, outputTokensField.text)?.let { error(it) }
                             }
                             .comment("Total input + output supported by this model/server. 0 keeps existing budgets. Input is estimated at four serialized characters per token; output tokens are reserved. Applies to new chats and jobs.")
+                            .component
                     }
                     row("Max output tokens:") {
                         outputTokensField = intTextField(0..Int.MAX_VALUE)
                             .bindIntText({ options.maxOutputTokens }, { options.maxOutputTokens = it })
                             .comment("Default for requests without an explicit token budget, including chat. 0 uses the provider default (10000 for Anthropic). Analysis requests keep their own budgets.").component
+                        fields.output = outputTokensField
                     }
                     row("Request timeout (seconds):") {
-                        intTextField(10..86400).bindIntText({ options.requestTimeoutSeconds }, { options.requestTimeoutSeconds = it })
+                        fields.timeout = intTextField(10..86400).bindIntText({ options.requestTimeoutSeconds }, { options.requestTimeoutSeconds = it }).component
                     }
                     row("Max retries:") {
-                        intTextField(0..100).bindIntText({ options.maxRetries }, { options.maxRetries = it })
+                        fields.retries = intTextField(0..100).bindIntText({ options.maxRetries }, { options.maxRetries = it }).component
                     }
                     if (provider == LlmProvider.LLAMA_CPP || provider == LlmProvider.ANTHROPIC) {
                         row {
@@ -229,8 +238,39 @@ class ChatSettingsConfigurable internal constructor(
         }
     }
 
+    private fun providerDraft(provider: LlmProvider, key: String): ProviderDraft {
+        val fields = providerFields.getValue(provider)
+        val defaults = ProviderDraft()
+        return ProviderDraft(
+            serverUrl = fields.url?.text ?: defaults.serverUrl,
+            model = fields.model?.text ?: defaults.model,
+            apiKey = key,
+            contextWindowTokens = fields.context?.text ?: defaults.contextWindowTokens,
+            maxOutputTokens = fields.output?.text ?: defaults.maxOutputTokens,
+            requestTimeoutSeconds = fields.timeout?.text ?: defaults.requestTimeoutSeconds,
+            maxRetries = fields.retries?.text ?: defaults.maxRetries,
+        )
+    }
+
+    /** The values currently in the form, not yet committed to state or the password safe. */
+    private fun assembleDraft(): ChatSettingsDraft = ChatSettingsDraft(
+        maxConcurrentLlmRequests = llmLimitField?.text.orEmpty(),
+        maxConcurrentDecisionRequests = decisionsLimitField?.text.orEmpty(),
+        decisionsContextWindowTokens = decisionsContextField?.text.orEmpty(),
+        decisionsUrl = decisionsUrlField?.text.orEmpty(),
+        decisionsApiKey = decisionsApiKeyField?.let { String(it.password) } ?: decisionsApiKey,
+        selectedProvider = providerSelection?.selectedItem as? LlmProvider ?: settings.state.provider,
+        providers = LlmProvider.entries.associateWith { provider ->
+            providerDraft(provider, apiKeyFields[provider]?.let { String(it.password) } ?: apiKeys[provider].orEmpty())
+        },
+    )
+
     override fun apply() {
         credentialLoadError?.let { throw ConfigurationException(it) }
+        // DialogPanel.apply() runs bindings without the validationOnApply callbacks, so validate the assembled
+        // values here, before PasswordSafe or persisted state is touched.
+        val problems = validateChatSettings(assembleDraft())
+        if (problems.isNotEmpty()) throw ConfigurationException(problems.joinToString("; "))
         val keysToSave = apiKeyFields.mapValues { String(it.value.password).trim() }.filter { (provider, key) ->
             key != storedApiKeys[provider]
         }
@@ -275,10 +315,9 @@ class ChatSettingsConfigurable internal constructor(
         super.disposeUIResources()
         storedApiKeys.clear()
         apiKeys.clear()
-        apiKeyFields.clear()
+        clearFields()
         storedDecisionsApiKey = ""
         decisionsApiKey = ""
-        decisionsApiKeyField = null
         credentialLoadError = null
     }
 }

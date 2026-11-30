@@ -7,6 +7,7 @@ import com.intellij.openapi.projectRoots.JavaSdk
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiMethod
+import com.intellij.psi.PsiMethodCallExpression
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.testFramework.ExtensionTestUtil
 import com.intellij.testFramework.LightProjectDescriptor
@@ -119,6 +120,45 @@ class JavaCallGraphTest : LightJavaCodeInsightFixtureTestCase() {
         assertEquals("leaf", (result.pointers[target]?.element as PsiMethod).name)
         assertTrue(CallGraphEdge(reference.owner, target, RelationKind.REFERENCE) in result.graph.edges)
         assertTrue(CallGraphEdge(reference.owner, target, RelationKind.CALL) !in result.graph.edges)
+    }
+
+    private fun configureOverloads() = myFixture.configureByText("Overloads.java", """
+        class Overloads {
+            void over(int a) {}
+            void over(String s) {}
+            void single(int a) {}
+            Overloads() {}
+            Overloads(int a) {}
+            void mismatched() { over(1.5, 2); single("x"); new Overloads("x", 2); }
+            void matching() { over(1); single(2); new Overloads(3); }
+        }
+    """.trimIndent())
+
+    fun `test call whose arguments match no overload is not a callee`() {
+        configureOverloads()
+        assertEquals(emptySet<String>(), names(CallGraphAnalyzer.callees(method("mismatched"), includeLibraries = false)))
+        assertEquals(setOf("over", "single", "Overloads"), names(CallGraphAnalyzer.callees(method("matching"), includeLibraries = false)))
+        assertNull(JavaCallGraphSupport().resolveCall(
+            PsiTreeUtil.findChildrenOfType(method("mismatched"), PsiMethodCallExpression::class.java).first { it.methodExpression.referenceName == "over" }))
+    }
+
+    fun `test call whose arguments match no overload has no call edge but keeps its candidates as choices`() {
+        configureOverloads()
+        val result = ProjectGraphAnalyzer.build(project)
+        val mismatched = result.occurrences.filter { it.scope == result.occurrences.first { o -> o.expression == "over" && o.targets.isEmpty() }.scope }
+        assertTrue(mismatched.isNotEmpty())
+        assertTrue(mismatched.all { it.targets.isEmpty() })
+        val over = mismatched.single { it.expression == "over" }
+        assertEquals(setOf("over"), over.choices.map { (result.pointers[it]?.element as PsiMethod).name }.toSet())
+        assertEquals(2, over.choices.size)
+        assertTrue(mismatched.all { it.status != ResolutionStatus.RESOLVED })
+        val callerId = over.owner
+        // The class named by `new Overloads(...)` may still be linked as a type; no method or constructor edge exists.
+        val fromCaller = result.graph.edges.filter { it.caller == callerId }
+        // Unresolved calls keep placeholder nodes; none reaches a real method or constructor declaration.
+        assertTrue(fromCaller.none { result.graph.nodes[it.callee].let { node -> node.kind == SymbolKind.FUNCTION && !node.unresolved } })
+        val matching = result.occurrences.filter { it.owner != callerId && it.filePath == over.filePath }
+        assertTrue(matching.joinToString { "${it.expression}:${it.targets.size}:${it.owner}" }, matching.isNotEmpty() && matching.all { it.targets.size == 1 && it.status == ResolutionStatus.RESOLVED })
     }
 }
 

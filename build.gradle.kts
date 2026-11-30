@@ -46,6 +46,8 @@ kotlin {
 val disableBase64Intrinsics = "-XX:-UseBASE64Intrinsics"
 tasks.withType<Test>().configureEach {
     jvmArgs(disableBase64Intrinsics)
+    // Platform (JUnit 3) live tests cannot skip themselves; without a live LLM server they retry until timeouts expire.
+    if (System.getenv("INSIGHT_LIVE") != "1") exclude("**/EnrichmentLiveTest.class")
 }
 tasks.withType<JavaExec>().configureEach {
     jvmArgs(disableBase64Intrinsics)

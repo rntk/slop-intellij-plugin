@@ -2,6 +2,8 @@ package dev.insight.diff
 
 import dev.insight.ui.AccessibleCanvas
 import dev.insight.ui.accessibleAs
+import dev.insight.ui.itemAnnouncement
+import dev.insight.ui.itemNavigation
 import com.intellij.ui.ColorUtil
 import com.intellij.ui.Gray
 import com.intellij.ui.JBColor
@@ -31,7 +33,9 @@ import kotlin.math.sqrt
 /**
  * One point per function: [metric] before the change on x, after it on y, so points above the dashed diagonal grew and
  * points below it shrank. Added functions lie on x = 0 (hollow circles) and removed ones on y = 0 (hollow diamonds).
- * A point's size follows the function's lines of code. Clicking a point opens the diff of its file.
+ * A point's size follows the function's lines of code. Clicking a point opens the diff of its file. With Tab the chart takes
+ * keyboard focus: the arrow keys move between the points from left to right (then bottom to top), Enter or Space opens the
+ * current point like a click does.
  */
 internal class SemanticComplexityChart(
     internal val changes: SemanticChanges,
@@ -52,6 +56,11 @@ internal class SemanticComplexityChart(
     private val plot = Rectangle(JBUI.scale(56), JBUI.scale(34), chartWidth - JBUI.scale(56) - JBUI.scale(24), chartHeight - JBUI.scale(34) - JBUI.scale(46))
     private val inset = JBUI.scale(MAX_RADIUS + 2)
     private val placed: List<Placed>
+    /** The points in the order the keyboard visits them: by [metric] before the change, then after it. */
+    private val keyboardOrder: List<Placed>
+    private val overview: String
+    /** Index into [keyboardOrder] of the point the keyboard is on, or -1. */
+    private var current = -1
 
     init {
         val highest = functions.maxOfOrNull { maxOf(it.value(metric, false) ?: 0, it.value(metric, true) ?: 0) } ?: 0
@@ -59,18 +68,38 @@ internal class SemanticComplexityChart(
             .first { highest.toDouble() / it <= 8 }
         axisMax = maxOf(axisStep, ceil(highest.toDouble() / axisStep).toInt() * axisStep)
         placed = place()
-        accessibleAs("${metric.label} change chart", "${functions.size} functions plotted by ${metric.label} before and after the change")
+        keyboardOrder = placed.sortedWith(compareBy({ it.before }, { it.after }, { it.declaration.path }, { it.declaration.line }, { it.declaration.qualifiedName }))
+        overview = "${functions.size} functions plotted by ${metric.label} before and after the change"
+        accessibleAs("${metric.label} change chart", overview)
         preferredSize = Dimension(chartWidth, chartHeight)
         toolTipText = ""
         addMouseListener(object : MouseAdapter() {
-            override fun mouseClicked(e: MouseEvent) { if (e.button == MouseEvent.BUTTON1) at(e.point)?.let { open(it.declaration) } }
+            override fun mouseClicked(e: MouseEvent) { if (e.button == MouseEvent.BUTTON1) at(e.point)?.let(::activate) }
         })
         addMouseMotionListener(object : MouseAdapter() {
             override fun mouseMoved(e: MouseEvent) {
                 cursor = if (at(e.point) != null) Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) else Cursor.getDefaultCursor()
             }
         })
+        if (keyboardOrder.isNotEmpty()) itemNavigation({ keyboardOrder.size }, { current }, ::moveTo) { index ->
+            keyboardOrder.getOrNull(index)?.let(::activate)
+        }
     }
+
+    /** What a click on [point] does, for the mouse and for Enter and Space alike. */
+    private fun activate(point: Placed) = open(point.declaration)
+
+    private fun moveTo(index: Int) {
+        current = index
+        val point = keyboardOrder.getOrNull(index)
+        accessibleContext?.accessibleDescription = itemAnnouncement(overview, point?.let(::describe), index, keyboardOrder.size)
+        point?.let { scrollRectToVisible(Rectangle(it.center.x - it.radius, it.center.y - it.radius, 2 * it.radius, 2 * it.radius)) }
+        repaint()
+    }
+
+    private fun describe(p: Placed): String =
+        "${p.declaration.qualifiedName}, ${metric.label} ${p.declaration.value(metric, false) ?: "none"} to ${p.declaration.value(metric, true) ?: "none"}" +
+            (if (p.added) ", added" else if (p.removed) ", removed" else "")
 
     internal fun placedPoints(): List<Placed> = placed
     internal fun hasFunctions() = functions.isNotEmpty()
@@ -140,6 +169,12 @@ internal class SemanticComplexityChart(
             g2.drawLine(x(0), y(0), x(axisMax), y(axisMax))
             g2.stroke = BasicStroke(1.5f)
             placed.sortedByDescending { it.radius }.forEach { paint(g2, it) }
+            if (hasFocus()) keyboardOrder.getOrNull(current)?.let { p ->
+                g2.color = JBUI.CurrentTheme.Focus.focusColor()
+                g2.stroke = BasicStroke(JBUI.scale(2).toFloat())
+                val ring = p.radius + JBUI.scale(3)
+                g2.drawOval(p.center.x - ring, p.center.y - ring, 2 * ring, 2 * ring)
+            }
             legend(g2)
         } finally { g2.dispose() }
     }

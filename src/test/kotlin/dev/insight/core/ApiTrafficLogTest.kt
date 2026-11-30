@@ -13,6 +13,9 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.util.Optional
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLSession
 
 class ApiTrafficLogTest {
@@ -133,5 +136,73 @@ class ApiTrafficLogTest {
         assertEquals("<redacted>", headers["api-key"])
         assertFalse(log.entries().toString().contains("s3cret"))
         assertFalse(log.entries().toString().contains("cHJveHk="))
+    }
+
+    @Test fun `clear propagates IOException and preserves in-memory entries when deletion fails`() {
+        val blocked = folder.root.toPath().resolve("blocked")
+        Files.createDirectories(blocked)
+        Files.writeString(blocked.resolve("child.txt"), "keep")
+        val log = ApiTrafficLog("LLM", blocked)
+        log.begin(request, """{"q":1}""", 0)
+        var notified = 0
+        log.subscribe { notified++ }
+
+        assertThrows(IOException::class.java) { log.clear() }
+        assertEquals(1, log.entries().size)
+        assertEquals("""{"q":1}""", log.entries().single().requestBody)
+        assertTrue(Files.exists(blocked.resolve("child.txt")))
+        assertEquals(0, notified)
+    }
+
+    @Test fun `entries returns immutable snapshots isolated from subsequent mutations`() {
+        val log = ApiTrafficLog("LLM")
+        val initial = log.entries()
+        val call = log.begin(request, """{"q":1}""", 0)
+        val pendingSnapshot = log.entries()
+        call.respond(response(200, """{"a":1}"""))
+        val completedSnapshot = log.entries()
+        log.clear()
+
+        assertTrue(initial.isEmpty())
+        assertTrue(pendingSnapshot.single().pending)
+        assertFalse(completedSnapshot.single().pending)
+        assertEquals(200, completedSnapshot.single().status)
+        assertTrue(log.entries().isEmpty())
+    }
+
+    @Test fun `concurrent completions of pre-clear calls do not recreate cleared history`() {
+        val file = folder.root.toPath().resolve("concurrent.jsonl")
+        val callCount = 8
+        val pool = Executors.newFixedThreadPool(callCount + 1)
+        try {
+            repeat(25) {
+                val log = ApiTrafficLog("LLM", file)
+                val calls = (1..callCount).map { n -> log.begin(request, """{"n":$n}""", 0) }
+                val ready = CountDownLatch(calls.size + 1)
+                val go = CountDownLatch(1)
+                val futures = calls.map { call ->
+                    pool.submit {
+                        ready.countDown()
+                        go.await()
+                        call.respond(response(200, "{}"))
+                    }
+                }
+                val clearFuture = pool.submit {
+                    ready.countDown()
+                    go.await()
+                    log.clear()
+                }
+                assertTrue(ready.await(5, TimeUnit.SECONDS))
+                go.countDown()
+                clearFuture.get(5, TimeUnit.SECONDS)
+                futures.forEach { it.get(5, TimeUnit.SECONDS) }
+
+                assertTrue(log.entries().isEmpty())
+                assertFalse(Files.exists(file))
+                assertTrue(ApiTrafficLog("LLM", file).entries().isEmpty())
+            }
+        } finally {
+            pool.shutdownNow()
+        }
     }
 }

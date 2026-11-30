@@ -44,7 +44,11 @@ data class ApiExchange(
  * Thread-safe; listeners run on the recording thread.
  */
 class ApiTrafficLog(val api: String, val file: Path? = null, private val maxEntries: Int = 500) {
+    // Lock ordering: ioLock may acquire stateLock, never the reverse.
+    private val stateLock = Any()
+    private val ioLock = Any()
     private val entries = ArrayList<ApiExchange>()
+    @Volatile private var snapshot: List<ApiExchange> = emptyList()
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
     private val ids = AtomicLong()
     private var persisted = 0
@@ -57,27 +61,36 @@ class ApiTrafficLog(val api: String, val file: Path? = null, private val maxEntr
         file?.let(::load)
     }
 
-    fun entries(): List<ApiExchange> = synchronized(this) { entries.toList() }
+    fun entries(): List<ApiExchange> = snapshot
 
     /** Records an in-flight request; complete it with [ApiCall.respond] or [ApiCall.fail]. */
     fun begin(request: HttpRequest, body: String, attempt: Int): ApiCall {
-        val exchange = synchronized(this) {
+        val exchange = synchronized(stateLock) {
             val exchange = ApiExchange(ids.incrementAndGet(), api, Instant.now(), request.method(), request.uri().toString(),
                 attempt, redact(request.headers()), body)
             entries += exchange
             if (entries.size > maxEntries) entries.subList(0, entries.size - maxEntries).clear()
+            snapshot = entries.toList()
             exchange
         }
         notifyListeners()
         return ApiCall(this, exchange)
     }
 
+    /**
+     * Deletes the backing file (if configured) and clears in-memory history.
+     * Throws [IOException] if deleting the backing file fails, leaving history intact.
+     */
     fun clear() {
-        synchronized(this) {
-            clearedThroughId = ids.get()
-            entries.clear()
-            file?.let { try { Files.deleteIfExists(it) } catch (e: IOException) { LOG.warn("Could not delete API traffic log $it", e) } }
+        synchronized(ioLock) {
+            file?.let { Files.deleteIfExists(it) }
             persisted = 0
+            writeFailed = false
+            synchronized(stateLock) {
+                clearedThroughId = ids.get()
+                entries.clear()
+                snapshot = emptyList()
+            }
         }
         notifyListeners()
     }
@@ -88,26 +101,36 @@ class ApiTrafficLog(val api: String, val file: Path? = null, private val maxEntr
     }
 
     internal fun complete(exchange: ApiExchange) {
-        synchronized(this) {
+        synchronized(stateLock) {
             // Calls started before Clear must not recreate deleted history, even if already evicted.
             if (exchange.id <= clearedThroughId) return
             val index = entries.indexOfFirst { it.id == exchange.id }
-            if (index >= 0) entries[index] = exchange
-            file?.let { append(it, exchange) }
+            if (index >= 0) {
+                entries[index] = exchange
+                snapshot = entries.toList()
+            }
+        }
+        file?.let { path ->
+            synchronized(ioLock) {
+                val compactionSnapshot = synchronized(stateLock) {
+                    if (exchange.id <= clearedThroughId) return
+                    if (persisted >= maxEntries * 2) entries.filterNot { it.pending } else null
+                }
+                append(path, exchange, compactionSnapshot)
+            }
         }
         notifyListeners()
     }
 
     private fun notifyListeners() = listeners.forEach { it() }
 
-    private fun append(path: Path, exchange: ApiExchange) {
+    private fun append(path: Path, exchange: ApiExchange, compactionSnapshot: List<ApiExchange>?) {
         try {
             Files.createDirectories(path.toAbsolutePath().parent)
             // Compact the file once it holds twice the retained history, so it never grows without bound.
-            if (persisted >= maxEntries * 2) {
-                val completed = entries.filterNot { it.pending }
-                Files.write(path, completed.map(::toJsonLine))
-                persisted = completed.size
+            if (compactionSnapshot != null) {
+                Files.write(path, compactionSnapshot.map(::toJsonLine))
+                persisted = compactionSnapshot.size
             } else {
                 Files.writeString(path, toJsonLine(exchange) + "\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND)
                 persisted++
@@ -138,6 +161,7 @@ class ApiTrafficLog(val api: String, val file: Path? = null, private val maxEntr
             }
         }
         entries += loaded.sortedBy { it.id }.takeLast(maxEntries)
+        snapshot = entries.toList()
         persisted = lines.size
         ids.set(loaded.maxOfOrNull { it.id } ?: 0)
     }

@@ -2,6 +2,8 @@ package dev.insight.diff
 
 import dev.insight.ui.AccessibleCanvas
 import dev.insight.ui.accessibleAs
+import dev.insight.ui.itemAnnouncement
+import dev.insight.ui.itemNavigation
 import com.intellij.ui.ColorUtil
 import com.intellij.ui.JBColor
 import com.intellij.ui.scale.JBUIScale
@@ -20,13 +22,15 @@ import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.geom.Line2D
 import javax.swing.JComponent
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
  * Files that lost code on the left, the files that received it on the right; a line's width is the number of moved
  * lines. With a [focus] file, only that file fans out to its destinations, to the code that stayed and to the code
  * removed without reappearing elsewhere, each placed by its share of the file. Clicking a line or a destination selects
- * that move, so its diffs can be shown beside the chart.
+ * that move, so its diffs can be shown beside the chart. With Tab the chart takes keyboard focus: the arrow keys move between
+ * the files and then the lines, and Enter or Space does what a click on the current one does.
  */
 internal class CodeMoveChart(
     internal val moves: CodeMoves,
@@ -54,23 +58,26 @@ internal class CodeMoveChart(
     /** The move whose diffs are shown; its line is drawn over the others, which fade. */
     internal var selected: MoveSelection? = null
         set(value) { field = value; repaint() }
+    private val overview: String
+    /** The files, then the lines, in the order the keyboard visits them. */
+    private val items: List<Any>
+    /** Index into [items] of the file or line the keyboard is on, or -1. */
+    private var current = -1
 
     init {
         val built = if (source != null) fan(source) else flows()
         nodes = built.first
         links = built.second
-        accessibleAs("Code move chart", "${links.size} moves of code between ${nodes.size} files" + (focus?.let { ", from $it" } ?: ""))
+        overview = "${links.size} moves of code between ${nodes.size} files" + (focus?.let { ", from $it" } ?: "")
+        items = nodes + links
+        accessibleAs("Code move chart", overview)
         preferredSize = Dimension(chartWidth, top + maxOf(1, nodes.count { it.left }, nodes.count { !it.left }) * row + JBUI.scale(8))
         toolTipText = ""
         addMouseListener(object : MouseAdapter() {
             override fun mouseClicked(e: MouseEvent) {
                 if (e.button != MouseEvent.BUTTON1) return
                 val node = nodeAt(e)
-                when {
-                    node?.source != null -> focusSource(node.source)
-                    node?.selection != null -> select(node.selection)
-                    node == null -> linkAt(e)?.let { select(it.selection) }
-                }
+                if (node != null) activate(node) else linkAt(e)?.let(::activate)
             }
         })
         addMouseMotionListener(object : MouseAdapter() {
@@ -78,6 +85,37 @@ internal class CodeMoveChart(
                 cursor = if (nodeAt(e) == null && linkAt(e) == null) Cursor.getDefaultCursor() else Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
             }
         })
+        if (items.isNotEmpty()) itemNavigation({ items.size }, { current }, ::moveTo) { index ->
+            when (val item = items.getOrNull(index)) {
+                is Node -> activate(item)
+                is Link -> activate(item)
+            }
+        }
+    }
+
+    /** What a click on [node] does, for the mouse and for Enter and Space alike. */
+    private fun activate(node: Node) {
+        when {
+            node.source != null -> focusSource(node.source)
+            node.selection != null -> select(node.selection)
+        }
+    }
+
+    private fun activate(link: Link) = select(link.selection)
+
+    private fun moveTo(index: Int) {
+        current = index
+        val item = items.getOrNull(index)
+        accessibleContext?.accessibleDescription = itemAnnouncement(overview, when (item) {
+            is Node -> "${if (item.left) "before" else "after"} file ${item.label}"
+            is Link -> "move ${plain(item.tooltip)}"
+            else -> null
+        }, index, items.size)
+        when (item) {
+            is Node -> scrollRectToVisible(item.bounds)
+            is Link -> scrollRectToVisible(Rectangle(leftX, minOf(item.from.y, item.to.y), rightX - leftX, abs(item.to.y - item.from.y) + 1))
+        }
+        repaint()
     }
 
     /** Every source file with its destinations; clicking a source shows it on its own. */
@@ -194,6 +232,22 @@ internal class CodeMoveChart(
                 g2.stroke = BasicStroke(it.stroke, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
                 g2.drawLine(leftX, it.from.y, rightX, it.to.y)
             }
+            if (hasFocus()) {
+                g2.color = JBUI.CurrentTheme.Focus.focusColor()
+                g2.stroke = BasicStroke(JBUI.scale(2).toFloat())
+                when (val item = items.getOrNull(current)) {
+                    is Node -> {
+                        val pad = JBUI.scale(2)
+                        g2.drawRoundRect(item.bounds.x - pad, item.bounds.y - pad, item.bounds.width + 2 * pad, item.bounds.height + 2 * pad, JBUI.scale(6), JBUI.scale(6))
+                    }
+                    is Link -> {
+                        val margin = JBUI.scale(3)
+                        g2.stroke = BasicStroke(item.stroke + 2 * margin, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+                        g2.color = ColorUtil.withAlpha(JBUI.CurrentTheme.Focus.focusColor(), 0.45)
+                        g2.drawLine(leftX, item.from.y, rightX, item.to.y)
+                    }
+                }
+            }
             val dot = JBUI.scale(7)
             nodes.forEach {
                 g2.color = it.color
@@ -211,6 +265,9 @@ internal class CodeMoveChart(
         fun percent(share: Double): String = if (share > 0 && share < 0.01) "<1%" else "${(share * 100).roundToInt()}%"
         fun files(count: Int) = if (count == 1) "1 file" else "$count files"
         fun escape(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+        /** A tooltip as plain text for a screen reader. */
+        fun plain(html: String) = html.replace("<br>", ", ").replace(Regex("<[^>]*>"), "").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
         fun blocks(target: MoveTarget): String = "<br>" + target.blocks.take(8).joinToString("<br>") {
             "lines ${it.fromLines.first}–${it.fromLines.last} → ${it.toLines.first}–${it.toLines.last}"
         } + if (target.blocks.size > 8) "<br>… ${target.blocks.size - 8} more" else ""

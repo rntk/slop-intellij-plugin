@@ -211,7 +211,7 @@ internal class DiffReviewTab(
             contextSummaries = summaryLauncher,
             deleteOriginalSummaries = ::clearOriginalSummaries,
             // The cited lines are those of the snapshot file, so its diff opens rather than the current one.
-            openLines = { node, lines -> (node.file as? ReviewFile)?.let { showDiffLines(project, it, lines, ::diffSession) } },
+            openLines = { node, lines -> (node.file as? ReviewFile)?.let { showDiffLines(project, it, lines, ::diffSession, parent = this@DiffReviewTab) } },
             openWholeFile = open@{ source ->
                 val file = source as? ReviewFile ?: return@open
                 runOnEdtWithWriteIntent {
@@ -487,14 +487,24 @@ internal class DiffReviewTab(
         updateControls()
     }
 
+    private fun affectedBy(paths: Set<String>?): Boolean = paths == null || (paths.isNotEmpty() &&
+        (state.scopePaths == null || state.scopePaths.any { it in paths } || state.snapshot.files.any { it.absolutePath in paths }))
+
+    /**
+     * Only flags the tab stale when [affectedPaths] touch it, so actions using its data are disabled at once; cheap enough
+     * for an event callback. The panel calls [invalidate] soon after, outside the callback, to stop work and redraw.
+     */
+    fun markStale(affectedPaths: Set<String>): Boolean {
+        if (!affectedBy(affectedPaths)) return false
+        state.refreshing = true
+        return true
+    }
+
     fun invalidate(stop: Boolean, affectedPaths: Set<String>? = null) {
-        if (affectedPaths != null && (affectedPaths.isEmpty() ||
-            (state.scopePaths != null && state.scopePaths.none { it in affectedPaths } &&
-                state.snapshot.files.none { it.absolutePath in affectedPaths }))) return
+        if (!affectedBy(affectedPaths)) return
         if (stop) cancelInitialSnapshot()
         state.refreshing = true
-        scopedSummaryFill.cancel()
-        if (stop) { requeueRunningPipeline(); session.stop() }
+        if (stop) stopRunningWork(session::stop) else scopedSummaryFill.cancel()
         updateControls()
         summariesChanged()
     }
@@ -509,8 +519,7 @@ internal class DiffReviewTab(
             ?.let { keys -> state.walkthroughOrPending.let { walk -> keys.associateWith(walk::hunk) } }
         state.update(snapshot)
         if (state.revision != previousRevision) {
-            scopedSummaryFill.cancel()
-            requeueRunningPipeline(); session.stop(); wallChats.stop(); walkChats.stop(); sourcePoints.clear(); fullFileSnapshots.clear()
+            stopRunningWork(session::stop); wallChats.stop(); walkChats.stop(); sourcePoints.clear(); fullFileSnapshots.clear()
             if (chattedHunks != null) {
                 val walk = state.walkthroughOrPending
                 walkChats.retain { key ->

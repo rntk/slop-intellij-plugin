@@ -10,7 +10,7 @@ import com.intellij.psi.PsiMethodReferenceExpression
 import com.intellij.psi.util.PsiTreeUtil
 import dev.insight.callgraph.CallGraphLanguageSupport
 import dev.insight.callgraph.CallResolution
-import dev.insight.callgraph.resolveTargets
+import dev.insight.callgraph.resolveCandidates
 import dev.insight.graph.CallOperation
 import dev.insight.graph.RelationKind
 import dev.insight.graph.SymbolKind
@@ -73,20 +73,39 @@ class JavaCallGraphSupport : CallGraphLanguageSupport {
     override fun superMethods(element: PsiElement): List<PsiElement> =
         (element as? PsiMethod)?.findSuperMethods()?.toList().orEmpty()
 
+    // A call whose arguments fit no candidate still resolves to its candidates, flagged invalid; they are not call targets.
     override fun resolveCall(element: PsiElement): PsiElement? = when (element) {
-        is PsiCall -> element.resolveMethod()
-        is PsiMethodReferenceExpression -> element.resolve() as? PsiMethod
+        is PsiCall -> element.resolveMethodGenerics().takeIf { it.isValidResult }?.element
+        is PsiMethodReferenceExpression -> resolveCandidates(element).targets.firstOrNull() as? PsiMethod
         else -> null
     }
 
     override fun callSite(element: PsiElement): CallResolution? = when (element) {
-        is PsiMethodCallExpression -> CallResolution(element.methodExpression,
-            resolveTargets(element.methodExpression), element.methodExpression.qualifierExpression)
-        is PsiNewExpression -> CallResolution(element.classReference ?: element,
-            listOfNotNull(element.resolveConstructor()
-                ?: (element.classOrAnonymousClassReference ?: element.classReference)?.resolve()?.takeIf { it is PsiClass }))
-        is PsiMethodReferenceExpression -> CallResolution(element, resolveTargets(element), element.qualifierExpression,
-            CallOperation.CALLABLE_REFERENCE)
+        is PsiMethodCallExpression -> resolveCandidates(element.methodExpression).let { candidates ->
+            CallResolution(element.methodExpression, candidates.targets, element.methodExpression.qualifierExpression,
+                choices = candidates.rejected)
+        }
+        is PsiNewExpression -> newCallSite(element)
+        is PsiMethodReferenceExpression -> resolveCandidates(element).let { candidates ->
+            CallResolution(element, candidates.targets, element.qualifierExpression, CallOperation.CALLABLE_REFERENCE,
+                choices = candidates.rejected)
+        }
         else -> null
+    }
+
+    private fun newCallSite(element: PsiNewExpression): CallResolution {
+        val callee = element.classReference ?: element
+        val constructor = element.resolveMethodGenerics()
+        val method = constructor.element
+        if (method != null) {
+            return if (constructor.isValidResult) CallResolution(callee, listOf(method))
+            else CallResolution(callee, emptyList(), choices = listOf(method))
+        }
+        val resolved = (element.classOrAnonymousClassReference ?: element.classReference)?.resolve() as? PsiClass
+        // Explicit constructors none of which fit the arguments: the class is named, but no constructor is called.
+        if (resolved != null && element.anonymousClass == null && element.argumentList != null && resolved.constructors.isNotEmpty()) {
+            return CallResolution(callee, emptyList(), choices = resolved.constructors.toList())
+        }
+        return CallResolution(callee, listOfNotNull(resolved))
     }
 }

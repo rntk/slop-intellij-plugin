@@ -2,13 +2,25 @@ package dev.insight.knowledge
 
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.components.Service
+import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.vfs.VirtualFileManager
+import com.intellij.openapi.vfs.newvfs.BulkFileListener
+import com.intellij.openapi.vfs.newvfs.events.VFileEvent
+import com.intellij.openapi.vfs.newvfs.events.VFileMoveEvent
+import com.intellij.openapi.vfs.newvfs.events.VFilePropertyChangeEvent
 import dev.insight.decisions.DecisionFn
 import dev.insight.decisions.DecisionRequest
 import dev.insight.decisions.DecisionResponse
 import dev.insight.decisions.configuredDecisions
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -16,14 +28,56 @@ import java.util.concurrent.atomic.AtomicReference
  * the one slot a knowledge run (drift check, distillation, doc rendering) occupies, so only one runs at a time whichever
  * review tab started it. Holds no UI: views read [peek] and subscribe with [KnowledgeBase.addListener].
  *
+ * The ledger is tracked in Git, so a checkout can replace or remove it behind the loaded base. The VFS events of the
+ * ledger file (or of a directory above it) schedule a background [KnowledgeBase.reload], which publishes the new view
+ * under the base's submission lock; views subscribed to the base follow it.
+ *
  * The ratchet guard resolves the current Decisions configuration whenever it needs a meaning check, so opening a
  * project never touches the password safe.
  */
 @Service(Service.Level.PROJECT)
-class KnowledgeService(private val project: Project) : Disposable {
+class KnowledgeService(private val project: Project, private val scope: CoroutineScope) : Disposable {
     @Volatile private var base: KnowledgeBase? = null
     @Volatile private var directoryOverride: Path? = null
     private val running = AtomicReference<Job?>(null)
+    private val reloadPending = AtomicBoolean(false)
+
+    /** How long a burst of ledger events settles before the ledger is reread. */
+    @Volatile internal var reloadDelayMs = 100L
+
+    init {
+        project.messageBus.connect(this).subscribe(VirtualFileManager.VFS_CHANGES, object : BulkFileListener {
+            override fun after(events: List<VFileEvent>) {
+                val ledger = ledgerPath() ?: return
+                if (events.any { touchesLedger(it, ledger) }) scheduleReload()
+            }
+        })
+    }
+
+    private fun ledgerPath(): String? =
+        directory()?.resolve(FileKnowledgeStore.LEDGER_FILE)?.toAbsolutePath()?.normalize()?.toString()?.replace('\\', '/')
+
+    /**
+     * Rereads the ledger in the background once the burst of events settles, if a base is loaded; an unloaded base reads
+     * the current ledger when it is created. A damaged ledger keeps the old view until the next change.
+     */
+    internal fun scheduleReload() {
+        if (base == null || !reloadPending.compareAndSet(false, true)) return
+        scope.launch(Dispatchers.IO) {
+            try {
+                delay(reloadDelayMs)
+            } finally {
+                reloadPending.set(false)
+            }
+            try {
+                base?.reload()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LOG.warn("Could not reload the knowledge ledger", e)
+            }
+        }
+    }
 
     /** Where decisions come from; tests replace it. */
     @Volatile internal var decisions: suspend () -> DecisionFn? = { configuredDecisions() }
@@ -72,3 +126,23 @@ class KnowledgeService(private val project: Project) : Disposable {
 
     override fun dispose() = stop()
 }
+
+private val LOG = logger<KnowledgeService>()
+
+/**
+ * Whether [event] creates, changes, deletes, moves or renames the file at [ledger] (an absolute path with `/`
+ * separators), or a directory that contains it.
+ */
+internal fun touchesLedger(event: VFileEvent, ledger: String): Boolean {
+    fun hits(path: String) = pathCoversLedger(path, ledger)
+    if (hits(event.path)) return true
+    return when (event) {
+        is VFileMoveEvent -> hits(event.oldPath)
+        is VFilePropertyChangeEvent -> event.isRename && event.oldPath.let(::hits)
+        else -> false
+    }
+}
+
+/** Whether [path] is [ledger] itself or a directory above it. */
+internal fun pathCoversLedger(path: String, ledger: String): Boolean = path == ledger || ledger.startsWith(path.trimEnd('/') + "/")
+

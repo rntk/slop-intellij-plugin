@@ -18,6 +18,7 @@ import dev.insight.graph.exploreCalls
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -35,6 +36,33 @@ internal fun callGraphCodeStamp(project: Project): Long {
     return PsiModificationTracker.getInstance(project)
         .forLanguages { language -> supports.any { it.supportsLanguage(language) } }
         .modificationCount
+}
+
+/**
+ * Runs [build] until no code changed while it ran, and returns the result with the stamp it is consistent with. The
+ * application graph reads declarations and resolves references in separate per-file read actions, so an edit between
+ * them can mix revisions; such a result is discarded, and the build retried once [stamp] stays unchanged across a
+ * [pause]. A build that takes longer than the gaps between edits could otherwise retry for as long as the user types,
+ * so after [attempts] builds the last result is returned with the stamp from before it ran: it is stale, and callers
+ * that compare stamps rebuild instead of reusing it. [build] and [pause] carry cancellation.
+ */
+internal suspend fun <T> buildAtStableStamp(stamp: () -> Long, pause: suspend () -> Unit, retrying: () -> Unit = {},
+    attempts: Int = 3, build: suspend () -> T): Pair<Long, T> {
+    require(attempts > 0)
+    var built = 0
+    while (true) {
+        val before = stamp()
+        val result = build()
+        var last = stamp()
+        if (last == before || ++built >= attempts) return before to result
+        retrying()
+        while (true) {
+            pause()
+            val now = stamp()
+            if (now == last) break
+            last = now
+        }
+    }
 }
 
 @Service(Service.Level.PROJECT)
@@ -56,14 +84,19 @@ class CallGraphService(private val project: Project, val scope: CoroutineScope) 
             try {
                 reportRawProgress { reporter ->
                     reporter.text(stage)
-                    // Taken before the first file is read: an edit during the build leaves the result stale, so the
-                    // next currentProject() rebuilds instead of reusing a graph that mixes before and after.
-                    val stamp = codeStamp()
-                    ProjectGraphAnalyzer.buildInSteps(project, {
-                        stage = it
-                        reporter.text(it)
-                        log.debug(it)
-                    }).also { latestProject = stamp to it }
+                    val (stamp, result) = buildAtStableStamp(::codeStamp, pause = { delay(SETTLE_MS) }, retrying = {
+                        stage = "Code changed during the build; waiting for edits to settle"
+                        reporter.text(stage)
+                        log.info(stage)
+                    }) {
+                        ProjectGraphAnalyzer.buildInSteps(project, {
+                            stage = it
+                            reporter.text(it)
+                            log.debug(it)
+                        })
+                    }
+                    latestProject = stamp to result
+                    result
                 }.also {
                     log.info("Built application graph: ${it.graph.nodes.size} symbols, ${it.graph.edges.size} edges in ${(System.nanoTime() - started) / 1_000_000} ms")
                 }
@@ -93,6 +126,11 @@ class CallGraphService(private val project: Project, val scope: CoroutineScope) 
      * for every language), so edits to Markdown, JSON or saved boards keep the graph. Any thread; needs no read action.
      */
     fun codeStamp(): Long = callGraphCodeStamp(project)
+
+    private companion object {
+        /** How long the code must stay unchanged before a build interrupted by edits starts again. */
+        const val SETTLE_MS = 500L
+    }
 
     /**
      * Explores the graph in the background. Each expansion runs in its own read action that waits

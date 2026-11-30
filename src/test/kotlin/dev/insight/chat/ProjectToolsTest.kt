@@ -106,6 +106,42 @@ class ProjectToolsTest : BasePlatformTestCase() {
         }
     }
 
+    fun `test independently rooted modules with the same layout resolve to their own files`() {
+        val directories = listOf("insight-root-a", "insight-root-b").map { Files.createTempDirectory(it) }
+        val roots = directories.mapIndexed { index, directory ->
+            Files.createDirectories(directory.resolve("src"))
+            Files.writeString(directory.resolve("src/App.kt"), "fun app$index() {}\n")
+            LocalFileSystem.getInstance().refreshAndFindFileByNioFile(directory)!!.also {
+                it.refresh(false, true)
+                PsiTestUtil.addContentRoot(module, it)
+            }
+        }
+        val (a, b) = roots.map { it.path }
+        try {
+            val listed = call("list_files", """{"glob":"App.kt"}""").lines()
+            assertEquals(listOf("$a/src/App.kt", "$b/src/App.kt").sorted(), listed)
+            // An absolute path names its own root's file, never an earlier root's file at the same relative path.
+            assertEquals("$b/src/App.kt (lines 1-1 of 2)\n1| fun app1() {}", call("read_file", """{"path":"$b/src/App.kt","end_line":1}"""))
+            assertEquals("$a/src/App.kt (lines 1-1 of 2)\n1| fun app0() {}", call("read_file", """{"path":"$a/src/App.kt","end_line":1}"""))
+            assertEquals("$b/src/App.kt", call("list_files", """{"directory":"$b/src"}"""))
+            assertEquals("Opened $b/src/App.kt at line 1 in the user's editor.", call("open_file", """{"path":"$b/src/App.kt"}"""))
+            assertEquals("$b/src/App.kt", com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).selectedTextEditor!!.virtualFile.path)
+            // A relative path in several roots is rejected with round-trippable choices.
+            val ambiguous = invalid("read_file", """{"path":"src/App.kt"}""")
+            assertTrue(ambiguous, "several content roots" in ambiguous && "$a/src/App.kt" in ambiguous && "$b/src/App.kt" in ambiguous)
+            assertTrue(invalid("list_files", """{"directory":"src"}""").contains("several content roots"))
+            // Unless one of them is the project's own file displayed with that path.
+            myFixture.addFileToProject("src/App.kt", "fun project() {}\n")
+            assertEquals("src/App.kt (lines 1-1 of 2)\n1| fun project() {}", call("read_file", """{"path":"src/App.kt","end_line":1}"""))
+            assertTrue(invalid("read_file", """{"path":"$b/src/Missing.kt"}""").contains("No project file"))
+        } finally {
+            ModuleRootModificationUtil.updateModel(module) { model ->
+                model.contentEntries.filter { it.file in roots }.forEach(model::removeContentEntry)
+            }
+            directories.forEach { it.toFile().deleteRecursively() }
+        }
+    }
+
     fun `test search text finds case insensitive matches`() {
         assertEquals(
             "app/Greeter.kt:1: fun greet(name: String) = println(\"Hello, \$name\")\napp/Main.kt:2: greet(\"World\")\ndocs/notes.md:1: Greeting conventions",

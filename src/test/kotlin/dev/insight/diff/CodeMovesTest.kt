@@ -182,6 +182,26 @@ class CodeMovesTest : TestCase() {
         }
     }
 
+    fun testKeyboardVisitsFilesThenLinesAndActivatesLikeAClick() {
+        val before = listOf(keep, validate, map).joinToString("\n")
+        val moves = codeMoves(listOf(modified("src/OrderService.kt", before, 3 until 3 + validate.lines().size + map.lines().size),
+            added("src/OrderValidator.kt", validate), added("src/OrderMapper.kt", map)))
+        val selected = mutableListOf<MoveSelection>()
+        val focused = mutableListOf<String>()
+        val chart = CodeMoveChart(moves, null, 900, { selected += it }, { focused += it }).apply { setSize(preferredSize) }
+        fun press(action: String) = chart.actionMap.get(action).actionPerformed(java.awt.event.ActionEvent(chart, 0, action))
+        assertTrue(chart.isFocusable)
+        press("insight.item.next")
+        press("insight.item.activate")
+        assertEquals("the first item is a source file", listOf("src/OrderService.kt"), focused)
+        assertTrue(chart.accessibleContext.accessibleDescription.startsWith("before file OrderService.kt"))
+        press("insight.item.last")
+        press("insight.item.activate")
+        assertEquals(chart.links.last().selection, selected.single())
+        assertTrue(chart.accessibleContext.accessibleDescription.contains("of ${chart.nodes.size + chart.links.size}."))
+        chart.paint(BufferedImage(chart.width, chart.height, BufferedImage.TYPE_INT_ARGB).createGraphics())
+    }
+
     private fun click(chart: CodeMoveChart, point: java.awt.Point) = chart.dispatchEvent(java.awt.event.MouseEvent(chart,
         java.awt.event.MouseEvent.MOUSE_CLICKED, 0, 0, point.x, point.y, 1, false, java.awt.event.MouseEvent.BUTTON1))
 }

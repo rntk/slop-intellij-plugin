@@ -11,6 +11,7 @@ import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.canvas.onLeftClick
 import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.explainLink
@@ -26,6 +27,10 @@ import java.awt.Dimension
 import java.awt.Font
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
+import javax.accessibility.AccessibleContext
+import javax.accessibility.AccessibleRole
+import javax.accessibility.AccessibleState
+import javax.accessibility.AccessibleStateSet
 import javax.swing.Icon
 import javax.swing.JComponent
 import javax.swing.JLabel
@@ -188,9 +193,15 @@ internal abstract class HierarchyColumnsPanel(
         }
         add(headingRow, BorderLayout.NORTH)
         stickyHeaders.add(this, headingRow)
+        // The fold control is named after the card it folds, since its own tip is the same on every card.
+        toggle?.accessibleContext?.let { context -> context.accessibleName = "${context.accessibleName ?: toggle.toolTipText}: $title" }
         if (select == null) return@apply
-        cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-        // Children cover most of the card, so each forwards clicks; the toggle keeps its own.
+        // The card itself is a Tab stop that Enter or Space selects, as a click does; children cover most of it, so each forwards clicks.
+        onLeftClick { select() }
+        accessibleContext?.let { context ->
+            context.accessibleName = title
+            context.accessibleDescription = (if (active) "Selected. " else "") + tooltip
+        }
         val listener = object : MouseAdapter() {
             override fun mouseClicked(e: MouseEvent) { if (SwingUtilities.isLeftMouseButton(e)) select() }
         }
@@ -200,22 +211,21 @@ internal abstract class HierarchyColumnsPanel(
             (component as? JComponent)?.toolTipText = tooltip
             if (component is Container) component.components.forEach(::attach)
         }
-        attach(this)
+        components.forEach(::attach)
     }
 
     /** Folding hides a node's children to the right, so the arrows point along the hierarchy as in the article view. */
     protected fun toggle(name: String, collapsed: Boolean, showTip: String, foldTip: String, toggle: () -> Unit): JComponent =
-        gutter(if (collapsed) "›" else "‹").apply {
+        gutter(if (collapsed) "›" else "‹", collapsed).apply {
             this.name = name
-            cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
             toolTipText = if (collapsed) showTip else foldTip
-            addMouseListener(object : MouseAdapter() {
-                override fun mouseClicked(e: MouseEvent) { if (SwingUtilities.isLeftMouseButton(e)) toggle() }
-            })
+            // Reachable with Tab; Enter or Space folds or unfolds as a click does.
+            onLeftClick { toggle() }
+            accessibleContext?.accessibleName = toolTipText
         }
 
     /** The toggle's footprint; leaves reserve it too, so every title in a column starts at the same x. */
-    private fun gutter(text: String?): JLabel = JLabel(text).apply {
+    private fun gutter(text: String?, collapsed: Boolean? = null): JLabel = FoldGutter(text, collapsed).apply {
         font = font(JBFont.label().biggerOn(4f).asBold())
         foreground = help
         horizontalAlignment = SwingConstants.CENTER
@@ -283,10 +293,16 @@ internal abstract class HierarchyColumnsPanel(
         add(headingRow, BorderLayout.NORTH)
         stickyHeaders.add(this, headingRow)
         if (select == null) return@apply
+        // A Tab stop that Enter or Space selects, as a click on the card does.
+        onLeftClick { select() }
+        accessibleContext?.let { context ->
+            context.accessibleName = title
+            context.accessibleDescription = (if (active) "Selected. " else "") + tooltip
+        }
         val listener = object : MouseAdapter() {
             override fun mouseClicked(e: MouseEvent) { if (SwingUtilities.isLeftMouseButton(e)) select() }
         }
-        listOf(this, center, detailsLabel).forEach { it.addMouseListener(listener) }
+        listOf(center, detailsLabel).forEach { it.addMouseListener(listener) }
     }
 
     /** A light wash of the family's hue that fades with depth, so a subsystem reads as one family. */
@@ -366,5 +382,27 @@ internal abstract class HierarchyColumnsPanel(
             val columns = maxOf(depth, 1) + 1
             return columns * (CARD_WIDTH + COLUMN_GAP) + SUMMARY_WIDTH
         }
+    }
+}
+
+/**
+ * The gutter of a branch card. A fold control ([collapsed] known) announces itself as a toggle button that is expanded or
+ * collapsed; a plain gutter that only reserves the toggle's footprint is announced as a label.
+ */
+private class FoldGutter(text: String?, private val collapsed: Boolean?) : JLabel(text) {
+    override fun getAccessibleContext(): AccessibleContext {
+        if (accessibleContext == null) {
+            accessibleContext = object : AccessibleJLabel() {
+                override fun getAccessibleRole(): AccessibleRole = if (collapsed == null) super.getAccessibleRole() else AccessibleRole.TOGGLE_BUTTON
+
+                override fun getAccessibleStateSet(): AccessibleStateSet = super.getAccessibleStateSet().apply {
+                    if (collapsed != null) add(if (collapsed) AccessibleState.COLLAPSED else AccessibleState.EXPANDED)
+                }
+
+                override fun getAccessibleDescription(): String? =
+                    super.getAccessibleDescription() ?: collapsed?.let { if (it) "Collapsed" else "Expanded" }
+            }
+        }
+        return accessibleContext
     }
 }

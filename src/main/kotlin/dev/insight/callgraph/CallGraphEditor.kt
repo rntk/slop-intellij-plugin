@@ -25,6 +25,7 @@ import com.intellij.testFramework.LightVirtualFile
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBScrollPane
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import dev.insight.core.describeFailure
 import dev.insight.core.runCatchingReported
@@ -109,7 +110,7 @@ private class CallGraphPanel(private val project: Project, private var root: Sma
     private val exploreFlow = JButton("Explore flow").apply {
         toolTipText = "Explore the selected function, or the root, as compact expandable subflows"
     }
-    private val title = heading("Call graph", 22f)
+    private val title = heading("Call graph", JBFont.h0())
     private val status = JLabel(" ")
     private var result: CallGraphResult? = null
     private val canvas = CallGraphCanvas(onSelect = ::selectionChanged, onOpen = ::navigate)

@@ -12,6 +12,7 @@ import com.intellij.openapi.diagnostic.thisLogger
 import com.intellij.openapi.extensions.ExtensionPointName
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.progress.DumbProgressIndicator
+import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
@@ -165,10 +166,22 @@ class DiffService(private val project: Project, val scope: CoroutineScope) {
     companion object {
         private val LOG = logger<DiffService>()
 
-        /** Changed regions between two texts, from the IDE's line comparison. Too large files count as entirely changed. */
+        /**
+         * Lets the comparator observe the caller's cancellation: the running coroutine's job (the thread context is
+         * propagated without `blockingContext` since 2024.2) or a legacy progress indicator, through [ProgressManager.checkCanceled].
+         * Platform comparisons check it in their loops, so cancelling a load interrupts a large comparison.
+         */
+        private class CallerCancellationIndicator : ProgressIndicator by DumbProgressIndicator.INSTANCE {
+            override fun checkCanceled() = ProgressManager.checkCanceled()
+        }
+
+        /**
+         * Changed regions between two texts, from the IDE's line comparison. Too large files count as entirely changed.
+         * Throws a cancellation exception when the calling coroutine or progress is cancelled during the comparison.
+         */
         fun lineChanges(before: CharSequence, after: CharSequence): List<LineChange> = try {
             ComparisonManager.getInstance()
-                .compareLines(before, after, ComparisonPolicy.DEFAULT, DumbProgressIndicator.INSTANCE)
+                .compareLines(before, after, ComparisonPolicy.DEFAULT, CallerCancellationIndicator())
                 .map { LineChange(it.startLine1, it.endLine1, it.startLine2, it.endLine2) }
         } catch (e: Throwable) {
             if (e is ControlFlowException || e is CancellationException || e is VirtualMachineError) throw e

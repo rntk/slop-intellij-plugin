@@ -38,6 +38,13 @@ interface CallGraphLanguageSupport {
     /** True when [result] is a guess by name, for example a member access on a receiver of unknown type. */
     fun isNameMatch(result: ResolveResult): Boolean = false
 
+    /**
+     * Whether [result] is a confirmed target; false for a candidate the language reports as not applicable (for example a
+     * Java overload the arguments do not fit), which must not become a call edge. Null, the default, has no opinion and defers to
+     * [ResolveResult.isValidResult].
+     */
+    fun isConfirmed(result: ResolveResult): Boolean? = null
+
     fun supportsFile(file: com.intellij.psi.PsiFile): Boolean = false
 
     /**

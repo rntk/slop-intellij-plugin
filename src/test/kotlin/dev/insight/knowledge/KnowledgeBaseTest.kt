@@ -105,4 +105,105 @@ class KnowledgeBaseTest {
         assertEquals(store.load(), kb.entries())
         assertEquals(KnowledgeState.replay(store.load()), kb.snapshot())
     }
+
+    @Test fun `reload publishes a replaced ledger of the same length and notifies listeners`() = runBlocking<Unit> {
+        val store = FileKnowledgeStore(temp.root.toPath())
+        val kb = KnowledgeBase(store, RatchetGuard(null), clock::incrementAndGet)
+        kb.submit(KnowledgeOp.Add(claim("a", "A holds.")), "user")
+        val version = kb.version
+        val reloaded = mutableListOf<KnowledgeState>()
+        kb.addListener(object : KnowledgeListener {
+            override fun onEntry(entry: LedgerEntry, state: KnowledgeState) {}
+            override fun onReload(state: KnowledgeState) { reloaded += state }
+        })
+        assertFalse(kb.reload())
+        assertEquals(version, kb.version)
+
+        // another branch: one entry too, but a different claim
+        val other = LedgerEntry(1, KnowledgeOp.Add(claim("b", "B holds.")), "user", clock.incrementAndGet(), Verdict.Accepted())
+        Files.writeString(store.file, KnowledgeJson.encodeEntry(other) + "\n")
+
+        assertTrue(kb.reload())
+        assertEquals(listOf(other), kb.entries())
+        assertEquals(listOf("b"), kb.snapshot().claims.keys.toList())
+        assertEquals(listOf(kb.snapshot()), reloaded)
+        assertTrue(kb.version > version)
+        assertFalse(kb.reload())
+    }
+
+    @Test fun `reload follows removal of the ledger and its return`() = runBlocking<Unit> {
+        val store = FileKnowledgeStore(temp.root.toPath())
+        val kb = KnowledgeBase(store, RatchetGuard(null), clock::incrementAndGet)
+        kb.submit(KnowledgeOp.Add(claim("a", "A holds.")), "user")
+        val saved = Files.readAllBytes(store.file)
+
+        Files.delete(store.file)
+        assertTrue(kb.reload())
+        assertTrue(kb.entries().isEmpty())
+        assertTrue(kb.snapshot().claims.isEmpty())
+
+        Files.write(store.file, saved)
+        assertTrue(kb.reload())
+        assertEquals(listOf("a"), kb.snapshot().claims.keys.toList())
+    }
+
+    @Test fun `reload keeps the old view when the new ledger is damaged`() = runBlocking<Unit> {
+        val store = FileKnowledgeStore(temp.root.toPath())
+        val kb = KnowledgeBase(store, RatchetGuard(null), clock::incrementAndGet)
+        kb.submit(KnowledgeOp.Add(claim("a", "A holds.")), "user")
+        val before = kb.entries()
+        Files.writeString(store.file, "not json\n" + Files.readString(store.file))
+
+        try { kb.reload(); org.junit.Assert.fail("expected a damaged ledger") } catch (_: KnowledgeStoreException) {}
+
+        assertEquals(before, kb.entries())
+    }
+
+    @Test fun `a submission racing a reload is neither lost nor overwritten`() = runBlocking<Unit> {
+        val store = FileKnowledgeStore(temp.root.toPath())
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val entered = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val kb = KnowledgeBase(store, RatchetGuard({ entered.complete(Unit); gate.await(); slowDecisions.decide(it) }), clock::incrementAndGet)
+        kb.submit(KnowledgeOp.Add(claim("a", "A holds.")), "user")
+        // the replacement ledger from another branch
+        val other = LedgerEntry(1, KnowledgeOp.Add(claim("b", "B holds.")), "user", clock.incrementAndGet(), Verdict.Accepted())
+
+        val submission = async(Dispatchers.Default) { kb.submit(KnowledgeOp.Rewrite("a", claim("a2", "A holds, restated.")), "worker:src") }
+        entered.await()
+        Files.writeString(store.file, KnowledgeJson.encodeEntry(other) + "\n")
+        val reload = async(Dispatchers.Default) { kb.reload() }
+        delay(50)
+        assertTrue("reload waits for the submission", reload.isActive)
+        gate.complete(Unit)
+        submission.await()
+        reload.await()
+
+        // whatever the interleaving, the view equals the stored ledger and the submission is in it exactly once
+        assertEquals(store.load(), kb.entries())
+        assertEquals(KnowledgeState.replay(store.load()), kb.snapshot())
+        assertEquals(1, kb.entries().count { it.op is KnowledgeOp.Rewrite })
+    }
+
+    @Test fun `reload with a partial trailing line returns the complete entries and leaves the file untouched`() = runBlocking<Unit> {
+        val store = FileKnowledgeStore(temp.root.toPath())
+        val kb = KnowledgeBase(store, RatchetGuard(null), clock::incrementAndGet)
+        kb.submit(KnowledgeOp.Add(claim("a", "A holds.")), "user")
+        val second = LedgerEntry(2, KnowledgeOp.Add(claim("b", "B holds.")), "user", clock.incrementAndGet(), Verdict.Accepted())
+        val full = KnowledgeJson.encodeEntry(second)
+        // another writer is mid-way through appending the second entry
+        Files.writeString(store.file, Files.readString(store.file) + full.take(full.length / 2), java.nio.file.StandardOpenOption.TRUNCATE_EXISTING)
+        val bytes = Files.readAllBytes(store.file)
+
+        assertFalse(kb.reload())
+
+        assertEquals(1, kb.entries().size)
+        assertTrue(bytes.contentEquals(Files.readAllBytes(store.file)))
+        assertEquals(1, store.loadReadOnly().size)
+        assertTrue(bytes.contentEquals(Files.readAllBytes(store.file)))
+
+        // the writer finishes: the next reload sees both entries
+        Files.writeString(store.file, Files.readString(store.file).substring(0, bytes.size - full.length / 2) + full + "\n")
+        assertTrue(kb.reload())
+        assertEquals(listOf("a", "b"), kb.snapshot().claims.keys.toList())
+    }
 }

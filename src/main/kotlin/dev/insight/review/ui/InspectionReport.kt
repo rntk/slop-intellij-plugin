@@ -1,5 +1,7 @@
 package dev.insight.review.ui
 
+import com.intellij.openapi.application.EDT
+import com.intellij.openapi.components.service
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.fileEditor.FileDocumentManager
@@ -10,8 +12,13 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.vcs.CodeSmellDetector
 import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.openapi.vfs.VfsUtil
+import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.platform.ide.progress.withBackgroundProgress
+import com.intellij.platform.util.progress.reportRawProgress
 import com.intellij.util.ui.JBUI
 import dev.insight.review.ReviewSource
+import dev.insight.ui.ProjectUiCoroutineScope
 import dev.insight.ui.notifyWorkbench
 import java.awt.Dimension
 import java.awt.datatransfer.StringSelection
@@ -20,6 +27,11 @@ import java.nio.file.Path
 import javax.swing.AbstractAction
 import javax.swing.Action
 import javax.swing.JComponent
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 
 /** One error or warning, with a 1-based position. */
 internal data class InspectionProblem(val path: String, val line: Int, val column: Int, val severity: String, val message: String)
@@ -43,20 +55,65 @@ internal fun formatInspectionReport(scope: String, root: String?, inspected: Int
 
 private fun plural(count: Int, word: String) = "$count $word${if (count == 1) "" else "s"}"
 
-/** Runs the IDE's highlighting and local inspections over the working-tree copies of [sources], then lists what they found. */
+/**
+ * Runs the IDE's highlighting and local inspections over the working-tree copies of [sources], then lists what they found.
+ * Finds and refreshes the files under cancellable background progress, then returns to the event thread for the
+ * platform's modal inspection. Closing the project cancels the project-scoped coroutine.
+ */
 internal fun inspectReviewFiles(project: Project, scope: String, sources: List<ReviewSource>) {
-    if (DumbService.isDumb(project)) {
-        notifyWorkbench(project, "Inspect Code", "Inspections need the project indexes. Try again when indexing finishes.")
-        return
+    if (DumbService.isDumb(project)) return notifyIndexing(project)
+    project.service<ProjectUiCoroutineScope>().scope.launch {
+        val found = withBackgroundProgress(project, "Preparing inspections", cancellable = true) {
+            withContext(Dispatchers.IO) { findWorkingTreeFiles(sources) }
+        }
+        withContext(Dispatchers.EDT) {
+            if (project.isDisposed) return@withContext
+            if (DumbService.isDumb(project)) return@withContext notifyIndexing(project)
+            val virtualFiles = found.values.filterNotNull().filter { it.isValid }.distinct()
+            val skipped = found.filterValues { it == null || !it.isValid }.keys.map { it.path }
+            if (virtualFiles.isEmpty()) {
+                notifyWorkbench(project, "Inspect Code", "None of these files are in the working tree, so there is nothing to inspect.")
+                return@withContext
+            }
+            runInspections(project, scope, virtualFiles, skipped)
+        }
     }
+}
+
+private fun notifyIndexing(project: Project) =
+    notifyWorkbench(project, "Inspect Code", "Inspections need the project indexes. Try again when indexing finishes.")
+
+/**
+ * Uses cached VFS lookups and refreshes the files it finds in synchronous batches, so inspections see current disk
+ * content; only paths the VFS hasn't seen are refreshed one by one. Runs off the event thread without a read lock.
+ */
+private suspend fun findWorkingTreeFiles(sources: List<ReviewSource>): Map<ReviewSource, VirtualFile?> {
     val files = LocalFileSystem.getInstance()
-    val found = sources.associateWith { files.refreshAndFindFileByPath(it.absolutePath.replace('\\', '/'))?.takeIf { file -> file.isValid && !file.isDirectory } }
-    val virtualFiles = found.values.filterNotNull().distinct()
-    val skipped = found.filterValues { it == null }.keys.map { it.path }
-    if (virtualFiles.isEmpty()) {
-        notifyWorkbench(project, "Inspect Code", "None of these files are in the working tree, so there is nothing to inspect.")
-        return
+    val result = LinkedHashMap<ReviewSource, VirtualFile?>()
+    reportRawProgress { reporter ->
+        var done = 0
+        for (batch in sources.chunked(REFRESH_BATCH)) {
+            coroutineContext.ensureActive()
+            reporter.text("Refreshing files… ($done of ${sources.size})")
+            reporter.fraction(done.toDouble() / sources.size)
+            val paths = batch.associateWith { it.absolutePath.replace('\\', '/') }
+            val cached = paths.mapValues { (_, path) -> files.findFileByPath(path) }
+            val known = cached.values.filterNotNull().distinct()
+            if (known.isNotEmpty()) VfsUtil.markDirtyAndRefresh(false, false, false, *known.toTypedArray())
+            for (source in batch) {
+                val file = cached[source]?.takeIf { it.isValid }
+                    ?: run { coroutineContext.ensureActive(); files.refreshAndFindFileByPath(paths.getValue(source)) }
+                result[source] = file?.takeIf { it.isValid && !it.isDirectory }
+            }
+            done += batch.size
+        }
     }
+    return result
+}
+
+private const val REFRESH_BATCH = 200
+
+private fun runInspections(project: Project, scope: String, virtualFiles: List<VirtualFile>, skipped: List<String>) {
     // Shows its own cancellable modal progress, so it runs from the event thread. The exception only reports that the
     // user cancelled that modal task, not cancellation of the caller, so it ends the action instead of propagating.
     val smells = try { CodeSmellDetector.getInstance(project).findCodeSmells(virtualFiles) }

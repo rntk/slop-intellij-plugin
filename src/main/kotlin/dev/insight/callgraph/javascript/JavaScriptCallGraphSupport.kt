@@ -185,6 +185,12 @@ class JavaScriptCallGraphSupport : CallGraphLanguageSupport {
     /** A partial result names a member found by name alone, as for `cfg.render()` when the type of `cfg` is unknown. */
     override fun isNameMatch(result: ResolveResult): Boolean = (result as? JSResolveResult)?.status?.isPartial == true
 
+    /**
+     * JS and TS resolution flags candidates with type or visibility problems as invalid, but types are inferred and the
+     * name still identifies the intended callee, so every candidate stays a target.
+     */
+    override fun isConfirmed(result: ResolveResult): Boolean? = if (result is JSResolveResult) true else null
+
     override fun unwrapImport(element: PsiElement): PsiElement? =
         declaration(element)?.takeIf { it !== element }
 

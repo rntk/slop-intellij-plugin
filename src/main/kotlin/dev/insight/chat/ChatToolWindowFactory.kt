@@ -10,7 +10,6 @@ import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
-import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.content.ContentFactory
@@ -20,26 +19,25 @@ import com.intellij.util.ui.HTMLEditorKitBuilder
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import com.intellij.util.messages.MessageBusConnection
+import com.intellij.util.ui.WrapLayout
 import dev.insight.agent.ChatMessage
 import dev.insight.agent.ChatRole
 import dev.insight.dashboard.openDashboard
+import dev.insight.review.ui.LinkedTextPane
 import dev.insight.settings.ChatSettingsConfigurable
 import dev.insight.ui.heading
+import dev.insight.ui.uiCoroutineScope
+import kotlinx.coroutines.cancel
 import java.awt.BorderLayout
 import java.awt.Color
-import java.awt.Dimension
-import java.awt.Rectangle
 import java.awt.FlowLayout
-import java.awt.GridLayout
 import java.awt.event.ActionEvent
 import javax.swing.AbstractAction
-import javax.swing.BoxLayout
 import javax.swing.JButton
 import javax.swing.JEditorPane
 import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.KeyStroke
-import javax.swing.Scrollable
 import javax.swing.SwingUtilities
 import javax.swing.event.HyperlinkEvent
 
@@ -54,7 +52,7 @@ class ChatToolWindowFactory : ToolWindowFactory, DumbAware {
 }
 
 class ChatPanel(
-    project: Project,
+    private val project: Project,
     private val service: ChatSession = project.service<ChatService>(),
     private val chartMode: Boolean = false,
     private val scopeLabel: String? = null,
@@ -64,11 +62,13 @@ class ChatPanel(
     /** Show tool calls as one line each, without their results; for small floating chats. */
     private val compactTools: Boolean = false,
 ) : JPanel(BorderLayout(0, JBUI.scale(12))), Disposable {
-    // Chart replies are wrapping HTML panes, so the chart transcript follows the viewport width.
-    private val transcript = (if (chartMode) WidthTrackingPanel() else JPanel()).apply { layout = BoxLayout(this, BoxLayout.Y_AXIS) }
+    private val scope = uiCoroutineScope(project)
+    private val transcript = ChatTranscriptPanel(JBUI.scale(8))
     /** The chart reference under the mouse, cleared before the transcript is rebuilt. */
     private var hovered: Pair<Int, Int>? = null
-    private val scroll = JBScrollPane(transcript)
+    private val scroll = JBScrollPane(transcript).apply {
+        horizontalScrollBarPolicy = JBScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED
+    }
     private val fileTrace = if (showFileTrace) FileTracePanel(project) else null
     val input = JBTextArea(3, 24).apply {
         lineWrap = true
@@ -89,6 +89,7 @@ class ChatPanel(
     private val status = JLabel()
     private val subscription: Disposable
     private val themeConnection: MessageBusConnection?
+    private var forceScrollToBottom = false
 
     init {
         border = JBUI.Borders.empty(12)
@@ -115,21 +116,23 @@ class ChatPanel(
             setToolTipTextAt(1, "Files read, percentage of content read, and clickable line ranges")
             addChangeListener { if (selectedComponent === report) report.render(service.fileTraces) }
         } } ?: scroll, BorderLayout.CENTER)
-        add(JPanel(BorderLayout(0, JBUI.scale(8))).apply {
+        add(JPanel(BorderLayout(0, JBUI.scale(6))).apply {
             add(status, BorderLayout.NORTH)
             add(JPanel(BorderLayout(0, JBUI.scale(4))).apply {
                 add(filePicker, BorderLayout.NORTH)
                 add(JBScrollPane(input), BorderLayout.CENTER)
-                add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply { add(attachFile) }, BorderLayout.SOUTH)
             }, BorderLayout.CENTER)
-            add(JPanel(GridLayout(1, 2, JBUI.scale(8), 0)).apply {
-                add(stop)
-                add(send)
+            add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+                add(attachFile, BorderLayout.WEST)
+                add(JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(6), 0)).apply {
+                    add(stop)
+                    add(send)
+                }, BorderLayout.EAST)
             }, BorderLayout.SOUTH)
         }, BorderLayout.SOUTH)
         send.addActionListener { submit() }
         stop.addActionListener { service.stop() }
-        clear.addActionListener { service.clear() }
+        clear.addActionListener { forceScrollToBottom = true; service.clear() }
         undoChart.addActionListener { service.restoreChart() }
         input.getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke("ctrl ENTER"), "send")
         input.getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke("meta ENTER"), "send")
@@ -149,6 +152,7 @@ class ChatPanel(
         if (text.isBlank() || service.busy) return
         filePicker.close()
         input.text = ""
+        forceScrollToBottom = true
         service.send(text)
     }
 
@@ -156,72 +160,98 @@ class ChatPanel(
         fileTrace?.takeIf { it.isShowing || service.fileTraces.isEmpty() }?.render(service.fileTraces)
         hovered?.let { (revision, _) -> service.chartReferences?.hoverReference(revision, null) }
         hovered = null
+        val stickToBottom = isScrollAtBottom(scroll)
+        val shouldScroll = stickToBottom || forceScrollToBottom
+        forceScrollToBottom = false
         transcript.removeAll()
         val messages = service.messages
         val lastReply = messages.indexOfLast { it.role == ChatRole.ASSISTANT }
         messages.forEachIndexed { index, message ->
             if (message.role == ChatRole.TOOL) {
-                transcript.add(JPanel(BorderLayout(0, JBUI.scale(4))).apply {
-                    border = JBUI.Borders.empty(4, 8)
-                    alignmentX = LEFT_ALIGNMENT
-                    add(JBLabel("Tool · ${message.text}", UIUtil.ComponentStyle.SMALL, UIUtil.FontColor.BRIGHTER).apply {
-                        toolTipText = message.toolCall?.let { "${it.name}(${it.arguments})" }
-                    }, BorderLayout.NORTH)
-                    message.toolCall?.takeUnless { compactTools }?.let { event ->
-                        add(JBScrollPane(JBTextArea(event.result).apply {
-                            isEditable = false
-                            lineWrap = true
-                            wrapStyleWord = true
-                            columns = 24
-                            rows = event.result.lineSequence().count().coerceIn(1, 6)
-                            caretPosition = 0
-                        }), BorderLayout.CENTER)
-                    }
-                    maximumSize = Dimension(Int.MAX_VALUE, preferredSize.height)
-                })
+                transcript.add(ChatToolRow(
+                    summary = message.text,
+                    tooltip = message.toolCall?.let { "${it.name}(${it.arguments})" },
+                    detail = message.toolCall?.result,
+                    compact = compactTools,
+                ))
+                return@forEachIndexed
+            }
+            if (message.role == ChatRole.NOTICE) {
+                transcript.add(ChatMessageCard(
+                    role = ChatRole.NOTICE,
+                    body = plainTextArea(message.text).apply { foreground = UIUtil.getContextHelpForeground() },
+                ))
                 return@forEachIndexed
             }
             val chart = service.chartReferences?.takeIf { chartMode && message.role == ChatRole.ASSISTANT }
-            transcript.add(JPanel(BorderLayout(0, JBUI.scale(6))).apply {
-                border = JBUI.Borders.empty(8)
-                add(heading(if (message.role == ChatRole.USER) "You" else "Insight", 13f), BorderLayout.NORTH)
-                add(if (chart != null) replyPane(message, chart) else JBTextArea(message.text).apply {
-                    isEditable = false
-                    lineWrap = true
-                    wrapStyleWord = true
-                    isOpaque = false
-                    columns = 24
-                    if (message.role == ChatRole.NOTICE) foreground = UIUtil.getContextHelpForeground()
-                }, BorderLayout.CENTER)
-                alignmentX = LEFT_ALIGNMENT
-            })
-            if (index == lastReply && !service.busy && service.followups.isNotEmpty()) transcript.add(JPanel().apply {
-                layout = BoxLayout(this, BoxLayout.Y_AXIS)
-                border = JBUI.Borders.empty(0, 8, 8, 8)
-                alignmentX = LEFT_ALIGNMENT
-                service.followups.forEach { question ->
-                    add(JButton(question).apply {
-                        font = JBUI.Fonts.smallFont()
-                        toolTipText = "Ask: $question"
-                        alignmentX = LEFT_ALIGNMENT
-                        addActionListener { if (!service.busy) service.send(question) }
-                    })
+            val body = when {
+                chart != null -> replyPane(message, chart)
+                !chartMode && message.role == ChatRole.ASSISTANT -> LinkedTextPane(project, scope).apply {
+                    border = JBUI.Borders.empty(2, 0)
+                    onRendered = { onMessageRendered() }
+                    markdown = message.text
                 }
-            })
+                else -> plainTextArea(message.text)
+            }
+            transcript.add(ChatMessageCard(
+                role = message.role,
+                body = body,
+                rawMarkdown = message.text,
+                idPrefix = if (chartMode) "chart-chat" else "chat",
+            ))
+            if (index == lastReply && !service.busy && service.followups.isNotEmpty()) {
+                transcript.add(JPanel(WrapLayout(FlowLayout.LEFT, JBUI.scale(6), JBUI.scale(4))).apply {
+                    isOpaque = false
+                    border = JBUI.Borders.empty(0, 4, 4, 4)
+                    service.followups.forEach { question ->
+                        add(JButton(question).apply {
+                            font = JBUI.Fonts.smallFont()
+                            toolTipText = "Ask: $question"
+                            addActionListener {
+                                if (!service.busy) {
+                                    forceScrollToBottom = true
+                                    service.send(question)
+                                }
+                            }
+                        })
+                    }
+                })
+            }
         }
+        if (service.busy) transcript.add(ChatBusyRow("Preparing response…"))
         send.isEnabled = !service.busy
         stop.isEnabled = service.busy
         clear.isEnabled = !service.busy
         undoChart.isEnabled = service.chartRestorable
         status.text = if (service.busy) "Preparing response…" else "${service.backendLabel} · Ctrl/⌘+Enter to send"
         transcript.revalidate()
+        scroll.revalidate()
         transcript.repaint()
-        SwingUtilities.invokeLater {
+        if (shouldScroll) SwingUtilities.invokeLater {
             if (disposed) return@invokeLater
             // HTML panes know their wrapped height only once they have a width.
             if (chartMode) { transcript.components.forEach { it.invalidate() }; scroll.validate() }
             scroll.verticalScrollBar.value = scroll.verticalScrollBar.maximum
         }
+    }
+
+    private fun onMessageRendered() {
+        if (disposed) return
+        val atBottom = isScrollAtBottom(scroll)
+        transcript.revalidate()
+        scroll.revalidate()
+        transcript.repaint()
+        if (atBottom) SwingUtilities.invokeLater {
+            if (!disposed) scroll.verticalScrollBar.value = scroll.verticalScrollBar.maximum
+        }
+    }
+
+    private fun plainTextArea(value: String) = JBTextArea(value).apply {
+        isEditable = false
+        lineWrap = true
+        wrapStyleWord = true
+        isOpaque = false
+        border = JBUI.Borders.empty(2, 0)
     }
 
     /**
@@ -264,23 +294,15 @@ class ChatPanel(
 
     private var disposed = false
     override fun dispose() {
+        if (disposed) return
         disposed = true
         filePicker.dispose()
         hovered?.let { (revision, _) -> service.chartReferences?.hoverReference(revision, null) }
         subscription.dispose()
         themeConnection?.disconnect()
+        scope.cancel()
         transcript.removeAll()
         input.text = ""
-    }
-
-    /** Lays out its rows at the viewport width, so wrapping replies never scroll sideways. */
-    private class WidthTrackingPanel : JPanel(), Scrollable {
-        override fun getPreferredScrollableViewportSize(): Dimension = preferredSize
-        override fun getScrollableUnitIncrement(visible: Rectangle, orientation: Int, direction: Int) = JBUI.scale(16)
-        override fun getScrollableBlockIncrement(visible: Rectangle, orientation: Int, direction: Int) =
-            if (orientation == javax.swing.SwingConstants.VERTICAL) visible.height else visible.width
-        override fun getScrollableTracksViewportWidth() = true
-        override fun getScrollableTracksViewportHeight() = false
     }
 
     private companion object {

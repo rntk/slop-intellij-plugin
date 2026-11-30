@@ -4,17 +4,28 @@ import com.intellij.openapi.Disposable
 import com.intellij.ui.AnimatedIcon
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.ActionLink
+import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextArea
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import com.intellij.util.ui.WrapLayout
+import dev.insight.chat.CHAT_USER_BUBBLE_BG
+import dev.insight.chat.CHAT_USER_BUBBLE_BORDER
+import dev.insight.chat.CHAT_USER_FG
 import dev.insight.chat.ChatBackendFactory
 import dev.insight.chat.ChatSession
+import dev.insight.chat.ChatTranscriptPanel
+import dev.insight.chat.createCopyMessageButton
+import dev.insight.ui.pixelBorder
 import dev.insight.ui.zoomScaled
 import java.awt.BorderLayout
 import java.awt.Color
+import java.awt.Dimension
 import java.awt.FlowLayout
 import java.awt.Font
+import java.awt.Graphics
+import java.awt.Graphics2D
+import java.awt.RenderingHints
 import java.awt.event.ActionEvent
 import javax.swing.AbstractAction
 import javax.swing.BorderFactory
@@ -51,7 +62,28 @@ internal class CanvasChatView(
     private val closeChat = canvasGlyphButton(host, "×", "Close the selected conversation and stop its reply", "canvas-close-chat") {
         host.model.removeChat(cardId, holder.activeChatId)
     }
-    private val transcript = JPanel(StackLayout { scaled(8) }).apply { isOpaque = false }
+    private val transcript = ChatTranscriptPanel { scaled(8) }
+    private val transcriptScroll = object : JBScrollPane(transcript) {
+        override fun getPreferredSize(): Dimension {
+            if (width > 0) {
+                val innerW = maxOf(width - insets.left - insets.right, 0)
+                if (viewport.width != innerW) viewport.setSize(innerW, maxOf(viewport.height, 1))
+            }
+            val pref = transcript.preferredSize
+            val hBarH = if (!transcript.scrollableTracksViewportWidth) horizontalScrollBar.preferredSize.height else 0
+            return Dimension(
+                pref.width + insets.left + insets.right,
+                pref.height + hBarH + insets.top + insets.bottom,
+            )
+        }
+    }.apply {
+        verticalScrollBarPolicy = JBScrollPane.VERTICAL_SCROLLBAR_NEVER
+        horizontalScrollBarPolicy = JBScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED
+        isWheelScrollingEnabled = false
+        isOpaque = false
+        viewport.isOpaque = false
+        border = JBUI.Borders.empty()
+    }
     private val busy = host.zoomFont(JLabel("Working…", AnimatedIcon.Default(), JLabel.LEFT).apply {
         foreground = UIUtil.getContextHelpForeground()
         isVisible = false
@@ -61,7 +93,7 @@ internal class CanvasChatView(
     val history: JComponent = JPanel(StackLayout { scaled(6) }).apply {
         isOpaque = false
         add(tabs)
-        add(transcript)
+        add(transcriptScroll)
         add(busy)
     }
 
@@ -200,11 +232,38 @@ internal class CanvasChatView(
                     toolTipText = line.text
                 }, JBUI.Fonts.smallFont())
                 CanvasChatLineKind.NOTICE -> host.zoomFont(wrappedText(line.text).apply { foreground = UIUtil.getContextHelpForeground() })
+                CanvasChatLineKind.USER -> object : JPanel(StackLayout { scaled(2) }) {
+                    override fun paintComponent(g: Graphics) {
+                        super.paintComponent(g)
+                        val g2 = g.create() as Graphics2D
+                        try {
+                            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+                            val arc = scaled(8)
+                            g2.color = CHAT_USER_BUBBLE_BG
+                            g2.fillRoundRect(0, 0, width - 1, height - 1, arc, arc)
+                            g2.color = CHAT_USER_BUBBLE_BORDER
+                            g2.drawRoundRect(0, 0, width - 1, height - 1, arc, arc)
+                        } finally {
+                            g2.dispose()
+                        }
+                    }
+                }.apply {
+                    isOpaque = false
+                    border = pixelBorder(scaled(6), scaled(8), scaled(6), scaled(8))
+                    add(host.zoomFont(JLabel(line.label).apply {
+                        foreground = CHAT_USER_FG
+                    }, JBUI.Fonts.smallFont().deriveFont(Font.BOLD)))
+                    add(host.linkedText(cardId).apply { markdown = line.text })
+                }
                 else -> JPanel(StackLayout { scaled(2) }).apply {
                     isOpaque = false
-                    add(host.zoomFont(JLabel(line.label).apply {
-                        foreground = if (line.kind == CanvasChatLineKind.USER) USER else UIUtil.getContextHelpForeground()
-                    }, JBUI.Fonts.smallFont().deriveFont(Font.BOLD)))
+                    add(JPanel(BorderLayout(scaled(4), 0)).apply {
+                        isOpaque = false
+                        add(host.zoomFont(JLabel(line.label).apply {
+                            foreground = UIUtil.getContextHelpForeground()
+                        }, JBUI.Fonts.smallFont().deriveFont(Font.BOLD)), BorderLayout.WEST)
+                        add(createCopyMessageButton(line.text, "canvas-chat"), BorderLayout.EAST)
+                    })
                     add(host.linkedText(cardId).apply { markdown = line.text })
                 }
             })
@@ -213,10 +272,12 @@ internal class CanvasChatView(
         section.title.text = if (count == 0) "Chat" else "Chat · $count ${if (count == 1) "message" else "messages"}"
         section.isVisible = lines.isNotEmpty() || chat.busy || holder.chats.size > 1
         transcript.isVisible = lines.isNotEmpty()
+        transcriptScroll.isVisible = lines.isNotEmpty()
         busy.isVisible = chat.busy
         sendOrStop.text = if (chat.busy) "Stop" else "Send"
         sendOrStop.toolTipText = if (chat.busy) "Stop the reply" else "Send (Enter)"
         transcript.revalidate()
+        transcriptScroll.revalidate()
         history.revalidate()
         history.repaint()
         host.cardResized()
@@ -233,7 +294,6 @@ internal class CanvasChatView(
     private fun scaled(value: Int) = zoomScaled(value, host.zoom)
 
     private companion object {
-        val USER = JBColor(Color(50, 90, 190), Color(120, 160, 240))
         val TAB_UNDERLINE = JBColor(Color(76, 112, 220), Color(110, 150, 240))
     }
 }

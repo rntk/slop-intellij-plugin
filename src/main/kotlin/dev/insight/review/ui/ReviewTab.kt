@@ -647,6 +647,20 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         pipelines.schedule(listOf(running))
     }
 
+    /**
+     * Stops every run that works on the previous source (chat turn, scoped and targeted fills, resummarizations) and clears
+     * the flags that gate the controls, so views and pipelines can start again once the source reloads. The scheduled
+     * pipeline that was running is queued again.
+     */
+    protected fun stopRunningWork(stopChat: () -> Unit) {
+        scopedSummaryFill.cancel()
+        canvas.stopSummaryRuns()
+        requeueRunningPipeline()
+        stopChat()
+        runningPipeline = null
+        generatingReviewSummaries = false
+    }
+
     /** Focusing a page opens its regular IDE editor tab. */
     protected fun showCanvas(focus: () -> Unit) {
         if (!disposed) focus()

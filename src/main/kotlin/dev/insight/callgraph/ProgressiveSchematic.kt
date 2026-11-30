@@ -1,6 +1,7 @@
 package dev.insight.callgraph
 
-import com.intellij.openapi.application.smartReadAction
+import com.intellij.openapi.application.ReadConstraint
+import com.intellij.openapi.application.constrainedReadAction
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
@@ -19,6 +20,13 @@ import kotlinx.coroutines.withContext
 /** Thrown when explored sources changed and the graph needs a refresh before continuing. */
 internal class StaleSchematicException(message: String) : IllegalStateException(message)
 
+/**
+ * A smart read in which PSI matches every document, so the document stamps recorded with a graph describe the text the
+ * graph was read from: an edit not yet committed would otherwise be stamped as read while the graph shows the old PSI.
+ */
+private suspend fun <T> sourceRead(project: Project, action: () -> T): T =
+    constrainedReadAction(ReadConstraint.inSmartMode(project), ReadConstraint.withDocumentsCommitted(project), action = action)
+
 /** One exploration, with stable symbol ids and only explicitly opened scopes resolved. */
 internal class ProgressiveSchematic private constructor(
     private val project: Project,
@@ -32,7 +40,7 @@ internal class ProgressiveSchematic private constructor(
     private val openedWhole = hashSetOf<Int>()
 
     suspend fun findUsages(id: Int, limit: Int = 100): SchematicUsageSearch = mutex.withLock {
-        val found = smartReadAction(project) {
+        val found = sourceRead(project) {
             checkSources()
             findSchematicUsages(project, result, id, limit).let { it to fileStamps(it.result) }
         }
@@ -48,13 +56,13 @@ internal class ProgressiveSchematic private constructor(
     }
 
     suspend fun ensureSourcesCurrent() = mutex.withLock {
-        smartReadAction(project) { checkSources() }
+        sourceRead(project) { checkSources() }
     }
 
     /** Resolves the scope [id]; [whole] also resolves the functions folded inside it, as a reader of all its lines needs. */
     suspend fun expand(id: Int, whole: Boolean = false) = mutex.withLock {
         if (id in openedWhole || !whole && id in opened) return@withLock
-        val next = smartReadAction(project) {
+        val next = sourceRead(project) {
             checkSources()
             val element = result.pointers.getOrNull(id)?.element?.takeIf { it.isValid }
                 ?: throw StaleSchematicException("Source is no longer available. Refresh the canvas.")
@@ -80,11 +88,11 @@ internal class ProgressiveSchematic private constructor(
     /** Resolves all bodies in [files] and merges them into the graph without renumbering existing symbol ids. */
     suspend fun addFiles(files: List<VirtualFile>) = mutex.withLock {
         if (files.isEmpty()) return@withLock
-        val next = smartReadAction(project) {
+        val next = sourceRead(project) {
             checkSources()
             val manager = PsiManager.getInstance(project)
             val psiFiles = files.filter { it.isValid && !it.fileType.isBinary }.mapNotNull(manager::findFile)
-            if (psiFiles.isEmpty()) return@smartReadAction null
+            if (psiFiles.isEmpty()) return@sourceRead null
             val branch = ProjectGraphAnalyzer.buildFileSet(project, psiFiles)
             val merged = mergeSchematicResults(result, branch) { snapshot, node ->
                 val target = snapshot.pointers.getOrNull(node.id)?.element
@@ -102,37 +110,48 @@ internal class ProgressiveSchematic private constructor(
 
     /** Registers a file's declarations without resolving references in every function body. */
     suspend fun fileDeclarations(file: VirtualFile): Int? = mutex.withLock {
-        smartReadAction(project) {
+        // The read may restart, so the merged graph and its stamps are published together once it has succeeded.
+        val (id, merged, mergedStamps) = sourceRead(project) {
             checkSources()
-            val psi = PsiManager.getInstance(project).findFile(file) ?: return@smartReadAction null
+            val psi = PsiManager.getInstance(project).findFile(file) ?: return@sourceRead null
             fun fileId(snapshot: CallGraphResult) = snapshot.graph.nodes.firstOrNull { node ->
                 node.kind == dev.insight.graph.SymbolKind.FILE && snapshot.pointers.getOrNull(node.id)?.element == psi
             }?.id
-            fileId(result)?.let { return@smartReadAction it }
+            fileId(result)?.let { return@sourceRead Triple(it, null, null) }
             val branch = ProjectGraphAnalyzer.buildScope(project, psi, declarationsOnly = true)
             val merged = mergeSchematicResults(result, branch) { snapshot, node ->
                 val target = snapshot.pointers.getOrNull(node.id)?.element
                 Triple(node.filePath, target?.textOffset, node.kind) to node.unresolved
             }
+            Triple(fileId(merged), merged, fileStamps(merged))
+        } ?: return@withLock null
+        if (merged != null && mergedStamps != null) {
             result = merged
-            stamps = fileStamps(merged)
-            fileId(merged)
+            stamps = mergedStamps
         }
+        id
     }
 
     @Volatile private var analysis: SchematicAnalysis? = null
 
     /**
      * Expands [id], then builds its schematic from the expanded graph as a schematic level does; null when its source
-     * is gone. [whole] reads all of its lines, with [Schematic.mentions]. Call off the EDT.
+     * is gone. [whole] reads all of its lines, with [Schematic.mentions]. Throws [StaleSchematicException] when the
+     * explored sources changed, even if [id] was expanded before. Call off the EDT.
      */
     suspend fun schematic(id: Int, whole: Boolean = false): Schematic? {
         expand(id, whole)
-        val snapshot = result
-        val facts = analysis?.takeIf { it.result === snapshot } ?: SchematicAnalysis(snapshot).also { analysis = it }
-        val hierarchy = facts.hierarchy
-        val calls = facts.calls
-        return smartReadAction(project) { SchematicBuilder.build(snapshot, hierarchy, calls, id, whole) }
+        return mutex.withLock {
+            val snapshot = result
+            val facts = analysis?.takeIf { it.result === snapshot } ?: SchematicAnalysis(snapshot).also { analysis = it }
+            val hierarchy = facts.hierarchy
+            val calls = facts.calls
+            sourceRead(project) {
+                // The saved graph is rendered against current PSI, which must still be the text it was built from.
+                checkSources()
+                SchematicBuilder.build(snapshot, hierarchy, calls, id, whole)
+            }
+        }
     }
 
     companion object {
@@ -145,7 +164,7 @@ internal class ProgressiveSchematic private constructor(
         /** Prepares one shared graph for files opened together. */
         suspend fun openFiles(project: Project, files: List<VirtualFile>): ProgressiveSchematic =
             withContext(Dispatchers.Default) {
-                smartReadAction(project) {
+                sourceRead(project) {
                     val manager = PsiManager.getInstance(project)
                     val psiFiles = files.filter { it.isValid && !it.fileType.isBinary }.mapNotNull(manager::findFile)
                     val result = ProjectGraphAnalyzer.buildFileSet(project, psiFiles)
@@ -159,10 +178,10 @@ internal class ProgressiveSchematic private constructor(
 
         suspend fun open(project: Project, file: VirtualFile): ProgressiveSchematic? =
             withContext(Dispatchers.Default) {
-                smartReadAction(project) {
-                    val psi = PsiManager.getInstance(project).findFile(file) ?: return@smartReadAction null
+                sourceRead(project) {
+                    val psi = PsiManager.getInstance(project).findFile(file) ?: return@sourceRead null
                     val initial = ProjectGraphAnalyzer.buildScope(project, psi, declarationsOnly = true)
-                    if (initial.graph.nodes.isEmpty()) return@smartReadAction null
+                    if (initial.graph.nodes.isEmpty()) return@sourceRead null
                     ProgressiveSchematic(project, initial, fileStamps(initial))
                 }
             }

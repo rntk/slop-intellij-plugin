@@ -20,6 +20,12 @@ fun defaultKnowledgeDir(projectRoot: Path): Path = projectRoot.resolve(KNOWLEDGE
 interface KnowledgeStore {
     /** Every stored entry in order. */
     fun load(): List<LedgerEntry>
+
+    /**
+     * Like [load] but never modifies the storage: for observers that must not disturb another writer, such as a reload
+     * after an external change. An unreadable trailing line may belong to a write in progress, so it is left alone.
+     */
+    fun loadReadOnly(): List<LedgerEntry> = load()
     fun append(entry: LedgerEntry)
 
     /** Appends [entry] only if the stored ledger still equals [expected]. */
@@ -43,23 +49,26 @@ class KnowledgeStoreException(message: String, cause: Throwable? = null) : IOExc
 /**
  * Stores entries in `<dir>/ledger.jsonl`, one JSON object per line (see [KnowledgeJson]). A trailing line that cannot be
  * read, such as one cut short by a crash, is dropped and truncated away on [load]; an unreadable earlier line throws
- * [KnowledgeStoreException] rather than silently losing knowledge.
+ * [KnowledgeStoreException] rather than silently losing knowledge. [loadReadOnly] drops such a line from the result
+ * without truncating, so only the write path repairs the file.
  */
 class FileKnowledgeStore(dir: Path) : KnowledgeStore {
     val file: Path = dir.resolve(LEDGER_FILE)
     private val lock = locks[Math.floorMod(file.toAbsolutePath().normalize().hashCode(), locks.size)]
 
-    override fun load(): List<LedgerEntry> = synchronized(lock) { loadEntries() }
+    override fun load(): List<LedgerEntry> = synchronized(lock) { loadEntries(repair = true) }
+
+    override fun loadReadOnly(): List<LedgerEntry> = synchronized(lock) { loadEntries(repair = false) }
 
     override fun append(entry: LedgerEntry) = synchronized(lock) { appendEntry(entry) }
 
     override fun appendIfUnchanged(expected: List<LedgerEntry>, entry: LedgerEntry): Boolean = synchronized(lock) {
-        if (loadEntries() != expected) return@synchronized false
+        if (loadEntries(repair = true) != expected) return@synchronized false
         appendEntry(entry)
         true
     }
 
-    private fun loadEntries(): List<LedgerEntry> {
+    private fun loadEntries(repair: Boolean): List<LedgerEntry> {
         if (!Files.exists(file)) return emptyList()
         val bytes = Files.readAllBytes(file)
         val entries = mutableListOf<LedgerEntry>()
@@ -75,7 +84,7 @@ class FileKnowledgeStore(dir: Path) : KnowledgeStore {
                     entries += KnowledgeJson.decodeEntry(text)
                 } catch (e: Exception) {
                     if (bytes.indexOfNonBlank(end) >= 0) throw KnowledgeStoreException("$file line $line is unreadable: ${e.message}", e)
-                    truncate(start.toLong())
+                    if (repair) truncate(start.toLong())
                     break
                 }
             }

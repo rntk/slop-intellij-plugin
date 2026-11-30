@@ -19,6 +19,7 @@ import com.intellij.openapi.fileChooser.FileSaverDescriptor
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.Messages
 import com.intellij.platform.ide.progress.withBackgroundProgress
@@ -281,6 +282,7 @@ internal class FlowChartPanel(
     }
     private val chatPanel = ChatPanel(project,
         ChatSession(project, chatScope, ChartChatBackendFactory(project, chatContext)), chartMode = true)
+        .also { Disposer.register(this, it) }
     private val chatTabs = JBTabbedPane().apply { addTab("Chart", chatPanel) }
     private var chatSection: CollapsibleControls.Section
     private var searchSection: CollapsibleControls.Section
@@ -339,6 +341,7 @@ internal class FlowChartPanel(
             val panel = ChatPanel(project,
                 ChatSession(project, scope, ChartChatBackendFactory(project, context)), chartMode = true,
                 scopeLabel = "${target.kind}: ${target.label.orEmpty().take(100)}")
+            Disposer.register(this@FlowChartPanel, panel)
             scopedChats[panel] = scope
             val title = target.label?.take(25)?.ifBlank { null } ?: target.kind
             chatTabs.addTab(title, panel)
@@ -348,7 +351,7 @@ internal class FlowChartPanel(
                     toolTipText = "Close scoped chat"
                     addActionListener {
                         scopedChats.remove(panel)?.cancel()
-                        panel.dispose()
+                        Disposer.dispose(panel)
                         chatTabs.remove(panel)
                     }
                 })
@@ -822,9 +825,11 @@ internal class FlowChartPanel(
         disposed = true
         entryPointJob?.cancel()
         chatScope.cancel()
-        scopedChats.keys.forEach { it.dispose() }
+        // Normally the Disposer has already disposed these children before calling this, making Disposer.dispose a no-op;
+        // it still releases them when a caller disposes this panel directly.
+        scopedChats.keys.toList().forEach { Disposer.dispose(it) }
         scopedChats.clear()
-        chatPanel.dispose()
+        Disposer.dispose(chatPanel)
         flowJob?.cancel()
         summaryJob?.cancel()
     }

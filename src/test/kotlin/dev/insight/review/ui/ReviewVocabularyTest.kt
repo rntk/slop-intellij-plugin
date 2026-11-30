@@ -276,6 +276,19 @@ class ReviewVocabularyTest {
             val branch = panel().components.single { it.name == "node:file:src/Big.kt" }
             assertTrue(descendants(branch as Container).filterIsInstance<javax.swing.JLabel>().any { it.text == "1 file" })
 
+            // The fold control and the card are Tab stops with accessible names; the fold control announces its state.
+            val fold = panel().named("toggle:file:src/Big.kt") as JComponent
+            assertTrue(fold.isFocusable)
+            assertTrue(fold.accessibleContext.accessibleStateSet.contains(javax.accessibility.AccessibleState.COLLAPSED))
+            assertTrue(fold.accessibleContext.accessibleName, fold.accessibleContext.accessibleName.endsWith(": " + (branch as JComponent).accessibleContext.accessibleName))
+            assertTrue((branch as JComponent).isFocusable)
+            click(canvas, panel().named("toggle:file:src/Big.kt"))
+            val unfolded = panel().named("toggle:file:src/Big.kt") as JComponent
+            assertTrue(unfolded.accessibleContext.accessibleStateSet.contains(javax.accessibility.AccessibleState.EXPANDED))
+            // Enter on the focused fold control folds again, as a click does.
+            unfolded.actionMap.get("insight.activate").actionPerformed(java.awt.event.ActionEvent(unfolded, 0, "insight.activate"))
+            layoutTree(canvas)
+            assertTrue(names().none { it.startsWith("chunk:") })
             click(canvas, panel().named("toggle:file:src/Big.kt"))
             assertEquals(3, names().count { it.startsWith("chunk:src/Big.kt:") })
             val leaf = panel().components.single { it.name == "chunk:src/Big.kt:1" } as JComponent

@@ -16,22 +16,23 @@ import dev.insight.agent.ChatBackend
 import dev.insight.agent.ChatMessage
 import dev.insight.agent.ChatRole
 import dev.insight.chat.ChatBackendFactory
+import dev.insight.chat.ChatBusyRow
+import dev.insight.chat.ChatMessageCard
 import dev.insight.chat.ChatSession
+import dev.insight.chat.ChatToolRow
+import dev.insight.chat.ChatTranscriptPanel
+import dev.insight.chat.isScrollAtBottom
 import dev.insight.review.ui.LinkedTextNavigator
 import dev.insight.review.ui.LinkedTextPane
 import kotlinx.coroutines.CoroutineScope
 import java.awt.BorderLayout
-import java.awt.Component
 import java.awt.Container
 import java.awt.Dimension
 import java.awt.FlowLayout
-import java.awt.Font
 import java.awt.Graphics
 import java.awt.Graphics2D
 import java.awt.GridLayout
-import java.awt.LayoutManager
 import java.awt.RenderingHints
-import java.awt.Rectangle
 import java.awt.event.ActionEvent
 import java.awt.event.FocusAdapter
 import java.awt.event.FocusEvent
@@ -45,8 +46,6 @@ import javax.swing.JButton
 import javax.swing.Icon
 import javax.swing.JPanel
 import javax.swing.KeyStroke
-import javax.swing.Scrollable
-import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
 
 /**
@@ -184,14 +183,25 @@ internal class WallChatPanel(
     private val chats: WallChats,
     private val words: WallChatText,
     /** The prefix of the window's component names, as the wall's [WallLabels.id]. */
-    id: String,
+    private val id: String,
     /** Folds the window. */
     private val onClose: () -> Unit,
     /** Brings the window in front of the blocks it overlaps. */
     private val onRaise: () -> Unit = {},
     /** Where file and symbol links in messages lead on the wall. */
     private val navigator: LinkedTextNavigator? = null,
+    resizeAnchor: WallChatResizeAnchor = WallChatResizeAnchor.NONE,
+    private val onResize: (Dimension) -> Unit = {},
+    private val onResetSize: () -> Unit = {},
+    private val maxResizeSize: () -> Dimension = { Dimension(JBUI.scale(960), JBUI.scale(900)) },
 ) : JPanel(BorderLayout(0, JBUI.scale(6))), Disposable {
+    internal var resizeAnchor: WallChatResizeAnchor = resizeAnchor
+        set(value) {
+            if (field == value) return
+            field = value
+            repaint()
+        }
+
     private val history = ComboBox<ChatSession>().apply {
         name = "$id-chat-history"
         toolTipText = words.historyTooltip
@@ -203,10 +213,12 @@ internal class WallChatPanel(
         minimumSize = Dimension(0, preferredSize.height)
         accessibleContext.accessibleName = "Chat history"
     }
-    private val transcript = WidthTracking().apply { layout = VerticalStackLayout(JBUI.scale(4)); isOpaque = false }
+    private val transcript = ChatTranscriptPanel(JBUI.scale(6))
     private val scroll = JBScrollPane(transcript).apply {
         border = JBUI.Borders.customLine(JBColor.border(), 1, 0, 1, 0)
-        horizontalScrollBarPolicy = JBScrollPane.HORIZONTAL_SCROLLBAR_NEVER
+        horizontalScrollBarPolicy = JBScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED
+        isOpaque = false
+        viewport.isOpaque = false
     }
     val input = JBTextArea(3, 0).apply {
         name = "$id-chat-input"
@@ -214,6 +226,7 @@ internal class WallChatPanel(
         wrapStyleWord = true
         font = UIUtil.getLabelFont()
         emptyText.text = words.placeholder
+        toolTipText = "Enter sends · Shift+Enter adds a line · Esc hides"
         border = JBUI.Borders.empty(4)
     }
     private val send = JButton("Send").apply { keyboardReachable() }
@@ -229,6 +242,7 @@ internal class WallChatPanel(
     private val drafts = IdentityHashMap<ChatSession, String>()
     private var shown: ChatSession? = null
     private var syncing = false
+    private var forceScrollToBottom = false
     private val subscription = chats.subscribe { changed -> if (changed == path) render() }
 
     init {
@@ -277,6 +291,15 @@ internal class WallChatPanel(
         input.actionMap.put("wall-chat-send", object : AbstractAction() { override fun actionPerformed(e: ActionEvent?) = submit() })
         input.actionMap.put("wall-chat-hide", object : AbstractAction() { override fun actionPerformed(e: ActionEvent?) = onClose() })
         input.addFocusListener(object : FocusAdapter() { override fun focusGained(e: FocusEvent) = onRaise() })
+        // Install resize before the fallback press listener so edge drags take precedence over plain raise.
+        WallChatResizeHandler(
+            panel = this,
+            anchor = { this.resizeAnchor },
+            maxSize = maxResizeSize,
+            onRaise = onRaise,
+            onResize = onResize,
+            onResetSize = onResetSize,
+        ).install()
         // The window takes its own presses, so they neither pan the wall nor reach the blocks under it.
         addMouseListener(object : MouseAdapter() { override fun mousePressed(e: MouseEvent) = onRaise() })
         render()
@@ -292,6 +315,7 @@ internal class WallChatPanel(
             g2.fillRoundRect(0, 0, width - 1, height - 1, arc, arc)
             g2.color = JBColor.border()
             g2.drawRoundRect(0, 0, width - 1, height - 1, arc, arc)
+            paintWallChatResizeGrip(g2, width, height, resizeAnchor)
         } finally {
             g2.dispose()
         }
@@ -314,12 +338,17 @@ internal class WallChatPanel(
         if (text.isBlank() || session.busy) return
         input.text = ""
         drafts.remove(session)
+        forceScrollToBottom = true
         session.send(text)
     }
 
     private fun render() {
         val sessions = chats.sessions(path)
         val active = chats.active(path)
+        val stickToBottom = isScrollAtBottom(scroll)
+        val switchedSession = shown !== active
+        val shouldScroll = stickToBottom || switchedSession || forceScrollToBottom
+        forceScrollToBottom = false
         syncing = true
         try {
             if ((0 until history.itemCount).map(history::getItemAt) != sessions) history.model = DefaultComboBoxModel(sessions.toTypedArray())
@@ -328,7 +357,7 @@ internal class WallChatPanel(
         } finally {
             syncing = false
         }
-        if (shown !== active) {
+        if (switchedSession) {
             shown?.let { previous -> if (sessions.any { it === previous }) drafts[previous] = input.text else drafts.remove(previous) }
             input.text = drafts.remove(active).orEmpty()
             shown = active
@@ -336,29 +365,35 @@ internal class WallChatPanel(
         transcript.removeAll()
         active.messages.forEach { message ->
             transcript.add(when (message.role) {
-                ChatRole.TOOL -> JBLabel("Tool · ${message.text}", UIUtil.ComponentStyle.SMALL, UIUtil.FontColor.BRIGHTER).apply {
-                    border = JBUI.Borders.empty(2, 4)
-                    toolTipText = message.toolCall?.let { "${it.name}(${it.arguments})" }
-                }
-                ChatRole.NOTICE -> text(message.text).apply { foreground = UIUtil.getContextHelpForeground() }
-                else -> JPanel(VerticalStackLayout(JBUI.scale(2))).apply {
-                    isOpaque = false
-                    border = JBUI.Borders.empty(4)
-                    add(JBLabel(if (message.role == ChatRole.USER) "You" else "Insight").apply {
-                        font = font.deriveFont(Font.BOLD)
-                        if (message.role == ChatRole.USER) foreground = USER
-                    })
-                    add(LinkedTextPane(chats.project, chats.scope).apply {
-                        border = JBUI.Borders.empty(2, 4)
+                ChatRole.TOOL -> ChatToolRow(
+                    summary = message.text,
+                    tooltip = message.toolCall?.let { "${it.name}(${it.arguments})" },
+                    detail = message.toolCall?.result,
+                    compact = true,
+                )
+                ChatRole.NOTICE -> ChatMessageCard(
+                    role = ChatRole.NOTICE,
+                    body = text(message.text).apply { foreground = UIUtil.getContextHelpForeground() },
+                )
+                else -> {
+                    val pane = LinkedTextPane(chats.project, chats.scope).apply {
+                        border = JBUI.Borders.empty(2, 0)
                         navigator = this@WallChatPanel.navigator
                         onRendered = { onMessageRendered() }
                         addMouseListener(object : MouseAdapter() { override fun mousePressed(e: MouseEvent) = onRaise() })
                         markdown = message.text
-                    })
+                    }
+                    ChatMessageCard(
+                        role = message.role,
+                        body = pane,
+                        rawMarkdown = message.text,
+                        idPrefix = id,
+                    )
                 }
             })
         }
         val busy = active.busy
+        if (busy) transcript.add(ChatBusyRow("Answering…"))
         send.isEnabled = !busy
         stop.isEnabled = busy
         delete.isEnabled = !(sessions.size == 1 && active.messages.none { it.role == ChatRole.USER })
@@ -366,8 +401,9 @@ internal class WallChatPanel(
         status.toolTipText = active.backendLabel
         status.accessibleContext.accessibleName = status.text
         transcript.revalidate()
+        scroll.revalidate()
         transcript.repaint()
-        SwingUtilities.invokeLater { scroll.verticalScrollBar.let { it.value = it.maximum } }
+        if (shouldScroll) SwingUtilities.invokeLater { scroll.verticalScrollBar.let { it.value = it.maximum } }
     }
 
     /** Re-evaluates resolved links across shown messages, e.g. when cards are added to or removed from the wall. */
@@ -384,11 +420,11 @@ internal class WallChatPanel(
     }
 
     private fun onMessageRendered() {
-        val bar = scroll.verticalScrollBar
-        val atBottom = bar.value + bar.visibleAmount >= bar.maximum - JBUI.scale(24)
+        val atBottom = isScrollAtBottom(scroll)
         transcript.revalidate()
+        scroll.revalidate()
         transcript.repaint()
-        if (atBottom) SwingUtilities.invokeLater { bar.value = bar.maximum }
+        if (atBottom) SwingUtilities.invokeLater { scroll.verticalScrollBar.let { it.value = it.maximum } }
     }
 
     private fun text(value: String) = JBTextArea(value).apply {
@@ -397,61 +433,12 @@ internal class WallChatPanel(
         wrapStyleWord = true
         isOpaque = false
         font = UIUtil.getLabelFont()
-        border = JBUI.Borders.empty(2, 4)
+        border = JBUI.Borders.empty(2, 0)
     }
 
     override fun dispose() {
         subscription.dispose()
         transcript.removeAll()
-    }
-
-    /** Stacks visible children top-to-bottom at the container's inner width so wrapping text panes measure accurately. */
-    private class VerticalStackLayout(private val gap: Int = 0) : LayoutManager {
-        override fun addLayoutComponent(name: String?, comp: Component?) = Unit
-        override fun removeLayoutComponent(comp: Component?) = Unit
-        override fun minimumLayoutSize(parent: Container): Dimension = preferredLayoutSize(parent)
-
-        override fun preferredLayoutSize(parent: Container): Dimension {
-            val insets = parent.insets
-            val visible = parent.components.filter { it.isVisible }
-            val width = if (parent.width > 0) parent.width - insets.left - insets.right
-            else visible.maxOfOrNull { it.preferredSize.width } ?: 0
-            var height = 0
-            visible.forEachIndexed { index, child ->
-                height += measure(child, width) + if (index > 0) gap else 0
-            }
-            return Dimension(width + insets.left + insets.right, height + insets.top + insets.bottom)
-        }
-
-        override fun layoutContainer(parent: Container) {
-            val insets = parent.insets
-            val width = maxOf(parent.width - insets.left - insets.right, 0)
-            var y = insets.top
-            parent.components.filter { it.isVisible }.forEach { child ->
-                val height = measure(child, width)
-                child.setBounds(insets.left, y, width, height)
-                y += height + gap
-            }
-        }
-
-        private fun measure(child: Component, width: Int): Int {
-            if (width > 0 && child.width != width) child.setSize(width, maxOf(child.height, 1))
-            return child.preferredSize.height
-        }
-    }
-
-    /** Lays out its rows at the viewport width, so wrapped replies never scroll sideways. */
-    private class WidthTracking : JPanel(), Scrollable {
-        override fun getPreferredScrollableViewportSize(): Dimension = preferredSize
-        override fun getScrollableUnitIncrement(visible: Rectangle, orientation: Int, direction: Int) = JBUI.scale(16)
-        override fun getScrollableBlockIncrement(visible: Rectangle, orientation: Int, direction: Int) =
-            if (orientation == SwingConstants.VERTICAL) visible.height else visible.width
-        override fun getScrollableTracksViewportWidth() = true
-        override fun getScrollableTracksViewportHeight() = false
-    }
-
-    private companion object {
-        val USER = JBColor(0x325ABE, 0x78A0F0)
     }
 }
 

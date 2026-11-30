@@ -33,6 +33,36 @@ class ProjectGraphTest : LightJavaCodeInsightFixtureTestCase() {
         assertFalse(overload.id in dispatch.getValue(base.id))
     }
 
+    fun `test a declaration moved between the passes never reaches the caller`() {
+        val util = myFixture.addFileToProject("Util.java", "class Util { static int twice(int x) { return x * 2; } }")
+        myFixture.configureByText("Main.java", "class Main { int run() { return Util.twice(1); } }")
+        val before = ProjectGraphAnalyzer.build(project)
+        var reads = 0
+        var builds = 0
+        val attempts = mutableListOf<CallGraphResult>()
+        val (stamp, result) = kotlinx.coroutines.runBlocking {
+            buildAtStableStamp({ callGraphCodeStamp(project) }, pause = {}) {
+                builds++
+                ProjectGraphAnalyzer.buildInSteps(project) { block ->
+                    // Reads: file list, two declaration steps, then the first resolve step: move Util.twice before it.
+                    if (++reads == 4) com.intellij.openapi.command.WriteCommandAction.runWriteCommandAction(project) {
+                        val documents = com.intellij.psi.PsiDocumentManager.getInstance(project)
+                        documents.getDocument(util)!!.insertString(0, "// moved\n\n")
+                        documents.commitAllDocuments()
+                    }
+                    block()
+                }.also { attempts += it }
+            }
+        }
+        val fresh = ProjectGraphAnalyzer.build(project)
+        assertFalse("the edit should change the graph", fresh.graph == before.graph)
+        assertFalse("the first attempt should mix revisions", attempts.first().graph == fresh.graph)
+        assertEquals(2, builds)
+        assertEquals(callGraphCodeStamp(project), stamp)
+        assertEquals(fresh.graph, result.graph)
+        assertEquals(fresh.occurrences, result.occurrences)
+    }
+
     fun `test a step restarted by a write action builds the same graph as one read action`() {
         myFixture.addFileToProject("Util.java", "class Util { static int twice(int x) { return x * 2; } }")
         myFixture.configureByText("Main.java", """

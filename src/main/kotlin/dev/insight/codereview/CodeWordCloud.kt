@@ -2,6 +2,9 @@ package dev.insight.codereview
 
 import dev.insight.ui.AccessibleCanvas
 import dev.insight.ui.accessibleAs
+import dev.insight.ui.itemAnnouncement
+import dev.insight.ui.itemNavigation
+import dev.insight.ui.syntheticClick
 import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
@@ -12,6 +15,7 @@ import java.awt.Dimension
 import java.awt.Font
 import java.awt.Graphics
 import java.awt.Graphics2D
+import java.awt.BasicStroke
 import java.awt.Rectangle
 import java.awt.RenderingHints
 import java.awt.event.MouseAdapter
@@ -25,7 +29,8 @@ import kotlin.math.sqrt
 
 /**
  * The most frequent words of the source in scope, the most frequent nearest the middle. Larger and stronger words occur more
- * often. Clicking a word calls [open] with the click, so the host can open its files.
+ * often. Clicking a word calls [open] with the click, so the host can open its files. With Tab the cloud takes keyboard focus:
+ * the arrow keys move between the words, most frequent first, and Enter or Space opens the current word like a click does.
  */
 internal class CodeWordCloud(
     internal val words: CodeWords,
@@ -35,19 +40,37 @@ internal class CodeWordCloud(
 ) : AccessibleCanvas() {
     private data class Placed(val word: CodeWord, val bounds: Rectangle, val font: Font, val baseline: Int, val color: Color)
     private var placed: List<Placed>? = null
+    /** Index into the placed words of the one the keyboard is on, or -1. */
+    private var current = -1
+    private val overview = "${words.words.size} most frequent words of ${words.distinctWords} distinct words; larger words occur more often"
 
     init {
-        accessibleAs("Word cloud", "${words.words.size} most frequent words of ${words.distinctWords} distinct words; larger words occur more often")
+        accessibleAs("Word cloud", overview)
         preferredSize = Dimension(chartWidth, chartHeight)
         toolTipText = ""
         addMouseListener(object : MouseAdapter() {
-            override fun mouseClicked(e: MouseEvent) { at(e)?.let { open(it.word, e) } }
+            override fun mouseClicked(e: MouseEvent) { at(e)?.let { activate(it, e) } }
         })
         addMouseMotionListener(object : MouseAdapter() {
             override fun mouseMoved(e: MouseEvent) {
                 cursor = if (at(e) != null) Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) else Cursor.getDefaultCursor()
             }
         })
+        // The words are placed on first use; an empty cloud has nothing to move between and stays out of the tab order.
+        if (words.words.isNotEmpty()) itemNavigation({ placement().size }, { current }, ::moveTo) { index ->
+            placement().getOrNull(index)?.let { activate(it, syntheticClick(it.bounds)) }
+        }
+    }
+
+    /** What a click on [word] does, for the mouse and for Enter and Space alike. */
+    private fun activate(word: Placed, e: MouseEvent) = open(word.word, e)
+
+    private fun moveTo(index: Int) {
+        current = index
+        val word = placement().getOrNull(index)
+        accessibleContext?.accessibleDescription = itemAnnouncement(overview, word?.let { describe(it.word) }, index, placement().size)
+        word?.let { scrollRectToVisible(it.bounds) }
+        repaint()
     }
 
     internal fun placedWords(): Map<String, Rectangle> = placement().associate { it.word.word to it.bounds }
@@ -119,6 +142,12 @@ internal class CodeWordCloud(
                 g2.color = word.color
                 g2.drawString(word.word.word, word.bounds.x, word.baseline)
             }
+            if (hasFocus()) placement().getOrNull(current)?.let { word ->
+                g2.color = JBUI.CurrentTheme.Focus.focusColor()
+                g2.stroke = BasicStroke(JBUI.scale(2).toFloat())
+                val pad = JBUI.scale(2)
+                g2.drawRoundRect(word.bounds.x - pad, word.bounds.y - pad, word.bounds.width + 2 * pad, word.bounds.height + 2 * pad, JBUI.scale(6), JBUI.scale(6))
+            }
         } finally { g2.dispose() }
     }
 
@@ -141,6 +170,8 @@ internal class CodeWordCloud(
             (from.green + (to.green - from.green) * t).roundToInt(), (from.blue + (to.blue - from.blue) * t).roundToInt())
 
         fun files(count: Int) = if (count == 1) "1 file" else "$count files"
+
+        fun describe(word: CodeWord) = "${word.word}, ${word.count} times in ${files(word.files.size)}"
 
         fun escape(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     }

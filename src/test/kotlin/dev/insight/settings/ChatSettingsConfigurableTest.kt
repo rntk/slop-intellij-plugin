@@ -277,4 +277,50 @@ class ChatSettingsConfigurableTest : BasePlatformTestCase() {
             failing.disposeUIResources()
         }
     }
+
+    private fun assertApplyRejected(expected: String) {
+        try {
+            configurable.apply()
+            fail("Expected ConfigurationException containing '$expected'")
+        } catch (e: ConfigurationException) {
+            assertTrue(e.message!!, e.message!!.contains(expected))
+        }
+        // Nothing was committed: state, credentials and modification tracking are unchanged.
+        assertEquals(4, settings.state.maxConcurrentLlmRequests)
+        assertEquals(4, settings.state.maxConcurrentDecisionRequests)
+        assertEquals("", settings.state.decisionsUrl.orEmpty())
+        assertEquals("local-model", settings.state.model)
+        assertEquals("local-key", settings.apiKey(LlmProvider.LLAMA_CPP))
+        assertEquals("cloud-key", settings.apiKey(LlmProvider.OPENAI))
+        assertNull(settings.decisionsApiKey)
+        assertTrue(configurable.isModified)
+    }
+
+    fun `test Apply rejects invalid limits without writing credentials or state`() {
+        concurrencyField("Max concurrent LLM requests:").text = "0"
+        field("local-key").text = "edited-key"
+        field("local-model").text = "edited-model"
+        assertApplyRejected("LLM requests")
+    }
+
+    fun `test Apply rejects an active provider without model and keeps previous configuration`() {
+        providerChoice().selectedItem = LlmProvider.DEEPSEEK
+        field("local-model").text = "edited-model"
+        assertApplyRejected("Model is required")
+        assertEquals(LlmProvider.LLAMA_CPP, settings.state.provider)
+        assertNull(settings.apiKey(LlmProvider.DEEPSEEK))
+    }
+
+    fun `test Apply rejects a Decisions key paired with a non secure URL`() {
+        labeledField("Server URL:").text = "http://remote.example"
+        (labeledField("API key:") as JPasswordField).text = "decisions-key"
+        field("local-model").text = "edited-model"
+        assertApplyRejected("non-HTTPS")
+    }
+
+    fun `test Apply rejects an invalid provider endpoint`() {
+        field("http://localhost:8080").text = "ftp://localhost"
+        field("local-model").text = "edited-model"
+        assertApplyRejected("llama.cpp")
+    }
 }

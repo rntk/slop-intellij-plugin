@@ -188,6 +188,26 @@ class SemanticChangesViewTest {
     }
 
     @Test
+    fun testKeyboardMovesBetweenPointsAndEnterOpensTheCurrentOneLikeAClick() {
+        val opened = mutableListOf<DeclarationMetrics>()
+        val chart = SemanticComplexityChart(changes, Metric.CYCLOMATIC, 900, 500) { opened += it }.apply { setSize(preferredSize) }
+        fun press(action: String) = chart.actionMap.get(action).actionPerformed(java.awt.event.ActionEvent(chart, 0, action))
+        assertTrue(chart.isFocusable)
+        press("insight.item.next")
+        press("insight.item.activate")
+        // Ordered by the value before the change: the added function (0) comes first, then A.run (3), then A.gone (4).
+        assertEquals(listOf("A.fresh"), opened.map { it.qualifiedName })
+        assertTrue(chart.accessibleContext.accessibleDescription, chart.accessibleContext.accessibleDescription.startsWith("A.fresh, "))
+        assertTrue(chart.accessibleContext.accessibleDescription.contains("added, 1 of 3."))
+        press("insight.item.next")
+        press("insight.item.next")
+        press("insight.item.activate")
+        assertEquals("A.gone", opened.last().qualifiedName)
+        assertTrue(chart.accessibleContext.accessibleDescription.contains("removed, 3 of 3."))
+        chart.paint(BufferedImage(chart.width, chart.height, BufferedImage.TYPE_INT_ARGB).createGraphics())
+    }
+
+    @Test
     fun testScatterSeparatesFunctionsWithTheSameValuesDeterministically() {
         val twins = (1..6).map { DeclarationMetrics("a.kt", "T.f$it", SymbolKind.FUNCTION, it, mapOf(Metric.CYCLOMATIC to 2), mapOf(Metric.CYCLOMATIC to 5)) }
         val data = SemanticChanges(listOf(FileMetrics("a.kt", "modified", null, null, twins)))

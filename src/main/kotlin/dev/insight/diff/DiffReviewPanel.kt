@@ -103,6 +103,11 @@ internal class DiffReviewPanel(
     private val included = linkedSetOf<String>()
     private var disposed = false
     private var refreshJob: Job? = null
+    /** The current snapshot's absolute paths, for the listeners; see [watches]. */
+    @Volatile private var watched: kotlin.Pair<ReviewSnapshot, Set<String>>? = null
+    /** Paths edited since the affected tabs last stopped and redrew; see [markStale]. */
+    private val stalePaths = hashSetOf<String>()
+    private var staleFlushQueued = false
     private var repositoriesJob: Job? = null
     /** Preparing a canvas or flowchart of the selected file; one at a time, as both resolve every changed file. */
     private var openJob: Job? = null
@@ -273,17 +278,17 @@ internal class DiffReviewPanel(
             })
             subscribe(VirtualFileManager.VFS_CHANGES, object : BulkFileListener {
                 override fun after(events: List<VFileEvent>) {
-                    val paths = state.snapshot.files.mapTo(hashSetOf()) { it.absolutePath } + included
-                    val affected = events.mapTo(hashSetOf()) { it.path }.intersect(paths)
-                    if (request.mode.usesWorkingTree && affected.isNotEmpty()) scheduleRefresh(affected)
+                    if (!request.mode.usesWorkingTree) return
+                    val affected = events.mapNotNullTo(hashSetOf()) { event -> event.path.takeIf(::watches) }
+                    if (affected.isNotEmpty()) scheduleRefresh(affected)
                 }
             })
         }
         EditorFactory.getInstance().eventMulticaster.addDocumentListener(object : DocumentListener {
             override fun documentChanged(event: DocumentEvent) {
+                if (!request.mode.usesWorkingTree) return
                 val path = FileDocumentManager.getInstance().getFile(event.document)?.path ?: return
-                if (request.mode.usesWorkingTree && (path in included || state.snapshot.files.any { it.absolutePath == path }))
-                    scheduleRefresh(setOf(path))
+                if (watches(path)) scheduleRefresh(setOf(path))
             }
         }, this)
         loadRepositories()
@@ -321,10 +326,46 @@ internal class DiffReviewPanel(
         }
     }
 
+    /** Whether a listener event at [path] concerns the review; the snapshot's paths are cached per snapshot. */
+    private fun watches(path: String): Boolean {
+        if (path in included) return true
+        val snapshot = state.snapshot
+        val paths = watched?.takeIf { it.first === snapshot }?.second
+            ?: snapshot.files.mapTo(hashSetOf()) { it.absolutePath }.also { watched = snapshot to it }
+        return path in paths
+    }
+
+    /** Called from document and VFS callbacks: only marks data stale there, and coalesces the rest into [refreshTimer]. */
     private fun scheduleRefresh(affectedPaths: Set<String>? = null) {
-        if (SwingUtilities.isEventDispatchThread()) {
-            if (!disposed) { affectedPaths?.let(::invalidateDiff); refreshTimer.restart() }
-        } else SwingUtilities.invokeLater { if (!disposed) { affectedPaths?.let(::invalidateDiff); refreshTimer.restart() } }
+        if (!SwingUtilities.isEventDispatchThread()) { SwingUtilities.invokeLater { scheduleRefresh(affectedPaths) }; return }
+        if (disposed) return
+        affectedPaths?.let(::markStale)
+        refreshTimer.restart()
+    }
+
+    /**
+     * Disables stale-data actions at once, cheaply enough for an event callback such as each keystroke. Stopping the
+     * affected tabs' work and redrawing their canvases runs once per burst, after the callback, in [flushStale].
+     */
+    private fun markStale(affectedPaths: Set<String>) {
+        state.refreshing = true
+        tabs.live.forEach { it.markStale(affectedPaths) }
+        refreshJob?.cancel()
+        status.text = "Loading ${request.mode.title.lowercase()}…"
+        updateControls()
+        stalePaths += affectedPaths
+        if (!staleFlushQueued) {
+            staleFlushQueued = true
+            SwingUtilities.invokeLater(::flushStale)
+        }
+    }
+
+    private fun flushStale() {
+        staleFlushQueued = false
+        if (disposed || stalePaths.isEmpty()) return
+        val paths = stalePaths.toSet()
+        stalePaths.clear()
+        tabs.live.forEach { it.invalidate(stop = true, paths) }
     }
 
     private fun invalidateDiff(affectedPaths: Set<String>? = null) {
@@ -337,6 +378,8 @@ internal class DiffReviewPanel(
 
     private fun refresh() {
         if (disposed) return
+        // Tabs marked stale stop before the reload, so a newer snapshot never meets a later invalidation.
+        flushStale()
         refreshTimer.stop()
         refreshJob?.cancel()
         state.refreshing = true

@@ -12,6 +12,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.nio.file.AtomicMoveNotSupportedException
@@ -315,7 +316,9 @@ class CanvasSessionStore @JvmOverloads constructor(
  * run in [scope] on [context]. Call [flush] when the view closes so the last change is not lost.
  */
 class CanvasSessionAutosave(private val store: CanvasSessionStore, private val scope: CoroutineScope, private val delayMs: Long = 1_000,
-    private val context: CoroutineContext = Dispatchers.IO) {
+    private val context: CoroutineContext = Dispatchers.IO,
+    /** The write, replaceable in tests to block or observe it. */
+    private val saver: (CanvasSession) -> Boolean = store::save) {
     private val pending = AtomicReference<CanvasSession?>(null)
     private val lock = Any()
     private var job: Job? = null
@@ -327,9 +330,27 @@ class CanvasSessionAutosave(private val store: CanvasSessionStore, private val s
         pending.set(session)
         synchronized(lock) {
             if (job?.isActive == true) return
-            job = scope.launch(context) {
-                delay(delayMs)
-                write()
+            job = scope.launch(context) { drain() }
+        }
+    }
+
+    /**
+     * The scheduled worker: writes the pending state after the debounce delay, and retires only when, under [lock]
+     * (which [request] also takes after setting [pending]), nothing new is pending. A request that arrived during a
+     * write is therefore written by another round here instead of being left behind. A worker that was cancelled or
+     * replaced by [flush] or [flushAsync] leaves without touching [job].
+     */
+    private suspend fun drain() {
+        val self = currentCoroutineContext()[Job]
+        while (true) {
+            delay(delayMs)
+            write()
+            synchronized(lock) {
+                if (job !== self) return
+                if (pending.get() == null) {
+                    job = null
+                    return
+                }
             }
         }
     }
@@ -361,7 +382,7 @@ class CanvasSessionAutosave(private val store: CanvasSessionStore, private val s
     }
 
     private fun write() = synchronized(writing) {
-        pending.getAndSet(null)?.let(store::save)
+        pending.getAndSet(null)?.let(saver)
     }
 }
 

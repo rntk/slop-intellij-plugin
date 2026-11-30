@@ -5,6 +5,7 @@ import com.intellij.diff.tools.fragmented.UnifiedDiffViewer
 import com.intellij.diff.tools.simple.SimpleDiffTool
 import com.intellij.diff.tools.simple.SimpleDiffViewer
 import com.intellij.openapi.actionSystem.*
+import com.intellij.openapi.application.impl.NonBlockingReadActionImpl
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
@@ -55,8 +56,39 @@ class ReviewCodeNavigationTest : FileEditorManagerTestCase() {
             action.update(event)
             assertFalse(event.presentation.isEnabled)
             action.actionPerformed(event)
+            settle()
         }
         assertEmpty(FileEditorManager.getInstance(project).openFiles.toList())
+    }
+
+    fun testPresentationNeverLoadsDocumentsAndInvocationRejectsSameLengthStaleText() {
+        val source = myFixture.addFileToProject("src/same.txt", "heading\n\ttarget()\n")
+        val file = source.virtualFile
+        val stale = ReviewCodeLocation("src/same.txt", "HEADING\n\ttarget()\n", 2, 1, file.path)
+        val manager = FileDocumentManager.getInstance()
+        assertNull("Precondition: document not loaded", manager.getCachedDocument(file))
+        val actions = ReviewCodeNavigation.actions(project) { stale }
+        val events = actions.map { action ->
+            TestActionEvent.createTestEvent(action).also {
+                action.update(it)
+                assertTrue("Unloaded files are optimistic", it.presentation.isEnabled)
+            }
+        }
+        assertNull("Updating must not load the document", manager.getCachedDocument(file))
+        actions.zip(events).forEach { (action, event) -> action.actionPerformed(event); settle() }
+        assertEmpty(FileEditorManager.getInstance(project).openFiles.toList())
+        // Once the document is loaded, presentation compares its text (cached per modification stamp).
+        manager.getDocument(file)
+        for (action in ReviewCodeNavigation.actions(project) { stale }) {
+            val event = TestActionEvent.createTestEvent(action)
+            action.update(event)
+            assertFalse(event.presentation.isEnabled)
+        }
+    }
+
+    private fun settle() {
+        NonBlockingReadActionImpl.waitForAsyncTaskCompletion()
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
     }
 
     fun testSnippetRequiresMatchingWholeFileEvenWhenItsDisplayedLinesMatch() {
@@ -99,6 +131,7 @@ class ReviewCodeNavigationTest : FileEditorManagerTestCase() {
         action.update(event)
         assertTrue(event.presentation.isEnabled)
         action.actionPerformed(event)
+        settle()
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
         val editor = FileEditorManager.getInstance(project).selectedTextEditor!!
         assertEquals(source.virtualFile, FileDocumentManager.getInstance().getFile(editor.document))
@@ -114,6 +147,7 @@ class ReviewCodeNavigationTest : FileEditorManagerTestCase() {
         action.update(event)
         assertTrue(event.presentation.isEnabled)
         action.actionPerformed(event)
+        settle()
         val manager = com.intellij.usages.UsageViewManager.getInstance(project)
         PlatformTestUtil.waitWithEventsDispatching("Native Find Usages results", {
             manager.selectedUsageView?.usages?.size == 2

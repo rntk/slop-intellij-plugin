@@ -6,7 +6,8 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.ReadAction
-import com.intellij.openapi.application.smartReadAction
+import com.intellij.openapi.application.ReadConstraint
+import com.intellij.openapi.application.constrainedReadAction
 import com.intellij.openapi.components.service
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.editor.Editor
@@ -234,19 +235,25 @@ internal class SourceCallChainPanel(private val project: Project, private val fi
         }
     }
 
-    /** The application graph symbol referenced at [offset], or else the one declared around it. */
-    private suspend fun symbolAt(document: Document, offset: Int): Int? = smartReadAction(project) {
-        val psi = PsiDocumentManager.getInstance(project).getPsiFile(document) ?: return@smartReadAction null
-        val reference = psi.findReferenceAt(offset)
-        // A reference to library code or a local variable is not a graph symbol; do not fall back to the enclosing one.
-        if (reference != null) reference.resolve()?.let { graphNode(it, enclosing = false) }
-        else psi.findElementAt(offset)?.let { graphNode(it, enclosing = true) }
-    }
+    /**
+     * The application graph symbol referenced at [offset], or else the one declared around it. [offset] belongs to the
+     * document text at [stamp]; it is resolved only against PSI committed from that text, and an edit since then drops it.
+     */
+    private suspend fun symbolAt(document: Document, offset: Int, stamp: Long): Int? =
+        constrainedReadAction(ReadConstraint.inSmartMode(project), ReadConstraint.withDocumentsCommitted(project)) {
+            if (document.modificationStamp != stamp) return@constrainedReadAction null
+            val psi = PsiDocumentManager.getInstance(project).getPsiFile(document) ?: return@constrainedReadAction null
+            val reference = psi.findReferenceAt(offset)
+            // A reference to library code or a local variable is not a graph symbol; do not fall back to the enclosing one.
+            if (reference != null) reference.resolve()?.let { graphNode(it, enclosing = false) }
+            else psi.findElementAt(offset)?.let { graphNode(it, enclosing = true) }
+        }
 
     /** Finds the symbol at [offset] in smart mode off the EDT, then calls [then] on the EDT unless the panel was disposed. */
     private fun withSymbolAt(document: Document, offset: Int, then: (Int?) -> Unit) {
+        val stamp = document.modificationStamp
         scope.launch {
-            val target = symbolAt(document, offset)
+            val target = symbolAt(document, offset, stamp)
             withContext(Dispatchers.EDT) { if (!disposed) then(target) }
         }
     }

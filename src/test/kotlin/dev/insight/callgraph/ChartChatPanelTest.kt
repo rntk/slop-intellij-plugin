@@ -161,7 +161,7 @@ class ChartChatPanelTest : BasePlatformTestCase() {
         }
     }
 
-    fun `test project chat keeps plain text replies`() {
+    fun `test project chat renders markdown safely without chart links`() {
         val scope = CoroutineScope(SupervisorJob())
         val session = ChatSession(project, scope, backendFactory = { _ ->
             object : ChatBackend {
@@ -173,8 +173,12 @@ class ChartChatPanelTest : BasePlatformTestCase() {
             session.send("Hi")
             PlatformTestUtil.waitWithEventsDispatching("Reply should finish", { !session.busy }, 5 /* seconds */)
             assertNull(session.messages.last().revision)
-            assertTrue(controls(panel).none { it is JEditorPane })
-            assertTrue(controls(panel).filterIsInstance<com.intellij.ui.components.JBTextArea>().any { it.text == "See [[node:1]] <b>" })
+            val pane = controls(panel).filterIsInstance<dev.insight.review.ui.LinkedTextPane>().single()
+            assertEquals("See [[node:1]] <b>", pane.markdown)
+            PlatformTestUtil.waitWithEventsDispatching("Reply markdown should render", { pane.text.contains("&lt;b&gt;") }, 5 /* seconds */)
+            assertFalse(pane.text, pane.text.contains("href=\"node:"))
+            assertFalse(pane.text, pane.text.contains("<b>"))
+            assertTrue(pane.renderedLinks.isEmpty())
         } finally {
             panel.dispose()
             scope.cancel()

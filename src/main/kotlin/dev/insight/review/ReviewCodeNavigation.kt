@@ -2,6 +2,12 @@ package dev.insight.review
 
 import com.intellij.openapi.actionSystem.*
 import com.intellij.openapi.actionSystem.ex.ActionUtil
+import com.intellij.openapi.application.ModalityState
+import com.intellij.openapi.application.ReadAction
+import com.intellij.util.concurrency.AppExecutorUtil
+import java.awt.event.InputEvent
+import java.util.concurrent.Callable
+import com.intellij.openapi.editor.Document
 import com.intellij.openapi.editor.ex.EditorEx
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
@@ -30,6 +36,8 @@ import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import javax.swing.JComponent
 
+private class VerifiedText(val document: Document, val stamp: Long, val matches: Boolean)
+
 /** Coordinates in captured source, never in a rendered patch or a unified diff document. */
 internal data class ReviewCodeLocation(
     val path: String,
@@ -40,12 +48,38 @@ internal data class ReviewCodeLocation(
     val side: SourceSide = SourceSide.CURRENT,
     val reviewFile: ReviewFile? = null,
 ) {
-    /** Caller holds read access. Unsaved changes count as changes too. */
+    private val normalizedText: String by lazy(LazyThreadSafetyMode.PUBLICATION) { StringUtil.convertLineSeparators(text) }
+
+    @Volatile private var verified: VerifiedText? = null
+
+    private fun matches(document: Document): Boolean {
+        val stamp = document.modificationStamp
+        verified?.takeIf { it.document === document && it.stamp == stamp }?.let { return it.matches }
+        val matches = document.textLength == normalizedText.length && document.immutableCharSequence.contentEquals(normalizedText)
+        verified = VerifiedText(document, stamp, matches)
+        return matches
+    }
+
+    /**
+     * Presentation check for action updates. Caller holds read access. It never loads a document: it only looks at a
+     * document that is already cached, and compares its text once per modification stamp. A file that is not loaded only has
+     * to exist. [resolve] makes the exact decision before anything is opened.
+     */
+    fun mayResolve(project: Project): Boolean {
+        if (project.isDisposed || line < 1 || column < 0) return false
+        val file = findSourceFile(project, path, absolutePath) ?: return false
+        val document = FileDocumentManager.getInstance().getCachedDocument(file) ?: return true
+        if (!matches(document)) return false
+        val row = line - 1
+        return row in 0 until document.lineCount && document.getLineStartOffset(row) + column < document.getLineEndOffset(row)
+    }
+
+    /** Exact check. Caller holds read access. Unsaved changes count as changes too. */
     fun resolve(project: Project): Pair<VirtualFile, Int>? {
         if (project.isDisposed || line < 1 || column < 0) return null
         val file = findSourceFile(project, path, absolutePath) ?: return null
         val document = FileDocumentManager.getInstance().getDocument(file) ?: return null
-        if (document.text != StringUtil.convertLineSeparators(text)) return null
+        if (!matches(document)) return null
         val row = line - 1
         if (row !in 0 until document.lineCount) return null
         val offset = document.getLineStartOffset(row) + column
@@ -100,7 +134,7 @@ internal object ReviewCodeNavigation {
         }
 
     fun actions(project: Project?, location: (AnActionEvent) -> ReviewCodeLocation?): List<AnAction> {
-        // Share validation across the two actions during each popup update.
+        // Share the cheap availability check across the two actions during each popup update.
         val available = Key.create<Boolean>("insight.review.navigation.available")
         return listOf(IdeActions.ACTION_GOTO_DECLARATION to InsightBundle.message("action.inline.goto.declaration"), IdeActions.ACTION_FIND_USAGES to InsightBundle.message("action.inline.find.usages")).map { (id, title) ->
             object : AnAction(title, InsightBundle.message("action.inline.project.source.description"), null) {
@@ -109,21 +143,33 @@ internal object ReviewCodeNavigation {
                     e.presentation.isEnabled = project != null && !project.isDisposed &&
                         ActionManager.getInstance().getAction(id) != null && e.updateSession.sharedData(available) {
                             val captured = e.updateSession.compute(this, "reviewLocation", ActionUpdateThread.EDT) { location(e) }
-                            captured?.resolve(project) != null
+                            captured?.mayResolve(project) == true
                         }
                 }
 
                 override fun actionPerformed(e: AnActionEvent) {
                     if (project == null || project.isDisposed) return
                     val captured = location(e) ?: return
-                    val (file, offset) = captured.resolve(project) ?: return
                     val action = ActionManager.getInstance().getAction(id) ?: return
+                    val inputEvent = e.inputEvent
+                    // The exact whole-file comparison may load and scan a large document, so keep it off the EDT. The
+                    // result is discarded and recomputed if a write lands before it reaches the UI thread.
+                    ReadAction.nonBlocking(Callable<Pair<VirtualFile, Int>?> { captured.resolve(project) })
+                        .expireWith(project)
+                        .finishOnUiThread(ModalityState.defaultModalityState()) { target ->
+                            if (target != null) open(project, target.first, target.second, action, inputEvent)
+                        }
+                        .submit(AppExecutorUtil.getAppExecutorService())
+                }
+
+                private fun open(project: Project, file: VirtualFile, offset: Int, action: AnAction, inputEvent: InputEvent?) {
+                    if (project.isDisposed) return
                     val editor = FileEditorManager.getInstance(project)
                         .openTextEditor(OpenFileDescriptor(project, file, offset), true) as? EditorEx ?: return
                     editor.caretModel.moveToOffset(offset)
                     editor.selectionModel.removeSelection()
                     val event = AnActionEvent.createEvent(action, editor.dataContext, null,
-                        "InsightReviewNavigation", ActionUiKind.POPUP, e.inputEvent)
+                        "InsightReviewNavigation", ActionUiKind.POPUP, inputEvent)
                     ActionUtil.performAction(action, event)
                 }
             }

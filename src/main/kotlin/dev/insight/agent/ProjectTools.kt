@@ -52,22 +52,39 @@ internal class ProjectFiles(val project: Project) {
     private fun roots(): List<VirtualFile> =
         (listOfNotNull(project.guessProjectDir()) + ProjectRootManager.getInstance(project).contentRoots).distinct()
 
+    /**
+     * Path relative to the project directory, or the absolute path under content roots outside it, so external roots
+     * with the same layout never share a display path. [resolve] accepts both forms.
+     */
     fun display(file: VirtualFile): String =
-        roots().firstNotNullOfOrNull { root -> VfsUtilCore.getRelativePath(file, root)?.ifEmpty { "." } } ?: file.path
+        project.guessProjectDir()?.let { VfsUtilCore.getRelativePath(file, it)?.ifEmpty { "." } } ?: file.path
 
     /** Resolves a model-supplied path to a project content file or directory. */
     fun resolve(path: String): VirtualFile {
         val trimmed = path.trim().replace('\\', '/')
         if ("/../" in "/$trimmed/") throw ToolInputException("Path must not contain '..': $path")
         val roots = roots()
-        // Absolute paths are accepted when they point inside the project.
-        val relative = roots.firstOrNull { trimmed == it.path || trimmed.startsWith(it.path.trimEnd('/') + "/") }
-            ?.let { trimmed.removePrefix(it.path) } ?: trimmed
-        val clean = relative.trim('/').removePrefix("./").ifEmpty { "." }
-        val file = roots.firstNotNullOfOrNull { if (clean == ".") it else it.findFileByRelativePath(clean) }
+        // An absolute path inside a root names its file directly, under the innermost root containing it.
+        val root = roots.filter { trimmed == it.path || trimmed.startsWith(it.path.trimEnd('/') + "/") }.maxByOrNull { it.path.length }
+        val file = if (root != null) {
+            trimmed.removePrefix(root.path).trim('/').let { if (it.isEmpty()) root else root.findFileByRelativePath(it) }
+        } else {
+            relative(trimmed.trim('/').removePrefix("./").ifEmpty { "." }, roots, path)
+        }
         if (file == null || !index.isInContent(file)) throw ToolInputException("No project file or directory at '$path'.")
         if (isPrivate(file)) throw ToolInputException("That path contains private Insight data and is not available as project context.")
         return file
+    }
+
+    /** A relative path found under one root, or under several where exactly one displays as [path]. */
+    private fun relative(path: String, roots: List<VirtualFile>, input: String): VirtualFile? {
+        val inContent = roots.mapNotNull { if (path == ".") it else it.findFileByRelativePath(path) }
+            .distinct().filter { index.isInContent(it) }
+        // Private matches only count when nothing else matches, so [resolve] can report them as private.
+        val found = inContent.filterNot { isPrivate(it) }.ifEmpty { return inContent.firstOrNull() }
+        if (found.size <= 1) return found.first()
+        return found.singleOrNull { display(it) == path }
+            ?: throw ToolInputException("'$input' is in several content roots; use one of: ${found.joinToString(", ") { display(it) }}")
     }
 
     /** Content files under [directory] (or the whole project) in path order. */
@@ -124,7 +141,7 @@ private abstract class ProjectTool(name: String, description: String, parameters
 
 private class ListFilesTool(private val files: ProjectFiles) : ProjectTool(
     "list_files",
-    "List project source and resource files (build output and excluded folders are skipped). Returns project-relative paths.",
+    "List project source and resource files (build output and excluded folders are skipped). Returns project-relative paths, or absolute paths for content roots outside the project.",
     JsonSchemas.obj(
         "directory" to JsonSchemas.string(description = "Project-relative directory to list recursively. Omit for the whole project."),
         "glob" to JsonSchemas.string(description = "File-name pattern such as *.kt or *Test.java."),

@@ -364,4 +364,39 @@ class ProgressiveSchematicTest : LightJavaCodeInsightFixtureTestCase() {
         assertTrue(failure!!.message!!.contains("Refresh the canvas"))
         assertSame(beforeEdit, exploration.result)
     }
+
+    fun testReopeningAnExpandedScopeRejectsChangedSource() {
+        val file = myFixture.configureByText("Selected.java", "class Selected { void entry() { next(); } void next() {} }")
+        val exploration = background { ProgressiveSchematic.open(project, file.virtualFile) }!!
+        val entry = exploration.result.symbol("entry").id
+        assertNotNull(background { exploration.schematic(entry, whole = true) })
+        val document = PsiDocumentManager.getInstance(project).getDocument(file)!!
+        WriteCommandAction.runWriteCommandAction(project) {
+            document.insertString(0, "// moved\n")
+            PsiDocumentManager.getInstance(project).commitDocument(document)
+        }
+        val failure = background { runCatching { exploration.schematic(entry, whole = true) }.exceptionOrNull() }
+        assertTrue("Expected stale source rejection, got $failure", failure is StaleSchematicException)
+    }
+
+    fun testOpeningWaitsForUncommittedEditsSoStampsMatchTheReadPsi() {
+        val file = myFixture.configureByText("Selected.java", "class Selected { void entry() {} }")
+        val document = PsiDocumentManager.getInstance(project).getDocument(file)!!
+        WriteCommandAction.runWriteCommandAction(project) {
+            document.insertString(document.textLength - 1, " void added() {} ")
+        }
+        assertFalse(PsiDocumentManager.getInstance(project).isCommitted(document))
+        val task = CoroutineScope(Dispatchers.Default).async { runCatching { ProgressiveSchematic.open(project, file.virtualFile) } }
+        try {
+            PlatformTestUtil.waitWithEventsDispatching("Opening should finish after the commit", {
+                PsiDocumentManager.getInstance(project).commitAllDocuments()
+                task.isCompleted
+            }, 20)
+            val exploration = runBlocking { task.await() }.getOrThrow()!!
+            exploration.result.symbol("added")
+            background { exploration.ensureSourcesCurrent() }
+        } finally {
+            task.cancel()
+        }
+    }
 }
