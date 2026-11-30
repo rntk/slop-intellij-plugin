@@ -328,8 +328,22 @@ class SummaryReviewViewTest : BasePlatformTestCase() {
             PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
 
             val unviewedLink = descendants(canvas).filterIsInstance<ActionLink>().single { it.name == "diffs-wall-unviewed" }
+            val markAllLink = descendants(canvas).filterIsInstance<ActionLink>().single { it.name == "diffs-wall-mark-all-viewed" }
             val surface = descendants(canvas).filterIsInstance<WallView.Surface>().single()
             assertEquals("Only unviewed", unviewedLink.text)
+            assertEquals("Mark all viewed", markAllLink.text)
+
+            // Batch mark all viewed/unviewed syncs live with ReviewedFiles and Summaries checkboxes.
+            markAllLink.doClick()
+            assertTrue(listOf("src/a.kt", "src/b.kt", "docs/readme.md").all(state.reviewed::isReviewed))
+            assertEquals("Mark all unviewed", markAllLink.text)
+            assertTrue(descendants(canvas).filterIsInstance<JCheckBox>().single { it.name == "reviewed:file:src/a.kt" }.isSelected)
+            assertTrue(descendants(canvas).filterIsInstance<JCheckBox>().single { it.name == "reviewed:file:docs/readme.md" }.isSelected)
+            markAllLink.doClick()
+            assertTrue(listOf("src/a.kt", "src/b.kt", "docs/readme.md").none(state.reviewed::isReviewed))
+            assertEquals("Mark all viewed", markAllLink.text)
+            assertFalse(descendants(canvas).filterIsInstance<JCheckBox>().single { it.name == "reviewed:file:src/a.kt" }.isSelected)
+
             unviewedLink.doClick()
             assertEquals("Show viewed", unviewedLink.text)
 

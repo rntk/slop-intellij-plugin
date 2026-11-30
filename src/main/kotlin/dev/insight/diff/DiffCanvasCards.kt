@@ -121,9 +121,15 @@ internal class DiffCanvasCards(
             contextSummaryActions, wallLinks?.scope,
             { wallLinks?.allWallFiles?.invoke() ?: content.wall?.files.orEmpty() }, wallLinks?.summaryTree,
             review = reviewed?.let { r ->
-                WallReviewSupport(r::isReviewed, { path, value ->
-                    toggleReviewed?.invoke(listOf(path), value) ?: r.set(listOf(path), value)
-                })
+                WallReviewSupport(
+                    isReviewed = r::isReviewed,
+                    setReviewed = { path, value ->
+                        toggleReviewed?.invoke(listOf(path), value) ?: r.set(listOf(path), value)
+                    },
+                    setReviewedAll = { paths, value ->
+                        toggleReviewed?.invoke(paths, value) ?: r.set(paths, value)
+                    },
+                )
             }).also { Disposer.register(this, it) }
     }
     private val wall by wallView

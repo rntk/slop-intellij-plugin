@@ -302,6 +302,23 @@ internal fun wallCompactHeight(viewportHeight: Int, zoom: Double, metrics: WallM
     return chrome + rows * metrics.lineHeight
 }
 
+/**
+ * The height (at 100%) a compact block is capped at so that in focused mode every non-expanded card fits within
+ * [viewportHeight] at the same focus zoom as shorter cards of width [blockWidth] in [viewportWidth].
+ */
+internal fun wallFocusCompactHeight(
+    blockWidth: Int,
+    viewportWidth: Int,
+    viewportHeight: Int,
+    metrics: WallMetrics,
+    share: Double = WALL_COMPACT_SHARE,
+): Int {
+    val focusZoom = if (blockWidth > 0 && viewportWidth > 0) {
+        wallFocusZoom(blockWidth, viewportWidth, current = 1.0, margin = metrics.gap)
+    } else 1.0
+    return wallCompactHeight(viewportHeight, focusZoom, metrics, share)
+}
+
 /** Whether a block [height] tall (at 100%) opens compact: it exceeds [wallCompactHeight] for [viewportHeight] at [zoom]. */
 internal fun wallDefaultCompact(
     height: Int,

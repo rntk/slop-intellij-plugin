@@ -98,6 +98,9 @@ internal data class WallReviewSupport(
     val isReviewed: (path: String) -> Boolean,
     val setReviewed: (path: String, reviewed: Boolean) -> Unit,
     val canReview: (path: String) -> Boolean = { true },
+    val setReviewedAll: (paths: List<String>, reviewed: Boolean) -> Unit = { paths, reviewed ->
+        paths.forEach { setReviewed(it, reviewed) }
+    },
 )
 
 /**
@@ -219,6 +222,13 @@ internal class WallView(
         toolTipText = unviewedLinkTooltip()
         isVisible = review != null
     }
+    /** Marks every reviewable file on the wall viewed, or unviewed when all are already viewed. */
+    private val markAllViewedLink = ActionLink("Mark all viewed") { toggleAllViewed() }.apply {
+        name = "${labels.id}-mark-all-viewed"
+        font = JBFont.small()
+        toolTipText = "Mark all files on this wall as viewed"
+        isVisible = false
+    }
     /** Shows the summary of every file that has one above its rows, or hides them again; never asks for new summaries. */
     private val summariesLink = ActionLink("Summaries") { toggleAllSummaries() }.apply {
         name = "${labels.id}-summaries"
@@ -238,6 +248,7 @@ internal class WallView(
         add(zoomLabel)
         add(modeLink)
         add(unviewedLink)
+        add(markAllViewedLink)
         add(summariesLink)
         add(loadMoreLink)
         add(allLink)
@@ -378,6 +389,36 @@ internal class WallView(
 
     private fun isViewed(path: String): Boolean = review?.let { it.canReview(path) && it.isReviewed(path) } == true
 
+    /** Reviewable paths in the current wall scope, including viewed files when [showOnlyUnviewed] hides them. */
+    private fun reviewablePaths(): List<String> =
+        if (review == null) emptyList() else lastContent?.allPaths.orEmpty().filter(::canReview)
+
+    private fun allViewed(): Boolean {
+        val paths = reviewablePaths()
+        return paths.isNotEmpty() && paths.all(::isViewed)
+    }
+
+    private fun refreshMarkAllViewedLink() {
+        val paths = reviewablePaths()
+        markAllViewedLink.isVisible = review != null && paths.isNotEmpty()
+        if (allViewed()) {
+            markAllViewedLink.text = "Mark all unviewed"
+            markAllViewedLink.toolTipText = "Mark all files on this wall as unviewed"
+        } else {
+            markAllViewedLink.text = "Mark all viewed"
+            markAllViewedLink.toolTipText = "Mark all files on this wall as viewed"
+        }
+    }
+
+    /** Marks every reviewable file in the current wall scope viewed, or unviewed when all are already viewed. */
+    internal fun toggleAllViewed() {
+        val support = review ?: return
+        val paths = reviewablePaths()
+        if (paths.isEmpty()) return
+        support.setReviewedAll(paths, !allViewed())
+        syncReviewed()
+    }
+
     internal fun setShowOnlyUnviewed(onlyUnviewed: Boolean) {
         if (review == null || showOnlyUnviewed == onlyUnviewed) return
         showOnlyUnviewed = onlyUnviewed
@@ -393,6 +434,7 @@ internal class WallView(
 
     internal fun syncReviewed() {
         if (review == null) return
+        refreshMarkAllViewedLink()
         if (showOnlyUnviewed) lastContent?.let(::show)
         else views.forEach { it.repaint() }
     }
@@ -492,6 +534,7 @@ internal class WallView(
         allPaths = incomingAllPaths
         allLink.isVisible = content.scope.paths != null
         updateHeaderAndContinuation(content.scope, nextShown.size)
+        refreshMarkAllViewedLink()
 
         if (!scopeChanged && nextShown == shown) {
             if (incomingAllPaths != prevAllPaths) {
@@ -615,7 +658,7 @@ internal class WallView(
         val joined = views.filter { it.block.path !in positions }
         if (joined.isEmpty()) return
         available()?.let { avail ->
-            val cap = wallCompactHeight(avail.height, 1.0, views.first().metrics)
+            val cap = compactCap(views.first().metrics, avail) ?: return@let
             joined.filter { it.block.path !in compact && it.block.path !in expanded }
                 .filter { it.contentHeight > cap }
                 .forEach { compact[it.block.path] = cap }
@@ -1051,16 +1094,18 @@ internal class WallView(
         if (target == packedFor) return
         packedFor = target
         if (available != null) {
-            // Every non-expanded file taller than the visible canvas area opens compact rather than scrolling the canvas.
-            val cap = wallCompactHeight(available.height, 1.0, views.first().metrics)
-            views.filter { it.block.path !in expanded }.forEach { view ->
-                val path = view.block.path
-                if (view.contentHeight > cap) {
-                    compact[path] = cap
-                    scrolls[path]?.let { scrolls[path] = wallBodyScroll(it, 0, view.contentHeight, cap) }
-                } else {
-                    compact.remove(path)
-                    scrolls.remove(path)
+            // Every non-expanded file taller than the focus-capped visible area opens compact so focused zoom stays consistent.
+            val cap = compactCap(views.first().metrics, available)
+            if (cap != null) {
+                views.filter { it.block.path !in expanded }.forEach { view ->
+                    val path = view.block.path
+                    if (view.contentHeight > cap) {
+                        compact[path] = cap
+                        scrolls[path]?.let { scrolls[path] = wallBodyScroll(it, 0, view.contentHeight, cap) }
+                    } else {
+                        compact.remove(path)
+                        scrolls.remove(path)
+                    }
                 }
             }
         }
@@ -1156,11 +1201,21 @@ internal class WallView(
         animate(wallFitZoom(wallExtent(extentRects(), gap), viewport.width - offset.x, viewport.height - offset.y), Point(0, 0))
     }
 
-    private fun compactViewportHeight(): Int? = (available()?.height ?: viewport()?.height)?.takeIf { it > 0 }
+    private fun compactViewportSize(): Dimension? {
+        val avail = available()
+        val vp = viewport()
+        val height = (avail?.height ?: vp?.height)?.takeIf { it > 0 } ?: return null
+        val width = maxOf(avail?.width ?: 0, vp?.width ?: 0)
+        return Dimension(width, height)
+    }
 
     /** The height (at 100%) a block turned compact now would be capped at, or null before the page has a viewport. */
-    private fun compactCap(metrics: WallMetrics): Int? =
-        compactViewportHeight()?.let { wallCompactHeight(it, 1.0, metrics) }
+    private fun compactCap(metrics: WallMetrics, size: Dimension? = compactViewportSize()): Int? {
+        val target = size?.takeIf { it.height > 0 } ?: return null
+        val blockWidth = views.firstOrNull()?.blockWidth ?: 0
+        val focusWidth = maxOf(target.width, viewport()?.width ?: 0)
+        return wallFocusCompactHeight(blockWidth, focusWidth, target.height, metrics)
+    }
 
     /** Turns [view] compact or back; an auto-packed wall packs again, an arranged one keeps its positions. */
     private fun toggleCompact(view: BlockView) {

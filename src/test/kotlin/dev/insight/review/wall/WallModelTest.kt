@@ -228,6 +228,20 @@ class WallModelTest {
     }
 
     @Test
+    fun focusCompactHeightKeepsFocusZoomConsistentAcrossCardHeights() {
+        val blockWidth = 500
+        for ((vw, vh) in listOf(1400 to 900, 640 to 900, 400 to 900)) {
+            val expectedZoom = wallFocusZoom(blockWidth, vw, current = 1.0, margin = metrics.gap)
+            val cap = wallFocusCompactHeight(blockWidth, vw, vh, metrics)
+            val compactZoom = wallFocusZoom(blockWidth, vw, current = 1.0, margin = metrics.gap, blockHeight = cap, viewportHeight = vh)
+            val shortZoom = wallFocusZoom(blockWidth, vw, current = 1.0, margin = metrics.gap, blockHeight = 180, viewportHeight = vh)
+            assertEquals(shortZoom, compactZoom, 1e-9)
+            assertEquals(expectedZoom, compactZoom, 1e-9)
+            assertTrue(cap * compactZoom <= vh - 2 * metrics.gap + 1e-6)
+        }
+    }
+
+    @Test
     fun blocksTallerThanTheVisibleAreaOpenCompact() {
         assertTrue(wallDefaultCompact(961, 1000, 1.0, metrics))
         assertFalse(wallDefaultCompact(960, 1000, 1.0, metrics))

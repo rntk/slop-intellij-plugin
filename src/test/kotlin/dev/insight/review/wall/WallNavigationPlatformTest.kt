@@ -760,6 +760,7 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
             plainWall.show(DiffsWallContent(scope, files))
             val plainPane = JScrollPane(plainWall.card).apply { setSize(1200, 800); relayout(this) }
             assertFalse(descendants(plainPane).filterIsInstance<ActionLink>().single { it.name == "diffs-wall-unviewed" }.isVisible)
+            assertFalse(descendants(plainPane).filterIsInstance<ActionLink>().single { it.name == "diffs-wall-mark-all-viewed" }.isVisible)
             paintBlock(plainWall.view.blocks.first())
             assertNull(plainWall.view.blocks.first().viewedToggle)
             assertTrue(plainWall.view.blocks.first().buildMenu().components.filterIsInstance<JMenuItem>().none {
@@ -770,8 +771,11 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
             val pane = JScrollPane(wall.card).apply { setSize(1200, 800); relayout(this) }
             val surface = wall.view.blocks.first().parent as JComponent
             val unviewedLink = descendants(pane).filterIsInstance<ActionLink>().single { it.name == "diffs-wall-unviewed" }
+            val markAllLink = descendants(pane).filterIsInstance<ActionLink>().single { it.name == "diffs-wall-mark-all-viewed" }
             assertTrue(unviewedLink.isVisible)
             assertEquals("Only unviewed", unviewedLink.text)
+            assertTrue(markAllLink.isVisible)
+            assertEquals("Mark all viewed", markAllLink.text)
 
             val first = wall.view.blocks.first()
             paintBlock(first)
@@ -793,6 +797,22 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
             val extra = wall.view.blocks.single { it.block.path == "src/Extra.kt" }
             paintBlock(extra)
             assertNull(extra.viewedToggle)
+
+            // Batch mark all viewed/unviewed ignores non-diff cards and updates link text.
+            assertEquals("Mark all viewed", markAllLink.text)
+            markAllLink.doClick()
+            relayout(pane)
+            assertTrue(files.all { reviewed.isReviewed(it.path) })
+            assertFalse(reviewed.isReviewed("src/Extra.kt"))
+            assertEquals("Mark all unviewed", markAllLink.text)
+            markAllLink.doClick()
+            relayout(pane)
+            assertTrue(files.none { reviewed.isReviewed(it.path) })
+            assertEquals("Mark all viewed", markAllLink.text)
+
+            // Mark src/A.kt viewed again, then filter to unviewed files.
+            wall.view.blocks.first().buildMenu().components.filterIsInstance<JMenuItem>().single { it.text == "Mark viewed" }.doClick()
+            assertTrue(reviewed.isReviewed("src/A.kt"))
 
             // Filtering hides viewed files and updates header link text.
             unviewedLink.doClick()
@@ -821,6 +841,19 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
             assertTrue(wall.view.blocks.isEmpty())
             assertEquals("No unviewed files.", wall.view.emptyWallMessage())
 
+            // Batch mark all unviewed/viewed while filtered restores and clears the wall live.
+            assertEquals("Mark all unviewed", markAllLink.text)
+            markAllLink.doClick()
+            relayout(pane)
+            assertTrue(files.none { reviewed.isReviewed(it.path) })
+            assertEquals(files.map { it.path }, wall.view.blocks.map { it.block.path })
+            assertEquals("Mark all viewed", markAllLink.text)
+            markAllLink.doClick()
+            relayout(pane)
+            assertTrue(files.all { reviewed.isReviewed(it.path) })
+            assertTrue(wall.view.blocks.isEmpty())
+            assertEquals("Mark all unviewed", markAllLink.text)
+
             unviewedLink.doClick()
             relayout(pane)
             assertFalse(wall.view.showOnlyUnviewed)
@@ -833,13 +866,16 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
     }
 
     fun testCompactHeightMatchesVisibleAreaAndSeparatesBodyFromCanvasScroll() {
+        fun descendants(root: Container): List<Component> = root.components.flatMap {
+            listOf(it) + ((it as? Container)?.let(::descendants) ?: emptyList())
+        }
         val wall = WallView(DIFFS_WALL_LABELS, { _, _ -> }, {})
         try {
             fun sourceBlock(path: String, lineCount: Int) =
                 WallBlock(path, path, "", (1..lineCount).map { WallLine.source(it, "line $it") }, 0)
             val blocks = listOf(
                 sourceBlock("tall-ish.kt", 62),
-                sourceBlock("short.kt", 38),
+                sourceBlock("short.kt", 22),
                 sourceBlock("long.kt", 300),
             )
             wall.show(WallContent(WallScope(null, "All files"), blocks))
@@ -847,6 +883,7 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
             pane.setSize(1400, 900)
             relayout(pane)
             val surface = wall.blocks.first().parent as JComponent
+            val zoomLabel = descendants(pane).filterIsInstance<JLabel>().single { it.name == "diffs-wall-zoom" }
             val (tallIsh, shortCard, longCard) = wall.blocks
             val vpHeight = pane.viewport.height
 
@@ -862,6 +899,7 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
             press(surface, "TAB")
             assertTrue(tallIsh.active)
             assertTrue(tallIsh.height <= vpHeight)
+            val tallFocusedZoom = zoomLabel.text
             val canvasFocused = pane.viewport.viewPosition
             press(surface, "DOWN")
             assertTrue(tallIsh.bodyScroll.y > 0)
@@ -884,16 +922,21 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
             assertTrue(tallIsh.isCompact)
             assertTrue(tallIsh.height <= vpHeight)
 
-            // Focusing a non-compact card keeps its rendered height within the viewport instead of over-zooming.
+            // Focusing a non-compact card keeps its rendered height within the viewport and matches compact cards' focus zoom.
             press(surface, "TAB")
             assertTrue(shortCard.active)
             assertFalse(shortCard.isCompact)
             assertTrue(shortCard.height <= vpHeight)
+            assertEquals(tallFocusedZoom, zoomLabel.text)
+
+            // Tabbing to another compact card also preserves the exact same focus zoom.
+            press(surface, "TAB")
+            assertTrue(longCard.active)
+            assertTrue(longCard.isCompact)
+            assertEquals(tallFocusedZoom, zoomLabel.text)
 
             // Escape back to overview and expand long.kt, then shrink the viewport: compact cards track the new height while expanded stays full.
             press(surface, "ESCAPE")
-            press(surface, "TAB")
-            assertTrue(longCard.active)
             press(surface, "C")
             relayout(pane)
             assertFalse(longCard.isCompact)
