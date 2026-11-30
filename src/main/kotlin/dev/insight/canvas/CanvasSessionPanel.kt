@@ -1,5 +1,7 @@
 package dev.insight.canvas
 
+import dev.insight.ui.childSupervisorScope
+import dev.insight.InsightBundle
 import dev.insight.ui.keyboardReachable
 import dev.insight.context.showFileContext
 
@@ -24,7 +26,7 @@ import com.intellij.ide.IdeEventQueue
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.ui.MessageDialogBuilder
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.VirtualFile
@@ -101,7 +103,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -126,9 +127,7 @@ internal class CanvasSessionPanel(
 ) : JPanel(null), CanvasCardHost, Disposable {
     override val model = CanvasSessionModel(session)
     override val controller = CanvasSessionController(project, file.source, file.exploration, file.root, model)
-    override val scope: CoroutineScope = project.service<CallGraphService>().scope.let { parent ->
-        CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
-    }
+    override val scope: CoroutineScope = project.service<CallGraphService>().scope.childSupervisorScope()
     private val autosave = services.store?.let { CanvasSessionAutosave(it, scope) }
     /** Last asynchronous flush launched on disposal, exposed for tests to await completion. */
     internal var lastFlushJob: Job? = null
@@ -252,12 +251,14 @@ internal class CanvasSessionPanel(
         add(JButton("−").apply {
             keyboardReachable()
             toolTipText = "Zoom out (− or Ctrl/⌘ + wheel)"
+            accessibleContext.accessibleName = "Zoom out"
             addActionListener { zoomStep(1 / ZOOM_STEP) }
         })
         add(zoomLevel.apply { toolTipText = "Reset zoom (0)" }.onLeftClick { glideZoom(1.0) })
         add(JButton("+").apply {
             keyboardReachable()
             toolTipText = "Zoom in (+ or Ctrl/⌘ + wheel)"
+            accessibleContext.accessibleName = "Zoom in"
             addActionListener { zoomStep(ZOOM_STEP) }
         })
         add(status)
@@ -1548,10 +1549,12 @@ internal class CanvasSessionPanel(
         val store = services.store ?: return
         val session = model.session
         val opened = session.cards.count { it.kind != CardKind.ROOT }
-        val cards = if (opened == 1) "1 card" else "$opened cards"
-        val answer = Messages.showYesNoDialog(project, "Delete the canvas session \"${session.title}\" with $cards? Its summaries and chats are lost.",
-            "Delete Canvas Session", Messages.getQuestionIcon())
-        if (answer != Messages.YES) return
+        val cards = if (opened == 1) InsightBundle.message("dialog.canvas.cards.one") else InsightBundle.message("dialog.canvas.cards.many", opened.toString())
+        val confirmed = MessageDialogBuilder.yesNo(
+            InsightBundle.message("dialog.canvas.delete.title"),
+            InsightBundle.message("dialog.canvas.delete.message", session.title, cards),
+        ).ask(project)
+        if (!confirmed) return
         discard()
     }
 

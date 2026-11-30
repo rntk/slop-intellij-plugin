@@ -14,9 +14,9 @@ import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
 import dev.insight.callgraph.DiffService
 import dev.insight.agent.ProjectDataPaths
+import dev.insight.knowledge.ide.ProjectPaths
 import dev.insight.review.reviewFingerprint
 import java.io.IOException
-import java.nio.file.Path
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
@@ -43,6 +43,7 @@ internal class DiffReviewLoader(private val project: Project) {
             path.virtualFile?.takeIf { !it.isDirectory && it.path !in tracked && !ProjectDataPaths.isInternal(it.path) &&
                 (selected.repository == null || ProjectLevelVcsManager.getInstance(project).getVcsRootFor(it)?.path == selected.repository) }
         }.distinctBy { it.path }
+        val roots = ProjectPaths.rootPaths(project)
         val files = changes.mapNotNull { (before, after) ->
             currentCoroutineContext().ensureActive()
             if ((after ?: before)?.file?.isDirectory == true) return@mapNotNull null
@@ -55,19 +56,14 @@ internal class DiffReviewLoader(private val project: Project) {
             val virtual = after?.file?.virtualFile
             file(path, previous, status, old, fresh,
                 "${before?.revisionNumber?.asString()}:${after?.revisionNumber?.asString()}" +
-                    if (selected.mode.usesWorkingTree) ":${diskVersion(virtual)}" else "", comparison)
+                    if (selected.mode.usesWorkingTree) ":${diskVersion(virtual)}" else "", comparison, roots)
         }.toMutableList()
         for (virtual in untracked.filter { it.path in includedUntracked }) {
             currentCoroutineContext().ensureActive()
             files += file(virtual.path, null, "untracked", "", workingText(virtual) { StringUtil.convertLineSeparators(VfsUtilCore.loadText(virtual)) },
-                diskVersion(virtual), comparison)
+                diskVersion(virtual), comparison, roots)
         }
-        return ReviewSnapshot(files.sortedBy { it.path }, untracked.map { UntrackedFile(relative(it.path), it.path) }.sortedBy { it.path }, comparison)
-    }
-
-    private fun relative(path: String): String {
-        val base = project.basePath ?: return path
-        return if (Path.of(path).startsWith(Path.of(base))) Path.of(base).relativize(Path.of(path)).toString().replace('\\', '/') else path
+        return ReviewSnapshot(files.sortedBy { it.path }, untracked.map { UntrackedFile(ProjectPaths.relativeToRoots(it.path, roots), it.path) }.sortedBy { it.path }, comparison)
     }
 
     private fun revisionText(revision: ContentRevision): String? {
@@ -95,12 +91,12 @@ internal class DiffReviewLoader(private val project: Project) {
         return try { fallback() } catch (e: IOException) { LOG.warn("Could not read working text of ${file?.path}", e); null }
     }
 
-    private fun file(path: String, previous: String?, status: String, before: String?, after: String?, unavailableVersion: String, comparison: ReviewComparison): ReviewFile {
+    private fun file(path: String, previous: String?, status: String, before: String?, after: String?, unavailableVersion: String, comparison: ReviewComparison, roots: List<String>): ReviewFile {
         val readable = before != null && after != null && before.length <= MAX_TEXT && after.length <= MAX_TEXT
         val patch = if (readable) reviewPatch(before, after, DiffService.lineChanges(before, after))
             else "[Diff content unavailable: binary, unreadable, or over the text size limit ($MAX_TEXT bytes/characters per side).]"
-        val relativePath = relative(path)
-        val previousPath = previous?.let(::relative)
+        val relativePath = ProjectPaths.relativeToRoots(path, roots)
+        val previousPath = previous?.let { ProjectPaths.relativeToRoots(it, roots) }
         // Project-relative paths and stable versions only, so the key, and every result saved under it, survives a restart.
         return ReviewFile(relativePath, path, previousPath, status, patch,
             reviewFingerprint(relativePath, previousPath.orEmpty(), status, before ?: "[unavailable]", after ?: "[unavailable]", if (readable) "" else unavailableVersion),

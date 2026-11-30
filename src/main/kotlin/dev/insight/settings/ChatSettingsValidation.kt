@@ -1,5 +1,6 @@
 package dev.insight.settings
 
+import dev.insight.InsightBundle
 import dev.insight.llm.DEFAULT_OUTPUT_TOKENS
 import dev.insight.llm.LlmConfiguration
 import dev.insight.llm.LlmProvider
@@ -37,10 +38,10 @@ private fun intError(text: String, range: IntRange, message: String): String? =
     if (text.trim().toIntOrNull()?.let { it in range } == true) null else message
 
 internal fun concurrencyLimitError(text: String): String? =
-    intError(text, 1..Int.MAX_VALUE, "Concurrent request limit must be a positive integer")
+    intError(text, 1..Int.MAX_VALUE, InsightBundle.message("settings.validation.concurrency.limit"))
 
 internal fun decisionsContextError(text: String): String? =
-    intError(text, 0..Int.MAX_VALUE, "Context window must be a non-negative integer")
+    intError(text, 0..Int.MAX_VALUE, InsightBundle.message("settings.validation.context.nonnegative"))
 
 /** Validates the Decisions URL and key as the pair that will be used by the client. */
 internal fun decisionsPairError(url: String, apiKey: String): String? =
@@ -48,22 +49,22 @@ internal fun decisionsPairError(url: String, apiKey: String): String? =
 
 internal fun providerContextError(provider: LlmProvider, context: String, maxOutput: String): String? {
     val window = context.trim().toIntOrNull()
-    if (window == null || window < 0) return "Context window must be a non-negative integer"
+    if (window == null || window < 0) return InsightBundle.message("settings.validation.context.nonnegative")
     val output = maxOutput.trim().toIntOrNull()?.let { if (it == 0 && provider == LlmProvider.ANTHROPIC) DEFAULT_OUTPUT_TOKENS else it }
-    return if (output != null && window > 0 && window <= output) "Context window must be larger than max output tokens" else null
+    return if (output != null && window > 0 && window <= output) InsightBundle.message("settings.validation.context.larger") else null
 }
 
 internal fun providerOutputError(text: String): String? =
-    intError(text, 0..Int.MAX_VALUE, "Max output tokens must be a non-negative integer")
+    intError(text, 0..Int.MAX_VALUE, InsightBundle.message("settings.validation.output.nonnegative"))
 
 internal fun providerTimeoutError(text: String): String? =
-    intError(text, 10..86400, "Request timeout must be between 10 and 86400 seconds")
+    intError(text, 10..86400, InsightBundle.message("settings.validation.timeout.range"))
 
 internal fun providerRetriesError(text: String): String? =
-    intError(text, 0..100, "Max retries must be between 0 and 100")
+    intError(text, 0..100, InsightBundle.message("settings.validation.retries.range"))
 
 internal fun providerModelError(provider: LlmProvider, model: String): String? =
-    if (provider != LlmProvider.LLAMA_CPP && model.isBlank()) "Model is required" else null
+    if (provider != LlmProvider.LLAMA_CPP && model.isBlank()) InsightBundle.message("settings.validation.model.required") else null
 
 internal fun providerEndpointError(provider: LlmProvider, url: String): String? =
     runCatching { LlmConfiguration(provider, serverUrl = url.trim()).endpoint }.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }
@@ -92,18 +93,19 @@ internal fun providerClientError(draft: ModelDraft): String? {
  * Others may still lack a key, which a chat using them reports.
  */
 internal fun validateChatSettings(draft: ChatSettingsDraft): List<String> = buildList {
-    concurrencyLimitError(draft.maxConcurrentLlmRequests)?.let { add("Max concurrent LLM requests: $it") }
-    concurrencyLimitError(draft.maxConcurrentDecisionRequests)?.let { add("Max concurrent Decisions requests: $it") }
-    decisionsContextError(draft.decisionsContextWindowTokens)?.let { add("Decisions API: $it") }
-    decisionsPairError(draft.decisionsUrl, draft.decisionsApiKey)?.let { add("Decisions API: $it") }
-    if (draft.models.isEmpty()) add("Add at least one model")
-    else if (draft.models.none { it.id == draft.defaultModelId }) add("Choose the default model")
+    concurrencyLimitError(draft.maxConcurrentLlmRequests)?.let { add(InsightBundle.message("settings.validation.llm.concurrency", it)) }
+    concurrencyLimitError(draft.maxConcurrentDecisionRequests)?.let { add(InsightBundle.message("settings.validation.decisions.concurrency", it)) }
+    decisionsContextError(draft.decisionsContextWindowTokens)?.let { add(InsightBundle.message("settings.validation.decisions.prefix", it)) }
+    decisionsPairError(draft.decisionsUrl, draft.decisionsApiKey)?.let { add(InsightBundle.message("settings.validation.decisions.prefix", it)) }
+    if (draft.models.isEmpty()) add(InsightBundle.message("settings.validation.models.empty"))
+    else if (draft.models.none { it.id == draft.defaultModelId }) add(InsightBundle.message("settings.validation.default.model.required"))
     val names = draft.models.groupingBy { it.name.trim().lowercase() }.eachCount()
     draft.models.forEachIndexed { index, form ->
         val name = form.name.trim()
-        val prefix = "${name.ifEmpty { "Model ${index + 1}" }}: "
-        if (name.isEmpty()) add(prefix + "Name is required")
-        else if ((names[name.lowercase()] ?: 0) > 1) add(prefix + "Name is used by another model")
+        val label = name.ifEmpty { InsightBundle.message("settings.validation.model.fallback.name", (index + 1).toString()) }
+        val prefix = "$label: "
+        if (name.isEmpty()) add(prefix + InsightBundle.message("settings.validation.name.required"))
+        else if ((names[name.lowercase()] ?: 0) > 1) add(prefix + InsightBundle.message("settings.validation.name.duplicate"))
         providerModelError(form.provider, form.model)?.let { add(prefix + it) }
         if (form.id == draft.defaultModelId) {
             providerClientError(form)?.let { add(prefix + it) }

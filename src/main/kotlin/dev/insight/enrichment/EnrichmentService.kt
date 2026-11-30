@@ -12,6 +12,7 @@ import dev.insight.graph.CallGraph
 import dev.insight.graph.CallGraphResult
 import dev.insight.graph.FlowRegionEvidence
 import dev.insight.graph.SymbolKind
+import dev.insight.knowledge.ide.ProjectPaths
 import dev.insight.settings.ChatSettings
 import dev.insight.settings.configuredLlmClient
 import java.nio.file.Files
@@ -74,7 +75,7 @@ class EnrichmentService(private val project: Project, val scope: CoroutineScope)
                         }
                         val found = starts.binarySearch(offset)
                         val startLine = (if (found >= 0) found else -found - 2) + 1
-                        val relative = project.basePath?.trimEnd('/')?.let { virtual.path.removePrefix("$it/") } ?: virtual.path
+                        val relative = ProjectPaths.relative(project, virtual.path)
                         val qualified = listOf(node.container, node.name).filter { it.isNotBlank() }.joinToString(".")
                         node.id to CanvasSource(node.id, element.text, virtual.path, relative, qualified, startLine,
                             "$relative::$qualified")
@@ -120,7 +121,7 @@ class EnrichmentService(private val project: Project, val scope: CoroutineScope)
                 val facts = extractFacts(result)
                 withContext(Dispatchers.Default) {
                     dev.insight.enrichment.ApplicationFlowSplitter(llm()::complete, loadedCache())
-                        .split(result.graph, entries, project.basePath, facts, latest) { message ->
+                        .split(result.graph, entries, ProjectPaths.rootPaths(project), facts, latest) { message ->
                             reporter.text(message)
                             progress(message)
                         }

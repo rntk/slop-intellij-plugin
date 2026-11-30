@@ -9,6 +9,8 @@ import dev.insight.review.ReviewSource
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import java.awt.Dimension
+import java.awt.Font
+import java.awt.FontMetrics
 import java.awt.Graphics
 import java.awt.Graphics2D
 import java.awt.RenderingHints
@@ -23,19 +25,20 @@ import kotlin.math.roundToInt
  */
 internal class SourceTextView(
     private val text: String?,
-    viewWidth: Int,
-    zoom: Double,
+    private val viewWidth: Int,
+    private val zoom: Double,
     private val firstLine: Int = 1,
-    digits: Int = 0,
+    private val digits: Int = 0,
     private val hoverLine: ((Int?) -> Unit)? = null,
 ) : JComponent() {
-    private val scheme = EditorColorsManager.getInstance().globalScheme
-    private val lineFont = scheme.getFont(EditorFontType.PLAIN).deriveFont((scheme.editorFontSize2D * zoom).toFloat())
-    private val metrics = getFontMetrics(lineFont)
-    private val lineHeight = metrics.height
-    private val pad = (JBUI.scale(4) * zoom).roundToInt()
+    private var initialized = false
+    private val scheme get() = EditorColorsManager.getInstance().globalScheme
+    private lateinit var lineFont: Font
+    private lateinit var metrics: FontMetrics
+    private var lineHeight = 0
+    private var pad = 0
     private val lineStarts: IntArray
-    private val numberWidth: Int
+    private var numberWidth = 0
     val lineCount: Int get() = lineStarts.size
     var highlightedLines: Set<Int> = emptySet()
         set(value) { if (field != value) { field = value; repaint() } }
@@ -46,10 +49,7 @@ internal class SourceTextView(
         lineStarts = IntArray(count)
         var line = 1
         for (index in source.indices) if (source[index] == '\n' && line < count) lineStarts[line++] = index + 1
-        numberWidth = metrics.stringWidth("0".repeat(maxOf(3, digits, (firstLine + count - 1).toString().length)))
-        font = lineFont
-        val contentWidth = measuredLines(source, count).maxOfOrNull { metrics.stringWidth(line(it).replace("\t", "    ")) } ?: 0
-        preferredSize = Dimension(maxOf(viewWidth, contentWidth + numberWidth + 4 * pad), maxOf(count, 1) * lineHeight + 2 * pad)
+        refreshMetrics()
         if (hoverLine != null) {
             val listener = object : MouseAdapter() {
                 override fun mouseEntered(e: MouseEvent) = update(e)
@@ -60,6 +60,28 @@ internal class SourceTextView(
             addMouseListener(listener)
             addMouseMotionListener(listener)
         }
+        initialized = true
+    }
+
+    override fun updateUI() {
+        super.updateUI()
+        if (initialized) refreshMetrics()
+    }
+
+    private fun refreshMetrics() {
+        val currentScheme = scheme
+        lineFont = currentScheme.getFont(EditorFontType.PLAIN).deriveFont((currentScheme.editorFontSize2D * zoom).toFloat())
+        metrics = getFontMetrics(lineFont)
+        lineHeight = metrics.height
+        pad = (JBUI.scale(4) * zoom).roundToInt()
+        val source = text.orEmpty()
+        val count = lineStarts.size
+        numberWidth = metrics.stringWidth("0".repeat(maxOf(3, digits, (firstLine + count - 1).toString().length)))
+        font = lineFont
+        val contentWidth = measuredLines(source, count).maxOfOrNull { metrics.stringWidth(line(it).replace("\t", "    ")) } ?: 0
+        preferredSize = Dimension(maxOf(viewWidth, contentWidth + numberWidth + 4 * pad), maxOf(count, 1) * lineHeight + 2 * pad)
+        revalidate()
+        repaint()
     }
 
     /**

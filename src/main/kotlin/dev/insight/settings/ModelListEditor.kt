@@ -20,6 +20,7 @@ import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.FormBuilder
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.InsightBundle
 import dev.insight.llm.LlmProvider
 import java.awt.BorderLayout
 import java.util.UUID
@@ -41,19 +42,19 @@ internal class ModelListEditor {
     private val list = JBList(models).apply {
         selectionMode = ListSelectionModel.SINGLE_SELECTION
         visibleRowCount = 5
-        emptyText.text = "No models. Add one with +"
+        emptyText.text = InsightBundle.message("settings.models.empty")
         cellRenderer = object : ColoredListCellRenderer<ModelDraft>() {
             override fun customizeCellRenderer(list: JList<out ModelDraft>, value: ModelDraft?, index: Int, selected: Boolean, focus: Boolean) {
                 value ?: return
-                append(value.name.ifBlank { "Unnamed model" })
-                if (value.id == defaultModelId) append("  default", SimpleTextAttributes.GRAYED_BOLD_ATTRIBUTES)
-                append("  ${value.provider.displayName} · ${value.model.ifBlank { "server's model" }}", SimpleTextAttributes.GRAYED_ATTRIBUTES)
+                append(value.name.ifBlank { InsightBundle.message("settings.models.unnamed") })
+                if (value.id == defaultModelId) append(InsightBundle.message("settings.models.default.marker"), SimpleTextAttributes.GRAYED_BOLD_ATTRIBUTES)
+                append("  ${value.provider.displayName} · ${value.model.ifBlank { InsightBundle.message("settings.models.server.model") }}", SimpleTextAttributes.GRAYED_ATTRIBUTES)
             }
         }
     }
     private val defaultChoices = CollectionComboBoxModel<ModelDraft>()
     val defaultChoice = ComboBox(defaultChoices).apply {
-        renderer = SimpleListCellRenderer.create("") { it.name.ifBlank { "Unnamed model" } }
+        renderer = SimpleListCellRenderer.create("") { it.name.ifBlank { InsightBundle.message("settings.models.unnamed") } }
     }
     var defaultModelId: String = ""
         private set
@@ -67,33 +68,33 @@ internal class ModelListEditor {
     val maxOutput = JBTextField()
     val timeout = JBTextField()
     val retries = JBTextField()
-    val cachePrompt = JBCheckBox("Cache prompt")
+    val cachePrompt = JBCheckBox(InsightBundle.message("settings.model.cache.prompt"))
     val serviceTier = ComboBox<String>()
     val promptCacheKey = JBTextField()
     private val modelComment = comment("")
     private val apiKeyComment = comment("")
-    private val cacheComment = comment("Caches the system policy and tool definitions for five minutes. Cache writes and reads use Anthropic's cache pricing.")
-    private val serviceTierLabel = JBLabel("Service tier:")
-    private val promptCacheKeyLabel = JBLabel("Prompt cache key:")
-    private val promptCacheKeyComment = comment("Optional; groups requests that share a prompt prefix.")
+    private val cacheComment = comment(InsightBundle.message("settings.model.cache.prompt.comment"))
+    private val serviceTierLabel = JBLabel(InsightBundle.message("settings.model.service.tier"))
+    private val promptCacheKeyLabel = JBLabel(InsightBundle.message("settings.model.prompt.cache.key"))
+    private val promptCacheKeyComment = comment(InsightBundle.message("settings.model.prompt.cache.key.comment"))
     /** True while fields are filled from a model, so their listeners don't write it back. */
     private var loading = false
 
     private val editor: JPanel = FormBuilder.createFormBuilder()
-        .addLabeledComponent("Name:", name)
-        .addComponentToRightColumn(comment("Shown in chats and on replies. Several models of one provider can be added under different names."))
-        .addLabeledComponent("Provider:", provider)
-        .addLabeledComponent("Server URL:", serverUrl)
-        .addLabeledComponent("Model:", model)
+        .addLabeledComponent(InsightBundle.message("settings.model.name"), name)
+        .addComponentToRightColumn(comment(InsightBundle.message("settings.model.name.comment")))
+        .addLabeledComponent(InsightBundle.message("settings.model.provider"), provider)
+        .addLabeledComponent(InsightBundle.message("settings.server.url"), serverUrl)
+        .addLabeledComponent(InsightBundle.message("settings.model.model"), model)
         .addComponentToRightColumn(modelComment)
-        .addLabeledComponent("API key:", apiKey)
+        .addLabeledComponent(InsightBundle.message("settings.api.key"), apiKey)
         .addComponentToRightColumn(apiKeyComment)
-        .addLabeledComponent("Context window (tokens):", contextWindow)
-        .addComponentToRightColumn(comment("Total input + output supported by this model/server. 0 keeps existing budgets. Input is estimated at four serialized characters per token; output tokens are reserved. Applies to new chat turns and jobs."))
-        .addLabeledComponent("Max output tokens:", maxOutput)
-        .addComponentToRightColumn(comment("Default for requests without an explicit token budget, including chat. 0 uses the provider default (10000 for Anthropic). Analysis requests keep their own budgets."))
-        .addLabeledComponent("Request timeout (seconds):", timeout)
-        .addLabeledComponent("Max retries:", retries)
+        .addLabeledComponent(InsightBundle.message("settings.context.window"), contextWindow)
+        .addComponentToRightColumn(comment(InsightBundle.message("settings.model.context.window.comment")))
+        .addLabeledComponent(InsightBundle.message("settings.model.max.output"), maxOutput)
+        .addComponentToRightColumn(comment(InsightBundle.message("settings.model.max.output.comment")))
+        .addLabeledComponent(InsightBundle.message("settings.model.timeout"), timeout)
+        .addLabeledComponent(InsightBundle.message("settings.model.retries"), retries)
         .addComponent(cachePrompt)
         .addComponentToRightColumn(cacheComment)
         .addLabeledComponent(serviceTierLabel, serviceTier)
@@ -106,15 +107,15 @@ internal class ModelListEditor {
         val decorated = ToolbarDecorator.createDecorator(list)
             .setAddAction { button ->
                 JBPopupFactory.getInstance().createPopupChooserBuilder(LlmProvider.entries)
-                    .setTitle("Add Model")
+                    .setTitle(InsightBundle.message("settings.models.add.title"))
                     .setItemChosenCallback { add(it) }
                     .createPopup().show(button.preferredPopupPoint)
             }
-            .setAddActionName("Add model")
+            .setAddActionName(InsightBundle.message("settings.models.add"))
             .setRemoveAction { remove() }
-            .setRemoveActionName("Remove model")
+            .setRemoveActionName(InsightBundle.message("settings.models.remove"))
             .setRemoveActionUpdater { models.size > 1 && list.selectedIndex >= 0 }
-            .addExtraAction(object : DumbAwareAction("Copy Model", "Add a copy of the selected model, API key included", AllIcons.Actions.Copy) {
+            .addExtraAction(object : DumbAwareAction(InsightBundle.message("settings.models.copy"), InsightBundle.message("settings.models.copy.description"), AllIcons.Actions.Copy) {
                 override fun actionPerformed(e: AnActionEvent) = duplicate()
                 override fun update(e: AnActionEvent) { e.presentation.isEnabled = list.selectedIndex >= 0 }
                 override fun getActionUpdateThread() = ActionUpdateThread.EDT
@@ -249,10 +250,9 @@ internal class ModelListEditor {
         loading = true
         try {
             serverUrl.emptyText.text = chosen.defaultBaseUrl
-            modelComment.text = if (chosen == LlmProvider.LLAMA_CPP) "Optional; uses the server's loaded model when empty."
-                else "Enter the model ID supported by your provider."
-            apiKeyComment.text = (if (chosen == LlmProvider.LLAMA_CPP) "Optional. " else "Required. ") +
-                "Stored in the IDE password safe; sent only over HTTPS or to localhost."
+            modelComment.text = if (chosen == LlmProvider.LLAMA_CPP) InsightBundle.message("settings.model.model.comment.local")
+                else InsightBundle.message("settings.model.model.comment")
+            apiKeyComment.text = InsightBundle.message(if (chosen == LlmProvider.LLAMA_CPP) "settings.model.api.key.comment.optional" else "settings.model.api.key.comment.required")
             cachePrompt.isVisible = chosen == LlmProvider.LLAMA_CPP || chosen == LlmProvider.ANTHROPIC
             cacheComment.isVisible = chosen == LlmProvider.ANTHROPIC
             val tiers = when (chosen) {

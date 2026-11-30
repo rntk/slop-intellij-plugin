@@ -1,5 +1,6 @@
 package dev.insight.chat
 
+import dev.insight.ui.childSupervisorScope
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
@@ -12,10 +13,8 @@ import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.JBUI
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -39,7 +38,7 @@ import javax.swing.text.Position
 /** Shared composer control for regular, chart and scoped chats. All UI state stays on the EDT. */
 internal class ChatFilePicker(project: Project, private val input: JBTextArea) : JPanel(BorderLayout(0, JBUI.scale(4))), Disposable {
     private val search = project.service<ChatFileSearch>()
-    private val scope = CoroutineScope(search.scope.coroutineContext + SupervisorJob(search.scope.coroutineContext[Job]) + Dispatchers.EDT)
+    private val scope = search.scope.childSupervisorScope(Dispatchers.EDT)
     private val query = JBTextField().apply {
         emptyText.text = "Search project files…"
         toolTipText = "File name or relative path · ↑/↓ to select · Enter to insert · Esc to close"

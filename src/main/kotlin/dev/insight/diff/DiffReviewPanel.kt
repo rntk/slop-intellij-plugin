@@ -9,6 +9,7 @@ import com.intellij.diff.DiffManager
 import dev.insight.canvas.openCanvasSessionTab
 import dev.insight.core.describeFailure
 import dev.insight.core.runCatchingReported
+import dev.insight.knowledge.ide.ProjectPaths
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.components.service
 import dev.insight.enrichment.EnrichmentService
@@ -314,7 +315,7 @@ internal class DiffReviewPanel(
                         }
                     }
                     sourceControls.setRepositories(repositories, preferredReviewRepository(repositories,
-                        FileEditorManager.getInstance(project).selectedFiles.firstOrNull()?.path, project.basePath))
+                        FileEditorManager.getInstance(project).selectedFiles.firstOrNull()?.path, ProjectPaths.rootPaths(project)))
                 }.onFailure {
                     sourceControls.setRepositoryError(describeFailure(it))
                 }

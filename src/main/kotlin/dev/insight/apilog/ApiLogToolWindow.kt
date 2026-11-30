@@ -14,7 +14,7 @@ import com.intellij.openapi.fileChooser.FileSaverDescriptor
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.ui.MessageDialogBuilder
 import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
@@ -29,6 +29,7 @@ import com.intellij.ui.content.ContentFactory
 import com.intellij.ui.treeStructure.Tree
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.InsightBundle
 import dev.insight.core.ApiExchange
 import dev.insight.core.ApiTrafficLog
 import dev.insight.core.describeFailure
@@ -168,8 +169,7 @@ class ApiLogPanel(private val project: Project, log: () -> ApiTrafficLog) : JPan
                 }, BorderLayout.CENTER)
             }
         }, BorderLayout.CENTER)
-        add(JBLabel("Full request and response bodies (including code sent to the model) are stored locally in ${ApiLogs.directory}; " +
-            "credentials are redacted. Use Clear to delete.").apply {
+        add(JBLabel(InsightBundle.message("apilog.storage.notice", ApiLogs.directory.toString())).apply {
             componentStyle = UIUtil.ComponentStyle.SMALL
             foreground = JBUI.CurrentTheme.ContextHelp.FOREGROUND
             border = JBUI.Borders.empty(2, 6)
@@ -320,8 +320,12 @@ class ApiLogPanel(private val project: Project, log: () -> ApiTrafficLog) : JPan
     }
 
     private fun clear(log: ApiTrafficLog) {
-        val answer = Messages.showYesNoDialog(project, "Delete all recorded ${log.api} requests and responses?", "Clear API Log", null)
-        if (answer == Messages.YES) runLogTask("Clearing ${log.api} API log") { log.clear() }
+        val confirmed = MessageDialogBuilder.yesNo(
+            InsightBundle.message("dialog.apilog.clear.title"),
+            InsightBundle.message("dialog.apilog.clear.message", log.api),
+            null,
+        ).ask(project)
+        if (confirmed) runLogTask("Clearing ${log.api} API log") { log.clear() }
     }
 
     private data class Row(val exchange: ApiExchange, val part: ApiLogPart)

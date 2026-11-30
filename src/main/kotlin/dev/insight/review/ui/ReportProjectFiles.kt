@@ -8,12 +8,10 @@ import com.intellij.openapi.editor.colors.EditorColors
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
-import com.intellij.openapi.fileTypes.FileTypeRegistry
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.openapi.util.text.StringUtil
-import com.intellij.openapi.vcs.changes.ChangeListManager
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.wm.StatusBar
@@ -36,7 +34,9 @@ import dev.insight.context.directoryScope
 import dev.insight.context.reviewDiffPick
 import dev.insight.context.sourceScopes
 import dev.insight.context.symbolsForCapturedText
+import dev.insight.core.ProjectFileIgnore
 import dev.insight.diff.ReviewFile
+import dev.insight.knowledge.ide.ProjectPaths
 import dev.insight.review.PatchSource
 import dev.insight.review.ReportIndexedEntry
 import dev.insight.review.ReportProjectIndex
@@ -88,7 +88,7 @@ private class ProjectReportEntries(
 
 private fun collectProjectReportEntries(project: Project, reviewFiles: Collection<ReviewSource>): ProjectReportEntries {
     val roots = codeScopeRoots(project)
-    val contentRoots = (roots.map { it.path } + listOfNotNull(project.basePath)).distinct()
+    val contentRoots = (roots.map { it.path } + ProjectPaths.rootPaths(project)).distinct()
     val rootPaths = contentRoots.mapNotNull(ReportProjectIndex::normalizeAbsPath).distinct()
 
     fun isUnderKnownRoots(normAbs: String): Boolean = rootPaths.any { root ->
@@ -108,8 +108,7 @@ private fun collectProjectReportEntries(project: Project, reviewFiles: Collectio
     val indexedAbs = HashSet<String>()
     val indexedRels = HashSet<String>()
     val fileIndex = ProjectFileIndex.getInstance(project)
-    val types = FileTypeRegistry.getInstance()
-    val changes = ChangeListManager.getInstance(project)
+    val ignore = ProjectFileIgnore(project)
 
     fun relativeToRoots(file: VirtualFile): String? =
         roots.firstNotNullOfOrNull { VfsUtilCore.getRelativePath(file, it) }?.takeIf { it.isNotEmpty() }
@@ -117,7 +116,7 @@ private fun collectProjectReportEntries(project: Project, reviewFiles: Collectio
     fun isIgnored(file: VirtualFile, rel: String): Boolean {
         if (ProjectDataPaths.isInternal(rel)) return true
         if (rel.split('/').any { it in IGNORED_DIR_NAMES }) return true
-        return types.isFileIgnored(file) || changes.isIgnoredFile(file)
+        return ignore.isIgnored(file)
     }
 
     var indexedFileCount = 0
@@ -433,12 +432,14 @@ private fun buildDirectoryContextPick(
     return ContextPick(ContextOrigin.OTHER, listOf(scope), data)
 }
 
-internal fun readVirtualFileText(file: VirtualFile): String? = ReadAction.compute<String?, RuntimeException> {
-    if (!file.isValid || file.isDirectory) return@compute null
-    val text = FileDocumentManager.getInstance().getDocument(file)?.text
-        ?: runCatching { VfsUtilCore.loadText(file) }.getOrNull()
-        ?: return@compute null
-    StringUtil.convertLineSeparators(text)
+internal fun readVirtualFileText(file: VirtualFile): String? {
+    val (readable, cached) = ReadAction.compute<Pair<Boolean, String?>, RuntimeException> {
+        if (!file.isValid || file.isDirectory) return@compute false to null
+        true to FileDocumentManager.getInstance().getCachedDocument(file)?.immutableCharSequence?.toString()
+    }
+    if (!readable) return null
+    val text = cached ?: runCatching { VfsUtilCore.loadText(file) }.getOrNull() ?: return null
+    return StringUtil.convertLineSeparators(text)
 }
 
 private fun findDirectoryVirtualFile(

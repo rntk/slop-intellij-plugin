@@ -2,6 +2,7 @@ package dev.insight.canvas
 
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.EDT
+import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.application.readAction
 import com.intellij.openapi.application.smartReadAction
 import com.intellij.openapi.diagnostic.ControlFlowException
@@ -27,6 +28,7 @@ import dev.insight.graph.CallGraphResult
 import dev.insight.graph.CallOccurrence
 import dev.insight.graph.RelationKind
 import dev.insight.graph.SymbolKind
+import dev.insight.knowledge.ide.ProjectPaths
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -159,9 +161,19 @@ internal class CanvasSessionController(
     fun findFile(path: String): VirtualFile? {
         if (path.isEmpty()) return null
         if (path == model.session.rootPath || path == rootFile.path) return rootFile
-        val base = project.basePath
-        val absolute = if (base != null && !OSAgnosticPathUtil.isAbsolute(path)) "$base/$path" else path
-        return rootFile.fileSystem.findFileByPath(absolute) ?: LocalFileSystem.getInstance().findFileByPath(absolute)
+        val trimmed = path.trim()
+        if (trimmed.isEmpty()) return null
+        return ReadAction.compute<VirtualFile?, RuntimeException> {
+            if (OSAgnosticPathUtil.isAbsolute(trimmed)) {
+                val normalized = trimmed.replace('\\', '/')
+                ProjectPaths.findAbsolute(project, normalized)
+                    ?: rootFile.fileSystem.findFileByPath(normalized)
+                    ?: LocalFileSystem.getInstance().findFileByPath(normalized)
+            } else {
+                ProjectPaths.find(project, trimmed)
+                    ?: rootFile.findFileByRelativePath(trimmed.replace('\\', '/'))
+            }
+        }
     }
 
     /** Builds the root file's source; throws with a short message when it cannot be read. */
@@ -807,9 +819,8 @@ internal suspend fun openExploration(project: Project, file: VirtualFile): Pair<
     return exploration to root.id
 }
 
-/** [path] relative to the project's base directory, or unchanged when it lies elsewhere. */
-internal fun relativePath(project: Project, path: String): String =
-    project.basePath?.let { base -> path.removePrefix("${base.trimEnd('/')}/") } ?: path
+/** [path] relative to the first matching project scope root, or unchanged when it lies elsewhere. */
+internal fun relativePath(project: Project, path: String): String = ProjectPaths.relative(project, path)
 
 internal fun schematicSource(schematic: Schematic, path: String, node: Int) = CanvasSource(canvasText(schematic),
     canvasLinks(schematic), schematic.firstLine, path, schematic.file, node, gaps = schematic.gaps,

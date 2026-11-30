@@ -1,9 +1,8 @@
 package dev.insight.chat
 
+import dev.insight.ui.onThemeChange
 import com.intellij.ui.components.JBTabbedPane
-import com.intellij.ide.ui.LafManagerListener
 import com.intellij.openapi.Disposable
-import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.service
 import com.intellij.openapi.options.ShowSettingsUtil
 import com.intellij.openapi.project.DumbAware
@@ -145,9 +144,7 @@ class ChatPanel(
         })
         subscription = service.subscribe { render() }
         // Reply panes bake theme colors into their <style>, so rebuild them after a theme switch.
-        themeConnection = if (chartMode) ApplicationManager.getApplication()?.messageBus?.connect(this)?.apply {
-            subscribe(LafManagerListener.TOPIC, LafManagerListener { if (!disposed) render() })
-        } else null
+        themeConnection = if (chartMode) onThemeChange(this) { if (!disposed) render() } else null
         render()
     }
 

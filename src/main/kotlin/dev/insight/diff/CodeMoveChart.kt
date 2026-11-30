@@ -14,6 +14,8 @@ import java.awt.BasicStroke
 import java.awt.Color
 import java.awt.Cursor
 import java.awt.Dimension
+import java.awt.Font
+import java.awt.FontMetrics
 import java.awt.Graphics
 import java.awt.Graphics2D
 import java.awt.Rectangle
@@ -46,32 +48,31 @@ internal class CodeMoveChart(
     internal data class Link(val from: Node, val to: Node, val selection: MoveSelection, val lines: Int, val stroke: Float,
                              val color: Color, val tooltip: String)
 
-    private val font = JBFont.small()
-    private val metrics = getFontMetrics(font)
-    private val row = metrics.height + JBUI.scale(8)
-    private val top = metrics.height + JBUI.scale(16)
+    private var initialized = false
+    private lateinit var chartFont: Font
+    private lateinit var metrics: FontMetrics
+    private var row = 0
+    private var top = 0
     private val leftX = (chartWidth * 0.38).roundToInt()
     private val rightX = (chartWidth * 0.62).roundToInt()
     private val source = focus?.let { path -> moves.sources.firstOrNull { it.path == path } }
-    internal val nodes: List<Node>
-    internal val links: List<Link>
+    internal var nodes: List<Node> = emptyList()
+        private set
+    internal var links: List<Link> = emptyList()
+        private set
     /** The move whose diffs are shown; its line is drawn over the others, which fade. */
     internal var selected: MoveSelection? = null
         set(value) { field = value; repaint() }
     private val overview: String
     /** The files, then the lines, in the order the keyboard visits them. */
-    private val items: List<Any>
+    private var items: List<Any> = emptyList()
     /** Index into [items] of the file or line the keyboard is on, or -1. */
     private var current = -1
 
     init {
-        val built = if (source != null) fan(source) else flows()
-        nodes = built.first
-        links = built.second
+        rebuildLayout()
         overview = "${links.size} moves of code between ${nodes.size} files" + (focus?.let { ", from $it" } ?: "")
-        items = nodes + links
         accessibleAs("Code move chart", overview)
-        preferredSize = Dimension(chartWidth, top + maxOf(1, nodes.count { it.left }, nodes.count { !it.left }) * row + JBUI.scale(8))
         toolTipText = ""
         addMouseListener(object : MouseAdapter() {
             override fun mouseClicked(e: MouseEvent) {
@@ -91,6 +92,26 @@ internal class CodeMoveChart(
                 is Link -> activate(item)
             }
         }
+        initialized = true
+    }
+
+    override fun updateUI() {
+        super.updateUI()
+        if (initialized) rebuildLayout()
+    }
+
+    private fun rebuildLayout() {
+        chartFont = JBFont.small()
+        metrics = getFontMetrics(chartFont)
+        row = metrics.height + JBUI.scale(8)
+        top = metrics.height + JBUI.scale(16)
+        val built = if (source != null) fan(source) else flows()
+        nodes = built.first
+        links = built.second
+        items = nodes + links
+        preferredSize = Dimension(chartWidth, top + maxOf(1, nodes.count { it.left }, nodes.count { !it.left }) * row + JBUI.scale(8))
+        revalidate()
+        repaint()
     }
 
     /** What a click on [node] does, for the mouse and for Enter and Space alike. */
@@ -213,7 +234,7 @@ internal class CodeMoveChart(
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
             g2.color = UIUtil.getListBackground()
             g2.fillRect(0, 0, width, height)
-            g2.font = font
+            g2.font = chartFont
             g2.color = UIUtil.getContextHelpForeground()
             fun centered(text: String, x: Int) = g2.drawString(text, x - metrics.stringWidth(text) / 2, metrics.ascent + JBUI.scale(4))
             centered("Before", leftX)

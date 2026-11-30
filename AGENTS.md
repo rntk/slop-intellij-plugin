@@ -13,6 +13,7 @@ Use `./build.sh` for compile, test, and packaging. Don't call `./gradlew` or `./
 | Run all unit tests | `./build.sh test` | ~2 min |
 | Package and verify the plugin | `./build.sh build` | |
 | Tests, package, verify (before finishing) | `./build.sh check` | |
+| `check` plus the Plugin Verifier (before every release) | `./build.sh release` | downloads several IDEs |
 | Any other Gradle task | `./build.sh gradle <tasks...>` | |
 
 `./build.sh help` lists commands; extra arguments pass through to Gradle.
@@ -29,7 +30,7 @@ Use `./build.sh` for compile, test, and packaging. Don't call `./gradlew` or `./
 - Use the narrowest command while editing: `./build.sh compile`, then `./build.sh test --tests '<Class or pattern>'` for affected tests. Run `./build.sh check` at the end.
 - Add `--offline` when dependencies haven't changed to avoid downloads.
 - Avoid `--rerun-tasks`, `clean`, and `--refresh-dependencies` unless diagnosing a build issue; incremental builds and up-to-date tests are faster.
-- `./build.sh verify` (`verifyPlugin`) checks binary compatibility against the build SDK, stable IntelliJ IDEA branches from 2025.3 onward, and the latest stable WebStorm. It can download several full IDEs.
+- `./build.sh verify` (`verifyPlugin`) checks binary compatibility against the build SDK, stable IntelliJ IDEA branches from 2025.3 onward, and the latest stable WebStorm and PyCharm. It can download several full IDEs.
 - `runIde` requires a display and won't work in agent containers.
 - Reports: `build/reports/tests/test/index.html`; per-class XML: `build/test-results/test/`. Find failures with `grep -l '<failure' build/test-results/test/*.xml`.
 - Tests run headless. Swing and Java2D use fonts already installed in the agent image.

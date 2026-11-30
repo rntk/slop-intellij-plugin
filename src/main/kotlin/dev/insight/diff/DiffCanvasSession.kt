@@ -4,10 +4,10 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.smartReadAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
-import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiManager
 import dev.insight.callgraph.ProgressiveSchematic
+import dev.insight.core.refreshLocalFiles
 import dev.insight.canvas.CANVAS_LOAD_CHUNK
 import dev.insight.canvas.CANVAS_ROOT
 import dev.insight.canvas.CanvasPendingFile
@@ -32,16 +32,18 @@ internal fun relatedDiffFiles(root: String, connections: List<FileConnection>): 
 internal data class DiffCanvasSession(val file: CanvasSessionFile, val unavailable: List<String>)
 
 /** Changed files whose current source is the reviewed after-side, by review path; only these can give PSI evidence. */
-internal suspend fun matchingDiffSources(project: Project, snapshot: ReviewSnapshot): Map<String, VirtualFile> =
-    smartReadAction(project) {
-        snapshot.files.mapNotNull { review ->
-            if (review.status == "deleted" || review.after == null) return@mapNotNull null
-            val file = LocalFileSystem.getInstance().findFileByPath(review.absolutePath) ?: return@mapNotNull null
+internal suspend fun matchingDiffSources(project: Project, snapshot: ReviewSnapshot): Map<String, VirtualFile> {
+    val candidates = snapshot.files.filter { it.status != "deleted" && it.after != null }
+    val refreshed = refreshLocalFiles(candidates.map { it.absolutePath })
+    return smartReadAction(project) {
+        candidates.mapNotNull { review ->
+            val file = refreshed[review.absolutePath]?.takeIf { it.isValid } ?: return@mapNotNull null
             val psi = PsiManager.getInstance(project).findFile(file) ?: return@mapNotNull null
-            if (psi.text != StringUtil.convertLineSeparators(review.after)) return@mapNotNull null
+            if (psi.text != StringUtil.convertLineSeparators(checkNotNull(review.after))) return@mapNotNull null
             review.path to file
         }.toMap()
     }
+}
 
 /** Changed files resolved whole in an exploration ([supported], by review path), and the relations between them. */
 internal data class DiffFileRelations(val supported: Map<String, VirtualFile>, val connections: List<FileConnection>)

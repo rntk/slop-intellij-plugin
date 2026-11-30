@@ -1,6 +1,7 @@
 package dev.insight.codereview
 
 import com.intellij.util.ui.JBUI
+import dev.insight.InsightBundle
 import dev.insight.agent.ChatProfile
 import dev.insight.settings.configuredChatBudget
 import com.intellij.openapi.application.ApplicationManager
@@ -10,7 +11,7 @@ import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.ui.MessageDialogBuilder
 import com.intellij.openapi.util.Disposer
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import dev.insight.agent.ChatBackend
@@ -133,9 +134,11 @@ internal class CodeReviewTab(
      * request count and what the run writes. Unit tests skip the dialog.
      */
     internal var confirmLargeRun: (Int, String) -> Boolean = { requests, what ->
-        ApplicationManager.getApplication().isUnitTestMode || Messages.showYesNoDialog(project,
-            "Writing $what for ${state.snapshot.scope.displayName} needs about $requests model requests. Continue?",
-            "Large Code Review Run", "Continue", "Cancel", Messages.getQuestionIcon()) == Messages.YES
+        ApplicationManager.getApplication().isUnitTestMode || MessageDialogBuilder.yesNo(
+            InsightBundle.message("dialog.codereview.large.title"),
+            InsightBundle.message("dialog.codereview.large.message", what, state.snapshot.scope.displayName, requests.toString()),
+        ).yesText(InsightBundle.message("dialog.codereview.large.yes"))
+            .noText(InsightBundle.message("dialog.codereview.large.no")).ask(project)
     }
 
     /**
@@ -202,13 +205,13 @@ internal class CodeReviewTab(
         ),
         summaryActions = SummaryCanvasActions(
             symbolSummaries = SymbolSummaryActions(scope, project.service<SymbolSummaryCache>()) {
-                complete ?: ChatSettings.getInstance().createClient()::complete
+                complete ?: ChatSettings.getInstance().deferredCompletion()
             },
-            treeBriefer = { TreeBriefer.forProject(project, complete ?: ChatSettings.getInstance().createClient()::complete) },
+            treeBriefer = { TreeBriefer.forProject(project, complete ?: ChatSettings.getInstance().deferredCompletion()) },
             chartSearch = ChartSearchActions(scope) {
                 val tools = codeReviewTools(captureContext()).filter { it.definition.name in CODE_CHART_SEARCH_TOOLS }
                 val search = {
-                    ChartPathSearch(complete ?: ChatSettings.getInstance().createClient()::complete, tools,
+                    ChartPathSearch(complete ?: ChatSettings.getInstance().deferredCompletion(), tools,
                         "files in the review's scope")
                 }
                 search
@@ -361,16 +364,26 @@ internal class CodeReviewTab(
      */
     private fun wallChatBackend(path: String): ChatBackend = if (path == WALL_CANVAS_CHAT) wallCanvasChatBackend() else object : ChatBackend {
         override suspend fun reply(messages: List<ChatMessage>, onToolCall: suspend (ToolCallEvent) -> Unit): String {
-            val turn = withContext(Dispatchers.EDT) {
+            val captured = withContext(Dispatchers.EDT) {
                 val scopeName = codePromptScope(state.snapshot.scope, state.scopePaths)
-                val file = state.snapshot.byPath[path]
-                    ?: findReportSourceFile(project, path, null)
+                val existing = state.snapshot.byPath[path]
+                if (existing != null) {
+                    Triple(captureContext(), existing to state.summaries.fileTexts[path], scopeName to null)
+                } else {
+                    val vf = findReportSourceFile(project, path, null)
                         ?.takeIf { it.isValid && !it.isDirectory && !it.fileType.isBinary && it.length <= MAX_ADDED_FILE_BYTES }
-                        ?.let { vf -> readVirtualFileText(vf)?.let { text -> CodeFile(path, vf.path, text) } }
-                file?.let { Triple(captureContext(), it, state.summaries.fileTexts[path]) to scopeName }
+                    vf?.let { Triple(captureContext(), null to state.summaries.fileTexts[path], scopeName to it) }
+                }
             } ?: return "$path is no longer in this review's scope, so there is no source to discuss."
-            val (captured, scopeName) = turn
-            val (context, file, summary) = captured
+            val (context, fileAndSummary, scopeAndVf) = captured
+            val (existingFile, summary) = fileAndSummary
+            val (scopeName, addedVf) = scopeAndVf
+            val file = existingFile ?: run {
+                val vf = addedVf!!
+                val text = withContext(Dispatchers.IO) { readVirtualFileText(vf) }
+                    ?: return "$path is no longer in this review's scope, so there is no source to discuss."
+                CodeFile(path, vf.path, text)
+            }
             val complete = this@CodeReviewTab.complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
             val budget = configuredChatBudget(ChatProfile.FOCUSED)
             return LlmChatBackend(complete, codeWallChatTools(context) + projectContextTools(project),
@@ -779,11 +792,14 @@ internal class CodeReviewTab(
 
             override suspend fun symbols(paths: List<String>, query: String, offset: Int): String {
                 withContext(Dispatchers.EDT) { current(); paths.forEach(::file) }
+                // Refresh outside the read action; build the symbols inside it, since a restarted read must not reuse parsed PSI.
+                symbols().refresh(paths)
                 return readPsiThen(project, ::current, SYMBOLS_CHANGED, { symbols().find(paths, query, offset) }) { it }
             }
 
             override suspend fun addNotes(notes: List<ReviewNote>): String {
                 withContext(Dispatchers.EDT) { current(); notes.flatMap { it.paths }.forEach(::file) }
+                symbols().refresh(notes.filter { it.symbol != null }.flatMap { it.paths })
                 return readPsiThen(project, ::current, NOTES_CHANGED.takeIf { notes.any { it.symbol != null } },
                     { symbols().resolve(notes) }) { resolved ->
                     val added = live.addNotes(capturedRevision, resolved)

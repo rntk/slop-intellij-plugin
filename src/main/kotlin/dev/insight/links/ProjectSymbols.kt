@@ -22,6 +22,7 @@ import com.intellij.psi.util.PsiModificationTracker
 import com.intellij.util.indexing.FindSymbolParameters
 import com.intellij.util.indexing.IdFilter
 import dev.insight.callgraph.ProjectGraphAnalyzer
+import dev.insight.knowledge.ide.ProjectPaths
 
 /**
  * The project's declarations as the IDE's Go to Class and Go to Symbol find them, so mentions link in every language the IDE
@@ -106,8 +107,7 @@ object ProjectSymbols {
         val column = offset - lineStart
         val presentation = item.presentation ?: (element as? NavigationItem)?.presentation
         val container = presentation?.locationString?.trim()?.removeSurrounding("(", ")")?.removePrefix("in ")?.takeIf { it.isNotBlank() }
-        val base = project.basePath?.trimEnd('/')
-        val path = if (base != null && virtual.path.startsWith("$base/")) virtual.path.removePrefix("$base/") else virtual.path
+        val path = ProjectPaths.relative(project, virtual.path)
         return SymbolCandidate(
             name = (element as? PsiNamedElement)?.name ?: item.name ?: name,
             kind = ProjectGraphAnalyzer.kind(element),

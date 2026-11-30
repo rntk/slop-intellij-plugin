@@ -195,11 +195,11 @@ internal class DiffReviewTab(
             },
         ),
         summaryActions = SummaryCanvasActions(
-            treeBriefer = { TreeBriefer.forProject(project, complete ?: ChatSettings.getInstance().createClient()::complete) },
+            treeBriefer = { TreeBriefer.forProject(project, complete ?: ChatSettings.getInstance().deferredCompletion()) },
             chartSearch = ChartSearchActions(scope) {
                 val tools = diffReviewTools(captureContext()).filter { it.definition.name in DIFF_CHART_SEARCH_TOOLS }
                 val search = {
-                    ChartPathSearch(this@DiffReviewTab.complete ?: ChatSettings.getInstance().createClient()::complete,
+                    ChartPathSearch(this@DiffReviewTab.complete ?: ChatSettings.getInstance().deferredCompletion(),
                         tools, "changed files of the diff under review")
                 }
                 search
@@ -404,23 +404,25 @@ internal class DiffReviewTab(
      */
     private fun wallChatBackend(path: String): ChatBackend = if (path == WALL_CANVAS_CHAT) wallCanvasChatBackend() else object : ChatBackend {
         override suspend fun reply(messages: List<ChatMessage>, onToolCall: suspend (ToolCallEvent) -> Unit): String {
-            val (context, prompt) = withContext(Dispatchers.EDT) {
+            val budget = configuredChatBudget(ChatProfile.FOCUSED)
+            val captured = withContext(Dispatchers.EDT) {
                 val comparison = state.snapshot.comparison.summary
-                val budget = configuredChatBudget(ChatProfile.FOCUSED)
                 val file = state.snapshot.files.firstOrNull { it.path == path }
                 if (file != null) {
-                    captureContext() to wallChatPrompt(file, state.summaries.fileTexts[path], comparison, budget.pinnedChars)
+                    Triple(captureContext(), wallChatPrompt(file, state.summaries.fileTexts[path], comparison, budget.pinnedChars), null)
                 } else {
                     val vf = findReportSourceFile(project, path, null)
                         ?.takeIf { it.isValid && !it.isDirectory && !it.fileType.isBinary && it.length <= MAX_ADDED_FILE_BYTES }
-                    val text = vf?.let(::readVirtualFileText)
-                    if (text != null) {
-                        captureContext() to wallAddedSourceChatPrompt(path, text, comparison, budget.pinnedChars)
-                    } else null
+                    vf?.let { Triple(captureContext(), comparison, it) }
                 }
             } ?: return "$path is no longer part of this change, so there is no diff to discuss."
+            val (context, promptOrComparison, addedFile) = captured
+            val prompt = if (addedFile == null) promptOrComparison else {
+                val text = withContext(Dispatchers.IO) { readVirtualFileText(addedFile) }
+                    ?: return "$path is no longer part of this change, so there is no diff to discuss."
+                wallAddedSourceChatPrompt(path, text, promptOrComparison, budget.pinnedChars)
+            }
             val complete = this@DiffReviewTab.complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
-            val budget = configuredChatBudget(ChatProfile.FOCUSED)
             return LlmChatBackend(complete, wallChatTools(context) + projectContextTools(project), prompt, budget)
                 .reply(messages, onToolCall)
         }
@@ -811,11 +813,14 @@ internal class DiffReviewTab(
 
             override suspend fun symbols(paths: List<String>, query: String, offset: Int): String {
                 withContext(Dispatchers.EDT) { current(); paths.forEach(::file) }
+                // Refresh outside the read action; build the symbols inside it, since a restarted read must not reuse parsed PSI.
+                diffSymbols(project, snapshot).refresh(paths)
                 return readPsiThen(project, ::current, SYMBOLS_CHANGED, { diffSymbols(project, snapshot).find(paths, query, offset) }) { it }
             }
 
             override suspend fun addNotes(notes: List<ReviewNote>): String {
                 withContext(Dispatchers.EDT) { current(); notes.flatMap { it.paths }.forEach(::file) }
+                diffSymbols(project, snapshot).refresh(notes.filter { it.symbol != null }.flatMap { it.paths })
                 return readPsiThen(project, ::current, NOTES_CHANGED.takeIf { notes.any { it.symbol != null } },
                     { diffSymbols(project, snapshot).resolve(notes) }) { resolved ->
                     val added = live.addNotes(capturedRevision, resolved)

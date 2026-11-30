@@ -196,13 +196,16 @@ internal fun tourTitle(f: TourFunction): String {
  * [tour] as Markdown: title, then per beat the caption, its functions (name, role, badge, path:line), links, notes and
  * snippet code blocks. Fences and inline code are longer than any backtick run they contain. [basePath] shortens paths.
  */
-internal fun tourMarkdown(tour: SavedTour, basePath: String? = null): String = buildString {
+internal fun tourMarkdown(tour: SavedTour, basePath: String? = null): String =
+    tourMarkdown(tour, listOfNotNull(basePath))
+
+internal fun tourMarkdown(tour: SavedTour, projectRoots: Collection<String>): String = buildString {
     fun code(text: String): String {
         val run = Regex("`+").findAll(text).maxOfOrNull { it.value.length } ?: 0
         val ticks = "`".repeat(run + 1)
         return if (run == 0) "$ticks$text$ticks" else "$ticks $text $ticks"
     }
-    fun path(path: String?) = path?.replace('\\', '/')?.let { p -> basePath?.let { p.removePrefix("${it.replace('\\', '/')}/") } ?: p }
+    fun path(path: String?) = path?.let { dev.insight.knowledge.ide.ProjectPaths.relativeToRoots(it, projectRoots) }
     fun name(index: Int) = tour.functions.getOrNull(index)?.let { code(tourTitle(it)) } ?: "function $index"
     fun at(f: TourFunction) = listOfNotNull(path(f.path), f.location.substringAfterLast(':', "").toIntOrNull()?.toString())
         .joinToString(":").ifEmpty { null }

@@ -14,6 +14,7 @@ import com.intellij.ui.JBColor
 import com.intellij.ui.SearchTextField
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBScrollPane
+import com.intellij.ui.components.JBTextField
 import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
@@ -286,7 +287,7 @@ internal class SummariesCanvasCards(
             openOnCanvas = summaryActions.openOnCanvas ?: project?.let { project ->
                 val open: (SummaryNode) -> Unit = { node ->
                     val path = node.file?.absolutePath?.replace('\\', '/')
-                    val file = path?.let { LocalFileSystem.getInstance().refreshAndFindFileByPath(it) }
+                    val file = path?.let { LocalFileSystem.getInstance().findFileByPath(it) }
                     if (file != null && file.isValid && !file.isDirectory) openCanvasSession(project, file, node.lines?.first)
                     else notifyWorkbench(project, "Open on Canvas", "This file is not in the working tree, so it cannot be opened on a canvas.")
                 }
@@ -331,7 +332,7 @@ internal class SummariesCanvasCards(
         if (linkTree != null) {
             // Share the existing controls row; the path field takes the remaining header width.
             header.remove((header.layout as BorderLayout).getLayoutComponent(BorderLayout.CENTER))
-            header.add(linkTree.navigationControls(JTextField(tab.navigatePath).apply {
+            header.add(linkTree.navigationControls(JBTextField(tab.navigatePath).apply {
                 this.document.addDocumentListener(object : DocumentAdapter() {
                     override fun textChanged(e: DocumentEvent) { tab.navigatePath = text }
                 })

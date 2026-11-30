@@ -2,7 +2,6 @@ package dev.insight.enrichment
 
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.psi.PsiComment
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
@@ -11,6 +10,7 @@ import dev.insight.core.Hashing
 import dev.insight.graph.CallGraphResult
 import dev.insight.graph.RelationKind
 import dev.insight.graph.SymbolKind
+import dev.insight.knowledge.ide.ProjectPaths
 
 /** Character and entry limits for the text copied into [SymbolFacts]. */
 data class FactsBudget(
@@ -52,7 +52,6 @@ object SymbolFactsExtractor {
      * nodes not in [only] when it is given (their overload ordinals in [SymbolFacts.key] may then differ).
      */
     fun extract(project: Project, result: CallGraphResult, budget: FactsBudget = FactsBudget(), only: Set<Int>? = null): Map<Int, SymbolFacts> {
-        val index = ProjectFileIndex.getInstance(project)
         val importsByFile = HashMap<PsiFile, List<String>>()
         val seen = HashMap<String, Int>()
         val drafts = LinkedHashMap<Int, Draft>()
@@ -62,7 +61,7 @@ object SymbolFactsExtractor {
             if (only != null && node.id !in only) continue
             val element = result.pointers.getOrNull(node.id)?.element?.takeIf { it.isValid } ?: continue
             val file = element.containingFile ?: continue
-            val path = relativePath(project, index, file)
+            val path = relativePath(project, file)
             val language = file.language.id.lowercase()
             val elementText = element.text
             val parsed = parse(elementText, language, node.kind, budget)
@@ -95,15 +94,8 @@ object SymbolFactsExtractor {
         }
     }
 
-    private fun relativePath(project: Project, index: ProjectFileIndex, file: PsiFile): String? {
-        val virtual = file.virtualFile ?: return null
-        val path = virtual.path
-        val base = project.basePath?.trimEnd('/')
-        if (!base.isNullOrEmpty() && path.startsWith("$base/")) return path.substring(base.length + 1)
-        val root = index.getContentRootForFile(virtual)?.path?.trimEnd('/')
-        if (!root.isNullOrEmpty() && path.startsWith("$root/")) return path.substring(root.length + 1)
-        return path.replace('\\', '/')
-    }
+    private fun relativePath(project: Project, file: PsiFile): String? =
+        file.virtualFile?.let { ProjectPaths.relative(project, it) }
 
     private fun outline(draft: Draft, members: List<Draft>, budget: FactsBudget): String {
         val lines = mutableListOf<String>()

@@ -5,6 +5,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.intellij.openapi.diagnostic.logger
 import java.io.IOException
+import java.net.URI
 import java.net.http.HttpHeaders
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
@@ -40,7 +41,8 @@ data class ApiExchange(
 /**
  * Records raw API traffic for debugging: request and response bodies, paired per HTTP attempt.
  * Keeps the newest [maxEntries] in memory and appends completed exchanges to [file] as JSON lines,
- * reloading them on construction. Credentials in `Authorization`, `Proxy-Authorization`, `x-api-key` and `api-key` headers are never recorded.
+ * reloading them on construction. Sensitive request and response headers (credentials, API keys, cookies)
+ * and URL query strings or user-info are never recorded.
  * Thread-safe; listeners run on the recording thread.
  */
 class ApiTrafficLog(val api: String, val file: Path? = null, private val maxEntries: Int = 500) {
@@ -66,7 +68,7 @@ class ApiTrafficLog(val api: String, val file: Path? = null, private val maxEntr
     /** Records an in-flight request; complete it with [ApiCall.respond] or [ApiCall.fail]. */
     fun begin(request: HttpRequest, body: String, attempt: Int): ApiCall {
         val exchange = synchronized(stateLock) {
-            val exchange = ApiExchange(ids.incrementAndGet(), api, Instant.now(), request.method(), request.uri().toString(),
+            val exchange = ApiExchange(ids.incrementAndGet(), api, Instant.now(), request.method(), sanitizeUrl(request.uri()),
                 attempt, redact(request.headers()), body)
             entries += exchange
             if (entries.size > maxEntries) entries.subList(0, entries.size - maxEntries).clear()
@@ -171,12 +173,30 @@ class ApiTrafficLog(val api: String, val file: Path? = null, private val maxEntr
         private val gson = GsonBuilder().disableHtmlEscaping().create()
         private val prettyGson = GsonBuilder().disableHtmlEscaping().setPrettyPrinting().serializeNulls().create()
 
-        private fun redact(headers: HttpHeaders): Map<String, String> = headers.map().mapValues { (name, values) ->
+        private val SCHEME_REDACTED_HEADERS = setOf("authorization", "proxy-authorization")
+        private val REDACTED_HEADERS = setOf(
+            "x-api-key", "api-key", "x-goog-api-key", "x-auth-token", "cookie", "set-cookie", "set-cookie2",
+        )
+
+        internal fun sanitizeUrl(uri: URI): String {
+            if (uri.isOpaque) return uri.toString().substringBefore('?').substringBefore('#')
+            val scheme = uri.scheme?.let { "$it:" }.orEmpty()
+            if (uri.host != null) {
+                val port = if (uri.port != -1) ":${uri.port}" else ""
+                return "$scheme//${uri.host}$port${uri.rawPath.orEmpty()}"
+            }
+            val authority = uri.rawAuthority?.substringAfter('@')
+                ?: return uri.toString().substringBefore('?').substringBefore('#')
+            return "$scheme//$authority${uri.rawPath.orEmpty()}"
+        }
+
+        internal fun redact(headers: HttpHeaders): Map<String, String> = headers.map().mapValues { (name, values) ->
+            val lower = name.lowercase()
             // Keep the scheme ("Bearer") for debugging; a value without one is redacted whole.
-            if (name.equals("Authorization", true) || name.equals("Proxy-Authorization", true))
+            if (lower in SCHEME_REDACTED_HEADERS)
                 values.joinToString(", ") { if (' ' in it.trim()) it.trim().substringBefore(' ') + " <redacted>" else "<redacted>" }
-            // Anthropic sends its key in x-api-key; Azure-style gateways use api-key.
-            else if (name.equals("x-api-key", true) || name.equals("api-key", true)) "<redacted>"
+            // Redact API keys, auth tokens, and cookies in both request and response headers.
+            else if (lower in REDACTED_HEADERS) "<redacted>"
             else values.joinToString(", ")
         }
 
@@ -266,7 +286,7 @@ class ApiCall internal constructor(private val log: ApiTrafficLog, private val e
     fun respond(response: HttpResponse<String>, error: Throwable? = null) = log.complete(exchange.copy(
         durationMs = elapsed(),
         status = response.statusCode(),
-        responseHeaders = response.headers().map().mapValues { it.value.joinToString(", ") },
+        responseHeaders = ApiTrafficLog.redact(response.headers()),
         responseBody = response.body(),
         error = error?.let(::describe),
     ))

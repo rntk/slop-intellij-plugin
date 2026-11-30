@@ -394,7 +394,8 @@ internal class CodeReviewPanel(
                     val type = selectedFileType()
                     e.presentation.isVisible = type != null
                     e.presentation.isEnabled = type != null && refreshJob?.isActive != true
-                    if (type != null) e.presentation.text = "Exclude All *.${type.second} Files in ${type.first.ifEmpty { "the Project" }}"
+                    if (type != null) e.presentation.text = InsightBundle.message("action.inline.exclude.file.type", type.second,
+                        type.first.ifEmpty { InsightBundle.message("action.inline.exclude.file.type.project") })
                 }
                 override fun actionPerformed(e: AnActionEvent) {
                     val (folder, extension) = selectedFileType() ?: return

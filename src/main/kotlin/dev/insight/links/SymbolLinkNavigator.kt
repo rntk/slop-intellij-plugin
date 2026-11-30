@@ -15,6 +15,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.swing.JList
 
 /**
@@ -36,7 +37,7 @@ object SymbolLinkNavigator {
         notice: (String) -> Unit,
         relativePath: (SymbolCandidate) -> String = { it.path },
         preferred: (List<SymbolCandidate>) -> SymbolCandidate? = { null },
-        open: (SymbolCandidate) -> Unit = { openDeclaration(project, it) },
+        open: (SymbolCandidate) -> Unit = { openDeclaration(project, it, scope) },
         openFile: ((SymbolCandidateFile) -> Unit)? = null,
     ) {
         scope.launch(Dispatchers.EDT) {
@@ -90,9 +91,26 @@ object SymbolLinkNavigator {
             .show(point)
     }
 
-    fun openDeclaration(project: Project, candidate: SymbolCandidate) {
-        val file = LocalFileSystem.getInstance().findFileByPath(candidate.absolutePath) ?: return
-        OpenFileDescriptor(project, file, (candidate.line - 1).coerceAtLeast(0), (candidate.column - 1).coerceAtLeast(0)).navigate(true)
+    fun openDeclaration(project: Project, candidate: SymbolCandidate, scope: CoroutineScope? = null) {
+        val path = candidate.absolutePath.replace('\\', '/')
+        val cached = LocalFileSystem.getInstance().findFileByPath(path)?.takeIf { it.isValid }
+        if (cached != null) {
+            OpenFileDescriptor(project, cached, (candidate.line - 1).coerceAtLeast(0), (candidate.column - 1).coerceAtLeast(0)).navigate(true)
+            return
+        }
+        scope?.launch(Dispatchers.EDT) {
+            try {
+                val refreshed = withContext(Dispatchers.IO) {
+                    LocalFileSystem.getInstance().refreshAndFindFileByPath(path)
+                }?.takeIf { it.isValid }
+                if (!project.isDisposed && refreshed != null) {
+                    OpenFileDescriptor(project, refreshed, (candidate.line - 1).coerceAtLeast(0), (candidate.column - 1).coerceAtLeast(0)).navigate(true)
+                }
+            } catch (e: Throwable) {
+                if (e is CancellationException || e is ControlFlowException) throw e
+                LOG.warn("Unable to open declaration at ${candidate.path}", e)
+            }
+        }
     }
 
     private class CandidateRenderer : ColoredListCellRenderer<SymbolCandidate>() {

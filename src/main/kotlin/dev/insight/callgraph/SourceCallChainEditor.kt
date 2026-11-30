@@ -1,5 +1,6 @@
 package dev.insight.callgraph
 
+import dev.insight.ui.childSupervisorScope
 import dev.insight.context.showElementContext
 
 import com.intellij.openapi.application.ApplicationManager
@@ -54,10 +55,7 @@ import java.awt.event.ComponentEvent
 import java.awt.event.InputEvent
 import java.awt.event.MouseEvent
 import java.beans.PropertyChangeListener
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -123,7 +121,7 @@ internal class SourceCallChainPanel(private val project: Project, private val fi
     private val panes = hashMapOf<Int, SourceColumn>()
     private var disposed = false
     /** Resolves symbols off the EDT; cancelled with the panel. */
-    private val scope = project.service<CallGraphService>().scope.let { CoroutineScope(it.coroutineContext + SupervisorJob(it.coroutineContext[Job])) }
+    private val scope = project.service<CallGraphService>().scope.childSupervisorScope()
     /** Viewport changes are ignored until the view first scrolls to [start], so callers are not loaded first. */
     private var anchored = start == 0
 

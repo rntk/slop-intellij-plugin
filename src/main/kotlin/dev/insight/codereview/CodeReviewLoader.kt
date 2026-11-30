@@ -16,6 +16,7 @@ import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
 import dev.insight.agent.codeScopeRoots
 import dev.insight.agent.ProjectDataPaths
+import dev.insight.core.ProjectFileIgnore
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -89,11 +90,10 @@ internal class CodeReviewLoader(private val project: Project) {
      */
     private suspend fun enumerate(directory: VirtualFile, exclusions: CodeExclusions): Found {
         val index = ProjectFileIndex.getInstance(project)
-        val changes = ChangeListManager.getInstance(project)
-        val types = FileTypeRegistry.getInstance()
+        val ignore = ProjectFileIgnore(project)
         val roots = readAction { codeScopeRoots(project) }
         fun internal(file: VirtualFile) = ProjectDataPaths.isInternal(relativePath(roots, file))
-        fun ignored(file: VirtualFile) = types.isFileIgnored(file) || changes.isIgnoredFile(file) ||
+        fun ignored(file: VirtualFile) = ignore.isIgnored(file) ||
             file.isDirectory && file.name == PROJECT_STORE_FOLDER || internal(file)
         // The index filter sees both a private directory and its descendants. Count the boundary once while still
         // rejecting every file under it.

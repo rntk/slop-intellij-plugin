@@ -1,5 +1,6 @@
 package dev.insight.review
 
+import dev.insight.ui.childSupervisorScope
 import com.intellij.openapi.application.ReadConstraint
 import com.intellij.openapi.application.constrainedReadAction
 import com.intellij.openapi.editor.Document
@@ -25,8 +26,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ensureActive
@@ -184,7 +183,7 @@ internal class TreeFileConnectionIndex(
         val packageMembers: Map<VirtualFile?, List<String>>,
     )
 
-    private val scope = CoroutineScope(ownerScope.coroutineContext + SupervisorJob(ownerScope.coroutineContext[Job]))
+    private val scope = ownerScope.childSupervisorScope()
     private val requestLock = Any()
     private var loading: Deferred<Unit>? = null
     @Volatile

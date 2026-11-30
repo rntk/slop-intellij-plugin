@@ -6,15 +6,20 @@ import dev.insight.graph.Emphasis
 import dev.insight.graph.GraphDecorations
 import dev.insight.graph.NodeDecoration
 import dev.insight.graph.SymbolKind
+import dev.insight.knowledge.ide.ProjectPaths
 import java.nio.file.Path
 
 /** Matches discovered source locations, then lifts their start markers into the displayed groups. */
 object EntryPointLens {
     /** With [exact], require a unique path/line/symbol match; decorations can use softer display fallbacks. */
-    fun targets(graph: CallGraph, entry: EntryPoint, projectPath: String?, exact: Boolean = false): List<CallGraphNode> {
-        if (projectPath == null) return emptyList()
-        val path = normalize(Path.of(projectPath).resolve(entry.path).toString())
-        val nodes = graph.nodes.filter { it.inProject && it.filePath?.let(::normalize) == path }
+    fun targets(graph: CallGraph, entry: EntryPoint, projectPath: String?, exact: Boolean = false): List<CallGraphNode> =
+        targets(graph, entry, listOfNotNull(projectPath), exact)
+
+    /** With [exact], require a unique path/line/symbol match across any root in [projectRoots]. */
+    fun targets(graph: CallGraph, entry: EntryPoint, projectRoots: Collection<String>, exact: Boolean = false): List<CallGraphNode> {
+        val paths = ProjectPaths.resolveInRoots(entry.path, projectRoots).map(::normalize).toSet()
+        if (paths.isEmpty()) return emptyList()
+        val nodes = graph.nodes.filter { it.inProject && it.filePath?.let(::normalize) in paths }
         val symbols = nodes.filter { it.kind != SymbolKind.FILE && it.kind != SymbolKind.DIRECTORY }
         val atLine = symbols.filter { it.location.substringAfterLast(':').toIntOrNull() == entry.line }
         val named = symbols.filter { symbol(it.name) == symbol(entry.symbol) && entry.symbol.isNotBlank() }
@@ -31,11 +36,19 @@ object EntryPointLens {
         entries: List<EntryPoint>,
         projectPath: String?,
         shownId: (Int) -> Int? = { it },
+    ): GraphDecorations = decorate(base, graph, entries, listOfNotNull(projectPath), shownId)
+
+    fun decorate(
+        base: GraphDecorations,
+        graph: CallGraph,
+        entries: List<EntryPoint>,
+        projectRoots: Collection<String>,
+        shownId: (Int) -> Int? = { it },
     ): GraphDecorations {
-        if (entries.isEmpty() || projectPath == null) return base
+        if (entries.isEmpty() || projectRoots.isEmpty()) return base
         val matched = linkedMapOf<Int, MutableList<Pair<CallGraphNode, EntryPoint>>>()
         for (entry in entries) {
-            for (node in targets(graph, entry, projectPath)) shownId(node.id)?.let { id ->
+            for (node in targets(graph, entry, projectRoots)) shownId(node.id)?.let { id ->
                 matched.getOrPut(id) { mutableListOf() } += node to entry
             }
         }

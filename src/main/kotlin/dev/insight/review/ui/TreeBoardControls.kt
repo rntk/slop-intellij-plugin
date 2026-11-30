@@ -146,6 +146,7 @@ internal class ToolbarIconButton(
     init {
         this.name = name
         toolTipText = tooltip
+        (this as javax.accessibility.Accessible).accessibleContext.accessibleName = tooltip
         keyboardReachable()
         isOpaque = false
         isContentAreaFilled = false

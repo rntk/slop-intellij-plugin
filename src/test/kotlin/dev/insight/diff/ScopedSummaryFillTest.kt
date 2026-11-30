@@ -8,6 +8,7 @@ import dev.insight.review.ReviewSummaryRun
 import dev.insight.review.ScopedSummaryFill
 import dev.insight.review.Summary
 import dev.insight.review.SummaryKind
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -29,11 +30,13 @@ class ScopedSummaryFillTest {
         val requests = mutableListOf<ContextSummaryRequest>()
         val jobs = mutableListOf<Job>()
         var failOnLaunch = false
+        var cancelOnLaunch = false
         private class Run(val start: ReviewSummaries, val request: ContextSummaryRequest,
                           val updated: (ReviewSummaries) -> Unit, val done: (Result<ReviewSummaryRun>) -> Unit)
         private val pending = mutableListOf<Run>()
         override fun launch(start: ReviewSummaries, request: ContextSummaryRequest,
                             updated: (ReviewSummaries) -> Unit, done: (Result<ReviewSummaryRun>) -> Unit): Job {
+            if (cancelOnLaunch) throw CancellationException("Cancelled")
             check(!failOnLaunch) { "Could not start the model" }
             requests += request
             pending += Run(start, request, updated, done)
@@ -55,10 +58,11 @@ class ScopedSummaryFillTest {
     private val launcher = Launcher()
     private val failures = mutableListOf<ScopedSummaryFill.Failure>()
     private var changes = 0
+    private var onChanged: () -> Unit = {}
     private var ready = true
     private val fill = ScopedSummaryFill(launcher, { summaries }, { ready },
         save = { updated, ids -> state.fillSummaries(updated, ids) },
-        changed = { changes++ }, failed = { failures += it })
+        changed = { changes++; onChanged() }, failed = { failures += it })
 
     @Test
     fun aRequestedFileIsWrittenIntoTheReviewSummariesThroughTheTargetedPipeline() {
@@ -277,5 +281,23 @@ class ScopedSummaryFillTest {
         val blocked = ScopedSummaryFill(launcher, { summaries }, { false }, { _, _ -> }, {})
         assertFalse(blocked.request("app/a.kt", SummaryKind.FILE))
         assertTrue(launcher.requests.isEmpty())
+    }
+
+    @Test
+    fun cancellationDuringLaunchRethrowsWithoutReportingFailureOrResumingQueuedWork() {
+        assertTrue(fill.request("app/a.kt", SummaryKind.FILE))
+        checkNotNull(fill.requestOwned("app/b.kt", SummaryKind.FILE))
+        assertTrue(fill.request("docs/c.md", SummaryKind.FILE))
+        val observedPending = mutableListOf<Boolean>()
+        onChanged = { observedPending += fill.pending("app/b.kt", SummaryKind.FILE) }
+        launcher.cancelOnLaunch = true
+        val thrown = runCatching { launcher.finish() }.exceptionOrNull()
+        assertTrue(thrown is CancellationException)
+        assertTrue(failures.isEmpty())
+        assertEquals(1, launcher.requests.size)
+        assertFalse(fill.pending("app/b.kt", SummaryKind.FILE))
+        assertTrue(fill.pending("docs/c.md", SummaryKind.FILE))
+        assertTrue(observedPending.isNotEmpty())
+        assertFalse(observedPending.last())
     }
 }

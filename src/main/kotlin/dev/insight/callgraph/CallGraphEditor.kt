@@ -28,6 +28,7 @@ import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import dev.insight.core.describeFailure
+import dev.insight.knowledge.ide.ProjectPaths
 import dev.insight.core.runCatchingReported
 import dev.insight.entrypoints.EntryPointLens
 import dev.insight.entrypoints.EntryPointService
@@ -181,7 +182,7 @@ private class CallGraphPanel(private val project: Project, private var root: Sma
 
     private fun decorateEntryPoints() {
         canvas.decorate(result?.graph?.let {
-            EntryPointLens.decorate(GraphDecorations.NONE, it, entryPoints.entryPoints.value, project.basePath)
+            EntryPointLens.decorate(GraphDecorations.NONE, it, entryPoints.entryPoints.value, ProjectPaths.rootPaths(project))
         } ?: GraphDecorations.NONE)
     }
 

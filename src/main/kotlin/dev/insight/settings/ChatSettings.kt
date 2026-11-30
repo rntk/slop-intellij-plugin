@@ -21,12 +21,15 @@ import dev.insight.core.ApiTrafficLog
 import dev.insight.core.http.apiUri
 import dev.insight.decisions.DEFAULT_DECISIONS_URL
 import dev.insight.decisions.DecisionsClient
+import dev.insight.llm.CompletionFn
 import dev.insight.llm.LlmClient
 import dev.insight.llm.LlmConfiguration
 import dev.insight.llm.LlmProvider
 import java.time.Duration
 import java.util.Optional
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Shared by chat and background analyses. Settings hold any number of named [ModelState]s, several of one provider included,
@@ -156,6 +159,15 @@ class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State())
     fun createClient(modelId: String? = ChatModelSelection.current()): LlmClient {
         val model = state.model(modelId) ?: throw IllegalStateException("No LLM model is configured. Add one in Insight Chat settings.")
         return model.configuration().createClient(apiKey(model), ApiLogs.llm)
+    }
+
+    /**
+     * A completion function that may be built on any thread, including the EDT: the model is resolved now, as in
+     * [createClient], but the client is created on IO at the first call and then reused.
+     */
+    fun deferredCompletion(modelId: String? = ChatModelSelection.current()): CompletionFn {
+        val client = lazy { createClient(modelId) }
+        return { request -> withContext(Dispatchers.IO) { client.value }.complete(request) }
     }
 
     /** The configuration in effect: the running chat turn's selected model, else the default model. */

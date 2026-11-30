@@ -6,10 +6,12 @@ import dev.insight.core.Hashing
 import dev.insight.core.PsiLines
 import dev.insight.graph.CallGraphResult
 import dev.insight.graph.RelationKind
+import dev.insight.knowledge.ide.ProjectPaths
 
 /** Copy source under a background read action; never retain PSI in a conversation snapshot. */
 internal fun scopedChartContext(project: Project, result: CallGraphResult, revision: Int, target: FlowChatTarget): String {
     val ids = (listOfNotNull(target.owner) + target.nodes).distinct().take(7)
+    val roots = ProjectPaths.rootPaths(project)
     val sources = ids.map { id ->
         val node = result.graph.nodes[id]
         val element = result.pointers.getOrNull(id)?.element?.takeIf { it.isValid }
@@ -19,7 +21,7 @@ internal fun scopedChartContext(project: Project, result: CallGraphResult, revis
         val limit = if (id == target.owner) 4000 else 2000
         chartNodeData(node) + mapOf(
             "file_name" to file?.name,
-            "project_path" to node.filePath?.let { path -> project.basePath?.let { path.removePrefix("$it/") } ?: path },
+            "project_path" to node.filePath?.let { ProjectPaths.relativeToRoots(it, roots) },
             "language" to file?.language?.id,
             "start_line" to range?.let { file?.let { f -> PsiLines.lineOf(f, it.startOffset) + 1 } },
             "end_line" to range?.let { file?.let { f -> PsiLines.lineOf(f, (it.endOffset - 1).coerceAtLeast(it.startOffset)) + 1 } },
@@ -56,8 +58,7 @@ internal fun declarationSource(project: Project, result: CallGraphResult, id: In
     val range = element.textRange ?: return null
     val first = PsiLines.lineOf(file, range.startOffset)
     val last = PsiLines.lineOf(file, (range.endOffset - 1).coerceAtLeast(range.startOffset))
-    val path = (result.graph.nodes.getOrNull(id)?.filePath ?: file.virtualFile?.path ?: file.name)
-        .let { path -> project.basePath?.let { path.removePrefix("$it/") } ?: path }
+    val path = ProjectPaths.relative(project, result.graph.nodes.getOrNull(id)?.filePath ?: file.virtualFile?.path ?: file.name)
     return DeclarationSource(path, first + 1, (first..last).map { line ->
         document.getText(com.intellij.openapi.util.TextRange(document.getLineStartOffset(line), document.getLineEndOffset(line)))
     })

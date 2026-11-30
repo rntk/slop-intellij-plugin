@@ -28,6 +28,7 @@ import dev.insight.graph.CallGraphResult
 import dev.insight.graph.FlowStart
 import dev.insight.graph.GraphDecorations
 import dev.insight.graph.NodeDecoration
+import dev.insight.knowledge.ide.ProjectPaths
 import dev.insight.graph.RelationKind
 import dev.insight.graph.Section
 import dev.insight.graph.SymbolKind
@@ -93,7 +94,8 @@ internal class ApplicationFlowsPanel(
             status.text = "Click Refresh to build the application graph, then choose an entrypoint."
             return
         }
-        val choices = built.graph.nodes.mapNotNull { it.manualFlowEntryPoint(project.basePath) }
+        val roots = ProjectPaths.rootPaths(project)
+        val choices = built.graph.nodes.mapNotNull { it.manualFlowEntryPoint(roots) }
             .sortedWith(compareBy({ it.title }, { it.path }, { it.line })).map(::ManualChoice)
         if (choices.isEmpty()) {
             status.text = "No project functions found in the graph. Click Refresh to rebuild it."

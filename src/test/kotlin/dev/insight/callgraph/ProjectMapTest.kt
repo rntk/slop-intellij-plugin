@@ -103,4 +103,14 @@ class ProjectMapTest {
         assertEquals(chartProjectMap(big, 1, 0, data), chartProjectMap(big, 1, 0, data))
         assertTrue(chartProjectMap(big, 1, 0, data).length < 12_000)
     }
+
+    @Test fun `projectRoots strips multiple content roots when grouping areas`() {
+        val multi = CallGraph(listOf(
+            CallGraphNode(0, "a", "com.acme.orders.A", "A.kt:1", 0, true, filePath = "/p/src/main/kotlin/com/acme/orders/A.kt"),
+            CallGraphNode(1, "b", "com.acme.billing.B", "B.kt:1", 0, true, filePath = "/extra/src/main/kotlin/com/acme/billing/B.kt"),
+        ), emptySet(), false)
+        val json = map(ProjectMapData(projectRoots = listOf("/p", "/extra")), graph = multi)
+        assertEquals("com/acme", json["common_prefix"].asString)
+        assertEquals(listOf("com/acme/billing", "com/acme/orders"), json.areas().map { it["area"].asString })
+    }
 }

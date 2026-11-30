@@ -10,6 +10,7 @@ import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.*
 import com.intellij.psi.util.PsiTreeUtil
 import dev.insight.graph.RelationKind
+import dev.insight.knowledge.ide.ProjectPaths
 
 /** Read action only. [unit] of [schematic], as the file is now. */
 internal fun schematicGapSource(project: Project, schematic: Schematic, unit: GapUnit): GapSource =
@@ -29,7 +30,7 @@ internal fun schematicGapSource(project: Project, file: VirtualFile, firstLine: 
     val start = document.getLineStartOffset(unit.first)
     val end = document.getLineEndOffset(unit.last)
     val selected = TextRange(start, end)
-    val path = file.path.removePrefix(project.basePath?.trimEnd('/')?.plus('/') ?: "")
+    val path = ProjectPaths.relative(project, file.path)
 
     val facts = linkedSetOf("Language: ${psi.language.displayName}")
     fun describe(element: PsiElement): String? {
@@ -67,9 +68,10 @@ internal fun schematicGapSource(project: Project, file: VirtualFile, firstLine: 
                 for (target in resolveTargets(reference).take(2)) {
                     val description = describe(target) ?: continue
                     val targetFile = target.containingFile?.virtualFile
-                    val location = targetFile?.let {
-                        val base = project.basePath?.trimEnd('/')?.plus('/')
-                        if (base != null && it.path.startsWith(base)) it.path.removePrefix(base) else it.name
+                    // Outside the project directory (libraries, attached roots), the bare name keeps absolute paths out of the prompt.
+                    val location = targetFile?.let { file ->
+                        val absolute = file.path.replace('\\', '/')
+                        ProjectPaths.relative(project, file.path).takeIf { it != absolute } ?: file.name
                     }
                     facts += "Reference ${reference.canonicalText.take(120)}: $description" +
                         (location?.let { " ($it)" } ?: "")

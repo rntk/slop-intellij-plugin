@@ -1,7 +1,6 @@
 package dev.insight.review.ui
 
-import com.intellij.ide.ui.LafManagerListener
-import com.intellij.openapi.application.ApplicationManager
+import dev.insight.ui.onThemeChange
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.project.Project
@@ -422,8 +421,7 @@ internal class ChangeSummaryTreePanel(
         name = "summary-link-tree"; background = UIUtil.getListBackground(); installNavigation(); rebuild()
         installReviewPresentationUpdate(this) { restyle(); repaint() }
         // Labels embed the help color in their HTML, so restyle them after a theme switch.
-        ApplicationManager.getApplication()?.messageBus?.connect(this)
-            ?.subscribe(LafManagerListener.TOPIC, LafManagerListener { restyle(); repaint() })
+        onThemeChange(this) { restyle(); repaint() }
     }
 
     /** Reviewed parts and branches dim; the marks are read live, so the tree keeps its folds and viewport. */

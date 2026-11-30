@@ -1,8 +1,10 @@
 package dev.insight.callgraph
 
+import dev.insight.ui.childSupervisorScope
 import com.intellij.ui.components.JBCheckBox
 import dev.insight.InsightBundle
 import dev.insight.context.showElementContext
+import dev.insight.knowledge.ide.ProjectPaths
 
 import com.google.gson.Gson
 import com.intellij.openapi.Disposable
@@ -21,6 +23,7 @@ import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.ui.ComboBox
+import com.intellij.openapi.ui.MessageDialogBuilder
 import com.intellij.openapi.ui.Messages
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.pom.Navigatable
@@ -110,8 +113,14 @@ internal class FlowChartPanel(
     private val colorBy = ComboBox(ColorBy.entries.toTypedArray()).apply { selectedItem = ColorBy.DOMAIN }
     private val flowChoice = flowChoiceControl()
     private val addFlowButton = JButton("Add flow")
-    private val previousStep = JButton("◀").apply { toolTipText = "Previous chart step" }
-    private val nextStep = JButton("▶").apply { toolTipText = "Next chart step" }
+    private val previousStep = JButton("◀").apply {
+        toolTipText = "Previous chart step"
+        accessibleContext.accessibleName = "Previous chart step"
+    }
+    private val nextStep = JButton("▶").apply {
+        toolTipText = "Next chart step"
+        accessibleContext.accessibleName = "Next chart step"
+    }
     private val callsButton = JButton("Show calls")
     private val callersButton = JButton("Show callers")
     private val removeButton = JButton("Remove column")
@@ -129,7 +138,7 @@ internal class FlowChartPanel(
     private data class ChartMatch(val node: Int? = null, val region: String? = null, val name: String)
     private var matches: List<ChartMatch> = emptyList()
     private var chatRevision = 0
-    private val chatScope = CoroutineScope(service.scope.coroutineContext + SupervisorJob(service.scope.coroutineContext[Job]))
+    private val chatScope = service.scope.childSupervisorScope()
     /** The chat sessions of this chart; a restore point only undoes the latest chat change and never across a rebuild. */
     private val restoreGroup = ChartRestorePoint.Group { chatRevision }
 
@@ -196,10 +205,21 @@ internal class FlowChartPanel(
 
     private fun askSaveTour() {
         val story = flowCanvas.story ?: return
-        val name = Messages.showInputDialog(this, "Tour name:", "Save Tour", null, story.title.take(SavedTour.MAX_NAME), null)
-            ?.trim()?.takeIf { it.isNotEmpty() } ?: return
-        if (tours.find(name) != null && Messages.showYesNoDialog(this,
-                "Replace the saved tour \"$name\"?", "Save Tour", null) != Messages.YES) return
+        val name = Messages.showInputDialog(
+            this,
+            InsightBundle.message("dialog.tour.save.prompt"),
+            InsightBundle.message("dialog.tour.save.title"),
+            null,
+            story.title.take(SavedTour.MAX_NAME),
+            null,
+        )?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        if (tours.find(name) != null &&
+            !MessageDialogBuilder.yesNo(
+                InsightBundle.message("dialog.tour.save.title"),
+                InsightBundle.message("dialog.tour.replace.message", name),
+                null,
+            ).ask(this)
+        ) return
         saveTour(name)
     }
 
@@ -222,24 +242,37 @@ internal class FlowChartPanel(
                     }
                 })
                 add(item("Rename…") {
-                    Messages.showInputDialog(this@FlowChartPanel, "New name:", "Rename Tour", null, tour.name, null)?.let { name ->
+                    Messages.showInputDialog(
+                        this@FlowChartPanel,
+                        InsightBundle.message("dialog.tour.rename.prompt"),
+                        InsightBundle.message("dialog.tour.rename.title"),
+                        null,
+                        tour.name,
+                        null,
+                    )?.let { name ->
                         if (!tours.rename(tour.name, name)) status.text = "Could not rename: the name is empty or already used."
                     }
                 })
                 add(item("Delete") {
-                    if (Messages.showYesNoDialog(this@FlowChartPanel, "Delete the saved tour \"${tour.name}\"?", "Delete Tour", null) == Messages.YES)
+                    if (MessageDialogBuilder.yesNo(
+                            InsightBundle.message("dialog.tour.delete.title"),
+                            InsightBundle.message("dialog.tour.delete.message", tour.name),
+                            null,
+                        ).ask(this@FlowChartPanel)
+                    ) {
                         tours.delete(tour.name)
+                    }
                 })
                 addSeparator()
                 add(item("Copy as Markdown") {
-                    CopyPasteManager.getInstance().setContents(java.awt.datatransfer.StringSelection(tourMarkdown(tour, project.basePath)))
+                    CopyPasteManager.getInstance().setContents(java.awt.datatransfer.StringSelection(tourMarkdown(tour, ProjectPaths.rootPaths(project))))
                     status.text = "Copied tour \"${tour.name}\" as Markdown."
                 })
                 add(item("Export as Markdown…") {
                     val target = FileChooserFactory.getInstance().createSaveFileDialog(
                         FileSaverDescriptor("Export Tour", "Save the tour as Markdown", "md"), project)
                         .save(tour.name.replace(Regex("[^A-Za-z0-9._-]+"), "-").trim('-').ifEmpty { "tour" } + ".md") ?: return@item
-                    val text = tourMarkdown(tour, project.basePath)
+                    val text = tourMarkdown(tour, ProjectPaths.rootPaths(project))
                     chatScope.launch(Dispatchers.EDT) {
                         runCatchingReported(thisLogger(), "Could not export chart tour") {
                             withBackgroundProgress(project, "Exporting chart tour", cancellable = false) {
@@ -337,7 +370,7 @@ internal class FlowChartPanel(
                         "current_chart" to com.google.gson.JsonParser.parseString(current)))
                 }
             }
-            val scope = CoroutineScope(chatScope.coroutineContext + SupervisorJob(chatScope.coroutineContext[Job]))
+            val scope = chatScope.childSupervisorScope()
             val panel = ChatPanel(project,
                 ChatSession(project, scope, ChartChatBackendFactory(project, context)), chartMode = true,
                 scopeLabel = "${target.kind}: ${target.label.orEmpty().take(100)}")
@@ -349,6 +382,7 @@ internal class FlowChartPanel(
                 add(JLabel(title))
                 add(JButton("×").apply {
                     toolTipText = "Close scoped chat"
+                    accessibleContext.accessibleName = "Close scoped chat"
                     addActionListener {
                         scopedChats.remove(panel)?.cancel()
                         Disposer.dispose(panel)
@@ -364,8 +398,14 @@ internal class FlowChartPanel(
 
     private val storyTitle = JLabel().apply { font = font.deriveFont(java.awt.Font.BOLD) }
     private val storyPosition = JLabel()
-    private val storyPrevious = JButton("◀").apply { toolTipText = "Previous beat (Page Up or Alt+Left on the chart)" }
-    private val storyNext = JButton("▶").apply { toolTipText = "Next beat (Page Down or Alt+Right on the chart)" }
+    private val storyPrevious = JButton("◀").apply {
+        toolTipText = "Previous beat (Page Up or Alt+Left on the chart)"
+        accessibleContext.accessibleName = "Previous beat"
+    }
+    private val storyNext = JButton("▶").apply {
+        toolTipText = "Next beat (Page Down or Alt+Right on the chart)"
+        accessibleContext.accessibleName = "Next beat"
+    }
     private val storyCaption = com.intellij.ui.components.JBTextArea().apply {
         isEditable = false
         lineWrap = true
@@ -402,6 +442,7 @@ internal class FlowChartPanel(
         }, BorderLayout.CENTER)
         add(JButton("×").apply {
             toolTipText = "Close the story; the current beat stays on the chart"
+            accessibleContext.accessibleName = "Close story"
             addActionListener { flowCanvas.closeStory() }
         }, BorderLayout.EAST)
         isVisible = false
@@ -625,7 +666,7 @@ internal class FlowChartPanel(
         val colour = colorBy.selectedItem as ColorBy
         val made = flowLens?.takeIf { it.graph === built.graph && it.snapshot === snapshot && it.colorBy == colour }
             ?: lens<FlowLensFor?>(null) { FlowLensFor(built.graph, snapshot, colour, FlowChartLens(snapshot, built.graph, colour,
-                EntryPointLens.decorate(GraphDecorations.NONE, built.graph, entryPoints.entryPoints.value, project.basePath))) }
+                EntryPointLens.decorate(GraphDecorations.NONE, built.graph, entryPoints.entryPoints.value, ProjectPaths.rootPaths(project)))) }
         flowLens = made
         if (made == null) flowCanvas.show(null, "Could not draw the flow chart.")
         else lens(Unit) { flowCanvas.show(made.lens.source(callSites, stepFacts, regionPlans)) }

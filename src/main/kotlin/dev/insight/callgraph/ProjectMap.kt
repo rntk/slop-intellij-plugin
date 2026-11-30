@@ -4,6 +4,7 @@ import com.google.gson.Gson
 import dev.insight.graph.CallGraph
 import dev.insight.graph.CallGraphNode
 import dev.insight.graph.SymbolKind
+import dev.insight.knowledge.ide.ProjectPaths
 
 /** An entry point on the project map: discovered (with its title and kind) or judged by enrichment. */
 data class MapEntryPoint(val node: Int, val title: String, val kind: String, val source: String)
@@ -21,6 +22,7 @@ data class ProjectMapData(
     val effects: ((Int) -> Set<String>?)? = null,
     val summary: ((Int) -> String?)? = null,
     val basePath: String? = null,
+    val projectRoots: List<String> = emptyList(),
 )
 
 /**
@@ -29,7 +31,9 @@ data class ProjectMapData(
  * their own areas. An area is the deepest directory prefix shared by all non-test functions plus one level: the shared
  * prefix is organisational (`com/acme/app`), and the first level below it is where a project names its modules.
  */
-internal class ProjectAreas(graph: CallGraph, basePath: String?) {
+internal class ProjectAreas(graph: CallGraph, projectRoots: Collection<String>) {
+    constructor(graph: CallGraph, basePath: String?) : this(graph, listOfNotNull(basePath))
+
     val functions = graph.nodes.filter { it.inProject && it.kind == SymbolKind.FUNCTION }
     val prefix: List<String>
     val areaOf: Map<Int, String>
@@ -39,7 +43,7 @@ internal class ProjectAreas(graph: CallGraph, basePath: String?) {
     private class Place(val dirs: List<String>, val logical: List<String>, val test: Boolean)
 
     init {
-        val places = functions.associate { node -> node.id to node.filePath?.let { place(it, basePath) } }
+        val places = functions.associate { node -> node.id to node.filePath?.let { place(it, projectRoots) } }
         val main = places.values.filterNotNull().filter { !it.test }.ifEmpty { places.values.filterNotNull() }
         prefix = main.map { it.logical }.reduceOrNull { a, b -> a.zip(b).takeWhile { (x, y) -> x == y }.map { it.first } }.orEmpty()
         areaOf = places.mapValues { (_, place) ->
@@ -50,8 +54,8 @@ internal class ProjectAreas(graph: CallGraph, basePath: String?) {
             .mapValues { (_, dirs) -> dirs.distinct().sortedBy { it.length } }
     }
 
-    private fun place(path: String, basePath: String?): Place {
-        val relative = path.replace('\\', '/').let { p -> basePath?.replace('\\', '/')?.let { p.removePrefix("$it/") } ?: p }
+    private fun place(path: String, projectRoots: Collection<String>): Place {
+        val relative = ProjectPaths.relativeToRoots(path, projectRoots)
         val dirs = relative.split('/').filter { it.isNotEmpty() }.dropLast(1)
         var test = false
         val src = dirs.indexOf("src")
@@ -82,7 +86,7 @@ internal class ProjectAreas(graph: CallGraph, basePath: String?) {
  * sections are on offset 0. PSI-free and safe off the EDT on an immutable graph.
  */
 internal fun chartProjectMap(graph: CallGraph, revision: Int, offset: Int, data: ProjectMapData): String {
-    val areas = ProjectAreas(graph, data.basePath)
+    val areas = ProjectAreas(graph, data.projectRoots.ifEmpty { listOfNotNull(data.basePath) })
     val byArea = areas.functions.groupBy { areas.areaOf.getValue(it.id) }
     val order = byArea.entries.sortedWith(compareByDescending<Map.Entry<String, List<CallGraphNode>>> { it.value.size }.thenBy { it.key })
         .map { it.key }

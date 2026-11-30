@@ -19,8 +19,8 @@ import com.intellij.openapi.fileEditor.*
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.UserDataHolderBase
-import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
+import dev.insight.knowledge.ide.ProjectPaths
 import com.intellij.testFramework.LightVirtualFile
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.ActionLink
@@ -117,8 +117,9 @@ private class SourceChainEditor(private val project: Project, private val file: 
 
     private fun resolve(location: SourceChainLocation): VirtualFile? = location.file?.takeIf { it.isValid && !it.isDirectory }
         ?: location.path.takeIf { it.isNotBlank() }?.let { path ->
-            val absolute = if (path.startsWith("/")) path else project.basePath?.let { "$it/$path" } ?: path
-            LocalFileSystem.getInstance().findFileByPath(absolute)?.takeUnless { it.isDirectory }
+            ReadAction.compute<VirtualFile?, RuntimeException> {
+                ProjectPaths.findRelativeOrAbsolute(project, path)?.takeUnless { it.isDirectory }
+            }
         }
 
     private inner class Column(index: Int, private val step: SourceChainLocation) : JPanel(BorderLayout(0, JBUI.scale(4))) {

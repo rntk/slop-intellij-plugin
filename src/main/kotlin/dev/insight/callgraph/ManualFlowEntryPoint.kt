@@ -7,12 +7,18 @@ import dev.insight.graph.SymbolKind
 import java.nio.file.Path
 
 /** Keep source coordinates, rather than graph ids, so the choice survives graph rebuilds. */
-internal fun CallGraphNode.manualFlowEntryPoint(projectPath: String?): EntryPoint? {
-    if (!inProject || kind != SymbolKind.FUNCTION || projectPath == null || filePath == null) return null
+internal fun CallGraphNode.manualFlowEntryPoint(projectPath: String?): EntryPoint? =
+    manualFlowEntryPoint(listOfNotNull(projectPath))
+
+/** Keep source coordinates, rather than graph ids, matching the first containing root in [projectRoots]. */
+internal fun CallGraphNode.manualFlowEntryPoint(projectRoots: Collection<String>): EntryPoint? {
+    if (!inProject || kind != SymbolKind.FUNCTION || projectRoots.isEmpty() || filePath == null) return null
     val line = location.substringAfterLast(':').toIntOrNull()?.takeIf { it > 0 } ?: return null
-    val base = Path.of(projectPath.replace('\\', '/')).normalize()
     val file = Path.of(filePath.replace('\\', '/')).normalize()
-    if (!file.startsWith(base)) return null
+    val base = projectRoots.asSequence()
+        .filter { it.isNotBlank() }
+        .map { Path.of(it.replace('\\', '/')).normalize() }
+        .firstOrNull { file.startsWith(it) } ?: return null
     return EntryPoint(
         path = base.relativize(file).toString().replace('\\', '/'),
         line = line,

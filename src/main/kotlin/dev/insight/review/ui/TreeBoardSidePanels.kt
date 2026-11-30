@@ -94,6 +94,7 @@ internal class TreeBoardSummaryPanel(
     private val resetPositionButton = JButton(AllIcons.General.Reset).apply {
         name = "charts-tree-summary-reset-position"
         toolTipText = "Reset summary card to default position"
+        accessibleContext.accessibleName = toolTipText
         isFocusable = false
         isBorderPainted = false
         isContentAreaFilled = false
@@ -107,6 +108,7 @@ internal class TreeBoardSummaryPanel(
     private val closeButton = JButton(AllIcons.Actions.Close).apply {
         name = "charts-tree-summary-close"
         toolTipText = "Hide summary card"
+        accessibleContext.accessibleName = toolTipText
         isFocusable = false
         isBorderPainted = false
         isContentAreaFilled = false

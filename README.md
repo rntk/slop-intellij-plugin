@@ -35,6 +35,12 @@ Run tests, package the plugin, and verify its structure:
 ./gradlew test buildPlugin verifyPluginStructure
 ```
 
+Before every release, also run the Plugin Verifier (`./build.sh release` in agent containers). With the open-ended compatibility range it is the main protection against binary incompatibilities with newer IDEs; it downloads several IDEs:
+
+```sh
+./gradlew test buildPlugin verifyPluginStructure verifyPlugin
+```
+
 For containerized builds and checks without a local toolchain, use the Docker helper (coding agents running in `.code_agents/` containers use `./build.sh` instead; see [AGENTS.md](AGENTS.md)):
 
 ```sh

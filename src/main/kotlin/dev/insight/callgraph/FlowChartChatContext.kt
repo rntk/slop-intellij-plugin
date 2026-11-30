@@ -17,6 +17,7 @@ import dev.insight.graph.CallGraphResult
 import dev.insight.graph.FlowRegion
 import dev.insight.graph.SourceSite
 import dev.insight.graph.SymbolKind
+import dev.insight.knowledge.ide.ProjectPaths
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -227,8 +228,9 @@ internal open class FlowChartChatContext(private val host: FlowChartHost) :
     /** Discovery, enrichment and flow selector data for [chartProjectMap]; PSI-free, safe off the EDT. */
     private fun projectMapData(graph: CallGraph, lens: FlowChartLens?): ProjectMapData {
         fun function(node: CallGraphNode) = node.inProject && node.kind == SymbolKind.FUNCTION
+        val roots = ProjectPaths.rootPaths(project)
         val discovered = entryPoints.entryPoints.value.flatMap { entry ->
-            EntryPointLens.targets(graph, entry, project.basePath).filter(::function)
+            EntryPointLens.targets(graph, entry, roots).filter(::function)
                 .map { MapEntryPoint(it.id, entry.title, entry.kind.label, "discovery") }
         }
         val judged = lens?.takeIf { it.knowsEntryPoints }?.let { l ->
@@ -240,7 +242,8 @@ internal open class FlowChartChatContext(private val host: FlowChartHost) :
         return ProjectMapData(if (discovered.isEmpty() && judged == null) null else (discovered + judged.orEmpty()).distinctBy { it.node },
             lens?.flows?.map { MapFlow(it.name, it.description, it.entry, it.nodes.size) },
             lens?.takeIf { enriched }?.let { l -> { id: Int -> l.effectsOf(id)?.own } },
-            lens?.summaries?.takeIf { it.isNotEmpty() }?.let { s -> { id: Int -> s[id]?.label } }, project.basePath)
+            lens?.summaries?.takeIf { it.isNotEmpty() }?.let { s -> { id: Int -> s[id]?.label } },
+            projectRoots = roots)
     }
 
     override suspend fun listTours(): String = withContext(Dispatchers.EDT) { tourListData(tours.tours) }

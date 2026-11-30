@@ -80,7 +80,8 @@ internal class ErrorHandlingAnalyzer(private val project: Project) {
         if (side == ErrorHandlingSide.AFTER && absolutePath.isNotEmpty()) {
             val live = LocalFileSystem.getInstance().findFileByPath(absolutePath)
                 ?.let { PsiManager.getInstance(project).findFile(it) }
-                ?.takeIf { it.text == text && CallGraphAnalyzer.isInProject(project, it) }
+                // textMatches compares against the PSI tree without building the full file text.
+                ?.takeIf { it.textMatches(text) && CallGraphAnalyzer.isInProject(project, it) }
             if (live != null) return live
         }
         return PsiFileFactory.getInstance(project).createFileFromText(path.substringAfterLast('/'), fileType, text)

@@ -96,7 +96,10 @@ internal class ReviewTabsController<T : ReviewTab<*, *>>(
             override fun mouseClicked(e: MouseEvent) {
                 if (e.button != MouseEvent.BUTTON1 || e.clickCount != 2) return
                 val info = tabs.findInfo(e) ?: return
-                val renamed = Messages.showInputDialog(project, "Tab name:", "Rename Review Tab",
+                val renamed = Messages.showInputDialog(
+                    project,
+                    InsightBundle.message("dialog.review.tab.rename.prompt"),
+                    InsightBundle.message("dialog.review.tab.rename.title"),
                     null, info.text, null)?.trim()?.takeIf { it.isNotEmpty() } ?: return
                 info.setText(renamed)
                 info.setTooltipText("$renamed · Double-click to rename")

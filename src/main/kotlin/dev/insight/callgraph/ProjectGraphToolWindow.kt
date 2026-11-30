@@ -3,6 +3,7 @@ package dev.insight.callgraph
 import com.intellij.ui.components.JBCheckBox
 import dev.insight.InsightBundle
 import dev.insight.context.showElementContext
+import dev.insight.knowledge.ide.ProjectPaths
 
 import com.intellij.codeInsight.hint.HintManager
 import com.intellij.openapi.Disposable
@@ -207,23 +208,23 @@ class ProjectGraphToolWindowFactory : ToolWindowFactory, DumbAware {
     override fun createToolWindowContent(project: Project, toolWindow: ToolWindow) {
         // The panels coordinate through APPLICATION_GRAPH_TOPIC, so they are created independently of each other.
         val panel = ProjectGraphPanel(project)
-        val content = ContentFactory.getInstance().createContent(panel, "Application Graph", false)
+        val content = ContentFactory.getInstance().createContent(panel, InsightBundle.message("toolwindow.tab.application.graph"), false)
         content.setDisposer(panel)
         toolWindow.contentManager.addContent(content)
         val chart = FlowChartPanel(project)
-        val chartContent = ContentFactory.getInstance().createContent(chart, "Flow Chart", false)
+        val chartContent = ContentFactory.getInstance().createContent(chart, InsightBundle.message("toolwindow.tab.flow.chart"), false)
         chartContent.setDisposer(chart)
         toolWindow.contentManager.addContent(chartContent)
         val reading = CanvasPanel(project)
-        val canvasContent = ContentFactory.getInstance().createContent(reading, "Canvas", false)
+        val canvasContent = ContentFactory.getInstance().createContent(reading, InsightBundle.message("toolwindow.tab.canvas"), false)
         canvasContent.setDisposer(reading)
         toolWindow.contentManager.addContent(canvasContent)
         val entryPoints = EntryPointsPanel(project)
-        val entryContent = ContentFactory.getInstance().createContent(entryPoints, "Entry Points", false)
+        val entryContent = ContentFactory.getInstance().createContent(entryPoints, InsightBundle.message("toolwindow.tab.entry.points"), false)
         entryContent.setDisposer(entryPoints)
         toolWindow.contentManager.addContent(entryContent)
         val flows = ApplicationFlowsPanel(project)
-        val flowsContent = ContentFactory.getInstance().createContent(flows, "Flows", false)
+        val flowsContent = ContentFactory.getInstance().createContent(flows, InsightBundle.message("toolwindow.tab.flows"), false)
         flowsContent.setDisposer(flows)
         toolWindow.contentManager.addContent(flowsContent)
         panel.refresh()
@@ -344,8 +345,16 @@ internal class ProjectGraphPanel(private val project: Project) : JPanel(BorderLa
             lensChanged()
         }
         for (control in listOf(hideTests, hideUtilities)) control.addActionListener { lensChanged() }
-        previousStep.apply { toolTipText = "Previous step of the flow"; addActionListener { stepFlow(-1) } }
-        nextStep.apply { toolTipText = "Next step of the flow"; addActionListener { stepFlow(1) } }
+        previousStep.apply {
+            toolTipText = "Previous step of the flow"
+            accessibleContext.accessibleName = toolTipText
+            addActionListener { stepFlow(-1) }
+        }
+        nextStep.apply {
+            toolTipText = "Next step of the flow"
+            accessibleContext.accessibleName = toolTipText
+            addActionListener { stepFlow(1) }
+        }
         search.addDocumentListener(object : DocumentAdapter() {
             override fun textChanged(e: DocumentEvent) { if (!updatingSearch) searchTimer.restart() }
         })
@@ -698,7 +707,7 @@ internal class ProjectGraphPanel(private val project: Project) : JPanel(BorderLa
         canvas.show(shown.graph, shown.weights, sections)
         val decorations = snapshot?.let { lens(GraphDecorations.NONE) { EnrichmentLens.decorate(it, tree.graph, shown, options) } } ?: GraphDecorations.NONE
         val withChanges = changes?.let { lens(decorations) { decorateDiff(decorations, shown, it) } } ?: decorations
-        canvas.decorate(EntryPointLens.decorate(withChanges, tree.graph, entryPoints.entryPoints.value, project.basePath, shown::shownId))
+        canvas.decorate(EntryPointLens.decorate(withChanges, tree.graph, entryPoints.entryPoints.value, ProjectPaths.rootPaths(project), shown::shownId))
         highlight()
         markMatches()
         val target = focus?.let(shown::shownId)
@@ -766,8 +775,18 @@ internal class ProjectGraphPanel(private val project: Project) : JPanel(BorderLa
     }
 
     fun openReport() {
-        val file = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(enrichment.reportPath) ?: return
-        FileEditorManager.getInstance(project).openFile(file, true)
+        service.scope.launch(Dispatchers.EDT) {
+            try {
+                val file = withContext(Dispatchers.IO) {
+                    LocalFileSystem.getInstance().refreshAndFindFileByNioFile(enrichment.reportPath)
+                }
+                if (disposed || project.isDisposed || file == null || !file.isValid) return@launch
+                FileEditorManager.getInstance(project).openFile(file, true)
+            } catch (e: Throwable) {
+                if (e is CancellationException || e is ControlFlowException) throw e
+                thisLogger().warn("Could not open enrichment report", e)
+            }
+        }
     }
 
     /** Double-click or Enter: groups expand or collapse in place; other symbols open in the editor. */

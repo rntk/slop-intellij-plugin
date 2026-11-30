@@ -62,6 +62,14 @@ intellijPlatform {
             untilBuild = provider { null }
         }
     }
+    signing {
+        certificateChain = providers.environmentVariable("CERTIFICATE_CHAIN")
+        privateKey = providers.environmentVariable("PRIVATE_KEY")
+        password = providers.environmentVariable("PRIVATE_KEY_PASSWORD")
+    }
+    publishing {
+        token = providers.environmentVariable("PUBLISH_TOKEN")
+    }
     pluginVerification {
         ides {
             current()
@@ -71,9 +79,13 @@ intellijPlatform {
                 channels = listOf(ProductRelease.Channel.RELEASE)
                 sinceBuild = "253"
             }
-            // Exercise the plugin in an IDE without the bundled Java and Kotlin plugins.
+            // Exercise the plugin in IDEs without the bundled Java and Kotlin plugins.
             latest {
                 types = listOf(IntelliJPlatformType.WebStorm)
+                channels = listOf(ProductRelease.Channel.RELEASE)
+            }
+            latest {
+                types = listOf(IntelliJPlatformType.PyCharm)
                 channels = listOf(ProductRelease.Channel.RELEASE)
             }
         }

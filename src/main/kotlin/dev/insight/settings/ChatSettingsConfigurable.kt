@@ -62,7 +62,7 @@ class ChatSettingsConfigurable internal constructor(
         // Load before exposing editable fields, but keep the credential store off the EDT.
         credentialLoadError = null
         try {
-            runCredentialOperation("Loading API keys") {
+            runCredentialOperation(InsightBundle.message("settings.keys.loading")) {
                 storedDecisionsApiKey = settings.decisionsApiKey.orEmpty()
                 for (model in state.models) storedApiKeys[model.credentialName] = settings.apiKey(model).orEmpty()
             }
@@ -71,10 +71,10 @@ class ChatSettingsConfigurable internal constructor(
             storedDecisionsApiKey = ""
             val message = if (failure is ProcessCanceledException || failure is CancellationException) {
                 LOG.info("API key loading was cancelled", failure)
-                "API key loading was cancelled. Close and reopen settings to retry."
+                InsightBundle.message("settings.keys.load.cancelled")
             } else {
                 LOG.warn("Could not load API keys", failure)
-                "Could not load API keys. Close and reopen settings to retry."
+                InsightBundle.message("settings.keys.load.failed")
             }
             credentialLoadError = message
             return panel { row { label(message) } }
@@ -83,55 +83,55 @@ class ChatSettingsConfigurable internal constructor(
         val editor = ModelListEditor().also { modelEditor = it }
         editor.reset(storedModels(), storedDefaultId())
         return panel {
-            group("API Concurrency") {
-                row("Max concurrent LLM requests:") {
+            group(InsightBundle.message("settings.group.concurrency")) {
+                row(InsightBundle.message("settings.concurrency.llm")) {
                     llmLimitField = intTextField(1..Int.MAX_VALUE)
                         .bindIntText({ state.maxConcurrentLlmRequests }, { state.maxConcurrentLlmRequests = it })
-                        .comment("Shared by all models, chats, and analyses across projects in this IDE. Individual jobs may use fewer requests.")
+                        .comment(InsightBundle.message("settings.concurrency.llm.comment"))
                         .validationOnApply { concurrencyLimitError(it.text)?.let { message -> error(message) } }
                         .component
                 }
-                row("Max concurrent Decisions requests:") {
+                row(InsightBundle.message("settings.concurrency.decisions")) {
                     decisionsLimitField = intTextField(1..Int.MAX_VALUE)
                         .bindIntText({ state.maxConcurrentDecisionRequests }, { state.maxConcurrentDecisionRequests = it })
-                        .comment("Separate limit for the Decisions API across projects. Changes apply immediately; running requests finish normally.")
+                        .comment(InsightBundle.message("settings.concurrency.decisions.comment"))
                         .validationOnApply { concurrencyLimitError(it.text)?.let { message -> error(message) } }
                         .component
                 }
             }
-            group("Decisions API") {
-                row("Context window (tokens):") {
+            group(InsightBundle.message("settings.group.decisions")) {
+                row(InsightBundle.message("settings.context.window")) {
                     decisionsContextField = intTextField(0..Int.MAX_VALUE)
                         .bindIntText({ state.decisionsContextWindowTokens }, { state.decisionsContextWindowTokens = it })
                         .validationOnApply { decisionsContextError(it.text)?.let { message -> error(message) } }
-                        .comment("Input limit supported by your server. 0 keeps existing budgets. Estimated at four serialized characters per token; the server enforces the actual limit. Applies to new jobs.")
+                        .comment(InsightBundle.message("settings.decisions.context.comment"))
                         .component
                 }
-                row("Server URL:") {
+                row(InsightBundle.message("settings.server.url")) {
                     decisionsUrlField = textField()
                         .bindText({ state.decisionsUrl.orEmpty() }, { state.decisionsUrl = it.trim() })
                         .columns(COLUMNS_LARGE)
-                        .comment("host:port or URL. Leave empty to use $DEFAULT_DECISIONS_URL.")
+                        .comment(InsightBundle.message("settings.decisions.url.comment", DEFAULT_DECISIONS_URL))
                         .validationOnApply { field ->
                             decisionsPairError(field.text, decisionsApiKeyField?.let { String(it.password) }.orEmpty())?.let { error(it) }
                         }
                         .component
                 }
-                row("API key:") {
+                row(InsightBundle.message("settings.api.key")) {
                     decisionsApiKeyField = passwordField()
                         .bindText({ decisionsApiKey }, { decisionsApiKey = it })
                         .columns(COLUMNS_LARGE)
-                        .comment("Optional for local servers. Stored in the IDE password safe.")
+                        .comment(InsightBundle.message("settings.decisions.api.key.comment"))
                         .validationOnApply { field ->
                             decisionsPairError(decisionsUrlField?.text.orEmpty(), String(field.password))?.let { error(it) }
                         }
                         .component
                 }
             }
-            group("LLM Models") {
-                row("Default model:") {
+            group(InsightBundle.message("settings.group.models")) {
+                row(InsightBundle.message("settings.default.model")) {
                     cell(editor.defaultChoice)
-                        .comment("Used by entry point discovery, enrichment, flow analysis, and new chats. Each chat can switch to another model and continue the same conversation.")
+                        .comment(InsightBundle.message("settings.default.model.comment"))
                 }
                 row {
                     cell(editor.component).align(AlignX.FILL)
@@ -194,7 +194,7 @@ class ChatSettingsConfigurable internal constructor(
         var savedDecisionsKey = false
         try {
             if (keysToSave.isNotEmpty() || saveDecisionsKey) {
-                runCredentialOperation("Saving API keys") {
+                runCredentialOperation(InsightBundle.message("settings.keys.saving")) {
                     keysToSave.forEach { (credential, key) ->
                         settings.setApiKey(credential, key)
                         savedKeys[credential] = key
@@ -212,7 +212,7 @@ class ChatSettingsConfigurable internal constructor(
             decisionsApiKey = storedDecisionsApiKey
             if (failure is ProcessCanceledException) throw failure
             if (failure is CancellationException) throw failure
-            throw ConfigurationException("Could not save API keys: ${failure.message ?: failure.javaClass.simpleName}")
+            throw ConfigurationException(InsightBundle.message("settings.keys.save.failed", failure.message ?: failure.javaClass.simpleName))
         }
         recordSaved(savedKeys)
         if (savedDecisionsKey) storedDecisionsApiKey = decisionsKey

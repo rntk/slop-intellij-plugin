@@ -4,7 +4,6 @@ import com.intellij.notification.Notification
 import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
-import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.application.EDT
@@ -60,6 +59,8 @@ import dev.insight.review.isExplainRequest
 import dev.insight.review.openReviewCanvas
 import dev.insight.review.textOf
 import dev.insight.review.typedExplainTarget
+import dev.insight.ui.REVIEW_SUMMARIES_NOTIFICATION_GROUP
+import dev.insight.ui.notifyWorkbench
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
@@ -404,22 +405,28 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         val targets = failure.targets.joinToString(limit = 3) { it.label }
         val remaining = if (failure.missingCount == 1) "1 summary still missing" else "${failure.missingCount} summaries still missing"
         logger<ReviewTab<*, *>>().warn("Summarizing $targets failed: ${failure.reason}")
-        val content = StringUtil.escapeXmlEntities("$targets · $remaining. ${failure.reason.take(500)}")
-        val notification = Notification("Insight Review Summaries", "Summary generation incomplete", content, NotificationType.WARNING)
-        notification.addAction(object : NotificationAction(InsightBundle.message("action.inline.retry")) {
-            override fun getActionUpdateThread() = ActionUpdateThread.EDT
+        notifyWorkbench(
+            project,
+            "Summary generation incomplete",
+            "$targets · $remaining. ${failure.reason.take(500)}",
+            NotificationType.WARNING,
+            REVIEW_SUMMARIES_NOTIFICATION_GROUP,
+        ) {
+            addAction(object : NotificationAction(InsightBundle.message("action.inline.retry")) {
+                override fun getActionUpdateThread() = ActionUpdateThread.EDT
 
-            override fun update(e: AnActionEvent) {
-                e.presentation.isEnabled = state.revision == revision && summariesAvailable
-            }
-
-            override fun actionPerformed(e: AnActionEvent, notification: Notification) {
-                if (state.revision == revision && summariesAvailable) {
-                    notification.expire()
-                    failure.targets.forEach { fillSummary(it.path, it.kind) }
+                override fun update(e: AnActionEvent) {
+                    e.presentation.isEnabled = state.revision == revision && summariesAvailable
                 }
-            }
-        }).notify(project)
+
+                override fun actionPerformed(e: AnActionEvent, notification: Notification) {
+                    if (state.revision == revision && summariesAvailable) {
+                        notification.expire()
+                        failure.targets.forEach { fillSummary(it.path, it.kind) }
+                    }
+                }
+            })
+        }
     }
 
     internal fun canFillSummary(path: String, kind: SummaryKind): Boolean = scopedSummaryFill.canFill(path, kind)

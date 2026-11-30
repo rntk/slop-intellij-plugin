@@ -109,8 +109,7 @@ internal class ProjectFiles(val project: Project) {
         return cached?.toString() ?: withContext(Dispatchers.IO) { VfsUtilCore.loadText(file) }
     }
 
-    private fun isPrivate(file: VirtualFile): Boolean =
-        ProjectDataPaths.isInternal(file.path) || file.canonicalPath?.let(ProjectDataPaths::isInternal) == true
+    private fun isPrivate(file: VirtualFile): Boolean = ProjectDataPaths.isInternal(file)
 
     companion object {
         const val MAX_FILE_BYTES = 2L * 1024 * 1024

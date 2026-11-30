@@ -1,11 +1,10 @@
 package dev.insight.knowledge.ide
 
-import com.intellij.openapi.fileTypes.FileTypeRegistry
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.GeneratedSourcesFilter
 import com.intellij.openapi.roots.ProjectFileIndex
-import com.intellij.openapi.vcs.changes.ChangeListManager
 import com.intellij.openapi.vfs.VirtualFile
+import dev.insight.core.ProjectFileIgnore
 
 /**
  * Decides with the project model whether a file or directory is knowledge material. The VFS does not honor excluded or
@@ -16,14 +15,13 @@ import com.intellij.openapi.vfs.VirtualFile
  */
 internal class ProjectContentFilter(private val project: Project) {
     private val index = ProjectFileIndex.getInstance(project)
-    private val changes = ChangeListManager.getInstance(project)
-    private val types = FileTypeRegistry.getInstance()
+    private val ignore = ProjectFileIgnore(project)
 
     fun accepts(file: VirtualFile): Boolean {
         if (!file.isValid || !ProjectPaths.contains(project, file)) return false
         if (isExcludedPath(ProjectPaths.relative(project, file), file.isDirectory)) return false
         if (!index.isInContent(file) || index.isExcluded(file)) return false
         if (index.isInGeneratedSources(file) || GeneratedSourcesFilter.isGeneratedSourceByAnyFilter(file, project)) return false
-        return !types.isFileIgnored(file) && !changes.isIgnoredFile(file)
+        return !ignore.isIgnored(file)
     }
 }

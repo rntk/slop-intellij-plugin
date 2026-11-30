@@ -1,16 +1,16 @@
 package dev.insight.canvas
 
-import com.intellij.notification.Notification
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import dev.insight.callgraph.CallGraphService
+import dev.insight.ui.CANVAS_SESSION_NOTIFICATION_GROUP
+import dev.insight.ui.notifyWorkbench
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -110,8 +110,7 @@ internal fun openFilesOnCanvas(project: Project, files: List<VirtualFile>, title
 internal fun openLinkedFilesOnCanvas(project: Project, files: List<CanvasLinkedFile>, title: String) {
     if (files.isEmpty()) return
     fun notify(text: String, type: NotificationType) {
-        if (project.isDisposed) return
-        Notification("Insight Canvas Session", "Canvas session: $title", text, type).notify(project)
+        notifyWorkbench(project, "Canvas session: $title", text, type, CANVAS_SESSION_NOTIFICATION_GROUP)
     }
     project.service<CallGraphService>().scope.launch(Dispatchers.EDT) {
         try {
@@ -124,14 +123,14 @@ internal fun openLinkedFilesOnCanvas(project: Project, files: List<CanvasLinkedF
             }
             openCanvasSessionTab(project, prepared.file)
             if (prepared.unavailable.isNotEmpty()) {
-                notify("Not shown: ${StringUtil.escapeXmlEntities(prepared.unavailable.joinToString(", "))}", NotificationType.INFORMATION)
+                notify("Not shown: ${prepared.unavailable.joinToString(", ")}", NotificationType.INFORMATION)
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
             if (e is ControlFlowException) throw e
             LOG.warn("Unable to open linked files on canvas", e)
-            notify("Unable to open these files on canvas: ${StringUtil.escapeXmlEntities(e.message ?: e.javaClass.simpleName)}", NotificationType.ERROR)
+            notify("Unable to open these files on canvas: ${e.message ?: e.javaClass.simpleName}", NotificationType.ERROR)
         }
     }
 }

@@ -22,7 +22,7 @@ import dev.insight.diff.reviewDiffCaret
 import dev.insight.diff.reviewDiffLocation
 import dev.insight.diff.REVIEW_DIFF_SESSION
 import dev.insight.diff.ReviewDiffSession
-import dev.insight.canvas.relativePath
+import dev.insight.knowledge.ide.ProjectPaths
 import dev.insight.review.ReviewCodeLocation
 import dev.insight.review.ReviewCodeNavigation
 import java.awt.Point
@@ -58,7 +58,7 @@ internal class PickContextAction : DumbAwareAction() {
             val element = if (file.isDirectory || DumbService.isDumb(project)) null else e.getData(CommonDataKeys.PSI_ELEMENT)
             prepareContextPicker(project, owner, RelativePoint(owner, Point(owner.width / 2, owner.height / 2))) {
                 if (!file.isValid) return@prepareContextPicker null
-                val path = if (file.path == project.basePath) "" else relativePath(project, file.path)
+                val path = ProjectPaths.relative(project, file.path)
                 if (file.isDirectory) {
                     val data = ContextData().put(ContextKeys.VIRTUAL_FILE, file)
                     val preview = file.children.joinToString("\n", limit = 250) { it.name + if (it.isDirectory) "/" else "" }

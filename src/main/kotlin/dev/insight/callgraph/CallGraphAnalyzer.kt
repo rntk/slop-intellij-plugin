@@ -15,7 +15,12 @@ import com.intellij.psi.util.PsiTreeUtil
 import dev.insight.core.PsiLines
 import dev.insight.graph.CallGraphNode
 
-/** PSI queries used by the call graph. Every function must be called inside a read action. */
+/**
+ * PSI queries used by the call graph. Call every function with read access.
+ * [callers] and [callees] also need smart mode for index searches and reference
+ * resolution. Coroutine callers should run those queries in
+ * [smartReadAction][com.intellij.openapi.application.smartReadAction].
+ */
 object CallGraphAnalyzer {
     private val supports get() = CallGraphLanguageSupport.EP_NAME.extensionList
 
@@ -32,6 +37,7 @@ object CallGraphAnalyzer {
         return null
     }
 
+    /** Resolves calls made by [function]. Requires read access in smart mode. */
     fun callees(function: PsiElement, includeLibraries: Boolean): List<PsiElement> {
         if (!function.isValid) return emptyList()
         val project = function.project
@@ -53,7 +59,7 @@ object CallGraphAnalyzer {
         return result.toList()
     }
 
-    /** Functions containing a reference to [function]; stops after [limit] distinct callers. */
+    /** Finds up to [limit] distinct callers of [function]. Requires read access in smart mode. */
     fun callers(function: PsiElement, limit: Int): List<PsiElement> {
         if (!function.isValid) return emptyList()
         val result = LinkedHashSet<PsiElement>()

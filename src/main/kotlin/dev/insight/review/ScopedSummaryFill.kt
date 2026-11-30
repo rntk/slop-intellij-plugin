@@ -159,10 +159,17 @@ internal class ScopedSummaryFill(
             launcher.launch(start, request, updated = { updated ->
                 if (run == runs && running === requests) { save(updated, ids); changed() }
             }, done = ::finish)
+        } catch (e: CancellationException) {
+            if (run == runs && running === requests) {
+                job = null
+                running = emptySet()
+                runningFiles = emptySet()
+                changed()
+            }
+            throw e
         } catch (e: Exception) {
             if (run != runs || running !== requests) throw e
             finish(Result.failure(e))
-            if (e is CancellationException) throw e
             return
         }
         // A launcher may report before it returns, and the next run may have started meanwhile.

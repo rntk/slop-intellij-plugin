@@ -169,6 +169,9 @@
                 icon="/icons/insight.svg">
             <add-to-group group-id="Insight.ContextMenu" anchor="last"/>
         </action>
+        <!-- Insight.ShowInSummaryTree, Insight.AddToFlowChart, Insight.OpenSideBySide and Insight.OpenCanvasSession
+             are deliberately in no group: they are for Find Action and keymap assignment. Menus reach the same
+             behaviour through the ContextActions in context/actions/ExploreActions.kt. -->
         <action id="Insight.ShowInSummaryTree" class="dev.insight.codereview.ShowInSummaryTreeAction"
                 icon="/icons/insight.svg">
         </action>

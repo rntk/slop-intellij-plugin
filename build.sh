@@ -13,6 +13,7 @@ Commands:
   build    Package the plugin and verify its structure
   check    Run tests, package the plugin, and verify its structure (default)
   verify   Run binary API compatibility checks (downloads additional IDEs)
+  release  Run check and verify; use before every release
   clean    Remove Gradle build output
   tasks    List all Gradle tasks
   gradle   Run arbitrary Gradle tasks supplied as arguments
@@ -48,6 +49,7 @@ case "$action" in
   build) set -- buildPlugin verifyPluginStructure "$@" ;;
   check) set -- test buildPlugin verifyPluginStructure "$@" ;;
   verify) set -- verifyPlugin "$@" ;;
+  release) set -- test buildPlugin verifyPluginStructure verifyPlugin "$@" ;;
   clean) set -- clean "$@" ;;
   tasks) set -- tasks --all "$@" ;;
   gradle)

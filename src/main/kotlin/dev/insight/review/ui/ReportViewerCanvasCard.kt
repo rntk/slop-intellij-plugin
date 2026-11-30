@@ -1,12 +1,11 @@
 package dev.insight.review.ui
 
+import dev.insight.ui.onThemeChange
 import com.intellij.ui.components.JBCheckBox
 import com.intellij.diff.DiffManager
 import com.intellij.icons.AllIcons
 import com.intellij.ide.BrowserUtil
-import com.intellij.ide.ui.LafManagerListener
 import com.intellij.openapi.Disposable
-import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.diagnostic.ControlFlowException
@@ -210,8 +209,7 @@ internal class ReportViewerCanvasCard(
 
     init {
         // Report HTML embeds theme colors as CSS, so re-render after a theme switch.
-        ApplicationManager.getApplication()?.messageBus?.connect(this)
-            ?.subscribe(LafManagerListener.TOPIC, LafManagerListener { rerenderForTheme() })
+        onThemeChange(this) { rerenderForTheme() }
     }
 
     private fun rerenderForTheme() {

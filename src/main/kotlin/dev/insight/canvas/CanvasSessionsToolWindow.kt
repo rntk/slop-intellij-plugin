@@ -1,13 +1,15 @@
 package dev.insight.canvas
 
+import dev.insight.ui.childSupervisorScope
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.EDT
+import com.intellij.openapi.application.readAction
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.ui.MessageDialogBuilder
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
@@ -18,12 +20,11 @@ import com.intellij.ui.components.JBList
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.content.ContentFactory
 import com.intellij.util.ui.JBUI
+import dev.insight.InsightBundle
 import dev.insight.callgraph.CallGraphService
+import dev.insight.knowledge.ide.ProjectPaths
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -32,7 +33,6 @@ import java.awt.FlowLayout
 import java.awt.event.HierarchyEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
-import java.nio.file.Path
 import javax.swing.DefaultListModel
 import javax.swing.JButton
 import javax.swing.JLabel
@@ -58,9 +58,7 @@ class CanvasSessionsToolWindowFactory : ToolWindowFactory, DumbAware {
 /** Project-wide saved sessions, with disk reads off the EDT and filename-only fuzzy filtering. */
 internal class CanvasSessionsPanel(private val project: Project) : JPanel(BorderLayout(JBUI.scale(4), JBUI.scale(4))), Disposable {
     private val store = CanvasSessionStore.forProject(project)
-    private val scope = project.service<CallGraphService>().scope.let {
-        CoroutineScope(it.coroutineContext + SupervisorJob(it.coroutineContext[Job]))
-    }
+    private val scope = project.service<CallGraphService>().scope.childSupervisorScope()
     internal val search = SearchTextField(false).apply {
         textEditor.emptyText.text = "Filter by file name"
         toolTipText = "Fuzzy search by root file name"
@@ -160,11 +158,12 @@ internal class CanvasSessionsPanel(private val project: Project) : JPanel(Border
 
     private fun deleteSelected() {
         val entry = list.selectedValue ?: return
-        val cards = if (entry.cards == 1) "1 card" else "${entry.cards} cards"
-        val answer = Messages.showYesNoDialog(project,
-            "Delete the canvas session \"${entry.title}\" of ${entry.rootPath} with $cards? Its summaries and chats are lost.",
-            "Delete Canvas Session", Messages.getQuestionIcon())
-        if (answer != Messages.YES) return
+        val cards = if (entry.cards == 1) InsightBundle.message("dialog.canvas.cards.one") else InsightBundle.message("dialog.canvas.cards.many", entry.cards.toString())
+        val confirmed = MessageDialogBuilder.yesNo(
+            InsightBundle.message("dialog.canvas.delete.title"),
+            InsightBundle.message("dialog.canvas.delete.of.message", entry.title, entry.rootPath, cards),
+        ).ask(project)
+        if (!confirmed) return
         // An open editor showing it would save it again on close, so that editor deletes it and switches away itself.
         if (discardOpenCanvasSession(project, entry.id)) {
             status.text = "Deleted ${entry.title}"
@@ -192,9 +191,9 @@ internal class CanvasSessionsPanel(private val project: Project) : JPanel(Border
                     return@launch
                 }
                 val source = withContext(Dispatchers.IO) {
-                    val path = Path.of(session.rootPath)
-                    val absolute = if (path.isAbsolute) path else project.basePath?.let { Path.of(it).resolve(path) }
-                    absolute?.let { LocalFileSystem.getInstance().refreshAndFindFileByNioFile(it) }
+                    readAction { ProjectPaths.findRelativeOrAbsolute(project, session.rootPath) }
+                        ?: ProjectPaths.resolveInRoots(session.rootPath, ProjectPaths.rootPaths(project))
+                            .firstNotNullOfOrNull { LocalFileSystem.getInstance().refreshAndFindFileByPath(it) }
                 }
                 status.text = when {
                     source == null || source.isDirectory != session.directoryInitialized -> "Session source is no longer available: ${session.rootPath}"

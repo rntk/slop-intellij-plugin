@@ -17,13 +17,13 @@ import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.platform.util.progress.reportRawProgress
 import com.intellij.util.ui.JBUI
+import dev.insight.knowledge.ide.ProjectPaths
 import dev.insight.review.ReviewSource
 import dev.insight.ui.ProjectUiCoroutineScope
 import dev.insight.ui.notifyWorkbench
 import java.awt.Dimension
 import java.awt.datatransfer.StringSelection
 import java.awt.event.ActionEvent
-import java.nio.file.Path
 import javax.swing.AbstractAction
 import javax.swing.Action
 import javax.swing.JComponent
@@ -118,20 +118,13 @@ private fun runInspections(project: Project, scope: String, virtualFiles: List<V
     // user cancelled that modal task, not cancellation of the caller, so it ends the action instead of propagating.
     val smells = try { CodeSmellDetector.getInstance(project).findCodeSmells(virtualFiles) }
         catch (_: ProcessCanceledException) { return }
-    val root = project.basePath
+    val roots = ProjectPaths.rootPaths(project)
     val documents = FileDocumentManager.getInstance()
     val problems = smells.map { smell ->
-        val path = documents.getFile(smell.document)?.path?.let { relativeTo(root, it) } ?: "?"
+        val path = documents.getFile(smell.document)?.path?.let { ProjectPaths.relativeToRoots(it, roots) } ?: "?"
         InspectionProblem(path, smell.startLine + 1, smell.startColumn + 1, smell.severity.name, smell.description)
     }
-    InspectionReportDialog(project, scope, formatInspectionReport(scope, root, virtualFiles.size, skipped, problems)).show()
-}
-
-private fun relativeTo(root: String?, path: String): String {
-    if (root == null) return path
-    val base = Path.of(root)
-    val file = Path.of(path)
-    return if (file.startsWith(base)) base.relativize(file).toString().replace('\\', '/') else path
+    InspectionReportDialog(project, scope, formatInspectionReport(scope, roots.firstOrNull(), virtualFiles.size, skipped, problems)).show()
 }
 
 /** A read-only plain-text report the reader can select from and copy for an agent. */

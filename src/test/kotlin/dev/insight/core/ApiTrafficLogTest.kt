@@ -25,11 +25,15 @@ class ApiTrafficLogTest {
         .header("Authorization", "Bearer s3cret").header("Content-Type", "application/json")
         .POST(HttpRequest.BodyPublishers.noBody()).build()
 
-    private fun response(status: Int, body: String) = object : HttpResponse<String> {
+    private fun response(
+        status: Int,
+        body: String,
+        headers: Map<String, List<String>> = mapOf("Content-Type" to listOf("application/json")),
+    ) = object : HttpResponse<String> {
         override fun statusCode() = status
         override fun request() = request
         override fun previousResponse() = Optional.empty<HttpResponse<String>>()
-        override fun headers() = HttpHeaders.of(mapOf("Content-Type" to listOf("application/json"))) { _, _ -> true }
+        override fun headers() = HttpHeaders.of(headers) { _, _ -> true }
         override fun body() = body
         override fun sslSession() = Optional.empty<SSLSession>()
         override fun uri() = request.uri()
@@ -126,6 +130,7 @@ class ApiTrafficLogTest {
         val credentials = HttpRequest.newBuilder(URI("http://localhost/v1/x"))
             .header("Authorization", "bare-s3cret").header("Proxy-Authorization", "Basic cHJveHk=")
             .header("x-api-key", "sk-ant-s3cret").header("api-key", "azure-s3cret")
+            .header("x-goog-api-key", "AIza-s3cret").header("Cookie", "session=cookie-s3cret")
             .POST(HttpRequest.BodyPublishers.noBody()).build()
         val log = ApiTrafficLog("LLM")
         log.begin(credentials, "", 0)
@@ -134,8 +139,54 @@ class ApiTrafficLogTest {
         assertEquals("Basic <redacted>", headers["proxy-authorization"])
         assertEquals("<redacted>", headers["x-api-key"])
         assertEquals("<redacted>", headers["api-key"])
+        assertEquals("<redacted>", headers["x-goog-api-key"])
+        assertEquals("<redacted>", headers["cookie"])
         assertFalse(log.entries().toString().contains("s3cret"))
         assertFalse(log.entries().toString().contains("cHJveHk="))
+    }
+
+    @Test fun `redacts sensitive response headers while preserving benign ones`() {
+        val log = ApiTrafficLog("LLM")
+        log.begin(request, "", 0).respond(response(200, "{}", mapOf(
+            "Content-Type" to listOf("application/json"),
+            "X-Request-Id" to listOf("req-123"),
+            "Set-Cookie" to listOf("session=top-s3cret; HttpOnly"),
+            "Set-Cookie2" to listOf("sid=other-s3cret"),
+            "x-api-key" to listOf("resp-s3cret"),
+            "Authorization" to listOf("Bearer resp-token"),
+        )))
+        val headers = log.entries().single().responseHeaders.mapKeys { it.key.lowercase() }
+        assertEquals("application/json", headers["content-type"])
+        assertEquals("req-123", headers["x-request-id"])
+        assertEquals("<redacted>", headers["set-cookie"])
+        assertEquals("<redacted>", headers["set-cookie2"])
+        assertEquals("<redacted>", headers["x-api-key"])
+        assertEquals("Bearer <redacted>", headers["authorization"])
+        assertFalse(log.entries().toString().contains("s3cret"))
+        assertFalse(log.entries().toString().contains("resp-token"))
+    }
+
+    @Test fun `strips query strings and user info from logged URLs`() {
+        val file = folder.root.toPath().resolve("sanitized.jsonl")
+        val log = ApiTrafficLog("LLM", file)
+        val secretRequest = HttpRequest.newBuilder(URI("https://user:pass-s3cret@api.example.com:8443/v1/chat?key=AIzaSecret#frag"))
+            .POST(HttpRequest.BodyPublishers.noBody()).build()
+        val ipv6Request = HttpRequest.newBuilder(URI("http://user:s3cret@[::1]:8080/v1/models?token=abc"))
+            .POST(HttpRequest.BodyPublishers.noBody()).build()
+
+        log.begin(secretRequest, "{}", 0).respond(response(200, "{}"))
+        log.begin(ipv6Request, "{}", 0).respond(response(200, "{}"))
+
+        val (first, second) = log.entries()
+        assertEquals("https://api.example.com:8443/v1/chat", first.url)
+        assertEquals("http://[::1]:8080/v1/models", second.url)
+        assertEquals("http://llama_server:8080/v1/chat", ApiTrafficLog.sanitizeUrl(URI("http://user:pass-s3cret@llama_server:8080/v1/chat?token=abc")))
+        assertFalse(ApiTrafficLog.toText(first).contains("s3cret"))
+        assertFalse(ApiTrafficLog.toText(first).contains("AIzaSecret"))
+        val persisted = Files.readString(file)
+        assertFalse(persisted.contains("s3cret"))
+        assertFalse(persisted.contains("AIzaSecret"))
+        assertFalse(persisted.contains("token=abc"))
     }
 
     @Test fun `clear propagates IOException and preserves in-memory entries when deletion fails`() {

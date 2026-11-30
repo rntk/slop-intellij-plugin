@@ -2,6 +2,7 @@ package dev.insight.canvas
 
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.project.DumbAware
 import com.intellij.testFramework.FileEditorManagerTestCase
 import com.intellij.testFramework.PlatformTestUtil
 import dev.insight.agent.SourceSide
@@ -147,5 +148,9 @@ class CanvasSessionEditorTest : FileEditorManagerTestCase() {
         } finally {
             manager.openFiles.filterIsInstance<CanvasSessionFile>().forEach(manager::closeFile)
         }
+    }
+
+    fun testOpenCanvasSessionActionIsDumbAware() {
+        assertTrue(OpenCanvasSessionAction() is DumbAware)
     }
 }

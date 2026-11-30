@@ -1332,7 +1332,22 @@ internal class TreeBoardPanel(
             "$path · ${valueText(node.entry.value)}$files"
         }
         statusLabel.toolTipText = statusLabel.text
+        describe(root)
         if (connectionSelection == null && focusSelection == null) updateDetailsCard()
+    }
+
+    /** Keeps the accessible description in step with the keyboard cursor, which screen readers follow. */
+    private fun describe(root: ReviewLineChart.Entry) {
+        val node = board.nodes.getOrNull(cursorIndex)
+        val current = when {
+            noUnviewedFiles() -> "No unviewed files"
+            node == null -> "No row selected"
+            else -> {
+                val kind = if (node.entry.directory) "Directory" else "File"
+                "$kind ${node.entry.path.ifEmpty { rootLabel }}, ${valueText(node.entry.value)}, row ${cursorIndex + 1} of ${board.nodes.size}"
+            }
+        }
+        getAccessibleContext().accessibleDescription = "$current. ${totalSummaryText(root)}"
     }
 
     private fun updateConnectionStatus() {

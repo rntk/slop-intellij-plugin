@@ -365,21 +365,31 @@ internal class CodeKnowledge(
         if (!disposed) changed()
     }
 
-    private suspend fun readDocs(): List<DocInput> = readAction {
-        val paths = docSelection.ifEmpty { flowDocs() }
-        paths.mapNotNull { path ->
-            ProjectPaths.find(project, path)?.takeIf { !it.isDirectory }?.let { DocInput(normalizeProjectPath(path), textOf(it)) }
-        }.distinctBy { it.path }
+    private suspend fun readDocs(): List<DocInput> {
+        val targets = readAction {
+            val paths = docSelection.ifEmpty { flowDocs() }
+            paths.mapNotNull { path ->
+                val file = ProjectPaths.find(project, path)?.takeIf { it.isValid && !it.isDirectory } ?: return@mapNotNull null
+                val cached = FileDocumentManager.getInstance().getCachedDocument(file)?.immutableCharSequence?.toString()
+                Triple(normalizeProjectPath(path), file, cached)
+            }.distinctBy { it.first }
+        }
+        return targets.map { (path, file, cached) ->
+            val text = cached ?: withContext(Dispatchers.IO) { VfsUtilCore.loadText(file) }
+            DocInput(path, text)
+        }
     }
 
     private fun flowDocs(): List<String> = ProjectPaths.find(project, "flows")?.takeIf { it.isDirectory }?.children.orEmpty()
         .filter { !it.isDirectory && it.extension.equals("md", ignoreCase = true) }.sortedBy { it.name }.map { "flows/${it.name}" }
 
-    private suspend fun readText(path: String): String? = readAction {
-        ProjectPaths.find(project, path)?.takeIf { !it.isDirectory }?.let(::textOf)
+    private suspend fun readText(path: String): String? {
+        val (file, cached) = readAction {
+            val file = ProjectPaths.find(project, path)?.takeIf { it.isValid && !it.isDirectory } ?: return@readAction null
+            file to FileDocumentManager.getInstance().getCachedDocument(file)?.immutableCharSequence?.toString()
+        } ?: return null
+        return cached ?: withContext(Dispatchers.IO) { VfsUtilCore.loadText(file) }
     }
-
-    private fun textOf(file: VirtualFile): String = FileDocumentManager.getInstance().getDocument(file)?.text ?: VfsUtilCore.loadText(file)
 
     // ---- Ports ----------------------------------------------------------------------------------------------------
 

@@ -389,6 +389,13 @@ class TreeBoardSidePanelsTest : BasePlatformTestCase() {
             val summaryPanel = checkNotNull(board.summaryPanel)
             val showSummaryBtn = toggleButton("charts-tree-show-summary")
             val closeSummaryBtn = descendants(summaryPanel).filterIsInstance<JButton>().single { it.name == "charts-tree-summary-close" }
+            val resetSummaryBtn = descendants(summaryPanel).filterIsInstance<JButton>().single { it.name == "charts-tree-summary-reset-position" }
+            val toolbarIcons = descendants(canvas).filterIsInstance<ToolbarIconButton>()
+
+            assertEquals("Hide summary card", closeSummaryBtn.accessibleContext.accessibleName)
+            assertEquals("Reset summary card to default position", resetSummaryBtn.accessibleContext.accessibleName)
+            assertTrue(toolbarIcons.isNotEmpty())
+            assertTrue(toolbarIcons.all { !it.accessibleContext.accessibleName.isNullOrBlank() })
 
             assertTrue(summaryPanel.isVisible)
             assertTrue(showSummaryBtn.isVisible)

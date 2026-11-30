@@ -12,8 +12,10 @@ import dev.insight.agent.ToolInputException
 import dev.insight.callgraph.CallGraphAnalyzer
 import dev.insight.callgraph.ProjectGraphAnalyzer
 import dev.insight.core.PsiLines
+import dev.insight.core.refreshLocalFiles
 import dev.insight.graph.RelationKind
 import dev.insight.graph.SymbolKind
+import dev.insight.knowledge.ide.ProjectPaths
 
 /** Immutable source evidence; the canvas never holds PSI or accepts model-authored edges. */
 data class ReviewSymbol(
@@ -54,6 +56,11 @@ internal class ReviewSymbols(
     private val byAbsolutePath = HashMap<String, SymbolFile>().apply { files.forEach { putIfAbsent(it.absolutePath, it) } }
 
     private fun file(path: String): SymbolFile = byPath[path] ?: throw ToolInputException(missing(path))
+
+    /** Refreshes VFS entries for [paths] before entering a read action. */
+    suspend fun refresh(paths: Collection<String>) {
+        refreshLocalFiles(paths.distinct().mapNotNull { byPath[it]?.takeIf { f -> f.text != null }?.absolutePath })
+    }
 
     private fun describe(element: PsiElement, path: String): ReviewSymbol? {
         val target = ProjectGraphAnalyzer.source(element)
@@ -142,9 +149,8 @@ internal class ReviewSymbols(
                 if (from != element && !incoming) return@forEach
                 if (kind == RelationKind.IMPORT) return@forEach
                 val target = if (incoming) from else to
-                val absolute = target.containingFile?.virtualFile?.path
-                val path = absolute?.let(byAbsolutePath::get)?.path
-                    ?: absolute?.removePrefix(project.basePath.orEmpty() + "/") ?: return@forEach
+                val targetFile = target.containingFile?.virtualFile ?: return@forEach
+                val path = byAbsolutePath[targetFile.path]?.path ?: ProjectPaths.relative(project, targetFile.path)
                 val other = describe(target, path) ?: return@forEach
                 groups.getOrPut(kind to incoming) { linkedMapOf() }[other.selector] = other
             }

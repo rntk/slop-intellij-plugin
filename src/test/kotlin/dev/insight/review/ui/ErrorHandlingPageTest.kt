@@ -53,6 +53,8 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
         )
         try {
             ApplicationManager.getApplication().invokeAndWait {
+                assertEquals("Previous error-handling occurrence", page.prevButton.accessibleContext.accessibleName)
+                assertEquals("Next error-handling occurrence", page.nextButton.accessibleContext.accessibleName)
                 page.show(ErrorHandlingCard(files, ErrorHandlingResult.Ready(report), isDiff = false, revision = 1))
                 assertEquals(3, page.itemCount())
                 assertEquals("src/demo/Alpha.java", page.currentItem()?.file?.path)

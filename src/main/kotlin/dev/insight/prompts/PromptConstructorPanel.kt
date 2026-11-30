@@ -13,9 +13,9 @@ import com.intellij.openapi.fileChooser.FileSaverDescriptor
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.DialogWrapper
+import com.intellij.openapi.ui.MessageDialogBuilder
 import com.intellij.openapi.ui.ValidationInfo
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.wm.ToolWindow
@@ -30,6 +30,7 @@ import com.intellij.ui.components.JBTextField
 import com.intellij.ui.content.ContentFactory
 import com.intellij.util.ui.HTMLEditorKitBuilder
 import com.intellij.util.ui.JBUI
+import dev.insight.InsightBundle
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -229,8 +230,11 @@ internal class PromptConstructorPanel(private val project: Project) : JPanel(Bor
         }
         val type = kind.selectedItem as PromptKind
         val overwrite = items.any { it.kind == type && it.filename == filename }
-        if (overwrite && Messages.showYesNoDialog(project, "Replace ${type.folder}/$filename with the workbench text?",
-                "Overwrite Library Item", Messages.getQuestionIcon()) != Messages.YES) return
+        if (overwrite && !MessageDialogBuilder.yesNo(
+                InsightBundle.message("dialog.prompt.overwrite.title"),
+                InsightBundle.message("dialog.prompt.overwrite.message", type.folder, filename),
+            ).ask(project)
+        ) return
         val content = editor.text
         val repository = PromptLibrary(root)
         work("Saving…", {
@@ -241,7 +245,11 @@ internal class PromptConstructorPanel(private val project: Project) : JPanel(Bor
 
     private fun deleteSelected() {
         val item = selected() ?: return
-        if (Messages.showYesNoDialog(project, "Delete ${item.kind.folder}/${item.filename}?", "Delete Library Item", Messages.getQuestionIcon()) != Messages.YES) return
+        val confirmed = MessageDialogBuilder.yesNo(
+            InsightBundle.message("dialog.prompt.delete.title"),
+            InsightBundle.message("dialog.prompt.delete.message", item.kind.folder, item.filename),
+        ).ask(project)
+        if (!confirmed) return
         val repository = PromptLibrary(root)
         work("Deleting…", {
             repository.delete(item)
@@ -266,8 +274,11 @@ internal class PromptConstructorPanel(private val project: Project) : JPanel(Bor
         status.text = "Prompt copied"
     }
 
-    private fun discardDraft() = editor.text.isBlank() || Messages.showYesNoDialog(
-        project, "Discard the current workbench text?", "Replace Draft", Messages.getQuestionIcon()) == Messages.YES
+    private fun discardDraft() = editor.text.isBlank() ||
+        MessageDialogBuilder.yesNo(
+            InsightBundle.message("dialog.prompt.replace.title"),
+            InsightBundle.message("dialog.prompt.replace.message"),
+        ).ask(project)
 
     private fun seed() {
         val repository = PromptLibrary(root)

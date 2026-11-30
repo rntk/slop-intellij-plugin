@@ -198,6 +198,7 @@ internal class ErrorHandlingPage(
     internal val prevButton = JButton(AllIcons.Actions.PreviousOccurence).apply {
         name = "error-handling-prev"
         toolTipText = "Previous error-handling occurrence"
+        accessibleContext.accessibleName = toolTipText
         isEnabled = false
         addActionListener { step(-1) }
     }
@@ -205,6 +206,7 @@ internal class ErrorHandlingPage(
     internal val nextButton = JButton(AllIcons.Actions.NextOccurence).apply {
         name = "error-handling-next"
         toolTipText = "Next error-handling occurrence"
+        accessibleContext.accessibleName = toolTipText
         isEnabled = false
         addActionListener { step(1) }
     }

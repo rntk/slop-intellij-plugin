@@ -13,6 +13,7 @@ import com.intellij.ui.JBColor
 import com.intellij.ui.components.ActionLink
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.InsightBundle
 import dev.insight.review.ui.LinkedTextNavigator
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomUnscaled
@@ -137,6 +138,7 @@ internal class CanvasCardView(
         }
     }
 
+    private var initialized = false
     val id = initial.id
     var card: CanvasCard = initial
         private set
@@ -272,34 +274,51 @@ internal class CanvasCardView(
         resize.install()
         update(initial)
         applyZoom()
+        initialized = true
+    }
+
+    override fun updateUI() {
+        super.updateUI()
+        if (!initialized) return
+        background = UIUtil.getPanelBackground()
+        val labelFont = UIUtil.getLabelFont()
+        host.zoomFont(titleLabel, labelFont.deriveFont(Font.BOLD))
+        host.zoomFont(openedByLabel, JBUI.Fonts.smallFont().deriveFont(Font.BOLD))
+        host.zoomFont(metaLabel, labelFont)
+        host.zoomFont(summaryStatus, labelFont)
+        metaLabel.foreground = UIUtil.getContextHelpForeground()
+        summaryStatus.foreground = if (card.summaryError != null && summaryJob?.isActive != true) NOTICE else UIUtil.getContextHelpForeground()
+        updateBorder()
+        revalidate()
+        repaint()
     }
 
     /** The entries of the card's ⋯ menu (also on right-click), for its current state. */
     fun menuActions(): List<CanvasCardAction> = buildList {
         val what = if (isRoot) card.rootKind else "card"
-        if (isRoot) add(CanvasCardAction("canvas-summarize", summaryRetry.text, "Summarize this $what",
+        if (isRoot) add(CanvasCardAction("canvas-summarize", summaryRetry.text, InsightBundle.message("canvas.card.summarize.description", what),
             enabled = summaryJob?.isActive != true && summarizedText().isNotBlank()) { requestSummary() })
-        if (canFindUsages) add(CanvasCardAction("canvas-find-usages", usagesLabel(), "Find project callers and references to this symbol",
+        if (canFindUsages) add(CanvasCardAction("canvas-find-usages", usagesLabel(), InsightBundle.message("canvas.card.find.usages.description"),
             enabled = usageSearch?.isActive != true) { showUsages() })
-        if (canExpand) add(CanvasCardAction("canvas-expand", "Expand to file", "Show the whole file here, with links and this card's chat") {
+        if (canExpand) add(CanvasCardAction("canvas-expand", InsightBundle.message("canvas.card.expand"), InsightBundle.message("canvas.card.expand.description")) {
             host.expandToFile(id)
         })
         addAll(canvasGapActions(host, id, source, card.gapSummaries))
         // The root heads every chain, so it has no chain of its own to open beside it.
-        if (!isRoot) add(CanvasCardAction("canvas-side-by-side", "Side by side", "Open the chain from the root file to this card in a new tab") {
+        if (!isRoot) add(CanvasCardAction("canvas-side-by-side", InsightBundle.message("canvas.card.side.by.side"), InsightBundle.message("canvas.card.side.by.side.description")) {
             host.openSideBySide(id)
         })
         // A directory's listing is not a file to go to.
-        if (!card.isDirectoryRoot) add(CanvasCardAction("canvas-source", if (card.kind == CardKind.ATTACHMENT) "Open file" else "Go to source",
-            "Open ${card.location} in the editor", enabled = card.filePath.isNotEmpty(), separated = isRoot) {
+        if (!card.isDirectoryRoot) add(CanvasCardAction("canvas-source", if (card.kind == CardKind.ATTACHMENT) InsightBundle.message("canvas.card.open.file") else InsightBundle.message("canvas.card.go.to.source"),
+            InsightBundle.message("canvas.card.go.to.source.description", card.location), enabled = card.filePath.isNotEmpty(), separated = isRoot) {
             host.navigate(source, card.filePath, card.firstLine)
         })
-        add(CanvasCardAction("canvas-attach-file", "Attach file…", "Attach documentation, screenshots or other files to this $what",
+        add(CanvasCardAction("canvas-attach-file", InsightBundle.message("canvas.card.attach.file"), InsightBundle.message("canvas.card.attach.file.description", what),
             separated = true) { host.attachFile(id) })
-        add(CanvasCardAction("canvas-new-chat", "New chat", "Start another conversation about this $what") { host.model.addChat(id) })
-        if (card.size != null) add(CanvasCardAction("canvas-reset-size", "Reset size",
-            "Return this $what to its automatic width and height") { host.model.resize(id, null) })
-        if (!isRoot) add(CanvasCardAction("canvas-close-card", "Close card", "Close this card and the cards opened from it", separated = true) {
+        add(CanvasCardAction("canvas-new-chat", InsightBundle.message("canvas.card.new.chat"), InsightBundle.message("canvas.card.new.chat.description", what)) { host.model.addChat(id) })
+        if (card.size != null) add(CanvasCardAction("canvas-reset-size", InsightBundle.message("canvas.card.reset.size"),
+            InsightBundle.message("canvas.card.reset.size.description", what)) { host.model.resize(id, null) })
+        if (!isRoot) add(CanvasCardAction("canvas-close-card", InsightBundle.message("canvas.card.close"), InsightBundle.message("canvas.card.close.description"), separated = true) {
             host.close(id)
         })
     }
@@ -308,9 +327,9 @@ internal class CanvasCardView(
     private fun summarizedText(): String = if (isRoot) source?.text.orEmpty() else card.text
 
     private fun usagesLabel() = when {
-        usagesLoaded -> if (usages.isVisible) "Hide usages" else "Show usages"
-        usages.isVisible -> "Retry usages"
-        else -> "Find usages"
+        usagesLoaded -> if (usages.isVisible) InsightBundle.message("canvas.card.usages.hide") else InsightBundle.message("canvas.card.usages.show")
+        usages.isVisible -> InsightBundle.message("canvas.card.usages.retry")
+        else -> InsightBundle.message("canvas.card.usages.find")
     }
 
     /** Shows [next], the card's state in the model. */
@@ -904,6 +923,7 @@ internal class CanvasMoreCard(
     initial: CanvasDeferredBranch,
     private val onLoad: (String) -> Unit,
 ) : JPanel(StackLayout { zoomScaled(4, host.zoom) }) {
+    private var initialized = false
     var branch: CanvasDeferredBranch = initial
         private set
     private var loading = false
@@ -929,6 +949,19 @@ internal class CanvasMoreCard(
         addMouseWheelListener(host.sourceListener::wheel)
         applyZoom(host.zoom)
         update(initial, CANVAS_LOAD_CHUNK, loading = false)
+        initialized = true
+    }
+
+    override fun updateUI() {
+        super.updateUI()
+        if (!initialized) return
+        background = UIUtil.getPanelBackground()
+        val labelFont = UIUtil.getLabelFont()
+        host.zoomFont(titleLabel, labelFont.deriveFont(Font.BOLD))
+        host.zoomFont(actionLink, labelFont)
+        applyZoom(host.zoom)
+        revalidate()
+        repaint()
     }
 
     private fun trigger() {

@@ -44,6 +44,7 @@ import java.awt.Cursor
 import java.awt.Dimension
 import java.awt.FlowLayout
 import java.awt.Font
+import java.awt.FontMetrics
 import java.awt.Graphics
 import java.awt.Graphics2D
 import java.awt.RenderingHints
@@ -965,18 +966,19 @@ internal class ChangeTopicsPanel(
  * A unified patch painted as editor-styled lines with old and new line numbers. It paints only the visible rows, so a long
  * document of many files stays cheap; very long patches stop at [MAX_LINES] and link to the full diff.
  */
-internal class PatchView(patch: String, viewWidth: Int, zoom: Double) : JComponent() {
+internal class PatchView(patch: String, private val viewWidth: Int, private val zoom: Double) : JComponent() {
     private enum class Kind { CONTEXT, ADDED, REMOVED, HUNK, NOTE }
     private class Line(val text: String, val kind: Kind, val old: Int?, val new: Int?, val source: String = "")
 
+    private var initialized = false
     private val lines: List<Line>
     val hiddenLines: Int
-    private val scheme = EditorColorsManager.getInstance().globalScheme
-    private val lineFont: Font = scheme.getFont(EditorFontType.PLAIN).deriveFont((scheme.editorFontSize2D * zoom).toFloat())
-    private val metrics = getFontMetrics(lineFont)
-    private val lineHeight = metrics.height
-    private val pad = (JBUI.scale(4) * zoom).roundToInt()
-    private val numberWidth: Int
+    private val scheme get() = EditorColorsManager.getInstance().globalScheme
+    private lateinit var lineFont: Font
+    private lateinit var metrics: FontMetrics
+    private var lineHeight = 0
+    private var pad = 0
+    private var numberWidth = 0
 
     init {
         // Only the painted lines are split and parsed; the rest of a huge patch is just counted.
@@ -1013,12 +1015,30 @@ internal class PatchView(patch: String, viewWidth: Int, zoom: Double) : JCompone
         }
         lines = parsed
         hiddenLines = remaining
+        refreshMetrics()
+        initialized = true
+    }
+
+    override fun updateUI() {
+        super.updateUI()
+        if (initialized) refreshMetrics()
+    }
+
+    private fun refreshMetrics() {
+        val currentScheme = scheme
+        lineFont = currentScheme.getFont(EditorFontType.PLAIN).deriveFont((currentScheme.editorFontSize2D * zoom).toFloat())
+        metrics = getFontMetrics(lineFont)
+        lineHeight = metrics.height
+        pad = (JBUI.scale(4) * zoom).roundToInt()
         val largest = lines.maxOfOrNull { maxOf(it.old ?: 0, it.new ?: 0) } ?: 0
-        numberWidth = if (lines.none { it.old != null || it.new != null }) 0 else metrics.stringWidth("0".repeat(maxOf(3, largest.toString().length)))
+        numberWidth = if (lines.none { it.old != null || it.new != null }) 0
+            else metrics.stringWidth("0".repeat(maxOf(3, largest.toString().length)))
         font = lineFont
         val gutter = if (numberWidth == 0) 0 else 2 * numberWidth + 3 * pad
         val contentWidth = (lines.maxOfOrNull { metrics.stringWidth(it.text) } ?: 0) + gutter + 2 * pad
         preferredSize = Dimension(maxOf(viewWidth, contentWidth), maxOf(lines.size, 1) * lineHeight + 2 * pad)
+        revalidate()
+        repaint()
     }
 
     val lineCount: Int get() = lines.size

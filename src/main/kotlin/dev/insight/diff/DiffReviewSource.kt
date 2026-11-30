@@ -64,13 +64,17 @@ data class ReviewRepository(val path: String, val refs: List<String>) {
 }
 
 /** Prefer the active file's innermost root, then the project root, then a deterministic fallback. */
-internal fun preferredReviewRepository(repositories: List<ReviewRepository>, activeFile: String?, projectPath: String?): String? {
+internal fun preferredReviewRepository(repositories: List<ReviewRepository>, activeFile: String?, projectPath: String?): String? =
+    preferredReviewRepository(repositories, activeFile, listOfNotNull(projectPath))
+
+/** Prefer the active file's innermost root, then any root in [projectRoots], then a deterministic fallback. */
+internal fun preferredReviewRepository(repositories: List<ReviewRepository>, activeFile: String?, projectRoots: Collection<String>): String? {
     fun containing(path: String?) = path?.let { candidate ->
         val child = runCatching { Path.of(candidate).normalize() }.getOrNull() ?: return@let null
         repositories.filter { repo -> runCatching { child.startsWith(Path.of(repo.path).normalize()) }.getOrDefault(false) }
             .maxByOrNull { it.path.length }
     }
-    return (containing(activeFile) ?: containing(projectPath) ?: repositories.firstOrNull())?.path
+    return (containing(activeFile) ?: projectRoots.firstNotNullOfOrNull(::containing) ?: repositories.firstOrNull())?.path
 }
 
 data class ReviewChanges @JvmOverloads constructor(

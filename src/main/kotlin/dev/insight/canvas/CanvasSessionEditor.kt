@@ -2,10 +2,8 @@ package dev.insight.canvas
 
 import dev.insight.agent.ChatProfile
 import dev.insight.settings.configuredChatBudget
-import com.intellij.notification.Notification
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.actionSystem.ActionUpdateThread
-import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.application.EDT
@@ -20,11 +18,11 @@ import com.intellij.openapi.fileEditor.FileEditorProvider
 import com.intellij.openapi.fileEditor.FileEditorState
 import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.project.DumbAware
+import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.UserDataHolderBase
-import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.ide.progress.withBackgroundProgress
@@ -37,6 +35,8 @@ import dev.insight.chat.LlmChatBackend
 import dev.insight.llm.CompletionFn
 import dev.insight.settings.configuredContextChars
 import dev.insight.settings.ChatSettings
+import dev.insight.ui.CANVAS_SESSION_NOTIFICATION_GROUP
+import dev.insight.ui.notifyWorkbench
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -62,13 +62,13 @@ internal class CanvasSessionServices(
     companion object {
         fun forProject(project: Project) = CanvasSessionServices(
             CanvasSessionStore.forProject(project),
-            { ChatSettings.getInstance().createClient()::complete },
+            { ChatSettings.getInstance().deferredCompletion() },
             { projectContextTools(project) },
             { configuredContextChars() },
             project.service<SymbolSummaryCache>(),
         ) { actions, cardId ->
             val canvas = canvasToolRegistry(actions, cardId)
-            LlmChatBackend(ChatSettings.getInstance().createClient()::complete,
+            LlmChatBackend(ChatSettings.getInstance().deferredCompletion(),
                 projectContextTools(project) + canvas.select(*CANVAS_CHAT_TOOLS.toTypedArray()), canvasChatPrompt,
                 configuredChatBudget(ChatProfile.FOCUSED),
                 context = { canvasChainContext(actions.session, cardId, actions.source(CANVAS_ROOT)) },
@@ -107,7 +107,7 @@ internal class CanvasSessionFile(
 }
 
 /** Opens a canvas session of the selected file: the most recent saved one, else a new one. */
-class OpenCanvasSessionAction : AnAction() {
+class OpenCanvasSessionAction : DumbAwareAction() {
     override fun getActionUpdateThread() = ActionUpdateThread.BGT
 
     override fun update(e: AnActionEvent) {
@@ -136,8 +136,7 @@ internal fun openCanvasSession(project: Project, file: VirtualFile, line: Int? =
         return
     }
     fun showNotice(text: String, type: NotificationType = NotificationType.WARNING) {
-        if (project.isDisposed) return
-        Notification("Insight Canvas Session", "Canvas session: ${file.name}", text, type).notify(project)
+        notifyWorkbench(project, "Canvas session: ${file.name}", text, type, CANVAS_SESSION_NOTIFICATION_GROUP)
     }
     project.service<CallGraphService>().scope.launch(Dispatchers.EDT) {
         try {
@@ -164,7 +163,7 @@ internal fun openCanvasSession(project: Project, file: VirtualFile, line: Int? =
             }
             if (e is ControlFlowException) throw e
             canvasSessionLog.warn("Unable to open canvas session for ${file.path}", e)
-            showNotice("Unable to open canvas session: ${StringUtil.escapeXmlEntities(e.message ?: e.javaClass.simpleName)}. See the IDE log for details.",
+            showNotice("Unable to open canvas session: ${e.message ?: e.javaClass.simpleName}. See the IDE log for details.",
                 NotificationType.ERROR)
         }
     }

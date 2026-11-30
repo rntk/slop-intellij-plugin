@@ -96,6 +96,11 @@ class ApplicationFlowSplitter(
 
     suspend fun split(graph: CallGraph, entries: List<EntryPoint>, projectPath: String?,
         facts: Map<Int, SymbolFacts> = emptyMap(), snapshot: EnrichmentSnapshot? = null,
+        progress: (String) -> Unit = {}): ApplicationFlowResult =
+        split(graph, entries, listOfNotNull(projectPath), facts, snapshot, progress)
+
+    suspend fun split(graph: CallGraph, entries: List<EntryPoint>, projectRoots: Collection<String>,
+        facts: Map<Int, SymbolFacts> = emptyMap(), snapshot: EnrichmentSnapshot? = null,
         progress: (String) -> Unit = {}): ApplicationFlowResult {
         // All graph consumers use ids as list indices. Check the source before any walk or model request.
         require(graph.nodes.withIndex().all { (index, node) -> node.id == index }) { "Graph node ids must match their indices" }
@@ -103,7 +108,7 @@ class ApplicationFlowSplitter(
             "Graph relationship references a missing node"
         }
         val starts = entries.distinctBy { Triple(it.path, it.line, it.symbol) }.associateWith {
-            EntryPointLens.targets(graph, it, projectPath, exact = true)
+            EntryPointLens.targets(graph, it, projectRoots, exact = true)
                 .filter { node -> node.kind == SymbolKind.FUNCTION || node.kind == SymbolKind.CLASS }.map { node -> node.id }
         }
         val stops = starts.values.flatten().toSet()
