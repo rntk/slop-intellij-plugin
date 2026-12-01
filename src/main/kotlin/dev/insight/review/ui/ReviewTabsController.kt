@@ -6,9 +6,9 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.components.service
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.startup.StartupManager
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.wm.ToolWindow
@@ -19,6 +19,7 @@ import com.intellij.ui.tabs.TabInfo
 import com.intellij.ui.tabs.TabsListener
 import com.intellij.ui.treeStructure.Tree
 import dev.insight.InsightBundle
+import dev.insight.core.ProjectOpenedSignal
 import dev.insight.review.ChatFocus
 import dev.insight.review.chatFocusTabName
 import java.awt.event.ActionEvent
@@ -116,7 +117,7 @@ internal class ReviewTabsController<T : ReviewTab<*, *>>(
             }
         })
         if (!readyToOpenCanvas) {
-            StartupManager.getInstance(project).runAfterOpened {
+            project.service<ProjectOpenedSignal>().runAfterOpened(this) {
                 val open = Runnable {
                     if (!disposed) {
                         readyToOpenCanvas = true

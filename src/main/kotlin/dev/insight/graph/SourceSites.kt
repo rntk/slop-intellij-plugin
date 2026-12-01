@@ -83,7 +83,7 @@ internal object ControlText {
                 depth > 0 -> {}
                 c == '{' || c == '\n' -> break@loop
                 c == ':' && (j + 1 == text.length || text[j + 1].isWhitespace()) -> break@loop
-                c == '-' && text.startsWith("->", j) -> break@loop
+                (c == '-' || c == '=') && j + 1 < text.length && text[j + 1] == '>' -> break@loop
             }
             j++
         }

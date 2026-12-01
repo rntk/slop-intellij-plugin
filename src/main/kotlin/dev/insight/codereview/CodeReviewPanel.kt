@@ -16,7 +16,6 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.DefaultActionGroup
-import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.fileTypes.FileTypeManager
@@ -37,7 +36,9 @@ import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import dev.insight.core.withPhaseProgress
+import com.intellij.ui.ListSpeedSearch
 import com.intellij.ui.PopupHandler
+import com.intellij.ui.TreeSpeedSearch
 import com.intellij.ui.components.JBList
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.content.ContentFactory
@@ -210,8 +211,7 @@ private data class FolderEntry(val name: String, val path: String) {
  */
 internal class CodeReviewPanel(
     private val project: Project,
-    startupReady: Boolean = ApplicationManager.getApplication().isUnitTestMode ||
-        StartupManager.getInstance(project).postStartupActivityPassed(),
+    startupReady: Boolean = StartupManager.getInstance(project).postStartupActivityPassed(),
     private val complete: CompletionFn? = null,
 ) : JPanel(BorderLayout()), Disposable {
     private val coroutines = uiCoroutineScope(project)
@@ -317,6 +317,14 @@ internal class CodeReviewPanel(
         tree.isRootVisible = false
         tree.showsRootHandles = true
         tree.emptyText.text = "No files"
+        TreeSpeedSearch.installOn(tree, true) { path ->
+            when (val entry = (path.lastPathComponent as? DefaultMutableTreeNode)?.userObject) {
+                is CodeFile -> entry.path
+                is FolderEntry -> entry.path
+                else -> entry?.toString().orEmpty()
+            }
+        }
+        ListSpeedSearch.installOn(skippedList)
         tree.cellRenderer = object : DefaultTreeCellRenderer() {
             override fun getTreeCellRendererComponent(tree: JTree?, value: Any?, selected: Boolean, expanded: Boolean, leaf: Boolean, row: Int, focus: Boolean): java.awt.Component {
                 super.getTreeCellRendererComponent(tree, value, selected, expanded, leaf, row, focus)

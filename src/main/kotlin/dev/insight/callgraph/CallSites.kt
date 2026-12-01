@@ -6,6 +6,7 @@ import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiRecursiveElementWalkingVisitor
 import com.intellij.psi.PsiWhiteSpace
+import dev.insight.callgraph.ControlNode.*
 import dev.insight.graph.CallGraphResult
 import dev.insight.graph.CallOperation
 import dev.insight.graph.CallSite
@@ -18,20 +19,18 @@ import dev.insight.graph.SymbolKind
 import dev.insight.graph.sourceOrder
 
 /**
- * Finds call sites and the conditions, loops and error handlers around them. Language-agnostic: control structures are
- * recognized by the words of PSI class names (`PsiIfStatement`, `KtWhenEntry`, `PyExceptPart`, `GoForStatement`…)
- * and their labels are read from source text, so no optional language plugin is referenced.
+ * Finds call sites and surrounding conditions, loops and error handlers. Language adapters recognize the structures.
+ * Their labels come from the source.
  */
 object CallSiteAnalyzer {
-    private val supports get() = CallGraphLanguageSupport.EP_NAME.extensionList
-
     /**
      * Read action only. Call sites in each of [callers] whose callee is one of [callees], and the exits ending branches
-     * ([exit]), in [sourceOrder]. Calls inside nested functions and classes belong to those and are left out.
+     * in [sourceOrder]. Calls inside nested functions and classes belong to those and are left out.
      */
     fun collect(result: CallGraphResult, callers: Collection<Int>, callees: Collection<Int>): Map<Int, List<SourceSite>> {
+        val supportByFile = mutableMapOf<PsiFile, List<CallGraphLanguageSupport>>()
         // Project snapshots already contain source locations and resolution evidence. Never resolve these calls again.
-        if (result.graph.projectGraph) return collectSnapshot(result, callers, callees.toSet())
+        if (result.graph.projectGraph) return collectSnapshot(result, callers, callees.toSet(), supportByFile)
         val targets = HashMap<Triple<String, Int, SymbolKind>, Int>()
         for (id in callees) {
             val element = result.pointers.getOrNull(id)?.element?.takeIf { it.isValid } ?: continue
@@ -49,16 +48,17 @@ object CallSiteAnalyzer {
         val sites = LinkedHashMap<Int, List<SourceSite>>()
         for (id in callers.distinct()) {
             val function = result.pointers.getOrNull(id)?.element?.takeIf { it.isValid } ?: continue
+            val supports = function.containingFile?.let { supportByFile.getOrPut(it, it::callGraphSupports) }.orEmpty()
             val found = mutableListOf<SourceSite>()
             function.accept(object : PsiRecursiveElementWalkingVisitor() {
                 override fun visitElement(element: PsiElement) {
                     ProgressManager.checkCanceled()
                     if (element is PsiComment) return
-                    if (element !== function && ProjectGraphAnalyzer.kind(element).let { it == SymbolKind.FUNCTION || it == SymbolKind.CLASS }) return
+                    if (element !== function && ProjectGraphAnalyzer.kind(element, supports).let { it == SymbolKind.FUNCTION || it == SymbolKind.CLASS }) return
                     val callees = supports.firstNotNullOfOrNull { it.callSite(element) }?.targets.orEmpty().mapNotNull(::target).distinct()
-                    for (callee in callees) if (callee != id) found += CallSite(callee, element.textRange.endOffset, frames(element, function),
+                    for (callee in callees) if (callee != id) found += CallSite(callee, element.textRange.endOffset, frames(element, function, supports),
                         element.text.take(600), element.textRange.startOffset)
-                    exit(element, function)?.let(found::add)
+                    exit(element, function, supports)?.let(found::add)
                     super.visitElement(element)
                 }
             })
@@ -67,7 +67,8 @@ object CallSiteAnalyzer {
         return sites
     }
 
-    private fun collectSnapshot(result: CallGraphResult, callers: Collection<Int>, callees: Set<Int>): Map<Int, List<SourceSite>> {
+    private fun collectSnapshot(result: CallGraphResult, callers: Collection<Int>, callees: Set<Int>,
+        supportByFile: MutableMap<PsiFile, List<CallGraphLanguageSupport>>): Map<Int, List<SourceSite>> {
         val byScope = result.occurrences.filter { it.operation == CallOperation.INVOKE }.groupBy { it.scope }
         return callers.distinct().associateWith { id ->
             val found = byScope[id].orEmpty().flatMap { occurrence ->
@@ -76,12 +77,13 @@ object CallSiteAnalyzer {
                 }
             }.toMutableList<SourceSite>()
             val function = result.pointers.getOrNull(id)?.element?.takeIf { it.isValid }
+            val supports = function?.containingFile?.let { supportByFile.getOrPut(it, it::callGraphSupports) }.orEmpty()
             function?.accept(object : PsiRecursiveElementWalkingVisitor() {
                 override fun visitElement(element: PsiElement) {
                     ProgressManager.checkCanceled()
                     if (element is PsiComment) return
-                    if (element !== function && ProjectGraphAnalyzer.kind(element).let { it == SymbolKind.FUNCTION || it == SymbolKind.CLASS }) return
-                    exit(element, function)?.let(found::add)
+                    if (element !== function && ProjectGraphAnalyzer.kind(element, supports).let { it == SymbolKind.FUNCTION || it == SymbolKind.CLASS }) return
+                    exit(element, function, supports)?.let(found::add)
                     super.visitElement(element)
                 }
             })
@@ -90,28 +92,33 @@ object CallSiteAnalyzer {
     }
 
     /** Control structures between [call] and [function], outermost first. */
-    internal fun frames(call: PsiElement, function: PsiElement): List<ControlFrame> {
+    internal fun frames(call: PsiElement, function: PsiElement,
+        supports: List<CallGraphLanguageSupport> = call.containingFile?.callGraphSupports().orEmpty()): List<ControlFrame> {
         val inner = mutableListOf<ControlFrame>()
         val path = mutableListOf(call)
+        val callStart = call.textRange.startOffset
         var parent = call.parent
         while (parent != null && parent !== function && parent !is PsiFile) {
             val child = path.last()
-            val words = words(parent)
-            val start = parent.textRange.startOffset
-            val offset = call.textRange.startOffset - start
-            when {
-                words.any { it in PARTS } -> {}
-                "If" in words -> ifFrame(parent, child, offset, inner)?.let(inner::add)
-                "Conditional" in words -> conditionalFrame(parent, child)?.let(inner::add)
-                words.any { it in SWITCHES } -> switchFrame(parent, path)?.let(inner::add)
-                "Try" in words -> if (words(child).any { it == "Catch" || it == "Except" }) {
-                    inner += ControlFrame(ControlKind.ERROR, start, child.textRange.startOffset, ControlText.header(child.text).label)
+            when (controlNode(parent, supports)) {
+                IF -> ifFrame(parent, child, callStart, inner, supports)?.let(inner::add)
+                CONDITIONAL -> conditionalFrame(parent, child)?.let(inner::add)
+                SWITCH -> switchFrame(parent, path, supports)?.let(inner::add)
+                TRY -> if (controlNode(child, supports) == HANDLER) {
+                    inner += ControlFrame(ControlKind.ERROR, parent.textRange.startOffset, child.textRange.startOffset,
+                        ControlText.header(child.text).label)
                 }
-                words.any { it in LOOPS } -> ControlText.header(parent.text).takeIf { offset >= it.end }?.let { header ->
-                    val label = if (header.keyword == "do") "repeat while " + ControlText.clip(parent.text.substringAfterLast("while"))
-                        else header.raw
-                    inner += ControlFrame(ControlKind.LOOP, start, start, label)
+                LOOP -> {
+                    val start = parent.textRange.startOffset
+                    val text = parent.text
+                    val header = ControlText.header(text)
+                    if (callStart - start >= header.end) {
+                        val label = if (header.keyword == "do") "repeat while " + ControlText.clip(text.substringAfterLast("while"))
+                            else header.raw
+                        inner += ControlFrame(ControlKind.LOOP, start, start, label)
+                    }
                 }
+                else -> {}
             }
             path += parent
             parent = parent.parent
@@ -125,29 +132,31 @@ object CallSiteAnalyzer {
      * is left out, so the chart never ends a path that may go on: an exit inside an expression (`x ?: return`), followed
      * by other statements, ending a loop body or a `try` block, or leaving a lambda rather than [function].
      */
-    internal fun exit(element: PsiElement, function: PsiElement): ExitSite? {
-        if (words(element).none { it in EXITS }) return null
-        val text = element.text.trim()
-        val keyword = text.takeWhile { it.isLetter() }
-        if (keyword !in EXIT_KEYWORDS || text.startsWith("return@")) return null
+    internal fun exit(element: PsiElement, function: PsiElement,
+        supports: List<CallGraphLanguageSupport> = element.containingFile?.callGraphSupports().orEmpty()): ExitSite? {
+        val keyword = when (controlNode(element, supports)) {
+            RETURN -> "return"
+            THROW -> "throw"
+            RAISE -> "raise"
+            else -> return null
+        }
         val path = generateSequence(element.parent) { it.parent }.takeWhile { it !== function && it !is PsiFile }.toList()
-        if (path.lastOrNull()?.parent !== function || path.any { parent -> words(parent).any { it in LAMBDAS } }) return null
+        if (path.lastOrNull()?.parent !== function || path.any { controlNode(it, supports) == LAMBDA }) return null
         // Up through blocks, where the exit must be the last statement, to the branch or case it ends.
         var child = element
         for (parent in path) {
-            val words = words(parent)
-            if (words.none { it in PARTS }) {
-                if ("If" in words || words.any { it in SWITCHES }) break
-                if ("Try" in words && words(child).any { it == "Catch" || it == "Except" }) break
-                return null
+            when (controlNode(parent, supports)) {
+                IF, SWITCH -> break
+                TRY -> if (controlNode(child, supports) == HANDLER) break else return null
+                CASE -> if (lastStatement(parent) === child) break else return null
+                BLOCK, IF_PART, ELSE_PART, HANDLER -> if (lastStatement(parent) !== child) return null
+                else -> return null
             }
-            if (lastStatement(parent) !== child) return null
-            if (words.any { it in CASES }) break
             child = parent
         }
-        val frames = frames(element, function)
+        val frames = frames(element, function, supports)
         if (frames.lastOrNull()?.kind.let { it == null || it == ControlKind.LOOP }) return null
-        return ExitSite(element.textRange.endOffset, frames, keyword, ControlText.clip(text))
+        return ExitSite(element.textRange.endOffset, frames, keyword, ControlText.clip(element.text.trim()))
     }
 
     /** The last child of [element] other than whitespace, comments and closing `}` or `;`. */
@@ -159,23 +168,24 @@ object CallSiteAnalyzer {
      * Branch of an `if` holding the call, or null when the call is in the condition. An `else if` continues the
      * enclosing chain: the frame already recorded for the inner `if` moves to this construct.
      */
-    private fun ifFrame(construct: PsiElement, child: PsiElement, offset: Int, inner: MutableList<ControlFrame>): ControlFrame? {
+    private fun ifFrame(construct: PsiElement, child: PsiElement, callStart: Int, inner: MutableList<ControlFrame>,
+        supports: List<CallGraphLanguageSupport>): ControlFrame? {
         val start = construct.textRange.startOffset
         val branch = child.textRange.startOffset
-        val words = words(child)
         val first = ControlText.header(construct.text)
         fun frame(branch: Int, label: String, otherwise: Boolean = false) =
             ControlFrame(ControlKind.BRANCH, start, branch, label, otherwise, first.label)
         // Python: if / elif / else parts.
-        if ("Part" in words) {
-            if ("Else" in words) return frame(branch, "", otherwise = true)
+        val role = controlNode(child, supports)
+        if (role == ELSE_PART) return frame(branch, "", otherwise = true)
+        if (role == IF_PART) {
             val header = ControlText.header(child.text)
-            return if (offset - (branch - start) < header.end) null else frame(branch, header.label)
+            return if (callStart - branch < header.end) null else frame(branch, header.label)
         }
         val text = child.text
         val isElse = ControlText.startsWithWord(text, "else") ||
             generateSequence(child.prevSibling) { it.prevSibling }.any { it.firstChild == null && it.text == "else" }
-        if (!isElse) return if (offset < first.end) null else frame(start, first.label)
+        if (!isElse) return if (callStart - start < first.end) null else frame(start, first.label)
         val rest = text.trimStart().let { if (ControlText.startsWithWord(it, "else")) it.removePrefix("else").trimStart() else it }
         if (!ControlText.startsWithWord(rest, "if")) return frame(branch, "", otherwise = true)
         val nested = branch + text.length - rest.length
@@ -212,15 +222,15 @@ object CallSiteAnalyzer {
     }
 
     /** The case holding the call, or null when the call is in the subject. [path] runs from the call up to the switch's child. */
-    private fun switchFrame(construct: PsiElement, path: List<PsiElement>): ControlFrame? {
+    private fun switchFrame(construct: PsiElement, path: List<PsiElement>, supports: List<CallGraphLanguageSupport>): ControlFrame? {
         val start = construct.textRange.startOffset
         val subject = ControlText.header(construct.text).label.takeIf { it.isNotEmpty() }
         // A case element directly inside the switch or its body block.
-        val case = path.asReversed().take(3).firstOrNull { element -> words(element).any { it in CASES } }
+        val case = path.asReversed().take(3).firstOrNull { element -> controlNode(element, supports) == CASE }
             // Java's `case X:` labels are siblings of the statements they guard.
             ?: path.asReversed().getOrNull(1)?.let { statement ->
                 generateSequence(statement.prevSibling) { it.prevSibling }.firstOrNull { label ->
-                    "Label" in words(label) || ControlText.startsWithWord(label.text, "case") || ControlText.startsWithWord(label.text, "default")
+                    controlNode(label, supports) == LABEL
                 }
             }
             ?: return null
@@ -229,6 +239,34 @@ object CallSiteAnalyzer {
         val otherwise = ControlText.startsWithWord(text, "default") || ControlText.startsWithWord(text, "else") || header.label == "_" ||
             header.label.isEmpty()
         return ControlFrame(ControlKind.CASE, start, case.textRange.startOffset, if (otherwise) "" else header.label, otherwise, subject)
+    }
+
+    private fun controlNode(element: PsiElement, supports: List<CallGraphLanguageSupport>): ControlNode =
+        supports.firstNotNullOfOrNull { (it as? CallGraphPsiSupport)?.controlNode(element) } ?: inferredControlNode(element)
+
+    private fun inferredControlNode(element: PsiElement): ControlNode {
+        val words = words(element)
+        return when {
+            words.any { it in EXITS } -> when (element.text.trimStart().takeWhile { it.isLetter() }) {
+                "return" -> if (element.text.trimStart().startsWith("return@")) OTHER else RETURN
+                "throw" -> THROW
+                "raise" -> RAISE
+                else -> OTHER
+            }
+            words.any { it in LAMBDAS } && words.none { it in PARTS } -> LAMBDA
+            "Catch" in words || "Except" in words && "Part" in words -> HANDLER
+            "Else" in words && "Part" in words -> ELSE_PART
+            "If" in words && "Part" in words -> IF_PART
+            words.any { it in CASES } -> CASE
+            "Label" in words || "Labeled" in words -> LABEL
+            words.any { it in PARTS } -> BLOCK
+            "If" in words -> IF
+            "Conditional" in words -> CONDITIONAL
+            words.any { it in SWITCHES } -> SWITCH
+            "Try" in words -> TRY
+            words.any { it in LOOPS } -> LOOP
+            else -> OTHER
+        }
     }
 
     private val CAMEL = Regex("(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
@@ -240,7 +278,6 @@ object CallSiteAnalyzer {
     private val CASES = setOf("Case", "Entry", "Clause", "Rule")
     private val LOOPS = setOf("For", "Foreach", "While", "Loop")
     private val EXITS = setOf("Return", "Throw", "Raise")
-    private val EXIT_KEYWORDS = setOf("return", "throw", "raise")
     /** Words of lambdas and function literals, whose `return` leaves them rather than the enclosing function. */
     private val LAMBDAS = setOf("Lambda", "Function", "Closure")
 }

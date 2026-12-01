@@ -34,6 +34,16 @@ import javax.swing.JViewport
 import javax.swing.KeyStroke
 
 class WallNavigationPlatformTest : BasePlatformTestCase() {
+    override fun tearDown() {
+        try {
+            resetSavedWallModes()
+        } catch (e: Throwable) {
+            addSuppressedException(e)
+        } finally {
+            super.tearDown()
+        }
+    }
+
     fun testProjectWallRehighlightsOnApplicationColorChangesUntilDisposed() {
         var requests = 0
         val wall = WallView(
@@ -792,7 +802,8 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
             assertTrue(reviewed.isReviewed("src/A.kt"))
 
             // Added non-diff source cards cannot be marked viewed.
-            assertTrue(wall.view.ensurePathLoaded("src/Extra.kt"))
+            wall.view.followLink(null, "src/Extra.kt", null, null)
+            PlatformTestUtil.waitWithEventsDispatching("Extra.kt card", { wall.view.blocks.any { it.block.path == "src/Extra.kt" } }, 10)
             relayout(pane)
             val extra = wall.view.blocks.single { it.block.path == "src/Extra.kt" }
             paintBlock(extra)
@@ -825,6 +836,7 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
             press(surface, "M")
             relayout(pane)
             assertEquals(WallMode.SKIM, wall.view.mode)
+            wall.view.revealBlock(wall.view.blocks.first().block.path, null) // the added Extra card was activated by following its link
             assertTrue(wall.view.blocks.first().active)
             press(surface, "V")
             relayout(pane)

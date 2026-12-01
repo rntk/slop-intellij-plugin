@@ -1,5 +1,6 @@
 package dev.insight.ui
 
+import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
@@ -12,7 +13,12 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 
 @Service(Service.Level.PROJECT)
-internal class ProjectUiCoroutineScope(val scope: CoroutineScope)
+internal class ProjectUiCoroutineScope(val scope: CoroutineScope) : Disposable {
+    override fun dispose() {}
+}
+
+/** The plugin's project-level parent disposable: use it instead of [Project], which must never be a parent disposable. */
+internal fun projectDisposable(project: Project): Disposable = project.service<ProjectUiCoroutineScope>()
 
 @Service(Service.Level.APP)
 internal class ApplicationUiCoroutineScope(val scope: CoroutineScope)

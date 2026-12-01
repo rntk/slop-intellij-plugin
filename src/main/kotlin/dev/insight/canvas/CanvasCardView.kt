@@ -8,7 +8,7 @@ import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.platform.ide.progress.withBackgroundProgress
-import com.intellij.platform.util.progress.reportRawProgress
+import dev.insight.core.withTextProgress
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.ActionLink
 import com.intellij.util.ui.JBUI
@@ -448,15 +448,15 @@ internal class CanvasCardView(
         summaryJob = host.scope.launch(Dispatchers.EDT) {
             try {
                 val text = withBackgroundProgress(host.project, "Summarizing ${current.title}") {
-                    reportRawProgress { reporter ->
+                    withTextProgress { report ->
                         withContext(Dispatchers.Default) {
                             if (declaration != null && symbolSummaries != null) {
                                 symbolSummaries.summarize(declaration, host.services.complete,
-                                    refresh = current.summary != null || current.summaryError != null) { reporter.text(it) }
+                                    refresh = current.summary != null || current.summaryError != null, report)
                             } else {
                                 val complete = withContext(Dispatchers.IO) { host.services.complete() }
                                 CanvasSummarizer(complete, tools = host.services.summaryTools(),
-                                    maxContextChars = host.services.maxContextChars()).summarize(input) { reporter.text(it) }
+                                    maxContextChars = host.services.maxContextChars()).summarize(input, report)
                             }
                         }
                     }

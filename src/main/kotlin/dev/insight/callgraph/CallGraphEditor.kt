@@ -167,7 +167,7 @@ private class CallGraphPanel(private val project: Project, private var root: Sma
 
     private fun summary(result: CallGraphResult): String {
         val graph = result.graph
-        val limit = if (graph.truncated) " · limited to ${graph.nodes.size} functions" else ""
+        val limit = if (graph.truncated) " · incomplete" else ""
         return "${graph.nodes.size} functions · ${graph.edges.size} calls$limit"
     }
 

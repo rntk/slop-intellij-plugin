@@ -50,7 +50,7 @@ internal fun rankChatFiles(
     if (limit <= 0) return emptyList()
     val pattern = query.trim().replace('\\', '/')
     if (pattern.isEmpty()) return paths.take(limit)
-    val matcher = NameUtil.buildMatcher("*$pattern", NameUtil.MatchingCaseSensitivity.NONE)
+    val matcher = NameUtil.buildMatcher("*$pattern").build()
     data class Match(val path: String, val tier: Int, val degree: Int)
     val order = compareBy<Match> { it.tier }.thenByDescending { it.degree }
         .thenBy { it.path.length }.thenBy { it.path }

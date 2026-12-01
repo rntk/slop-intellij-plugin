@@ -8,18 +8,52 @@ import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiMethod
 import com.intellij.psi.PsiMethodReferenceExpression
 import com.intellij.psi.util.PsiTreeUtil
-import dev.insight.callgraph.CallGraphLanguageSupport
+import dev.insight.callgraph.CallGraphPsiSupport
 import dev.insight.callgraph.CallResolution
+import dev.insight.callgraph.ControlNode
+import dev.insight.callgraph.ControlNode.*
 import dev.insight.callgraph.resolveCandidates
 import dev.insight.graph.CallOperation
 import dev.insight.graph.RelationKind
 import dev.insight.graph.SymbolKind
 import dev.insight.graph.SymbolTrait
 
-/** Loaded only when the Java plugin is present (see META-INF/call-graph-java.xml). */
-class JavaCallGraphSupport : CallGraphLanguageSupport {
+/** Loaded only when the Java plugin is present (see META-INF/dev.insight.workbench-call-graph-java.xml). */
+class JavaCallGraphSupport : CallGraphPsiSupport {
     override fun supportsFile(file: PsiFile) = file is PsiJavaFile
     override fun supportsLanguage(language: Language) = language.isKindOf(JavaLanguage.INSTANCE)
+
+    override fun controlNode(element: PsiElement): ControlNode = when (element) {
+        is PsiIfStatement -> IF
+        is PsiConditionalExpression -> CONDITIONAL
+        is PsiSwitchBlock -> SWITCH
+        is PsiSwitchLabeledRuleStatement -> CASE
+        is PsiSwitchLabelStatement -> LABEL
+        is PsiTryStatement -> TRY
+        is PsiCatchSection -> HANDLER
+        is PsiLoopStatement -> LOOP
+        is PsiCodeBlock, is PsiBlockStatement -> BLOCK
+        is PsiLambdaExpression -> LAMBDA
+        is PsiReturnStatement -> RETURN
+        is PsiThrowStatement -> THROW
+        else -> OTHER
+    }
+
+    override fun isVisible(element: PsiElement): Boolean? = (element as? PsiModifierListOwner)?.let {
+        it.hasModifierProperty(PsiModifier.PUBLIC) || it.hasModifierProperty(PsiModifier.PROTECTED)
+    }
+
+    override fun overrides(element: PsiElement): Boolean = element is PsiMethod &&
+        (element.modifierList.annotations.any(::isOverrideAnnotation) || superMethods(element).isNotEmpty())
+
+    private fun isOverrideAnnotation(annotation: PsiAnnotation): Boolean =
+        annotation.nameReferenceElement?.referenceName == "Override" &&
+            annotation.qualifiedName.let { it == "java.lang.Override" || it == "Override" || it == null }
+
+    override fun docComment(element: PsiElement): PsiElement? =
+        (element as? PsiDocCommentOwner)?.docComment ?: super.docComment(element)
+
+    override fun packageName(file: PsiFile): String = (file as? PsiJavaFile)?.packageName.orEmpty()
 
     override fun keepGapWhole(element: PsiElement): Boolean =
         element is PsiClass && element !is PsiTypeParameter && element !is PsiAnonymousClass && isDeclarationOnly(element)

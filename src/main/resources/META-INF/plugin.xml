@@ -27,16 +27,16 @@
     <depends>com.intellij.modules.lang</depends>
     <depends>com.intellij.modules.vcs</depends>
     <!-- Language support for the call graph is optional, so the plugin loads in any IDE and covers whichever languages it has. -->
-    <depends optional="true" config-file="call-graph-java.xml">com.intellij.java</depends>
-    <depends optional="true" config-file="call-graph-kotlin.xml">org.jetbrains.kotlin</depends>
+    <depends optional="true" config-file="dev.insight.workbench-call-graph-java.xml">com.intellij.java</depends>
+    <depends optional="true" config-file="dev.insight.workbench-call-graph-kotlin.xml">org.jetbrains.kotlin</depends>
     <!-- PyCharm (Community/Professional) and the Python plugins all provide the python module. -->
-    <depends optional="true" config-file="call-graph-python.xml">com.intellij.modules.python</depends>
-    <depends optional="true" config-file="call-graph-go.xml">org.jetbrains.plugins.go</depends>
-    <depends optional="true" config-file="call-graph-rust.xml">com.jetbrains.rust</depends>
+    <depends optional="true" config-file="dev.insight.workbench-call-graph-python.xml">com.intellij.modules.python</depends>
+    <depends optional="true" config-file="dev.insight.workbench-call-graph-go.xml">org.jetbrains.plugins.go</depends>
+    <depends optional="true" config-file="dev.insight.workbench-call-graph-rust.xml">com.jetbrains.rust</depends>
     <!-- The JavaScript plugin covers both JavaScript and TypeScript. -->
-    <depends optional="true" config-file="call-graph-javascript.xml">JavaScript</depends>
+    <depends optional="true" config-file="dev.insight.workbench-call-graph-javascript.xml">JavaScript</depends>
     <!-- Comparing with a named revision (the Changes "vs" field) uses Git; local changes vs HEAD work with any VCS. -->
-    <depends optional="true" config-file="diff-git.xml">Git4Idea</depends>
+    <depends optional="true" config-file="dev.insight.workbench-diff-git.xml">Git4Idea</depends>
     <resource-bundle>messages.InsightBundle</resource-bundle>
     <extensionPoints>
         <extensionPoint qualifiedName="dev.insight.callGraphLanguageSupport"
@@ -51,6 +51,7 @@
                         interface="dev.insight.diff.ReviewDiffProvider" dynamic="true"/>
     </extensionPoints>
     <extensions defaultExtensionNs="com.intellij">
+        <postStartupActivity implementation="dev.insight.core.ProjectOpenedActivity"/>
         <errorHandler implementation="com.intellij.diagnostic.JetBrainsMarketplaceErrorReportSubmitter"/>
         <notificationGroup id="Insight Canvas Session" displayType="BALLOON" isLogByDefault="true"
                            key="notification.group.insight.canvas.session"/>
@@ -85,6 +86,10 @@
         <fileEditorProvider implementation="dev.insight.ui.SourceChainEditorProvider"/>
         <fileEditorProvider implementation="dev.insight.canvas.CanvasSessionEditorProvider"/>
         <fileEditorProvider implementation="dev.insight.diff.DiffFlowChartEditorProvider"/>
+        <diff.DiffExtension implementation="dev.insight.diff.ReviewDiffHighlighter"/>
+        <projectService serviceInterface="dev.insight.links.SymbolIdFilter"
+                        serviceImplementation="dev.insight.links.ProjectSymbolIdFilter"
+                        testServiceImplementation="dev.insight.links.UnfilteredSymbolIdFilter"/>
         <fileEditorProvider implementation="dev.insight.chat.SourcePointsEditorProvider"/>
     </extensions>
     <!-- The call graph uses Kotlin PSI references only, so it works with both the K1 and K2 Kotlin front ends. -->

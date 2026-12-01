@@ -4,7 +4,6 @@ import com.intellij.util.ui.JBUI
 import dev.insight.agent.ChatProfile
 import dev.insight.settings.configuredChatBudget
 import com.intellij.openapi.application.EDT
-import com.intellij.openapi.application.smartReadAction
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
@@ -14,7 +13,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.platform.ide.progress.withBackgroundProgress
-import com.intellij.platform.util.progress.reportRawProgress
+import dev.insight.core.withFractionProgress
 import dev.insight.agent.ChatBackend
 import dev.insight.agent.ChatMessage
 import dev.insight.agent.ChatTool
@@ -211,7 +210,7 @@ internal class DiffReviewTab(
             contextSummaries = summaryLauncher,
             deleteOriginalSummaries = ::clearOriginalSummaries,
             // The cited lines are those of the snapshot file, so its diff opens rather than the current one.
-            openLines = { node, lines -> (node.file as? ReviewFile)?.let { showDiffLines(project, it, lines, ::diffSession, parent = this@DiffReviewTab) } },
+            openLines = { node, lines -> (node.file as? ReviewFile)?.let { showDiffLines(project, it, lines, ::diffSession) } },
             openWholeFile = open@{ source ->
                 val file = source as? ReviewFile ?: return@open
                 runOnEdtWithWriteIntent {
@@ -633,7 +632,7 @@ internal class DiffReviewTab(
                 val options = if (complete == null) WalkOptions(contextChars = configuredContextChars(WalkOptions().contextChars)) else WalkOptions()
                 val workflow = WalkthroughWorkflow(traced, decide, projectContextTools(project), options)
                 withBackgroundProgress(project, "Building diff walkthrough", cancellable = true) {
-                    reportRawProgress { reporter ->
+                    withFractionProgress { report ->
                         withContext(Dispatchers.Default) {
                             workflow.run(snapshot, focus,
                                 onUpdate = { walkthrough -> withContext(Dispatchers.EDT) {
@@ -641,12 +640,14 @@ internal class DiffReviewTab(
                                 } },
                                 onProgress = { progress ->
                                     val text = walkProgressText(progress)
-                                    reporter.text(text)
-                                    reporter.fraction(when (progress.phase) {
-                                        WalkPhase.WALKING -> if (progress.total > 0) progress.handled.toDouble() / progress.total else null
-                                        WalkPhase.DONE -> 1.0
-                                        WalkPhase.TRIAGE, WalkPhase.VERIFYING -> null
-                                    })
+                                    report(
+                                        text,
+                                        when (progress.phase) {
+                                            WalkPhase.WALKING -> if (progress.total > 0) progress.handled.toDouble() / progress.total else null
+                                            WalkPhase.DONE -> 1.0
+                                            WalkPhase.TRIAGE, WalkPhase.VERIFYING -> null
+                                        },
+                                    )
                                     withContext(Dispatchers.EDT) {
                                         if (current()) { walkProgress = text; walkthroughChanged() }
                                     }
@@ -693,7 +694,7 @@ internal class DiffReviewTab(
     fun openDiffsWall(files: List<ReviewFile>, title: String) {
         if (disposed) return
         if (state.refreshing) {
-            notifyWorkbench(project, "Open on Diffs Wall", "The diff is refreshing. Retry after refresh completes.")
+            notifyWorkbench(project, "Open on Diffs wall", "The diff is refreshing. Retry after refresh completes.")
             return
         }
         val paths = files.map { it.path }.distinct()
@@ -714,7 +715,7 @@ internal class DiffReviewTab(
         semanticCounting = files
         semanticJob = scope.launch {
             val result = try {
-                SemanticResult.Ready(withContext(Dispatchers.Default) { smartReadAction(project) { semanticChanges(project, files) } })
+                SemanticResult.Ready(withContext(Dispatchers.Default) { countSemanticChanges(project, files) })
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {

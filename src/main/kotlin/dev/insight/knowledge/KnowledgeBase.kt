@@ -1,11 +1,15 @@
 package dev.insight.knowledge
 
+import com.intellij.openapi.diagnostic.logger
+import dev.insight.core.runCatchingReported
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicLong
+
+private val LOG = logger<KnowledgeBase>()
 
 /** Notified after every submitted op, accepted or rejected, with the entry and the resulting state. */
 fun interface KnowledgeListener {
@@ -20,6 +24,7 @@ fun interface KnowledgeListener {
  * and retries if the ledger changes before append. An appended entry advances the state and notifies listeners.
  * [reload] picks up a ledger replaced from outside (a branch checkout) and notifies listeners too, so views opened on
  * this base keep following it.
+ * Listener cancellation propagates after the new view has been published.
  * Reads of the in-memory view never block.
  */
 class KnowledgeBase(
@@ -59,7 +64,9 @@ class KnowledgeBase(
         val next = View(ordered, KnowledgeState.replay(ordered))
         view = next
         published.incrementAndGet()
-        listeners.forEach { runCatching { it.onReload(next.state) } }
+        listeners.forEach { listener ->
+            runCatchingReported(LOG, "Knowledge listener failed on reload") { listener.onReload(next.state) }
+        }
         return next
     }
 
@@ -79,7 +86,9 @@ class KnowledgeBase(
         val after = if (entry.verdict.accepted) before.state.apply(op) else before.state
         view = View(before.entries + entry, after)
         published.incrementAndGet()
-        listeners.forEach { runCatching { it.onEntry(entry, after) } }
+        listeners.forEach { listener ->
+            runCatchingReported(LOG, "Knowledge listener failed on entry ${entry.seq}") { listener.onEntry(entry, after) }
+        }
         entry
     }
 

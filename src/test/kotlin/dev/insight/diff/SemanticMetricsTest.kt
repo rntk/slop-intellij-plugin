@@ -68,6 +68,22 @@ class SemanticMetricsTest : BasePlatformTestCase() {
         }
     """.trimIndent() + "\n"
 
+    fun testPythonDocumentationUsesDocstringPsi() {
+        val python = """
+            def documented():
+                "actual docstring"
+                pass
+
+            def formatted():
+                f"not a docstring"
+                pass
+        """.trimIndent()
+        val result = count(file("docs.py", "", python, "added")).files.single()
+        val declarations = result.declarations.associateBy { it.qualifiedName }
+        assertEquals(1, declarations.getValue("documented").value(Metric.DOCUMENTED, true))
+        assertEquals(0, declarations.getValue("formatted").value(Metric.DOCUMENTED, true))
+    }
+
     fun testCountsKotlinDeclarationsAndKeepsOnlyChangedOnes() {
         val result = count(file("src/Calc.kt", kotlinBefore, kotlinAfter)).files.single()
         assertNull(result.skipped)

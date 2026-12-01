@@ -6,7 +6,7 @@ import com.intellij.openapi.Disposable
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.ui.JBColor
-import com.intellij.ui.SimpleListCellRenderer
+import dev.insight.ui.labelListCellRenderer
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextArea
@@ -208,7 +208,7 @@ internal class WallChatPanel(
     private val history = ComboBox<ChatSession>().apply {
         name = "$id-chat-history"
         toolTipText = words.historyTooltip
-        renderer = SimpleListCellRenderer.create("") { session ->
+        renderer = labelListCellRenderer { session ->
             val count = session.messages.count { it.role == ChatRole.USER }
             wallChatTitle(session.messages) + if (count > 1) " · $count questions" else ""
         }

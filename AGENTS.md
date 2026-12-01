@@ -53,7 +53,7 @@ When delegating tasks to subagents, optimize for speed and cost. High-reasoning 
 ## Project layout
 
 - `src/main/kotlin/dev/insight/`: plugin sources by feature (`chat`, `codereview`, `diff`, `callgraph`, `entrypoints`, ...).
-- `src/main/resources/META-INF/`: `plugin.xml` and optional per-language descriptors (`call-graph-*.xml`, `diff-git.xml`).
+- `src/main/resources/META-INF/`: `plugin.xml` and optional per-language descriptors (`dev.insight.workbench-call-graph-*.xml`, `dev.insight.workbench-diff-git.xml`).
 - `src/test/kotlin/dev/insight/`: JUnit 4 and IntelliJ Platform tests mirroring the main package structure.
 - `flows/`: design notes for the larger features.
 - `build.gradle.kts`: target platform (built against IU 2025.2.4, `sinceBuild` 252, open-ended compatibility range).

@@ -66,11 +66,13 @@ class PluginDescriptorTest {
 
     @Test fun `descriptor files and classes resolve`() {
         val descriptor = loadDescriptor("plugin.xml")
+        val pluginId = childElements(descriptor).single { it.tagName == "id" }.textContent.trim()
         val optionalDescriptors = childElements(descriptor)
             .filter { it.tagName == "depends" && it.hasAttribute("config-file") }
             .map {
                 val file = it.getAttribute("config-file")
                 assertEquals("$file must belong to an optional dependency", "true", it.getAttribute("optional"))
+                assertTrue("$file must use the plugin ID prefix", file.startsWith("$pluginId-"))
                 file to loadDescriptor(file)
             }
 
@@ -126,7 +128,7 @@ class PluginDescriptorTest {
 
     /** All `supportsKotlinPluginMode` declarations, each paired with its descriptor file name. */
     private fun kotlinModeDeclarations(): List<Pair<String, Element>> =
-        listOf("plugin.xml", "call-graph-kotlin.xml", "call-graph-java.xml").flatMap { name ->
+        listOf("plugin.xml", "dev.insight.workbench-call-graph-kotlin.xml", "dev.insight.workbench-call-graph-java.xml").flatMap { name ->
             childElements(loadDescriptor(name))
                 .filter { it.tagName == "extensions" && it.getAttribute("defaultExtensionNs") == "org.jetbrains.kotlin" }
                 .flatMap { childElements(it) }
@@ -150,8 +152,8 @@ class PluginDescriptorTest {
     @Test fun `git integration for the diff is optional`() {
         val git = childElements(loadDescriptor("plugin.xml")).single { it.tagName == "depends" && it.textContent.trim() == "Git4Idea" }
         assertEquals("true", git.getAttribute("optional"))
-        assertEquals("diff-git.xml", git.getAttribute("config-file"))
-        val providers = childElements(loadDescriptor("diff-git.xml"))
+        assertEquals("dev.insight.workbench-diff-git.xml", git.getAttribute("config-file"))
+        val providers = childElements(loadDescriptor("dev.insight.workbench-diff-git.xml"))
             .filter { it.tagName == "extensions" && it.getAttribute("defaultExtensionNs") == "dev.insight" }
             .flatMap { childElements(it) }.toList()
         assertEquals(listOf("diffBaseProvider", "reviewDiffProvider"), providers.map { it.tagName })

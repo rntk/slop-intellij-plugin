@@ -19,7 +19,7 @@ import java.nio.file.Path
 
 internal suspend fun directoryCanvasFiles(project: Project, directory: VirtualFile): List<VirtualFile> = readAction {
     check(directory.isValid && directory.isDirectory) { "The directory is no longer available." }
-    val projectFiles = ProjectFiles(project)
+    val projectFiles = ProjectFiles(project, filterModelContext = false)
     val roots = if (projectFiles.index.isInContent(directory)) listOf(directory)
         else ProjectRootManager.getInstance(project).contentRoots.filter { VfsUtilCore.isAncestor(directory, it, false) }
     roots.flatMap { projectFiles.contentFiles(it, null) }.distinct()

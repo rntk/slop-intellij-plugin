@@ -77,6 +77,19 @@ class ProjectToolsTest : BasePlatformTestCase() {
         assertTrue(invalid("read_file", """{"path":"missing.kt"}""").contains("No project file"))
     }
 
+    fun `test credential filenames are excluded from project tools`() {
+        val paths = listOf(".env.local", "app/ca.PEM", "app/signing.key", "app/id_rsa_backup", ".env.d/config.txt")
+        for (path in paths) myFixture.addFileToProject(path, "credential-marker")
+        myFixture.addFileToProject("app/config.txt", "credential-marker")
+
+        assertEquals("app/Greeter.kt\napp/Main.kt\napp/config.txt\ndocs/notes.md", call("list_files", "{}"))
+        assertEquals("app/config.txt:1: credential-marker", call("search_text", """{"query":"credential-marker"}"""))
+        for (path in paths) {
+            assertTrue(invalid("read_file", """{"path":"$path"}""").contains("credential filename"))
+        }
+        assertTrue(invalid("list_files", """{"directory":".env.d"}""").contains("credential filename"))
+    }
+
     fun `test private data is hidden through file and directory symlinks`() {
         val directory = Files.createTempDirectory("insight-private-links")
         try {

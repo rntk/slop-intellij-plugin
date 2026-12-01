@@ -3,8 +3,20 @@ package dev.insight
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase
 import dev.insight.callgraph.*
 import dev.insight.graph.*
+import dev.insight.knowledge.ide.Declarations
 
 class ProjectGraphTest : LightJavaCodeInsightFixtureTestCase() {
+    fun `test package name comes from the Kotlin package directive`() {
+        val kotlin = myFixture.configureByText("Packages.kt", """
+            /*
+            package misleading
+            */
+            package `when`.tools
+            class Sample
+        """.trimIndent())
+        assertEquals(listOf("when", "tools"), Declarations.packageOf(kotlin))
+    }
+
     fun `test generic Java overrides resolve substituted signatures without including overloads`() {
         myFixture.configureByText("Backend.java", """
             interface Backend<T> { void reply(T value); }

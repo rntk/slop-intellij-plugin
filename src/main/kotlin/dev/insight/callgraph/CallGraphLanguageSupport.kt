@@ -1,8 +1,12 @@
 package dev.insight.callgraph
 
+import com.intellij.lang.Language
 import com.intellij.openapi.extensions.ExtensionPointName
+import com.intellij.psi.PsiComment
 import com.intellij.psi.PsiElement
+import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiReference
+import com.intellij.psi.PsiWhiteSpace
 import com.intellij.psi.ResolveResult
 import dev.insight.graph.RelationKind
 import dev.insight.graph.SymbolKind
@@ -45,13 +49,14 @@ interface CallGraphLanguageSupport {
      */
     fun isConfirmed(result: ResolveResult): Boolean? = null
 
-    fun supportsFile(file: com.intellij.psi.PsiFile): Boolean = false
+    fun supportsFile(file: PsiFile): Boolean = false
 
     /**
      * True for the PSI languages of the files this support covers (dialects included), so the application graph is
-     * rebuilt only when code in them changes. The default counts every language, rebuilding on any PSI change.
+     * rebuilt only when code in them changes and other file types can be skipped before PSI lookup. The default accepts
+     * every language.
      */
-    fun supportsLanguage(language: com.intellij.lang.Language): Boolean = true
+    fun supportsLanguage(language: Language): Boolean = true
 
     fun symbolKind(element: PsiElement): SymbolKind? = if (isFunction(element)) SymbolKind.FUNCTION else null
 
@@ -74,8 +79,49 @@ interface CallGraphLanguageSupport {
     }
 }
 
+/** Optional PSI metadata for an existing call graph language adapter. */
+interface CallGraphPsiSupport : CallGraphLanguageSupport {
+    /** Null opts into the generic fallback. Use [ControlNode.OTHER] for an unrelated element. */
+    fun controlNode(element: PsiElement): ControlNode? = null
+
+    /** Public API visibility of a declaration, before accounting for its enclosing scopes. */
+    fun isVisible(element: PsiElement): Boolean? = null
+
+    fun overrides(element: PsiElement): Boolean = superMethods(element).isNotEmpty()
+
+    fun docComment(element: PsiElement): PsiElement? = leadingDocComment(element)
+
+    /** Package name as declared in this file. */
+    fun packageName(file: PsiFile): String = ""
+
+    /** Additional body delimiters for token-based declaration signatures. */
+    fun isBodyDelimiter(token: PsiElement): Boolean = false
+}
+
 internal fun explorationSource(element: PsiElement): PsiElement =
     CallGraphLanguageSupport.EP_NAME.extensionList.firstNotNullOfOrNull { it.explorationSource(element) } ?: element
 
-internal fun PsiElement.navigationReferences(): List<PsiReference> =
-    CallGraphLanguageSupport.EP_NAME.extensionList.firstNotNullOfOrNull { it.navigationReferences(this) } ?: references.toList()
+internal fun PsiElement.navigationReferences(
+    supports: List<CallGraphLanguageSupport> = CallGraphLanguageSupport.EP_NAME.extensionList,
+): List<PsiReference> = supports.firstNotNullOfOrNull { it.navigationReferences(this) } ?: references.toList()
+
+/** PSI roles used to group calls and branch-ending exits. */
+enum class ControlNode {
+    IF, IF_PART, ELSE_PART, CONDITIONAL, SWITCH, CASE, LABEL, TRY, HANDLER, LOOP, BLOCK, LAMBDA,
+    RETURN, THROW, RAISE, OTHER,
+}
+
+internal fun PsiFile.callGraphSupports(): List<CallGraphLanguageSupport> =
+    CallGraphLanguageSupport.EP_NAME.extensionList.filter { it.supportsFile(this) }
+
+internal fun leadingDocComment(element: PsiElement): PsiComment? {
+    val first = generateSequence(element.firstChild) { it.nextSibling }.firstOrNull { it !is PsiWhiteSpace }
+    if (first is PsiComment && first.text.startsWith("/**")) return first
+    return commentAbove(element)?.takeIf { it.text.startsWith("/**") }
+}
+
+internal fun commentAbove(element: PsiElement): PsiComment? {
+    val previous = element.prevSibling
+    return if (previous is PsiWhiteSpace && previous.text.count { it == '\n' } <= 1)
+        previous.prevSibling as? PsiComment else previous as? PsiComment
+}

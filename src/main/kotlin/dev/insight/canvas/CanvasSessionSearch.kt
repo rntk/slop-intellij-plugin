@@ -8,7 +8,7 @@ import dev.insight.ui.searchCards
 internal fun filterCanvasSessions(entries: List<CanvasSessionEntry>, query: String): List<CanvasSessionEntry> {
     val pattern = query.trim()
     if (pattern.isEmpty()) return entries
-    val matcher = NameUtil.buildMatcher("*$pattern", NameUtil.MatchingCaseSensitivity.NONE)
+    val matcher = NameUtil.buildMatcher("*$pattern").build()
     return entries.filter { matcher.matches(it.rootPath.replace('\\', '/').substringAfterLast('/')) }
 }
 

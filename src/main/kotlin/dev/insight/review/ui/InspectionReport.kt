@@ -15,7 +15,7 @@ import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.ide.progress.withBackgroundProgress
-import com.intellij.platform.util.progress.reportRawProgress
+import dev.insight.core.withFractionProgress
 import com.intellij.util.ui.JBUI
 import dev.insight.knowledge.ide.ProjectPaths
 import dev.insight.review.ReviewSource
@@ -72,7 +72,7 @@ internal fun inspectReviewFiles(project: Project, scope: String, sources: List<R
             val virtualFiles = found.values.filterNotNull().filter { it.isValid }.distinct()
             val skipped = found.filterValues { it == null || !it.isValid }.keys.map { it.path }
             if (virtualFiles.isEmpty()) {
-                notifyWorkbench(project, "Inspect Code", "None of these files are in the working tree, so there is nothing to inspect.")
+                notifyWorkbench(project, "Inspect code", "None of these files are in the working tree, so there is nothing to inspect.")
                 return@withContext
             }
             runInspections(project, scope, virtualFiles, skipped)
@@ -81,7 +81,7 @@ internal fun inspectReviewFiles(project: Project, scope: String, sources: List<R
 }
 
 private fun notifyIndexing(project: Project) =
-    notifyWorkbench(project, "Inspect Code", "Inspections need the project indexes. Try again when indexing finishes.")
+    notifyWorkbench(project, "Inspect code", "Inspections need the project indexes. Try again when indexing finishes.")
 
 /**
  * Uses cached VFS lookups and refreshes the files it finds in synchronous batches, so inspections see current disk
@@ -90,12 +90,11 @@ private fun notifyIndexing(project: Project) =
 private suspend fun findWorkingTreeFiles(sources: List<ReviewSource>): Map<ReviewSource, VirtualFile?> {
     val files = LocalFileSystem.getInstance()
     val result = LinkedHashMap<ReviewSource, VirtualFile?>()
-    reportRawProgress { reporter ->
+    withFractionProgress { report ->
         var done = 0
         for (batch in sources.chunked(REFRESH_BATCH)) {
             coroutineContext.ensureActive()
-            reporter.text("Refreshing files… ($done of ${sources.size})")
-            reporter.fraction(done.toDouble() / sources.size)
+            report("Refreshing files… ($done of ${sources.size})", done.toDouble() / sources.size)
             val paths = batch.associateWith { it.absolutePath.replace('\\', '/') }
             val cached = paths.mapValues { (_, path) -> files.findFileByPath(path) }
             val known = cached.values.filterNotNull().distinct()

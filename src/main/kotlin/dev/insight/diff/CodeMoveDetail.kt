@@ -7,7 +7,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.Pair
 import com.intellij.ui.JBColor
-import com.intellij.ui.SimpleListCellRenderer
+import dev.insight.ui.labelListCellRenderer
 import com.intellij.ui.components.ActionLink
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
@@ -52,7 +52,7 @@ internal class CodeMoveDetail(
                 if (blocks.size > 1) add(ComboBox(blocks.toTypedArray()).apply {
                     name = "move-block"
                     font = JBFont.small()
-                    renderer = SimpleListCellRenderer.create("") { "Block ${blocks.indexOf(it) + 1} of ${blocks.size} · ${describe(it)}" }
+                    renderer = labelListCellRenderer { "Block ${blocks.indexOf(it) + 1} of ${blocks.size} · ${describe(it)}" }
                     toolTipText = "The moved block shown in both diffs"
                     addActionListener { (selectedItem as? MovedBlock)?.let(::show) }
                 })

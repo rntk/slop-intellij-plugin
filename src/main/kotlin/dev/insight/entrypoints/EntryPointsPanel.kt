@@ -10,8 +10,9 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.ide.progress.withBackgroundProgress
-import com.intellij.platform.util.progress.reportRawProgress
+import dev.insight.core.withTextProgress
 import com.intellij.ui.ColoredListCellRenderer
+import com.intellij.ui.ListSpeedSearch
 import com.intellij.ui.SimpleTextAttributes
 import com.intellij.ui.components.JBList
 import com.intellij.ui.components.JBScrollPane
@@ -72,6 +73,7 @@ internal class EntryPointsPanel(
             selectionMode = ListSelectionModel.SINGLE_SELECTION
             emptyText.text = "No ${api.label} results yet"
             cellRenderer = Renderer()
+            ListSpeedSearch.installOn(this) { "${it.title} ${it.kind} ${it.path}:${it.line} ${it.symbol}" }
         }
         private val details = JLabel()
 
@@ -120,10 +122,10 @@ internal class EntryPointsPanel(
                 try {
                     runCatchingReported(LOG,"Entry point search failed") {
                         val result = withBackgroundProgress(project, "Finding entry points with ${api.label}") {
-                            reportRawProgress { reporter ->
+                            withTextProgress { report ->
                                 val running = currentCoroutineContext()[Job]
                                 service.find(latestGraph, { message ->
-                                    reporter.text(message)
+                                    report(message)
                                     SwingUtilities.invokeLater {
                                         if (!disposed && running?.isActive == true) status.text = message
                                     }

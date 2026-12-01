@@ -22,6 +22,7 @@ import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.ui.ColoredTreeCellRenderer
 import com.intellij.ui.JBSplitter
 import com.intellij.ui.SimpleTextAttributes
+import com.intellij.ui.TreeSpeedSearch
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextArea
@@ -108,6 +109,14 @@ class ApiLogPanel(private val project: Project, log: () -> ApiTrafficLog) : JPan
         showsRootHandles = true
         cellRenderer = Renderer()
         emptyText.text = "Loading…"
+        TreeSpeedSearch.installOn(this, true) { path ->
+            val row = (path.lastPathComponent as? DefaultMutableTreeNode)?.userObject as? Row ?: return@installOn ""
+            when (row.part) {
+                ApiLogPart.EXCHANGE -> "#${row.exchange.id} ${row.exchange.status ?: "ERR"} ${summary(row.exchange)}"
+                ApiLogPart.REQUEST -> "Request ${row.exchange.method}"
+                ApiLogPart.RESPONSE -> "Response ${row.exchange.status ?: row.exchange.error.orEmpty()}"
+            }
+        }
     }
     private val detailTitle = JBLabel()
     private val detail = JBTextArea().apply {

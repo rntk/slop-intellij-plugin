@@ -1,5 +1,6 @@
 package dev.insight.diff
 
+import com.intellij.openapi.application.smartReadAction
 import com.intellij.openapi.project.Project
 import dev.insight.graph.SymbolKind
 
@@ -123,3 +124,9 @@ internal data class SemanticChanges(val files: List<FileMetrics>) {
  * Runs in a background read action; checks for cancellation.
  */
 internal fun semanticChanges(project: Project, files: List<ReviewFile>): SemanticChanges = SemanticMetrics(project).changes(files)
+
+/** Like [semanticChanges], but each file is parsed in its own smart read action, so a write restarts only the file being parsed. */
+internal suspend fun countSemanticChanges(project: Project, files: List<ReviewFile>): SemanticChanges {
+    val metrics = SemanticMetrics(project)
+    return SemanticChanges(files.map { file -> smartReadAction(project) { metrics.file(file) } })
+}

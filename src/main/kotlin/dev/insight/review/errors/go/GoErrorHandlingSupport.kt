@@ -19,7 +19,7 @@ import dev.insight.review.errors.errorRange
 import java.util.Collections
 import java.util.IdentityHashMap
 
-/** Loaded only when the Go plugin is present (see META-INF/call-graph-go.xml). */
+/** Loaded only when the Go plugin is present (see META-INF/dev.insight.workbench-call-graph-go.xml). */
 class GoErrorHandlingSupport : ErrorHandlingLanguageSupport {
     override fun supportsFile(file: PsiFile): Boolean = file is GoFile
 

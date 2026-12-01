@@ -1,22 +1,24 @@
 package dev.insight.diff
 
 import com.intellij.diff.DiffContentFactory
+import com.intellij.diff.DiffContext
+import com.intellij.diff.DiffExtension
 import com.intellij.diff.DiffManager
 import com.intellij.diff.DiffDialogHints
+import com.intellij.diff.EditorDiffViewer
+import com.intellij.diff.FrameDiffTool
 import com.intellij.diff.chains.DiffRequestProducer
 import com.intellij.diff.chains.SimpleDiffRequestChain
 import com.intellij.diff.contents.DocumentContent
 import com.intellij.diff.impl.DiffRequestProcessor
 import com.intellij.diff.impl.DiffRequestProcessorListener
+import com.intellij.diff.requests.ContentDiffRequest
+import com.intellij.diff.requests.DiffRequest
 import com.intellij.diff.requests.SimpleDiffRequest
 import com.intellij.diff.util.DiffUserDataKeys
 import com.intellij.diff.util.DiffUserDataKeysEx.ScrollToPolicy
 import com.intellij.diff.util.Side
 import com.intellij.openapi.Disposable
-import com.intellij.openapi.application.EDT
-import com.intellij.openapi.application.ModalityState
-import com.intellij.openapi.application.asContextElement
-import com.intellij.openapi.components.service
 import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.ex.EditorEx
 import com.intellij.openapi.fileTypes.FileTypeManager
@@ -31,14 +33,9 @@ import java.awt.BorderLayout
 import java.awt.Dimension
 import javax.swing.JPanel
 import javax.swing.SwingUtilities
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import dev.insight.review.ui.LineTrace
 import dev.insight.review.ui.highlightLines
-import dev.insight.ui.ProjectUiCoroutineScope
 
 internal fun createFullFileSnapshot(file: ReviewFile): LightVirtualFile {
     val label = if (file.status == "deleted") file.beforeLabel else file.afterLabel
@@ -89,39 +86,30 @@ internal fun createDiffRequest(project: Project?, file: ReviewFile, session: (()
 }
 
 /**
- * Opens [file]'s diff scrolled to the first of [lines] and highlights them on their side. The viewer builds its editors after
- * the request is shown, so the highlights wait for them briefly; a unified viewer has no editor per side and only scrolls.
- * The wait runs in the project's UI scope, so it ends when the project closes or the plugin unloads, and also when the
- * optional [parent] is disposed.
+ * Opens [file]'s diff scrolled to the first of [lines] and highlights them on their side. [ReviewDiffHighlighter] adds the
+ * highlights when the IDE creates the viewer; a unified viewer has no editor per side and only scrolls.
  */
-internal fun showDiffLines(project: Project, file: ReviewFile, lines: LineTrace, session: (() -> ReviewDiffSession?)? = null,
-    parent: Disposable? = null): Job? {
+internal fun showDiffLines(project: Project, file: ReviewFile, lines: LineTrace, session: (() -> ReviewDiffSession?)? = null) {
     val request = createDiffRequest(project, file, session)
-    val (side, first) = lines.after.minOrNull()?.let { Side.RIGHT to it } ?: lines.before.minOrNull()?.let { Side.LEFT to it } ?: return null
+    val (side, first) = lines.after.minOrNull()?.let { Side.RIGHT to it } ?: lines.before.minOrNull()?.let { Side.LEFT to it } ?: return
     request.putUserData(DiffUserDataKeys.SCROLL_TO_LINE, Pair.create(side, first - 1))
+    request.putUserData(REVIEW_DIFF_HIGHLIGHTS, listOf(lines.before, lines.after))
     DiffManager.getInstance().showDiff(project, request)
-    val documents = request.contents.map { (it as? DocumentContent)?.document }
-    val sides = listOf(lines.before, lines.after)
-    val owner = Disposer.newDisposable("Insight diff line highlights")
-    if (parent != null && !Disposer.tryRegister(parent, owner)) return null
-    // Any modality, as the diff may open in a dialog.
-    val job = project.service<ProjectUiCoroutineScope>().scope.launch(Dispatchers.EDT + ModalityState.any().asContextElement()) {
-        repeat(HIGHLIGHT_ATTEMPTS) { attempt ->
-            if (project.isDisposed) return@launch
-            val editors = documents.map { document -> document?.let { EditorFactory.getInstance().getEditors(it, project).toList() }.orEmpty() }
-            if (editors.any { it.isNotEmpty() } || attempt == HIGHLIGHT_ATTEMPTS - 1) {
-                editors.forEachIndexed { index, sideEditors -> sideEditors.forEach { highlightLines(project, it, sides[index]) } }
-                return@launch
-            }
-            delay(100)
-        }
-    }
-    Disposer.register(owner) { job.cancel() }
-    job.invokeOnCompletion { Disposer.dispose(owner) }
-    return job
 }
 
-private const val HIGHLIGHT_ATTEMPTS = 20
+/** Highlights the [REVIEW_DIFF_HIGHLIGHTS] lines of each side in the editors of a newly created diff viewer. */
+internal class ReviewDiffHighlighter : DiffExtension() {
+    override fun onViewerCreated(viewer: FrameDiffTool.DiffViewer, context: DiffContext, request: DiffRequest) {
+        val sides = request.getUserData(REVIEW_DIFF_HIGHLIGHTS) ?: return
+        val project = context.project ?: return
+        val editors = (viewer as? EditorDiffViewer)?.editors ?: return
+        val documents = (request as? ContentDiffRequest)?.contents?.map { (it as? DocumentContent)?.document } ?: return
+        editors.forEach { editor ->
+            val index = documents.indexOf(editor.document)
+            if (index in sides.indices) highlightLines(project, editor, sides[index])
+        }
+    }
+}
 
 /**
  * Embeds the IDE's native read-only diff viewer for a snapshot file inside a canvas card, optionally opened at the

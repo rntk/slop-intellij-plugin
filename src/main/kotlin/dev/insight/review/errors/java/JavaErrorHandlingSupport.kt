@@ -15,7 +15,7 @@ import dev.insight.review.errors.ErrorHandlingRange
 import dev.insight.review.errors.LineMapper
 import dev.insight.review.errors.errorRange
 
-/** Loaded only when the Java plugin is present (see META-INF/call-graph-java.xml). */
+/** Loaded only when the Java plugin is present (see META-INF/dev.insight.workbench-call-graph-java.xml). */
 class JavaErrorHandlingSupport : ErrorHandlingLanguageSupport {
     override fun supportsFile(file: PsiFile): Boolean = file is PsiJavaFile
 

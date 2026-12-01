@@ -293,8 +293,8 @@ class DetailGraph(
 internal fun fuzzyNameSearch(query: String, ids: Iterable<Int>, name: (Int) -> String): List<Int> {
     val pattern = query.trim()
     if (pattern.isEmpty()) return emptyList()
-    val anywhere = NameUtil.buildMatcher("*$pattern", NameUtil.MatchingCaseSensitivity.NONE)
-    val start = NameUtil.buildMatcher(pattern, NameUtil.MatchingCaseSensitivity.NONE)
+    val anywhere = NameUtil.buildMatcher("*$pattern").build()
+    val start = NameUtil.buildMatcher(pattern).build()
     return ids.filter { anywhere.matches(name(it)) }
         .sortedWith(compareByDescending<Int> { start.matches(name(it)) }.thenByDescending { anywhere.matchingDegree(name(it)) })
 }

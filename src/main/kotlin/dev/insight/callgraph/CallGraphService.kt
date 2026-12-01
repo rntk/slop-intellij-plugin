@@ -6,7 +6,7 @@ import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
 import com.intellij.platform.ide.progress.withBackgroundProgress
-import com.intellij.platform.util.progress.reportRawProgress
+import dev.insight.core.withTextProgress
 import com.intellij.psi.PsiElement
 import com.intellij.psi.SmartPointerManager
 import com.intellij.psi.SmartPsiElementPointer
@@ -82,16 +82,15 @@ class CallGraphService(private val project: Project, val scope: CoroutineScope) 
             var stage = "Waiting for project indexes"
             log.info("Building application graph for ${project.name}")
             try {
-                reportRawProgress { reporter ->
-                    reporter.text(stage)
+                withTextProgress(stage) { report ->
                     val (stamp, result) = buildAtStableStamp(::codeStamp, pause = { delay(SETTLE_MS) }, retrying = {
                         stage = "Code changed during the build; waiting for edits to settle"
-                        reporter.text(stage)
+                        report(stage)
                         log.info(stage)
                     }) {
                         ProjectGraphAnalyzer.buildInSteps(project, {
                             stage = it
-                            reporter.text(it)
+                            report(it)
                             log.debug(it)
                         })
                     }
@@ -139,23 +138,32 @@ class CallGraphService(private val project: Project, val scope: CoroutineScope) 
     suspend fun build(root: SmartPsiElementPointer<PsiElement>, request: CallGraphRequest): CallGraphResult? =
         withBackgroundProgress(project, "Building call graph") {
             withContext(Dispatchers.Default) {
-                val element = smartReadAction(project) { root.element?.takeIf { it.isValid } } ?: return@withContext null
-                val exploration = exploreCalls(
-                    element, request.direction, request.depth, request.maxNodes,
-                    callers = { smartReadAction(project) { CallGraphAnalyzer.callers(it, request.maxNodes) } },
-                    callees = { smartReadAction(project) { CallGraphAnalyzer.callees(it, request.includeLibraries) } },
-                    expandable = { smartReadAction(project) { CallGraphAnalyzer.isInProject(project, it) } },
-                )
-                smartReadAction(project) {
-                    val pointers = SmartPointerManager.getInstance(project)
-                    val nodes = exploration.items.mapIndexed { id, item ->
-                        CallGraphAnalyzer.describe(project, item, id, exploration.levels[id])
-                    }
-                    CallGraphResult(
-                        CallGraph(nodes, exploration.edges, exploration.truncated),
-                        exploration.items.map { item -> item.takeIf { it.isValid }?.let(pointers::createSmartPsiElementPointer) },
-                    )
+                val tracker = PsiModificationTracker.getInstance(project)
+                val (stamp, result) = buildAtStableStamp(tracker::getModificationCount, pause = { delay(SETTLE_MS) }) {
+                    explore(root, request)
                 }
+                if (result == null || result.graph.truncated || tracker.modificationCount == stamp) return@withContext result
+                CallGraphResult(result.graph.copy(truncated = true), result.pointers, result.occurrences)
             }
         }
+
+    private suspend fun explore(root: SmartPsiElementPointer<PsiElement>, request: CallGraphRequest): CallGraphResult? {
+        val element = smartReadAction(project) { root.element?.takeIf { it.isValid } } ?: return null
+        val exploration = exploreCalls(
+            element, request.direction, request.depth, request.maxNodes,
+            callers = { smartReadAction(project) { CallGraphAnalyzer.callers(it, request.maxNodes) } },
+            callees = { smartReadAction(project) { CallGraphAnalyzer.callees(it, request.includeLibraries) } },
+            expandable = { smartReadAction(project) { CallGraphAnalyzer.isInProject(project, it) } },
+        )
+        return smartReadAction(project) {
+            val pointerManager = SmartPointerManager.getInstance(project)
+            val nodes = exploration.items.mapIndexed { id, item ->
+                CallGraphAnalyzer.describe(project, item, id, exploration.levels[id])
+            }
+            val pointers = exploration.items.map { item ->
+                item.takeIf { it.isValid }?.let(pointerManager::createSmartPsiElementPointer)
+            }
+            CallGraphResult(CallGraph(nodes, exploration.edges, exploration.truncated || pointers.any { it == null }), pointers)
+        }
+    }
 }

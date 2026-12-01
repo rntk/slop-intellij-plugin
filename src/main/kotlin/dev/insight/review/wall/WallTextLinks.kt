@@ -42,7 +42,12 @@ internal interface WallLinkHost {
     fun scopePaths(): List<String>
     fun previousPaths(): Map<String, String> = emptyMap()
     fun wallPathFor(path: String, absolutePath: String?): String
+    /** Adds an in-scope card for the path and returns its wall path. Never touches the disk: runs on the EDT. */
     fun ensureCard(path: String, absolutePath: String?, lines: IntRange?): String?
+    /** Reads a project file outside the scope for a card. Blocking I/O; called off the EDT. */
+    suspend fun loadProjectSource(path: String, absolutePath: String?, lines: IntRange?): AddedWallSource? = null
+    /** Adds the card for a source from [loadProjectSource] and returns its wall path. Runs on the EDT. */
+    fun addProjectSource(source: AddedWallSource): String? = null
     fun ensureLineLoaded(path: String, targetLine: Int): Boolean
     fun isAddedCard(path: String): Boolean
     fun captureContextPick(link: ReportLink, path: String, absolutePath: String?): (() -> ContextPick?)? = null
@@ -439,4 +444,12 @@ internal fun wallLinkTooltip(
             "$location · $action · ${WALL_MENU_KEY}Click for editor · Right-click for Context…"
         }
     }
+}
+
+/** Finds [path] in [project] and reads it as an added wall card. Blocking VFS and disk I/O: call off the EDT. */
+internal fun readAddedWallSource(project: Project, path: String, absolutePath: String?, lines: IntRange?): AddedWallSource? {
+    val vf = dev.insight.review.ui.findReportSourceFile(project, path, absolutePath) ?: return null
+    if (!vf.isValid || vf.isDirectory || vf.fileType.isBinary || vf.length > MAX_ADDED_FILE_BYTES) return null
+    val text = dev.insight.review.ui.readVirtualFileText(vf) ?: return null
+    return AddedWallSource(normalizeWallPath(path), vf.path, text, lines?.first)
 }

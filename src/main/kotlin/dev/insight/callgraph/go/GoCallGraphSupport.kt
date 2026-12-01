@@ -5,20 +5,45 @@ import com.goide.GoLanguage
 import com.goide.psi.*
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
-import dev.insight.callgraph.CallGraphLanguageSupport
+import dev.insight.callgraph.CallGraphPsiSupport
 import dev.insight.callgraph.CallResolution
+import dev.insight.callgraph.ControlNode
+import dev.insight.callgraph.ControlNode.*
+import com.intellij.psi.PsiNamedElement
+import dev.insight.callgraph.commentAbove
 import dev.insight.callgraph.resolveTargets
 import dev.insight.graph.RelationKind
 import dev.insight.graph.SymbolKind
 import dev.insight.graph.SymbolTrait
 
 /**
- * Loaded only when the Go plugin is present (see META-INF/call-graph-go.xml).
+ * Loaded only when the Go plugin is present (see META-INF/dev.insight.workbench-call-graph-go.xml).
  * Function literals are not functions: their calls belong to the enclosing declaration.
  */
-class GoCallGraphSupport : CallGraphLanguageSupport {
+class GoCallGraphSupport : CallGraphPsiSupport {
     override fun supportsFile(file: PsiFile) = file is GoFile
     override fun supportsLanguage(language: Language) = language.isKindOf(GoLanguage.INSTANCE)
+
+    override fun controlNode(element: PsiElement): ControlNode = when (element) {
+        is GoIfStatement -> IF
+        is GoSwitchStatement, is GoSelectStatement -> SWITCH
+        is GoCaseClause, is GoCommClause -> CASE
+        is GoForStatement -> LOOP
+        is GoBlock, is GoElseStatement -> BLOCK
+        is GoFunctionLit -> LAMBDA
+        is GoReturnStatement -> RETURN
+        else -> OTHER
+    }
+
+
+    override fun isVisible(element: PsiElement): Boolean? =
+        (element as? PsiNamedElement)?.name?.firstOrNull()?.isUpperCase()
+
+    override fun docComment(element: PsiElement): PsiElement? =
+        commentAbove(element)?.takeIf { it.text.startsWith("//") } ?: super.docComment(element)
+
+    override fun packageName(file: PsiFile): String = (file as? GoFile)?.packageName.orEmpty()
+
 
     override fun explorationSource(element: PsiElement): PsiElement? = when (element) {
         is GoVarDefinition -> element.parent as? GoVarSpec

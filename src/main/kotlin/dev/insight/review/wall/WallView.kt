@@ -23,7 +23,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.ui.ColorUtil
 import com.intellij.ui.JBColor
-import com.intellij.ui.SimpleListCellRenderer
+import dev.insight.ui.labelListCellRenderer
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.scale.JBUIScale
 import com.intellij.util.ui.JBFont
@@ -47,6 +47,7 @@ import dev.insight.ui.pixelBorder
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import java.awt.BasicStroke
 import java.awt.BorderLayout
 import java.awt.Color
@@ -350,7 +351,7 @@ internal class WallView(
             JBPopupFactory.getInstance()
                 .createPopupChooserBuilder(sites.sites)
                 .setTitle(sites.title)
-                .setRenderer(SimpleListCellRenderer.create("") { site: WallLinkSite -> site.label })
+                .setRenderer(labelListCellRenderer { site: WallLinkSite -> site.label })
                 .setNamerForFiltering { it.label }
                 .setItemChosenCallback(onChosen)
                 .createPopup()
@@ -802,15 +803,14 @@ internal class WallView(
     }
 
     private fun loadMode(): WallMode {
-        val app = ApplicationManager.getApplication() ?: return WallMode.CARDS
-        if (app.isUnitTestMode) return WallMode.CARDS
+        if (ApplicationManager.getApplication() == null) return WallMode.CARDS
         val saved = PropertiesComponent.getInstance().getValue(modeKey())
         return WallMode.entries.firstOrNull { it.name == saved } ?: WallMode.CARDS
     }
 
     private fun saveMode() {
-        val app = ApplicationManager.getApplication() ?: return
-        if (!app.isUnitTestMode) PropertiesComponent.getInstance().setValue(modeKey(), mode.name, WallMode.CARDS.name)
+        if (ApplicationManager.getApplication() == null) return
+        PropertiesComponent.getInstance().setValue(modeKey(), mode.name, WallMode.CARDS.name)
     }
 
     private fun modeKey() = PreferenceKeys.wallMode(labels.id)
@@ -1368,16 +1368,15 @@ internal class WallView(
         override fun openDeclarations(file: SymbolCandidateFile, mention: SymbolMention, at: RelativePoint?) {
             val best = file.best
             val multiple = file.candidates.size > 1
-            val path = followLink(
+            followLink(
                 sourcePath, best.path, best.absolutePath, best.line..best.line, best.column, fromChat,
                 fallbackToEditor = !multiple,
-            )
-            if (path == null) {
-                if (multiple) chooseDeclarationForEditor(mention.name, file.candidates, at)
-                return
-            }
-            if (multiple) {
-                showLinkSites(wallDeclarationSites(path, mention.name, file), offerPopupIfHidden = true, popupAnchor = at)
+            ) { path ->
+                if (path == null) {
+                    if (multiple) chooseDeclarationForEditor(mention.name, file.candidates, at)
+                } else if (multiple) {
+                    showLinkSites(wallDeclarationSites(path, mention.name, file), offerPopupIfHidden = true, popupAnchor = at)
+                }
             }
         }
     }
@@ -1515,7 +1514,10 @@ internal class WallView(
         }
     }
 
-    /** Follows a link to [rawPath] at 1-based [lines], scrolling an existing card or adding a missing card first; returns the card's path, or null when it opened elsewhere. */
+    /**
+     * Follows a link to [rawPath] at 1-based [lines], scrolling an existing card or adding a missing card first. A project file outside
+     * the scope is read off the EDT, so its card arrives later; [onDone] gets the card's path, or null when it opened elsewhere.
+     */
     internal fun followLink(
         sourcePath: String?,
         rawPath: String,
@@ -1524,7 +1526,8 @@ internal class WallView(
         column: Int? = null,
         fromChat: Boolean = false,
         fallbackToEditor: Boolean = true,
-    ): String? {
+        onDone: (String?) -> Unit = {},
+    ) {
         val resolved = linkHost?.wallPathFor(rawPath, absolutePath) ?: normalizeWallPath(rawPath)
         when (val move = wallTextMove(resolved, lines, views.map { it.block }, linkHost?.previousPaths().orEmpty())) {
             is WallTextMove.Scroll -> {
@@ -1541,7 +1544,7 @@ internal class WallView(
                     }
                 }
                 revealBlock(move.path, row, focusSurface = !fromChat && sourcePath != null)
-                return move.path
+                onDone(move.path)
             }
             is WallTextMove.AddAndScroll -> {
                 if (mode == WallMode.CARDS && !arranged && views.isNotEmpty()) {
@@ -1552,26 +1555,47 @@ internal class WallView(
                 pendingAnchorPath = sourcePath
                 val addedPath = try {
                     val inScopePath = findUnloadedScopePath(resolved)
-                    val hostAdded = linkHost?.ensureCard(resolved, absolutePath, lines)
-                    val targetPath = hostAdded ?: inScopePath
-                    if (targetPath != null) {
-                        ensurePathLoaded(targetPath)
-                    }
+                    val targetPath = linkHost?.ensureCard(resolved, absolutePath, lines) ?: inScopePath
+                    if (targetPath != null) ensurePathLoaded(targetPath)
                     targetPath
                 } finally {
                     pendingAnchorPath = null
                 }
-                if (addedPath == null) {
-                    if (fallbackToEditor) project?.let { openReportFile(it, rawPath, lines, column, absolutePath) }
-                    return null
+                if (addedPath != null) {
+                    onDone(revealAddedCard(addedPath, sourcePath, lines, fromChat))
+                    return
                 }
-                val view = views.firstOrNull { it.block.path == addedPath } ?: return null
-                val row = wallTargetRow(view.block.lines, lines)
-                revealBlock(addedPath, row, focusSurface = !fromChat && sourcePath != null)
-                return addedPath
+                val host = linkHost
+                val scope = textScope
+                val p = project
+                if (host != null && scope != null && p != null) {
+                    scope.launch {
+                        val source = host.loadProjectSource(resolved, absolutePath, lines)
+                        val path = source?.let { host.addProjectSource(it) }
+                        if (path == null) {
+                            if (fallbackToEditor && !p.isDisposed) openReportFile(p, rawPath, lines, column, absolutePath)
+                            onDone(null)
+                            return@launch
+                        }
+                        pendingAnchorPath = sourcePath
+                        try { ensurePathLoaded(path) } finally { pendingAnchorPath = null }
+                        onDone(revealAddedCard(path, sourcePath, lines, fromChat))
+                    }
+                } else {
+                    if (fallbackToEditor) p?.let { openReportFile(it, rawPath, lines, column, absolutePath) }
+                    onDone(null)
+                }
             }
         }
     }
+
+    /** Reveals the freshly added card [path]; returns [path], or null when it isn't shown. */
+    private fun revealAddedCard(path: String, sourcePath: String?, lines: IntRange?, fromChat: Boolean): String? {
+        val view = views.firstOrNull { it.block.path == path } ?: return null
+        revealBlock(path, wallTargetRow(view.block.lines, lines), focusSurface = !fromChat && sourcePath != null)
+        return path
+    }
+
 
     /** Brings card [path] into view, activates it, unfolds or reveals its body, and scrolls/highlights [rowTarget]. */
     internal fun revealBlock(path: String, rowTarget: WallRowTarget?, focusSurface: Boolean = true) {
@@ -1659,7 +1683,6 @@ internal class WallView(
 
     private fun scheduleHighlightClear() {
         stopHighlightTimer()
-        if (ApplicationManager.getApplication()?.isUnitTestMode == true) return
         highlightClearTimer = Timer(HIGHLIGHT_MS) {
             val oldPath = highlightedTarget?.first
             highlightedTarget = null
@@ -1968,7 +1991,7 @@ internal class WallView(
     private fun animate(target: Double, position: Point) {
         stopAnimation()
         val viewport = viewport()
-        if (viewport == null || !surface.isShowing || ApplicationManager.getApplication()?.isUnitTestMode != false) {
+        if (viewport == null || !surface.isShowing) {
             place(target, position.x, position.y)
             return
         }

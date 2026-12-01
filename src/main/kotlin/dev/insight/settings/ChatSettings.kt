@@ -13,6 +13,7 @@ import com.intellij.openapi.components.service
 import com.intellij.util.concurrency.annotations.RequiresBackgroundThread
 import com.intellij.util.xmlb.annotations.Tag
 import com.intellij.util.xmlb.annotations.XCollection
+import dev.insight.InsightBundle
 import dev.insight.agent.ChatBudget
 import dev.insight.agent.ChatProfile
 import dev.insight.apilog.ApiLogs
@@ -157,7 +158,7 @@ class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State())
      */
     @RequiresBackgroundThread
     fun createClient(modelId: String? = ChatModelSelection.current()): LlmClient {
-        val model = state.model(modelId) ?: throw IllegalStateException("No LLM model is configured. Add one in Insight Chat settings.")
+        val model = state.model(modelId) ?: throw IllegalStateException(InsightBundle.message("settings.error.no.model"))
         return model.configuration().createClient(apiKey(model), ApiLogs.llm)
     }
 
@@ -244,7 +245,7 @@ class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State())
             val endpoint = apiUri(baseUrl, "/systemone")
             // Same rule as LLM keys: a real key only travels over HTTPS or to localhost.
             require(key == null || endpoint.scheme == "https" || endpoint.host in localHosts) {
-                "Refusing to send an API key to a non-HTTPS server URL"
+                InsightBundle.message("settings.error.insecure.api.key")
             }
             // DecisionsClient requires a bearer token; local servers accept any, so a blank key sends "local".
             return DecisionsClient(key ?: "local", baseUrl, requestTimeout, maxRetries, traffic = traffic, contextWindowTokens = contextWindowTokens)

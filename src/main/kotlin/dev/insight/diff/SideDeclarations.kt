@@ -8,7 +8,9 @@ import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiNamedElement
 import com.intellij.psi.PsiRecursiveElementWalkingVisitor
 import com.intellij.psi.util.PsiTreeUtil
+import dev.insight.callgraph.CallGraphLanguageSupport
 import dev.insight.callgraph.ProjectGraphAnalyzer
+import dev.insight.callgraph.callGraphSupports
 import dev.insight.graph.SymbolKind
 
 /**
@@ -25,29 +27,29 @@ data class SideDeclaration(
 )
 
 /** Named functions, classes and properties of one parsed side, in source order. Run in a read action. */
-internal fun sideDeclarations(file: PsiFile): List<Pair<PsiElement, SideDeclaration>> {
+internal fun sideDeclarations(file: PsiFile, supports: List<CallGraphLanguageSupport> = file.callGraphSupports()): List<Pair<PsiElement, SideDeclaration>> {
     val index = LineIndex(file.text)
     val kinds = setOf(SymbolKind.FUNCTION, SymbolKind.CLASS, SymbolKind.PROPERTY)
-    return ProjectGraphAnalyzer.declarations(file).mapNotNull { element ->
+    return ProjectGraphAnalyzer.declarations(file, supports).mapNotNull { element ->
         ProgressManager.checkCanceled()
-        val kind = ProjectGraphAnalyzer.kind(element)?.takeIf { it in kinds } ?: return@mapNotNull null
+        val kind = ProjectGraphAnalyzer.kind(element, supports)?.takeIf { it in kinds } ?: return@mapNotNull null
         if (element is PsiFile || element !is PsiNamedElement || element.name == null) return@mapNotNull null
         val start = element.textRange.startOffset
-        val nested = nestedDeclarations(element)
+        val nested = nestedDeclarations(element, supports)
         val comments = PsiTreeUtil.collectElementsOfType(element, PsiComment::class.java)
             .filter { comment -> nested.none { PsiTreeUtil.isAncestor(it, comment, false) } }.map { it.textRange }
-        element to SideDeclaration(qualifiedName(element), kind, declarationHeader(without(element, nested.map { it.textRange } + comments)),
+        element to SideDeclaration(qualifiedName(element, supports), kind, declarationHeader(without(element, nested.map { it.textRange } + comments)),
             without(element, nested.map { it.textRange }),
             index.line(start)..index.line((element.textRange.endOffset - 1).coerceAtLeast(start)))
     }
 }
 
 /** Outermost functions and classes inside [element]. */
-private fun nestedDeclarations(element: PsiElement): List<PsiElement> {
+private fun nestedDeclarations(element: PsiElement, supports: List<CallGraphLanguageSupport>): List<PsiElement> {
     val result = mutableListOf<PsiElement>()
     element.accept(object : PsiRecursiveElementWalkingVisitor() {
         override fun visitElement(child: PsiElement) {
-            if (child !== element && ProjectGraphAnalyzer.kind(child).let { it == SymbolKind.FUNCTION || it == SymbolKind.CLASS } &&
+            if (child !== element && ProjectGraphAnalyzer.kind(child, supports).let { it == SymbolKind.FUNCTION || it == SymbolKind.CLASS } &&
                 child.textRange.length > 0) { result += child; return }
             super.visitElement(child)
         }
@@ -69,9 +71,9 @@ private fun without(element: PsiElement, ranges: List<TextRange>): String {
 }
 
 /** Owners that are functions or classes, then the name: `Outer.Inner.method`. */
-private fun qualifiedName(element: PsiElement): String {
+private fun qualifiedName(element: PsiElement, supports: List<CallGraphLanguageSupport>): String {
     val owners = generateSequence(element.parent) { it.parent }.takeWhile { it !is PsiFile }
-        .filter { ProjectGraphAnalyzer.kind(it).let { kind -> kind == SymbolKind.CLASS || kind == SymbolKind.FUNCTION } }
+        .filter { ProjectGraphAnalyzer.kind(it, supports).let { kind -> kind == SymbolKind.CLASS || kind == SymbolKind.FUNCTION } }
         .mapNotNull { (it as? PsiNamedElement)?.name }.toList().asReversed()
     return (owners + ((element as? PsiNamedElement)?.name ?: "?")).joinToString(".")
 }

@@ -1,7 +1,7 @@
 package dev.insight.diff.git
 
-import com.intellij.dvcs.repo.VcsRepositoryManager
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.vcs.ProjectLevelVcsManager
 import com.intellij.openapi.vcs.VcsException
 import com.intellij.openapi.vcs.changes.Change
 import dev.insight.diff.ReviewChanges
@@ -10,17 +10,33 @@ import dev.insight.diff.ReviewDiffMode
 import dev.insight.diff.ReviewDiffProvider
 import dev.insight.diff.ReviewDiffRequest
 import dev.insight.diff.ReviewRepository
+import git4idea.GitVcs
 import git4idea.changes.GitChangeUtils
 import git4idea.commands.Git
 import git4idea.commands.GitCommand
 import git4idea.commands.GitLineHandler
+import git4idea.repo.GitRepository
 import git4idea.repo.GitRepositoryManager
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+internal suspend fun gitRepositories(project: Project): List<GitRepository> {
+    // VCS mappings initialize asynchronously; wait for them and ensure each Git root's repository is created.
+    val vcsManager = ProjectLevelVcsManager.getInstance(project)
+    val initialized = CompletableDeferred<Unit>()
+    vcsManager.runAfterInitialization { initialized.complete(Unit) }
+    initialized.await()
+    return withContext(Dispatchers.IO) {
+        val manager = GitRepositoryManager.getInstance(project)
+        vcsManager.getRootsUnderVcs(GitVcs.getInstance(project)).forEach { manager.getRepositoryForRoot(it) }
+        manager.repositories
+    }
+}
 
 class GitReviewDiffProvider : ReviewDiffProvider {
     override suspend fun repositories(project: Project): List<ReviewRepository> {
-        // Repository mappings initialize asynchronously; reading the cache immediately can return no roots.
-        VcsRepositoryManager.getInstance(project).ensureUpToDate(true)
-        return GitRepositoryManager.getInstance(project).repositories.sortedBy { it.root.path }.map { repository ->
+        return gitRepositories(project).sortedBy { it.root.path }.map { repository ->
             ReviewRepository(repository.root.path, (listOf("HEAD", "HEAD^") +
                 repository.branches.localBranches.map { it.name } +
                 repository.branches.remoteBranches.map { it.name }).distinct())

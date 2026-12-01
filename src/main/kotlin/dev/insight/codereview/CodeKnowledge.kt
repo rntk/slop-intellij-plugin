@@ -13,7 +13,7 @@ import com.intellij.openapi.project.guessProjectDir
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.ide.progress.withBackgroundProgress
-import com.intellij.platform.util.progress.reportRawProgress
+import dev.insight.core.withFractionProgress
 import com.intellij.psi.PsiManager
 import dev.insight.agent.ToolRegistry
 import dev.insight.agent.projectContextTools
@@ -242,13 +242,12 @@ internal class CodeKnowledge(
                 val base = withContext(Dispatchers.IO) { service.base() }
                 subscribe(base)
                 outcome = withBackgroundProgress(project, title, cancellable = true) {
-                    reportRawProgress { reporter ->
+                    withFractionProgress { report ->
                         withContext(Dispatchers.Default) {
                             body(base, KnowledgeProgress { phase, done, total ->
                                 val text = progressText(phase, done, total)
                                 val part = fractionOf(done, total)
-                                reporter.text(text)
-                                reporter.fraction(part)
+                                report(text, part)
                                 scope.launch { if (current()) { progress = text; fraction = part; changed() } }
                             })
                         }

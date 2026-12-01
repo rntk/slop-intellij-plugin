@@ -2,9 +2,10 @@ import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
 import org.jetbrains.intellij.platform.gradle.models.ProductRelease
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
 
 plugins {
-    id("org.jetbrains.kotlin.jvm") version "2.1.20"
+    id("org.jetbrains.kotlin.jvm") version "2.4.20"
     id("org.jetbrains.intellij.platform") version "2.20.1"
 }
 
@@ -22,11 +23,11 @@ dependencies {
         // com.intellij.modules.ultimate). Every language dependency is optional at runtime,
         // so the artifact still installs in Community, PyCharm, GoLand, WebStorm, etc.
         intellijIdeaUltimate("2025.2.4")
-        // Optional language support for the call graph (see META-INF/call-graph-*.xml).
+        // Optional language support for the call graph (see META-INF/dev.insight.workbench-call-graph-*.xml).
         bundledPlugins("com.intellij.java", "org.jetbrains.kotlin", "JavaScript")
         // PythonCore requires TOML; without it the Python plugin does not load in tests.
         testBundledPlugin("org.toml.lang")
-        // Optional: comparing the working tree with a named Git revision (see META-INF/diff-git.xml).
+        // Optional: comparing the working tree with a named Git revision (see META-INF/dev.insight.workbench-diff-git.xml).
         bundledPlugin("Git4Idea")
         // Marketplace plugins matching the target build (IU-252.27397.103).
         plugins("PythonCore:252.27397.103", "org.jetbrains.plugins.go:252.27397.103")
@@ -39,7 +40,11 @@ dependencies {
 
 kotlin {
     jvmToolchain(21)
-    compilerOptions { jvmTarget.set(JvmTarget.JVM_21) }
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_21)
+        apiVersion.set(KotlinVersion.KOTLIN_2_1)
+        languageVersion.set(KotlinVersion.KOTLIN_2_1)
+    }
 }
 
 // CVE-2026-114938 workaround for tasks that can launch the SDK's older bundled JBR.
@@ -84,10 +89,7 @@ intellijPlatform {
                 types = listOf(IntelliJPlatformType.WebStorm)
                 channels = listOf(ProductRelease.Channel.RELEASE)
             }
-            latest {
-                types = listOf(IntelliJPlatformType.PyCharm)
-                channels = listOf(ProductRelease.Channel.RELEASE)
-            }
+            create(IntelliJPlatformType.PyCharm, "2026.3.0.2")
         }
     }
 }

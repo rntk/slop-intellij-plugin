@@ -46,6 +46,16 @@ import javax.swing.JScrollPane
 import javax.swing.KeyStroke
 
 class WallTextLinksPlatformTest : BasePlatformTestCase() {
+    override fun tearDown() {
+        try {
+            resetSavedWallModes()
+        } catch (e: Throwable) {
+            addSuppressedException(e)
+        } finally {
+            super.tearDown()
+        }
+    }
+
     private fun descendants(container: Container): List<Component> = (if (container is NoteCanvas)
         container.pageKeys.map(container::editorPage) else container.components.toList()).flatMap {
         listOf(it) + if (it is Container) descendants(it) else emptyList()
@@ -189,6 +199,7 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
             // Link to an unchanged file not in the diff adds a source card and scrolls to line 7 without moving existing cards.
             val linkToHelper = summaryPane.renderedLinks.first { it.primaryPath == "src/Helper.kt" && it.lines == 7..7 }
             summaryPane.activateLink(linkToHelper)
+            PlatformTestUtil.waitWithEventsDispatching("Helper.kt card should be added", { blocks(tab.canvas).any { it.block.path == "src/Helper.kt" && it.active } }, 10)
             val helperBlock = blocks(tab.canvas).singleOrNull { it.block.path == "src/Helper.kt" }
             assertNotNull("Missing project file should be added as a card", helperBlock)
             assertTrue("Added card should carry 'not in diff' stats", helperBlock!!.block.stats.contains("not in diff"))
@@ -382,6 +393,7 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
             assertNotNull(blocks(tab.canvas).singleOrNull { it.block.path == "src/B.kt" })
 
             summaryPane.activateLink(summaryPane.renderedLinks.first { it.primaryPath == "lib/C.kt" })
+            PlatformTestUtil.waitWithEventsDispatching("C.kt card should be added", { blocks(tab.canvas).any { it.block.path == "lib/C.kt" && it.active } }, 10)
             val blockC = blocks(tab.canvas).singleOrNull { it.block.path == "lib/C.kt" }
             assertNotNull(blockC)
             assertTrue("Outside-scope card should be marked", blockC!!.block.stats.contains("outside scope"))

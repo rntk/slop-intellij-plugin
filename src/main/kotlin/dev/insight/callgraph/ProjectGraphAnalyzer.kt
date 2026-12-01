@@ -1,5 +1,6 @@
 package dev.insight.callgraph
 
+import com.intellij.lang.LanguageUtil
 import com.intellij.openapi.application.smartReadAction
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
@@ -25,21 +26,23 @@ object ProjectGraphAnalyzer {
     /** Candidates kept for a call the user resolves by picking one; see [CallOccurrence.choices]. */
     internal const val MAX_CHOICES = 40
 
-    fun declarations(file: PsiFile): List<PsiElement> {
-        if (supports.none { it.supportsFile(file) }) return emptyList()
+    fun declarations(file: PsiFile): List<PsiElement> = declarations(file, file.callGraphSupports())
+
+    internal fun declarations(file: PsiFile, supports: List<CallGraphLanguageSupport>): List<PsiElement> {
+        if (supports.isEmpty()) return emptyList()
         val elements = mutableListOf<PsiElement>(file)
         file.accept(object : PsiRecursiveElementWalkingVisitor() {
             override fun visitElement(element: PsiElement) {
                 ProgressManager.checkCanceled()
-                if (kind(element) != null && element !is PsiFile) elements += element
+                if (element !is PsiFile && kind(element, supports) != null) elements += element
                 super.visitElement(element)
             }
         })
         return elements
     }
 
-    internal fun kind(element: PsiElement): SymbolKind? = if (element is PsiFile) SymbolKind.FILE
-        else supports.firstNotNullOfOrNull { it.symbolKind(element) }
+    internal fun kind(element: PsiElement, supports: List<CallGraphLanguageSupport> = this.supports): SymbolKind? =
+        if (element is PsiFile) SymbolKind.FILE else supports.firstNotNullOfOrNull { it.symbolKind(element) }
 
     internal fun relationKind(element: PsiElement): RelationKind? = supports.firstNotNullOfOrNull { it.relationKind(element) }
 
@@ -70,11 +73,12 @@ object ProjectGraphAnalyzer {
         foldFunctions: Boolean = false,
         lineRange: TextRange? = null,
         inferredOnly: Boolean = false,
+        supports: List<CallGraphLanguageSupport> = file.callGraphSupports(),
         emit: (PsiElement, PsiElement, RelationKind, PsiElement) -> Unit) {
         fun owner(element: PsiElement?): PsiElement {
             var current = element
             while (current != null && current !is PsiFile) {
-                if (kind(current) != null) return current
+                if (kind(current, supports) != null) return current
                 current = current.parent
             }
             return file
@@ -85,13 +89,14 @@ object ProjectGraphAnalyzer {
                 if (element is PsiComment) return
                 val bounds = element.textRange
                 if (lineRange != null && (bounds.endOffset <= lineRange.startOffset || bounds.startOffset >= lineRange.endOffset)) return
-                if (foldFunctions && element !== scope && kind(element) == SymbolKind.FUNCTION) {
-                    headlineReferences(element) { target -> emit(element, source(target), RelationKind.REFERENCE, element) }
+                val kind = kind(element, supports)
+                if (foldFunctions && element !== scope && kind == SymbolKind.FUNCTION) {
+                    headlineReferences(element, supports) { target -> emit(element, source(target), RelationKind.REFERENCE, element) }
                     return
                 }
                 val inRange = lineRange == null || element.textOffset in lineRange.startOffset..lineRange.endOffset
-                if (inRange && element !== file && kind(element) != null) emit(owner(element.parent), element, RelationKind.CONTAINS, element)
-                if (inRange && kind(element) == SymbolKind.FUNCTION) {
+                if (inRange && element !== file && kind != null) emit(owner(element.parent), element, RelationKind.CONTAINS, element)
+                if (inRange && kind == SymbolKind.FUNCTION) {
                     for (method in supports.flatMap { it.superMethods(element) }) {
                         emit(element, source(method), RelationKind.INHERITS, element)
                     }
@@ -115,7 +120,7 @@ object ProjectGraphAnalyzer {
                         emit(from, source(imported), RelationKind.IMPORT, element)
                     }
                 }
-                for (reference in element.navigationReferences()) {
+                for (reference in element.navigationReferences(supports)) {
                     if (lineRange != null) {
                         val range = referenceRange(reference) ?: continue
                         if (range.startOffset < lineRange.startOffset || range.endOffset > lineRange.endOffset) continue
@@ -128,7 +133,7 @@ object ProjectGraphAnalyzer {
     }
 
     /** Only the line displayed for a folded declaration; never resolve calls or visit hidden body lines. */
-    private fun headlineReferences(declaration: PsiElement, emit: (PsiElement) -> Unit) {
+    private fun headlineReferences(declaration: PsiElement, supports: List<CallGraphLanguageSupport>, emit: (PsiElement) -> Unit) {
         // Lines come from the PSI's own text so they match its offsets even when the document is not committed.
         val file = declaration.containingFile ?: return
         val line = PsiLines.lineOf(file, declaration.textOffset)
@@ -138,7 +143,7 @@ object ProjectGraphAnalyzer {
             override fun visitElement(element: PsiElement) {
                 ProgressManager.checkCanceled()
                 if (element is PsiComment || element.textRange.endOffset <= start || element.textRange.startOffset >= end) return
-                for (reference in element.navigationReferences()) {
+                for (reference in element.navigationReferences(supports)) {
                     val range = referenceRange(reference) ?: continue
                     if (range.startOffset < start || range.endOffset > end) continue
                     resolveTargets(reference).filter {
@@ -194,15 +199,21 @@ object ProjectGraphAnalyzer {
         return container
     }
 
-    /** Supported, non-internal project content files sorted by path; parses nothing. Read action only. */
+    /** Supported, non-internal project content files sorted by path. Read action only. */
     internal fun projectFiles(project: Project): List<VirtualFile> {
         val manager = PsiManager.getInstance(project)
+        val supports = supports
+        if (supports.isEmpty()) return emptyList()
         val files = mutableListOf<VirtualFile>()
         ProjectFileIndex.getInstance(project).iterateContent { virtualFile ->
             ProgressManager.checkCanceled()
-            // Each language support decides which parsed files it covers; binary files are never parsed.
-            if (!virtualFile.isDirectory && !virtualFile.fileType.isBinary && !ProjectDataPaths.isInternal(virtualFile.path) &&
-                manager.findFile(virtualFile)?.let { file -> supports.any { it.supportsFile(file) } } == true) files += virtualFile
+            if (virtualFile.isDirectory || ProjectDataPaths.isInternal(virtualFile.path)) return@iterateContent true
+            val type = virtualFile.fileType
+            if (type.isBinary) return@iterateContent true
+            val language = LanguageUtil.getLanguageForPsi(project, virtualFile, type)
+            if (language != null && supports.none { it.supportsLanguage(language) }) return@iterateContent true
+            // Non-language file types can still have a PSI view provider. Check those and supported dialects against PSI.
+            if (manager.findFile(virtualFile)?.let { file -> supports.any { it.supportsFile(file) } } == true) files += virtualFile
             true
         }
         return files.sortedBy { it.path }
@@ -373,14 +384,15 @@ internal class ProjectGraphBuilder(private val project: Project, private val sel
 
     /** Resolves the references and calls of [file] within [scope]. */
     fun resolve(file: PsiFile, scope: PsiElement = file) {
+        val supports = file.callGraphSupports()
         analyzer.relationsWithSites(file, occurrence = { from, site, resolution ->
             val owner = id(from) ?: return@relationsWithSites
             val scopeElement = generateSequence(site.parent) { it.parent }.firstOrNull {
-                it is PsiFile || analyzer.kind(it) in setOf(SymbolKind.FUNCTION, SymbolKind.CLASS)
+                it is PsiFile || analyzer.kind(it, supports) in setOf(SymbolKind.FUNCTION, SymbolKind.CLASS)
             } ?: file
             val scopeId = id(scopeElement) ?: owner
             val targets = resolution.targets.mapNotNull { targetId(it, boundary = true) }.distinct()
-            fun bindings(expression: PsiElement?) = expression?.navigationReferences().orEmpty()
+            fun bindings(expression: PsiElement?) = expression?.navigationReferences(supports).orEmpty()
                 .flatMap(::resolveTargets).mapNotNull { targetId(it, boundary = true) }.distinct()
             val receivers = bindings(resolution.receiver)
             val bindings = bindings(resolution.callee)
@@ -396,14 +408,14 @@ internal class ProjectGraphBuilder(private val project: Project, private val sel
             val record = CallOccurrence(owner, scopeId, file.virtualFile.path, site.textRange.startOffset,
                 site.textRange.endOffset, resolution.callee.text.take(200), site.text.take(600), resolution.operation,
                 targets, missing, resolution.receiver?.text?.take(200), receivers, bindings,
-                CallSiteAnalyzer.frames(site, scopeElement), resolution.receiverType,
+                CallSiteAnalyzer.frames(site, scopeElement, supports), resolution.receiverType,
                 if (targets.isEmpty() && resolution.targets.isNotEmpty())
                     "Implementation unknown: the IDE returned candidates without navigable source declarations." else null,
                 resolution.byName, held, choices)
             occurrences += record
             val relation = if (resolution.operation == CallOperation.INVOKE) RelationKind.CALL else RelationKind.REFERENCE
             record.displayTargets.forEach { edge(CallGraphEdge(owner, it, relation)) }
-        }, scope = scope, foldFunctions = selected && foldFunctions, lineRange = lineRange) { from, to, relation, _ ->
+        }, scope = scope, foldFunctions = selected && foldFunctions, lineRange = lineRange, supports = supports) { from, to, relation, _ ->
             val fromId = id(from)
             // Package imports (for example Go) resolve to a directory: link every graph file directly inside it.
             val toIds = if (to is PsiDirectory) filesByDirectory[to.virtualFile.path].orEmpty()

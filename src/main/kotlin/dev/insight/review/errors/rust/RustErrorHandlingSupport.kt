@@ -21,7 +21,7 @@ import org.rust.lang.core.psi.RsMethodCall
 import org.rust.lang.core.psi.RsPathExpr
 import org.rust.lang.core.psi.RsTryExpr
 
-/** Loaded only with the JetBrains Rust plugin (see META-INF/call-graph-rust.xml). */
+/** Loaded only with the JetBrains Rust plugin (see META-INF/dev.insight.workbench-call-graph-rust.xml). */
 class RustErrorHandlingSupport : ErrorHandlingLanguageSupport {
     override fun supportsFile(file: PsiFile): Boolean = file is RsFile
 

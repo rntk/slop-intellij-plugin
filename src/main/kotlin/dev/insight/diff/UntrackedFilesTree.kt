@@ -2,7 +2,9 @@ package dev.insight.diff
 
 import com.intellij.icons.AllIcons
 import com.intellij.ui.CheckboxTree
+import com.intellij.ui.CheckboxTreeHelper
 import com.intellij.ui.CheckedTreeNode
+import com.intellij.ui.TreeSpeedSearch
 import javax.swing.JTree
 import javax.swing.tree.DefaultTreeModel
 import javax.swing.tree.TreePath
@@ -17,13 +19,19 @@ internal class UntrackedFilesTree(private val onInclude: (UntrackedFile, Boolean
             textRenderer.icon = if (file == null) AllIcons.Nodes.Folder else AllIcons.FileTypes.Any_type
             toolTipText = file?.path
         }
-    }, CheckedTreeNode("Untracked"),
+    }, CheckedTreeNode("Untracked"), CheckboxTreeHelper.DEFAULT_POLICY,
 ) {
     init {
         name = "Untracked files"
         isRootVisible = false
         showsRootHandles = true
         emptyText.text = "No untracked files"
+        TreeSpeedSearch.installOn(this, true) { path ->
+            when (val entry = (path.lastPathComponent as? CheckedTreeNode)?.userObject) {
+                is UntrackedFile -> entry.path
+                else -> entry?.toString().orEmpty()
+            }
+        }
     }
 
     override fun onNodeStateChanged(node: CheckedTreeNode) {

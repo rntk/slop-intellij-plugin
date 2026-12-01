@@ -4,10 +4,10 @@ import com.intellij.navigation.ChooseByNameContributor
 import com.intellij.navigation.ChooseByNameContributorEx
 import com.intellij.navigation.NavigationItem
 import com.intellij.navigation.PsiElementNavigationItem
-import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.smartReadAction
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
+import com.intellij.openapi.extensions.PluginId
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectFileIndex
@@ -34,12 +34,12 @@ object ProjectSymbols {
 
     /**
      * [names] inside a read action in smart mode. Without [filter], indexes offer every name they hold, libraries and the JDK
-     * included; light tests pass null because their in-memory files have no ids to filter by. Collecting the names again
+     * included; [SymbolIdFilter] supplies the default. Collecting the names again
      * after an edit that declared nothing new returns the same instance, so callers can tell a change by identity.
      */
     internal fun namesNow(
         project: Project,
-        filter: IdFilter? = if (ApplicationManager.getApplication()?.isUnitTestMode == true) null else IdFilter.getProjectIdFilter(project, false),
+        filter: IdFilter? = project.service<SymbolIdFilter>().projectFilter(project),
     ): SymbolNames =
         CachedValuesManager.getManager(project).getCachedValue(project) {
             val names = project.service<ProjectSymbolNames>().stableNames(collectNames(project, filter))
@@ -76,9 +76,12 @@ object ProjectSymbols {
     private fun collectNames(project: Project, filter: IdFilter?): Set<String> {
         val scope = GlobalSearchScope.projectScope(project)
         val names = HashSet<String>()
-        for (contributor in contributors()) {
+        val seen = HashSet<ChooseByNameContributor>()
+        for (point in contributorPoints) point.processWithPluginDescriptor { contributor, plugin ->
+            if (!seen.add(contributor)) return@processWithPluginDescriptor
             if (contributor is ChooseByNameContributorEx) {
-                val contributorFilter = if (contributor.javaClass.name.startsWith("org.rust.")) null else filter
+                // Rust's navigation contributors expect a null IdFilter and use the search scope directly.
+                val contributorFilter = if (plugin.pluginId == RUST_PLUGIN_ID) null else filter
                 contributor.processNames({ ProgressManager.checkCanceled(); names += it; true }, scope, contributorFilter)
             } else {
                 names += contributor.getNames(project, false)
@@ -87,8 +90,11 @@ object ProjectSymbols {
         return names
     }
 
+    private val contributorPoints = listOf(ChooseByNameContributor.CLASS_EP_NAME, ChooseByNameContributor.SYMBOL_EP_NAME)
+    private val RUST_PLUGIN_ID = PluginId.getId("com.jetbrains.rust")
+
     private fun contributors(): List<ChooseByNameContributor> =
-        (ChooseByNameContributor.CLASS_EP_NAME.extensionList + ChooseByNameContributor.SYMBOL_EP_NAME.extensionList).distinct()
+        contributorPoints.flatMap { it.extensionList }.distinct()
 
     private fun candidate(project: Project, item: NavigationItem, name: String): SymbolCandidate? {
         val raw = (item as? PsiElement) ?: (item as? PsiElementNavigationItem)?.targetElement ?: return null
@@ -134,4 +140,25 @@ internal class ProjectSymbolNames {
         lastNames = names to next
         return next
     }
+}
+
+/**
+ * The [IdFilter] that [ProjectSymbols.namesNow] restricts indexes with by default. Registered in plugin.xml so that tests get
+ * [UnfilteredSymbolIdFilter] through `testServiceImplementation`.
+ */
+internal interface SymbolIdFilter {
+    fun projectFilter(project: Project): IdFilter?
+}
+
+/** Limits indexes to the files of [project], leaving out libraries and the JDK. */
+internal class ProjectSymbolIdFilter : SymbolIdFilter {
+    override fun projectFilter(project: Project): IdFilter? = IdFilter.getProjectIdFilter(project, false)
+}
+
+/**
+ * No filter, for tests: once anything in the test JVM has built the project filter, files a light fixture adds later are
+ * missing from it, so symbol links in those files would not resolve.
+ */
+internal class UnfilteredSymbolIdFilter : SymbolIdFilter {
+    override fun projectFilter(project: Project): IdFilter? = null
 }

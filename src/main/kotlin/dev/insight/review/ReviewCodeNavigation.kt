@@ -155,7 +155,7 @@ internal object ReviewCodeNavigation {
                     // The exact whole-file comparison may load and scan a large document, so keep it off the EDT. The
                     // result is discarded and recomputed if a write lands before it reaches the UI thread.
                     ReadAction.nonBlocking(Callable<Pair<VirtualFile, Int>?> { captured.resolve(project) })
-                        .expireWith(project)
+                        .expireWith(dev.insight.ui.projectDisposable(project))
                         .finishOnUiThread(ModalityState.defaultModalityState()) { target ->
                             if (target != null) open(project, target.first, target.second, action, inputEvent)
                         }

@@ -2,6 +2,7 @@ package dev.insight.callgraph.javascript
 
 import com.intellij.lang.Language
 import com.intellij.lang.javascript.JavascriptLanguage
+import com.intellij.lang.javascript.documentation.JSDocumentationUtils
 import com.intellij.lang.ecmascript6.psi.ES6ExportDeclaration
 import com.intellij.lang.ecmascript6.psi.ES6ExportDefaultAssignment
 import com.intellij.lang.ecmascript6.psi.ES6ImportDeclaration
@@ -24,15 +25,18 @@ import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.ResolveResult
 import com.intellij.psi.util.PsiTreeUtil
-import dev.insight.callgraph.CallGraphLanguageSupport
+import dev.insight.callgraph.CallGraphPsiSupport
 import dev.insight.callgraph.CallResolution
+import dev.insight.callgraph.ControlNode
+import dev.insight.callgraph.ControlNode.*
+import com.intellij.lang.javascript.psi.ecmal4.JSAttributeListOwner
 import dev.insight.callgraph.resolveTargets
 import dev.insight.graph.RelationKind
 import dev.insight.graph.SymbolKind
 import dev.insight.graph.SymbolTrait
 
 /**
- * Loaded only when the JavaScript plugin is present (see META-INF/call-graph-javascript.xml).
+ * Loaded only when the JavaScript plugin is present (see META-INF/dev.insight.workbench-call-graph-javascript.xml).
  * One class covers JS, JSX, TS and TSX, which all share the [JSFile] PSI.
  *
  * Functions are declarations, methods, constructors, accessors and signatures, plus variables, fields and
@@ -40,9 +44,40 @@ import dev.insight.graph.SymbolTrait
  * node; the function expression itself is not, so the two never count twice. Anonymous callbacks are not
  * functions: their calls belong to the enclosing function.
  */
-class JavaScriptCallGraphSupport : CallGraphLanguageSupport {
+class JavaScriptCallGraphSupport : CallGraphPsiSupport {
     override fun supportsFile(file: PsiFile) = file is JSFile
     override fun supportsLanguage(language: Language) = language.isKindOf(JavascriptLanguage)
+
+    override fun controlNode(element: PsiElement): ControlNode = when (element) {
+        is JSIfStatement -> IF
+        is JSConditionalExpression -> CONDITIONAL
+        is JSSwitchStatement -> SWITCH
+        is JSCaseClause -> CASE
+        is JSTryStatement -> TRY
+        is JSCatchBlock -> HANDLER
+        is JSLoopStatement -> LOOP
+        is JSBlockStatement -> BLOCK
+        is JSFunctionExpression -> LAMBDA
+        is JSReturnStatement -> RETURN
+        is JSThrowStatement -> THROW
+        else -> OTHER
+    }
+
+    override fun isVisible(element: PsiElement): Boolean {
+        val attributes = (element as? JSAttributeListOwner)?.attributeList
+        if (attributes?.explicitAccessType == JSAttributeList.AccessType.PRIVATE) return false
+        if (generateSequence(element.parent) { it.parent }.any { it is JSClass || it is TypeScriptInterface }) return true
+        val declaration = (element.parent as? JSVarStatement) ?: element
+        return (declaration as? JSAttributeListOwner)?.hasModifier(JSAttributeList.ModifierType.EXPORT) == true ||
+            declaration.parent is ES6ExportDefaultAssignment
+    }
+
+    override fun overrides(element: PsiElement): Boolean =
+        (element as? JSAttributeListOwner)?.hasModifier(JSAttributeList.ModifierType.OVERRIDE) == true
+
+
+    override fun docComment(element: PsiElement): PsiElement? =
+        JSDocumentationUtils.findOwnDocComment(element) ?: super.docComment(element)
 
     override fun explorationSource(element: PsiElement): PsiElement? = when {
         element is JSVariable && element !is JSParameter && element.initializer == null ->

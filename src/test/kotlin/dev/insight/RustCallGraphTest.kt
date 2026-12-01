@@ -23,6 +23,18 @@ class RustCallGraphTest : BasePlatformTestCase() {
 
     private fun names(elements: List<PsiElement>) = elements.map { (it as PsiNamedElement).name }.toSet()
 
+    fun testDeclarationVisibility() {
+        myFixture.configureByText("main.rs", """
+            pub fn public() {}
+            pub(crate) fn restricted() {}
+            fn private() {}
+        """.trimIndent())
+
+        assertEquals(true, support.isVisible(function("public")))
+        assertEquals(true, support.isVisible(function("restricted")))
+        assertEquals(false, support.isVisible(function("private")))
+    }
+
     fun testFunctionsAndNestedCalls() {
         myFixture.configureByText("main.rs", """
             fn leaf() {}
@@ -38,6 +50,23 @@ class RustCallGraphTest : BasePlatformTestCase() {
         assertEquals(setOf("leaf"), names(CallGraphAnalyzer.callees(function("local"), false)))
         assertEquals(setOf("entry", "local"), names(CallGraphAnalyzer.callers(function("leaf"), 100)))
         assertEquals(function("entry"), CallGraphAnalyzer.findFunction(myFixture.file.findElementAt(myFixture.file.text.lastIndexOf("leaf();"))))
+    }
+
+    fun testMatchFramesUsePatternsAsLabels() {
+        myFixture.configureByText("main.rs", """
+            fn leaf() {}
+            fn entry(kind: i32) {
+                match kind {
+                    1 => leaf(),
+                    _ => leaf(),
+                }
+            }
+        """.trimIndent())
+        val result = ProjectGraphAnalyzer.build(project)
+        val frames = result.occurrences.filter { it.expression == "leaf" }.map { it.frames.single() }
+        assertEquals(listOf("1", ""), frames.map { it.label })
+        assertTrue(frames.all { it.kind == ControlKind.CASE && it.subject == "kind" })
+        assertTrue(frames.last().otherwise)
     }
 
     fun testSymbolsAndRelations() {

@@ -7,7 +7,7 @@ import com.intellij.openapi.ui.popup.IconButton
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.ui.InplaceButton
 import com.intellij.ui.JBColor
-import com.intellij.ui.SimpleListCellRenderer
+import dev.insight.ui.labelListCellRenderer
 import com.intellij.ui.awt.RelativePoint
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
@@ -235,7 +235,7 @@ internal class CodeCanvasCards(
         if (files.isEmpty()) return
         JBPopupFactory.getInstance().createPopupChooserBuilder(files)
             .setTitle("Files with “${word.word}”")
-            .setRenderer(SimpleListCellRenderer.create("") { "${it.key} · ${it.value}" })
+            .setRenderer(labelListCellRenderer { "${it.key} · ${it.value}" })
             .setNamerForFiltering { it.key }
             .setItemChosenCallback { open(it.key) }
             .createPopup().show(RelativePoint(click))

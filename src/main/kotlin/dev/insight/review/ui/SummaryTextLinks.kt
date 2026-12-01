@@ -154,7 +154,7 @@ internal fun installSummaryTextLinks(area: JTextComponent, text: String, project
         prepareContextPicker(project, area, RelativePoint(area, point)) {
             reportSelectionContextPick(
                 ReportTextSelection(start, end, selected),
-                ReportSelectionActions(openChat = { excerpt -> if (!project.isDisposed) openReportSelectionChat(project, excerpt, project) }),
+                ReportSelectionActions(openChat = { excerpt -> if (!project.isDisposed) openReportSelectionChat(project, excerpt, dev.insight.ui.projectDisposable(project)) }),
                 destinations, inSelection,
                 absolutePath = { current?.index?.absolutePathFor(it) },
                 reviewFiles = context.reviewFiles, openOnWall = context.openOnWall, label = "Selected summary text",

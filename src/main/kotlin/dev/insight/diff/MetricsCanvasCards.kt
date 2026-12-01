@@ -6,7 +6,7 @@ import com.intellij.openapi.ui.popup.IconButton
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.ui.InplaceButton
 import com.intellij.ui.JBColor
-import com.intellij.ui.SimpleListCellRenderer
+import dev.insight.ui.labelListCellRenderer
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
@@ -189,7 +189,7 @@ internal class MetricsCanvasCards(private val actions: MetricsCanvasActions, pri
                 isOpaque = false
                 if (changes != null && semanticMode == SemanticMode.COMPLEXITY) add(PillComboBox(COMPLEXITY_METRICS, name = "semantic-metric", prefix = "Metric").apply {
                     font = scaledFont(JBFont.small())
-                    renderer = SimpleListCellRenderer.create("") { it.label }
+                    renderer = labelListCellRenderer { it.label }
                     toolTipText = "The metric plotted for each function"
                     selectedItem = semanticMetric
                     addActionListener { (selectedItem as? Metric)?.takeIf { it != semanticMetric }?.let { semanticMetric = it; actions.refresh(CanvasTabKey.Semantic) } }
@@ -246,7 +246,7 @@ internal class MetricsCanvasCards(private val actions: MetricsCanvasActions, pri
                 isOpaque = false
                 if (moves.sources.isNotEmpty()) add(PillComboBox(listOf<String?>(null) + moves.sources.map { it.path }, name = "move-focus", prefix = "Source").apply {
                     font = scaledFont(JBFont.small())
-                    renderer = SimpleListCellRenderer.create<String?>("All files") { it }
+                    renderer = labelListCellRenderer<String?>("All files") { it }
                     toolTipText = "Show where the code of one file went"
                     selectedItem = moveFocus
                     addActionListener { chooseMoveFocus(selectedItem as String?) }

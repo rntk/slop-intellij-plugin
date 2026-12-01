@@ -15,6 +15,7 @@ import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.openapi.roots.ProjectRootManager
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
+import dev.insight.core.ProjectFileIgnore
 import dev.insight.llm.JsonSchemas
 import dev.insight.llm.LlmTool
 import kotlinx.coroutines.Dispatchers
@@ -39,15 +40,16 @@ private fun projectFileTools(files: ProjectFiles): List<ChatTool> = listOf(ListF
 internal fun openFileTool(files: ProjectFiles): ChatTool = OpenFileTool(files)
 
 internal val projectContextPrompt = """
-    The review scope is a starting focus, not a boundary. read_file reads any project content file; list_files and
+    The review scope is a starting focus, not a boundary. read_file reads eligible project content files; list_files and
     search_text locate them. Paths are relative to the project, not the review scope. These tools return current project
     content, including unsaved edits, which may differ from the snapshot; point_to_code shows snapshot source for included
     files and current content for other project files. Keep current project context apart from snapshot evidence, and
     verify claims about the review with snapshot tools.
 """.trimIndent()
 
-internal class ProjectFiles(val project: Project) {
+internal class ProjectFiles(val project: Project, filterModelContext: Boolean = true) {
     val index: ProjectFileIndex get() = ProjectFileIndex.getInstance(project)
+    private val ignore = if (filterModelContext) ProjectFileIgnore(project) else null
 
     private fun roots(): List<VirtualFile> =
         (listOfNotNull(project.guessProjectDir()) + ProjectRootManager.getInstance(project).contentRoots).distinct()
@@ -72,7 +74,7 @@ internal class ProjectFiles(val project: Project) {
             relative(trimmed.trim('/').removePrefix("./").ifEmpty { "." }, roots, path)
         }
         if (file == null || !index.isInContent(file)) throw ToolInputException("No project file or directory at '$path'.")
-        if (isPrivate(file)) throw ToolInputException("That path contains private Insight data and is not available as project context.")
+        exclusion(file)?.let { throw ToolInputException(it) }
         return file
     }
 
@@ -80,8 +82,9 @@ internal class ProjectFiles(val project: Project) {
     private fun relative(path: String, roots: List<VirtualFile>, input: String): VirtualFile? {
         val inContent = roots.mapNotNull { if (path == ".") it else it.findFileByRelativePath(path) }
             .distinct().filter { index.isInContent(it) }
-        // Private matches only count when nothing else matches, so [resolve] can report them as private.
-        val found = inContent.filterNot { isPrivate(it) }.ifEmpty { return inContent.firstOrNull() }
+        if (inContent.size <= 1) return inContent.firstOrNull()
+        // Keep an excluded match only when needed for the error in resolve.
+        val found = inContent.filter { exclusion(it) == null }.ifEmpty { return inContent.firstOrNull() }
         if (found.size <= 1) return found.first()
         return found.singleOrNull { display(it) == path }
             ?: throw ToolInputException("'$input' is in several content roots; use one of: ${found.joinToString(", ") { display(it) }}")
@@ -92,8 +95,8 @@ internal class ProjectFiles(val project: Project) {
         val found = mutableListOf<VirtualFile>()
         val visitor = { file: VirtualFile ->
             ProgressManager.checkCanceled()
-            if (!file.isDirectory && !isPrivate(file) &&
-                (matcher == null || matcher.matches(Path.of(file.name)))) found += file
+            if (!file.isDirectory && (matcher == null || matcher.matches(Path.of(file.name))) &&
+                exclusion(file) == null) found += file
             true
         }
         if (directory == null) index.iterateContent(visitor) else index.iterateContentUnderDirectory(directory, visitor)
@@ -102,14 +105,30 @@ internal class ProjectFiles(val project: Project) {
 
     suspend fun text(file: VirtualFile): String? {
         val (readable, cached) = readAction {
-            val readable = file.isValid && !file.fileType.isBinary && file.length <= MAX_FILE_BYTES
+            val readable = file.isValid && exclusion(file) == null && !file.fileType.isBinary && file.length <= MAX_FILE_BYTES
             readable to if (readable) FileDocumentManager.getInstance().getCachedDocument(file)?.immutableCharSequence else null
         }
         if (!readable) return null
         return cached?.toString() ?: withContext(Dispatchers.IO) { VfsUtilCore.loadText(file) }
     }
 
-    private fun isPrivate(file: VirtualFile): Boolean = ProjectDataPaths.isInternal(file)
+    private fun exclusion(file: VirtualFile): String? {
+        if (ProjectDataPaths.isInternal(file)) return "That path contains private Insight data and is not available as project context."
+        val ignore = ignore ?: return null
+        val target = file.canonicalFile
+        if (ignore.isIgnored(file) || (target != null && target != file && ignore.isIgnored(target))) {
+            return "That path is ignored and is not available as project context."
+        }
+        if (hasCredentialName(file.path) || file.canonicalPath?.takeIf { it != file.path }?.let(::hasCredentialName) == true) {
+            return "That path matches a credential filename pattern and is not available as project context."
+        }
+        return null
+    }
+
+    private fun hasCredentialName(path: String): Boolean = path.split('/').any {
+        val name = it.lowercase()
+        name.startsWith(".env") || name.endsWith(".pem") || name.endsWith(".key") || name.startsWith("id_rsa")
+    }
 
     companion object {
         const val MAX_FILE_BYTES = 2L * 1024 * 1024

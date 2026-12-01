@@ -9,7 +9,7 @@ import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.ui.CollectionComboBoxModel
 import com.intellij.ui.CollectionListModel
 import com.intellij.ui.ColoredListCellRenderer
-import com.intellij.ui.SimpleListCellRenderer
+import dev.insight.ui.labelListCellRenderer
 import com.intellij.ui.SimpleTextAttributes
 import com.intellij.ui.ToolbarDecorator
 import com.intellij.ui.components.JBCheckBox
@@ -54,7 +54,7 @@ internal class ModelListEditor {
     }
     private val defaultChoices = CollectionComboBoxModel<ModelDraft>()
     val defaultChoice = ComboBox(defaultChoices).apply {
-        renderer = SimpleListCellRenderer.create("") { it.name.ifBlank { InsightBundle.message("settings.models.unnamed") } }
+        renderer = labelListCellRenderer { it.name.ifBlank { InsightBundle.message("settings.models.unnamed") } }
     }
     var defaultModelId: String = ""
         private set
@@ -85,6 +85,7 @@ internal class ModelListEditor {
         .addComponentToRightColumn(comment(InsightBundle.message("settings.model.name.comment")))
         .addLabeledComponent(InsightBundle.message("settings.model.provider"), provider)
         .addLabeledComponent(InsightBundle.message("settings.server.url"), serverUrl)
+        .addComponentToRightColumn(comment(InsightBundle.message("settings.model.project.context.comment")))
         .addLabeledComponent(InsightBundle.message("settings.model.model"), model)
         .addComponentToRightColumn(modelComment)
         .addLabeledComponent(InsightBundle.message("settings.api.key"), apiKey)

@@ -2,6 +2,7 @@ package dev.insight.diff
 
 import dev.insight.ui.AccessibleCanvas
 import dev.insight.ui.accessibleAs
+import dev.insight.ui.editorCodeFont
 import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
@@ -27,7 +28,7 @@ internal class DiffOverviewChart(
     private val open: (WordChange) -> Unit,
 ) : AccessibleCanvas() {
     internal data class Placed(val change: WordChange, val added: Boolean, val text: String, val bounds: Rectangle)
-    private val wordFont = Font(Font.MONOSPACED, Font.PLAIN, JBUI.scale(10))
+    private val wordFont = editorCodeFont(size = JBUI.scale(10).toFloat(), fallbackSize = JBUI.scale(10))
     private val lineChart = DiffLineChart(changes.lines)
     private val placed by lazy { place(false) + place(true) }
     internal val lineChartBounds: Rectangle

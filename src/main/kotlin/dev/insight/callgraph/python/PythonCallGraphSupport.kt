@@ -14,20 +14,51 @@ import com.jetbrains.python.psi.*
 import com.jetbrains.python.psi.resolve.PyResolveContext
 import com.jetbrains.python.psi.types.TypeEvalContext
 import com.jetbrains.python.pyi.PyiUtil
-import dev.insight.callgraph.CallGraphLanguageSupport
+import dev.insight.callgraph.CallGraphPsiSupport
 import dev.insight.callgraph.CallResolution
+import dev.insight.callgraph.ControlNode
+import dev.insight.callgraph.ControlNode.*
 import dev.insight.callgraph.resolveTargets
 import dev.insight.graph.RelationKind
 import dev.insight.graph.SymbolKind
 import dev.insight.graph.SymbolTrait
 
 /**
- * Loaded only when the Python plugin is present (see META-INF/call-graph-python.xml).
+ * Loaded only when the Python plugin is present (see META-INF/dev.insight.workbench-call-graph-python.xml).
  * Repeated assignments to the same name in one scope produce a single VARIABLE/PROPERTY node (the first one).
  */
-class PythonCallGraphSupport : CallGraphLanguageSupport {
+class PythonCallGraphSupport : CallGraphPsiSupport {
     override fun supportsFile(file: PsiFile) = file is PyFile
     override fun supportsLanguage(language: Language) = language.isKindOf(PythonLanguage.getInstance())
+
+    override fun controlNode(element: PsiElement): ControlNode = when (element) {
+        is PyIfStatement -> IF
+        is PyIfPart -> IF_PART
+        is PyElsePart -> ELSE_PART
+        is PyConditionalExpression -> CONDITIONAL
+        is PyMatchStatement -> SWITCH
+        is PyCaseClause -> CASE
+        is PyTryExceptStatement -> TRY
+        is PyExceptPart -> HANDLER
+        is PyLoopStatement -> LOOP
+        is PyStatementList, is PyConditionalStatementPart, is PyTryPart -> BLOCK
+        is PyLambdaExpression -> LAMBDA
+        is PyReturnStatement -> RETURN
+        is PyRaiseStatement -> RAISE
+        else -> OTHER
+    }
+
+    override fun isVisible(element: PsiElement): Boolean? = (element as? PsiNamedElement)?.name?.let { name ->
+        !name.startsWith("_") || (name.startsWith("__") && name.endsWith("__"))
+    }
+
+    override fun docComment(element: PsiElement): PsiElement? =
+        (element as? PyDocStringOwner)?.docStringExpression?.takeUnless { literal ->
+            literal.stringElements.any { it.isFormatted || it.isTemplate }
+        }
+
+    override fun isBodyDelimiter(token: PsiElement): Boolean = token.textMatches(":")
+
 
     override fun explorationSource(element: PsiElement): PsiElement? {
         if (element !is PyTargetExpression) return null

@@ -33,7 +33,7 @@ import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.ui.JBColor
-import com.intellij.ui.SimpleListCellRenderer
+import dev.insight.ui.labelListCellRenderer
 import com.intellij.ui.awt.RelativePoint
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBScrollPane
@@ -315,7 +315,7 @@ internal class CanvasSessionPanel(
     private val subscription = model.subscribe(::changed)
 
     init {
-        IdeEventQueue.getInstance().addDispatcher(::altPan, this)
+        IdeEventQueue.getInstance().addDispatcher(::altPan, scope)
         content.isFocusable = true
         content.add(selectionButton)
         content.addMouseWheelListener(::wheel)
@@ -746,7 +746,7 @@ internal class CanvasSessionPanel(
             targets.size == 1 -> openSymbol(pane.owner, link, targets.single().id)
             else -> JBPopupFactory.getInstance().createPopupChooserBuilder(targets)
                 .setTitle("Open Card")
-                .setRenderer(SimpleListCellRenderer.create("") { node: CallGraphNode -> canvasTargetLabel(node, controller::relative) })
+                .setRenderer(labelListCellRenderer { node: CallGraphNode -> canvasTargetLabel(node, controller::relative) })
                 .setItemChosenCallback { node -> openSymbol(pane.owner, link, node.id) }
                 .createPopup()
                 .show(RelativePoint(event))
@@ -938,7 +938,7 @@ internal class CanvasSessionPanel(
             targets.size == 1 -> searchLinkUsages(pane, link, targets.single().id, event)
             else -> JBPopupFactory.getInstance().createPopupChooserBuilder(targets)
                 .setTitle("Find Usages Of")
-                .setRenderer(SimpleListCellRenderer.create("") { node: CallGraphNode -> canvasTargetLabel(node, controller::relative) })
+                .setRenderer(labelListCellRenderer { node: CallGraphNode -> canvasTargetLabel(node, controller::relative) })
                 .setItemChosenCallback { node -> searchLinkUsages(pane, link, node.id, event) }
                 .createPopup()
                 .show(RelativePoint(event))
@@ -953,7 +953,7 @@ internal class CanvasSessionPanel(
             if (found.usages.isEmpty()) return@launch
             JBPopupFactory.getInstance().createPopupChooserBuilder(canvasUsageFiles(found.usages))
                 .setTitle("Usages of ${found.targetName}")
-                .setRenderer(SimpleListCellRenderer.create("") { file: CanvasUsageFile ->
+                .setRenderer(labelListCellRenderer { file: CanvasUsageFile ->
                     "${file.fileName} (${file.usages.size}) · ${file.detail}" + file.directory.takeIf { it.isNotEmpty() }?.let { " · $it" }.orEmpty()
                 })
                 .setItemChosenCallback { file -> openUsageFileAt(pane.owner, link.range, file, found.targetName) }

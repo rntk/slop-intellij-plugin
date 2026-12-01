@@ -6,8 +6,14 @@ import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.util.PsiTreeUtil
-import dev.insight.callgraph.CallGraphLanguageSupport
+import dev.insight.callgraph.CallGraphPsiSupport
 import dev.insight.callgraph.CallResolution
+import dev.insight.callgraph.ControlNode
+import dev.insight.callgraph.ControlNode.*
+import com.intellij.psi.PsiWhiteSpace
+import org.rust.lang.core.psi.ext.RsVisibilityOwner
+import org.rust.lang.doc.psi.RsDocComment
+import dev.insight.callgraph.commentAbove
 import dev.insight.callgraph.resolveTargets
 import dev.insight.graph.RelationKind
 import dev.insight.graph.SymbolKind
@@ -19,10 +25,28 @@ import org.rust.lang.core.psi.ext.functions
 import org.rust.lang.core.psi.ext.isAsync
 import org.rust.lang.core.psi.ext.isTest
 
-/** Loaded only with the JetBrains Rust plugin (META-INF/call-graph-rust.xml). */
-class RustCallGraphSupport : CallGraphLanguageSupport {
+/** Loaded only with the JetBrains Rust plugin (META-INF/dev.insight.workbench-call-graph-rust.xml). */
+class RustCallGraphSupport : CallGraphPsiSupport {
     override fun supportsFile(file: PsiFile) = file is RsFile
     override fun supportsLanguage(language: Language) = language.isKindOf(RsLanguage)
+
+    override fun controlNode(element: PsiElement): ControlNode = when (element) {
+        is RsIfExpr -> IF
+        is RsMatchExpr -> SWITCH
+        is RsMatchArm -> CASE
+        is RsForExpr, is RsWhileExpr, is RsLoopExpr -> LOOP
+        is RsBlock, is RsBlockExpr, is RsElseBranch, is RsExprStmt -> BLOCK
+        is RsLambdaExpr -> LAMBDA
+        is RsRetExpr -> RETURN
+        else -> OTHER
+    }
+
+    override fun isVisible(element: PsiElement): Boolean? = (element as? RsVisibilityOwner)?.isPublic
+
+    override fun docComment(element: PsiElement): PsiElement? =
+        generateSequence(element.firstChild) { it.nextSibling }.firstOrNull { it !is PsiWhiteSpace } as? RsDocComment
+            ?: (commentAbove(element) as? RsDocComment) ?: super.docComment(element)
+
 
     override fun explorationSource(element: PsiElement): PsiElement? {
         if (element !is RsPatBinding) return null

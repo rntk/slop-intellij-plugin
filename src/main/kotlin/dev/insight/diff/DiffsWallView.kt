@@ -1,5 +1,6 @@
 package dev.insight.diff
 
+import dev.insight.review.wall.readAddedWallSource
 import com.intellij.diff.DiffManager
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.project.Project
@@ -183,15 +184,17 @@ internal class DiffsWallView(
                 if (!inBase || expanded != null) rebuildAndShow()
                 return matchingDiff.path
             }
-            val p = project ?: return null
-            val vf = findReportSourceFile(p, path, absolutePath) ?: return null
-            if (!vf.isValid || vf.isDirectory || vf.fileType.isBinary || vf.length > MAX_ADDED_FILE_BYTES) return null
-            val text = readVirtualFileText(vf) ?: return null
-            val canonical = normalizeWallPath(path)
-            addedSources[canonical] = AddedWallSource(canonical, vf.path, text, lines?.first)
-            expandedBlocks.remove(canonical)
+            return null
+        }
+
+        override suspend fun loadProjectSource(path: String, absolutePath: String?, lines: IntRange?): AddedWallSource? =
+            project?.let { p -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { readAddedWallSource(p, path, absolutePath, lines) } }
+
+        override fun addProjectSource(source: AddedWallSource): String? {
+            addedSources[source.path] = source
+            expandedBlocks.remove(source.path)
             rebuildAndShow()
-            return canonical
+            return source.path
         }
 
         override fun ensureLineLoaded(path: String, targetLine: Int): Boolean {

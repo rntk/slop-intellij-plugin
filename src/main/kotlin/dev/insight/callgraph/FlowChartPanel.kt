@@ -98,8 +98,8 @@ internal class FlowChartPanel(
     private var summaryJob: Job? = null
     private val regionPlans = HashMap<String, List<FlowRegionPlan>>()
     private val compact = JBCheckBox("Compact subflows", true)
-    private val summarizeButton = JButton("Summarize subflows")
-    private val collapseButton = JButton("Collapse subflows")
+    private val summarizeButton = JButton("Summarize Subflows")
+    private val collapseButton = JButton("Collapse Subflows")
     /** Progress and outcome of summarizing; shown beside the status so it stays visible with Subflows collapsed. */
     private val summaryNotice = JLabel()
     /** Calls for the flow chart, made from [result], the latest enrichment and the colouring; see [renderFlow]. */
@@ -112,7 +112,7 @@ internal class FlowChartPanel(
     private var pendingChart: SmartPsiElementPointer<PsiElement>? = null
     private val colorBy = ComboBox(ColorBy.entries.toTypedArray()).apply { selectedItem = ColorBy.DOMAIN }
     private val flowChoice = flowChoiceControl()
-    private val addFlowButton = JButton("Add flow")
+    private val addFlowButton = JButton("Add Flow")
     private val previousStep = JButton("◀").apply {
         toolTipText = "Previous chart step"
         accessibleContext.accessibleName = "Previous chart step"
@@ -121,10 +121,10 @@ internal class FlowChartPanel(
         toolTipText = "Next chart step"
         accessibleContext.accessibleName = "Next chart step"
     }
-    private val callsButton = JButton("Show calls")
-    private val callersButton = JButton("Show callers")
-    private val removeButton = JButton("Remove column")
-    private val clearButton = JButton("Clear chart")
+    private val callsButton = JButton("Show Calls")
+    private val callersButton = JButton("Show Callers")
+    private val removeButton = JButton("Remove Column")
+    private val clearButton = JButton("Clear Chart")
     private val enrichAction = PanelCommand(InsightBundle.message("action.inline.enrich")) { project.publishGraphEvent { enrichRequested() } }
     private val reportAction = PanelCommand(InsightBundle.message("action.inline.report")) { project.publishGraphEvent { reportRequested() } }
     private var updatingLens = false
@@ -598,14 +598,14 @@ internal class FlowChartPanel(
         nextStep.isEnabled = previousStep.isEnabled
         callsButton.isEnabled = step != null && step.calls > 0
         callersButton.isEnabled = step != null && step.callers > 0
-        callsButton.text = if (node in flowCanvas.board.openCalls) "Hide calls" else "Show calls"
-        callersButton.text = if (node in flowCanvas.board.openCallers) "Hide callers" else "Show callers"
+        callsButton.text = if (node in flowCanvas.board.openCalls) "Hide Calls" else "Show Calls"
+        callersButton.text = if (node in flowCanvas.board.openCallers) "Hide Callers" else "Show Callers"
         removeButton.isEnabled = flowCanvas.board.starts.any { it.node == node }
         clearButton.isEnabled = flowCanvas.board.starts.isNotEmpty()
         collapseButton.isEnabled = flowCanvas.board.openRegions.isNotEmpty()
         compact.isSelected = flowCanvas.board.compact
         summarizeButton.isEnabled = summaryJob?.isActive == true || (flowCanvas.board.compact && candidates().isNotEmpty())
-        summarizeButton.text = if (summaryJob?.isActive == true) "Stop summary" else "Summarize subflows"
+        summarizeButton.text = if (summaryJob?.isActive == true) "Stop Summary" else "Summarize Subflows"
         status.text = if (result == null) "Building application graph…"
             else flowCanvas.chart?.let { "${it.lanes.size} columns · ${it.steps.size} function steps · ${it.regions.size} subflows · static in-project calls" }
                 ?: "Add a function or flow to start a chart."
@@ -718,7 +718,7 @@ internal class FlowChartPanel(
         val batch = pending.take(24)
         if (batch.isEmpty()) return
         summaryNotice.text = "Summarizing ${batch.size} bounded regions…"
-        summarizeButton.text = "Stop summary"
+        summarizeButton.text = "Stop Summary"
         summaryJob = service.scope.launch(Dispatchers.EDT) {
             try {
                 runCatchingReported(thisLogger(), "Summarizing subflows failed") {

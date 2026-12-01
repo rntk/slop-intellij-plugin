@@ -15,7 +15,7 @@ import dev.insight.review.errors.ErrorHandlingRange
 import dev.insight.review.errors.LineMapper
 import dev.insight.review.errors.errorRange
 
-/** Loaded only when the JavaScript plugin is present (see META-INF/call-graph-javascript.xml). */
+/** Loaded only when the JavaScript plugin is present (see META-INF/dev.insight.workbench-call-graph-javascript.xml). */
 class JavaScriptErrorHandlingSupport : ErrorHandlingLanguageSupport {
     override fun supportsFile(file: PsiFile): Boolean = file is JSFile
 

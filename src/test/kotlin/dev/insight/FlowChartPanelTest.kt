@@ -76,22 +76,22 @@ class FlowChartPanelTest : BasePlatformTestCase() {
             panel.addToChart(FlowStart(0))
             val chart = panel.flowCanvas
             assertEquals(listOf(0, 1, 2), chart.chart!!.steps.map { it.node })
-            assertTrue(button(panel, "Hide calls").isEnabled)
-            assertFalse(button(panel, "Show callers").isEnabled)
-            assertTrue(button(panel, "Remove column").isEnabled)
-            button(panel, "Hide calls").doClick()
+            assertTrue(button(panel, "Hide Calls").isEnabled)
+            assertFalse(button(panel, "Show Callers").isEnabled)
+            assertTrue(button(panel, "Remove Column").isEnabled)
+            button(panel, "Hide Calls").doClick()
             assertEquals(listOf(0), chart.chart!!.steps.map { it.node })
-            button(panel, "Show calls").doClick()
+            button(panel, "Show Calls").doClick()
             chart.selectNode(1)
-            assertFalse(button(panel, "Remove column").isEnabled)
+            assertFalse(button(panel, "Remove Column").isEnabled)
             chart.zoom = 1.5
             panel.showResult(result(2))
             assertEquals(listOf(2, 3, 4), chart.chart!!.steps.map { it.node })
             assertEquals(3, chart.selectedNode)
             assertEquals(1.5, chart.zoom)
-            button(panel, "Clear chart").doClick()
+            button(panel, "Clear Chart").doClick()
             assertNull(chart.chart)
-            assertFalse(button(panel, "Clear chart").isEnabled)
+            assertFalse(button(panel, "Clear Chart").isEnabled)
         } finally { Disposer.dispose(panel) }
     }
 
@@ -133,7 +133,7 @@ class FlowChartPanelTest : BasePlatformTestCase() {
                 mapOf(0 to sites)) { FlowCard(built.graph.nodes[it].name) })
             panel.flowCanvas.add(FlowStart(0))
             val compact = controls(panel).filterIsInstance<JCheckBox>().single { it.text == "Compact subflows" }
-            val summarize = button(panel, "Summarize subflows")
+            val summarize = button(panel, "Summarize Subflows")
             assertTrue(compact.isSelected)
             assertTrue(summarize.isEnabled)
             compact.doClick()

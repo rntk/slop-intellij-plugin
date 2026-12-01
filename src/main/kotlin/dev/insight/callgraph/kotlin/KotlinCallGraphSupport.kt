@@ -5,8 +5,12 @@ import org.jetbrains.kotlin.idea.KotlinLanguage
 import com.intellij.psi.PsiElement
 import com.intellij.psi.util.PsiTreeUtil
 import dev.insight.callgraph.CallGraphAnalyzer
-import dev.insight.callgraph.CallGraphLanguageSupport
+import dev.insight.callgraph.CallGraphPsiSupport
 import dev.insight.callgraph.CallResolution
+import dev.insight.callgraph.ControlNode
+import dev.insight.callgraph.ControlNode.*
+import com.intellij.psi.PsiFile
+import org.jetbrains.kotlin.lexer.KtTokens
 import dev.insight.callgraph.resolveTargets
 import dev.insight.graph.CallOperation
 import dev.insight.graph.RelationKind
@@ -25,12 +29,39 @@ import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtPropertyAccessor
 
 /**
- * Loaded only when the Kotlin plugin is present (see META-INF/call-graph-kotlin.xml).
+ * Loaded only when the Kotlin plugin is present (see META-INF/dev.insight.workbench-call-graph-kotlin.xml).
  * Uses PSI references only, which work in both K1 and K2 modes.
  */
-class KotlinCallGraphSupport : CallGraphLanguageSupport {
+class KotlinCallGraphSupport : CallGraphPsiSupport {
     override fun supportsFile(file: com.intellij.psi.PsiFile) = file is KtFile
     override fun supportsLanguage(language: Language) = language.isKindOf(KotlinLanguage.INSTANCE)
+
+    override fun controlNode(element: PsiElement): ControlNode = when (element) {
+        is KtIfExpression -> IF
+        is KtWhenExpression -> SWITCH
+        is KtWhenEntry -> CASE
+        is KtTryExpression -> TRY
+        is KtCatchClause -> HANDLER
+        is KtLoopExpression -> LOOP
+        is KtBlockExpression, is KtContainerNode -> BLOCK
+        is KtLambdaExpression, is KtFunctionLiteral -> LAMBDA
+        is KtReturnExpression -> if (element.getTargetLabel() == null) RETURN else OTHER
+        is KtThrowExpression -> THROW
+        else -> OTHER
+    }
+
+    override fun isVisible(element: PsiElement): Boolean? = (element as? KtModifierListOwner)?.let {
+        !it.hasModifier(KtTokens.PRIVATE_KEYWORD) && !it.hasModifier(KtTokens.INTERNAL_KEYWORD)
+    }
+
+    override fun overrides(element: PsiElement): Boolean =
+        (element as? KtModifierListOwner)?.hasModifier(KtTokens.OVERRIDE_KEYWORD) == true
+
+    override fun docComment(element: PsiElement): PsiElement? =
+        (element as? KtDeclaration)?.docComment ?: super.docComment(element)
+
+    override fun packageName(file: PsiFile): String = (file as? KtFile)?.packageFqName?.asString().orEmpty()
+
 
     override fun explorationSource(element: PsiElement): PsiElement? = when (element) {
         is KtDestructuringDeclarationEntry -> element.parent as? KtDestructuringDeclaration

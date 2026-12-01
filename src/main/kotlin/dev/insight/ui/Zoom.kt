@@ -1,5 +1,6 @@
 package dev.insight.ui
 
+import com.intellij.ui.scale.JBUIScale
 import com.intellij.util.ui.JBUI
 import java.awt.Font
 import javax.swing.border.EmptyBorder
@@ -9,7 +10,7 @@ import kotlin.math.roundToInt
 internal fun zoomScaled(n: Int, zoom: Double) = (JBUI.scale(n) * zoom).roundToInt().coerceAtLeast(1)
 
 /** [pixels] at [zoom] in unscaled units, the inverse of [zoomScaled]. */
-internal fun zoomUnscaled(pixels: Int, zoom: Double) = (pixels / (JBUI.scale(1f) * zoom)).roundToInt()
+internal fun zoomUnscaled(pixels: Int, zoom: Double) = (pixels / (JBUIScale.scale(1f) * zoom)).roundToInt()
 
 /** This font at [zoom] times its size. */
 internal fun Font.zoomed(zoom: Double): Font = deriveFont((size2D * zoom).toFloat())

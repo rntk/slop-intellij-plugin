@@ -17,7 +17,6 @@ import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.DefaultActionGroup
-import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.event.DocumentEvent
 import com.intellij.openapi.editor.event.DocumentListener
@@ -40,6 +39,7 @@ import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.ui.PopupHandler
 import com.intellij.ui.OnePixelSplitter
+import com.intellij.ui.TreeSpeedSearch
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.content.ContentFactory
 import com.intellij.ui.treeStructure.Tree
@@ -95,8 +95,7 @@ internal suspend fun diffSummaryReview(project: Project, file: ReviewFile): Diff
 /** Independent from graph analysis: the review is available even before a project graph is built. */
 internal class DiffReviewPanel(
     private val project: Project,
-    startupReady: Boolean = ApplicationManager.getApplication().isUnitTestMode ||
-        StartupManager.getInstance(project).postStartupActivityPassed(),
+    startupReady: Boolean = StartupManager.getInstance(project).postStartupActivityPassed(),
 ) : JPanel(BorderLayout()), Disposable {
     private val scope = uiCoroutineScope(project)
     private val reviewCache = ReviewDiskCache.forProject(project)
@@ -201,6 +200,12 @@ internal class DiffReviewPanel(
         tabs.add()
         tree.isRootVisible = false
         tree.showsRootHandles = true
+        TreeSpeedSearch.installOn(tree, true) { path ->
+            when (val entry = (path.lastPathComponent as? DefaultMutableTreeNode)?.userObject) {
+                is ReviewFile -> entry.path
+                else -> entry?.toString().orEmpty()
+            }
+        }
         tree.cellRenderer = object : DefaultTreeCellRenderer() {
             override fun getTreeCellRendererComponent(tree: JTree?, value: Any?, selected: Boolean, expanded: Boolean, leaf: Boolean, row: Int, focus: Boolean): java.awt.Component {
                 super.getTreeCellRendererComponent(tree, value, selected, expanded, leaf, row, focus)

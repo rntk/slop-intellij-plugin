@@ -15,7 +15,7 @@ import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.SearchTextField
-import com.intellij.ui.SimpleListCellRenderer
+import dev.insight.ui.labelListCellRenderer
 import com.intellij.ui.components.JBList
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.content.ContentFactory
@@ -66,8 +66,8 @@ internal class CanvasSessionsPanel(private val project: Project) : JPanel(Border
     private val listModel = DefaultListModel<CanvasSessionEntry>()
     private val list = JBList(listModel).apply {
         selectionMode = ListSelectionModel.SINGLE_SELECTION
-        cellRenderer = SimpleListCellRenderer.create<CanvasSessionEntry> { label, entry, _ ->
-            label.text = "${entry.rootPath} · ${canvasSessionLabel(entry)}"
+        cellRenderer = labelListCellRenderer<CanvasSessionEntry> { entry ->
+            "${entry.rootPath} · ${canvasSessionLabel(entry)}"
         }
     }
     private val status = JLabel()

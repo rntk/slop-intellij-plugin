@@ -23,6 +23,7 @@ import dev.insight.graph.children
 import dev.insight.graph.presentation
 import dev.insight.graph.regionCandidates
 import dev.insight.ui.accent
+import dev.insight.ui.editorCodeFont
 import java.awt.AlphaComposite
 import java.awt.BasicStroke
 import java.awt.Color
@@ -895,7 +896,7 @@ class FlowChartCanvas(
         g.drawString(label, spot.x + (w - fm.stringWidth(label)) / 2, spot.y + (h - fm.height) / 2 + fm.ascent)
     }
 
-    private val monoFont get() = Font(Font.MONOSPACED, Font.PLAIN, smallFont.size)
+    private val monoFont get() = editorCodeFont(size = smallFont.size2D, fallbackSize = smallFont.size)
 
     /** Snippet lines with tabs expanded and their common indentation removed. */
     private fun snippetCode(snippet: SceneSnippet): List<String> {

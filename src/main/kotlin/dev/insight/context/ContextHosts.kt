@@ -42,7 +42,7 @@ internal fun showContextPicker(project: Project, pick: ContextPick, owner: Compo
 /** Builds scopes from data captured by the host on the EDT and displays them while the owner is still showing. */
 internal fun prepareContextPicker(project: Project, owner: Component, at: RelativePoint, prepare: () -> ContextPick?) {
     ReadAction.nonBlocking(Callable { prepare() })
-        .expireWith(project)
+        .expireWith(dev.insight.ui.projectDisposable(project))
         .coalesceBy(ContextPickerPreparation, owner)
         .finishOnUiThread(ModalityState.defaultModalityState()) { pick ->
             if (pick != null && owner.isShowing) showContextPicker(project, pick, owner, at)

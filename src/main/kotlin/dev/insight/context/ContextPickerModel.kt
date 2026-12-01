@@ -32,7 +32,7 @@ internal class ActionMatches(val rows: List<PickerRow>, val best: ContextAction?
 internal fun filterActions(actions: List<ContextAction>, query: String): ActionMatches {
     val pattern = query.trim()
     if (pattern.isEmpty()) return ActionMatches(actionRows(arrangeActions(actions)), null)
-    val matcher = NameUtil.buildMatcher("*$pattern", NameUtil.MatchingCaseSensitivity.NONE)
+    val matcher = NameUtil.buildMatcher("*$pattern").build()
     val scores = actions.mapNotNull { action ->
         val grouped = "${action.group} ${action.title}"
         when {

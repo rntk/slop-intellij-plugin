@@ -17,8 +17,11 @@ import com.intellij.psi.PsiRecursiveElementWalkingVisitor
 import com.intellij.psi.PsiWhiteSpace
 import dev.insight.callgraph.CallGraphAnalyzer
 import dev.insight.callgraph.CallGraphLanguageSupport
+import dev.insight.callgraph.CallGraphPsiSupport
 import dev.insight.callgraph.CallSiteAnalyzer
 import dev.insight.callgraph.ProjectGraphAnalyzer
+import dev.insight.callgraph.callGraphSupports
+import dev.insight.callgraph.leadingDocComment
 import dev.insight.graph.ControlText
 import dev.insight.graph.SymbolKind
 import java.util.BitSet
@@ -36,7 +39,6 @@ private val LOG = logger<SemanticMetrics>()
  * changed; untouched declarations are left out. An empty side (added or deleted file) has an empty vector.
  */
 internal class SemanticMetrics(private val project: Project) {
-    private val supports get() = CallGraphLanguageSupport.EP_NAME.extensionList
     private val wordsByClass = ConcurrentHashMap<String, Set<String>>()
     private fun words(element: PsiElement): Set<String> = wordsByClass.getOrPut(element.javaClass.name) { CallSiteAnalyzer.words(element) }
 
@@ -55,11 +57,12 @@ internal class SemanticMetrics(private val project: Project) {
                 ?.takeIf { it.text == after && CallGraphAnalyzer.isInProject(project, it) }
         val afterPsi = live ?: after.takeIf { it.isNotEmpty() }?.let { parse(file.path, type, it) }
         val beforePsi = before.takeIf { it.isNotEmpty() }?.let { parse(file.path, type, it) }
-        if (listOfNotNull(afterPsi, beforePsi).none { psi -> supports.any { it.supportsFile(psi) } })
-            return skipped("No code analysis for this language")
+        val beforeSupports = beforePsi?.callGraphSupports().orEmpty()
+        val afterSupports = afterPsi?.callGraphSupports().orEmpty()
+        if (beforeSupports.isEmpty() && afterSupports.isEmpty()) return skipped("No code analysis for this language")
         val directory = file.absolutePath.substringBeforeLast('/', "")
-        val old = beforePsi?.let { Side(it, directory) }
-        val new = afterPsi?.let { Side(it, directory) }
+        val old = beforePsi?.let { Side(it, directory, beforeSupports) }
+        val new = afterPsi?.let { Side(it, directory, afterSupports) }
         val declarations = mutableListOf<DeclarationMetrics>()
         for (kind in listOf(SymbolKind.CLASS, SymbolKind.FUNCTION)) {
             for ((left, right) in matchDeclarations(old?.declarations(kind).orEmpty(), new?.declarations(kind).orEmpty())) {
@@ -78,11 +81,11 @@ internal class SemanticMetrics(private val project: Project) {
         PsiFileFactory.getInstance(project).createFileFromText(path.substringAfterLast('/'), type, text)
 
     /** One parsed side: its declarations and the vectors counted in a single walk. */
-    private inner class Side(file: PsiFile, directory: String) {
-        private val found = sideDeclarations(file)
+    private inner class Side(file: PsiFile, directory: String, supports: List<CallGraphLanguageSupport>) {
+        private val found = sideDeclarations(file, supports)
             .filter { it.second.kind == SymbolKind.FUNCTION || it.second.kind == SymbolKind.CLASS }
         private val elements = IdentityHashMap<SideDeclaration, PsiElement>().apply { found.forEach { put(it.second, it.first) } }
-        private val counter = Counter(file, directory, found.mapTo(java.util.Collections.newSetFromMap(IdentityHashMap())) { it.first })
+        private val counter = Counter(file, directory, supports, found.mapTo(java.util.Collections.newSetFromMap(IdentityHashMap())) { it.first })
         val vector: MetricVector = counter.count()
 
         fun declarations(kind: SymbolKind) = found.map { it.second }.filter { it.kind == kind }
@@ -90,7 +93,7 @@ internal class SemanticMetrics(private val project: Project) {
     }
 
     /** Counts owned by one function, class or the file's top-level code. */
-    private class Scope(val element: PsiElement, val function: Boolean, val public: Boolean, val iface: Boolean) {
+    private class Scope(val element: PsiElement, val function: Boolean, val public: Boolean) {
         val counts = IntArray(Metric.entries.size)
         val code = BitSet()
         val comments = BitSet()
@@ -129,9 +132,14 @@ internal class SemanticMetrics(private val project: Project) {
     /** A pushed state, undone when the walk leaves [element]. */
     private class Frame(val element: PsiElement, val scope: Boolean, val nest: Boolean, val control: Boolean, val lambda: Boolean)
 
-    private inner class Counter(private val file: PsiFile, private val directory: String, private val declared: Set<PsiElement>) {
+    private inner class Counter(
+        private val file: PsiFile,
+        private val directory: String,
+        private val supports: List<CallGraphLanguageSupport>,
+        private val declared: Set<PsiElement>,
+    ) {
         private val index = LineIndex(file.text)
-        private val language = file.language.id
+        private val psiSupports = supports.filterIsInstance<CallGraphPsiSupport>()
         private val scopes = ArrayDeque<Scope>()
         private val all = mutableListOf<Scope>()
         private val frames = ArrayDeque<Frame>()
@@ -139,7 +147,7 @@ internal class SemanticMetrics(private val project: Project) {
         val own = IdentityHashMap<PsiElement, MetricVector>()
 
         fun count(): MetricVector {
-            val top = Scope(file, function = false, public = true, iface = false)
+            val top = Scope(file, function = false, public = true)
             scopes += top
             all += top
             file.accept(object : PsiRecursiveElementWalkingVisitor() {
@@ -259,7 +267,7 @@ internal class SemanticMetrics(private val project: Project) {
         private fun composite(element: PsiElement) {
             if (element in declared) { declaration(element); return }
             val words = words(element)
-            val kind = ProjectGraphAnalyzer.kind(element)
+            val kind = ProjectGraphAnalyzer.kind(element, supports)
             if (kind == SymbolKind.PROPERTY) property(element)
             if (kind == SymbolKind.VARIABLE) variable(element, words)
             if (kind == SymbolKind.PARAMETER || kind == SymbolKind.PROPERTY) parameter(element, words)
@@ -297,11 +305,11 @@ internal class SemanticMetrics(private val project: Project) {
         }
 
         private fun declaration(element: PsiElement) {
-            val function = ProjectGraphAnalyzer.kind(element) == SymbolKind.FUNCTION
+            val function = ProjectGraphAnalyzer.kind(element, supports) == SymbolKind.FUNCTION
             val outer = scope
             val modifiers = modifiers(element)
-            val public = !outer.function && (outer.element === file || outer.public) && visible(element, modifiers, outer)
-            val next = Scope(element, function, public, "interface" in leaves(element) || "@interface" in leaves(element))
+            val public = !outer.function && (outer.element === file || outer.public) && visible(element, modifiers)
+            val next = Scope(element, function, public)
             if (public) next.add(Metric.PUBLIC_DECLARATIONS)
             next.add(if (function) Metric.FUNCTIONS else Metric.CLASSES)
             if (documented(element)) next.add(Metric.DOCUMENTED)
@@ -319,7 +327,7 @@ internal class SemanticMetrics(private val project: Project) {
             scope.add(Metric.PROPERTIES)
             val modifiers = modifiers(element)
             val owner = scopes.lastOrNull { !it.function } ?: scope
-            if ((owner.element === file || owner.public) && visible(element, modifiers, owner)) scope.add(Metric.PUBLIC_DECLARATIONS)
+            if ((owner.element === file || owner.public) && visible(element, modifiers)) scope.add(Metric.PUBLIC_DECLARATIONS)
             if (documented(element)) scope.add(Metric.DOCUMENTED)
             if (isConstant(element, modifiers)) scope.add(Metric.CONSTANTS)
         }
@@ -411,36 +419,17 @@ internal class SemanticMetrics(private val project: Project) {
             return !scope.function && name.length > 1 && CONSTANT_NAME.matches(name)
         }
 
-        private fun visible(element: PsiElement, modifiers: Set<String>, owner: Scope): Boolean {
-            val name = (element as? PsiNamedElement)?.name ?: return false
-            return when {
-                language == "JAVA" -> "public" in modifiers || "protected" in modifiers || owner.iface
-                language == "Python" -> !name.startsWith("_") || (name.startsWith("__") && name.endsWith("__"))
-                language == "go" -> name.first().isUpperCase()
-                JS.containsMatchIn(language) -> if (owner.element === file)
-                    "export" in modifiers || element.parent?.text?.trimStart()?.startsWith("export") == true
-                    else "private" !in modifiers && !name.startsWith("#")
-                else -> "private" !in modifiers && "internal" !in modifiers
-            }
-        }
+        private fun visible(element: PsiElement, modifiers: Set<String>): Boolean =
+            psiSupports.firstNotNullOfOrNull { it.isVisible(element) }
+                ?: (element is PsiNamedElement && element.name != null && "private" !in modifiers && "internal" !in modifiers)
 
-        private fun overrides(element: PsiElement, modifiers: Set<String>): Boolean {
-            if ("override" in modifiers) return true
-            if (children(element).any { child -> "Modifier" in words(child) && child.text.contains("@Override") }) return true
-            if (language == "kotlin") return false
-            return safely { supports.any { it.superMethods(element).isNotEmpty() } } == true
-        }
+        private fun overrides(element: PsiElement, modifiers: Set<String>): Boolean =
+            "override" in modifiers || safely {
+                supports.any { if (it is CallGraphPsiSupport) it.overrides(element) else it.superMethods(element).isNotEmpty() }
+            } == true
 
-        /** A doc comment leading or preceding the declaration, a Go comment right above it, or a Python docstring. */
-        private fun documented(element: PsiElement): Boolean {
-            val first = generateSequence(element.firstChild) { it.nextSibling }.firstOrNull { it !is PsiWhiteSpace }
-            if (first is PsiComment && first.text.startsWith("/**")) return true
-            var previous = element.prevSibling
-            if (previous is PsiWhiteSpace && previous.text.count { it == '\n' } <= 1) previous = previous.prevSibling
-            if (previous is PsiComment && (previous.text.startsWith("/**") || (language == "go" && previous.text.startsWith("//")))) return true
-            val body = children(element).firstOrNull { words(it).containsAll(listOf("Statement", "List")) } ?: return false
-            return children(body).firstOrNull()?.text?.let(DOCSTRING::containsMatchIn) == true
-        }
+        private fun documented(element: PsiElement): Boolean =
+            if (psiSupports.isEmpty()) leadingDocComment(element) != null else psiSupports.any { it.docComment(element) != null }
 
         /** Leaf texts of [element]'s modifier or attribute list. */
         private fun modifiers(element: PsiElement): Set<String> = children(element)
@@ -486,13 +475,11 @@ internal class SemanticMetrics(private val project: Project) {
         private val IMPORT_KINDS = listOf("Directive", "Statement", "Spec", "Declaration")
         private val IMMUTABLE = setOf("val", "const", "final", "readonly")
         private val LOGICAL = setOf("&&", "||", "and", "or")
-        private val JS = Regex("JavaScript|TypeScript|ECMAScript|JSX|Flow")
         private val TODO = Regex("\\b(TODO|FIXME|HACK)\\b")
         private val SUPPRESS = Regex("^@(\\w+:)?Suppress(Warnings)?\\b")
         private val SUPPRESSION_COMMENT = Regex("noinspection|noqa|eslint-disable|nolint|@ts-ignore|@ts-expect-error|pylint:\\s*disable|type:\\s*ignore")
         private val NUMBER = Regex("(0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\\d[\\d_]*(\\.\\d[\\d_]*)?([eE][+-]?\\d+)?|\\.\\d+([eE][+-]?\\d+)?)[a-zA-Z]{0,3}")
         private val ZERO_OR_ONE = Regex("(0x|0b|0o)?0*1?(\\.0*)?[lfdu]*")
         private val CONSTANT_NAME = Regex("[A-Z][A-Z0-9_]*")
-        private val DOCSTRING = Regex("^[rRbBuUfF]{0,2}[\"']")
     }
 }

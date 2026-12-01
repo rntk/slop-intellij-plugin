@@ -289,7 +289,7 @@ internal class SummariesCanvasCards(
                     val path = node.file?.absolutePath?.replace('\\', '/')
                     val file = path?.let { LocalFileSystem.getInstance().findFileByPath(it) }
                     if (file != null && file.isValid && !file.isDirectory) openCanvasSession(project, file, node.lines?.first)
-                    else notifyWorkbench(project, "Open on Canvas", "This file is not in the working tree, so it cannot be opened on a canvas.")
+                    else notifyWorkbench(project, "Open on canvas", "This file is not in the working tree, so it cannot be opened on a canvas.")
                 }
                 open
             },

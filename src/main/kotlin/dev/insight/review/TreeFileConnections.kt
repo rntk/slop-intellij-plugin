@@ -10,7 +10,7 @@ import com.intellij.openapi.roots.ProjectRootModificationTracker
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.platform.ide.progress.withBackgroundProgress
-import com.intellij.platform.util.progress.reportRawProgress
+import dev.insight.core.withFractionProgress
 import com.intellij.psi.PsiDirectory
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
@@ -217,11 +217,10 @@ internal class TreeFileConnectionIndex(
     private suspend fun buildSnapshot(): Snapshot =
         withBackgroundProgress(project, "Building code connections") {
             withContext(Dispatchers.Default) {
-                reportRawProgress { reporter ->
-                    var result: Snapshot? = null
-                    while (result == null) {
-                        this@withContext.ensureActive()
-                        reporter.text("Resolving links between files…")
+                var result: Snapshot? = null
+                while (result == null) {
+                    this@withContext.ensureActive()
+                    withFractionProgress("Resolving links between files…") { report ->
                         val resolved = readSources {
                             val psiFiles = resolveFiles()
                             val supports = CallGraphLanguageSupport.EP_NAME.extensionList
@@ -241,8 +240,7 @@ internal class TreeFileConnectionIndex(
                         var stale = false
                         for ((done, entry) in resolved.files.entries.withIndex()) {
                             val (from, virtualFile) = entry
-                            reporter.text("Resolving links between files ($done of $total)")
-                            reporter.fraction(if (total > 0) done.toDouble() / total else null)
+                            report("Resolving links between files ($done of $total)", if (total > 0) done.toDouble() / total else null)
                             val fileOutgoing = readSources {
                                 if (stamp(resolved.codeOnly) != resolved.stamp) return@readSources null
                                 val file = virtualFile.takeIf { it.isValid }?.let(PsiManager.getInstance(project)::findFile)
@@ -267,8 +265,8 @@ internal class TreeFileConnectionIndex(
                             result = Snapshot(resolved.stamp, resolved.codeOnly, links)
                         }
                     }
-                    checkNotNull(result)
                 }
+                checkNotNull(result)
             }
         }
 

@@ -37,7 +37,7 @@ import kotlin.coroutines.resume
 
 /**
  * Changes of the working tree against a named revision ("main", a commit hash). Provided by version control
- * integrations that are optional plugins, such as Git (see `META-INF/diff-git.xml`).
+ * integrations that are optional plugins, such as Git (see `META-INF/dev.insight.workbench-diff-git.xml`).
  */
 interface DiffBaseProvider {
     /** The changes against [ref], or null when this provider does not manage the project. Throws [VcsException] for an unknown ref. */

@@ -1,5 +1,6 @@
 package dev.insight.codereview
 
+import dev.insight.review.wall.readAddedWallSource
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
@@ -149,15 +150,17 @@ internal class CodeWallView(
                 if (!inBase || expanded != null) rebuildAndShow()
                 return scopeMatch.path
             }
-            val p = project ?: return null
-            val vf = findReportSourceFile(p, path, absolutePath) ?: return null
-            if (!vf.isValid || vf.isDirectory || vf.fileType.isBinary || vf.length > MAX_ADDED_FILE_BYTES) return null
-            val text = readVirtualFileText(vf) ?: return null
-            val canonical = normalizeWallPath(path)
-            addedProjectFiles[canonical] = AddedWallSource(canonical, vf.path, text, lines?.first)
-            expandedBlocks.remove(canonical)
+            return null
+        }
+
+        override suspend fun loadProjectSource(path: String, absolutePath: String?, lines: IntRange?): AddedWallSource? =
+            project?.let { p -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { readAddedWallSource(p, path, absolutePath, lines) } }
+
+        override fun addProjectSource(source: AddedWallSource): String? {
+            addedProjectFiles[source.path] = source
+            expandedBlocks.remove(source.path)
             rebuildAndShow()
-            return canonical
+            return source.path
         }
 
         override fun ensureLineLoaded(path: String, targetLine: Int): Boolean {

@@ -1,5 +1,6 @@
 package dev.insight.diff
 
+import dev.insight.review.wall.resetSavedWallModes
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
@@ -32,6 +33,16 @@ import javax.swing.SwingUtilities
 
 /** A Diffs wall block's Chat tab unfolds independent chats about that file, which outlast folding and the wall's scopes. */
 class DiffsWallChatPlatformTest : BasePlatformTestCase() {
+    override fun tearDown() {
+        try {
+            resetSavedWallModes()
+        } catch (e: Throwable) {
+            addSuppressedException(e)
+        } finally {
+            super.tearDown()
+        }
+    }
+
     private fun file(path: String) = ReviewFile(path, "/project/$path", null, "modified", "@@ -1 +1 @@\n-old\n+new $path\n", path,
         before = "old\n", after = "new $path\n")
 

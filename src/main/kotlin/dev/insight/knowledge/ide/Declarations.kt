@@ -5,7 +5,10 @@ import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiRecursiveElementWalkingVisitor
 import com.intellij.psi.PsiWhiteSpace
+import dev.insight.callgraph.CallGraphPsiSupport
 import dev.insight.callgraph.ProjectGraphAnalyzer
+import dev.insight.callgraph.callGraphSupports
+import dev.insight.callgraph.leadingDocComment
 import dev.insight.graph.SymbolKind
 
 /**
@@ -34,12 +37,12 @@ internal object Declarations {
     fun kindOf(element: PsiElement): SymbolKind? = ProjectGraphAnalyzer.kind(element)
 
     fun shape(element: PsiElement, withBody: Boolean): DeclarationShape {
-        val python = element.language.id.equals("Python", ignoreCase = true)
+        val supports = element.containingFile?.callGraphSupports().orEmpty().filterIsInstance<CallGraphPsiSupport>()
         val signature = mutableListOf<String>()
         val body = mutableListOf<String>()
         // The declaration's source from its first token to its body, gathered from the leaves so the whole text is never built.
         val headerText = StringBuilder()
-        var doc: String? = null
+        val doc = if (supports.isEmpty()) leadingDocComment(element) else supports.firstNotNullOfOrNull { it.docComment(element) }
         var firstCode = -1
         var cut = -1
         var depth = 0
@@ -47,7 +50,6 @@ internal object Declarations {
         element.accept(object : PsiRecursiveElementWalkingVisitor() {
             override fun visitElement(e: PsiElement) {
                 if (e is PsiComment) {
-                    if (doc == null && firstCode < 0 && e.text.startsWith("/**")) doc = e.text
                     if (firstCode >= 0 && cut < 0) headerText.append(e.text)
                     position += e.textLength
                     return
@@ -73,7 +75,7 @@ internal object Declarations {
                 when {
                     token == "(" || token == "[" -> depth++
                     token == ")" || token == "]" -> depth = maxOf(0, depth - 1)
-                    depth == 0 && (token == "{" || token == "=" || (python && token == ":")) -> {
+                    depth == 0 && (token == "{" || token == "=" || supports.any { it.isBodyDelimiter(e) }) -> {
                         cut = offset
                         body += token
                         if (!withBody) stopWalking()
@@ -85,7 +87,7 @@ internal object Declarations {
             }
         })
         val header = if (firstCode < 0) "" else headerText.toString().replace(WHITESPACE, " ").trim()
-        return DeclarationShape(header, signature.joinToString(" "), if (withBody) body.joinToString(" ") else null, doc, cut)
+        return DeclarationShape(header, signature.joinToString(" "), if (withBody) body.joinToString(" ") else null, doc?.text, cut)
     }
 
     /** Declarations directly inside [root] (a class or a file), not looking into other declarations. */
@@ -122,10 +124,11 @@ internal object Declarations {
             .mapNotNull { (it as? com.intellij.psi.PsiNamedElement)?.name }
             .toList().asReversed()
 
-    private val PACKAGE = Regex("(?m)^\\s*package\\s+([\\p{L}_][\\p{L}\\p{N}_.]*)")
     private val WHITESPACE = Regex("\\s+")
 
     /** Package segments declared at the top of [file] (`package a.b`), empty for languages without one. */
     fun packageOf(file: PsiFile): List<String> =
-        PACKAGE.find(file.text.take(4_000))?.groupValues?.get(1)?.split('.')?.filter { it.isNotEmpty() }.orEmpty()
+        file.callGraphSupports().filterIsInstance<CallGraphPsiSupport>()
+            .firstNotNullOfOrNull { it.packageName(file).takeIf(String::isNotEmpty) }
+            ?.split('.').orEmpty()
 }

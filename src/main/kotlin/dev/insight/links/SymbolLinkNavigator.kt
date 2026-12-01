@@ -8,7 +8,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.ui.ColoredListCellRenderer
-import com.intellij.ui.SimpleListCellRenderer
+import dev.insight.ui.labelListCellRenderer
 import com.intellij.ui.SimpleTextAttributes
 import com.intellij.ui.awt.RelativePoint
 import kotlinx.coroutines.CancellationException
@@ -84,7 +84,7 @@ object SymbolLinkNavigator {
         JBPopupFactory.getInstance()
             .createPopupChooserBuilder(files)
             .setTitle(symbolCandidateFilesTitle(name, files.size))
-            .setRenderer(SimpleListCellRenderer.create("") { file: SymbolCandidateFile -> symbolCandidateFileLabel(file) })
+            .setRenderer(labelListCellRenderer { file: SymbolCandidateFile -> symbolCandidateFileLabel(file) })
             .setNamerForFiltering { it.path }
             .setItemChosenCallback(onChosen)
             .createPopup()

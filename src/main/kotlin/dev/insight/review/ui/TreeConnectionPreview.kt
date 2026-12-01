@@ -29,7 +29,7 @@ import dev.insight.review.TreeBrief
 import dev.insight.review.TreeConnectionBriefs
 import dev.insight.review.briefTreeConnection
 import com.intellij.platform.ide.progress.withBackgroundProgress
-import com.intellij.platform.util.progress.reportRawProgress
+import dev.insight.core.withFractionProgress
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -190,15 +190,17 @@ internal class TreeConnectionPreviewPanel(
         request = launcher.launch(Dispatchers.EDT) {
             try {
                 withBackgroundProgress(owner, "Summarizing ${fileName(fromPath)} → ${fileName(toPath)}") {
-                    reportRawProgress { reporter ->
+                    withFractionProgress { report ->
                         briefTreeConnection(
                             site, site.occurrences.size,
                             briefLink = { write.link(fromPath, toPath, site) },
                             briefOccurrence = { index -> write.occurrence(fromPath, toPath, site, index) },
                             onUpdate = { briefs ->
                                 if (isActive) showBriefs(briefs)
-                                reporter.text("Summarized ${briefs.done} of ${briefs.total}")
-                                reporter.fraction(if (briefs.total > 0) briefs.done.toDouble() / briefs.total else null)
+                                report(
+                                    "Summarized ${briefs.done} of ${briefs.total}",
+                                    if (briefs.total > 0) briefs.done.toDouble() / briefs.total else null,
+                                )
                             },
                         )
                     }

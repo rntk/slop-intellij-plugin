@@ -1,7 +1,6 @@
 package dev.insight.review.ui
 
 import com.intellij.openapi.Disposable
-import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.ui.JBColor
@@ -728,7 +727,7 @@ internal class NoteCanvas(
     }
 
     private fun documentAnimated(key: CanvasTabKey) = animatedDocuments
-        ?: (cards[key]?.isShowing == true && ApplicationManager.getApplication()?.isUnitTestMode == false)
+        ?: (cards[key]?.isShowing == true)
 
     private fun documentView(scroll: JScrollPane): JComponent? = scroll.viewport.view as? JComponent
 

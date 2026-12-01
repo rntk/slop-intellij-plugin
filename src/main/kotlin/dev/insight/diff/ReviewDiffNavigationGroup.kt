@@ -31,6 +31,8 @@ internal class ReviewDiffNavigationGroup : ActionGroup() {
 internal val REVIEW_DIFF_FILE = Key.create<ReviewFile>("insight.review.diff.source")
 /** Resolve the current tab state when the picker opens, even for cached or already-open diff viewers. */
 internal val REVIEW_DIFF_SESSION = Key.create<() -> ReviewDiffSession?>("insight.review.diff.session")
+/** The 1-based lines, before side then after side, that [ReviewDiffHighlighter] highlights once the diff viewer exists. */
+internal val REVIEW_DIFF_HIGHLIGHTS = Key.create<List<List<Int>>>("insight.review.diff.highlights")
 
 internal val REVIEW_CONTEXT_FILES = ContextKey<List<ReviewFile>>("reviewContextFiles")
 internal val REVIEW_CONTEXT_SESSION = ContextKey<() -> ReviewDiffSession?>("reviewContextSession")

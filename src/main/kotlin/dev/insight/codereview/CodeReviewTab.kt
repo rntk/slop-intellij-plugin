@@ -4,7 +4,6 @@ import com.intellij.util.ui.JBUI
 import dev.insight.InsightBundle
 import dev.insight.agent.ChatProfile
 import dev.insight.settings.configuredChatBudget
-import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.smartReadAction
 import com.intellij.openapi.components.service
@@ -131,10 +130,10 @@ internal class CodeReviewTab(
         private set
     /**
      * Asks before a run of more than [CONFIRM_REQUESTS] requests; false cancels it. Called on the EDT with the estimated
-     * request count and what the run writes. Unit tests skip the dialog.
+     * request count and what the run writes. Tests replace the dialog.
      */
     internal var confirmLargeRun: (Int, String) -> Boolean = { requests, what ->
-        ApplicationManager.getApplication().isUnitTestMode || MessageDialogBuilder.yesNo(
+        MessageDialogBuilder.yesNo(
             InsightBundle.message("dialog.codereview.large.title"),
             InsightBundle.message("dialog.codereview.large.message", what, state.snapshot.scope.displayName, requests.toString()),
         ).yesText(InsightBundle.message("dialog.codereview.large.yes"))

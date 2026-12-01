@@ -16,7 +16,7 @@ import org.jetbrains.kotlin.psi.KtSimpleNameExpression
 import org.jetbrains.kotlin.psi.KtThrowExpression
 import org.jetbrains.kotlin.psi.KtTryExpression
 
-/** Loaded only when the Kotlin plugin is present (see META-INF/call-graph-kotlin.xml). */
+/** Loaded only when the Kotlin plugin is present (see META-INF/dev.insight.workbench-call-graph-kotlin.xml). */
 class KotlinErrorHandlingSupport : ErrorHandlingLanguageSupport {
     override fun supportsFile(file: PsiFile): Boolean = file is KtFile
 

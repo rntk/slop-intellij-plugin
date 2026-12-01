@@ -4,7 +4,7 @@ import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
-import com.intellij.platform.util.progress.reportRawProgress
+import dev.insight.core.withFractionProgress
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.IconButton
 import com.intellij.openapi.util.Disposer
@@ -696,11 +696,13 @@ internal class ChartsCanvasCard(
                 }
                 if (project == null) writeBriefs(::showTreeBriefs)
                 else withBackgroundProgress(project, "Summarizing ${path.substringAfterLast('/')} and its links") {
-                    reportRawProgress { reporter ->
+                    withFractionProgress { report ->
                         writeBriefs { briefs ->
                             showTreeBriefs(briefs)
-                            reporter.text("Summarized ${briefs.done} of ${briefs.total}")
-                            reporter.fraction(if (briefs.total > 0) briefs.done.toDouble() / briefs.total else null)
+                            report(
+                                "Summarized ${briefs.done} of ${briefs.total}",
+                                if (briefs.total > 0) briefs.done.toDouble() / briefs.total else null,
+                            )
                         }
                     }
                 }

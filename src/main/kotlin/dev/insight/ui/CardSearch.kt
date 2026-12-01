@@ -15,8 +15,8 @@ internal data class CardCandidate<K>(val key: K, val name: String, val detail: S
 internal fun <K> searchCards(cards: List<CardCandidate<K>>, query: String): List<CardCandidate<K>> {
     val pattern = query.trim()
     if (pattern.isEmpty()) return cards
-    val anywhere = NameUtil.buildMatcher("*$pattern", NameUtil.MatchingCaseSensitivity.NONE)
-    val start = NameUtil.buildMatcher(pattern, NameUtil.MatchingCaseSensitivity.NONE)
+    val anywhere = NameUtil.buildMatcher("*$pattern").build()
+    val start = NameUtil.buildMatcher(pattern).build()
     val words = pattern.lowercase().split(Regex("""\s+"""))
     fun rank(card: CardCandidate<K>): Int? = when {
         start.matches(card.name) -> 0

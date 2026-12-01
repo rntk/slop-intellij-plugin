@@ -63,7 +63,7 @@ internal fun declarationAt(project: Project, file: VirtualFile, line: Int, symbo
 internal fun <T : Any> resolveThenShow(project: Project, notFound: String, resolve: () -> T?, show: (T) -> Unit) {
     ReadAction.nonBlocking(Callable<T?> { resolve() })
         .inSmartMode(project)
-        .expireWith(project)
+        .expireWith(dev.insight.ui.projectDisposable(project))
         .finishOnUiThread(ModalityState.defaultModalityState()) { found -> if (found != null) show(found) else report(project, notFound) }
         .submit(AppExecutorUtil.getAppExecutorService())
 }
