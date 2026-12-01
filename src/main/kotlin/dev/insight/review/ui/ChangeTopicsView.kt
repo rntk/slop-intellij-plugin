@@ -1,6 +1,7 @@
 package dev.insight.review.ui
 
 import dev.insight.review.PatchSource
+import com.intellij.ide.ui.UISettings
 import dev.insight.diff.ReviewFile
 import dev.insight.review.RadarSeries
 import com.intellij.icons.AllIcons
@@ -47,7 +48,6 @@ import java.awt.Font
 import java.awt.FontMetrics
 import java.awt.Graphics
 import java.awt.Graphics2D
-import java.awt.RenderingHints
 import java.awt.event.FocusAdapter
 import java.awt.event.FocusEvent
 import java.awt.event.MouseAdapter
@@ -1065,7 +1065,7 @@ internal class PatchView(patch: String, private val viewWidth: Int, private val 
     override fun paintComponent(g: Graphics) {
         val g2 = g.create() as Graphics2D
         try {
-            g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+            UISettings.setupAntialiasing(g2)
             g2.font = lineFont
             g2.color = scheme.defaultBackground
             g2.fillRect(0, 0, width, height)

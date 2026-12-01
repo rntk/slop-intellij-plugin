@@ -7,14 +7,13 @@ import dev.insight.review.ReviewSummaryOptions
 import dev.insight.review.SummaryKind
 import dev.insight.review.SummarySource
 import dev.insight.review.buildSummaryTree
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.*
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.time.Duration
 
 /**
- * Evaluates file summaries against a live llama.cpp server; set `INSIGHT_LIVE=1` (and optionally `INSIGHT_LLM_URL`).
+ * Evaluates file summaries against a live llama.cpp server; excluded from the Gradle test task unless `INSIGHT_LIVE=1` (and optionally `INSIGHT_LLM_URL`).
  * Related sibling files share one request, so a summary that borrows its neighbor's change shows here as the neighbor's
  * vocabulary; a deleted file must read as removed behavior.
  */
@@ -61,8 +60,7 @@ class SummaryScopeLiveTest {
         -}
     """.trimIndent() + "\n")
 
-    @Test fun `each file summary stays within its own patch and a deleted file reads as removed`() = runBlocking {
-        assumeTrue(System.getenv("INSIGHT_LIVE") == "1")
+    @Test fun `each file summary stays within its own patch and a deleted file reads as removed`() = runBlockingWithTimeout(timeoutMillis = 300_000) {
         val client = LlamaCppClient(System.getenv("INSIGHT_LLM_URL") ?: LLAMA_CPP_DEFAULT_BASE_URL, requestTimeout = Duration.ofSeconds(180))
         val tree = buildSummaryTree(listOf(scoring, dimming, deleted))
         var saved = ReviewSummaries(tree)

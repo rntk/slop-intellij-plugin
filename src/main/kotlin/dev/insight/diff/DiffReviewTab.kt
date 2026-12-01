@@ -1,11 +1,11 @@
 package dev.insight.diff
 
 import com.intellij.util.ui.JBUI
+import dev.insight.core.openedEditors
 import dev.insight.agent.ChatProfile
 import dev.insight.settings.configuredChatBudget
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.diagnostic.logger
-import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.fileEditor.TextEditor
 import com.intellij.openapi.editor.ex.EditorEx
@@ -77,9 +77,9 @@ import dev.insight.review.ui.SourceCanvasActions
 import dev.insight.review.ui.SummaryCanvasActions
 import dev.insight.review.ui.TopicCanvasActions
 import dev.insight.review.ui.changeFlow
-import dev.insight.review.ui.findReportSourceFile
+import dev.insight.review.ui.findReportSourceFileSuspending
 import dev.insight.review.ui.readPsiThen
-import dev.insight.review.ui.readVirtualFileText
+import dev.insight.review.ui.readVirtualFileTextSuspending
 import dev.insight.review.wall.MAX_ADDED_FILE_BYTES
 import dev.insight.review.wall.WALL_CANVAS_CHAT
 import dev.insight.review.wall.WallChats
@@ -215,7 +215,7 @@ internal class DiffReviewTab(
                 val file = source as? ReviewFile ?: return@open
                 runOnEdtWithWriteIntent {
                     val snapshot = fullFileSnapshots.getOrPut(file) { createFullFileSnapshot(file) }
-                    FileEditorManager.getInstance(project).openFile(snapshot, true)
+                    OpenFileDescriptor(project, snapshot).openedEditors(focus = true)
                         .filterIsInstance<TextEditor>().forEach { opened ->
                             val editor = opened.editor as? EditorEx ?: return@forEach
                             ReviewCodeNavigation.useContext(editor.contentComponent, ::embeddedReviewContext)
@@ -408,16 +408,17 @@ internal class DiffReviewTab(
                 val comparison = state.snapshot.comparison.summary
                 val file = state.snapshot.files.firstOrNull { it.path == path }
                 if (file != null) {
-                    Triple(captureContext(), wallChatPrompt(file, state.summaries.fileTexts[path], comparison, budget.pinnedChars), null)
+                    Triple(captureContext(), wallChatPrompt(file, state.summaries.fileTexts[path], comparison, budget.pinnedChars), false)
                 } else {
-                    val vf = findReportSourceFile(project, path, null)
-                        ?.takeIf { it.isValid && !it.isDirectory && !it.fileType.isBinary && it.length <= MAX_ADDED_FILE_BYTES }
-                    vf?.let { Triple(captureContext(), comparison, it) }
+                    Triple(captureContext(), comparison, true)
                 }
-            } ?: return "$path is no longer part of this change, so there is no diff to discuss."
-            val (context, promptOrComparison, addedFile) = captured
-            val prompt = if (addedFile == null) promptOrComparison else {
-                val text = withContext(Dispatchers.IO) { readVirtualFileText(addedFile) }
+            }
+            val (context, promptOrComparison, isAddedFile) = captured
+            val prompt = if (!isAddedFile) promptOrComparison else {
+                val addedFile = findReportSourceFileSuspending(project, path, null)
+                    ?.takeIf { it.isValid && !it.isDirectory && !it.fileType.isBinary && it.length <= MAX_ADDED_FILE_BYTES }
+                    ?: return "$path is no longer part of this change, so there is no diff to discuss."
+                val text = readVirtualFileTextSuspending(addedFile)
                     ?: return "$path is no longer part of this change, so there is no diff to discuss."
                 wallAddedSourceChatPrompt(path, text, promptOrComparison, budget.pinnedChars)
             }

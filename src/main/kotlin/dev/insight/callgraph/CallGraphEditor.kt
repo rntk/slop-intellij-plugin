@@ -27,6 +27,7 @@ import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
+import dev.insight.core.openInEditor
 import dev.insight.core.describeFailure
 import dev.insight.knowledge.ide.ProjectPaths
 import dev.insight.core.runCatchingReported
@@ -55,7 +56,7 @@ fun openCallGraph(project: Project, function: PsiElement, name: String) {
     val root = pointers.createSmartPsiElementPointer(function)
     val file = manager.openFiles.filterIsInstance<CallGraphFile>().firstOrNull { pointers.pointToTheSameElement(it.root, root) }
         ?: CallGraphFile(root, name)
-    manager.openFile(file, true)
+    file.openInEditor(project)
 }
 
 /** Shows the call graph of the function at the caret, the function referenced at the caret, or the selected declaration. */

@@ -28,7 +28,7 @@ import dev.insight.review.seedTopicSummaries
 import dev.insight.review.summariesReply
 import dev.insight.review.topicReadingSummaries
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -77,7 +77,7 @@ class ReviewPipelineGeneralizationTest {
         }
     }
 
-    @Test fun `summarizer writes parts then part groups then the large file from its parts then folders and the root`() = runBlocking {
+    @Test fun `summarizer writes parts then part groups then the large file from its parts then folders and the root`() = runBlockingWithTimeout {
         val tree = chunkedTree()
         val file = tree.byLocation("lib/big.kt")
         val groups = file.children
@@ -126,7 +126,7 @@ class ReviewPipelineGeneralizationTest {
         assertEquals("file lib/big.kt", run.summaries.text(file.id))
     }
 
-    @Test fun `cut leaf evidence gets a request of its own with the read tool`() = runBlocking {
+    @Test fun `cut leaf evidence gets a request of its own with the read tool`() = runBlockingWithTimeout {
         val tree = chunkedTree()
         val model = Model()
         val read = object : ChatTool {
@@ -176,7 +176,7 @@ class ReviewPipelineGeneralizationTest {
     private fun topicRequestPath(request: CompletionRequest): String =
         JsonParser.parseString(request.messages.last { it.role == LlmRole.USER }.content).asJsonObject["path"].asString
 
-    @Test fun `concurrent topics save every file once with counted requests and abort on stale saves and server errors`() = runBlocking {
+    @Test fun `concurrent topics save every file once with counted requests and abort on stale saves and server errors`() = runBlockingWithTimeout {
         val sources = (1..30).map { Source("src/F${it.toString().padStart(2, '0')}.kt") }
         var topics = ReviewTopics(sources)
         var inFlight = 0
@@ -222,7 +222,7 @@ class ReviewPipelineGeneralizationTest {
         } catch (_: LlmApiException) { }
     }
 
-    @Test fun `sequential topics keep sorted order and offer each request the vocabulary saved before it`() = runBlocking {
+    @Test fun `sequential topics keep sorted order and offer each request the vocabulary saved before it`() = runBlockingWithTimeout {
         var topics = ReviewTopics(listOf(Source("c"), Source("a"), Source("b")))
         val visited = mutableListOf<String>()
         val vocabularies = mutableListOf<Int>()

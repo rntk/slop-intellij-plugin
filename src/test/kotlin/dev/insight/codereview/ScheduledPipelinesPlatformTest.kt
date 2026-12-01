@@ -13,7 +13,7 @@ class ScheduledPipelinesPlatformTest : FileEditorManagerTestCase() {
             tab.update(codeSnapshot(codeFile("open/a.kt", "fun a() = 1\n")))
             tab.openSummaries()
             tab.openTopics()
-            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
             assertFalse(tab.session.busy)
             assertTrue(tab.session.messages.none { it.role == ChatRole.USER })
         } finally { Disposer.dispose(tab) }
@@ -26,7 +26,7 @@ class ScheduledPipelinesPlatformTest : FileEditorManagerTestCase() {
             tab.schedule(ReviewPipeline.code)
             PlatformTestUtil.waitWithEventsDispatching("The scheduled pipelines should finish",
                 { tab.scheduledPipelines.isEmpty() && !tab.session.busy }, 20)
-            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
             // Topic summaries are skipped because the failing model assigned no topics.
             assertEquals(listOf("/summaries", "/topics"), tab.session.messages.filter { it.role == ChatRole.USER }.map { it.text })
         } finally { Disposer.dispose(tab) }

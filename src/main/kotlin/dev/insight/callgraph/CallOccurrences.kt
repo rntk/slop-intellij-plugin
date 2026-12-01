@@ -1,7 +1,7 @@
 package dev.insight.callgraph
 
 import com.intellij.openapi.diagnostic.ControlFlowException
-import com.intellij.openapi.diagnostic.Logger
+import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.util.TextRange
 import com.intellij.psi.PsiElement
@@ -9,6 +9,8 @@ import com.intellij.psi.PsiPolyVariantReference
 import com.intellij.psi.PsiReference
 import dev.insight.graph.CallOperation
 import kotlinx.coroutines.CancellationException
+
+private val LOG = logger<CallResolution>()
 
 /** Read-action-only result from a language adapter. An empty target list still describes a real source occurrence. */
 data class CallResolution(
@@ -63,7 +65,6 @@ internal fun resolveCandidates(reference: PsiReference, inferredOnly: Boolean = 
     throw e
 } catch (e: Exception) {
     if (e is CancellationException || e is ControlFlowException) throw e
-    Logger.getInstance("dev.insight.callgraph.CallOccurrences")
-        .warn("Call graph reference resolution failed (${reference.javaClass.name})", e)
+    LOG.warn("Call graph reference resolution failed (${reference.javaClass.name})", e)
     ResolvedCandidates(emptyList())
 }

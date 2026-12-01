@@ -6,7 +6,7 @@ import dev.insight.graph.SymbolKind
 import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
 import java.io.IOException
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -28,7 +28,7 @@ class TaxonomyDiscoveryTest {
         "src/Graph.kt" to GroupLabel("src/Graph.kt", "Call graph layout", "Places graph nodes."),
     )
 
-    @Test fun `validates, slugifies and deduplicates domains`() = runBlocking {
+    @Test fun `validates, slugifies and deduplicates domains`() = runBlockingWithTimeout {
         val domains = TaxonomyDiscovery(model("""{"domains":[
             {"id":"Call Graph","name":"Call graph analysis","description":"Builds call graphs."},
             {"id":"call-graph","name":"Graph layout"},
@@ -43,7 +43,7 @@ class TaxonomyDiscoveryTest {
         assertTrue(user, user.indexOf("src: Plugin sources") < user.indexOf("src/Graph.kt: Call graph layout — Places graph nodes."))
     }
 
-    @Test fun `falls back to paths and declarations without labels, and caches the answer`() = runBlocking {
+    @Test fun `falls back to paths and declarations without labels, and caches the answer`() = runBlockingWithTimeout {
         val cache = InMemoryEnrichmentCache()
         val reply = """{"domains":[{"id":"layout","name":"Layout","description":"Layout."}]}"""
         assertEquals(1, TaxonomyDiscovery(model(reply), cache).discover(input, emptyMap()).size)
@@ -51,7 +51,7 @@ class TaxonomyDiscoveryTest {
         assertEquals(listOf("layout"), TaxonomyDiscovery({ throw IOException("not cached") }, cache).discover(input, emptyMap()).map { it.id })
     }
 
-    @Test fun `returns no domains when the model fails`() = runBlocking {
+    @Test fun `returns no domains when the model fails`() = runBlockingWithTimeout {
         assertEquals(emptyList<Domain>(), TaxonomyDiscovery({ throw IOException("down") }, InMemoryEnrichmentCache()).discover(input, labels))
         assertEquals(emptyList<Domain>(), TaxonomyDiscovery(model("I cannot"), InMemoryEnrichmentCache()).discover(input, labels))
     }

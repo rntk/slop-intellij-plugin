@@ -14,7 +14,7 @@ import dev.insight.review.CanvasTabKey
 import dev.insight.review.errors.ErrorHandlingAnalyzer
 import dev.insight.review.errors.ErrorHandlingKind
 import dev.insight.review.errors.ErrorHandlingResult
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 
 class ErrorHandlingPageTest : BasePlatformTestCase() {
     fun `test code review tree filtering stepping and snippet mode`() {
@@ -42,7 +42,7 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
             codeFile("src/demo/Alpha.java", javaSource),
             codeFile("src/demo/Beta.kt", ktSource),
         )
-        val report = runBlocking { ErrorHandlingAnalyzer(project).analyze(files) }
+        val report = runBlockingWithTimeout { ErrorHandlingAnalyzer(project).analyze(files) }
         assertEquals(3, report.totalRanges)
 
         var opened: Pair<String, Int>? = null
@@ -124,7 +124,7 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
         """.trimIndent() + "\n"
 
         val reviewFile = ReviewFile("src/demo/Diffed.java", "/p/src/demo/Diffed.java", null, "modified", patch, "fp", before, after)
-        val report = runBlocking { ErrorHandlingAnalyzer(project).analyze(listOf(reviewFile)) }
+        val report = runBlockingWithTimeout { ErrorHandlingAnalyzer(project).analyze(listOf(reviewFile)) }
 
         val page = ErrorHandlingPage(project = project, onClose = {}, onOpenInEditor = { _, _ -> })
         try {

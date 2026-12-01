@@ -9,7 +9,7 @@ import java.io.IOException
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -22,7 +22,7 @@ class EdgeEnricherTest {
     )
     private val input = EnrichmentInput("demo", CallGraph(nodes, emptySet(), false), facts)
 
-    @Test fun `sends caller and callee state and maps answers`() = runBlocking {
+    @Test fun `sends caller and callee state and maps answers`() = runBlockingWithTimeout {
         val requests = Collections.synchronizedList(mutableListOf<DecisionRequest>())
         val result = EdgeEnricher({ requests += it; EnricherFakes.answer(it) }).enrich(input, listOf(CallGraphEdge(0, 1)))
         val request = requests.single()
@@ -40,7 +40,7 @@ class EdgeEnricherTest {
         assertEquals(EdgeEnrichmentResult(result.annotations, 1, 0, 0, 100), result)
     }
 
-    @Test fun `skips non-call edges and edges without facts, counts failures, reuses cache`() = runBlocking {
+    @Test fun `skips non-call edges and edges without facts, counts failures, reuses cache`() = runBlockingWithTimeout {
         val calls = AtomicInteger()
         val cache = InMemoryEnrichmentCache()
         val enricher = EdgeEnricher({
@@ -66,7 +66,7 @@ class EdgeEnricherTest {
         assertEquals(4, calls.get())
     }
 
-    @Test fun `context limit stops the run instead of counting per-edge failures`() = runBlocking {
+    @Test fun `context limit stops the run instead of counting per-edge failures`() = runBlockingWithTimeout {
         val calls = AtomicInteger()
         val failure = DecisionContextLimitException("Increase the context window in Insight Chat settings")
         val enricher = EdgeEnricher({ calls.incrementAndGet(); throw failure }, concurrency = 1)
@@ -80,7 +80,7 @@ class EdgeEnricherTest {
         assertEquals(1, calls.get())
     }
 
-    @Test fun `concurrency is bounded`() = runBlocking {
+    @Test fun `concurrency is bounded`() = runBlockingWithTimeout {
         val many = (0 until 20).map { EnricherFakes.node(it, "g$it") }
         val manyFacts = many.associate { it.id to EnricherFakes.facts(it.id, it.name) }
         val active = AtomicInteger()

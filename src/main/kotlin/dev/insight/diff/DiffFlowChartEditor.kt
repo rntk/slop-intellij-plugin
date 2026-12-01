@@ -20,6 +20,7 @@ import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.pom.Navigatable
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBUI
+import dev.insight.InsightBundle
 import dev.insight.callgraph.FlowChartCanvas
 import dev.insight.core.runCatchingReported
 import dev.insight.enrichment.EnrichmentService
@@ -63,15 +64,15 @@ private class DiffFlowChartEditor(private val project: Project, private val file
     private var summaryJob: Job? = null
     private var disposed = false
     private val status = JLabel()
-    private val selection = JLabel(HINT)
-    private val compact = JBCheckBox("Compact", true).apply {
-        toolTipText = "Group calls into subflows and fold helpers; changed code always stays visible"
+    private val selection = JLabel(hint())
+    private val compact = JBCheckBox(InsightBundle.message("diff.flowchart.compact"), true).apply {
+        toolTipText = InsightBundle.message("diff.flowchart.compact.tooltip")
     }
-    private val summarize = JButton("Summarize subflows").apply {
-        toolTipText = "Name the grouped calls with the model; titles are interpretations, the calls stay source-derived"
+    private val summarize = JButton(InsightBundle.message("diff.flowchart.summarize")).apply {
+        toolTipText = InsightBundle.message("diff.flowchart.summarize.tooltip")
     }
     private val canvas = FlowChartCanvas(::describe, ::navigate, ::menu, { updateControls() },
-        "No changed functions or classes in ${file.title.substringBefore(" · ")} to chart. Open it on canvas to explore the source.",
+        InsightBundle.message("diff.flowchart.empty", file.title.substringBefore(" · ")),
         ::describeRegion)
     private val panel = JPanel(BorderLayout(0, JBUI.scale(6))).apply {
         border = JBUI.Borders.empty(6)
@@ -103,12 +104,12 @@ private class DiffFlowChartEditor(private val project: Project, private val file
         val shown = canvas.chart
         val changed = shown?.steps.orEmpty().count { it.node in chart.changes }
         status.text = listOfNotNull(
-            shown?.let { "${it.lanes.size} columns · ${it.steps.size} steps · $changed changed · ${it.regions.size} subflows" },
-            "${file.unavailable.size} files not analyzed".takeIf { file.unavailable.isNotEmpty() },
+            shown?.let { InsightBundle.message("diff.flowchart.status.counts", it.lanes.size, it.steps.size, changed, it.regions.size) },
+            InsightBundle.message("diff.flowchart.status.unavailable", file.unavailable.size).takeIf { file.unavailable.isNotEmpty() },
         ).joinToString(" · ")
         status.toolTipText = file.unavailable.takeIf { it.isNotEmpty() }
-            ?.joinToString(", ", "Missing, unsupported, or different from the reviewed source: ")
-        summarize.text = if (summaryJob?.isActive == true) "Stop summary" else "Summarize subflows"
+            ?.let { InsightBundle.message("diff.flowchart.status.unavailable.tooltip", it.joinToString(", ")) }
+        summarize.text = InsightBundle.message(if (summaryJob?.isActive == true) "diff.flowchart.summarize.stop" else "diff.flowchart.summarize")
         summarize.isEnabled = summaryJob?.isActive == true || (canvas.board.compact && candidates().isNotEmpty())
     }
 
@@ -118,15 +119,16 @@ private class DiffFlowChartEditor(private val project: Project, private val file
 
     private fun describe(id: Int?) {
         val node = id?.let { chart.graph.nodes.getOrNull(it) }
-        selection.text = if (node == null) HINT else listOfNotNull("${node.kind.name.lowercase()} ${node.name}",
-            node.location.ifEmpty { null }, chart.changes[node.id]?.label ?: "unchanged").joinToString(" · ")
+        selection.text = if (node == null) hint() else listOfNotNull("${node.kind.name.lowercase()} ${node.name}",
+            node.location.ifEmpty { null }, chart.changes[node.id]?.label ?: InsightBundle.message("diff.flowchart.selection.unchanged"))
+            .joinToString(" · ")
         updateControls()
     }
 
     private fun describeRegion(region: FlowRegion?) {
         if (region == null) return
-        selection.text = "${region.plan.title} · ${region.plan.evidence.sites.size} call occurrences in " +
-            chart.lens.card(region.plan.evidence.owner).title
+        selection.text = InsightBundle.message("diff.flowchart.selection.region", region.plan.title,
+            region.plan.evidence.sites.size, chart.lens.card(region.plan.evidence.owner).title)
         updateControls()
     }
 
@@ -138,17 +140,19 @@ private class DiffFlowChartEditor(private val project: Project, private val file
         fun item(text: String, action: () -> Unit) = add(JMenuItem(text).apply { addActionListener { action() } })
         val board = canvas.board
         val step = id?.let { canvas.chart?.step(it) }
-        if (id != null && file.result.pointers.getOrNull(id) != null) item("Context…") {
+        if (id != null && file.result.pointers.getOrNull(id) != null) item(InsightBundle.message("diff.flowchart.menu.context")) {
             showElementContext(project, file.result.pointers.getOrNull(id)?.element, canvas)
         }
         if (step != null && (step.calls > 0 || step.callers > 0)) {
             addSeparator()
-            if (step.calls > 0) item(if (step.node in board.openCalls) "Hide calls" else "Show calls (${step.calls})") { canvas.toggleCalls(step.node) }
-            if (step.callers > 0) item(if (step.node in board.openCallers) "Hide callers" else "Show callers (${step.callers})") { canvas.toggleCallers(step.node) }
+            if (step.calls > 0) item(if (step.node in board.openCalls) InsightBundle.message("diff.flowchart.menu.hide.calls")
+                else InsightBundle.message("diff.flowchart.menu.show.calls", step.calls)) { canvas.toggleCalls(step.node) }
+            if (step.callers > 0) item(if (step.node in board.openCallers) InsightBundle.message("diff.flowchart.menu.hide.callers")
+                else InsightBundle.message("diff.flowchart.menu.show.callers", step.callers)) { canvas.toggleCallers(step.node) }
         }
         if (id != null && board.starts.any { it.node == id }) {
             addSeparator()
-            item("Remove column") { canvas.removeColumn(id) }
+            item(InsightBundle.message("diff.flowchart.menu.remove.column")) { canvas.removeColumn(id) }
         }
     }.takeIf { it.componentCount > 0 }
 
@@ -166,32 +170,32 @@ private class DiffFlowChartEditor(private val project: Project, private val file
         val pending = candidates().size
         summaryJob = scope.launch {
             try {
-                selection.text = "Summarizing ${batch.size} subflows…"
+                selection.text = InsightBundle.message("diff.flowchart.summary.running", batch.size)
                 updateControls()
                 if (!sourceUnchanged()) {
-                    selection.text = "Source changed since this flowchart opened. Reopen it from Diff Review to summarize."
+                    selection.text = InsightBundle.message("diff.flowchart.summary.source.changed")
                     return@launch
                 }
                 runCatchingReported(LOG, "Summarizing diff subflows failed") {
-                    val summaries = withBackgroundProgress(project, "Summarizing subflows") {
+                    val summaries = withBackgroundProgress(project, InsightBundle.message("diff.flowchart.summary.progress")) {
                         project.service<EnrichmentService>().summarizeSubflows(batch, chart.facts, chart.lens.freshSummaries(chart.facts))
                     }
                     if (disposed) return@launch
                     if (!sourceUnchanged()) {
-                        selection.text = "Source changed during the summary; stale interpretations were discarded."
+                        selection.text = InsightBundle.message("diff.flowchart.summary.source.changed.during")
                         return@launch
                     }
                     regionPlans += summaries.plans
                     source = chart.source(regionPlans)
                     canvas.show(source)
                     canvas.setBoard(expandRegionsHolding(canvas.board, source, chart.plan.open))
-                    selection.text = "${summaries.plans.values.sumOf { it.size }} LLM subflows · ${summaries.failedBlocks} kept structural" +
-                        (if (pending > batch.size) " · summarize again for the remaining subflows" else "")
+                    selection.text = InsightBundle.message("diff.flowchart.summary.done", summaries.plans.values.sumOf { it.size },
+                        summaries.failedBlocks) + (if (pending > batch.size) InsightBundle.message("diff.flowchart.summary.remaining") else "")
                 }.onFailure {
-                    if (!disposed) selection.text = "Could not summarize; structural subflows remain available."
+                    if (!disposed) selection.text = InsightBundle.message("diff.flowchart.summary.failed")
                 }
             } catch (e: CancellationException) {
-                if (!disposed) selection.text = "Summary stopped; existing subflows retained."
+                if (!disposed) selection.text = InsightBundle.message("diff.flowchart.summary.stopped")
                 throw e
             } finally {
                 if (summaryJob === coroutineContext.job) summaryJob = null
@@ -203,7 +207,7 @@ private class DiffFlowChartEditor(private val project: Project, private val file
 
     override fun getComponent(): JComponent = panel
     override fun getPreferredFocusedComponent(): JComponent = canvas
-    override fun getName() = "Flowchart"
+    override fun getName() = InsightBundle.message("diff.flowchart.name")
     override fun getFile(): VirtualFile = file
     override fun setState(state: FileEditorState) = Unit
     override fun isModified() = false
@@ -217,7 +221,6 @@ private class DiffFlowChartEditor(private val project: Project, private val file
 
     private companion object {
         const val MAX_SUMMARY_BATCH = 24
-        const val HINT = "Amber dots changed in this diff, grey dots are context · double-click opens source · " +
-            "Right/Space toggles calls · Left toggles callers"
+        fun hint() = InsightBundle.message("diff.flowchart.hint")
     }
 }

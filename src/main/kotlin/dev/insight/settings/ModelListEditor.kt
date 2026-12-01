@@ -22,6 +22,7 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.InsightBundle
 import dev.insight.llm.LlmProvider
+import org.jetbrains.annotations.PropertyKey
 import java.awt.BorderLayout
 import java.util.UUID
 import javax.swing.JComponent
@@ -68,40 +69,45 @@ internal class ModelListEditor {
     val maxOutput = JBTextField()
     val timeout = JBTextField()
     val retries = JBTextField()
-    val cachePrompt = JBCheckBox(InsightBundle.message("settings.model.cache.prompt"))
+    val cachePrompt = JBCheckBox(InsightBundle.message("settings.model.cache.prompt")).apply { registerSettingsMnemonic() }
     val serviceTier = ComboBox<String>()
     val promptCacheKey = JBTextField()
     private val modelComment = comment("")
     private val apiKeyComment = comment("")
     private val cacheComment = comment(InsightBundle.message("settings.model.cache.prompt.comment"))
-    private val serviceTierLabel = JBLabel(InsightBundle.message("settings.model.service.tier"))
-    private val promptCacheKeyLabel = JBLabel(InsightBundle.message("settings.model.prompt.cache.key"))
+    private val serviceTierLabel = settingsMnemonicLabel(InsightBundle.message("settings.model.service.tier"), serviceTier)
+    private val promptCacheKeyLabel = settingsMnemonicLabel(InsightBundle.message("settings.model.prompt.cache.key"), promptCacheKey)
     private val promptCacheKeyComment = comment(InsightBundle.message("settings.model.prompt.cache.key.comment"))
     /** True while fields are filled from a model, so their listeners don't write it back. */
     private var loading = false
 
     private val editor: JPanel = FormBuilder.createFormBuilder()
-        .addLabeledComponent(InsightBundle.message("settings.model.name"), name)
+        .addMnemonicField("settings.model.name", name)
         .addComponentToRightColumn(comment(InsightBundle.message("settings.model.name.comment")))
-        .addLabeledComponent(InsightBundle.message("settings.model.provider"), provider)
-        .addLabeledComponent(InsightBundle.message("settings.server.url"), serverUrl)
+        .addMnemonicField("settings.model.provider", provider)
+        .addMnemonicField("settings.server.url", serverUrl)
         .addComponentToRightColumn(comment(InsightBundle.message("settings.model.project.context.comment")))
-        .addLabeledComponent(InsightBundle.message("settings.model.model"), model)
+        .addMnemonicField("settings.model.model", model)
         .addComponentToRightColumn(modelComment)
-        .addLabeledComponent(InsightBundle.message("settings.api.key"), apiKey)
+        .addMnemonicField("settings.api.key", apiKey)
         .addComponentToRightColumn(apiKeyComment)
-        .addLabeledComponent(InsightBundle.message("settings.context.window"), contextWindow)
+        .addMnemonicField("settings.context.window", contextWindow)
         .addComponentToRightColumn(comment(InsightBundle.message("settings.model.context.window.comment")))
-        .addLabeledComponent(InsightBundle.message("settings.model.max.output"), maxOutput)
+        .addMnemonicField("settings.model.max.output", maxOutput)
         .addComponentToRightColumn(comment(InsightBundle.message("settings.model.max.output.comment")))
-        .addLabeledComponent(InsightBundle.message("settings.model.timeout"), timeout)
-        .addLabeledComponent(InsightBundle.message("settings.model.retries"), retries)
+        .addMnemonicField("settings.model.timeout", timeout)
+        .addMnemonicField("settings.model.retries", retries)
         .addComponent(cachePrompt)
         .addComponentToRightColumn(cacheComment)
         .addLabeledComponent(serviceTierLabel, serviceTier)
         .addLabeledComponent(promptCacheKeyLabel, promptCacheKey)
         .addComponentToRightColumn(promptCacheKeyComment)
         .panel
+
+    private fun FormBuilder.addMnemonicField(
+        @PropertyKey(resourceBundle = "messages.InsightBundle") key: String,
+        field: JComponent,
+    ): FormBuilder = addLabeledComponent(settingsMnemonicLabel(InsightBundle.message(key), field), field)
 
     /** The list with its toolbar above the shown model's options. */
     val component: JComponent = JPanel(BorderLayout(0, JBUI.scale(8))).apply {

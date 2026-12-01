@@ -6,12 +6,11 @@ import dev.insight.graph.CallGraph
 import dev.insight.graph.CallGraphEdge
 import dev.insight.graph.CallGraphNode
 import dev.insight.graph.SymbolKind
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.*
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 
-/** Smoke test against a real Jev server; runs only with `INSIGHT_LIVE=1`. */
+/** Smoke test against a real Jev server; excluded from the Gradle test task unless `INSIGHT_LIVE=1`. */
 class NodeEnricherLiveTest {
     private val endpoint = System.getenv("INSIGHT_ENDPOINT") ?: DEFAULT_DECISIONS_URL
 
@@ -19,8 +18,7 @@ class NodeEnricherLiveTest {
         SymbolFacts(id, "$path:$container.$name", SymbolKind.FUNCTION, name, container, path, "kotlin", signature, code, doc,
             contentHash = NodeEnricher.sha256(signature + code + doc))
 
-    @Test fun `classifies handcrafted symbols plausibly`() = runBlocking {
-        assumeTrue(System.getenv("INSIGHT_LIVE") == "1")
+    @Test fun `classifies handcrafted symbols plausibly`() = runBlockingWithTimeout(timeoutMillis = 300_000) {
         val symbols = listOf(
             facts(0, "loadConfig", "ConfigLoader", "src/main/kotlin/app/config/ConfigLoader.kt",
                 "fun loadConfig(path: Path): AppConfig",

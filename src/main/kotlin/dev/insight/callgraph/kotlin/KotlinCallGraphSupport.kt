@@ -16,8 +16,8 @@ import dev.insight.graph.CallOperation
 import dev.insight.graph.RelationKind
 import dev.insight.graph.SymbolKind
 import dev.insight.graph.SymbolTrait
+import org.jetbrains.kotlin.asJava.LightClassUtil
 import org.jetbrains.kotlin.asJava.elements.KtLightElement
-import org.jetbrains.kotlin.asJava.toLightMethods
 import org.jetbrains.kotlin.psi.*
 import org.jetbrains.kotlin.psi.KtAnnotationEntry
 import org.jetbrains.kotlin.psi.KtBinaryExpression
@@ -190,6 +190,8 @@ class KotlinCallGraphSupport : CallGraphPsiSupport {
         return owner.startsWith("kotlin.jvm.functions.") || owner.matches(Regex("""kotlin\.(reflect\.K|Suspend)?Function\d*"""))
     }
 
-    override fun superMethods(element: PsiElement): List<PsiElement> =
-        (element as? KtNamedFunction)?.toLightMethods()?.flatMap { it.findSuperMethods().toList() }.orEmpty()
+    override fun superMethods(element: PsiElement): List<PsiElement> {
+        val function = element as? KtNamedFunction ?: return emptyList()
+        return LightClassUtil.getLightClassMethods(function).flatMap { it.findSuperMethods().toList() }
+    }
 }

@@ -7,7 +7,7 @@ import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import java.awt.Container
 import java.awt.Dimension
 import java.awt.Point
@@ -16,6 +16,8 @@ import java.awt.event.InputEvent
 import java.awt.event.MouseEvent
 import java.awt.event.MouseWheelEvent
 import javax.swing.JComponent
+import javax.swing.JPanel
+import javax.swing.JRootPane
 import javax.swing.JViewport
 import javax.swing.KeyStroke
 
@@ -321,21 +323,31 @@ class CanvasSessionNavigationTest : LightJavaCodeInsightFixtureTestCase() {
     }
 
     fun testAltDragOverCardSourcePansCanvas() = withLongPanel { panel, cards, viewport ->
+        val root = object : JRootPane() {
+            override fun getLocationOnScreen(): Point = Point()
+        }.apply { size = panel.size }
+        val glass = com.intellij.openapi.wm.impl.IdeGlassPaneImpl(root)
+        root.glassPane = glass
+        root.contentPane = panel
+        root.doLayout()
         val editor = cards.first().sourcePane!!.editor
         val target = editor.contentComponent
         val pressed = javax.swing.SwingUtilities.convertPoint(target, Point(20, 20), panel.canvas)
         viewport.viewPosition = Point(pressed.x - 300, pressed.y - 300)
         val start = viewport.viewPosition
-        val queue = com.intellij.ide.IdeEventQueue.getInstance()
-        fun mouse(id: Int, x: Int, y: Int, mask: Int) = MouseEvent(target, id, 0L, mask, 20 + x, 20 + y, 500 + x, 500 + y,
-            1, false, MouseEvent.BUTTON1)
+        val screen = javax.swing.SwingUtilities.convertPoint(target, Point(20, 20), root)
+        fun mouse(id: Int, x: Int, y: Int, mask: Int) =
+            MouseEvent(target, id, 0L, mask, 20 + x, 20 + y, screen.x + x, screen.y + y, 1, false, MouseEvent.BUTTON1)
         val alt = InputEvent.ALT_DOWN_MASK or InputEvent.BUTTON1_DOWN_MASK
-        queue.dispatchEvent(mouse(MouseEvent.MOUSE_PRESSED, 0, 0, alt))
-        queue.dispatchEvent(mouse(MouseEvent.MOUSE_DRAGGED, -60, -40, alt))
-        queue.dispatchEvent(mouse(MouseEvent.MOUSE_RELEASED, -60, -40, InputEvent.ALT_DOWN_MASK))
+        assertTrue(glass.dispatch(mouse(MouseEvent.MOUSE_PRESSED, 0, 0, alt)))
+        assertTrue(glass.dispatch(mouse(MouseEvent.MOUSE_DRAGGED, -60, -40, alt)))
+        assertTrue(glass.dispatch(mouse(MouseEvent.MOUSE_RELEASED, -60, -40, InputEvent.ALT_DOWN_MASK)))
+        assertTrue(glass.dispatch(mouse(MouseEvent.MOUSE_CLICKED, -60, -40, InputEvent.ALT_DOWN_MASK)))
 
         assertEquals("Alt + drag moves the canvas with the pointer", Point(start.x + 60, start.y + 40), viewport.viewPosition)
         assertFalse("Alt + drag selects no text", editor.selectionModel.hasSelection())
+        root.contentPane = JPanel()
+        assertFalse("Removing the canvas unregisters its preprocessors", glass.dispatch(mouse(MouseEvent.MOUSE_PRESSED, 0, 0, alt)))
     }
 
     fun testTallRootFileScrollsInsideItsCappedCard() = withLongPanel { panel, _, _ ->
@@ -383,7 +395,7 @@ class CanvasSessionNavigationTest : LightJavaCodeInsightFixtureTestCase() {
         val task = CoroutineScope(Dispatchers.Default).async { runCatching { block() } }
         try {
             PlatformTestUtil.waitWithEventsDispatching("Canvas work should finish", { task.isCompleted }, 30)
-            return runBlocking { task.await() }.getOrThrow()
+            return runBlockingWithTimeout { task.await() }.getOrThrow()
         } finally {
             task.cancel()
         }

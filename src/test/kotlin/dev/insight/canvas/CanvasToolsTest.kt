@@ -6,7 +6,7 @@ import dev.insight.agent.ChatTool
 import dev.insight.agent.ToolInputException
 import dev.insight.agent.SEARCH_TOOLS
 import dev.insight.agent.ToolSet
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -103,7 +103,7 @@ class CanvasToolsTest {
     }
 
     private fun args(json: String): JsonObject = JsonParser.parseString(json).asJsonObject
-    private fun List<ChatTool>.call(name: String, json: String = "{}") = runBlocking { first { it.definition.name == name }.call(args(json)) }
+    private fun List<ChatTool>.call(name: String, json: String = "{}") = runBlockingWithTimeout { first { it.definition.name == name }.call(args(json)) }
     private fun List<ChatTool>.fails(name: String, json: String) =
         assertThrows(ToolInputException::class.java) { call(name, json) }.message!!
 
@@ -185,7 +185,7 @@ class CanvasToolsTest {
     @Test
     fun `open_declaration and open_file reach outside the chain, attached to the current card`() {
         val canvas = FakeCanvas()
-        runBlocking { canvas.openSymbol(CANVAS_ROOT, at(rootText, "run", 3).first, at(rootText, "run", 3).last + 1, 2) }
+        runBlockingWithTimeout { canvas.openSymbol(CANVAS_ROOT, at(rootText, "run", 3).first, at(rootText, "run", 3).last + 1, 2) }
         val run = canvas.model.cards.drop(1).single()
         val tools = canvasTools(canvas, run.id)
 
@@ -231,17 +231,17 @@ class CanvasToolsTest {
         assertEquals(canvasTools(canvas, main.id).map { it.definition.name }, registry.tools.map { it.definition.name })
         val tools = ToolSet(registry.select(*CANVAS_CHAT_TOOLS.toTypedArray()), registry)
         assertEquals(setOf("read_card", "list_symbols", "open_symbol", SEARCH_TOOLS), tools.names)
-        val found = runBlocking { tools[SEARCH_TOOLS]!!.call(args("""{"query":"open a card for a whole file"}""")) }
+        val found = runBlockingWithTimeout { tools[SEARCH_TOOLS]!!.call(args("""{"query":"open a card for a whole file"}""")) }
         assertTrue(found, found.contains("- open_file:"))
         assertEquals(setOf("read_card", "list_symbols", "open_symbol", SEARCH_TOOLS, "open_file"), tools.names)
 
-        val shown = runBlocking { tools[SEARCH_TOOLS]!!.call(args("""{"query":"show_card"}""")) }
+        val shown = runBlockingWithTimeout { tools[SEARCH_TOOLS]!!.call(args("""{"query":"show_card"}""")) }
         assertTrue(shown, shown.startsWith("Loaded 1 tool;"))
         assertEquals(setOf("read_card", "list_symbols", "open_symbol", SEARCH_TOOLS, "open_file", "show_card"), tools.names)
 
-        val usagesLoaded = runBlocking { tools[SEARCH_TOOLS]!!.call(args("""{"query":"find_usages"}""")) }
+        val usagesLoaded = runBlockingWithTimeout { tools[SEARCH_TOOLS]!!.call(args("""{"query":"find_usages"}""")) }
         assertTrue(usagesLoaded, usagesLoaded.startsWith("Loaded 1 tool;"))
-        val saveCard = runBlocking { canvas.openSymbol(CANVAS_ROOT, 0, 3, 5) }
+        val saveCard = runBlockingWithTimeout { canvas.openSymbol(CANVAS_ROOT, 0, 3, 5) }
         val saveTools = canvasTools(canvas, saveCard.id)
         assertEquals("""
             Usages of save() (1 sites):
@@ -252,9 +252,9 @@ class CanvasToolsTest {
     @Test
     fun `canvas_overview shows every chain and marks the current one, and read_card reads any card`() {
         val canvas = FakeCanvas()
-        val run = runBlocking { canvas.openSymbol(CANVAS_ROOT, at(rootText, "run", 3).first, at(rootText, "run", 3).last + 1, 2) }
+        val run = runBlockingWithTimeout { canvas.openSymbol(CANVAS_ROOT, at(rootText, "run", 3).first, at(rootText, "run", 3).last + 1, 2) }
         canvas.model.setSummary(run.id, "Runs the app.")
-        val other = runBlocking { canvas.openSymbol(CANVAS_ROOT, at(rootText, "App", 2).first, at(rootText, "App", 2).last + 1, 1) }
+        val other = runBlockingWithTimeout { canvas.openSymbol(CANVAS_ROOT, at(rootText, "App", 2).first, at(rootText, "App", 2).last + 1, 1) }
         val tools = canvasTools(canvas, run.id)
         assertEquals("""
             Root file: src/Main.kt [root]

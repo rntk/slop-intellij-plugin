@@ -7,7 +7,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -199,7 +199,7 @@ class CanvasSessionStoreTest {
         assertEquals("", store.load("bare")!!.root.text)
     }
     @Test
-    fun `autosave writes only the latest requested state, once`() = runBlocking {
+    fun `autosave writes only the latest requested state, once`() = runBlockingWithTimeout {
         val store = CanvasSessionStore(directory)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
@@ -222,7 +222,7 @@ class CanvasSessionStoreTest {
     }
 
     @Test
-    fun `an edit requested during a write is saved without another request`() = runBlocking {
+    fun `an edit requested during a write is saved without another request`() = runBlockingWithTimeout {
         val store = CanvasSessionStore(directory)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
@@ -257,7 +257,7 @@ class CanvasSessionStoreTest {
     }
 
     @Test
-    fun `flushAsync persists pending state on target scope even after autosave scope is cancelled`() = runBlocking {
+    fun `flushAsync persists pending state on target scope even after autosave scope is cancelled`() = runBlockingWithTimeout {
         val store = CanvasSessionStore(directory)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val targetScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

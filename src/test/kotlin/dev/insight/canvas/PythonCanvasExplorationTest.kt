@@ -6,7 +6,7 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 
 /** Follows real source links through cards, including bindings whose PSI excludes their initializer. */
 class PythonCanvasExplorationTest : BasePlatformTestCase() {
@@ -43,7 +43,7 @@ class PythonCanvasExplorationTest : BasePlatformTestCase() {
         val task = CoroutineScope(Dispatchers.Default).async { runCatching { block() } }
         try {
             PlatformTestUtil.waitWithEventsDispatching("Canvas analysis should finish", { task.isCompleted }, 30)
-            return runBlocking { task.await() }.getOrThrow()
+            return runBlockingWithTimeout { task.await() }.getOrThrow()
         } finally {
             task.cancel()
         }

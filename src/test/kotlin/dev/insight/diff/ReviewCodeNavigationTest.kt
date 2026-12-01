@@ -88,7 +88,7 @@ class ReviewCodeNavigationTest : FileEditorManagerTestCase() {
 
     private fun settle() {
         NonBlockingReadActionImpl.waitForAsyncTaskCompletion()
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
     }
 
     fun testSnippetRequiresMatchingWholeFileEvenWhenItsDisplayedLinesMatch() {
@@ -132,7 +132,7 @@ class ReviewCodeNavigationTest : FileEditorManagerTestCase() {
         assertTrue(event.presentation.isEnabled)
         action.actionPerformed(event)
         settle()
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
         val editor = FileEditorManager.getInstance(project).selectedTextEditor!!
         assertEquals(source.virtualFile, FileDocumentManager.getInstance().getFile(editor.document))
         assertEquals(text.indexOf("target"), editor.caretModel.offset)
@@ -163,12 +163,10 @@ class ReviewCodeNavigationTest : FileEditorManagerTestCase() {
         val settings = com.intellij.diff.impl.DiffSettingsHolder.DiffSettings.getSettings()
         val originalToolOrder = settings.diffToolsOrder.toList()
         val embedded = DiffFileEditor(file, project)
-        val switch = com.intellij.diff.impl.DiffRequestProcessor::class.java
-            .getDeclaredMethod("switchToDiffTool", com.intellij.diff.DiffTool::class.java).apply { isAccessible = true }
         try {
             for (tool in listOf(SimpleDiffTool.INSTANCE, UnifiedDiffTool.INSTANCE)) {
-                switch.invoke(embedded.panel, tool)
-                PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+                embedded.panel.switchToDiffTool(tool)
+                PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
                 val viewer = embedded.panel.activeViewer!!
                 if (viewer is UnifiedDiffViewer) viewer.rediff(true)
                 for (old in listOf(false, true)) {

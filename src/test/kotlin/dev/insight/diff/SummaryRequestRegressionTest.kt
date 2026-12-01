@@ -13,7 +13,7 @@ import dev.insight.review.SummarySource.Claim
 import dev.insight.review.Summary
 import dev.insight.review.SummaryKind
 import dev.insight.review.buildSummaryTree
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -46,7 +46,7 @@ class SummaryRequestRegressionTest {
         assertEquals("[1]", schema.getAsJsonObject("items").getAsJsonObject("properties").getAsJsonObject("id")["enum"].toString())
     }
 
-    @Test fun `late patch changes survive bounded reductions and keep original line citations`() = runBlocking {
+    @Test fun `late patch changes survive bounded reductions and keep original line citations`() = runBlockingWithTimeout {
         val patch = (1..12).joinToString("\n", postfix = "\n") { "+change$it" }
         val file = ReviewFile("a.kt", "/repo/a.kt", null, "modified", patch, "1")
         val tree = buildSummaryTree(listOf(file))
@@ -77,7 +77,7 @@ class SummaryRequestRegressionTest {
         assertTrue(requests.all { it.responseFormat != null && it.tools.isEmpty() })
     }
 
-    @Test fun `unchanged documentation cannot establish a change and rejection explains the retry`() = runBlocking {
+    @Test fun `unchanged documentation cannot establish a change and rejection explains the retry`() = runBlockingWithTimeout {
         val file = ReviewFile("flows/summaries.md", "/repo/flows/summaries.md", null, "modified",
             "@@ -1,2 +1,3 @@\n+Choosing a level folds deeper folders.\n Readers can mark files reviewed.\n", "1")
         val tree = buildSummaryTree(listOf(file))
@@ -140,7 +140,7 @@ class SummaryRequestRegressionTest {
         assertEquals("@@ -20,2 +20,2 @@ fun second()", pages[1].evidence["hunk_header"].asString)
     }
 
-    @Test fun `truncated branch batch is split before increasing its token budget`() = runBlocking {
+    @Test fun `truncated branch batch is split before increasing its token budget`() = runBlockingWithTimeout {
         val files = (1..4).flatMap { folder -> listOf("a", "b").map { name ->
             ReviewFile("group$folder/$name.kt", "/repo/group$folder/$name.kt", null, "modified", "+new\n", "1")
         } }
@@ -164,7 +164,7 @@ class SummaryRequestRegressionTest {
         assertTrue(budgets.toString(), budgets.all { it == 10_000 })
     }
 
-    @Test fun `identical child summaries are reused with citations to every child`() = runBlocking {
+    @Test fun `identical child summaries are reused with citations to every child`() = runBlockingWithTimeout {
         val files = listOf("a.kt", "b.kt").map { ReviewFile(it, "/repo/$it", null, "modified", "+retry()\n", "1") }
         val tree = buildSummaryTree(files)
         var saved = ReviewSummaries(tree)
@@ -182,7 +182,7 @@ class SummaryRequestRegressionTest {
         assertEquals(listOf(Claim(0, 0), Claim(1, 0)), result.summaries.summary(tree.root.id)!!.segments.single().sources)
     }
 
-    @Test fun `reusable branch waves larger than the per call limit are chunked`() = runBlocking {
+    @Test fun `reusable branch waves larger than the per call limit are chunked`() = runBlockingWithTimeout {
         val files = (1..90).map { ReviewFile("dir$it/a.kt", "/repo/dir$it/a.kt", null, "modified", "+retry()\n", "1") }
         val tree = buildSummaryTree(files)
         var saved = ReviewSummaries(tree)
@@ -197,7 +197,7 @@ class SummaryRequestRegressionTest {
         assertEquals("Adds retries.", result.summaries.text(tree.root.id))
     }
 
-    @Test fun `successful split halves stay saved when a later half fails`() = runBlocking {
+    @Test fun `successful split halves stay saved when a later half fails`() = runBlockingWithTimeout {
         val files = listOf("a/one.kt", "a/two.kt", "b/one.kt", "b/two.kt").map {
             ReviewFile(it, "/repo/$it", null, "modified", "+new\n", "1")
         }

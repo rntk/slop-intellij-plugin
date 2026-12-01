@@ -9,10 +9,11 @@ import dev.insight.core.ApiRequestLimits
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import kotlinx.coroutines.withContext
 import java.awt.Component
 import java.awt.Container
+import java.awt.event.KeyEvent
 import javax.swing.JPasswordField
 import javax.swing.JLabel
 import javax.swing.JTextField
@@ -95,6 +96,15 @@ class ChatSettingsConfigurableTest : BasePlatformTestCase() {
         assertFalse(configurable.isModified)
     }
 
+    fun `test settings mnemonics point to their fields`() {
+        val labels = descendants().filterIsInstance<JLabel>()
+        val decisionsUrl = labels.first { it.text == "Server URL:" }
+        assertEquals(KeyEvent.VK_U, decisionsUrl.displayedMnemonic)
+        assertTrue(decisionsUrl.labelFor is JTextField)
+        val modelName = labels.single { it.labelFor === editor.name }
+        assertEquals(KeyEvent.VK_N, modelName.displayedMnemonic)
+    }
+
     fun `test context windows validate reset and keep separate model drafts`() {
         val decisions = labeledField("Context window (tokens):")
         decisions.text = "8192"
@@ -121,7 +131,7 @@ class ChatSettingsConfigurableTest : BasePlatformTestCase() {
         assertEquals(32768, settings.state.configuration().contextWindowTokens)
         assertEquals(128000, settings.state.configuration("cloud").contextWindowTokens)
         assertEquals((32768 - 10000) * 4, configuredContextChars())
-        runBlocking(ChatModelSelection("cloud")) {
+        runBlockingWithTimeout(ChatModelSelection("cloud")) {
             assertEquals((128000 - 10000) * 4, withContext(kotlinx.coroutines.Dispatchers.Default) { configuredContextChars() })
         }
         assertFalse(configurable.isModified)
@@ -178,7 +188,7 @@ class ChatSettingsConfigurableTest : BasePlatformTestCase() {
         assertEquals(2, settings.state.maxConcurrentLlmRequests)
         assertEquals(7, settings.state.maxConcurrentDecisionRequests)
         assertFalse(configurable.isModified)
-        runBlocking {
+        runBlockingWithTimeout {
             for ((limiter, limit) in listOf(ApiRequestLimits.llm to 2, ApiRequestLimits.decisions to 7)) {
                 val gate = CompletableDeferred<Unit>()
                 var entered = 0

@@ -10,6 +10,7 @@ import com.intellij.util.ui.UIUtil
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
+import dev.insight.ui.FirstSizeSplitter
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
 import java.awt.*
@@ -222,19 +223,14 @@ internal class ChangeSummaryDiffPanel(
         inherit(component)
     }
 
-    override fun withTree(width: Int, height: Int, treeWidth: Int?, rememberTreeWidth: (Int) -> Unit): JSplitPane =
-        JSplitPane(JSplitPane.HORIZONTAL_SPLIT, JBScrollPane(treeRows).apply {
+    override fun withTree(width: Int, height: Int, treeWidth: Int?, rememberTreeWidth: (Int) -> Unit): JComponent =
+        FirstSizeSplitter(JBScrollPane(treeRows).apply {
             name = "summary-diff-tree-scroll"
             minimumSize = Dimension(scaled(120), 0)
-        }, content).apply {
+        }, content, initialFirstSize = treeWidth ?: (width * 0.3).toInt(), onFirstSizeChanged = { if (it > 0) rememberTreeWidth(it) }).apply {
             name = "summary-diff-panels"
             border = null
             preferredSize = Dimension(width, height)
-            isContinuousLayout = true
-            dividerLocation = treeWidth ?: (width * 0.3).toInt()
-            addPropertyChangeListener(JSplitPane.DIVIDER_LOCATION_PROPERTY) {
-                if (dividerLocation > 0) rememberTreeWidth(dividerLocation)
-            }
         }
 
     override fun dispose() {

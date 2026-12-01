@@ -8,11 +8,10 @@ import dev.insight.graph.SymbolKind
 import dev.insight.llm.LLAMA_CPP_DEFAULT_BASE_URL
 import dev.insight.llm.LlamaCppClient
 import java.time.Duration
-import kotlinx.coroutines.runBlocking
-import org.junit.Assume.assumeTrue
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Test
 
-/** Runs the generative steps against a live llama.cpp server; set `INSIGHT_LIVE=1` (and optionally `INSIGHT_LLM_URL`). */
+/** Runs the generative steps against a live llama.cpp server; excluded from the Gradle test task unless `INSIGHT_LIVE=1` (and optionally `INSIGHT_LLM_URL`). */
 class EnrichmentLlmLiveTest {
     private class Declaration(val kind: SymbolKind, val name: String, val signature: String, val members: List<String> = emptyList())
 
@@ -93,8 +92,7 @@ class EnrichmentLlmLiveTest {
         return EnrichmentInput("insight (IntelliJ plugin)", CallGraph(nodes, edges, false, projectGraph = true), facts)
     }
 
-    @Test fun `labels groups, discovers domains and names a flow`() = runBlocking {
-        assumeTrue(System.getenv("INSIGHT_LIVE") == "1")
+    @Test fun `labels groups, discovers domains and names a flow`() = runBlockingWithTimeout(timeoutMillis = 300_000) {
         val client = LlamaCppClient(System.getenv("INSIGHT_LLM_URL") ?: LLAMA_CPP_DEFAULT_BASE_URL, requestTimeout = Duration.ofSeconds(180))
         val cache = InMemoryEnrichmentCache()
         val input = input()

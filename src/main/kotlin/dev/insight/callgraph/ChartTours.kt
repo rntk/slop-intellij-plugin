@@ -11,6 +11,7 @@ import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.SimplePersistentStateComponent
 import com.intellij.openapi.components.State
 import com.intellij.openapi.components.Storage
+import com.intellij.openapi.components.StoragePathMacros
 import com.intellij.openapi.diagnostic.logger
 import dev.insight.agent.ToolInputException
 import dev.insight.graph.CallGraph
@@ -346,9 +347,12 @@ internal object TourJson {
     }
 }
 
-/** Saved tours of the project, in the project's `.idea/insight-tours.xml` as one JSON document. EDT. */
+/** Saved tours of the project, stored as one JSON document in the local project workspace. EDT. */
 @Service(Service.Level.PROJECT)
-@State(name = "InsightChartTours", storages = [Storage("insight-tours.xml")])
+@State(
+    name = "InsightChartTours",
+    storages = [Storage(StoragePathMacros.WORKSPACE_FILE), Storage("insight-tours.xml", deprecated = true)],
+)
 class ChartTourStore : SimplePersistentStateComponent<ChartTourStore.ToursState>(ToursState()) {
     class ToursState : BaseState() { var json by string() }
 

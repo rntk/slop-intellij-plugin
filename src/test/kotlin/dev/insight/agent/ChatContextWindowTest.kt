@@ -3,7 +3,7 @@ package dev.insight.agent
 import dev.insight.chat.LlmChatBackend
 import com.google.gson.JsonObject
 import dev.insight.llm.*
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -202,7 +202,7 @@ class ChatContextWindowTest {
         assertEquals(1, Regex("Context omitted").findAll(notice).count())
     }
 
-    @Test fun `overflow retry removes whole history and counts requests`() = runBlocking {
+    @Test fun `overflow retry removes whole history and counts requests`() = runBlockingWithTimeout {
         val requests = mutableListOf<CompletionRequest>()
         val runner = ToolChatRunner({ candidate ->
             requests += candidate
@@ -216,7 +216,7 @@ class ChatContextWindowTest {
         assertTrue(requests[1].messages.last().content.contains("1 earlier conversation turns"))
     }
 
-    @Test fun `overflow retry does not reexecute tools and preserves the transcript`() = runBlocking {
+    @Test fun `overflow retry does not reexecute tools and preserves the transcript`() = runBlockingWithTimeout {
         var executions = 0
         val tool = object : ChatTool {
             override val definition = LlmTool("echo", "Echo", JsonObject())
@@ -247,7 +247,7 @@ class ChatContextWindowTest {
             var requests = 0
             val runner = ToolChatRunner({ requests++; throw error }, emptyList())
             assertSame(error, assertThrows(LlmApiException::class.java) {
-                runBlocking { runner.run(listOf(system, question)) }
+                runBlockingWithTimeout { runner.run(listOf(system, question)) }
             })
             assertEquals(1, requests)
         }
@@ -258,12 +258,12 @@ class ChatContextWindowTest {
         val error = overflow()
         val runner = ToolChatRunner({ requests++; throw error }, emptyList(), maxContextRetries = 1)
         assertSame(error, assertThrows(LlmApiException::class.java) {
-            runBlocking { runner.run(listOf(system) + old + old + question) }
+            runBlockingWithTimeout { runner.run(listOf(system) + old + old + question) }
         })
         assertEquals(2, requests)
     }
 
-    @Test fun `backend folds history beyond its budget into a digest in the system prompt`() = runBlocking {
+    @Test fun `backend folds history beyond its budget into a digest in the system prompt`() = runBlockingWithTimeout {
         var sent: CompletionRequest? = null
         val budget = ChatBudget.of(ChatProfile.ASSISTANT, 4_000).copy(historyChars = 400)
         val backend = LlmChatBackend({ sent = it; Completion("Answer") }, emptyList(), "System", budget)

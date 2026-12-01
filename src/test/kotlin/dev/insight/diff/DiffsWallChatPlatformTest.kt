@@ -51,8 +51,12 @@ class DiffsWallChatPlatformTest : BasePlatformTestCase() {
         listOf(it) + if (it is Container) descendants(it) else emptyList()
     }
 
-    private fun press(component: JComponent) = component.dispatchEvent(MouseEvent(component, MouseEvent.MOUSE_PRESSED, 0L,
-        InputEvent.BUTTON1_DOWN_MASK, 2, 2, 1, false, MouseEvent.BUTTON1))
+    private fun click(component: JComponent) {
+        component.dispatchEvent(MouseEvent(component, MouseEvent.MOUSE_PRESSED, 0L,
+            InputEvent.BUTTON1_DOWN_MASK, 2, 2, 1, false, MouseEvent.BUTTON1))
+        component.dispatchEvent(MouseEvent(component, MouseEvent.MOUSE_RELEASED, 1L,
+            0, 2, 2, 1, false, MouseEvent.BUTTON1))
+    }
 
     fun testWallHeaderStaysInReachAfterScrolling() {
         val tab = DiffReviewTab(project, null, { emptyList() }, {}, complete = { Completion("Reply.") })
@@ -168,7 +172,10 @@ class DiffsWallChatPlatformTest : BasePlatformTestCase() {
             assertTrue(chatTab.y >= block.y && chatTab.y + chatTab.height <= block.y + block.height)
             assertTrue(panels().isEmpty())
 
-            press(chatTab)
+            assertTrue(chatTab.isFocusable)
+            assertEquals("Chat about src/a.kt", chatTab.accessibleContext.accessibleName)
+            assertTrue(chatTab.accessibleContext.accessibleAction.doAccessibleAction(0))
+            assertTrue(chatTab.isSelected)
             val panel = panels().single()
             assertEquals("diffs-wall-chat:src/a.kt", panel.name)
             surface.doLayout()
@@ -205,11 +212,12 @@ class DiffsWallChatPlatformTest : BasePlatformTestCase() {
             assertTrue(texts(panel).contains("Reply 1."))
 
             // Folding keeps the chats; another scope's block for the same file unfolds them again.
-            press(chatTab)
+            click(chatTab)
+            assertFalse(chatTab.isSelected)
             assertTrue(panels().isEmpty())
             tab.openDiffsWall(listOf(files[0]), "Subset")
             assertTrue(panels().isEmpty())
-            press(chatTabs().single())
+            chatTabs().single().doClick()
             assertSame(panel, panels().single())
             assertEquals(2, history.itemCount)
             assertTrue(texts(panel).contains("Reply 1."))

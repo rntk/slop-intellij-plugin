@@ -1,9 +1,8 @@
 package dev.insight.context.actions
 
-import com.intellij.openapi.application.ReadAction
-import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.vfs.VirtualFile
+import dev.insight.core.openInTextEditor
 import dev.insight.InsightBundle
 import dev.insight.agent.findSourceFile
 import dev.insight.canvas.CanvasLinkedFile
@@ -13,6 +12,7 @@ import dev.insight.context.ContextKeys
 import dev.insight.context.ContextRequest
 import dev.insight.context.ContextScopeKind
 import dev.insight.context.LinkedFile
+import dev.insight.core.readSynchronously
 
 /** The most editors one action opens, so a long report does not flood the editor tabs. */
 internal const val MAX_LINKED_EDITORS = 20
@@ -25,7 +25,7 @@ internal fun ContextRequest.linkedFiles(): List<LinkedFile> {
 }
 
 private fun ContextRequest.resolve(files: List<LinkedFile>): List<Pair<LinkedFile, VirtualFile>> =
-    ReadAction.compute<List<Pair<LinkedFile, VirtualFile>>, RuntimeException> {
+    readSynchronously {
         files.mapNotNull { file -> findSourceFile(project, file.path, file.absolutePath)?.let { file to it } }
     }
 
@@ -42,13 +42,12 @@ internal class OpenLinkedFilesInEditorsAction : ContextAction {
         val linked = request.linkedFiles()
         val found = request.resolve(linked.take(MAX_LINKED_EDITORS))
         if (found.isEmpty()) return report(request.project, InsightBundle.message("context.action.missing.file", linked.first().path))
-        val manager = FileEditorManager.getInstance(request.project)
         // The first link opens last, so its editor is the one in front.
         for ((index, entry) in found.withIndex().reversed()) {
             val (file, vf) = entry
             val lines = file.lines
             val descriptor = OpenFileDescriptor(request.project, vf, ((lines?.first ?: 1) - 1).coerceAtLeast(0), 0)
-            val editor = manager.openTextEditor(descriptor, index == 0)
+            val editor = descriptor.openInTextEditor(focus = index == 0)
             if (editor != null && lines != null) selectLines(editor, lines)
         }
         val missing = linked.size.coerceAtMost(MAX_LINKED_EDITORS) - found.size

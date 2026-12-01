@@ -1,6 +1,7 @@
 package dev.insight.review.ui
 
 import com.intellij.icons.AllIcons
+import com.intellij.ide.ui.UISettings
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
@@ -47,7 +48,6 @@ import java.awt.GridLayout
 import java.awt.MouseInfo
 import java.awt.Point
 import java.awt.Rectangle
-import java.awt.RenderingHints
 import java.awt.event.ActionEvent
 import java.awt.event.KeyEvent
 import javax.swing.AbstractAction
@@ -614,7 +614,7 @@ internal class SnippetCodeView(private val snippet: CodeSnippet) : JComponent() 
     override fun paintComponent(graphics: Graphics) {
         val g = graphics.create() as Graphics2D
         try {
-            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+            UISettings.setupAntialiasing(g)
             g.color = bgColor
             g.fillRect(0, 0, width, height)
 

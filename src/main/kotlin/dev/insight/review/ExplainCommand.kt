@@ -8,16 +8,17 @@ import dev.insight.callgraph.explainChart
 import dev.insight.agent.ChatMessage
 import dev.insight.agent.ChatRole
 import com.intellij.ui.components.JBCheckBox
-import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextArea
-import com.intellij.ui.components.panels.VerticalLayout
+import com.intellij.ui.dsl.builder.Align
+import com.intellij.ui.dsl.builder.AlignX
+import com.intellij.ui.dsl.builder.MAX_LINE_LENGTH_WORD_WRAP
+import com.intellij.ui.dsl.builder.panel
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import java.awt.Dimension
 import javax.swing.JComponent
-import javax.swing.JPanel
 
 /**
  * What an /explain turn explains: the [files] beneath a summary entry, the [lines] of one file's part, the [context] of
@@ -155,22 +156,29 @@ internal class ExplainDialog(project: Project, private val heading: String, priv
         init()
     }
 
-    override fun createCenterPanel(): JComponent = JPanel(VerticalLayout(JBUI.scale(8))).apply {
-        add(JBLabel(heading).apply { font = JBFont.label().asBold() })
+    override fun createCenterPanel(): JComponent = panel {
+        row { label(heading).applyToComponent { font = JBFont.label().asBold() } }
         summary?.let { summary ->
-            add(JBTextArea(summary).apply {
-                isEditable = false
-                isOpaque = false
-                lineWrap = true
-                wrapStyleWord = true
-                font = JBFont.small()
-                foreground = UIUtil.getContextHelpForeground()
-                columns = 60
-            })
+            row {
+                cell(JBTextArea(summary).apply {
+                    isEditable = false
+                    isOpaque = false
+                    lineWrap = true
+                    wrapStyleWord = true
+                    font = JBFont.small()
+                    foreground = UIUtil.getContextHelpForeground()
+                    columns = 60
+                }).align(AlignX.FILL)
+            }
         }
-        add(JBLabel("The assistant reads the evidence and explains what it does, how it works and why, in the context of the summaries above it."))
-        add(JBScrollPane(text).apply { preferredSize = Dimension(JBUI.scale(520), JBUI.scale(120)) })
-        add(chart)
+        row {
+            text("The assistant reads the evidence and explains what it does, how it works and why, in the context of the summaries above it.",
+                maxLineLength = MAX_LINE_LENGTH_WORD_WRAP)
+        }
+        row {
+            cell(JBScrollPane(text).apply { preferredSize = Dimension(JBUI.scale(520), JBUI.scale(120)) }).align(Align.FILL)
+        }.resizableRow()
+        row { cell(chart) }
     }
 
     override fun getDimensionServiceKey(): String = "Insight.ExplainDialog"

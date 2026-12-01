@@ -27,6 +27,7 @@ import java.awt.Dimension
 import java.awt.Rectangle
 import java.beans.PropertyChangeListener
 import javax.swing.*
+import dev.insight.core.openInEditor
 import dev.insight.agent.SourcePoint
 import dev.insight.agent.ToolInputException
 import dev.insight.context.ContextData
@@ -58,7 +59,7 @@ internal class SourcePoints(private val project: Project, title: String) : Dispo
         val view = sourcePointView(point, source).copy(pickerContext = pickerContext)
         points += view
         listeners.toList().forEach { it() }
-        FileEditorManager.getInstance(project).openFile(file, false)
+        file.openInEditor(project, focus = false)
         val shown = view.point
         return "Showing ${shown.path}:${shown.line}" +
             (if (shown.endLine == shown.line) "" else "-${shown.endLine}") +

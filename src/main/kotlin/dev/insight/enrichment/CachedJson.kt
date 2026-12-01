@@ -1,11 +1,15 @@
 package dev.insight.enrichment
 
 import com.google.gson.JsonObject
+import com.intellij.openapi.diagnostic.logger
 import dev.insight.llm.CompletionFn
 import dev.insight.llm.parseJsonObjectLeniently
 import dev.insight.llm.completeJson
 import dev.insight.llm.generativeCacheKey
 import kotlinx.coroutines.CancellationException
+
+private object CachedJson
+private val LOG = logger<CachedJson>()
 
 /**
  * Answers one request from [cache] or by [completeJson], storing fresh answers. Returns null (and does not cache)
@@ -29,7 +33,7 @@ internal suspend fun cachedJson(
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        com.intellij.openapi.diagnostic.Logger.getInstance("dev.insight.enrichment.LlmJsonOutput").warn("Generative request '$kind' failed", e)
+        LOG.warn("Generative request '$kind' failed", e)
         null
     }
 }

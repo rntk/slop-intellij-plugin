@@ -2,14 +2,18 @@ package dev.insight.review.ui
 
 import com.intellij.codeInsight.highlighting.HighlightManager
 import com.intellij.openapi.application.EDT
+import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.editor.ScrollType
 import com.intellij.openapi.editor.colors.EditorColors
-import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.ide.progress.withBackgroundProgress
+import com.intellij.ui.SimpleTextAttributes
+import com.intellij.ui.treeStructure.Tree
+import dev.insight.core.openInTextEditor
+import dev.insight.InsightBundle
 import dev.insight.core.withCountProgress
 import com.intellij.util.ui.JBUI
 import dev.insight.review.ContextSummaryLauncher
@@ -30,12 +34,22 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val LOG = com.intellij.openapi.diagnostic.Logger.getInstance("dev.insight.review.ui.ReviewTabSupport")
+private val LOG = logger<ReviewContextSummaryLauncher>()
+
+internal fun Tree.showReviewFileLoading(loading: Boolean, emptyMessage: String, refresh: () -> Unit) {
+    setPaintBusy(loading)
+    if (loading) {
+        emptyText.text = InsightBundle.message("review.files.loading")
+    } else {
+        emptyText.setText(emptyMessage)
+            .appendSecondaryText(InsightBundle.message("review.files.refresh"), SimpleTextAttributes.LINK_ATTRIBUTES) { refresh() }
+    }
+}
 
 /** Opens [file] with [lines] centered and highlighted like search results, until Escape or an edit. */
 internal fun openHighlightedLines(project: Project, file: VirtualFile, lines: List<Int>) {
     val first = lines.minOrNull() ?: return
-    val editor = FileEditorManager.getInstance(project).openTextEditor(OpenFileDescriptor(project, file, first - 1, 0), true) ?: return
+    val editor = OpenFileDescriptor(project, file, first - 1, 0).openInTextEditor(focus = true) ?: return
     highlightLines(project, editor, lines)
     editor.scrollingModel.scrollToCaret(ScrollType.CENTER)
 }

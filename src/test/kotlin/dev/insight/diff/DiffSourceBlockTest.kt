@@ -5,7 +5,7 @@ import dev.insight.agent.SourceSide
 import dev.insight.agent.ToolInputException
 import dev.insight.review.ReviewNote
 import dev.insight.review.ReviewSourceRange
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -51,7 +51,7 @@ class DiffSourceBlockTest {
         assertTrue(state.sources.isEmpty())
     }
 
-    @Test fun `tool validates coordinates before dispatch and defaults to after`() = runBlocking {
+    @Test fun `tool validates coordinates before dispatch and defaults to after`() = runBlockingWithTimeout {
         val seen = mutableListOf<ReviewSourceRange>()
         val context = object : DiffReviewContext {
             override suspend fun state(offset: Int, patchBudget: Int) = ""

@@ -127,11 +127,14 @@ internal open class FlowChartChatContext(private val host: FlowChartHost) :
         }
     }
 
-    override suspend fun flowCatalog(revision: Int, query: String?, offset: Int): String = analyze { graph, current, steps, lens ->
-        val mapData = projectMapData(graph, lens)
-        chartFlowCatalog(graph, current, revision, query, offset,
-            lens?.flows?.map { CatalogFlow(it.id, it.name, it.description, it.entry, it.nodes) },
-            mapData.entryPoints, semantics(lens), steps)
+    override suspend fun flowCatalog(revision: Int, query: String?, offset: Int): String {
+        val roots = ProjectPaths.rootPathsSuspending(project)
+        return analyze { graph, current, steps, lens ->
+            val mapData = projectMapData(graph, lens, roots)
+            chartFlowCatalog(graph, current, revision, query, offset,
+                lens?.flows?.map { CatalogFlow(it.id, it.name, it.description, it.entry, it.nodes) },
+                mapData.entryPoints, semantics(lens), steps)
+        }
     }
 
     override suspend fun apply(action: String, revision: Int, nodes: List<Int>): String = withContext(Dispatchers.EDT) {
@@ -221,14 +224,16 @@ internal open class FlowChartChatContext(private val host: FlowChartHost) :
         }
     }
 
-    override suspend fun projectMap(offset: Int): String = analyze { graph, current, _, lens ->
-        chartProjectMap(graph, current, offset, projectMapData(graph, lens))
+    override suspend fun projectMap(offset: Int): String {
+        val roots = ProjectPaths.rootPathsSuspending(project)
+        return analyze { graph, current, _, lens ->
+            chartProjectMap(graph, current, offset, projectMapData(graph, lens, roots))
+        }
     }
 
     /** Discovery, enrichment and flow selector data for [chartProjectMap]; PSI-free, safe off the EDT. */
-    private fun projectMapData(graph: CallGraph, lens: FlowChartLens?): ProjectMapData {
+    private fun projectMapData(graph: CallGraph, lens: FlowChartLens?, roots: List<String>): ProjectMapData {
         fun function(node: CallGraphNode) = node.inProject && node.kind == SymbolKind.FUNCTION
-        val roots = ProjectPaths.rootPaths(project)
         val discovered = entryPoints.entryPoints.value.flatMap { entry ->
             EntryPointLens.targets(graph, entry, roots).filter(::function)
                 .map { MapEntryPoint(it.id, entry.title, entry.kind.label, "discovery") }

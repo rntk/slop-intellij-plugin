@@ -7,7 +7,7 @@ import dev.insight.agent.ToolInputException
 import dev.insight.review.ReviewNote
 import dev.insight.review.ReviewSourceRange
 import dev.insight.review.ReviewSummaries
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -173,7 +173,7 @@ class CodeResultsTest {
         rejected("exceeds 20000 characters") { resolveCodeSource(snapshot, ReviewSourceRange(wide.path, 1, 200)) }
     }
 
-    @Test fun `tools validate arguments before calling the context`() = runBlocking {
+    @Test fun `tools validate arguments before calling the context`() = runBlockingWithTimeout {
         val calls = mutableListOf<String>()
         val snap = codeSnapshot(numbered)
         val context = object : CodeReviewContext {

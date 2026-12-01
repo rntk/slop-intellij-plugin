@@ -10,13 +10,10 @@ import com.intellij.diff.FrameDiffTool
 import com.intellij.diff.chains.DiffRequestProducer
 import com.intellij.diff.chains.SimpleDiffRequestChain
 import com.intellij.diff.contents.DocumentContent
-import com.intellij.diff.impl.DiffRequestProcessor
-import com.intellij.diff.impl.DiffRequestProcessorListener
 import com.intellij.diff.requests.ContentDiffRequest
 import com.intellij.diff.requests.DiffRequest
 import com.intellij.diff.requests.SimpleDiffRequest
 import com.intellij.diff.util.DiffUserDataKeys
-import com.intellij.diff.util.DiffUserDataKeysEx.ScrollToPolicy
 import com.intellij.diff.util.Side
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.editor.EditorFactory
@@ -34,6 +31,8 @@ import java.awt.Dimension
 import javax.swing.JPanel
 import javax.swing.SwingUtilities
 import kotlin.math.roundToInt
+import dev.insight.core.EmbeddedDiffPanel
+import dev.insight.core.createEmbeddedDiffPanel
 import dev.insight.review.ui.LineTrace
 import dev.insight.review.ui.highlightLines
 
@@ -118,13 +117,7 @@ internal class ReviewDiffHighlighter : DiffExtension() {
 internal class DiffFileEditor(val file: ReviewFile, project: Project?, scrollTo: Pair<Side, Int>? = null,
     session: (() -> ReviewDiffSession?)? = null) : JPanel(BorderLayout()), Disposable {
     private val request = createDiffRequest(project, file, session).apply { scrollTo?.let { putUserData(DiffUserDataKeys.SCROLL_TO_LINE, it) } }
-    internal val panel = object : DiffRequestProcessor(project) {
-        override fun updateRequest(force: Boolean, scrollToChangePolicy: ScrollToPolicy?) {
-            applyRequest(request, force, scrollToChangePolicy)
-        }
-    }.apply {
-        updateRequest()
-    }
+    internal val panel: EmbeddedDiffPanel = createEmbeddedDiffPanel(project, request)
     internal val editors: List<EditorEx>
         get() = EditorFactory.getInstance().allEditors
             .filterIsInstance<EditorEx>()
@@ -141,9 +134,7 @@ internal class DiffFileEditor(val file: ReviewFile, project: Project?, scrollTo:
 
     init {
         Disposer.register(this, panel)
-        panel.addListener(object : DiffRequestProcessorListener {
-            override fun onViewerChanged() = applyZoom()
-        }, this)
+        panel.addViewerChangedListener(this) { applyZoom() }
         add(panel.component, BorderLayout.CENTER)
     }
 

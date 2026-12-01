@@ -8,7 +8,7 @@ import dev.insight.graph.SymbolKind
 import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
 import java.io.IOException
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -36,7 +36,7 @@ class FlowTracerTest {
         edge(0, 8) to EdgeAnnotation(0.0, 0.2),
     )
 
-    @Test fun `follows operation calls, stops at utilities, error paths, incidental calls and other entry points`() = runBlocking {
+    @Test fun `follows operation calls, stops at utilities, error paths, incidental calls and other entry points`() = runBlockingWithTimeout {
         val result = FlowTracer(null, InMemoryEnrichmentCache())
             .trace(input(names, calls), annotations, edgeAnnotations, mapOf(7 to Heuristics(setOf("test", "entry:test"))))
         val flow = result.flows.single()
@@ -51,7 +51,7 @@ class FlowTracerTest {
             .flows.first { it.entry == 0 }.id)
     }
 
-    @Test fun `detects entries by heuristic tags and optionally includes tests`() = runBlocking {
+    @Test fun `detects entries by heuristic tags and optionally includes tests`() = runBlockingWithTimeout {
         val heuristics = mapOf(7 to Heuristics(setOf("entry:test")))
         val tests = mapOf(7 to entry.copy(phase = ChoiceValue("test", emptyMap(), 1.0)))
         val tracer = { includeTests: Boolean -> FlowTracer(null, InMemoryEnrichmentCache(), FlowOptions(includeTests = includeTests)) }
@@ -60,7 +60,7 @@ class FlowTracerTest {
         assertEquals(listOf(7), tracer(true).trace(input(names, calls), tests, emptyMap(), emptyMap()).flows.map { it.entry })
     }
 
-    @Test fun `caps flow size and depth`() = runBlocking {
+    @Test fun `caps flow size and depth`() = runBlockingWithTimeout {
         val chain = (0 until 10).map { "f$it" }
         val links = (0 until 9).map { it to it + 1 }
         val sized = FlowTracer(null, InMemoryEnrichmentCache(), FlowOptions(maxFlowNodes = 4)).trace(input(chain, links), mapOf(0 to entry), emptyMap(), emptyMap())
@@ -69,7 +69,7 @@ class FlowTracerTest {
         assertEquals(listOf(0, 1, 2), deep.flows.single().nodes)
     }
 
-    @Test fun `keeps the larger of mostly overlapping flows and ranks by size and importance`() = runBlocking {
+    @Test fun `keeps the larger of mostly overlapping flows and ranks by size and importance`() = runBlockingWithTimeout {
         // 0 → 2..6 and 1 → 2..5: flow 1 lies inside flow 0. 7 → 8, 9 is a separate small flow.
         val names = (0..9).map { "f$it" }
         val links = (2..6).map { 0 to it } + (2..5).map { 1 to it } + listOf(7 to 8, 7 to 9)
@@ -81,7 +81,7 @@ class FlowTracerTest {
         assertEquals(listOf(0, 7), all.flows.map { it.entry })
     }
 
-    @Test fun `names flows with the model in batches, falling back per flow`() = runBlocking {
+    @Test fun `names flows with the model in batches, falling back per flow`() = runBlockingWithTimeout {
         val prompts = mutableListOf<String>()
         val model: suspend (CompletionRequest) -> Completion = { request ->
             prompts += request.messages.last().content
@@ -103,7 +103,7 @@ class FlowTracerTest {
         assertEquals(1, failed.failures)
     }
 
-    @Test fun `continues from an interface method into its implementations`() = runBlocking {
+    @Test fun `continues from an interface method into its implementations`() = runBlockingWithTimeout {
         fun node(id: Int, name: String, kind: SymbolKind) = CallGraphNode(id, name, "", "", 0, true, kind)
         // 0 send → 2 Backend.reply (interface); 3 LlmBackend implements Backend, 4 LlmBackend.reply → 5 complete.
         val nodes = listOf(node(0, "send()", SymbolKind.FUNCTION), node(1, "Backend", SymbolKind.CLASS), node(2, "reply()", SymbolKind.FUNCTION),
@@ -117,7 +117,7 @@ class FlowTracerTest {
         assertTrue(CallGraphEdge(2, 4, RelationKind.INHERITS) in flow.edges)
     }
 
-    @Test fun `generic dispatch keeps a flow above the minimum size`() = runBlocking {
+    @Test fun `generic dispatch keeps a flow above the minimum size`() = runBlockingWithTimeout {
         fun node(id: Int, name: String) = CallGraphNode(id, name, "", "", 0, true)
         val nodes = listOf(node(0, "send()"), node(1, "reply(T)"), node(2, "reply(String)"), node(3, "complete()"))
         val graph = CallGraph(nodes, linkedSetOf(CallGraphEdge(0, 1), CallGraphEdge(2, 1, RelationKind.INHERITS),
@@ -128,7 +128,7 @@ class FlowTracerTest {
         assertTrue(CallGraphEdge(1, 2, RelationKind.INHERITS) in flow.edges)
     }
 
-    @Test fun `resolved languages exclude same named methods without an override relationship`() = runBlocking {
+    @Test fun `resolved languages exclude same named methods without an override relationship`() = runBlockingWithTimeout {
         for (language in listOf("java", "kotlin", "python")) {
             val nodes = listOf(
                 CallGraphNode(0, "send()", "", "", 0, true),

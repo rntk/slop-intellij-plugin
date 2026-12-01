@@ -11,19 +11,23 @@ import com.intellij.openapi.vfs.VirtualFile
 import dev.insight.agent.ProjectFiles
 import dev.insight.callgraph.ProgressiveSchematic
 import dev.insight.graph.SymbolKind
+import dev.insight.knowledge.ide.ProjectPaths
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 
-internal suspend fun directoryCanvasFiles(project: Project, directory: VirtualFile): List<VirtualFile> = readAction {
-    check(directory.isValid && directory.isDirectory) { "The directory is no longer available." }
-    val projectFiles = ProjectFiles(project, filterModelContext = false)
-    val roots = if (projectFiles.index.isInContent(directory)) listOf(directory)
-        else ProjectRootManager.getInstance(project).contentRoots.filter { VfsUtilCore.isAncestor(directory, it, false) }
-    roots.flatMap { projectFiles.contentFiles(it, null) }.distinct()
-        .sortedBy { relativePath(project, it.path) }
+internal suspend fun directoryCanvasFiles(project: Project, directory: VirtualFile): List<VirtualFile> {
+    val rootPaths = ProjectPaths.rootPathsSuspending(project)
+    return readAction {
+        check(directory.isValid && directory.isDirectory) { "The directory is no longer available." }
+        val projectFiles = ProjectFiles(project, filterModelContext = false)
+        val roots = if (projectFiles.index.isInContent(directory)) listOf(directory)
+            else ProjectRootManager.getInstance(project).contentRoots.filter { VfsUtilCore.isAncestor(directory, it, false) }
+        roots.flatMap { projectFiles.contentFiles(it, null) }.distinct()
+            .sortedBy { ProjectPaths.relativeToRoots(it.path, rootPaths) }
+    }
 }
 
 internal data class DirectoryCards(
@@ -64,6 +68,7 @@ private suspend fun populateDirectoryBatch(
     files: List<VirtualFile>,
     onProgress: (Int, Int) -> Unit,
 ): Pair<List<CanvasCard>, Map<String, CanvasSource>> {
+    val rootPaths = ProjectPaths.rootPathsSuspending(project)
     val byPath = files.associateBy { it.path }
     val allPaths = (existingCards.keys + byPath.keys).associateWith { it }
     val result = exploration.result
@@ -74,7 +79,7 @@ private suspend fun populateDirectoryBatch(
     extendFileConnectionForest(existingCards.keys.sorted(), byPath.keys.sorted(), connections).forEachIndexed { index, entry ->
         withContext(Dispatchers.EDT) { onProgress(index + 1, byPath.size) }
         val file = byPath.getValue(entry.path)
-        val path = relativePath(project, file.path)
+        val path = ProjectPaths.relativeToRoots(file.path, rootPaths)
         val node = nodes[entry.path]
         val schematic = node?.let { exploration.schematic(it.id, whole = true) }
         val parent = entry.parent?.let { cards[it] ?: existingCards[it] }

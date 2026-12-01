@@ -1,6 +1,7 @@
 package dev.insight.callgraph
 
 import dev.insight.ui.accessibleAs
+import com.intellij.ide.ui.UISettings
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.ui.ColorUtil
 import com.intellij.ui.JBColor
@@ -777,7 +778,7 @@ class FlowChartCanvas(
         try {
             canvas.scale(zoom, zoom)
             canvas.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-            canvas.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+            UISettings.setupAntialiasing(canvas)
             val clip = canvas.clipBounds
             val reach = JBUI.scale(20)
             val dimming = scene.dimOthers && scene.nodes.isNotEmpty()
@@ -1057,7 +1058,7 @@ class FlowChartCanvas(
         val canvas = g.create() as Graphics2D
         try {
             canvas.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-            canvas.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+            UISettings.setupAntialiasing(canvas)
             canvas.font = metaFont.deriveFont(Font.BOLD)
             val fm = canvas.fontMetrics
             val visible = visibleRect.takeIf { it.width > 0 } ?: Rectangle(0, 0, width, height)
@@ -1104,7 +1105,7 @@ class FlowChartCanvas(
         val text = message ?: emptyText
         val canvas = g.create() as Graphics2D
         try {
-            canvas.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+            UISettings.setupAntialiasing(canvas)
             canvas.font = metaFont
             canvas.color = mutedText
             val fm = canvas.fontMetrics

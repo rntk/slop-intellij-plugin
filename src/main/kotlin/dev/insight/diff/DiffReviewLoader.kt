@@ -43,7 +43,7 @@ internal class DiffReviewLoader(private val project: Project) {
             path.virtualFile?.takeIf { !it.isDirectory && it.path !in tracked && !ProjectDataPaths.isInternal(it.path) &&
                 (selected.repository == null || ProjectLevelVcsManager.getInstance(project).getVcsRootFor(it)?.path == selected.repository) }
         }.distinctBy { it.path }
-        val roots = ProjectPaths.rootPaths(project)
+        val roots = ProjectPaths.rootPathsSuspending(project)
         val files = changes.mapNotNull { (before, after) ->
             currentCoroutineContext().ensureActive()
             if ((after ?: before)?.file?.isDirectory == true) return@mapNotNull null

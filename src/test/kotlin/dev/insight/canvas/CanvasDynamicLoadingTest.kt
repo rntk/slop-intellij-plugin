@@ -10,7 +10,7 @@ import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import java.awt.Container
 import java.awt.Point
 import java.awt.event.InputEvent
@@ -25,7 +25,7 @@ class CanvasDynamicLoadingTest : LightJavaCodeInsightFixtureTestCase() {
         val task = CoroutineScope(Dispatchers.Default).async { runCatching { block() } }
         try {
             PlatformTestUtil.waitWithEventsDispatching("Canvas work should finish", { task.isCompleted }, 30)
-            return runBlocking { task.await() }.getOrThrow()
+            return runBlockingWithTimeout { task.await() }.getOrThrow()
         } finally {
             task.cancel()
         }
@@ -630,7 +630,7 @@ class CanvasDynamicLoadingTest : LightJavaCodeInsightFixtureTestCase() {
                     container.components.filterIsInstance<Container>().forEach(::relayout)
                 }
                 repeat(2) { relayout(panel) }
-                PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+                PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
 
                 val rootPane = panel.cardViews.getValue(CANVAS_ROOT).sourcePane!!
                 assertEquals(69, rootPane.editor.document.getLineNumber(rootPane.pickedRange!!.first))
@@ -639,7 +639,7 @@ class CanvasDynamicLoadingTest : LightJavaCodeInsightFixtureTestCase() {
                 val childView = panel.cardViews.values.single { it.card.filePath.endsWith("LL1.java") }
                 childView.materializeSource()
                 repeat(2) { relayout(panel) }
-                PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+                PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
                 val childPane = childView.sourcePane!!
                 assertEquals(54, childPane.editor.document.getLineNumber(childPane.pickedRange!!.first))
                 assertTrue("Child card should scroll to line 55", childPane.editor.scrollingModel.visibleArea.y > 0)
@@ -649,7 +649,7 @@ class CanvasDynamicLoadingTest : LightJavaCodeInsightFixtureTestCase() {
                 val deferredView = panel.cardViews.values.single { it.card.filePath.endsWith("LL2.java") }
                 deferredView.materializeSource()
                 repeat(2) { relayout(panel) }
-                PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+                PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
                 val deferredPane = deferredView.sourcePane!!
                 assertEquals(79, deferredPane.editor.document.getLineNumber(deferredPane.pickedRange!!.first))
                 assertTrue("Deferred card should scroll to line 80", deferredPane.editor.scrollingModel.visibleArea.y > 0)

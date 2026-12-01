@@ -6,7 +6,7 @@ import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
 import dev.insight.llm.FinishReason
 import dev.insight.llm.LlmToolCall
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -15,7 +15,7 @@ class SchematicGapsTest {
     private fun args(text: String) = JsonParser.parseString(text).asJsonObject
 
     @Test
-    fun `tools read and search only the file snapshot using numbered lines`() = runBlocking {
+    fun `tools read and search only the file snapshot using numbered lines`() = runBlockingWithTimeout {
         val tools = gapTools(source).associateBy { it.definition.name }
         assertEquals("2: val timeout = 10", tools.getValue("read_file").call(args("""{"first":2,"last":2}""")))
         assertEquals("2: val timeout = 10\n3: fun run() = timeout", tools.getValue("search_file").call(args("""{"query":"TIMEOUT"}""")))
@@ -29,7 +29,7 @@ class SchematicGapsTest {
     }
 
     @Test
-    fun `summary gets range and IDE facts and can request more context`() = runBlocking {
+    fun `summary gets range and IDE facts and can request more context`() = runBlockingWithTimeout {
         val requests = mutableListOf<CompletionRequest>()
         val workflow = SchematicGapWorkflow { request ->
             requests += request
@@ -47,7 +47,7 @@ class SchematicGapsTest {
     }
 
     @Test
-    fun `blank gaps never call completion`() = runBlocking {
+    fun `blank gaps never call completion`() = runBlockingWithTimeout {
         val workflow = SchematicGapWorkflow { error("Completion must not run") }
         assertNull(workflow.summarize(GapSource("Test.java", listOf(" ", ""), ""), GapUnit(0, 1)))
     }
@@ -68,7 +68,7 @@ class SchematicGapsTest {
     }
 
     @Test
-    fun `short meaningful and unclassified punctuation gaps still call completion`() = runBlocking {
+    fun `short meaningful and unclassified punctuation gaps still call completion`() = runBlockingWithTimeout {
         var calls = 0
         val workflow = SchematicGapWorkflow { calls++; Completion("Summary", finishReason = FinishReason.COMPLETE) }
         for (text in listOf("return", "// important explanation", "#[serde(default)]", "{}", "}", "x++")) {
@@ -104,7 +104,7 @@ class SchematicGapsTest {
     }
 
     @Test
-    fun `cut off summaries are not accepted`() = runBlocking {
+    fun `cut off summaries are not accepted`() = runBlockingWithTimeout {
         val workflow = SchematicGapWorkflow { Completion("Incomplete", finishReason = FinishReason.TRUNCATED) }
         try {
             workflow.summarize(source, GapUnit(1, 1))

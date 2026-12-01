@@ -17,7 +17,7 @@ import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -66,7 +66,7 @@ class NodeEnricherTest {
     private fun input(facts: Map<Int, SymbolFacts> = nodes.filter { it.inProject }.associate { it.id to EnricherFakes.facts(it.id, it.name, it.container) }) =
         EnrichmentInput("demo", graph, facts)
 
-    @Test fun `sends symbol state with in-project call neighbours and maps answers`() = runBlocking {
+    @Test fun `sends symbol state with in-project call neighbours and maps answers`() = runBlockingWithTimeout {
         val requests = Collections.synchronizedList(mutableListOf<DecisionRequest>())
         val domains = listOf(Domain("cfg", "Configuration", "loading settings"))
         val enricher = NodeEnricher({ requests += it; EnricherFakes.answer(it) })
@@ -98,7 +98,7 @@ class NodeEnricherTest {
         assertEquals(NodeEnrichmentResult(result.annotations, 1, 0, 0, 100), result)
     }
 
-    @Test fun `neighbours are capped, sorted and described without blank containers`() = runBlocking {
+    @Test fun `neighbours are capped, sorted and described without blank containers`() = runBlockingWithTimeout {
         val many = (10 until 30).map { EnricherFakes.node(it, "c$it") }
         val g = CallGraph(nodes + many, edges + many.map { CallGraphEdge(it.id, 4) }, false)
         var state: JsonObject? = null
@@ -110,7 +110,7 @@ class NodeEnricherTest {
         assertFalse(state.has("callees"))
     }
 
-    @Test fun `cache is reused until content, neighbours or domains change`() = runBlocking {
+    @Test fun `cache is reused until content, neighbours or domains change`() = runBlockingWithTimeout {
         val calls = AtomicInteger()
         val cache = InMemoryEnrichmentCache()
         val enricher = NodeEnricher({ calls.incrementAndGet(); EnricherFakes.answer(it) }, cache)
@@ -137,7 +137,7 @@ class NodeEnricherTest {
         assertEquals(7, calls.get())
     }
 
-    @Test fun `failures are counted and skipped, nodes without facts are ignored`() = runBlocking {
+    @Test fun `failures are counted and skipped, nodes without facts are ignored`() = runBlockingWithTimeout {
         val progress = Collections.synchronizedList(mutableListOf<Triple<String, Int, Int>>())
         val enricher = NodeEnricher({ if (it.state.asJsonObject["symbol"].asJsonObject["name"].asString == "parse") throw IOException("boom") else EnricherFakes.answer(it) })
         val result = enricher.enrich(input(), listOf(0, 1, 2, 3), emptyList()) { phase, done, total -> progress += Triple(phase, done, total) }
@@ -151,11 +151,11 @@ class NodeEnricherTest {
     }
 
     @Test(expected = CancellationException::class)
-    fun `cancellation is rethrown`(): Unit = runBlocking {
+    fun `cancellation is rethrown`(): Unit = runBlockingWithTimeout {
         NodeEnricher({ throw CancellationException("stop") }).enrich(input(), listOf(0), emptyList())
     }
 
-    @Test fun `context limit stops the run instead of counting per-node failures`() = runBlocking {
+    @Test fun `context limit stops the run instead of counting per-node failures`() = runBlockingWithTimeout {
         val calls = AtomicInteger()
         val failure = DecisionContextLimitException("Increase the context window in Insight Chat settings")
         val enricher = NodeEnricher({ calls.incrementAndGet(); throw failure }, concurrency = 1)
@@ -167,7 +167,7 @@ class NodeEnricherTest {
         assertEquals(1, calls.get())
     }
 
-    @Test fun `concurrency is bounded`() = runBlocking {
+    @Test fun `concurrency is bounded`() = runBlockingWithTimeout {
         val active = AtomicInteger()
         val peak = AtomicInteger()
         val many = (10 until 40).map { EnricherFakes.node(it, "f$it") }

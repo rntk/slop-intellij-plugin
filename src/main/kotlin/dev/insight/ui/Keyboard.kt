@@ -1,6 +1,7 @@
 package dev.insight.ui
 
 import com.intellij.ide.ui.UISettings
+import com.intellij.ui.scale.JBUIScale
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.JBUI.CurrentTheme
 import java.awt.BasicStroke
@@ -38,7 +39,7 @@ internal fun paintFocusRing(g: Graphics, c: JComponent, arc: Int = 10) {
         UISettings.setupAntialiasing(g2)
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
         g2.color = CurrentTheme.Focus.focusColor()
-        g2.stroke = BasicStroke(JBUI.scale(1.5f))
+        g2.stroke = BasicStroke(JBUIScale.scale(1.5f))
         val arcSize = JBUI.scale(arc).toDouble()
         g2.draw(RoundRectangle2D.Double(1.0, 1.0, c.width - 2.0, c.height - 2.0, arcSize, arcSize))
     } finally {

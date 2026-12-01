@@ -1,7 +1,7 @@
 package dev.insight.diff.walk
 
 import dev.insight.diff.walk.ui.WalkedFixture
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -13,7 +13,7 @@ class WalkChatTest {
     private val walk = WalkedFixture.finished
 
     private fun call(name: String, args: String): String =
-        runBlocking { walkChatTools(files, walk).all.single { it.definition.name == name }.call(json(args)) }
+        runBlockingWithTimeout { walkChatTools(files, walk).all.single { it.definition.name == name }.call(json(args)) }
 
     @Test fun `a card's chat pins its hunk, steps, links and the linked hunks' rows`() {
         val prompt = walkCardChatPrompt(walk, WalkedFixture.DECL, "main..feature")!!
@@ -90,7 +90,7 @@ class WalkChatTest {
     @Test fun `a ledger of a built walkthrough keeps it and records nothing`() {
         val ledger = WalkLedger.of(walk)
         assertEquals(walk, ledger.snapshot())
-        val error = runCatching { runBlocking { ledger.markStandalone(WalkedFixture.LOGO, "note") } }.exceptionOrNull()
+        val error = runCatching { runBlockingWithTimeout { ledger.markStandalone(WalkedFixture.LOGO, "note") } }.exceptionOrNull()
         assertTrue(error?.message.orEmpty().contains("finished"))
     }
 
@@ -127,7 +127,7 @@ class WalkChatTest {
         val seen = mutableSetOf<String>()
         var pages = 0
         while (offset != null) {
-            val page = runBlocking { tool.call(json("{\"ids\": [\"src/Hub.kt#1\"], \"offset\": $offset}")) }
+            val page = runBlockingWithTimeout { tool.call(json("{\"ids\": [\"src/Hub.kt#1\"], \"offset\": $offset}")) }
             assertTrue(page.length <= 2_000)
             Regex("leads to (src/gen/Leaf\\d+\\.kt#1)").findAll(page).forEach { seen += it.groupValues[1] }
             val next = Regex("and offset (\\d+)").find(page)?.groupValues?.get(1)?.toInt()

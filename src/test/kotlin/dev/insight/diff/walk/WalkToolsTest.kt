@@ -4,7 +4,7 @@ import dev.insight.agent.ChatTool
 import dev.insight.agent.ToolCallEvent
 import dev.insight.agent.ToolInputException
 import dev.insight.llm.Completion
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -15,7 +15,7 @@ class WalkToolsTest {
     private val ledger = WalkLedger(walkHunks(RenameFixture.files))
     private val tools = WalkTools(RenameFixture.files, ledger)
 
-    private fun ChatTool.run(arguments: String): String = runBlocking { call(json(arguments)) }
+    private fun ChatTool.run(arguments: String): String = runBlockingWithTimeout { call(json(arguments)) }
     private fun hunkIdsIn(text: String) = Regex("^(?:- )?(\\S+#\\d+) \\[", RegexOption.MULTILINE).findAll(text).map { it.groupValues[1] }.toList()
 
     @Test fun `search_diff finds every site of a rename by side`() {
@@ -31,7 +31,7 @@ class WalkToolsTest {
         assertThrows(ToolInputException::class.java) { tools.searchDiff.run("""{"pattern":"x","side":"sideways"}""") }
     }
 
-    @Test fun `search_diff filters by status and pages`() = runBlocking<Unit> {
+    @Test fun `search_diff filters by status and pages`() = runBlockingWithTimeout<Unit> {
         ledger.recordStep("Rename", "x", "src/User.kt#1", listOf("src/A.kt#1"), emptyList(), listOf("src/A.kt#1"))
         val pending = tools.searchDiff.run("""{"pattern":"loadUser","status":"pending"}""")
         assertEquals(listOf("src/B.kt#1", "src/test/UserTest.kt#1"), hunkIdsIn(pending))
@@ -83,7 +83,7 @@ class WalkToolsTest {
         assertThrows(ToolInputException::class.java) { tools.recordStep.run("""{"title":"t","explanation":"e","root":"invented#3"}""") }
     }
 
-    @Test fun `walk_status and list_hunks show progress and filter`() = runBlocking<Unit> {
+    @Test fun `walk_status and list_hunks show progress and filter`() = runBlockingWithTimeout<Unit> {
         ledger.recordStep("Rename", "x", "src/User.kt#1", listOf("src/A.kt#1"), emptyList(), listOf("src/A.kt#1"))
         val status = tools.walkStatus.run("{}")
         assertTrue(status, status.startsWith("Hunks: 7; pending 5, linked 1, covered 1, standalone 0."))
@@ -102,7 +102,7 @@ class WalkToolsTest {
         assertThrows(ToolInputException::class.java) { tools.readSnapshotSource.run("""{"path":"src/Missing.kt"}""") }
     }
 
-    @Test fun `ask_subagent runs a read-only sub-run and caps its answer`() = runBlocking<Unit> {
+    @Test fun `ask_subagent runs a read-only sub-run and caps its answer`() = runBlockingWithTimeout<Unit> {
         val model = RoutedModel(sub = listOf(
             toolCall("search_diff", """{"pattern":"fetchUser","side":"added"}"""),
             Completion("Call sites: src/A.kt#1 and src/B.kt#1, not invented#7. " + "x".repeat(500)),
@@ -120,7 +120,7 @@ class WalkToolsTest {
         assertTrue(model.subRequests.first().messages.last().content.contains("fun fetchUser"))
         assertEquals(listOf("ask_subagent/search_diff"), events.map { it.name })
         assertEquals(0, ledger.stepCount)
-        assertThrows(ToolInputException::class.java) { runBlocking { ask.call(json("""{"task":"t","hunk_ids":["nope#1"]}""")) } }
+        assertThrows(ToolInputException::class.java) { runBlockingWithTimeout { ask.call(json("""{"task":"t","hunk_ids":["nope#1"]}""")) } }
         // A subagent never receives recording tools or itself, so it cannot recurse.
         assertThrows(IllegalArgumentException::class.java) {
             AskSubagentTool(model::complete, tools, readTools = tools.readOnly() + ask, knownHunk = { true })

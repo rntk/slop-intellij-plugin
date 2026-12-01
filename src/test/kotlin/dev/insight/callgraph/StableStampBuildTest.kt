@@ -3,20 +3,20 @@ package dev.insight.callgraph
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
 class StableStampBuildTest {
     @Test
-    fun `a build without edits is returned with its stamp`() = runBlocking {
+    fun `a build without edits is returned with its stamp`() = runBlockingWithTimeout {
         var builds = 0
         val result = buildAtStableStamp({ 7L }, pause = { fail("no pause expected") }) { ++builds }
         assertEquals(7L to 1, result)
     }
 
     @Test
-    fun `a build interrupted by edits is discarded and retried after the edits settle`() = runBlocking {
+    fun `a build interrupted by edits is discarded and retried after the edits settle`() = runBlockingWithTimeout {
         var stamp = 0L
         val events = mutableListOf<String>()
         // The first build sees an edit; then two pauses still see typing before the code stays unchanged.
@@ -38,7 +38,7 @@ class StableStampBuildTest {
         var stamp = 0L
         var builds = 0
         assertThrows(CancellationException::class.java) {
-            runBlocking {
+            runBlockingWithTimeout {
                 buildAtStableStamp({ stamp }, pause = { currentCoroutineContext()[Job]!!.cancel(); kotlinx.coroutines.yield() }) {
                     builds++
                     stamp++
@@ -49,7 +49,7 @@ class StableStampBuildTest {
     }
 
     @Test
-    fun `continuous edits end the retries with a stale result instead of waiting forever`() = runBlocking {
+    fun `continuous edits end the retries with a stale result instead of waiting forever`() = runBlockingWithTimeout {
         var stamp = 0L
         var builds = 0
         // Every build sees an edit, but the pauses between builds see the code settle.

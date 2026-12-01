@@ -1,6 +1,6 @@
 package dev.insight.knowledge.ide
 
-import com.intellij.openapi.application.ReadAction
+import com.intellij.openapi.application.readAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.guessProjectDir
 import com.intellij.openapi.roots.ProjectRootManager
@@ -9,6 +9,7 @@ import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
 import dev.insight.agent.codeScopeRoots
+import dev.insight.core.readSynchronously
 import java.nio.file.Path
 
 /** Maps project-relative paths to virtual files and back. Call inside a read action unless noted otherwise. */
@@ -21,7 +22,16 @@ internal object ProjectPaths {
      * Safe from any thread.
      */
     fun rootPaths(project: Project): List<String> {
-        val (projectDir, contentRoots) = ReadAction.compute<Pair<String?, List<String>>, RuntimeException> {
+        val (projectDir, contentRoots) = readSynchronously {
+            project.guessProjectDir()?.path to ProjectRootManager.getInstance(project).contentRoots.map { it.path }.distinct()
+        }
+        val primary = listOfNotNull(projectDir, project.basePath).distinct()
+        return primary.ifEmpty { listOfNotNull(contentRoots.singleOrNull()) }
+    }
+
+    /** Non-blocking suspending variant of [rootPaths] for coroutine callers. */
+    suspend fun rootPathsSuspending(project: Project): List<String> {
+        val (projectDir, contentRoots) = readAction {
             project.guessProjectDir()?.path to ProjectRootManager.getInstance(project).contentRoots.map { it.path }.distinct()
         }
         val primary = listOfNotNull(projectDir, project.basePath).distinct()
@@ -87,6 +97,10 @@ internal object ProjectPaths {
      * never collide. Safe from any thread.
      */
     fun relative(project: Project, path: String): String = relativeToRoots(path, rootPaths(project))
+
+    /** Non-blocking suspending variant of [relative] for coroutine callers. */
+    suspend fun relativeSuspending(project: Project, path: String): String =
+        relativeToRoots(path, rootPathsSuspending(project))
 
     /** Candidate normalized absolute paths for [path] resolved against each root in [roots]. */
     fun resolveInRoots(path: String, roots: Collection<String>): List<String> {

@@ -6,6 +6,7 @@ import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.FileEditorManagerTestCase
+import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.util.ui.UIUtil
 import java.awt.Component
 import java.awt.Container
@@ -69,7 +70,14 @@ class SourceChainEditorTest : FileEditorManagerTestCase() {
             SourceChainLocation("gone.java", "gone", 50, summary = " \n"),
             SourceChainLocation("Short.java", "short", 500, 600, source)), "stale"))
         try {
-            assertTrue(descendants(editor.component).filterIsInstance<JLabel>().any { it.text == "Source is no longer available." })
+            PlatformTestUtil.waitWithEventsDispatching(
+                "Missing source should finish resolving",
+                {
+                    descendants(editor.component).filterIsInstance<JLabel>().any { it.text == "Source is no longer available." } &&
+                        EditorFactory.getInstance().allEditors.any { it !in before }
+                },
+                10,
+            )
             assertFalse(descendants(editor.component).any { it.name == "source-chain-summary" })
             val viewer = EditorFactory.getInstance().allEditors.single { it !in before }
             assertEquals(0, viewer.caretModel.logicalPosition.line)
@@ -164,6 +172,26 @@ class SourceChainEditorTest : FileEditorManagerTestCase() {
             val focused = firstViewer()
             assertTrue(focused.scrollingModel.verticalScrollOffset < savedOffset)
             assertTrue(focused.scrollingModel.visibleArea.contains(focused.offsetToXY(focused.caretModel.offset)))
+        } finally {
+            Disposer.dispose(editor)
+        }
+        assertEquals(before, EditorFactory.getInstance().allEditors.toSet())
+    }
+
+    fun testUncachedDocumentsLoadAsynchronouslyWithoutBlockingEdt() {
+        val uncached = myFixture.addFileToProject("Uncached.java", "class Uncached {\n  void run() {}\n}").virtualFile
+        assertNull("Precondition: document should not be cached yet", FileDocumentManager.getInstance().getCachedDocument(uncached))
+        val before = EditorFactory.getInstance().allEditors.toSet()
+        val editor = SourceChainEditorProvider().createEditor(project, SourceChainFile(listOf(
+            SourceChainLocation("Uncached.java", "run", 1)), "uncached"))
+        try {
+            PlatformTestUtil.waitWithEventsDispatching(
+                "Uncached document should load asynchronously",
+                { EditorFactory.getInstance().allEditors.any { it !in before } },
+                10,
+            )
+            val viewer = EditorFactory.getInstance().allEditors.single { it !in before }
+            assertEquals(1, viewer.caretModel.logicalPosition.line)
         } finally {
             Disposer.dispose(editor)
         }

@@ -78,6 +78,24 @@ class ApiTrafficLogTest {
         assertFalse(Files.exists(file))
     }
 
+    @Test fun `recording preference applies to new calls on an existing log`() {
+        val file = folder.root.toPath().resolve("llm.jsonl")
+        var enabled = false
+        val log = ApiTrafficLog("LLM", file, recordingEnabled = { enabled })
+
+        assertNull(log.beginIfEnabled(request, "before opting in", 0))
+        assertTrue(log.entries().isEmpty())
+        assertFalse(Files.exists(file))
+
+        enabled = true
+        checkNotNull(log.beginIfEnabled(request, "recorded", 0)).respond(response(200, "{}"))
+        enabled = false
+        assertNull(log.beginIfEnabled(request, "after opting out", 0))
+
+        assertEquals(listOf("recorded"), log.entries().map { it.requestBody })
+        assertEquals(log.entries(), ApiTrafficLog("LLM", file).entries())
+    }
+
     @Test fun `cleared pending calls cannot recreate history but new calls are persisted`() {
         val file = folder.root.toPath().resolve("llm.jsonl")
         val log = ApiTrafficLog("LLM", file, maxEntries = 2)

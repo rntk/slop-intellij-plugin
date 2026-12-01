@@ -19,7 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import java.nio.file.Files
 import java.awt.Container
 import java.awt.event.InputEvent
@@ -42,7 +42,7 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
         val task = CoroutineScope(Dispatchers.Default).async { runCatching { block() } }
         try {
             PlatformTestUtil.waitWithEventsDispatching("Canvas work should finish", { task.isCompleted }, 30)
-            return runBlocking { task.await() }.getOrThrow()
+            return runBlockingWithTimeout { task.await() }.getOrThrow()
         } finally {
             task.cancel()
         }
@@ -456,6 +456,7 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
             panel.setSize(1400, 900)
             PlatformTestUtil.waitWithEventsDispatching("The session should load", { panel.ready }, 30)
             fun layOut(component: Container) { component.doLayout(); component.components.forEach { (it as? Container)?.let(::layOut) } }
+            // All events, not just invocations: the scroll to the child line follows queued component resize events.
             repeat(3) { PlatformTestUtil.dispatchAllEventsInIdeEventQueue(); layOut(panel.canvas) }
             val long = panel.cardViews.getValue("long")
             val shown = panel.cardViews.getValue("child")
@@ -774,7 +775,7 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
             assertNotNull(view.sourcePane)
             val quietUntil = System.nanoTime() + 300_000_000L
             while (System.nanoTime() < quietUntil) { // Pump events rather than blocking the EDT.
-                PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+                PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
                 TimeoutUtil.sleep(10)
             }
             assertEquals("Opening a card does not request a summary", 0, summaryCalls.get())

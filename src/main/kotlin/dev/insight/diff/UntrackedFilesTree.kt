@@ -1,7 +1,7 @@
 package dev.insight.diff
 
 import com.intellij.icons.AllIcons
-import com.intellij.ui.CheckboxTree
+import com.intellij.ui.CheckboxTreeBase
 import com.intellij.ui.CheckboxTreeHelper
 import com.intellij.ui.CheckedTreeNode
 import com.intellij.ui.TreeSpeedSearch
@@ -10,8 +10,8 @@ import javax.swing.tree.DefaultTreeModel
 import javax.swing.tree.TreePath
 
 /** Checkboxes opt files into the review; folder checkboxes apply to their descendants. */
-internal class UntrackedFilesTree(private val onInclude: (UntrackedFile, Boolean) -> Unit) : CheckboxTree(
-    object : CheckboxTreeCellRenderer() {
+internal class UntrackedFilesTree(private val onInclude: (UntrackedFile, Boolean) -> Unit) : CheckboxTreeBase(
+    object : CheckboxTreeCellRendererBase() {
         override fun customizeRenderer(tree: JTree, value: Any?, selected: Boolean, expanded: Boolean, leaf: Boolean, row: Int, hasFocus: Boolean) {
             val node = value as CheckedTreeNode
             val file = node.userObject as? UntrackedFile
@@ -25,7 +25,6 @@ internal class UntrackedFilesTree(private val onInclude: (UntrackedFile, Boolean
         name = "Untracked files"
         isRootVisible = false
         showsRootHandles = true
-        emptyText.text = "No untracked files"
         TreeSpeedSearch.installOn(this, true) { path ->
             when (val entry = (path.lastPathComponent as? CheckedTreeNode)?.userObject) {
                 is UntrackedFile -> entry.path

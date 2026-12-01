@@ -89,10 +89,10 @@ import dev.insight.review.ui.ChartSearchActions
 import dev.insight.review.ChartPathSearch
 import dev.insight.review.TreeBriefer
 import dev.insight.review.ui.TopicCanvasActions
-import dev.insight.review.ui.findReportSourceFile
+import dev.insight.review.ui.findReportSourceFileSuspending
 import dev.insight.review.ui.openHighlightedLines
 import dev.insight.review.ui.readPsiThen
-import dev.insight.review.ui.readVirtualFileText
+import dev.insight.review.ui.readVirtualFileTextSuspending
 import dev.insight.review.wall.MAX_ADDED_FILE_BYTES
 import dev.insight.review.wall.WALL_CANVAS_CHAT
 import dev.insight.review.wall.WallChats
@@ -366,20 +366,15 @@ internal class CodeReviewTab(
             val captured = withContext(Dispatchers.EDT) {
                 val scopeName = codePromptScope(state.snapshot.scope, state.scopePaths)
                 val existing = state.snapshot.byPath[path]
-                if (existing != null) {
-                    Triple(captureContext(), existing to state.summaries.fileTexts[path], scopeName to null)
-                } else {
-                    val vf = findReportSourceFile(project, path, null)
-                        ?.takeIf { it.isValid && !it.isDirectory && !it.fileType.isBinary && it.length <= MAX_ADDED_FILE_BYTES }
-                    vf?.let { Triple(captureContext(), null to state.summaries.fileTexts[path], scopeName to it) }
-                }
-            } ?: return "$path is no longer in this review's scope, so there is no source to discuss."
-            val (context, fileAndSummary, scopeAndVf) = captured
+                Triple(captureContext(), existing to state.summaries.fileTexts[path], scopeName)
+            }
+            val (context, fileAndSummary, scopeName) = captured
             val (existingFile, summary) = fileAndSummary
-            val (scopeName, addedVf) = scopeAndVf
             val file = existingFile ?: run {
-                val vf = addedVf!!
-                val text = withContext(Dispatchers.IO) { readVirtualFileText(vf) }
+                val vf = findReportSourceFileSuspending(project, path, null)
+                    ?.takeIf { it.isValid && !it.isDirectory && !it.fileType.isBinary && it.length <= MAX_ADDED_FILE_BYTES }
+                    ?: return "$path is no longer in this review's scope, so there is no source to discuss."
+                val text = readVirtualFileTextSuspending(vf)
                     ?: return "$path is no longer in this review's scope, so there is no source to discuss."
                 CodeFile(path, vf.path, text)
             }

@@ -14,14 +14,14 @@ import dev.insight.graph.hierarchy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 
 class ProgressiveSchematicTest : LightJavaCodeInsightFixtureTestCase() {
     private fun <T> background(block: suspend () -> T): T {
         val task = CoroutineScope(Dispatchers.Default).async { runCatching { block() } }
         try {
             PlatformTestUtil.waitWithEventsDispatching("Scope analysis should finish", { task.isCompleted }, 20)
-            return runBlocking { task.await() }.getOrThrow()
+            return runBlockingWithTimeout { task.await() }.getOrThrow()
         } finally {
             task.cancel()
         }
@@ -205,7 +205,7 @@ class ProgressiveSchematicTest : LightJavaCodeInsightFixtureTestCase() {
             expand = { id -> result = merge(result, ProjectGraphAnalyzer.buildScope(project, result.pointers[id]!!.element!!)) })
         val entry = result.symbol("entry").id
         assertTrue(chat.callees(entry).isEmpty())
-        runBlocking { chat.load(entry) }
+        runBlockingWithTimeout { chat.load(entry) }
         assertEquals(listOf(result.symbol("next").id), chat.callees(entry))
         assertTrue(chat.inspect(entry).contains("Call sites in its body"))
     }
@@ -392,7 +392,7 @@ class ProgressiveSchematicTest : LightJavaCodeInsightFixtureTestCase() {
                 PsiDocumentManager.getInstance(project).commitAllDocuments()
                 task.isCompleted
             }, 20)
-            val exploration = runBlocking { task.await() }.getOrThrow()!!
+            val exploration = runBlockingWithTimeout { task.await() }.getOrThrow()!!
             exploration.result.symbol("added")
             background { exploration.ensureSourcesCurrent() }
         } finally {

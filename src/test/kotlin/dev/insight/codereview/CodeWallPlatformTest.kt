@@ -18,8 +18,6 @@ import dev.insight.review.wall.WallChatPanel
 import dev.insight.review.wall.WallView
 import java.awt.Component
 import java.awt.Container
-import java.awt.event.InputEvent
-import java.awt.event.MouseEvent
 import java.util.concurrent.CopyOnWriteArrayList
 import javax.swing.JButton
 import javax.swing.JComponent
@@ -77,8 +75,7 @@ class CodeWallPlatformTest : BasePlatformTestCase() {
             chooseView(tab, "Code wall")
             val chatTabs = descendants(tab.canvas).filterIsInstance<WallView.ChatTab>()
             assertEquals(files.map { "code-wall-chat-tab:${it.path}" }, chatTabs.map { it.name })
-            chatTabs.first().dispatchEvent(MouseEvent(chatTabs.first(), MouseEvent.MOUSE_PRESSED, 0L, InputEvent.BUTTON1_DOWN_MASK,
-                2, 2, 1, false, MouseEvent.BUTTON1))
+            chatTabs.first().doClick()
             val panel = descendants(tab.canvas).filterIsInstance<WallChatPanel>().single()
             assertEquals("code-wall-chat:src/a.kt", panel.name)
 

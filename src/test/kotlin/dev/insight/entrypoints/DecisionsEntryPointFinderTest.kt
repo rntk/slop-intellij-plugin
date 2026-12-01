@@ -3,7 +3,7 @@ package dev.insight.entrypoints
 import com.google.gson.JsonObject
 import dev.insight.decisions.*
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -29,9 +29,9 @@ class DecisionsEntryPointFinderTest {
 
     private fun find(sources: Sources, hints: List<EntryPointHint> = emptyList(),
         evaluate: suspend (DecisionRequest) -> DecisionResponse = { response(it) }) =
-        runBlocking { DecisionsEntryPointFinder(evaluate, sources, { sources.contents[it] }).find(hints) }
+        runBlockingWithTimeout { DecisionsEntryPointFinder(evaluate, sources, { sources.contents[it] }).find(hints) }
 
-    @Test fun `judges source candidates independently and keeps real locations above threshold`() = runBlocking {
+    @Test fun `judges source candidates independently and keeps real locations above threshold`() = runBlockingWithTimeout {
         val sources = Sources(mapOf("Main.kt" to "// launch\nfun main() {}\nfun helper() {}", "src/test/MainTest.kt" to "fun main() {}"))
         val requests = mutableListOf<DecisionRequest>()
         val result = DecisionsEntryPointFinder({ request ->
@@ -54,7 +54,7 @@ class DecisionsEntryPointFinderTest {
         assertFalse(result.cached)
     }
 
-    @Test fun `uses graph hints and launch manifests without depending on an LLM`() = runBlocking {
+    @Test fun `uses graph hints and launch manifests without depending on an LLM`() = runBlockingWithTimeout {
         val sources = Sources(mapOf("Boot.kt" to "// framework\nval boot = Runnable { }", "package.json" to "{\"scripts\":{\"start\":\"node app.js\"}}"))
         val result = DecisionsEntryPointFinder({ response(it) }, sources, { sources.contents[it] }).find(
             listOf(EntryPointHint("Boot.kt", 2, "boot", "framework callback")),
@@ -64,7 +64,7 @@ class DecisionsEntryPointFinderTest {
         assertEquals(2, result.requestCount)
     }
 
-    @Test fun `reports bounded coverage and unreadable files and prioritizes graph hints`() = runBlocking {
+    @Test fun `reports bounded coverage and unreadable files and prioritizes graph hints`() = runBlockingWithTimeout {
         val sources = Sources(mapOf("A.kt" to "fun main() {}", "B.kt" to "fun main() {}", "C.kt" to "fun main() {}"))
         val read = mutableListOf<String>()
         val result = DecisionsEntryPointFinder({ response(it) }, sources, {
@@ -77,7 +77,7 @@ class DecisionsEntryPointFinderTest {
         assertTrue(result.summary.contains("1 unreadable"))
     }
 
-    @Test fun `empty project needs no requests and repeated runs reuse decisions`() = runBlocking {
+    @Test fun `empty project needs no requests and repeated runs reuse decisions`() = runBlockingWithTimeout {
         val empty = Sources(emptyMap())
         val result = DecisionsEntryPointFinder({ error("No candidates") }, empty, { null }).find(emptyList())
         assertEquals(0, result.requestCount)
@@ -95,7 +95,7 @@ class DecisionsEntryPointFinderTest {
         assertEquals(listOf("Main.kt"), second.filesReused)
     }
 
-    @Test fun `shared cache reuses unchanged files and invalidates source hints and manifests`() = runBlocking {
+    @Test fun `shared cache reuses unchanged files and invalidates source hints and manifests`() = runBlockingWithTimeout {
         val contents = linkedMapOf("Main.kt" to "fun main() {}", "Other.kt" to "fun other() {}",
             "package.json" to "{\"scripts\":{\"start\":\"node Main.kt\"}}")
         val cache = EntryPointDecisionCache()
@@ -128,7 +128,7 @@ class DecisionsEntryPointFinderTest {
         assertEquals(contents.keys, calls.toSet())
     }
 
-    @Test fun `cached negative judgments are filtered with the current threshold`() = runBlocking {
+    @Test fun `cached negative judgments are filtered with the current threshold`() = runBlockingWithTimeout {
         val sources = Sources(mapOf("Main.kt" to "fun main() {}"))
         val cache = EntryPointDecisionCache()
         var calls = 0
@@ -141,7 +141,7 @@ class DecisionsEntryPointFinderTest {
         assertEquals(1, calls)
     }
 
-    @Test fun `failed requests remain retryable with the same cache`() = runBlocking {
+    @Test fun `failed requests remain retryable with the same cache`() = runBlockingWithTimeout {
         val sources = Sources(mapOf("Main.kt" to "fun main() {}"))
         var calls = 0
         val finder = DecisionsEntryPointFinder({
@@ -158,7 +158,7 @@ class DecisionsEntryPointFinderTest {
         assertEquals(2, calls)
     }
 
-    @Test fun `sends one candidate per request and includes threshold boundary with valid source locations`() = runBlocking {
+    @Test fun `sends one candidate per request and includes threshold boundary with valid source locations`() = runBlockingWithTimeout {
         val sources = Sources(mapOf("Main.kt" to (1..23).joinToString("\n") { "fun entry$it() {}" }))
         val sizes = mutableListOf<Int>()
         val result = DecisionsEntryPointFinder({ request ->
@@ -172,7 +172,7 @@ class DecisionsEntryPointFinderTest {
         assertEquals((1..23).toList(), result.entryPoints.map { it.line })
     }
 
-    @Test fun `complete requests stay within budget for large Unicode source and graph hints`() = runBlocking {
+    @Test fun `complete requests stay within budget for large Unicode source and graph hints`() = runBlockingWithTimeout {
         val longLine = "// " + "漢😀<&\\\"".repeat(300)
         val text = (1..23).joinToString("\n") { "fun entry$it() {}\n" + List(20) { longLine }.joinToString("\n") }
         val sources = Sources(mapOf("Main.kt" to text))
@@ -198,7 +198,7 @@ class DecisionsEntryPointFinderTest {
         assertEquals(23, requests.size)
     }
 
-    @Test fun `service failures and cancellation are propagated`() = runBlocking {
+    @Test fun `service failures and cancellation are propagated`() = runBlockingWithTimeout {
         val sources = Sources(mapOf("Main.kt" to "fun main() {}"))
         for (failure in listOf(IllegalStateException("API unavailable"), CancellationException("Cancelled"))) {
             try {
@@ -212,7 +212,7 @@ class DecisionsEntryPointFinderTest {
         }
     }
 
-    @Test fun `HTTP failure reports the exact batch and structured server reason`() = runBlocking {
+    @Test fun `HTTP failure reports the exact batch and structured server reason`() = runBlockingWithTimeout {
         val sources = Sources(mapOf("Main.kt" to "// source\nfun main() {}"))
         val failure = DecisionApiException(500, """{"error":{"message":"Failed to evaluate question: context exhausted"}}""", null)
         try {
@@ -312,7 +312,7 @@ class DecisionsEntryPointFinderTest {
         assertTrue(result.summary.contains("1 graph hints no longer match"))
     }
 
-    @Test fun `a candidate that cannot fit is skipped instead of failing the search`() = runBlocking {
+    @Test fun `a candidate that cannot fit is skipped instead of failing the search`() = runBlockingWithTimeout {
         val sources = Sources(mapOf("Main.kt" to "fun main() {}"))
         var calls = 0
         val result = DecisionsEntryPointFinder({ calls++; response(it) }, sources, { sources.contents[it] }, maxRequestBytes = 100)
@@ -322,7 +322,7 @@ class DecisionsEntryPointFinderTest {
         assertTrue(result.summary.contains("1 candidates too large"))
     }
 
-    @Test fun `configured token window replaces legacy byte budget and bounds complete requests`() = runBlocking {
+    @Test fun `configured token window replaces legacy byte budget and bounds complete requests`() = runBlockingWithTimeout {
         val sources = Sources(mapOf("Main.kt" to "fun main() {}"))
         for ((tokens, expectedCalls) in listOf(100 to 0, 4000 to 1)) {
             var calls = 0
@@ -337,7 +337,7 @@ class DecisionsEntryPointFinderTest {
         }
     }
 
-    @Test fun `explicit byte budget still applies with a configured token window`() = runBlocking {
+    @Test fun `explicit byte budget still applies with a configured token window`() = runBlockingWithTimeout {
         val sources = Sources(mapOf("Main.kt" to "fun main() {}\n" + List(24) { "// 漢😀".repeat(50) }.joinToString("\n")))
         for ((bytes, tokens, expectedCalls) in listOf(Triple(100, 4000, 0), Triple(4000, 4000, 1), Triple(4000, 100, 0))) {
             var calls = 0

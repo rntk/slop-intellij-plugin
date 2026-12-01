@@ -6,8 +6,6 @@ import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
-import com.intellij.openapi.vcs.ex.LineStatusTrackerI
-import com.intellij.openapi.vcs.impl.LineStatusTrackerManager
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiDocumentManager
@@ -17,6 +15,8 @@ import com.intellij.util.concurrency.AppExecutorUtil
 import dev.insight.agent.SourceSide
 import dev.insight.agent.findSourceFile
 import dev.insight.canvas.relativePath
+import dev.insight.core.readSynchronously
+import dev.insight.core.vcsHunkLines
 import dev.insight.diff.ReviewFile
 import java.awt.Component
 import java.util.concurrent.Callable
@@ -55,8 +55,8 @@ internal fun prepareContextPicker(project: Project, owner: Component, at: Relati
  * file on disk still holds [text]; otherwise (a diff's before side, an edited file) [text] is parsed on its own. Takes a read action.
  */
 internal fun symbolsForCapturedText(project: Project, path: String, absolutePath: String?, text: String, line: Int): List<SymbolSpan> =
-    ReadAction.compute<List<SymbolSpan>, RuntimeException> {
-        if (DumbService.isDumb(project)) return@compute emptyList()
+    readSynchronously {
+        if (DumbService.isDumb(project)) return@readSynchronously emptyList()
         val normalized = StringUtil.convertLineSeparators(text)
         val onDisk = findSourceFile(project, path, absolutePath)?.let { PsiManager.getInstance(project).findFile(it) }
             ?.takeIf { it.text == normalized }
@@ -133,7 +133,5 @@ internal fun captureEditorPick(project: Project, origin: ContextOrigin, editor: 
 }
 
 /** The 1-based lines of the VCS change around 1-based [line], when the editor's file is tracked and changed there. */
-private fun vcsHunk(project: Project, editor: Editor, line: Int): IntRange? {
-    val tracker: LineStatusTrackerI<*>? = LineStatusTrackerManager.getInstance(project).getLineStatusTracker(editor.document)
-    return tracker?.getRangeForLine(line - 1)?.takeIf { it.line2 > it.line1 }?.let { (it.line1 + 1)..it.line2 }
-}
+private fun vcsHunk(project: Project, editor: Editor, line: Int): IntRange? =
+    vcsHunkLines(project, editor.document, line)

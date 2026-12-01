@@ -18,6 +18,7 @@ import java.awt.Container
 import java.awt.Dimension
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
+import dev.insight.ui.FirstSizeSplitter
 import javax.swing.*
 
 /** Keeps evidence beside the chart or directory list, with an independent reading position and one viewer per file. */
@@ -75,18 +76,14 @@ internal class HierarchyPreviewPanel(
             verticalScrollBar.unitIncrement = JBUI.scale(16)
         }
         right.preferredSize = Dimension(JBUI.scale(640), left.preferredSize.height)
-        add(JSplitPane(JSplitPane.HORIZONTAL_SPLIT, left, right).apply {
+        left.minimumSize = Dimension(JBUI.scale(240), 0)
+        right.minimumSize = Dimension(JBUI.scale(240), 0)
+        // Without a saved position the chart starts at its preferred width; resizing keeps the proportion.
+        add(FirstSizeSplitter(left, right, initialFirstSize = dividerLocation ?: left.preferredSize.width, keepFirstSize = false,
+            onFirstSizeChanged = { if (it >= 0) rememberDivider(it) }).apply {
             name = "hierarchy-preview-split"
-            resizeWeight = 0.6
             border = null
-            left.minimumSize = Dimension(JBUI.scale(240), 0)
-            right.minimumSize = Dimension(JBUI.scale(240), 0)
             preferredSize = Dimension(left.preferredSize.width + JBUI.scale(640), left.preferredSize.height)
-            // A set location also keeps the first layout from resetting the divider to the preferred sizes.
-            dividerLocation?.let { this.dividerLocation = it }
-            addPropertyChangeListener(JSplitPane.DIVIDER_LOCATION_PROPERTY) { event ->
-                if (width > 0) (event.newValue as? Int)?.takeIf { it >= 0 }?.let(rememberDivider)
-            }
         })
     }
 

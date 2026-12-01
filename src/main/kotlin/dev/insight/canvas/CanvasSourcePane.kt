@@ -1,6 +1,7 @@
 package dev.insight.canvas
 
 import com.intellij.openapi.Disposable
+import com.intellij.ide.ui.UISettings
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.editor.EditorCustomElementRenderer
 import com.intellij.openapi.editor.EditorFactory
@@ -34,7 +35,6 @@ import java.awt.Graphics2D
 import java.awt.KeyboardFocusManager
 import java.awt.Point
 import java.awt.Rectangle
-import java.awt.RenderingHints
 import java.awt.event.MouseEvent
 import java.awt.event.MouseWheelEvent
 import java.awt.event.MouseWheelListener
@@ -365,7 +365,7 @@ internal class GapSummaryRenderer(val text: String) : EditorCustomElementRendere
         g.color = UIUtil.getContextHelpForeground()
         val ascent = editor.contentComponent.getFontMetrics(font).ascent
         val left = targetRegion.x + 3 * pad
-        (g as? Graphics2D)?.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+        UISettings.setupAntialiasing(g)
         lines(editor).forEachIndexed { index, line ->
             g.drawString(line, left, targetRegion.y + pad + index * lineHeight(editor) + ascent)
         }

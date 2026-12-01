@@ -54,6 +54,7 @@ class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State())
         var defaultModelId by string("")
         var maxConcurrentLlmRequests by property(ApiRequestLimits.DEFAULT_MAX_CONCURRENT_REQUESTS)
         var maxConcurrentDecisionRequests by property(ApiRequestLimits.DEFAULT_MAX_CONCURRENT_REQUESTS)
+        var recordApiTraffic by property(false)
         /** Server address; blank uses [DEFAULT_DECISIONS_URL]. */
         var decisionsUrl by string("")
         var decisionsContextWindowTokens by property(0)
@@ -179,9 +180,21 @@ class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State())
     fun createDecisionsClient(requestTimeout: Duration = Duration.ofSeconds(120), maxRetries: Int = 4): DecisionsClient =
         decisionsClient(state.decisionsUrl.orEmpty(), decisionsApiKey, requestTimeout, maxRetries, ApiLogs.decisions, state.decisionsContextWindowTokens)
 
+    @Volatile
+    private var apiTrafficRecordingEnabled = false
+
+    /** Settings changes are visible to requests made by clients that already exist. */
+    internal var recordApiTraffic: Boolean
+        get() = apiTrafficRecordingEnabled
+        set(value) {
+            state.recordApiTraffic = value
+            apiTrafficRecordingEnabled = value
+        }
+
     override fun loadState(state: State) {
         state.migrate()
         super.loadState(state)
+        apiTrafficRecordingEnabled = state.recordApiTraffic
         updateRequestLimits()
     }
 

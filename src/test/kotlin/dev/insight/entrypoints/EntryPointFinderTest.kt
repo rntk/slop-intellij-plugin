@@ -16,7 +16,7 @@ import dev.insight.llm.LlmContextLimitException
 import dev.insight.llm.LlmTool
 import dev.insight.llm.LlmToolCall
 import java.io.IOException
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -67,7 +67,7 @@ class EntryPointFinderTest {
         "build.gradle.kts" to "plugins {}", "src/Main.kt" to "\n\nfun main() {}", "src/Util.kt" to "fun util() {}", "scripts/run.sh" to "echo",
     ))
 
-    @Test fun `finds entry points, drops unknown files and records what was read`() = runBlocking {
+    @Test fun `finds entry points, drops unknown files and records what was read`() = runBlockingWithTimeout {
         val project = setup()
         val tool = ReadTool(project)
         val model = FakeModel(read("build.gradle.kts", "./src/Main.kt"), answer)
@@ -92,7 +92,7 @@ class EntryPointFinderTest {
         assertTrue(first[1].content.contains("scripts/\n  run.sh"))
     }
 
-    @Test fun `reuses the whole answer while the files it rests on are unchanged`() = runBlocking {
+    @Test fun `reuses the whole answer while the files it rests on are unchanged`() = runBlockingWithTimeout {
         val project = setup()
         val cache = EntryPointCache()
         val model = FakeModel(read("src/Main.kt"), answer)
@@ -108,7 +108,7 @@ class EntryPointFinderTest {
         assertTrue(EntryPointFinder(model::complete, project, listOf(ReadTool(project)), cache).find(emptyList()).cached)
     }
 
-    @Test fun `changed read budgets invalidate the whole answer cache`() = runBlocking {
+    @Test fun `changed read budgets invalidate the whole answer cache`() = runBlockingWithTimeout {
         val project = setup()
         val cache = EntryPointCache()
         val model = FakeModel(answer, answer)
@@ -119,7 +119,7 @@ class EntryPointFinderTest {
         assertTrue(model.requests.last().messages.first().content.contains("at most 10 files"))
     }
 
-    @Test fun `after a change only changed files are read again and unchanged notes are passed on`() = runBlocking {
+    @Test fun `after a change only changed files are read again and unchanged notes are passed on`() = runBlockingWithTimeout {
         val project = setup()
         val cache = EntryPointCache()
         EntryPointFinder(FakeModel(read("build.gradle.kts", "src/Main.kt"), answer)::complete, project, listOf(ReadTool(project)), cache)
@@ -139,7 +139,7 @@ class EntryPointFinderTest {
         assertEquals(EntryPointFinder.digest("fun main(args: Array<String>) {}"), cache.notes().single { it.path == "src/Main.kt" }.hash)
     }
 
-    @Test fun `enforces the file read limit`() = runBlocking {
+    @Test fun `enforces the file read limit`() = runBlockingWithTimeout {
         val project = setup()
         val tool = ReadTool(project)
         val model = FakeModel(read("src/Main.kt", "src/Util.kt", "src/Main.kt"), answer)
@@ -150,7 +150,7 @@ class EntryPointFinderTest {
         assertTrue(results[1].contains("limit of 1 files is reached"))
     }
 
-    @Test fun `converts a prose answer into JSON with one extra request`() = runBlocking {
+    @Test fun `converts a prose answer into JSON with one extra request`() = runBlockingWithTimeout {
         val project = setup()
         val model = FakeModel(Completion("The app starts in src/Main.kt line 3."), answer)
         val result = EntryPointFinder(model::complete, project, emptyList(), EntryPointCache()).find(emptyList())
@@ -159,7 +159,7 @@ class EntryPointFinderTest {
         assertEquals("src/Main.kt", result.entryPoints.first().path)
     }
 
-    @Test fun `repairs parseable JSON with an invalid kind using a constrained request`() = runBlocking {
+    @Test fun `repairs parseable JSON with an invalid kind using a constrained request`() = runBlockingWithTimeout {
         val invalid = answer.copy(content = answer.content.replace("\"kind\": \"application\"", "\"kind\": \"frontend\""))
         val model = FakeModel(invalid, answer)
         val result = EntryPointFinder(model::complete, setup(), emptyList(), EntryPointCache()).find(emptyList())
@@ -169,7 +169,7 @@ class EntryPointFinderTest {
         assertTrue(model.requests[1].messages[1].content.contains("entry_points[0].kind"))
     }
 
-    @Test fun `imperfect repair preserves entries and caches the usable analysis`() = runBlocking {
+    @Test fun `imperfect repair preserves entries and caches the usable analysis`() = runBlockingWithTimeout {
         val invalid = answer.copy(content = answer.content.replace("\"kind\": \"application\"", "\"kind\": \"frontend\""))
         val cache = EntryPointCache()
         val model = FakeModel(invalid, invalid)
@@ -180,7 +180,7 @@ class EntryPointFinderTest {
         assertTrue(finder.find(emptyList()).cached)
     }
 
-    @Test fun `malformed entries and notes do not discard valid entries after repair`() = runBlocking {
+    @Test fun `malformed entries and notes do not discard valid entries after repair`() = runBlockingWithTimeout {
         val json = JsonParser.parseString(answer.content.removePrefix("```json").removeSuffix("```")).asJsonObject
         json.getAsJsonArray("entry_points").add(JsonObject().apply { addProperty("path", "src/Util.kt"); addProperty("line", 1.5) })
         json.getAsJsonArray("entry_points").add("bad element")
@@ -196,7 +196,7 @@ class EntryPointFinderTest {
         assertEquals(listOf("main"), cache.notes().single().entryPoints.map { it.symbol })
     }
 
-    @Test fun `accepts integral floating point lines without repair or rounding`() = runBlocking {
+    @Test fun `accepts integral floating point lines without repair or rounding`() = runBlockingWithTimeout {
         val integral = answer.copy(content = answer.content.replace("\"line\": \"3\"", "\"line\": 3.0"))
         val model = FakeModel(integral)
         val result = EntryPointFinder(model::complete, setup(), emptyList(), EntryPointCache()).find(emptyList())
@@ -204,7 +204,7 @@ class EntryPointFinderTest {
         assertEquals(1, model.requests.size)
     }
 
-    @Test fun `a failed formatting request preserves the original parseable answer`() = runBlocking {
+    @Test fun `a failed formatting request preserves the original parseable answer`() = runBlockingWithTimeout {
         val incomplete = answer.copy(content = answer.content.replace("\"kind\": \"application\"", "\"kind\": \"frontend\""))
         val model = FakeModel(incomplete, *Array(4) { Completion("unparseable $it") })
         val result = EntryPointFinder(model::complete, setup(), emptyList(), EntryPointCache()).find(emptyList())
@@ -212,7 +212,7 @@ class EntryPointFinderTest {
         assertEquals(5, result.requestCount)
     }
 
-    @Test fun `an empty repair cannot erase valid original entries`() = runBlocking {
+    @Test fun `an empty repair cannot erase valid original entries`() = runBlockingWithTimeout {
         val incomplete = answer.copy(content = answer.content.replace("\"kind\": \"application\"", "\"kind\": \"frontend\""))
         val model = FakeModel(incomplete, Completion("{}"))
         val result = EntryPointFinder(model::complete, setup(), emptyList(), EntryPointCache()).find(emptyList())
@@ -220,7 +220,7 @@ class EntryPointFinderTest {
         assertEquals("A CLI.", result.summary)
     }
 
-    @Test fun `context rejection during repair preserves the parseable analysis`() = runBlocking {
+    @Test fun `context rejection during repair preserves the parseable analysis`() = runBlockingWithTimeout {
         var requests = 0
         val result = EntryPointFinder({
             if (++requests == 1) answer.copy(content = answer.content.replace("\"kind\": \"application\"", "\"kind\": \"frontend\""))
@@ -230,7 +230,7 @@ class EntryPointFinderTest {
         assertEquals(2, result.requestCount)
     }
 
-    @Test fun `rejects an answer with no usable analysis`() = runBlocking {
+    @Test fun `rejects an answer with no usable analysis`() = runBlockingWithTimeout {
         try {
             EntryPointFinder(FakeModel(Completion("{}"), Completion("{}"))::complete, setup(), emptyList(), EntryPointCache())
                 .find(emptyList())
@@ -240,7 +240,7 @@ class EntryPointFinderTest {
         }
     }
 
-    @Test fun `caps source ranges and enforces a total line budget`() = runBlocking {
+    @Test fun `caps source ranges and enforces a total line budget`() = runBlockingWithTimeout {
         val project = setup()
         val tool = ReadTool(project)
         val oversized = read("src/Main.kt").let { completion ->
@@ -252,7 +252,7 @@ class EntryPointFinderTest {
         assertTrue(model.requests[3].messages.last().content.contains("Source read budget reached"))
     }
 
-    @Test fun `caps source characters even for very long lines`() = runBlocking {
+    @Test fun `caps source characters even for very long lines`() = runBlockingWithTimeout {
         val project = setup().apply { contents["src/Util.kt"] = "x".repeat(500) }
         val tool = ReadTool(project)
         val model = FakeModel(read("src/Util.kt"), read("src/Main.kt"), answer)
@@ -263,7 +263,7 @@ class EntryPointFinderTest {
         assertFalse(first.contains("x".repeat(101)))
     }
 
-    @Test fun `search results and negative matches invalidate the whole answer on source changes`() = runBlocking {
+    @Test fun `search results and negative matches invalidate the whole answer on source changes`() = runBlockingWithTimeout {
         val project = setup()
         val cache = EntryPointCache()
         val search = object : ChatTool {
@@ -281,7 +281,7 @@ class EntryPointFinderTest {
         assertEquals(3, model.requests.size)
     }
 
-    @Test fun `search cache replays bounded queries without hashing unrelated files`() = runBlocking {
+    @Test fun `search cache replays bounded queries without hashing unrelated files`() = runBlockingWithTimeout {
         val project = setup().apply { (1..500).forEach { contents["docs/Doc$it.md"] = "documentation" } }
         val queries = mutableListOf<JsonObject>()
         val search = object : ChatTool {
@@ -304,7 +304,7 @@ class EntryPointFinderTest {
         assertFalse(project.identified.any { it.startsWith("docs/") || it == "src/Util.kt" })
     }
 
-    @Test fun `search and read output share the source line budget`() = runBlocking {
+    @Test fun `search and read output share the source line budget`() = runBlockingWithTimeout {
         val project = setup()
         val queries = mutableListOf<JsonObject>()
         val search = object : ChatTool {
@@ -323,7 +323,7 @@ class EntryPointFinderTest {
         assertTrue(model.requests[3].messages.last().content.contains("Source read budget reached"))
     }
 
-    @Test fun `search output consumes the shared character budget`() = runBlocking {
+    @Test fun `search output consumes the shared character budget`() = runBlockingWithTimeout {
         val search = object : ChatTool {
             override val definition = LlmTool(EntryPointFinder.SEARCH_TOOL, "search", JsonObject())
             override suspend fun call(arguments: JsonObject) = "src/Main.kt:3: " + "x".repeat(500)
@@ -338,7 +338,7 @@ class EntryPointFinderTest {
         assertFalse(model.requests[1].messages.last().content.contains("x".repeat(101)))
     }
 
-    @Test fun `hint line and reach changes and ignored file additions preserve a cached result`() = runBlocking {
+    @Test fun `hint line and reach changes and ignored file additions preserve a cached result`() = runBlockingWithTimeout {
         val project = setup()
         val hints = listOf(EntryPointHint("src/Main.kt", 3, "main", "reaches 2 functions"))
         val finder = EntryPointFinder(FakeModel(answer)::complete, project, emptyList(), EntryPointCache())
@@ -347,7 +347,7 @@ class EntryPointFinderTest {
         assertTrue(finder.find(listOf(hints.single().copy(line = 4, reason = "reaches 3 functions"))).cached)
     }
 
-    @Test fun `new visible launch files invalidate cached discovery`() = runBlocking {
+    @Test fun `new visible launch files invalidate cached discovery`() = runBlockingWithTimeout {
         val project = setup()
         val finder = EntryPointFinder(FakeModel(answer, answer)::complete, project, emptyList(), EntryPointCache())
         finder.find(emptyList())
@@ -355,7 +355,7 @@ class EntryPointFinderTest {
         assertFalse(finder.find(emptyList()).cached)
     }
 
-    @Test fun `drops nonexistent line locations and preserves model priority order`() = runBlocking {
+    @Test fun `drops nonexistent line locations and preserves model priority order`() = runBlockingWithTimeout {
         val reversed = answer.copy(content = answer.content.replace("\"confidence\": 0.9", "\"confidence\": 0.1")
             .replace("\"confidence\": 0}", "\"confidence\": 0.99}"))
         val result = EntryPointFinder(FakeModel(reversed)::complete, setup(), emptyList(), EntryPointCache()).find(emptyList())

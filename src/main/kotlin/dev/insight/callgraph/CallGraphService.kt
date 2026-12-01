@@ -70,6 +70,8 @@ class CallGraphService(private val project: Project, val scope: CoroutineScope) 
     private val log = logger<CallGraphService>()
     /** The last application graph and the [codeStamp] it was built at. */
     @Volatile private var latestProject: Pair<Long, CallGraphResult>? = null
+    /** Incremental resolution snapshot from the last consistent application graph build. */
+    @Volatile private var latestSnapshot: ProjectGraphSnapshot? = null
     /** Serializes application graph builds, so concurrent callers of [currentProject] share one build. */
     private val building = Mutex()
 
@@ -83,18 +85,25 @@ class CallGraphService(private val project: Project, val scope: CoroutineScope) 
             log.info("Building application graph for ${project.name}")
             try {
                 withTextProgress(stage) { report ->
+                    var builtSnapshot: ProjectGraphSnapshot? = null
                     val (stamp, result) = buildAtStableStamp(::codeStamp, pause = { delay(SETTLE_MS) }, retrying = {
                         stage = "Code changed during the build; waiting for edits to settle"
                         report(stage)
                         log.info(stage)
                     }) {
-                        ProjectGraphAnalyzer.buildInSteps(project, {
-                            stage = it
-                            report(it)
-                            log.debug(it)
-                        })
+                        ProjectGraphAnalyzer.buildInSteps(
+                            project,
+                            progress = {
+                                stage = it
+                                report(it)
+                                log.debug(it)
+                            },
+                            previous = latestSnapshot,
+                            onSnapshot = { builtSnapshot = it },
+                        )
                     }
                     latestProject = stamp to result
+                    if (codeStamp() == stamp) latestSnapshot = builtSnapshot
                     result
                 }.also {
                     log.info("Built application graph: ${it.graph.nodes.size} symbols, ${it.graph.edges.size} edges in ${(System.nanoTime() - started) / 1_000_000} ms")

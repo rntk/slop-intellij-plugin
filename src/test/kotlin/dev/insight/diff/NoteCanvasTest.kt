@@ -265,7 +265,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
             val position = Point(page.viewport.viewPosition)
             canvas.showNotes(CanvasState(listOf(longNote.copy(text = longNote.text + "Updated."))))
             layoutTree(canvas)
-            com.intellij.testFramework.PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+            com.intellij.testFramework.PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
             val refreshed = canvas.tabs.selectedComponent as javax.swing.JScrollPane
             assertEquals(position, refreshed.viewport.viewPosition)
         } finally { canvas.dispose() }
@@ -377,7 +377,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
             canvas.showNotes(CanvasState(emptyList(), topics = TopicsCard(topics, ReviewSummaries(buildSummaryTree(files)), false)))
             fun settle() {
                 layoutTree(canvas)
-                com.intellij.testFramework.PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+                com.intellij.testFramework.PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
                 layoutTree(canvas)
             }
             fun button(name: String) = descendants(canvas).single { it.name == name } as javax.swing.JButton
@@ -436,7 +436,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
             fun panel() = descendants(canvas).filterIsInstance<ChangeTopicsPanel>().single()
             fun settle() {
                 layoutTree(canvas)
-                com.intellij.testFramework.PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+                com.intellij.testFramework.PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
                 layoutTree(canvas)
             }
             fun click() {
@@ -531,7 +531,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
             canvas.showNotes(CanvasState(emptyList(), topics = TopicsCard(topics, ReviewSummaries(buildSummaryTree(files)), false)))
             fun settle() {
                 layoutTree(canvas)
-                com.intellij.testFramework.PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+                com.intellij.testFramework.PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
                 layoutTree(canvas)
             }
             fun panel() = descendants(canvas).filterIsInstance<ChangeTopicsPanel>().single()
@@ -578,7 +578,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
             canvas.showNotes(CanvasState(emptyList(), topics = TopicsCard(topics, ReviewSummaries(buildSummaryTree(files)), false)))
             fun settle() {
                 layoutTree(canvas)
-                com.intellij.testFramework.PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+                com.intellij.testFramework.PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
                 layoutTree(canvas)
             }
             fun panel() = descendants(canvas).filterIsInstance<ChangeTopicsPanel>().single()
@@ -1414,17 +1414,15 @@ class NoteCanvasTest : BasePlatformTestCase() {
         try {
             canvas.showNotes(cards, DiffCanvasContent(diffs = listOf(file)))
             val viewer = descendants(canvas).filterIsInstance<DiffFileEditor>().single()
-            val switchTool = com.intellij.diff.impl.DiffRequestProcessor::class.java
-                .getDeclaredMethod("switchToDiffTool", com.intellij.diff.DiffTool::class.java).apply { isAccessible = true }
-            switchTool.invoke(viewer.panel, com.intellij.diff.tools.simple.SimpleDiffTool.INSTANCE)
-            com.intellij.testFramework.PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+            viewer.panel.switchToDiffTool(com.intellij.diff.tools.simple.SimpleDiffTool.INSTANCE)
+            com.intellij.testFramework.PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
             run {
                 val expectedFontSize = viewer.editors.first().colorsScheme.editorFontSize2D
                 val cardBounds = canvas.components.single().bounds
                 for (tool in listOf(com.intellij.diff.tools.fragmented.UnifiedDiffTool.INSTANCE, com.intellij.diff.tools.simple.SimpleDiffTool.INSTANCE)) {
                     val previousEditors = viewer.editors
-                    switchTool.invoke(viewer.panel, tool)
-                    com.intellij.testFramework.PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+                    viewer.panel.switchToDiffTool(tool)
+                    com.intellij.testFramework.PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
                     val editors = viewer.editors
                     assertEquals(if (tool is com.intellij.diff.tools.fragmented.UnifiedDiffTool) 1 else 2, editors.size)
                     assertTrue(previousEditors.all { it.isDisposed })
@@ -1487,10 +1485,8 @@ class NoteCanvasTest : BasePlatformTestCase() {
             val viewerA = diffViewers.single { it.file == fileA }
             val viewerB = diffViewers.single { it.file == fileB }
             // This assertion inspects one document per side, independent of the persisted viewer preference.
-            val switchTool = com.intellij.diff.impl.DiffRequestProcessor::class.java
-                .getDeclaredMethod("switchToDiffTool", com.intellij.diff.DiffTool::class.java).apply { isAccessible = true }
-            switchTool.invoke(viewerA.panel, com.intellij.diff.tools.simple.SimpleDiffTool.INSTANCE)
-            com.intellij.testFramework.PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+            viewerA.panel.switchToDiffTool(com.intellij.diff.tools.simple.SimpleDiffTool.INSTANCE)
+            com.intellij.testFramework.PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
             assertTrue(viewerA.editors.isNotEmpty() && viewerA.editors.all { it.isViewer })
             assertEquals(setOf("val a = 1\n", "val a = 2\n"), viewerA.editors.map { it.document.text }.toSet())
 

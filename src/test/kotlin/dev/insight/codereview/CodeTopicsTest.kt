@@ -8,7 +8,7 @@ import dev.insight.review.ReviewTopicGenerator
 import dev.insight.review.ReviewTopics
 import dev.insight.review.SummaryKind
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -57,7 +57,7 @@ class CodeTopicsTest {
         assertEquals(listOf("path", "lines", "summary", "excerpt", "excerpt_cut_at_line"), full.fields.keys.toList())
     }
 
-    @Test fun `the generator classifies every file four at a time with the code prompt`() = runBlocking {
+    @Test fun `the generator classifies every file four at a time with the code prompt`() = runBlockingWithTimeout {
         val files = (1..24).map { codeFile("src/f$it/F$it.kt", "class F$it\n") }
         val snapshot = codeSnapshot(*files.toTypedArray())
         var current = ReviewTopics(snapshot.files)

@@ -6,6 +6,8 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
@@ -18,6 +20,7 @@ import com.intellij.ui.tabs.JBTabsFactory
 import com.intellij.ui.tabs.TabInfo
 import com.intellij.ui.tabs.TabsListener
 import com.intellij.ui.treeStructure.Tree
+import com.intellij.xml.util.XmlStringUtil
 import dev.insight.InsightBundle
 import dev.insight.core.ProjectOpenedSignal
 import dev.insight.review.ChatFocus
@@ -28,14 +31,12 @@ import java.awt.event.MouseEvent
 import javax.swing.AbstractAction
 import javax.swing.JComponent
 import javax.swing.KeyStroke
-import javax.swing.SwingUtilities
 import javax.swing.tree.DefaultMutableTreeNode
 
 /**
  * The review tabs of a panel: adding, renaming, selecting and closing them, To Chat, and the navigation between the hub, the
  * Start page and the tool window. The tabs strip lives on the [hub] in the editor area; the tool window ([pages]) holds only
- * the selected tab's chat and stays hidden until the chat is asked for. Showing the tool window any other way, such as with
- * its stripe button, opens the hub instead and hides the window again. [create] makes a tab for a scope (null: everything)
+ * the selected tab's chat. Showing the tool window from its stripe button also opens the hub. [create] makes a tab for a scope (null: everything)
  * and chat focus; [prepare] brings a new tab up to date with the panel's snapshot.
  */
 internal class ReviewTabsController<T : ReviewTab<*, *>>(
@@ -59,7 +60,7 @@ internal class ReviewTabsController<T : ReviewTab<*, *>>(
     private var disposed = false
     private var readyToOpenCanvas = startupReady
     private var selectingFromCanvas = false
-    /** Activations of the tool window to show a chat that have not shown it yet; such a show keeps the window open. */
+    /** Pending chat activations, which preserve the open editor view. */
     private var chatActivations = 0
     private val tabs = JBTabsFactory.createTabs(project, this).apply {
         presentation.isHideTabs = false
@@ -103,7 +104,7 @@ internal class ReviewTabsController<T : ReviewTab<*, *>>(
                     InsightBundle.message("dialog.review.tab.rename.title"),
                     null, info.text, null)?.trim()?.takeIf { it.isNotEmpty() } ?: return
                 info.setText(renamed)
-                info.setTooltipText("$renamed · Double-click to rename")
+                updateTabTooltip(info)
                 showSelectedChat()
                 tabOf(info)?.rename(renamed)
             }
@@ -111,20 +112,15 @@ internal class ReviewTabsController<T : ReviewTab<*, *>>(
         project.messageBus.connect(this).subscribe(ToolWindowManagerListener.TOPIC, object : ToolWindowManagerListener {
             override fun toolWindowShown(toolWindow: ToolWindow) {
                 if (toolWindow.id != toolWindowId || disposed || selectingFromCanvas || chatActivations > 0) return
-                // Not a request for the chat: the stripe button or the Tools action leads to the hub, and the panel stays hidden.
                 if (readyToOpenCanvas) openDefault(true)
-                toolWindow.hide()
             }
         })
         if (!readyToOpenCanvas) {
             project.service<ProjectOpenedSignal>().runAfterOpened(this) {
-                val open = Runnable {
-                    if (!disposed) {
-                        readyToOpenCanvas = true
-                        openDefault()
-                    }
-                }
-                if (SwingUtilities.isEventDispatchThread()) open.run() else SwingUtilities.invokeLater(open)
+                ApplicationManager.getApplication().invokeLater({
+                    readyToOpenCanvas = true
+                    openDefault()
+                }, ModalityState.nonModal()) { disposed || project.isDisposed }
             }
         }
     }
@@ -170,7 +166,7 @@ internal class ReviewTabsController<T : ReviewTab<*, *>>(
         activateChat()
     }
 
-    /** Activates the tool window to show the selected tab's chat, which the shown-window listener leaves open. */
+    /** Activates the selected tab's chat while preserving the open editor view. */
     private fun activateChat() {
         ToolWindowManager.getInstance(project).getToolWindow(toolWindowId)?.let { window ->
             // Activation may show the window asynchronously, after the tab-selection guard has been released.
@@ -206,7 +202,7 @@ internal class ReviewTabsController<T : ReviewTab<*, *>>(
         reviewTabs += tab
         if (frozen != null) frozenTabs += tab
         (frozen?.prepare ?: prepare)(tab)
-        val info = TabInfo(tab).setText(name).setTooltipText("$name · Double-click to rename")
+        val info = TabInfo(tab).setText(name)
         tab.rename(name)
         tab.onOpenSource = { start?.open(true) }
         tab.onOpenChat = { showChat(tab) }
@@ -223,11 +219,17 @@ internal class ReviewTabsController<T : ReviewTab<*, *>>(
             override fun actionPerformed(e: AnActionEvent) { close(info) }
         }), actionPlace)
         tabs.addTab(info)
+        updateTabTooltip(info)
         tabs.select(info, false)
         showSelectedChat()
         // The panel adds the first tab as it is created, when its tool window is first shown: the review starts on the hub.
         if (number == 1 && readyToOpenCanvas) openDefault()
         return tab
+    }
+
+    private fun updateTabTooltip(info: TabInfo) {
+        val label = tabs.getTabLabel(info) as? JComponent ?: return
+        label.toolTipText = "<html>${XmlStringUtil.escapeString(info.text)} · Double-click to rename</html>"
     }
 
     private fun close(info: TabInfo) {

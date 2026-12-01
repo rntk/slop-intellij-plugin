@@ -8,7 +8,7 @@ import dev.insight.llm.FinishReason
 import dev.insight.llm.LlmMessage
 import dev.insight.llm.LlmTool
 import dev.insight.llm.LlmToolCall
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -32,7 +32,7 @@ class ToolRegistryTest {
         .register("reading project files", readFile, searchText)
         .register("showing code on the canvas", openCard, showCard)
 
-    private fun ToolSet.search(json: String) = runBlocking { get(SEARCH_TOOLS)!!.call(args(json)) }
+    private fun ToolSet.search(json: String) = runBlockingWithTimeout { get(SEARCH_TOOLS)!!.call(args(json)) }
 
     @Test fun `search ranks names above descriptions, matches word forms and skips excluded tools`() {
         assertEquals(listOf("open_card", "show_card"), registry.search("opening cards").map { it.definition.name })
@@ -85,7 +85,7 @@ class ToolRegistryTest {
         assertThrows(IllegalArgumentException::class.java) { ToolSet(listOf(readFile, readFile)) }
     }
 
-    @Test fun `the runner advertises loaded tools from the next request and loads a registered tool called early`() = runBlocking {
+    @Test fun `the runner advertises loaded tools from the next request and loads a registered tool called early`() = runBlockingWithTimeout {
         val requests = mutableListOf<CompletionRequest>()
         val script = ArrayDeque(listOf(
             Completion("", toolCalls = listOf(LlmToolCall("1", SEARCH_TOOLS, args("""{"query":"open a card"}"""))), finishReason = FinishReason.TOOL_CALLS),
@@ -119,14 +119,14 @@ class ToolRegistryTest {
         assertEquals(listOf(SEARCH_TOOLS, "show_card"), requests[1].tools.map { it.name })
     }
 
-    @Test fun `tools loaded by search cannot execute in the same batch`() = runBlocking {
+    @Test fun `tools loaded by search cannot execute in the same batch`() = runBlockingWithTimeout {
         assertUnadvertisedBatch(listOf(
             LlmToolCall("search", SEARCH_TOOLS, args("""{"query":"open_card"}""")),
             LlmToolCall("early", "open_card", JsonObject()),
         ), failedCalls = 1)
     }
 
-    @Test fun `repeated early calls cannot execute until their schema is advertised`() = runBlocking {
+    @Test fun `repeated early calls cannot execute until their schema is advertised`() = runBlockingWithTimeout {
         assertUnadvertisedBatch(listOf(
             LlmToolCall("early1", "open_card", JsonObject()),
             LlmToolCall("early2", "open_card", JsonObject()),

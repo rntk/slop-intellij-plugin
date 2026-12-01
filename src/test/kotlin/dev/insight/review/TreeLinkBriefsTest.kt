@@ -7,7 +7,7 @@ import dev.insight.llm.LlmProtocolException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import kotlinx.coroutines.yield
 import org.junit.Assert.*
 import org.junit.Test
@@ -24,7 +24,7 @@ class TreeLinkBriefsTest {
         assertFalse(long.contains('\n'))
     }
 
-    @Test fun `link brief sends the connection evidence and returns one line`() = runBlocking {
+    @Test fun `link brief sends the connection evidence and returns one line`() = runBlockingWithTimeout {
         var request: CompletionRequest? = null
         val site = TreeConnectionSite(5, 2, listOf(TreeConnectionOccurrence(RelationKind.CALL, 5, 2,
             CodeSnippet(5, 5, listOf("api.run()")), CodeSnippet(2, 2, listOf("fun run() {}")))))
@@ -39,7 +39,7 @@ class TreeLinkBriefsTest {
         assertTrue(user.contains("5| api.run()"))
     }
 
-    @Test fun `blank link replies fail`() = runBlocking {
+    @Test fun `blank link replies fail`() = runBlockingWithTimeout {
         try {
             TreeBriefer({ Completion(" - \n") }, emptyList()).link("Client.kt", "Api.kt", TreeConnectionSite(1, 1))
             fail("Expected a protocol error")
@@ -48,7 +48,7 @@ class TreeLinkBriefsTest {
         }
     }
 
-    @Test fun `briefs every link and the file, reporting progress and isolating failures`() = runBlocking {
+    @Test fun `briefs every link and the file, reporting progress and isolating failures`() = runBlockingWithTimeout {
         val incoming = TreeConnectionSite(1, 1)
         val outgoing = TreeConnectionSite(2, 2)
         val broken = TreeConnectionSite(3, 3)
@@ -91,7 +91,7 @@ class TreeLinkBriefsTest {
         assertEquals(done, updates.last())
     }
 
-    @Test fun `briefs only links to files that pass the filter`() = runBlocking {
+    @Test fun `briefs only links to files that pass the filter`() = runBlockingWithTimeout {
         val connections = TreeFileConnections(
             incoming = mapOf("Client.kt" to TreeConnectionSite(1, 1), "Hidden.kt" to TreeConnectionSite(2, 2)),
             outgoing = mapOf("Model.kt" to TreeConnectionSite(3, 3), "Folded.kt" to TreeConnectionSite(4, 4)),
@@ -131,7 +131,7 @@ class TreeLinkBriefsTest {
         assertTrue(TreeBriefs.pending("Api.kt").requested)
     }
 
-    @Test fun `callers asking at once share one call and its result`() = runBlocking {
+    @Test fun `callers asking at once share one call and its result`() = runBlockingWithTimeout {
         val calls = SharedCalls<TreeConnectionSite, String>(this)
         val site = TreeConnectionSite(1, 1)
         val reply = CompletableDeferred<String>()
@@ -147,7 +147,7 @@ class TreeLinkBriefsTest {
         assertEquals("again", calls.await(site) { "again" })
     }
 
-    @Test fun `a shared call outlives a cancelled caller and stops with the last one`() = runBlocking {
+    @Test fun `a shared call outlives a cancelled caller and stops with the last one`() = runBlockingWithTimeout {
         val calls = SharedCalls<TreeConnectionSite, String>(this)
         val site = TreeConnectionSite(1, 1)
         val reply = CompletableDeferred<String>()
@@ -172,7 +172,7 @@ class TreeLinkBriefsTest {
         assertTrue(cancelled)
     }
 
-    @Test fun `occurrence brief sends only that occurrence with numbered snippets`() = runBlocking {
+    @Test fun `occurrence brief sends only that occurrence with numbered snippets`() = runBlockingWithTimeout {
         var request: CompletionRequest? = null
         val site = TreeConnectionSite(12, 4, listOf(
             TreeConnectionOccurrence(RelationKind.IMPORT, 2, null),
@@ -206,7 +206,7 @@ class TreeLinkBriefsTest {
         assertTrue(evidence.contains("12| service.execute()"))
     }
 
-    @Test fun `connection briefs reuse stored briefs and write only the missing ones`() = runBlocking {
+    @Test fun `connection briefs reuse stored briefs and write only the missing ones`() = runBlockingWithTimeout {
         val site = TreeConnectionSite(1, 1, List(3) { TreeConnectionOccurrence(RelationKind.CALL, it + 1, 1) })
             .apply { brief = "uses the target"; occurrenceBriefs[1] = "second" }
         val written = mutableListOf<Int>()
@@ -230,7 +230,7 @@ class TreeLinkBriefsTest {
         assertFalse(done.complete)
     }
 
-    @Test fun `a single occurrence link needs only the link brief`() = runBlocking {
+    @Test fun `a single occurrence link needs only the link brief`() = runBlockingWithTimeout {
         val site = TreeConnectionSite(1, 1, listOf(TreeConnectionOccurrence(RelationKind.CALL, 1, 1)))
         val done = briefTreeConnection(site, 1,
             briefLink = { "calls it".also { site.brief = it } },

@@ -4,7 +4,8 @@ import com.intellij.openapi.ui.ComboBox
 import com.intellij.ui.components.JBTextArea
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
-import com.intellij.openapi.application.ReadAction
+import com.intellij.openapi.application.asContextElement
+import com.intellij.openapi.application.readAction
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.editor.EditorFactory
@@ -20,6 +21,7 @@ import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.UserDataHolderBase
 import com.intellij.openapi.vfs.VirtualFile
+import dev.insight.core.openInEditor
 import dev.insight.knowledge.ide.ProjectPaths
 import com.intellij.testFramework.LightVirtualFile
 import com.intellij.ui.JBColor
@@ -32,6 +34,11 @@ import java.awt.Dimension
 import java.awt.FlowLayout
 import java.awt.Rectangle
 import java.beans.PropertyChangeListener
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.swing.*
 
 /** One visit in a reading chain. Lines are 0-based and inclusive; repeated files remain separate visits. */
@@ -48,7 +55,7 @@ internal class SourceChainFile(val locations: List<SourceChainLocation>, title: 
 }
 
 internal fun openSourceChain(project: Project, locations: List<SourceChainLocation>, title: String) {
-    if (locations.isNotEmpty()) FileEditorManager.getInstance(project).openFile(SourceChainFile(locations, title), true)
+    if (locations.isNotEmpty()) SourceChainFile(locations, title).openInEditor(project)
 }
 
 class SourceChainEditorProvider : FileEditorProvider, DumbAware {
@@ -82,6 +89,7 @@ private class SourceChainEditor(private val project: Project, private val file: 
         add(scroll, BorderLayout.CENTER)
     }
     private var disposed = false
+    private val scope = uiCoroutineScope(project)
 
     init {
         panes.forEach(columns::add)
@@ -115,10 +123,14 @@ private class SourceChainEditor(private val project: Project, private val file: 
         }
     }
 
-    private fun resolve(location: SourceChainLocation): VirtualFile? = location.file?.takeIf { it.isValid && !it.isDirectory }
+    private fun cachedFile(location: SourceChainLocation): VirtualFile? = location.file?.takeIf { it.isValid && !it.isDirectory }
+
+    private suspend fun resolveAsync(location: SourceChainLocation): VirtualFile? = cachedFile(location)
         ?: location.path.takeIf { it.isNotBlank() }?.let { path ->
-            ReadAction.compute<VirtualFile?, RuntimeException> {
-                ProjectPaths.findRelativeOrAbsolute(project, path)?.takeUnless { it.isDirectory }
+            withContext(Dispatchers.IO) {
+                readAction {
+                    ProjectPaths.findRelativeOrAbsolute(project, path)?.takeUnless { it.isDirectory }
+                }
             }
         }
 
@@ -126,6 +138,7 @@ private class SourceChainEditor(private val project: Project, private val file: 
         private val body = JPanel(BorderLayout())
         private var editor: Editor? = null
         private var loaded = false
+        private var loadJob: Job? = null
         private var verticalOffset: Int? = null
         private var horizontalOffset = 0
         private var focusRequested = false
@@ -139,8 +152,16 @@ private class SourceChainEditor(private val project: Project, private val file: 
                 add(JLabel("${index + 1}. ${step.title}"), BorderLayout.NORTH)
                 add(JLabel("${step.path}:${step.line + 1}").apply { toolTipText = text }, BorderLayout.CENTER)
                 add(ActionLink("Source") {
-                    resolve(step)?.let { target ->
-                        OpenFileDescriptor(project, target, maxOf(0, step.line), 0).navigate(true)
+                    val immediate = cachedFile(step)
+                    if (immediate != null) {
+                        OpenFileDescriptor(project, immediate, maxOf(0, step.line), 0).navigate(true)
+                    } else {
+                        scope.launch(ModalityState.any().asContextElement()) {
+                            val target = resolveAsync(step)
+                            if (!disposed && !project.isDisposed && target != null) {
+                                OpenFileDescriptor(project, target, maxOf(0, step.line), 0).navigate(true)
+                            }
+                        }
                     }
                 }, BorderLayout.SOUTH)
             }
@@ -164,8 +185,39 @@ private class SourceChainEditor(private val project: Project, private val file: 
             if (loaded) return
             loaded = true
             focusRequested = false
-            val target = resolve(step)
-            val document = target?.let { ReadAction.compute<Document?, Throwable> { FileDocumentManager.getInstance().getDocument(it) } }
+            val immediateFile = cachedFile(step)
+            val cachedDocument = immediateFile?.let { FileDocumentManager.getInstance().getCachedDocument(it) }
+            if (immediateFile != null && cachedDocument != null) {
+                attachDocument(immediateFile, cachedDocument)
+                return
+            }
+            if (immediateFile == null && step.path.isBlank()) {
+                attachDocument(null, null)
+                return
+            }
+            body.removeAll()
+            body.add(JLabel("Loading source…"))
+            body.revalidate()
+            body.repaint()
+            loadJob?.cancel()
+            loadJob = scope.launch(ModalityState.any().asContextElement()) {
+                val target = immediateFile ?: resolveAsync(step)
+                val document = target?.let { vf ->
+                    withContext(Dispatchers.IO) {
+                        readAction { if (!vf.isValid || vf.isDirectory) null else FileDocumentManager.getInstance().getDocument(vf) }
+                    }
+                }
+                if (!disposed && loaded && !project.isDisposed) {
+                    runOnEdtWithWriteIntent {
+                        if (!disposed && loaded && !project.isDisposed && editor == null) {
+                            attachDocument(target, document)
+                        }
+                    }
+                }
+            }
+        }
+
+        private fun attachDocument(target: VirtualFile?, document: Document?) {
             body.removeAll()
             if (target == null || document == null) {
                 body.add(JLabel("Source is no longer available."))
@@ -208,8 +260,8 @@ private class SourceChainEditor(private val project: Project, private val file: 
         }
 
         fun focusLocation() {
-            val viewer = editor ?: return
             focusRequested = true
+            val viewer = editor ?: return
             val lineCount = viewer.document.lineCount
             if (lineCount == 0) viewer.caretModel.moveToOffset(0)
             else viewer.caretModel.moveToLogicalPosition(LogicalPosition(step.line.coerceIn(0, lineCount - 1), 0))
@@ -217,6 +269,8 @@ private class SourceChainEditor(private val project: Project, private val file: 
         }
 
         fun release() {
+            loadJob?.cancel()
+            loadJob = null
             editor?.let { viewer ->
                 verticalOffset = viewer.scrollingModel.verticalScrollOffset
                 horizontalOffset = viewer.scrollingModel.horizontalScrollOffset
@@ -239,6 +293,7 @@ private class SourceChainEditor(private val project: Project, private val file: 
     override fun removePropertyChangeListener(listener: PropertyChangeListener) = Unit
     override fun dispose() {
         disposed = true
+        scope.cancel()
         runOnEdtWithWriteIntent { panes.forEach { it.release() } }
     }
 }

@@ -211,7 +211,7 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
             assertEquals("Existing block B keeps its position", startB, blocks(tab.canvas).single { it.block.path == "src/B.kt" }.location)
 
             // Removing the added card via its menu removes it from the wall, then symbol link adds it back.
-            val removeItem = helperBlock.buildMenu().components.filterIsInstance<JMenuItem>().single { it.text == "Remove from wall" }
+            val removeItem = helperBlock.buildMenu().components.filterIsInstance<JMenuItem>().single { it.text == "Remove from Wall" }
             removeItem.doClick()
             assertEquals(setOf("src/A.kt", "src/B.kt"), blocks(tab.canvas).map { it.block.path }.toSet())
 
@@ -499,7 +499,7 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
             assertTrue("Loaded target block should become active", loaded4.active)
             assertEquals(setOf(3), loaded4.highlightedRows())
             assertTrue("Base-scope file must not be marked as an external added card",
-                loaded4.buildMenu().components.filterIsInstance<JMenuItem>().none { it.text == "Remove from wall" })
+                loaded4.buildMenu().components.filterIsInstance<JMenuItem>().none { it.text == "Remove from Wall" })
         } finally {
             Disposer.dispose(wall)
         }
@@ -782,6 +782,9 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
             assertEquals(listOf(3, 10), chosenCands.map { it.line }.sorted())
 
             onChosen!!(chosenCands.maxBy { it.line })
+            PlatformTestUtil.waitWithEventsDispatching("Chosen declaration should open in editor", {
+                FileEditorManager.getInstance(project).selectedTextEditor != null
+            }, 10)
             val editor = FileEditorManager.getInstance(project).selectedTextEditor
             assertNotNull("Chosen declaration should open in editor", editor)
             assertEquals("Big.kt", FileEditorManager.getInstance(project).selectedFiles.single().name)
@@ -790,6 +793,74 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
             FileEditorManager.getInstance(project).let { mgr -> mgr.openFiles.forEach(mgr::closeFile) }
             Disposer.dispose(wall)
             scope.cancel()
+        }
+    }
+
+    fun `test rich summary layout and paint does not re-invalidate scroll pane`() {
+        val aText = "fun alpha() = 1\nfun secondLine() = 2\n"
+        val aVf = myFixture.addFileToProject("src/A.kt", aText).virtualFile
+        val diffA = ReviewFile("src/A.kt", aVf.path, null, "modified",
+            "@@ -1,2 +1,2 @@\n-fun alpha() = 0\n+fun alpha() = 1\n fun secondLine() = 2\n", "a",
+            before = "fun alpha() = 0\nfun secondLine() = 2\n", after = aText)
+
+        val tab = DiffReviewTab(project, null, { emptyList() }, {})
+        try {
+            tab.update(ReviewSnapshot(listOf(diffA), emptyList()))
+            val tree = tab.state.summaries.tree
+            val aId = tree.nodes.single { it.kind == SummaryKind.FILE && it.path == "src/A.kt" }.id
+            val initialSummary =
+                "See `L1` and `L2` in this file: this summary is intentionally long enough to wrap across multiple lines inside the card header band so FlowView lays out wrapped rows."
+            tab.state.summarize(tab.state.revision, mapOf(aId to initialSummary))
+            tab.update(ReviewSnapshot(listOf(diffA), emptyList()))
+            chooseView(tab, "Diffs wall")
+
+            val surface = surfaceOf(tab.canvas)
+            val scrollPane = javax.swing.SwingUtilities.getAncestorOfClass(JScrollPane::class.java, surface) as JScrollPane
+            scrollPane.setSize(1400, 900)
+            layoutTree(scrollPane)
+
+            val blockA = blocks(tab.canvas).single { it.block.path == "src/A.kt" }
+            clickSummaryToggle(blockA)
+            assertTrue(blockA.showsSummary)
+            val summaryPane = blockA.summaryTextPane!!
+            waitForLinks(summaryPane) { pane ->
+                pane.document.length > 0 && pane.renderedLinks.any { it.contextual && it.primaryPath == "src/A.kt" }
+            }
+
+            scrollPane.validate()
+            layoutTree(scrollPane)
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+            scrollPane.validate()
+            layoutTree(scrollPane)
+
+            assertTrue("summaryPane should be valid after initial layout", summaryPane.isValid)
+            assertTrue("blockA should be valid after initial layout", blockA.isValid)
+            assertTrue("scrollPane should be valid after initial layout", scrollPane.isValid)
+
+            repeat(2) { cycle ->
+                surface.preferredSize
+                assertTrue("summaryPane remained valid after preferredSize cycle $cycle", summaryPane.isValid)
+                assertTrue("blockA remained valid after preferredSize cycle $cycle", blockA.isValid)
+                assertTrue("scrollPane remained valid after preferredSize cycle $cycle", scrollPane.isValid)
+
+                paintBlock(blockA)
+                assertTrue("summaryPane remained valid after paint cycle $cycle", summaryPane.isValid)
+                assertTrue("blockA remained valid after paint cycle $cycle", blockA.isValid)
+                assertTrue("scrollPane remained valid after paint cycle $cycle", scrollPane.isValid)
+            }
+
+            val initialHeight = blockA.summaryHeight
+            val longerSummary = List(6) { idx ->
+                "Paragraph ${idx + 1}: see `L1` and `L2` for extended explanation that wraps across multiple lines inside the summary band."
+            }.joinToString("\n\n")
+            tab.state.summarize(tab.state.revision, mapOf(aId to longerSummary))
+            tab.update(ReviewSnapshot(listOf(diffA), emptyList()))
+            waitForLinks(summaryPane) { pane ->
+                pane.markdown == longerSummary && blockA.summaryHeight > initialHeight
+            }
+            assertTrue("Summary height should grow after longer summary renders", blockA.summaryHeight > initialHeight)
+        } finally {
+            Disposer.dispose(tab)
         }
     }
 

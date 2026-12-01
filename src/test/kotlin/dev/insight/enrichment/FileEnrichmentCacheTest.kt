@@ -1,6 +1,6 @@
 package dev.insight.enrichment
 
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -28,7 +28,7 @@ class FileEnrichmentCacheTest {
         domain = ChoiceValue("billing", mapOf("billing" to 0.6, "none" to 0.4), 0.8),
     )
 
-    @Test fun `round trips nodes edges and texts`() = runBlocking {
+    @Test fun `round trips nodes edges and texts`() = runBlockingWithTimeout {
         val cache = FileEnrichmentCache(path())
         cache.putNode("a", full)
         cache.putNode("b", NodeAnnotation())
@@ -52,14 +52,14 @@ class FileEnrichmentCacheTest {
         assertEquals(EdgeAnnotation(0.0, 0.0), cache.edge("e"))
     }
 
-    @Test fun `non finite numbers are stored as zero`() = runBlocking {
+    @Test fun `non finite numbers are stored as zero`() = runBlockingWithTimeout {
         val cache = FileEnrichmentCache(path())
         cache.putEdge("e", EdgeAnnotation(Double.NaN, Double.POSITIVE_INFINITY))
         cache.flush()
         assertEquals(EdgeAnnotation(0.0, 0.0), FileEnrichmentCache(path()).edge("e"))
     }
 
-    @Test fun `corrupt file starts empty and can be overwritten`() = runBlocking {
+    @Test fun `corrupt file starts empty and can be overwritten`() = runBlockingWithTimeout {
         Files.createDirectories(path().parent)
         Files.writeString(path(), "{ this is not json")
         val cache = FileEnrichmentCache(path())
@@ -77,7 +77,7 @@ class FileEnrichmentCacheTest {
         assertNull(cache.text("t"))
     }
 
-    @Test fun `flush without changes writes nothing and leaves no temp files`() = runBlocking {
+    @Test fun `flush without changes writes nothing and leaves no temp files`() = runBlockingWithTimeout {
         val cache = FileEnrichmentCache(path())
         cache.flush()
         assertEquals(false, Files.exists(path()))
@@ -87,7 +87,7 @@ class FileEnrichmentCacheTest {
         assertEquals(listOf("cache.json"), Files.list(path().parent).use { s -> s.map { it.fileName.toString() }.toList() })
     }
 
-    @Test fun `concurrent writers are all persisted`() = runBlocking {
+    @Test fun `concurrent writers are all persisted`() = runBlockingWithTimeout {
         val cache = FileEnrichmentCache(path())
         val executor = Executors.newFixedThreadPool(8) { task ->
             Thread(task, "cache-test-writer").apply { isDaemon = true }
@@ -96,7 +96,7 @@ class FileEnrichmentCacheTest {
             val writers = (0 until 8).map { t -> Callable {
                 repeat(50) {
                     cache.putEdge("$t-$it", EdgeAnnotation(it / 100.0, 0.5))
-                    if (it % 10 == 0) runBlocking { cache.flush() }
+                    if (it % 10 == 0) runBlockingWithTimeout { cache.flush() }
                 }
             } }
             // Bound the whole batch and propagate failures from every writer.

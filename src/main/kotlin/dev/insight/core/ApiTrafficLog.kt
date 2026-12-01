@@ -45,7 +45,15 @@ data class ApiExchange(
  * and URL query strings or user-info are never recorded.
  * Thread-safe; listeners run on the recording thread.
  */
-class ApiTrafficLog(val api: String, val file: Path? = null, private val maxEntries: Int = 500) {
+class ApiTrafficLog(
+    val api: String,
+    val file: Path? = null,
+    private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
+    private val recordingEnabled: () -> Boolean,
+) {
+    constructor(api: String, file: Path? = null, maxEntries: Int = DEFAULT_MAX_ENTRIES) :
+        this(api, file, maxEntries, { true })
+
     // Lock ordering: ioLock may acquire stateLock, never the reverse.
     private val stateLock = Any()
     private val ioLock = Any()
@@ -64,6 +72,9 @@ class ApiTrafficLog(val api: String, val file: Path? = null, private val maxEntr
     }
 
     fun entries(): List<ApiExchange> = snapshot
+
+    internal fun beginIfEnabled(request: HttpRequest, body: String, attempt: Int): ApiCall? =
+        if (recordingEnabled()) begin(request, body, attempt) else null
 
     /** Records an in-flight request; complete it with [ApiCall.respond] or [ApiCall.fail]. */
     fun begin(request: HttpRequest, body: String, attempt: Int): ApiCall {
@@ -169,6 +180,7 @@ class ApiTrafficLog(val api: String, val file: Path? = null, private val maxEntr
     }
 
     companion object {
+        private const val DEFAULT_MAX_ENTRIES = 500
         private val LOG = logger<ApiTrafficLog>()
         private val gson = GsonBuilder().disableHtmlEscaping().create()
         private val prettyGson = GsonBuilder().disableHtmlEscaping().setPrettyPrinting().serializeNulls().create()

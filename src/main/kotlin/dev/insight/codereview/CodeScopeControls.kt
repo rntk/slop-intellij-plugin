@@ -1,6 +1,5 @@
 package dev.insight.codereview
 
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
 import com.intellij.openapi.project.Project
@@ -9,6 +8,7 @@ import com.intellij.openapi.ui.TextFieldWithBrowseButton
 import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.JBUI
+import dev.insight.core.readSynchronously
 import java.awt.BorderLayout
 import java.awt.FlowLayout
 import java.awt.GridBagConstraints
@@ -101,7 +101,7 @@ internal class CodeScopeControls(
     fun apply() {
         val scope = try {
             val excludes = CodeExclusions.parse(excludeField.text)
-            ReadAction.compute<CodeScope, RuntimeException> { codeScope(project, field.text) }.copy(excludes = excludes)
+            readSynchronously { codeScope(project, field.text) }.copy(excludes = excludes)
         } catch (e: IllegalArgumentException) {
             LOG.debug("Invalid code review scope", e)
             onError(e.message ?: "Choose a project folder or file.")

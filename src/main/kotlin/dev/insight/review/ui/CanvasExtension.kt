@@ -3,8 +3,8 @@ package dev.insight.review.ui
 import com.intellij.openapi.Disposable
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ReviewedFiles
+import javax.swing.JComponent
 import javax.swing.JPanel
-import javax.swing.JSplitPane
 
 /**
  * A review's own canvas pages beside the shared notes, sources, summaries, topics and File view, and the summaries Diff mode.
@@ -42,5 +42,5 @@ internal interface CanvasExtension : Disposable {
 
 /** The content of the summaries Diff mode beside its file tree. */
 internal interface SummaryDiffView : Disposable {
-    fun withTree(width: Int, height: Int, treeWidth: Int?, rememberTreeWidth: (Int) -> Unit): JSplitPane
+    fun withTree(width: Int, height: Int, treeWidth: Int?, rememberTreeWidth: (Int) -> Unit): JComponent
 }

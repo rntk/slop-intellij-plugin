@@ -15,13 +15,13 @@ import dev.insight.llm.LlmRole
 import dev.insight.llm.LlmTool
 import dev.insight.llm.LlmToolCall
 import dev.insight.llm.ToolChoice
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.*
 import org.junit.Test
 import java.net.ConnectException
 
 class ToolChatRunnerTest {
-    @Test fun `provider window changes how much history is retained`() = runBlocking {
+    @Test fun `provider window changes how much history is retained`() = runBlockingWithTimeout {
         val messages = listOf(LlmMessage.system("policy"), LlmMessage.user("Earlier"),
             LlmMessage.assistant("x".repeat(3000)), LlmMessage.user("Current question"))
         for ((tokens, retained) in listOf(500 to false, 2000 to true)) {
@@ -35,7 +35,7 @@ class ToolChatRunnerTest {
         }
     }
 
-    @Test fun `local context rejection retries only when removable history exists`() = runBlocking {
+    @Test fun `local context rejection retries only when removable history exists`() = runBlockingWithTimeout {
         val requests = mutableListOf<CompletionRequest>()
         val result = ToolChatRunner({ request ->
             requests += request
@@ -79,7 +79,7 @@ class ToolChatRunnerTest {
         }
     }
 
-    @Test fun `follow-ups continue the turn a bounded number of times`() = runBlocking {
+    @Test fun `follow-ups continue the turn a bounded number of times`() = runBlockingWithTimeout {
         val model = FakeModel(Completion("First."), Completion(""), Completion("Third."))
         var checks = 0
         val result = ToolChatRunner(model::complete, listOf(EchoTool()), followUp = { checks++; "Not done yet." })
@@ -89,7 +89,7 @@ class ToolChatRunnerTest {
         assertEquals(listOf(LlmRole.USER, LlmRole.ASSISTANT, LlmRole.USER, LlmRole.USER), model.requests.last().messages.map { it.role })
     }
 
-    @Test fun `executes tool calls and returns the final answer`() = runBlocking {
+    @Test fun `executes tool calls and returns the final answer`() = runBlockingWithTimeout {
         val tool = EchoTool()
         val model = FakeModel(
             Completion("Let me check.", reasoning = "think", toolCalls = listOf(call("echo", """{"text":"a"}""", "x"), call("echo", """{"text":"b"}""")), finishReason = FinishReason.TOOL_CALLS),
@@ -115,7 +115,7 @@ class ToolChatRunnerTest {
         assertNull(model.requests[0].toolChoice)
     }
 
-    @Test fun `reports unknown tools, invalid arguments and tool failures to the model`() = runBlocking {
+    @Test fun `reports unknown tools, invalid arguments and tool failures to the model`() = runBlockingWithTimeout {
         val model = FakeModel(
             Completion("", toolCalls = listOf(call("missing"), call("echo"), call("echo", """{"text":"boom"}"""))),
             Completion("Sorry."),
@@ -130,7 +130,7 @@ class ToolChatRunnerTest {
         assertEquals("Error: the tool failed (exploded).", results[2])
     }
 
-    @Test fun `disables new tool calls after the round limit`() = runBlocking {
+    @Test fun `disables new tool calls after the round limit`() = runBlockingWithTimeout {
         val looping = Completion("", toolCalls = listOf(call("echo", """{"text":"again"}""")))
         val model = FakeModel(looping, looping, Completion("Final answer."))
         val result = ToolChatRunner(model::complete, listOf(EchoTool()), maxToolRounds = 2).run(listOf(LlmMessage.user("Hi")))
@@ -144,7 +144,7 @@ class ToolChatRunnerTest {
         assertEquals(listOf(LlmMessage.user("Hi")) + result.transcript, last.messages)
     }
 
-    @Test fun `default permits one hundred tool rounds before requesting a final answer`() = runBlocking {
+    @Test fun `default permits one hundred tool rounds before requesting a final answer`() = runBlockingWithTimeout {
         val tool = EchoTool()
         val looping = Completion("", toolCalls = listOf(call("echo", """{"text":"again"}""")))
         val model = FakeModel(*(List(100) { looping } + Completion("Done.")).toTypedArray())
@@ -160,7 +160,7 @@ class ToolChatRunnerTest {
         })
     }
 
-    @Test fun `retries with a user note when the server ignores tool choice`() = runBlocking {
+    @Test fun `retries with a user note when the server ignores tool choice`() = runBlockingWithTimeout {
         val tool = EchoTool()
         val looping = Completion("", toolCalls = listOf(call("echo", """{"text":"again"}""")))
         val model = FakeModel(looping, looping, Completion("Done."))
@@ -178,7 +178,7 @@ class ToolChatRunnerTest {
         assertTrue(retry.messages.last().content.contains("Answer now"))
     }
 
-    @Test fun `retries with a user note when the reply without tools is empty`() = runBlocking {
+    @Test fun `retries with a user note when the reply without tools is empty`() = runBlockingWithTimeout {
         val looping = Completion("", toolCalls = listOf(call("echo", """{"text":"again"}""")))
         val replies = ArrayDeque(listOf(looping, null, Completion("Done.")))
         val requests = mutableListOf<CompletionRequest>()
@@ -193,7 +193,7 @@ class ToolChatRunnerTest {
         assertTrue(requests.last().messages.last().content.contains("Answer now"))
     }
 
-    @Test fun `backend forwards an explicit larger tool round budget`() = runBlocking {
+    @Test fun `backend forwards an explicit larger tool round budget`() = runBlockingWithTimeout {
         val tool = EchoTool()
         val looping = Completion("", toolCalls = listOf(call("echo", """{"text":"again"}""")))
         val model = FakeModel(*(List(100) { looping } + Completion("Done.")).toTypedArray())
@@ -209,12 +209,12 @@ class ToolChatRunnerTest {
         val model = FakeModel(looping, looping, looping)
         val tool = EchoTool()
         assertThrows(LlmProtocolException::class.java) {
-            runBlocking { ToolChatRunner(model::complete, listOf(tool), maxToolRounds = 1).run(listOf(LlmMessage.user("Hi"))) }
+            runBlockingWithTimeout { ToolChatRunner(model::complete, listOf(tool), maxToolRounds = 1).run(listOf(LlmMessage.user("Hi"))) }
         }
         assertEquals(1, tool.received.size)
     }
 
-    @Test fun `truncates oversized tool results`() = runBlocking {
+    @Test fun `truncates oversized tool results`() = runBlockingWithTimeout {
         val model = FakeModel(Completion("", toolCalls = listOf(call("echo", """{"text":"${"x".repeat(50)}"}"""))), Completion("ok"))
         ToolChatRunner(model::complete, listOf(EchoTool()), maxToolResultChars = 10).run(listOf(LlmMessage.user("Hi")))
         assertEquals("echo: xxxx\n[Truncated 46 characters.]", model.requests[1].messages.last().content)
@@ -255,7 +255,7 @@ class ToolChatRunnerTest {
         assertEquals("short answer", kept.turns[1].content)
     }
 
-    @Test fun `backend sends system prompt, history and question, and marks truncated replies`() = runBlocking {
+    @Test fun `backend sends system prompt, history and question, and marks truncated replies`() = runBlockingWithTimeout {
         val model = FakeModel(Completion("Partial", finishReason = FinishReason.TRUNCATED))
         val backend = LlmChatBackend(model::complete, emptyList(), "SYSTEM")
         val reply = backend.reply(listOf(

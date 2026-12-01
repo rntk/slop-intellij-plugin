@@ -1,6 +1,8 @@
 package dev.insight.callgraph
 
+import dev.insight.InsightBundle
 import dev.insight.ui.AccessibleCanvas
+import com.intellij.ide.ui.UISettings
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.editorCodeFont
 import com.intellij.ui.JBColor
@@ -40,8 +42,8 @@ internal class CanvasReadingView(private val openSource: (CanvasLine) -> Unit) :
     init {
         isOpaque = true
         isFocusable = true
-        accessibleAs("Code reading view", "No code shown")
-        toolTipText = "Click a topic to focus it. Double-click source to open it. Drag to pan; Ctrl/Cmd + wheel to zoom."
+        accessibleAs(InsightBundle.message("reading.view.accessible.name"), InsightBundle.message("reading.view.empty"))
+        toolTipText = InsightBundle.message("reading.view.tooltip")
         addMouseListener(object : MouseAdapter() {
             override fun mousePressed(e: MouseEvent) {
                 requestFocusInWindow()
@@ -117,7 +119,7 @@ internal class CanvasReadingView(private val openSource: (CanvasLine) -> Unit) :
 
     /** Keeps the accessible description in step with the code and topics shown. */
     private fun describe() {
-        accessibleContext.accessibleDescription = data?.let { "Code grouped into ${it.topics.size} topics; Up and Down move between topics" } ?: "No code shown"
+        accessibleContext.accessibleDescription = data?.let { InsightBundle.message("reading.view.description", it.topics.size) } ?: InsightBundle.message("reading.view.empty")
     }
 
     private fun rebuild() {
@@ -136,7 +138,7 @@ internal class CanvasReadingView(private val openSource: (CanvasLine) -> Unit) :
         topicY = IntArray(value?.topics?.size ?: 0)
         value?.topics?.forEachIndexed { index, topic ->
             topicY[index] = if (summaryMode) y else unitY[topic.ranges.minOf { it.start }]
-            if (summaryMode) y += maxOf(JBUI.scale(100), JBUI.scale(52) + wrap(topic.summary.ifBlank { "No summary for this topic." }, JBUI.scale(480)).size * lineHeight) + JBUI.scale(12)
+            if (summaryMode) y += maxOf(JBUI.scale(100), JBUI.scale(52) + wrap(topic.summary.ifBlank { InsightBundle.message("reading.view.no.summary") }, JBUI.scale(480)).size * lineHeight) + JBUI.scale(12)
         }
         val groups = linkedMapOf<String, MutableList<Int>>()
         value?.topics?.forEachIndexed { index, topic ->
@@ -186,12 +188,12 @@ internal class CanvasReadingView(private val openSource: (CanvasLine) -> Unit) :
             g.color = background; g.fillRect(0, 0, width, height)
             g.scale(zoom, zoom)
             val visible = g.clipBounds ?: Rectangle(0, 0, preferredSize.width, preferredSize.height)
-            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+            UISettings.setupAntialiasing(g)
             g.font = font
             val value = data
             if (value == null) {
                 g.color = foreground
-                g.drawString("Choose a flow or open a function from the graph, then Generate canvas.", JBUI.scale(24), JBUI.scale(40))
+                g.drawString(InsightBundle.message("reading.view.no.data"), JBUI.scale(24), JBUI.scale(40))
                 return
             }
             val arc = JBUI.scale(8)
@@ -204,9 +206,9 @@ internal class CanvasReadingView(private val openSource: (CanvasLine) -> Unit) :
             g.color = foreground
             val headerY = JBUI.scale(24)
             for (level in 1..depth.coerceAtMost(value.topics.maxOfOrNull { it.path.split('>').size } ?: 1))
-                g.drawString("Topic level $level", JBUI.scale(16) + (level - 1) * JBUI.scale(180), headerY)
-            g.drawString(if (summaryMode) "Topic summaries" else "Flow source", centerX, headerY)
-            g.drawString(if (summaryMode) "Selected topic source" else "Selected topic summary", sideX, headerY)
+                g.drawString(InsightBundle.message("reading.view.header.level", level), JBUI.scale(16) + (level - 1) * JBUI.scale(180), headerY)
+            g.drawString(InsightBundle.message(if (summaryMode) "reading.view.header.summaries" else "reading.view.header.source"), centerX, headerY)
+            g.drawString(InsightBundle.message(if (summaryMode) "reading.view.header.selected.source" else "reading.view.header.selected.summary"), sideX, headerY)
             val cardPad = JBUI.scale(12)
             val cardInset = JBUI.scale(16)
             val cardTextX = JBUI.scale(10)
@@ -226,7 +228,7 @@ internal class CanvasReadingView(private val openSource: (CanvasLine) -> Unit) :
             if (summaryMode) value.topics.forEachIndexed { index, topic ->
                 val height = (topicY.getOrNull(index + 1) ?: (contentHeight - JBUI.scale(20))) - topicY[index] - JBUI.scale(12)
                 if (topicY[index] > visible.y + visible.height || topicY[index] + height < visible.y) return@forEachIndexed
-                val lines = wrap(topic.summary.ifBlank { "No summary for this topic." }, JBUI.scale(480))
+                val lines = wrap(topic.summary.ifBlank { InsightBundle.message("reading.view.no.summary") }, JBUI.scale(480))
                 box(Rectangle(centerX, topicY[index], centerWidth, minOf(height, maxOf(JBUI.scale(100), JBUI.scale(52) + lines.size * lineHeight))), index == selectedTopic)
                 g.color = accent; g.drawString(topic.path.substringAfterLast('>'), centerX + JBUI.scale(14), topicY[index] + JBUI.scale(22))
                 g.color = foreground
@@ -244,7 +246,7 @@ internal class CanvasReadingView(private val openSource: (CanvasLine) -> Unit) :
             val topic = value.topics.getOrNull(selectedTopic) ?: return
             val top = topicY[selectedTopic]
             val sideLines = if (summaryMode) selectedLines().map { if (it.header) it.text else "${it.fileLine}: ${it.text}" }
-                else wrap(topic.summary.ifBlank { "No summary for this topic." }, JBUI.scale(490))
+                else wrap(topic.summary.ifBlank { InsightBundle.message("reading.view.no.summary") }, JBUI.scale(490))
             box(Rectangle(sideX, top, JBUI.scale(520), JBUI.scale(58) + sideLines.size * lineHeight), true)
             g.font = font; g.color = accent
             wrap(topic.path.replace(">", " / "), JBUI.scale(490)).take(2).forEachIndexed { i, line -> g.drawString(line, sideX + JBUI.scale(12), top + JBUI.scale(20) + i * JBUI.scale(15)) }

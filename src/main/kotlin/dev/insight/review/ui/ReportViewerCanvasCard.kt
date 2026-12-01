@@ -6,7 +6,6 @@ import com.intellij.diff.DiffManager
 import com.intellij.icons.AllIcons
 import com.intellij.ide.BrowserUtil
 import com.intellij.openapi.Disposable
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
@@ -41,6 +40,7 @@ import dev.insight.context.ContextSummaryActions
 import dev.insight.context.ReportSelectionActions
 import dev.insight.context.ReviewDestination
 import dev.insight.context.prepareContextPicker
+import dev.insight.core.readSynchronously
 import dev.insight.diff.ReviewDiffSession
 import dev.insight.diff.ReviewFile
 import dev.insight.diff.createDiffRequest
@@ -336,7 +336,7 @@ internal class ReportViewerCanvasCard(
         textEdits.clear()
         val proj = project
         val indexedRel = snapshot?.index?.pathForAbsolute(file.path)
-        val rel = indexedRel ?: if (proj != null) ReadAction.compute<String?, RuntimeException> {
+        val rel = indexedRel ?: if (proj != null) readSynchronously {
             val candidate = relativePath(proj, file.path)
             if (candidate != file.path && findReportSourceFile(proj, candidate, file.path) != null) candidate else null
         } else null
@@ -1179,15 +1179,15 @@ internal class ReportViewerCanvasCard(
             try {
                 val (file, text) = when (src) {
                     is ReportSource.PastedText -> null to src.text
-                    is ReportSource.ExternalFile -> withContext(Dispatchers.IO) {
-                        src.file to (readVirtualFileText(src.file) ?: error("Cannot read ${src.label}"))
+                    is ReportSource.ExternalFile -> {
+                        src.file to (readVirtualFileTextSuspending(src.file) ?: error("Cannot read ${src.label}"))
                     }
-                    is ReportSource.ProjectFile -> withContext(Dispatchers.IO) {
+                    is ReportSource.ProjectFile -> {
                         val proj = project ?: error("No active project")
                         val abs = src.absolutePath ?: snapshot?.index?.absolutePathFor(src.path)
-                        val file = findReportSourceFile(proj, src.path, abs)
+                        val file = findReportSourceFileSuspending(proj, src.path, abs)
                             ?: error("Cannot find ${src.path} in the project")
-                        file to (readVirtualFileText(file) ?: error("Cannot read ${src.path}"))
+                        file to (readVirtualFileTextSuspending(file) ?: error("Cannot read ${src.path}"))
                     }
                 }
                 if (disposed || view.source !== src) return@launch

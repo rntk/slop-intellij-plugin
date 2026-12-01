@@ -19,6 +19,7 @@ import java.net.InetSocketAddress
 import java.net.URI
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -250,16 +251,24 @@ class LlamaCppClientTest {
 
     @Test fun `cancellation aborts the in-flight request`() = runBlocking {
         val started = CompletableDeferred<Unit>()
+        val releaseResponse = CountDownLatch(1)
         server.createContext("/v1/chat/completions") { exchange ->
-            started.complete(Unit)
-            Thread.sleep(10_000)
-            exchange.close()
+            try {
+                started.complete(Unit)
+                releaseResponse.await()
+            } finally {
+                exchange.close()
+            }
         }
-        withTimeout(5_000) {
-            val job = async { client().complete(CompletionRequest(listOf(LlmMessage.user("Hi")))) }
-            started.await()
-            job.cancelAndJoin()
-            assertTrue(job.isCancelled)
+        try {
+            withTimeout(5_000) {
+                val job = async { client().complete(CompletionRequest(listOf(LlmMessage.user("Hi")))) }
+                started.await()
+                job.cancelAndJoin()
+                assertTrue(job.isCancelled)
+            }
+        } finally {
+            releaseResponse.countDown()
         }
     }
 

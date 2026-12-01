@@ -1,10 +1,13 @@
 package dev.insight.diff
 
 import dev.insight.callgraph.LineChange
-import junit.framework.TestCase
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
 import java.awt.image.BufferedImage
 
-class CodeMovesTest : TestCase() {
+class CodeMovesTest {
     private val validate = """
         fun validate(order: Order): List<String> {
             val errors = mutableListOf<String>()
@@ -41,7 +44,7 @@ class CodeMovesTest : TestCase() {
     private fun deleted(path: String, text: String) = ReviewFile(path, "/$path", null, "deleted",
         reviewPatch(text + "\n", "", listOf(LineChange(0, text.lines().size, 0, 0))), path, text + "\n", "")
 
-    fun testASplitFileReportsEachDestinationWithItsShare() {
+    @Test fun testASplitFileReportsEachDestinationWithItsShare() {
         val before = listOf(keep, validate, map).joinToString("\n")
         val source = modified("src/OrderService.kt", before, 3 until 3 + validate.lines().size + map.lines().size)
         val moves = codeMoves(listOf(source, added("src/OrderValidator.kt", "package app\n\n$validate"), added("src/OrderMapper.kt", map)))
@@ -54,23 +57,23 @@ class CodeMovesTest : TestCase() {
         assertEquals(file.removed, file.moved)
         assertEquals(0, file.deleted)
         assertEquals(2, file.stayed)
-        assertEquals(0.5, file.share(file.targets.first().lines))
+        assertEquals(0.5, file.share(file.targets.first().lines), 1e-6)
         val block = file.targets.first().blocks.single()
         assertEquals(4..8, block.fromLines)
         assertEquals(3..7, block.toLines)
         assertEquals(listOf("src/OrderMapper.kt", "src/OrderValidator.kt"), moves.destinations)
     }
 
-    fun testReindentedCodeStillMatchesAndADeletedFileCanBeTheSource() {
+    @Test fun testReindentedCodeStillMatchesAndADeletedFileCanBeTheSource() {
         val nested = "object Holder {\n" + validate.lines().joinToString("\n") { "    $it" } + "\n}"
         val moves = codeMoves(listOf(deleted("a/Old.kt", validate), added("b/New.kt", nested)))
         val file = moves.sources.single()
         assertEquals("a/Old.kt", file.path)
-        assertEquals(1.0, file.share(file.moved))
+        assertEquals(1.0, file.share(file.moved), 1e-6)
         assertEquals(2..6, file.targets.single().blocks.single().toLines)
     }
 
-    fun testAnEditedLineInsideAMovedBlockKeepsOneBlock() {
+    @Test fun testAnEditedLineInsideAMovedBlockKeepsOneBlock() {
         val edited = validate.replace("if (order.total < 0) errors += \"negative total\"", "errors += checkTotal(order)")
         val file = codeMoves(listOf(deleted("Old.kt", validate), added("New.kt", edited))).sources.single()
         val block = file.targets.single().blocks.single()
@@ -79,7 +82,7 @@ class CodeMovesTest : TestCase() {
         assertEquals(1, file.deleted)
     }
 
-    fun testBoilerplateShortRunsAndMovesWithinOneFileAreIgnored() {
+    @Test fun testBoilerplateShortRunsAndMovesWithinOneFileAreIgnored() {
         val boilerplate = "import a.b.C\nimport a.b.D\n\n}\n}\n"
         assertTrue(codeMoves(listOf(deleted("A.kt", boilerplate), added("B.kt", boilerplate))).sources.isEmpty())
         assertTrue(codeMoves(listOf(deleted("A.kt", "return x\nreturn y"), added("B.kt", "return x\nreturn y"))).sources.isEmpty())
@@ -88,12 +91,12 @@ class CodeMovesTest : TestCase() {
         assertTrue(codeMoves(listOf(within)).sources.isEmpty())
     }
 
-    fun testEachAddedLineIsClaimedOnce() {
+    @Test fun testEachAddedLineIsClaimedOnce() {
         val moves = codeMoves(listOf(deleted("A.kt", validate), deleted("B.kt", validate), added("C.kt", validate, "untracked")))
         assertEquals(listOf("A.kt"), moves.sources.map { it.path })
     }
 
-    fun testSharedCommentHeadersAndCommonCodeDoNotStartAMove() {
+    @Test fun testSharedCommentHeadersAndCommonCodeDoNotStartAMove() {
         val header = "// Copyright 2024 Example Corporation and its contributors\n// Licensed under the Apache License, Version 2.0\n" +
             "// You may not use this file except in compliance with the License\n// See the LICENSE file in the project root"
         assertTrue(codeMoves(listOf(deleted("Old.kt", "$header\nfun old() = 1"), added("New.kt", "$header\nfun new() = 2"))).sources.isEmpty())
@@ -105,7 +108,7 @@ class CodeMovesTest : TestCase() {
         assertEquals(1..9, file.targets.single().blocks.single().fromLines)
     }
 
-    fun testRenamedIdentifiersInsideAMoveStillMatch() {
+    @Test fun testRenamedIdentifiersInsideAMoveStillMatch() {
         val collect = """
             fun collect(order: Order): List<String> {
                 val errors = mutableListOf<String>()
@@ -128,7 +131,7 @@ class CodeMovesTest : TestCase() {
         assertFalse(similar("return errors", "return x + 1"))
     }
 
-    fun testAContinuationBeatsALongerRunThatCannotStartAMove() {
+    @Test fun testAContinuationBeatsALongerRunThatCannotStartAMove() {
         val tail = "logger.info(\"validated order\")\nmetrics.count(\"orders.validated\")"
         val source = deleted("A.kt", "$validate\n$tail")
         val destination = added("B.kt", "$validate\naudit.record(order)\n${tail.lines().first()}")
@@ -139,7 +142,7 @@ class CodeMovesTest : TestCase() {
         assertEquals(6, block.lines)
     }
 
-    fun testCommonLinesDoNotStartRunsButExtendThem() {
+    @Test fun testCommonLinesDoNotStartRunsButExtendThem() {
         val common = "return result"
         val noise = List(3000) { common }.joinToString("\n")
         assertTrue(codeMoves(listOf(deleted("A.kt", noise), added("B.kt", noise))).sources.isEmpty())
@@ -149,13 +152,13 @@ class CodeMovesTest : TestCase() {
         assertEquals(3001..3003, block.toLines)
     }
 
-    fun testPatchSidesNumberLinesOnTheirOwnSide() {
+    @Test fun testPatchSidesNumberLinesOnTheirOwnSide() {
         val sides = patchSides("@@ -3,3 +3,4 @@\n context line\n-removed line\n+added line one\n+  added   line two\n context end\n")
         assertEquals(listOf(PatchLine(4, "removed line")), sides.removed)
         assertEquals(listOf(PatchLine(4, "added line one"), PatchLine(5, "added line two")), sides.added)
     }
 
-    fun testChartModesPlaceEveryFileAndPaint() {
+    @Test fun testChartModesPlaceEveryFileAndPaint() {
         val before = listOf(keep, validate, map).joinToString("\n")
         val moves = codeMoves(listOf(modified("src/OrderService.kt", before, 3 until 3 + validate.lines().size + map.lines().size),
             added("src/OrderValidator.kt", validate), added("src/OrderMapper.kt", map)))
@@ -182,7 +185,7 @@ class CodeMovesTest : TestCase() {
         }
     }
 
-    fun testKeyboardVisitsFilesThenLinesAndActivatesLikeAClick() {
+    @Test fun testKeyboardVisitsFilesThenLinesAndActivatesLikeAClick() {
         val before = listOf(keep, validate, map).joinToString("\n")
         val moves = codeMoves(listOf(modified("src/OrderService.kt", before, 3 until 3 + validate.lines().size + map.lines().size),
             added("src/OrderValidator.kt", validate), added("src/OrderMapper.kt", map)))

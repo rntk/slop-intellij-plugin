@@ -830,21 +830,21 @@ internal class FlowChartPanel(
             if (result?.pointers?.getOrNull(source) != null) item("Context…") {
                 showElementContext(project, result?.pointers?.getOrNull(source)?.element, flowCanvas)
             }
-            item("Show in graph") {
+            item("Show in Graph") {
                 project.publishGraphEvent { showInGraph(source) }
             }
         }
         if (step != null && (step.calls > 0 || step.callers > 0)) {
             addSeparator()
-            if (step.calls > 0) item(if (step.node in board.openCalls) "Hide calls" else "Show calls (${step.calls})") { flowCanvas.toggleCalls(step.node) }
-            if (step.callers > 0) item(if (step.node in board.openCallers) "Hide callers" else "Show callers (${step.callers})") { flowCanvas.toggleCallers(step.node) }
+            if (step.calls > 0) item(if (step.node in board.openCalls) "Hide Calls" else "Show Calls (${step.calls})") { flowCanvas.toggleCalls(step.node) }
+            if (step.callers > 0) item(if (step.node in board.openCallers) "Hide Callers" else "Show Callers (${step.callers})") { flowCanvas.toggleCallers(step.node) }
         }
         if (source != null) {
             addSeparator()
-            if (board.starts.any { it.node == source }) item("Remove column") { flowCanvas.removeColumn(source) }
-            else item("Open in new column") { flowCanvas.add(FlowStart(source)) }
+            if (board.starts.any { it.node == source }) item("Remove Column") { flowCanvas.removeColumn(source) }
+            else item("Open in New Column") { flowCanvas.add(FlowStart(source)) }
         }
-        if (board.starts.isNotEmpty()) item("Clear chart") { flowCanvas.clear() }
+        if (board.starts.isNotEmpty()) item("Clear Chart") { flowCanvas.clear() }
     }.takeIf { it.componentCount > 0 }
 
     /** Keeps the flow chart across a rebuild: its functions are matched by [stableKey]; call sites and docs are read again. */

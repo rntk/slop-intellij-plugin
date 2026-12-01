@@ -1,6 +1,7 @@
 package dev.insight.diff
 
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.PsiTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
@@ -11,21 +12,36 @@ import dev.insight.graph.children
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 
 class DiffFlowChartSessionTest : BasePlatformTestCase() {
+    private var addedSourceRoot: VirtualFile? = null
+
     override fun createTempDirTestFixture() = IdeaTestFixtureFactory.getFixtureFactory().createTempDirTestFixture()
 
     override fun setUp() {
         super.setUp()
-        PsiTestUtil.addSourceRoot(module, myFixture.tempDirFixture.findOrCreateDir(""))
+        addedSourceRoot = myFixture.tempDirFixture.findOrCreateDir("").also {
+            PsiTestUtil.addSourceRoot(module, it)
+        }
+    }
+
+    override fun tearDown() {
+        try {
+            addedSourceRoot?.let { PsiTestUtil.removeSourceRoot(module, it) }
+        } catch (e: Throwable) {
+            addSuppressedException(e)
+        } finally {
+            addedSourceRoot = null
+            super.tearDown()
+        }
     }
 
     private fun <T> background(block: suspend () -> T): T {
         val task = CoroutineScope(Dispatchers.Default).async { runCatching { block() } }
         try {
             PlatformTestUtil.waitWithEventsDispatching("Diff flowchart work should finish", { task.isCompleted }, 60)
-            return runBlocking { task.await() }.getOrThrow()
+            return runBlockingWithTimeout { task.await() }.getOrThrow()
         } finally { task.cancel() }
     }
 

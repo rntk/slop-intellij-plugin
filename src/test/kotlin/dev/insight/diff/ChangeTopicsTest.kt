@@ -21,7 +21,7 @@ import dev.insight.review.normalizeTopic
 import dev.insight.review.reviewJson
 import dev.insight.review.topicOutline
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.*
 import org.junit.Test
 import dev.insight.review.ui.ChangeTopicsViewState
@@ -30,7 +30,7 @@ import dev.insight.review.ui.TopicsCard
 class ChangeTopicsTest {
     private fun file(path: String, version: String = "1") = ReviewFile(path, "/repo/$path", null, "modified", "-old\n+new", version)
 
-    @Test fun `reasoning truncation raises the budget without nested retries or resetting it`() = runBlocking {
+    @Test fun `reasoning truncation raises the budget without nested retries or resetting it`() = runBlockingWithTimeout {
         for (protocolError in listOf(false, true)) {
             var topics = ReviewTopics(listOf(file("a"), file("b")))
             val budgets = mutableListOf<Int?>()
@@ -57,7 +57,7 @@ class ChangeTopicsTest {
         assertEquals(topics.groups.keys.take(vocabulary.size), vocabulary)
     }
 
-    @Test fun `context overflow is not retried as output truncation`() = runBlocking {
+    @Test fun `context overflow is not retried as output truncation`() = runBlockingWithTimeout {
         var requests = 0
         try {
             diffTopicGenerator({ requests++; throw LlmApiException(400, "context_length_exceeded", null) }, null)
@@ -67,7 +67,7 @@ class ChangeTopicsTest {
         assertEquals(1, requests)
     }
 
-    @Test fun `tool input window reserves the output budget again after truncation`() = runBlocking {
+    @Test fun `tool input window reserves the output budget again after truncation`() = runBlockingWithTimeout {
         var topics = ReviewTopics(listOf(file("large.kt").copy(patch = "x".repeat(60_000))))
         val budgets = mutableListOf<Int>()
         var calls = 0
@@ -97,7 +97,7 @@ class ChangeTopicsTest {
         assertTrue(run.topics.complete)
     }
 
-    @Test fun `output escalation that reaches the whole window fails without repeated local rejections`() = runBlocking {
+    @Test fun `output escalation that reaches the whole window fails without repeated local rejections`() = runBlockingWithTimeout {
         var requests = 0
         val rejection = dev.insight.llm.LlmContextLimitException("Output exceeds context window")
         try {
@@ -113,7 +113,7 @@ class ChangeTopicsTest {
         assertEquals(3, requests)
     }
 
-    @Test fun `large patch reads evict older tool rounds while preserving current evidence`() = runBlocking {
+    @Test fun `large patch reads evict older tool rounds while preserving current evidence`() = runBlockingWithTimeout {
         var topics = ReviewTopics(listOf(file("large.kt").copy(patch = "x".repeat(60_000))))
         var calls = 0
         val reader = object : dev.insight.agent.ChatTool {
@@ -147,7 +147,7 @@ class ChangeTopicsTest {
         assertTrue(topics.complete)
     }
 
-    @Test fun `code visits every missing file in sorted order retries invalid labels and supplies vocabulary`() = runBlocking {
+    @Test fun `code visits every missing file in sorted order retries invalid labels and supplies vocabulary`() = runBlockingWithTimeout {
         var topics = ReviewTopics(listOf(file("c"), file("b"), file("a")))
         val visited = mutableListOf<String>()
         val progress = mutableListOf<Int>()
@@ -171,7 +171,7 @@ class ChangeTopicsTest {
         assertEquals(0, resumed.requests)
     }
 
-    @Test fun `exhausted file does not prevent later files from receiving topics`() = runBlocking {
+    @Test fun `exhausted file does not prevent later files from receiving topics`() = runBlockingWithTimeout {
         var topics = ReviewTopics(listOf(file("a"), file("b")))
         var count = 0
         val run = diffTopicGenerator({
@@ -202,7 +202,7 @@ class ChangeTopicsTest {
         assertTrue(state.startTopics().labels.isEmpty())
     }
 
-    @Test fun `stale save and cancellation abort without retries or subsequent files`() = runBlocking {
+    @Test fun `stale save and cancellation abort without retries or subsequent files`() = runBlockingWithTimeout {
         var requests = 0
         val generator = diffTopicGenerator({ requests++; Completion("""{"topic":"Storage>User>Wallet"}""") }, null)
         try {
@@ -322,7 +322,7 @@ class ChangeTopicsTest {
         listOf("grouping about errors", "/groupingExtra", "How are files grouped?").forEach { assertFalse(isGroupingRequest(it)) }
     }
 
-    @Test fun `grouping generator orders change cause before code subsystem and stays independent of topics`() = runBlocking {
+    @Test fun `grouping generator orders change cause before code subsystem and stays independent of topics`() = runBlockingWithTimeout {
         assertTrue(DIFF_GROUPING_SYSTEM.contains("""{"topic":"Errors handling>Storage>File"}"""))
         assertTrue(DIFF_GROUPING_SYSTEM.contains("Start with the shared change, cause, or refactoring itself"))
         val state = DiffReviewState()
@@ -355,7 +355,7 @@ class ChangeTopicsTest {
             "network/http.kt" to "Network > Http > Errors handling",
         ), state.topics.labels)
     }
-    @Test fun longPatchesExposeBoundedInlineEvidenceAndReader() = runBlocking {
+    @Test fun longPatchesExposeBoundedInlineEvidenceAndReader() = runBlockingWithTimeout {
         val source = file("large.kt").copy(patch = "x".repeat(100))
         var topics = ReviewTopics(listOf(source))
         var calls = 0

@@ -13,6 +13,7 @@ import dev.insight.decisions.DecisionFn
 import dev.insight.decisions.DecisionRequest
 import dev.insight.decisions.DecisionResponse
 import dev.insight.decisions.configuredDecisions
+import dev.insight.knowledge.ide.VfsSyncedKnowledgeStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,7 +25,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Owns the project's one [KnowledgeBase], stored under `<project base>/.insight/knowledge/` (see [FileKnowledgeStore]), and
+ * Owns the project's one [KnowledgeBase], stored under `<project base>/.insight/knowledge/` (see [FileKnowledgeStore]; writes
+ * are kept in step with the VFS and open editors by [VfsSyncedKnowledgeStore]), and
  * the one slot a knowledge run (drift check, distillation, doc rendering) occupies, so only one runs at a time whichever
  * review tab started it. Holds no UI: views read [peek] and subscribe with [KnowledgeBase.addListener].
  *
@@ -101,7 +103,7 @@ class KnowledgeService(private val project: Project, private val scope: Coroutin
     @Synchronized fun base(): KnowledgeBase {
         base?.let { return it }
         val dir = directory() ?: throw IllegalStateException("The project has no directory to keep knowledge in.")
-        return KnowledgeBase(FileKnowledgeStore(dir), RatchetGuard(::decide)).also { base = it }
+        return KnowledgeBase(VfsSyncedKnowledgeStore(FileKnowledgeStore(dir)), RatchetGuard(::decide)).also { base = it }
     }
 
     private suspend fun decide(request: DecisionRequest): DecisionResponse {

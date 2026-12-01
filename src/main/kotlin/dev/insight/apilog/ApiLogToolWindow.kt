@@ -35,6 +35,7 @@ import dev.insight.core.ApiExchange
 import dev.insight.core.ApiTrafficLog
 import dev.insight.core.describeFailure
 import dev.insight.core.runCatchingReported
+import dev.insight.settings.ChatSettings
 import dev.insight.ui.notifyWorkbench
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -69,8 +70,16 @@ object ApiLogs {
 
     val directory: Path get() = Path.of(PathManager.getSystemPath(), "insight-api")
     // LLM bodies carry whole prompts and tool schemas, so keep a shorter history.
-    val llm: ApiTrafficLog by lazy { legacyCleanup; ApiTrafficLog("LLM", directory.resolve("llm.jsonl"), maxEntries = 300) }
-    val decisions: ApiTrafficLog by lazy { legacyCleanup; ApiTrafficLog("Decisions", directory.resolve("decisions.jsonl")) }
+    val llm: ApiTrafficLog by lazy {
+        legacyCleanup
+        ApiTrafficLog("LLM", directory.resolve("llm.jsonl"), maxEntries = 300, recordingEnabled = ::recordingEnabled)
+    }
+    val decisions: ApiTrafficLog by lazy {
+        legacyCleanup
+        ApiTrafficLog("Decisions", directory.resolve("decisions.jsonl"), recordingEnabled = ::recordingEnabled)
+    }
+
+    private fun recordingEnabled(): Boolean = ChatSettings.getInstance().recordApiTraffic
 
     // Runs with the first log load (off the EDT, like the file reads), not on object init, which the panel triggers on the EDT.
     private val legacyCleanup by lazy { deleteLegacyDirectory(Path.of(PathManager.getLogPath(), "insight-api")) }

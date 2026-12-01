@@ -170,6 +170,38 @@ class ProjectToolsTest : BasePlatformTestCase() {
         assertTrue(invalid("search_text", """{"query":"greet","regex":"yes"}""").contains("true or false"))
     }
 
+    fun `test search text prefilters via index while preserving substrings short queries and unsaved edits`() {
+        val files = dev.insight.agent.ProjectFiles(project)
+        val all = com.intellij.openapi.application.ReadAction.compute<List<Pair<com.intellij.openapi.vfs.VirtualFile, String>>, Throwable> {
+            val raw = files.contentFiles(null, null).map { it to files.display(it) }
+            dev.insight.agent.prefilterSearchCandidates(project, raw, null, "World", regex = false)
+        }
+        assertEquals(listOf("app/Main.kt"), all.map { it.second })
+
+        // Mid-word substring and short (<3 char) queries still match across all relevant files.
+        assertEquals(
+            "app/Greeter.kt:1: fun greet(name: String) = println(\"Hello, \$name\")\napp/Main.kt:2: greet(\"World\")\ndocs/notes.md:1: Greeting conventions",
+            call("search_text", """{"query":"ree"}"""),
+        )
+        assertEquals(
+            "app/Greeter.kt:1: fun greet(name: String) = println(\"Hello, \$name\")\napp/Main.kt:1: fun main() {",
+            call("search_text", """{"query":"un"}"""),
+        )
+
+        // Unsaved editor edits are included even when not yet reflected in the on-disk index.
+        val notes = com.intellij.openapi.application.ReadAction.compute<com.intellij.openapi.vfs.VirtualFile, Throwable> {
+            files.resolve("docs/notes.md")
+        }
+        com.intellij.openapi.command.WriteCommandAction.runWriteCommandAction(project) {
+            val doc = com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().getDocument(notes)!!
+            doc.insertString(doc.textLength, "\nunsaved_marker_xyz\n")
+        }
+        assertEquals(
+            "docs/notes.md:3: unsaved_marker_xyz",
+            call("search_text", """{"query":"unsaved_marker_xyz"}"""),
+        )
+    }
+
     fun `test open file shows the location in the editor`() {
         assertEquals("Opened app/Main.kt at line 2 in the user's editor.", call("open_file", """{"path":"app/Main.kt","line":2,"column":5}"""))
         val editor = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).selectedTextEditor!!

@@ -17,7 +17,7 @@ import dev.insight.review.SummaryNode
 import dev.insight.review.SummarySource
 import dev.insight.review.fillSummaryRequest
 import dev.insight.review.summariesReply
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -31,7 +31,7 @@ class CodeSummarizerTest {
     )
     private val snapshot = codeSnapshot(*(small + big).toTypedArray())
 
-    @Test fun `an empty source file does not block a directory with existing file summaries`() = runBlocking {
+    @Test fun `an empty source file does not block a directory with existing file summaries`() = runBlockingWithTimeout {
         val empty = codeFile("rsstag/providers/__init__.py", "")
         val provider = codeFile("rsstag/providers/rss.py", "def read(): pass\n")
         val snapshot = codeSnapshot(empty, provider)
@@ -58,7 +58,7 @@ class CodeSummarizerTest {
         assertTrue(request.nodeIds.all { run.summaries.summary(it) != null })
     }
 
-    @Test fun `truncated singleton tool summaries stop at the attempt budget`() = runBlocking {
+    @Test fun `truncated singleton tool summaries stop at the attempt budget`() = runBlockingWithTimeout {
         val snapshot = codeSnapshot(CodeFile("src/data.txt", "/p/data.txt", "x".repeat(13_000)))
         val options = CODE_SUMMARY_OPTIONS.copy(attempts = 3, concurrency = 1)
         var calls = 0
@@ -82,7 +82,7 @@ class CodeSummarizerTest {
         assertEquals("Output budget exhausted", run.error)
     }
 
-    @Test fun `waves go from parts and small files through part groups and the large file to folders and the root`() = runBlocking {
+    @Test fun `waves go from parts and small files through part groups and the large file to folders and the root`() = runBlockingWithTimeout {
         val tree = codeSummaryTree(snapshot.files)
         assertTrue("The large file needs part groups", tree.nodes.any { it.kind == SummaryKind.CHUNK && it.children.isNotEmpty() })
         val model = SummaryModel()
@@ -179,7 +179,7 @@ class CodeSummarizerTest {
         assertTrue(folderOutline(files.map { it.path }, "", 300).length <= 300)
     }
 
-    @Test fun `an overlong single line is cut and gets a request of its own`() = runBlocking {
+    @Test fun `an overlong single line is cut and gets a request of its own`() = runBlockingWithTimeout {
         val line = "x".repeat(13_000)
         val file = CodeFile("src/data.txt", "/p/data.txt", line)
         val snapshot = codeSnapshot(file, small[0])

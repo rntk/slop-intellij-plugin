@@ -1,5 +1,6 @@
 package dev.insight.diff
 
+import dev.insight.core.openInEditor
 import dev.insight.InsightBundle
 import dev.insight.context.*
 import dev.insight.agent.SourceSide
@@ -37,6 +38,7 @@ import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.platform.ide.progress.withBackgroundProgress
+import com.intellij.ui.ColoredTreeCellRenderer
 import com.intellij.ui.PopupHandler
 import com.intellij.ui.OnePixelSplitter
 import com.intellij.ui.TreeSpeedSearch
@@ -48,7 +50,6 @@ import com.intellij.util.ui.JBFont
 import java.awt.BorderLayout
 import javax.swing.*
 import javax.swing.tree.DefaultMutableTreeNode
-import javax.swing.tree.DefaultTreeCellRenderer
 import javax.swing.tree.DefaultTreeModel
 import javax.swing.tree.TreePath
 import kotlinx.coroutines.*
@@ -62,6 +63,7 @@ import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ui.ReviewTabsController
 import dev.insight.review.ui.openFilesOnActivate
 import dev.insight.review.ui.selectedFilePaths
+import dev.insight.review.ui.showReviewFileLoading
 import dev.insight.ui.uiCoroutineScope
 
 private val LOG = logger<DiffReviewPanel>()
@@ -75,7 +77,7 @@ class DiffReviewToolWindowFactory : ToolWindowFactory, DumbAware {
     }
 }
 
-/** Opens the hub in the editor area. The tool window stays hidden until a chat is opened. */
+/** Opens the hub in the editor area. */
 class OpenDiffReviewAction : DumbAwareAction() {
     override fun getActionUpdateThread() = ActionUpdateThread.BGT
     override fun update(e: AnActionEvent) { e.presentation.isEnabledAndVisible = e.project != null }
@@ -200,21 +202,28 @@ internal class DiffReviewPanel(
         tabs.add()
         tree.isRootVisible = false
         tree.showsRootHandles = true
+        showFileLoading(false)
         TreeSpeedSearch.installOn(tree, true) { path ->
             when (val entry = (path.lastPathComponent as? DefaultMutableTreeNode)?.userObject) {
                 is ReviewFile -> entry.path
                 else -> entry?.toString().orEmpty()
             }
         }
-        tree.cellRenderer = object : DefaultTreeCellRenderer() {
-            override fun getTreeCellRendererComponent(tree: JTree?, value: Any?, selected: Boolean, expanded: Boolean, leaf: Boolean, row: Int, focus: Boolean): java.awt.Component {
-                super.getTreeCellRendererComponent(tree, value, selected, expanded, leaf, row, focus)
+        tree.cellRenderer = object : ColoredTreeCellRenderer() {
+            override fun customizeCellRenderer(tree: JTree, value: Any?, selected: Boolean, expanded: Boolean, leaf: Boolean, row: Int, hasFocus: Boolean) {
+                icon = UIManager.getIcon(when {
+                    leaf -> "Tree.leafIcon"
+                    expanded -> "Tree.openIcon"
+                    else -> "Tree.closedIcon"
+                })
+                toolTipText = null
                 val file = (value as? DefaultMutableTreeNode)?.userObject as? ReviewFile
                 if (file != null) {
-                    text = "${file.path.substringAfterLast('/')}  [${file.status}]"
+                    append("${file.path.substringAfterLast('/')}  [${file.status}]")
                     toolTipText = file.previousPath?.let { "$it → ${file.path}" } ?: file.path
+                } else {
+                    append(value?.toString().orEmpty())
                 }
-                return this
             }
         }
         tree.addTreeSelectionListener {
@@ -394,7 +403,8 @@ internal class DiffReviewPanel(
         updateControls()
         val selected = included.toSet()
         val selectedRequest = request
-        refreshJob = scope.launch {
+        showFileLoading(true)
+        refreshJob = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 runCatchingReported(LOG, "Could not load diff") {
                     val snapshot = withBackgroundProgress(project, "Loading diff review: ${selectedRequest.mode.title}") {
@@ -417,8 +427,21 @@ internal class DiffReviewPanel(
                 ensureActive()
                 status.text = "Diff loading cancelled. Refresh to retry."
                 throw e
-            } finally { status.toolTipText = status.text; updateControls() }
+            } finally {
+                if (refreshJob === coroutineContext[Job]) {
+                    refreshJob = null
+                    showFileLoading(false)
+                    status.toolTipText = status.text
+                    updateControls()
+                }
+            }
         }
+        refreshJob?.start()
+    }
+
+    private fun showFileLoading(loading: Boolean) {
+        tree.showReviewFileLoading(loading, InsightBundle.message("review.files.empty.tracked"), ::refreshDiff)
+        untracked.showReviewFileLoading(loading, InsightBundle.message("review.files.empty.untracked"), ::refreshDiff)
     }
 
     private fun updateControls() {
@@ -496,7 +519,7 @@ internal class DiffReviewPanel(
                         withContext(Dispatchers.Default) { prepareDiffFlowChart(project, snapshot, selected.path, enrichment) }
                     }
                     check(!state.refreshing && state.snapshot == snapshot) { "The diff changed. Retry after refreshing." }
-                    FileEditorManager.getInstance(project).openFile(prepared, true)
+                    prepared.openInEditor(project)
                     val chart = prepared.chart
                     status.text = "Charted ${chart.changed.size} changed functions in ${prepared.stamps.size} related files" +
                         if (prepared.unavailable.isEmpty()) "" else

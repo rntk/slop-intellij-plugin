@@ -43,7 +43,7 @@ import javax.swing.JComboBox
 import javax.swing.JLabel
 import javax.swing.JComponent
 import javax.swing.JMenuItem
-import javax.swing.JSplitPane
+import dev.insight.ui.FirstSizeSplitter
 import javax.swing.JToggleButton
 import javax.swing.SwingUtilities
 import javax.swing.text.StyleConstants
@@ -52,7 +52,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 
 class LineChartViewTest : BasePlatformTestCase() {
     fun testLineChartControlsAndDirectoryHeaderUseCompactRows() {
@@ -271,10 +271,10 @@ class LineChartViewTest : BasePlatformTestCase() {
             fun components() = descendants(canvas)
             fun toggle(name: String) = components().filterIsInstance<JToggleButton>().single { it.name == name }
             fun tabs() = components().filterIsInstance<JBTabbedPane>().single { it.name == "charts-lines-metric-tabs" }
-            fun split() = components().filterIsInstance<JSplitPane>().single { it.name == "hierarchy-preview-split" }
+            fun split() = components().filterIsInstance<FirstSizeSplitter>().single { it.name == "hierarchy-preview-split" }
             fun chartComponents(name: String): List<Component> {
-                assertTrue(descendants(split().leftComponent).any { it is LineChartPanel })
-                return descendants(descendants(split().rightComponent).single { it.name == name })
+                assertTrue(descendants(split().firstComponent).any { it is LineChartPanel })
+                return descendants(descendants(split().secondComponent).single { it.name == name })
             }
             val code = vocabulary == ReviewVocabulary.CODE
             fun assertCircles(value: Long) {
@@ -449,7 +449,7 @@ class LineChartViewTest : BasePlatformTestCase() {
         fun rows() = all().mapNotNull { it.name?.takeIf { n -> n.startsWith("charts-lines-row:") }?.removePrefix("charts-lines-row:") }
         fun key(id: String) = panel().let { it.actionMap.get(id).actionPerformed(java.awt.event.ActionEvent(it, 0, id)) }
         fun fold(path: String) = all().filterIsInstance<JLabel>().single { it.name == "charts-lines-fold:$path" }
-        fun split() = all().filterIsInstance<javax.swing.JSplitPane>().single { it.name == "hierarchy-preview-split" }
+        fun split() = all().filterIsInstance<dev.insight.ui.FirstSizeSplitter>().single { it.name == "hierarchy-preview-split" }
         try {
             canvas.showNotes(CanvasState(emptyList(), charts = ChartsCard(ReviewSummaries(buildSummaryTree(files)))))
             assertEquals(listOf("src", "readme.md"), rows())
@@ -479,11 +479,11 @@ class LineChartViewTest : BasePlatformTestCase() {
             assertEquals(listOf("src", "src/a.kt", "src/nested", "readme.md"), rows())
 
             // A moved divider, the cursor, and the folds survive a rebuild such as toggling a preview.
-            split().apply { setSize(1400, 600); dividerLocation = 333 }
+            split().apply { setSize(1400, 600); firstSize = 333 }
             assertEquals(333, canvas.chartsView.linesDivider)
             key("charts-lines-preview")
             assertEquals(LineChartPreview("src/nested", LineChartPreviewKind.SOURCE), canvas.chartsView.linesPreview)
-            assertEquals(333, split().dividerLocation)
+            assertEquals(333, split().firstSize)
             assertEquals("src/nested", panel().cursorPath)
             assertEquals(listOf("src", "src/a.kt", "src/nested", "readme.md"), rows())
 
@@ -497,7 +497,7 @@ class LineChartViewTest : BasePlatformTestCase() {
             key("charts-lines-fold")
             assertEquals("", panel().directory.path)
             assertEquals("src", panel().cursorPath)
-            assertEquals(333, split().dividerLocation)
+            assertEquals(333, split().firstSize)
         } finally { canvas.dispose() }
     }
 
@@ -649,7 +649,7 @@ class LineChartViewTest : BasePlatformTestCase() {
         }
         try {
             PlatformTestUtil.waitWithEventsDispatching("Load canvas declarations", { canvasSources.isCompleted }, 30)
-            val sources = runBlocking { canvasSources.await() }
+            val sources = runBlockingWithTimeout { canvasSources.await() }
             canvas.showNotes(CanvasState(emptyList(), charts = ChartsCard(ReviewSummaries(buildSummaryTree(listOf(file))))))
             descendants(canvas).filterIsInstance<LineChartPanel>().single().toggleExpanded(path)
 

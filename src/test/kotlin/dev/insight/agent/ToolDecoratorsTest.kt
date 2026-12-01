@@ -3,7 +3,7 @@ package dev.insight.agent
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import dev.insight.llm.LlmTool
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -22,7 +22,7 @@ class ToolDecoratorsTest {
         }
     }
 
-    @Test fun `schema override leaves original definition intact and delegates calls`() = runBlocking {
+    @Test fun `schema override leaves original definition intact and delegates calls`() = runBlockingWithTimeout {
         val source = SourceTool("ok")
         val wrapped = SchemaOverride(source) {
             it.getAsJsonObject("properties").getAsJsonObject("end_line").addProperty("description", "bounded")
@@ -33,7 +33,7 @@ class ToolDecoratorsTest {
         assertEquals(1, source.received.size)
     }
 
-    @Test fun `read and search share allowance and recorder sees bounded query before output clipping`() = runBlocking {
+    @Test fun `read and search share allowance and recorder sees bounded query before output clipping`() = runBlockingWithTimeout {
         val budget = SourceReadBudget(3, 1000)
         val read = SourceTool("1| first\n2| second")
         val search = SourceTool("a.kt:1: first\na.kt:2: second")
@@ -57,7 +57,7 @@ class ToolDecoratorsTest {
         assertEquals(1, read.received.size)
     }
 
-    @Test fun `reads bound ranges without mutating arguments and reject invalid ranges`() = runBlocking {
+    @Test fun `reads bound ranges without mutating arguments and reject invalid ranges`() = runBlockingWithTimeout {
         val source = SourceTool("source without numbered lines")
         val tool = BudgetedTool(source, SourceReadBudget(1000, 1000), BudgetedTool.Format.READ)
         val original = args("""{"start_line":10,"end_line":200}""")
@@ -73,14 +73,14 @@ class ToolDecoratorsTest {
         assertEquals(1, source.received.size)
     }
 
-    @Test fun `default end line does not overflow at maximum source line`() = runBlocking {
+    @Test fun `default end line does not overflow at maximum source line`() = runBlockingWithTimeout {
         val source = SourceTool("2147483647| last")
         val tool = BudgetedTool(source, SourceReadBudget(100, 1000), BudgetedTool.Format.READ)
         assertEquals(source.result, tool.call(args("""{"start_line":2147483647}""")))
         assertEquals(Int.MAX_VALUE, source.received.single()["end_line"].asInt)
     }
 
-    @Test fun `character exhaustion trims complete lines and failures are not recorded or charged`() = runBlocking {
+    @Test fun `character exhaustion trims complete lines and failures are not recorded or charged`() = runBlockingWithTimeout {
         val source = SourceTool("1| x\n2| too long")
         val budget = SourceReadBudget(10, 6)
         var records = 0
@@ -98,15 +98,15 @@ class ToolDecoratorsTest {
         assertEquals(1, records)
     }
 
-    @Test fun `limited tools share one allowance and failed calls cost nothing`() = runBlocking {
+    @Test fun `limited tools share one allowance and failed calls cost nothing`() = runBlockingWithTimeout {
         val allowance = CallAllowance(2, "No more.")
         val first = LimitedTool(SourceTool("one"), allowance)
         val second = LimitedTool(SourceTool("two"), allowance)
         assertEquals("one", first.call(JsonObject()))
-        assertThrows(ToolInputException::class.java) { runBlocking { second.call(args("""{"fail":true}""")) } }
+        assertThrows(ToolInputException::class.java) { runBlockingWithTimeout { second.call(args("""{"fail":true}""")) } }
         assertEquals(1, allowance.used)
         assertEquals("two", second.call(JsonObject()))
-        val error = assertThrows(ToolInputException::class.java) { runBlocking { first.call(JsonObject()) } }
+        val error = assertThrows(ToolInputException::class.java) { runBlockingWithTimeout { first.call(JsonObject()) } }
         assertEquals("No more.", error.message)
         assertEquals(2, allowance.used)
     }

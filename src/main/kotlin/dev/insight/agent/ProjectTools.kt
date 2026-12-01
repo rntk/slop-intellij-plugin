@@ -1,20 +1,25 @@
 package dev.insight.agent
 
 import com.google.gson.JsonObject
+import com.intellij.find.TextSearchService
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.readAction
 import com.intellij.openapi.editor.ScrollType
 import com.intellij.openapi.fileEditor.FileDocumentManager
-import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.progress.ProgressManager
+import com.intellij.openapi.project.DumbService
+import com.intellij.openapi.project.IndexNotReadyException
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.guessProjectDir
 import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.openapi.roots.ProjectRootManager
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.psi.search.GlobalSearchScope
+import com.intellij.psi.search.GlobalSearchScopesCore
+import dev.insight.core.openInTextEditor
 import dev.insight.core.ProjectFileIgnore
 import dev.insight.llm.JsonSchemas
 import dev.insight.llm.LlmTool
@@ -233,7 +238,8 @@ private class SearchTextTool(private val files: ProjectFiles) : ProjectTool(
         val trace = context[FileTraceContext]?.trace
         val limit = (arguments.lenientInt("max_results") ?: 50).coerceIn(1, 200)
         val matcher = arguments.glob()
-        val matches: (String) -> Boolean = if (arguments.lenientBoolean("regex") == true) {
+        val isRegex = arguments.lenientBoolean("regex") == true
+        val matches: (String) -> Boolean = if (isRegex) {
             val pattern = try {
                 Regex(query, RegexOption.IGNORE_CASE)
             } catch (e: PatternSyntaxException) {
@@ -244,7 +250,9 @@ private class SearchTextTool(private val files: ProjectFiles) : ProjectTool(
             { line -> line.contains(query, ignoreCase = true) }
         }
         val candidates = readAction {
-            files.contentFiles(directory(files, arguments.string("directory")), matcher).map { it to files.display(it) }
+            val dir = directory(files, arguments.string("directory"))
+            val rawCandidates = files.contentFiles(dir, matcher).map { it to files.display(it) }
+            prefilterSearchCandidates(files.project, rawCandidates, dir, query, isRegex)
         }
         val found = mutableListOf<String>()
         var more = false
@@ -261,6 +269,34 @@ private class SearchTextTool(private val files: ProjectFiles) : ProjectTool(
         }
         return if (found.isEmpty()) "No matches for '$query'."
         else found.joinToString("\n") + if (more) "\n[More matches not shown; narrow the search.]" else ""
+    }
+}
+
+/**
+ * Uses the IDE's trigram text search index to narrow non-regex [candidates] while preserving unsaved editor edits,
+ * non-indexed files, short/punctuation queries without trigrams, dumb mode, and original path order.
+ */
+internal fun prefilterSearchCandidates(
+    project: Project,
+    candidates: List<Pair<VirtualFile, String>>,
+    directory: VirtualFile?,
+    query: String,
+    regex: Boolean,
+): List<Pair<VirtualFile, String>> {
+    if (regex || candidates.isEmpty() || DumbService.isDumb(project)) return candidates
+    val searchService = TextSearchService.getInstance()
+    val scope = if (directory != null) GlobalSearchScopesCore.directoryScope(project, directory, true)
+    else GlobalSearchScope.projectScope(project)
+    val indexedMatches = hashSetOf<VirtualFile>()
+    val result = try {
+        searchService.processFilesWithText(query, { file -> indexedMatches.add(file); true }, scope)
+    } catch (_: IndexNotReadyException) {
+        return candidates
+    }
+    if (result != TextSearchService.TextSearchResult.FINISHED) return candidates
+    val documents = FileDocumentManager.getInstance()
+    return candidates.filter { (file, _) ->
+        file in indexedMatches || documents.isFileModified(file) || !searchService.isInSearchableScope(file, project)
     }
 }
 
@@ -318,7 +354,7 @@ private class OpenFileTool(private val files: ProjectFiles) : ProjectTool(
         }
         return onEdt {
             val project = files.project
-            val editor = FileEditorManager.getInstance(project).openTextEditor(OpenFileDescriptor(project, file), false)
+            val editor = OpenFileDescriptor(project, file).openInTextEditor(focus = false)
                 ?: throw ToolInputException("'$path' cannot be opened in a text editor.")
             val document = editor.document
             // An empty document still has one (empty) line to point at.

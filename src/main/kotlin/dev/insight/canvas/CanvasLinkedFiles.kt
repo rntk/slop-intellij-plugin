@@ -9,6 +9,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import dev.insight.callgraph.CallGraphService
+import dev.insight.knowledge.ide.ProjectPaths
 import dev.insight.ui.CANVAS_SESSION_NOTIFICATION_GROUP
 import dev.insight.ui.notifyWorkbench
 import kotlinx.coroutines.CancellationException
@@ -46,6 +47,7 @@ internal suspend fun prepareLinkedFilesCanvas(
     title: String,
     initialLimit: Int = CANVAS_LOAD_CHUNK,
 ): LinkedFilesCanvas? {
+    val roots = ProjectPaths.rootPathsSuspending(project)
     val unavailable = mutableListOf<String>()
     var opened: CanvasSessionFile? = null
     var rootEntry: CanvasLinkedFile? = null
@@ -55,8 +57,8 @@ internal suspend fun prepareLinkedFilesCanvas(
         rest = rest.drop(1)
         val root = candidate.file
         opened = openCanvasSessionFile(project, root, store = null,
-            saved = CanvasSession.new(relativePath(project, root.path), "${root.name} · $title"))
-        if (opened == null) unavailable += relativePath(project, root.path)
+            saved = CanvasSession.new(ProjectPaths.relativeToRoots(root.path, roots), "${root.name} · $title"))
+        if (opened == null) unavailable += ProjectPaths.relativeToRoots(root.path, roots)
         else rootEntry = candidate
     }
     val session = opened ?: return null
@@ -77,7 +79,7 @@ internal suspend fun prepareLinkedFilesCanvas(
         for (entry in rest) {
             val file = entry.file
             val line0 = entry.line?.let { (it - 1).coerceAtLeast(0) } ?: 0
-            val path = relativePath(project, file.path)
+            val path = ProjectPaths.relativeToRoots(file.path, roots)
             if (openedCount >= initialLimit.coerceAtLeast(0)) {
                 pending += CanvasPendingFile(path, line = line0)
                 continue

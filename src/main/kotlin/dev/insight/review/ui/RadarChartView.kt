@@ -1,6 +1,7 @@
 package dev.insight.review.ui
 
 import com.intellij.ui.ColorUtil
+import com.intellij.ide.ui.UISettings
 import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.UIUtil
@@ -220,7 +221,7 @@ internal class RadarChartPanel private constructor(
         val g = graphics.create() as Graphics2D
         try {
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+            UISettings.setupAntialiasing(g)
             if (axes.isEmpty()) return
             paintGrid(g)
             for (series in shownSeries) paintSeries(g, series)

@@ -1,7 +1,7 @@
 package dev.insight.diff.walk
 
 import dev.insight.decisions.DecisionQuestion
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -26,7 +26,7 @@ class WalkTriageTest {
         assertTrue(order.indexOf("src/A.kt#1") > order.indexOf("src/test/UserTest.kt#1"))
     }
 
-    @Test fun `decisions classify hunks in bounded batches and order seeds`() = runBlocking<Unit> {
+    @Test fun `decisions classify hunks in bounded batches and order seeds`() = runBlockingWithTimeout<Unit> {
         val decisions = FakeDecisions { id, question, request ->
             val ref = id.substringBefore('.')
             val path = request.state.asJsonObject.getAsJsonArray("hunks").map { it.asJsonObject }
@@ -56,7 +56,7 @@ class WalkTriageTest {
         assertEquals(listOf("Decisions gave no usable answer for ${hunks.size} hunks; they were ordered by heuristics."), unusable.warnings)
     }
 
-    @Test fun `failing decisions fall back to heuristics with a warning`() = runBlocking<Unit> {
+    @Test fun `failing decisions fall back to heuristics with a warning`() = runBlockingWithTimeout<Unit> {
         val result = WalkTriage({ throw IOException("decisions down") }).classify(hunks)
         assertEquals(hunks.size, result.triage.size)
         assertTrue(result.triage.values.all { it.source == TriageSource.HEURISTIC })
@@ -64,7 +64,7 @@ class WalkTriageTest {
         assertTrue(WalkTriage(null).classify(hunks).let { it.warnings.isEmpty() && it.requests == 0 })
     }
 
-    @Test fun `link verification stores confidence and marks weak links`() = runBlocking<Unit> {
+    @Test fun `link verification stores confidence and marks weak links`() = runBlockingWithTimeout<Unit> {
         val links = listOf(
             WalkLink("src/User.kt#1", "src/A.kt#1", WalkRelation.CAUSES, "calls fetchUser"),
             WalkLink("src/User.kt#1", "images/logo.png#1", WalkRelation.CAUSES, "unrelated"),

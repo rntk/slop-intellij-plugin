@@ -2,7 +2,6 @@ package dev.insight.canvas
 
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.EDT
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.application.readAction
 import com.intellij.openapi.application.smartReadAction
 import com.intellij.openapi.diagnostic.ControlFlowException
@@ -21,6 +20,7 @@ import dev.insight.callgraph.ProgressiveSchematic
 import dev.insight.callgraph.Schematic
 import dev.insight.callgraph.StaleSchematicException
 import dev.insight.callgraph.schematicGapSource
+import dev.insight.core.readSynchronously
 import dev.insight.enrichment.liftCalls
 import dev.insight.graph.CallGraph
 import dev.insight.graph.CallGraphNode
@@ -163,18 +163,28 @@ internal class CanvasSessionController(
         if (path == model.session.rootPath || path == rootFile.path) return rootFile
         val trimmed = path.trim()
         if (trimmed.isEmpty()) return null
-        return ReadAction.compute<VirtualFile?, RuntimeException> {
-            if (OSAgnosticPathUtil.isAbsolute(trimmed)) {
-                val normalized = trimmed.replace('\\', '/')
-                ProjectPaths.findAbsolute(project, normalized)
-                    ?: rootFile.fileSystem.findFileByPath(normalized)
-                    ?: LocalFileSystem.getInstance().findFileByPath(normalized)
-            } else {
-                ProjectPaths.find(project, trimmed)
-                    ?: rootFile.findFileByRelativePath(trimmed.replace('\\', '/'))
-            }
-        }
+        return readSynchronously { findFileInReadAction(trimmed) }
     }
+
+    /** Non-blocking suspending variant of [findFile] for coroutine callers. */
+    suspend fun findFileSuspending(path: String): VirtualFile? {
+        if (path.isEmpty()) return null
+        if (path == model.session.rootPath || path == rootFile.path) return rootFile
+        val trimmed = path.trim()
+        if (trimmed.isEmpty()) return null
+        return readAction { findFileInReadAction(trimmed) }
+    }
+
+    private fun findFileInReadAction(trimmed: String): VirtualFile? =
+        if (OSAgnosticPathUtil.isAbsolute(trimmed)) {
+            val normalized = trimmed.replace('\\', '/')
+            ProjectPaths.findAbsolute(project, normalized)
+                ?: rootFile.fileSystem.findFileByPath(normalized)
+                ?: LocalFileSystem.getInstance().findFileByPath(normalized)
+        } else {
+            ProjectPaths.find(project, trimmed)
+                ?: rootFile.findFileByRelativePath(trimmed.replace('\\', '/'))
+        }
 
     /** Builds the root file's source; throws with a short message when it cannot be read. */
     suspend fun loadRoot(): CanvasSource {
@@ -240,6 +250,7 @@ internal class CanvasSessionController(
         onProgress: (Int, Int) -> Unit = { _, _ -> },
     ): List<CanvasCard> {
         if (limit <= 0) return emptyList()
+        val roots = ProjectPaths.rootPathsSuspending(project)
         data class Snapshot(
             val consumed: Int,
             val batch: List<VirtualFile>,
@@ -254,7 +265,7 @@ internal class CanvasSessionController(
                 if (picked.size >= limit) break
                 consumed++
                 if (!file.isValid || file.isDirectory) continue
-                if (relativePath(project, file.path) in open) continue
+                if (ProjectPaths.relativeToRoots(file.path, roots) in open) continue
                 picked += file
             }
             val cardsByAbs = linkedMapOf<String, CanvasCard>()
@@ -281,7 +292,7 @@ internal class CanvasSessionController(
             var lastConsumed: VirtualFile? = null
             repeat(dropCount) { lastConsumed = pendingDirectory.removeAt(0) }
             val nextCursor = if (pendingDirectory.isEmpty()) null
-                else lastConsumed?.let { relativePath(project, it.path) } ?: model.session.directoryCursor
+                else lastConsumed?.let { ProjectPaths.relativeToRoots(it.path, roots) } ?: model.session.directoryCursor
             val finalCards = reconcileBatchParents(model.cards.mapTo(hashSetOf()) { it.id }, builtCards)
             lifted = null
             sources.putAll(builtSources)
@@ -363,7 +374,7 @@ internal class CanvasSessionController(
                     consumed += entry
                     continue
                 }
-                val file = findFile(entry.filePath)
+                val file = findFileSuspending(entry.filePath)
                 if (file == null || !file.isValid || file.isDirectory) {
                     consumed += entry
                     unavailable += entryPath
@@ -643,7 +654,7 @@ internal class CanvasSessionController(
     }
 
     private suspend fun fileSource(card: CanvasCard): CanvasSource? {
-        val file = findFile(card.filePath) ?: return null
+        val file = findFileSuspending(card.filePath) ?: return null
         val schematic = exploration.fileSchematic(file) ?: return null
         return schematicSource(schematic, card.filePath, schematic.scope)
     }
@@ -670,12 +681,12 @@ internal class CanvasSessionController(
             val parent = card.parentId?.let(::source)
             val restored = try {
                 when {
-                    card.kind == CardKind.ATTACHMENT -> saved(card,
-                        if (findFile(card.filePath) == null) "Linked file not found; showing the saved attachment snapshot."
+                    card.kind == CardKind.ATTACHMENT -> savedSuspending(card,
+                        if (findFileSuspending(card.filePath) == null) "Linked file not found; showing the saved attachment snapshot."
                         else attachmentNotice(card.attachment))
                     card.wholeFile -> {
                         val fresh = withContext(Dispatchers.Default) { fileSource(card) }
-                        if (fresh == null) saved(card, "File not found; showing the saved source without links.")
+                        if (fresh == null) savedSuspending(card, "File not found; showing the saved source without links.")
                         else {
                             val changed = sourceChanged(card, fresh.text)
                             withContext(Dispatchers.EDT) { model.restoreSnapshot(card.id, card.anchor, fresh.firstLine, fresh.text) }
@@ -683,10 +694,10 @@ internal class CanvasSessionController(
                                 CANVAS_SOURCE_CHANGED.takeIf { changed }, fresh.gaps)
                         }
                     }
-                    parent == null -> saved(card, CANVAS_SYMBOL_MISSING)
+                    parent == null -> savedSuspending(card, CANVAS_SYMBOL_MISSING)
                     card.kind == CardKind.SELECTION -> {
                         val (links, changed) = restoredSelectionLinks(parent.text, parent.links, card)
-                        CanvasSource(card.text, links, card.firstLine, card.filePath, findFile(card.filePath),
+                        CanvasSource(card.text, links, card.firstLine, card.filePath, findFileSuspending(card.filePath),
                             notice = CANVAS_SELECTION_CHANGED.takeIf { changed })
                     }
                     else -> restoreSymbol(card, parent)
@@ -694,22 +705,22 @@ internal class CanvasSessionController(
             } catch (e: Throwable) {
                 if (e is CancellationException || e is ControlFlowException) throw e
                 LOG.warn("Could not restore canvas card ${card.title} of ${model.session.rootPath}", e)
-                saved(card, "Could not resolve this card again: ${e.message ?: e.javaClass.simpleName}.")
+                savedSuspending(card, "Could not resolve this card again: ${e.message ?: e.javaClass.simpleName}.")
             }
             sources[card.id] = restored
         }
     }
 
     private suspend fun restoreSymbol(card: CanvasCard, parent: CanvasSource): CanvasSource {
-        val ref = card.symbol ?: return saved(card, CANVAS_SYMBOL_MISSING)
+        val ref = card.symbol ?: return savedSuspending(card, CANVAS_SYMBOL_MISSING)
         val nodes = exploration.result.graph.nodes
         val linked = linkTargets(parent.links).mapNotNull(::node)
         // A card opened at a declaration its parent does not link to is found by reading the symbol's file.
         val found = find(ref, linked) ?: find(ref, nodes) ?: findInFile(ref)
-            ?: return saved(card, if (card.text.isEmpty()) CanvasTargetNote.EXTERNAL.notice else CANVAS_SYMBOL_MISSING)
-        if (canvasTargetNote(found) != null) return saved(card, canvasTargetNote(found)!!.notice)
+            ?: return savedSuspending(card, if (card.text.isEmpty()) CanvasTargetNote.EXTERNAL.notice else CANVAS_SYMBOL_MISSING)
+        if (canvasTargetNote(found) != null) return savedSuspending(card, canvasTargetNote(found)!!.notice)
         val (fresh, _) = withContext(Dispatchers.Default) { symbolSource(found) }
-        if (fresh.notice != null) return saved(card, fresh.notice)
+        if (fresh.notice != null) return savedSuspending(card, fresh.notice)
         val anchor = restoredAnchor(parent.text, parent.firstLine, parent.links, found.id, card.anchor)
         val changed = sourceChanged(card, fresh.text)
         if (changed || anchor != card.anchor || fresh.firstLine != card.firstLine) withContext(Dispatchers.EDT) {
@@ -722,11 +733,12 @@ internal class CanvasSessionController(
     private suspend fun find(ref: SymbolRef, candidates: List<CallGraphNode>): CallGraphNode? {
         if (candidates.isEmpty()) return null
         val offsets = offsets(candidates.filter { it.name.substringBefore('(') == ref.name.substringBefore('(') })
-        return restoreSymbol(ref, candidates, { relative(it.filePath) }, { offsets[it.id] })
+        val roots = ProjectPaths.rootPathsSuspending(project)
+        return restoreSymbol(ref, candidates, { it.filePath?.let { p -> ProjectPaths.relativeToRoots(p, roots) } }, { offsets[it.id] })
     }
 
     private suspend fun findInFile(ref: SymbolRef): CallGraphNode? {
-        val file = findFile(ref.filePath)?.takeIf { it.isValid && !it.isDirectory } ?: return null
+        val file = findFileSuspending(ref.filePath)?.takeIf { it.isValid && !it.isDirectory } ?: return null
         // Finding one saved card must not resolve every other function in its file.
         withContext(Dispatchers.Default) { exploration.fileDeclarations(file) } ?: return null
         return find(ref, exploration.result.graph.nodes.filter { it.filePath == file.path })
@@ -739,7 +751,8 @@ internal class CanvasSessionController(
 
     /** The source of [node] and the reference a card saves for it. Off the EDT. */
     private suspend fun symbolSource(node: CallGraphNode): Pair<CanvasSource, SymbolRef> {
-        val path = relative(node.filePath).orEmpty()
+        val roots = ProjectPaths.rootPathsSuspending(project)
+        val path = node.filePath?.let { ProjectPaths.relativeToRoots(it, roots) }.orEmpty()
         val offset = offsets(listOf(node))[node.id] ?: -1
         val note = canvasTargetNote(node)
         val schematic = if (note == null) exploration.schematic(node.id, whole = true) else null
@@ -748,7 +761,7 @@ internal class CanvasSessionController(
         val source = if (schematic == null) {
             CanvasSource("", emptyList(), line, path, null, node.id,
                 note?.notice ?: "The source of ${node.name} is no longer available.")
-        } else schematicSource(schematic, relative(schematic.file.path) ?: path, node.id)
+        } else schematicSource(schematic, ProjectPaths.relativeToRoots(schematic.file.path, roots), node.id)
         return source to ref
     }
 
@@ -788,8 +801,8 @@ internal class CanvasSessionController(
         override fun callPaths(from: Int?, roots: List<Int>, target: Int, maxDepth: Int) = explored.paths(from, roots, target, maxDepth)
     }
 
-    private fun saved(card: CanvasCard, notice: String) =
-        CanvasSource(card.text, emptyList(), card.firstLine, card.filePath, findFile(card.filePath), notice = notice)
+    private suspend fun savedSuspending(card: CanvasCard, notice: String) =
+        CanvasSource(card.text, emptyList(), card.firstLine, card.filePath, findFileSuspending(card.filePath), notice = notice)
 
     private fun open(source: CanvasSource, open: (CanvasSource) -> CanvasCard): CanvasCard {
         opening = source

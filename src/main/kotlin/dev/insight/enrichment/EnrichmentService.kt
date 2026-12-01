@@ -118,9 +118,10 @@ class EnrichmentService(private val project: Project, val scope: CoroutineScope)
         withBackgroundProgress(project, "Splitting application flows") {
             withTextProgress("Reading source facts…") { report ->
                 val facts = extractFacts(result)
+                val roots = ProjectPaths.rootPathsSuspending(project)
                 withContext(Dispatchers.Default) {
                     dev.insight.enrichment.ApplicationFlowSplitter(llm()::complete, loadedCache())
-                        .split(result.graph, entries, ProjectPaths.rootPaths(project), facts, latest) { message ->
+                        .split(result.graph, entries, roots, facts, latest) { message ->
                             report(message)
                             progress(message)
                         }

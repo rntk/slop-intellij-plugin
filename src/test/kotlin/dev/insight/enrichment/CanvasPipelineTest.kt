@@ -5,7 +5,7 @@ import dev.insight.graph.CallGraphEdge
 import dev.insight.graph.CallGraphNode
 import dev.insight.llm.Completion
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -46,7 +46,7 @@ class CanvasPipelineTest {
         assertEquals(body, chunks.filter { it.startsWith("{1}") }.joinToString("") { it.substringAfter("} ") })
     }
 
-    @Test fun `grouping and summaries cache by exact source and retain navigation`() = runBlocking {
+    @Test fun `grouping and summaries cache by exact source and retain navigation`() = runBlockingWithTimeout {
         val document = CanvasDocumentBuilder.build(graph, sources, listOf(1))
         var requests = 0
         val pipeline = CanvasPipeline({ request ->
@@ -65,7 +65,7 @@ class CanvasPipelineTest {
         assertEquals(4, requests)
     }
 
-    @Test fun `offline keeps structural topics while cancellation propagates`() = runBlocking {
+    @Test fun `offline keeps structural topics while cancellation propagates`() = runBlockingWithTimeout {
         val document = CanvasDocumentBuilder.build(graph, sources)
         val data = CanvasPipeline({ throw java.io.IOException("offline") }, InMemoryEnrichmentCache()).generate(document)
         assertEquals(CanvasDocumentBuilder.fallbackTopics(document), data.topics)
@@ -78,7 +78,7 @@ class CanvasPipelineTest {
         assertEquals("", CanvasPipeline.parseSummary("```text\nNO_SUMMARY.\n```"))
     }
 
-    @Test fun `malformed model output is not cached and generation can recover`() = runBlocking {
+    @Test fun `malformed model output is not cached and generation can recover`() = runBlockingWithTimeout {
         val document = CanvasDocumentBuilder.build(graph, sources, listOf(1))
         var broken = true
         var requests = 0

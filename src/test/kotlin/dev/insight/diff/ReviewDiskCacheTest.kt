@@ -32,7 +32,7 @@ import java.nio.file.Files
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -49,7 +49,7 @@ class ReviewDiskCacheTest {
         while (!current().complete) save(current().ready().associateWith { "Generated summary $it" })
     }
 
-    @Test fun `background cache restores cold slots and flushes the latest merged results on shutdown`() = runBlocking {
+    @Test fun `background cache restores cold slots and flushes the latest merged results on shutdown`() = runBlockingWithTimeout {
         val snapshot = snapshot()
         val otherScope = snapshot.copy(scope = CodeScope("other", "/repo/other"))
         val original = code(snapshot)

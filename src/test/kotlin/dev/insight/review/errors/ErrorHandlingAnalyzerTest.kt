@@ -3,10 +3,10 @@ package dev.insight.review.errors
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.codereview.codeFile
 import dev.insight.diff.ReviewFile
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 
 class ErrorHandlingAnalyzerTest : BasePlatformTestCase() {
-    private fun scanCode(path: String, text: String): FileErrorHandling = runBlocking {
+    private fun scanCode(path: String, text: String): FileErrorHandling = runBlockingWithTimeout {
         ErrorHandlingAnalyzer(project).analyze(listOf(codeFile(path, text))).files.single()
     }
 
@@ -227,7 +227,7 @@ class ErrorHandlingAnalyzerTest : BasePlatformTestCase() {
         val modified = ReviewFile("src/demo/A.java", "/p/src/demo/A.java", null, "modified", patch, "fp1", beforeText, afterText)
         val deleted = ReviewFile("src/demo/Gone.java", "/p/src/demo/Gone.java", null, "deleted", "", "fp2", before = beforeText, after = "")
 
-        val report = runBlocking { ErrorHandlingAnalyzer(project).analyze(listOf(modified, deleted)) }
+        val report = runBlockingWithTimeout { ErrorHandlingAnalyzer(project).analyze(listOf(modified, deleted)) }
         val modFile = report.files.first { it.path == "src/demo/A.java" }
         assertEquals(2, modFile.ranges.size)
         assertFalse(modFile.ranges[0].inDiff)

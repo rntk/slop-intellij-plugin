@@ -1,7 +1,7 @@
 package dev.insight.llm
 
 import com.google.gson.JsonParser
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.IOException
@@ -16,7 +16,7 @@ class LlmJsonOutputTest {
 
     private val schema = JsonParser.parseString("""{"type":"object"}""").asJsonObject
 
-    @Test fun `parses fenced JSON and sends the schema as response format`() = runBlocking {
+    @Test fun `parses fenced JSON and sends the schema as response format`() = runBlockingWithTimeout {
         val result = completeJson(replies({ Completion("Here:\n```json\n{\"a\": 1}\n```") }), "sys", "user", schema, 1000)
         assertEquals(1, result["a"].asInt)
         val request = requests.single()
@@ -26,17 +26,17 @@ class LlmJsonOutputTest {
         assertEquals(10_000, request.maxTokens)
     }
 
-    @Test fun `asks for any JSON object without a schema`() = runBlocking {
+    @Test fun `asks for any JSON object without a schema`() = runBlockingWithTimeout {
         completeJson(replies({ Completion("{}") }), "s", "u", null, 100)
         assertEquals("""{"type":"json_object"}""", requests.single().responseFormat.toString())
     }
 
-    @Test fun `retains budgets above the default`() = runBlocking {
+    @Test fun `retains budgets above the default`() = runBlockingWithTimeout {
         completeJson(replies({ Completion("{}") }), "s", "u", null, 15_000)
         assertEquals(15_000, requests.single().maxTokens)
     }
 
-    @Test fun `retries garbage once and doubles the budget after truncation`() = runBlocking {
+    @Test fun `retries garbage once and doubles the budget after truncation`() = runBlockingWithTimeout {
         assertEquals(2, completeJson(replies({ Completion("no json here") }, { Completion("{\"b\":2}") }), "s", "u", null, 500)["b"].asInt)
         requests.clear()
         completeJson(replies({ Completion("{\"b\":", finishReason = FinishReason.TRUNCATED) }, { Completion("{}") }), "s", "u", null, 500)
@@ -47,7 +47,7 @@ class LlmJsonOutputTest {
         assertEquals(listOf(10_000, 20_000), requests.map { it.maxTokens })
     }
 
-    @Test fun `fails clearly after the retry, and does not retry HTTP errors`() = runBlocking {
+    @Test fun `fails clearly after the retry, and does not retry HTTP errors`() = runBlockingWithTimeout {
         val error = try {
             completeJson(replies({ Completion("[1, 2]") }), "s", "u", null, 100); null
         } catch (e: IOException) { e }
@@ -55,7 +55,7 @@ class LlmJsonOutputTest {
         assertEquals(4, requests.size)
         requests.clear()
         assertThrows(LlmApiException::class.java) {
-            runBlocking { completeJson(replies({ throw LlmApiException(400, "context", null) }), "s", "u", null, 100) }
+            runBlockingWithTimeout { completeJson(replies({ throw LlmApiException(400, "context", null) }), "s", "u", null, 100) }
         }
         assertEquals(1, requests.size)
     }
@@ -67,7 +67,7 @@ class LlmJsonOutputTest {
         assertNull(parseJsonObjectLeniently("} {"))
     }
 
-    @Test fun `local context rejection is an IOException and is never retried`() = runBlocking {
+    @Test fun `local context rejection is an IOException and is never retried`() = runBlockingWithTimeout {
         val expected = LlmContextLimitException("configured window is too small")
         val error = try {
             completeJson(replies({ throw expected }), "s", "u", null, 100)
@@ -77,7 +77,7 @@ class LlmJsonOutputTest {
         assertEquals(1, requests.size)
     }
 
-    @Test fun `context rejection after truncation stops budget growth immediately`() = runBlocking {
+    @Test fun `context rejection after truncation stops budget growth immediately`() = runBlockingWithTimeout {
         val expected = LlmContextLimitException("configured window is too small")
         val error = try {
             completeJson(replies(

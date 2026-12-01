@@ -8,7 +8,7 @@ import dev.insight.graph.CallOccurrence
 import dev.insight.graph.CallOperation
 import dev.insight.graph.SymbolKind
 import dev.insight.llm.Completion
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -54,7 +54,7 @@ class FunctionSummariesTest {
         } + "]}"
     }
 
-    @Test fun `summaries are written bottom-up with callee summaries and cached per function`() = runBlocking {
+    @Test fun `summaries are written bottom-up with callee summaries and cached per function`() = runBlockingWithTimeout {
         val cache = InMemoryEnrichmentCache()
         val prompts = mutableListOf<String>()
         val summarizer = FunctionSummarizer({ request ->
@@ -83,7 +83,7 @@ class FunctionSummariesTest {
         assertEquals(1, again.requests)
     }
 
-    @Test fun `trivial leaves skip the model and invalid answers are dropped`() = runBlocking {
+    @Test fun `trivial leaves skip the model and invalid answers are dropped`() = runBlockingWithTimeout {
         var requests = 0
         val summarizer = FunctionSummarizer({ requests++; Completion("""{"functions":[{"id":1,"label":"x","role":"bogus"},{"id":1,"label":"y"},{"id":9,"label":"z"}]}""") },
             InMemoryEnrichmentCache(), SummaryOptions(batchSize = 10))
@@ -97,7 +97,7 @@ class FunctionSummariesTest {
         assertEquals(FunctionSummary("x", null, null, true), decoded.getValue(1))
     }
 
-    @Test fun `unknown and external calls survive short source and invalidate summary caches when resolved`() = runBlocking {
+    @Test fun `unknown and external calls survive short source and invalidate summary caches when resolved`() = runBlockingWithTimeout {
         val prompts = mutableListOf<String>()
         val summarizer = FunctionSummarizer({ request ->
             val user = request.messages.last().content

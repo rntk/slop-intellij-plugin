@@ -5,6 +5,7 @@ import dev.insight.review.summarize
 import com.google.gson.JsonParser
 import dev.insight.agent.SourceSide
 import com.intellij.openapi.application.EDT
+import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vcs.changes.Change
@@ -23,6 +24,7 @@ import dev.insight.callgraph.DiffService
 import dev.insight.agent.ChatMessage
 import dev.insight.agent.ChatRole
 import dev.insight.chat.ChatPanel
+import dev.insight.core.ProjectOpenedSignal
 import dev.insight.agent.ToolChatRunner
 import dev.insight.agent.ToolInputException
 import dev.insight.llm.Completion
@@ -491,23 +493,19 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
     }
 
     fun `test startup waits for editor restoration and open canvas heals detached windows and reopens closed tabs`() {
-        val startup = com.intellij.openapi.startup.StartupManager.getInstance(project)
-        val freezeField = startup.javaClass.getDeclaredField("freezePostStartupActivities").apply { isAccessible = true }
-        val activitiesField = startup.javaClass.getDeclaredField("postStartupActivities").apply { isAccessible = true }
         val manager = com.intellij.openapi.fileEditor.ex.FileEditorManagerEx.getInstanceEx(project)
-        freezeField.setBoolean(startup, false)
         val panel = DiffReviewPanel(project, startupReady = false)
         JRootPane().contentPane.add(panel)
         try {
             val tabs = withStart(panel).filterIsInstance<JBTabs>().single()
             val firstInfo = tabs.selectedInfo!!
             val first = firstInfo.component as DiffReviewTab
-            assertFalse("Tool window restored during IDE startup must wait for editor restoration before opening the hub",
-                manager.isFileOpen(panel.hub.file))
+            assertFalse("Startup must queue opening the hub", manager.isFileOpen(panel.hub.file))
             assertFalse(manager.isFileOpen(first.canvasFile))
-            val pending = activitiesField.get(startup) as java.util.ArrayDeque<*>
-            while (pending.isNotEmpty()) (pending.removeFirst() as Runnable).run()
-            assertTrue("The hub must open once post-startup activities run", manager.isFileOpen(panel.hub.file))
+            project.service<ProjectOpenedSignal>().markOpened()
+            PlatformTestUtil.waitWithEventsDispatching("The hub must open after startup", {
+                manager.isFileOpen(panel.hub.file)
+            }, 10)
             assertFalse("The views open from their tiles", manager.isFileOpen(first.canvasFile))
             var hidden = 0
             fun shownWindow() = object : com.intellij.toolWindow.ToolWindowHeadlessManagerImpl.MockToolWindow(project) {
@@ -518,7 +516,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             manager.closeFile(panel.hub.file)
             project.messageBus.syncPublisher(com.intellij.openapi.wm.ex.ToolWindowManagerListener.TOPIC).toolWindowShown(shownWindow())
             assertTrue("Showing the tool window opens the hub", manager.isFileOpen(panel.hub.file))
-            assertEquals("The side panel stays hidden until a chat is opened", 1, hidden)
+            assertEquals("Showing the tool window keeps it open", 0, hidden)
             assertFalse(manager.isFileOpen(first.canvasFile))
             panel.start.continueButton.doClick()
             assertFalse("Continue opens the hub, not a view", manager.isFileOpen(first.canvasFile))
@@ -536,6 +534,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             manager.closeFile(first.canvasFile)
             assertFalse(manager.isFileOpen(first.canvasFile))
             val label = tabs.getTabLabel(firstInfo)!!
+            assertTrue((label as javax.swing.JComponent).toolTipText.contains("Double-click to rename"))
             val click = java.awt.event.MouseEvent(label, java.awt.event.MouseEvent.MOUSE_CLICKED,
                 System.currentTimeMillis(), 0, 5, 5, 1, false, java.awt.event.MouseEvent.BUTTON1)
             tabs.component.mouseListeners.forEach { it.mouseClicked(click) }
@@ -545,7 +544,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             project.messageBus.syncPublisher(com.intellij.openapi.wm.ex.ToolWindowManagerListener.TOPIC).toolWindowShown(shownWindow())
             assertTrue("Showing the Diff Review tool window must reopen a closed hub", manager.isFileOpen(panel.hub.file))
             assertFalse(manager.isFileOpen(first.canvasFile))
-            assertEquals(2, hidden)
+            assertEquals(0, hidden)
             openCanvasButton.doClick()
             assertTrue(manager.isFileOpen(first.canvasFile))
 
@@ -909,7 +908,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
         try {
             val pipelines = listOf(ReviewPipeline.WALKTHROUGH, ReviewPipeline.SUMMARIES)
             tab.schedule(pipelines)
-            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
             assertEquals(pipelines.toSet(), tab.scheduledPipelines)
             assertFalse(tab.session.busy)
 
@@ -922,7 +921,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             assertEquals(expected, tab.session.messages.filter { it.role == ChatRole.USER }.map { it.text })
 
             tab.schedule(listOf(ReviewPipeline.WALKTHROUGH))
-            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
             assertTrue(tab.scheduledPipelines.isEmpty())
             assertEquals(expected, tab.session.messages.filter { it.role == ChatRole.USER }.map { it.text })
 

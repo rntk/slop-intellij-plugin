@@ -9,7 +9,7 @@ import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -48,7 +48,7 @@ class GroupLabelerTest {
         return EnrichmentInput("demo", CallGraph(nodes, edges, false, projectGraph = true), facts)
     }
 
-    @Test fun `labels files from outlines, then directories from their children`() = runBlocking {
+    @Test fun `labels files from outlines, then directories from their children`() = runBlockingWithTimeout {
         val result = GroupLabeler(labeler, InMemoryEnrichmentCache()).label(input())
         assertEquals(setOf("app/src/x/A.kt", "app/src/x/B.kt", "app/src/y/z/C.kt", "app/src/x", "app/src/y/z"), result.labels.keys)
         assertEquals(GroupLabel("app/src/x/A.kt", "Label of app/src/x/A.kt", "About app/src/x/A.kt."), result.labels["app/src/x/A.kt"])
@@ -61,7 +61,7 @@ class GroupLabelerTest {
         assertTrue(directoryPrompt, "- A.kt: Label of app/src/x/A.kt — About app/src/x/A.kt." in directoryPrompt)
     }
 
-    @Test fun `batches files and reuses cached batches`() = runBlocking {
+    @Test fun `batches files and reuses cached batches`() = runBlockingWithTimeout {
         val cache = InMemoryEnrichmentCache()
         val first = GroupLabeler(labeler, cache, batchSize = 2).label(input())
         assertEquals(4, first.requests)
@@ -70,14 +70,14 @@ class GroupLabelerTest {
         assertEquals(first.labels, second.labels)
     }
 
-    @Test fun `a failing model leaves groups unlabeled without failing the run`() = runBlocking {
+    @Test fun `a failing model leaves groups unlabeled without failing the run`() = runBlockingWithTimeout {
         val result = GroupLabeler({ throw IOException("down") }, InMemoryEnrichmentCache()).label(input())
         assertTrue(result.labels.isEmpty())
         assertEquals(3, result.failures)
         assertEquals(12, result.requests)
     }
 
-    @Test fun `ignores unknown ids and blank labels`() = runBlocking {
+    @Test fun `ignores unknown ids and blank labels`() = runBlockingWithTimeout {
         val result = GroupLabeler({ Completion("""{"labels":[{"id":7,"label":"X"},{"id":1,"label":" "},{"id":"2","label":"\"Ok.\""}]}""") },
             InMemoryEnrichmentCache()).label(input())
         assertEquals(mapOf("app/src/x/B.kt" to "Ok"), result.labels.mapValues { it.value.label })

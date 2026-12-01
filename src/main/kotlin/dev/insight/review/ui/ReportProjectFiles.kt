@@ -1,12 +1,13 @@
 package dev.insight.review.ui
 
 import com.intellij.codeInsight.highlighting.HighlightManager
-import com.intellij.openapi.application.ReadAction
+import com.intellij.openapi.application.EDT
+import com.intellij.openapi.application.ModalityState
+import com.intellij.openapi.application.asContextElement
 import com.intellij.openapi.application.readAction
 import com.intellij.openapi.editor.ScrollType
 import com.intellij.openapi.editor.colors.EditorColors
 import com.intellij.openapi.fileEditor.FileDocumentManager
-import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
@@ -15,6 +16,7 @@ import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.wm.StatusBar
+import dev.insight.core.openInTextEditor
 import dev.insight.agent.SourceSide
 import dev.insight.agent.ProjectDataPaths
 import dev.insight.agent.codeScopeRoots
@@ -35,6 +37,7 @@ import dev.insight.context.reviewDiffPick
 import dev.insight.context.sourceScopes
 import dev.insight.context.symbolsForCapturedText
 import dev.insight.core.ProjectFileIgnore
+import dev.insight.core.readSynchronously
 import dev.insight.diff.ReviewFile
 import dev.insight.knowledge.ide.ProjectPaths
 import dev.insight.review.PatchSource
@@ -161,20 +164,34 @@ private fun collectProjectReportEntries(project: Project, reviewFiles: Collectio
 internal fun findReportSourceFile(project: Project, path: String, absolutePath: String?): VirtualFile? {
     val normAbs = absolutePath?.let(ReportProjectIndex::normalizeAbsPath)
     if (normAbs != null) {
-        val roots = ReadAction.compute<List<VirtualFile>, RuntimeException> { codeScopeRoots(project) }
-        val exact = ReadAction.compute<VirtualFile?, RuntimeException> {
-            roots.firstNotNullOfOrNull { it.fileSystem.findFileByPath(normAbs) }
-        }?.takeIf { it.isValid && !it.isDirectory }
+        val roots = readSynchronously { codeScopeRoots(project) }
+        val exact = readSynchronously { findExactSourceFile(roots, normAbs) }
         if (exact != null) return exact
-
-        val underRoots = roots.any { root ->
-            val rootAbs = ReportProjectIndex.normalizeAbsPath(root.path) ?: return@any false
-            normAbs == rootAbs || (rootAbs == "/" && normAbs.startsWith("/")) || normAbs.startsWith("$rootAbs/")
-        }
         // If absolutePath belongs to a known project root and is absent on disk, don't fall back to another root.
-        if (underRoots) return null
+        if (isPathUnderRoots(roots, normAbs)) return null
     }
     return findSourceFile(project, path, absolutePath)
+}
+
+/** Non-blocking suspending variant of [findReportSourceFile] for coroutine callers. */
+internal suspend fun findReportSourceFileSuspending(project: Project, path: String, absolutePath: String?): VirtualFile? {
+    val normAbs = absolutePath?.let(ReportProjectIndex::normalizeAbsPath)
+    if (normAbs != null) {
+        val roots = readAction { codeScopeRoots(project) }
+        val exact = readAction { findExactSourceFile(roots, normAbs) }
+        if (exact != null) return exact
+        // If absolutePath belongs to a known project root and is absent on disk, don't fall back to another root.
+        if (isPathUnderRoots(roots, normAbs)) return null
+    }
+    return readAction { findSourceFile(project, path, absolutePath) }
+}
+
+private fun findExactSourceFile(roots: List<VirtualFile>, normAbs: String): VirtualFile? =
+    roots.firstNotNullOfOrNull { it.fileSystem.findFileByPath(normAbs) }?.takeIf { it.isValid && !it.isDirectory }
+
+private fun isPathUnderRoots(roots: List<VirtualFile>, normAbs: String): Boolean = roots.any { root ->
+    val rootAbs = ReportProjectIndex.normalizeAbsPath(root.path) ?: return@any false
+    normAbs == rootAbs || (rootAbs == "/" && normAbs.startsWith("/")) || normAbs.startsWith("$rootAbs/")
 }
 
 /**
@@ -194,13 +211,48 @@ internal fun openReportFile(
         StatusBar.Info.set("Cannot find $path in the project", project)
         return false
     }
+    return openReportVirtualFile(project, vf, lines, column)
+}
+
+/**
+ * Resolves [path] off the EDT and opens the file in the IDE editor on the EDT.
+ */
+internal suspend fun openReportFileAsync(
+    project: Project,
+    path: String,
+    lines: IntRange?,
+    column: Int? = null,
+    absolutePath: String? = null,
+): Boolean {
+    if (project.isDisposed) return false
+    val vf = withContext(Dispatchers.IO) {
+        if (project.isDisposed) null else findReportSourceFile(project, path, absolutePath)
+    }
+    return withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) {
+        if (project.isDisposed) return@withContext false
+        if (vf == null) {
+            StatusBar.Info.set("Cannot find $path in the project", project)
+            return@withContext false
+        }
+        openReportVirtualFile(project, vf, lines, column)
+    }
+}
+
+/** Opens [vf] in the IDE editor, optionally positioning the caret at 1-based [lines]/[column] and highlighting the range. */
+internal fun openReportVirtualFile(
+    project: Project,
+    vf: VirtualFile,
+    lines: IntRange?,
+    column: Int? = null,
+): Boolean {
+    if (project.isDisposed || !vf.isValid) return false
     if (lines == null) {
         OpenFileDescriptor(project, vf).navigate(true)
         return true
     }
     val lineIndex = (lines.first - 1).coerceAtLeast(0)
     val colIndex = ((column ?: 1) - 1).coerceAtLeast(0)
-    val editor = FileEditorManager.getInstance(project).openTextEditor(OpenFileDescriptor(project, vf, lineIndex, colIndex), true)
+    val editor = OpenFileDescriptor(project, vf, lineIndex, colIndex).openInTextEditor(focus = true)
         ?: return false
     val document = editor.document
     if (document.lineCount > 0) {
@@ -416,7 +468,7 @@ private fun buildDirectoryContextPick(
     }
 
     val virtualDir = dir ?: return null
-    val childrenPreview = ReadAction.compute<String, RuntimeException> {
+    val childrenPreview = readSynchronously {
         virtualDir.children.joinToString("\n", limit = 250) { it.name + if (it.isDirectory) "/" else "" }
     }
     val scope = CodeContext(
@@ -433,24 +485,36 @@ private fun buildDirectoryContextPick(
 }
 
 internal fun readVirtualFileText(file: VirtualFile): String? {
-    val (readable, cached) = ReadAction.compute<Pair<Boolean, String?>, RuntimeException> {
-        if (!file.isValid || file.isDirectory) return@compute false to null
-        true to FileDocumentManager.getInstance().getCachedDocument(file)?.immutableCharSequence?.toString()
+    val (readable, cached) = readSynchronously {
+        readCachedDocumentText(file)
     }
     if (!readable) return null
     val text = cached ?: runCatching { VfsUtilCore.loadText(file) }.getOrNull() ?: return null
     return StringUtil.convertLineSeparators(text)
 }
 
+/** Non-blocking suspending variant of [readVirtualFileText] for coroutine callers. */
+internal suspend fun readVirtualFileTextSuspending(file: VirtualFile): String? {
+    val (readable, cached) = readAction { readCachedDocumentText(file) }
+    if (!readable) return null
+    val text = cached ?: withContext(Dispatchers.IO) { runCatching { VfsUtilCore.loadText(file) }.getOrNull() } ?: return null
+    return StringUtil.convertLineSeparators(text)
+}
+
+private fun readCachedDocumentText(file: VirtualFile): Pair<Boolean, String?> {
+    if (!file.isValid || file.isDirectory) return false to null
+    return true to FileDocumentManager.getInstance().getCachedDocument(file)?.immutableCharSequence?.toString()
+}
+
 private fun findDirectoryVirtualFile(
     project: Project,
     relPath: String,
     absolutePath: String? = null,
-): VirtualFile? = ReadAction.compute<VirtualFile?, RuntimeException> {
+): VirtualFile? = readSynchronously {
     if (absolutePath != null) {
         codeScopeRoots(project).firstNotNullOfOrNull { it.fileSystem.findFileByPath(absolutePath) }
             ?.takeIf { it.isValid && it.isDirectory }
-            ?.let { return@compute it }
+            ?.let { return@readSynchronously it }
     }
     codeScopeRoots(project).firstNotNullOfOrNull { root ->
         if (relPath.isEmpty()) root else root.findFileByRelativePath(relPath)

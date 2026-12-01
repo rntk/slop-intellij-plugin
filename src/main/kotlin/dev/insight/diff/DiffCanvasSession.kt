@@ -18,6 +18,7 @@ import dev.insight.canvas.CanvasSessionModel
 import dev.insight.canvas.openCanvasSessionFile
 import dev.insight.canvas.relativePath
 import dev.insight.canvas.ConnectedFile
+import dev.insight.knowledge.ide.ProjectPaths
 import dev.insight.canvas.FileConnection
 import dev.insight.canvas.fileConnectionAnchor
 import dev.insight.canvas.fileConnectionForest
@@ -91,8 +92,9 @@ internal suspend fun prepareDiffCanvasSession(
     }.toMap()
     val source = eligible[selected.path]
         ?: error("${selected.path} has no current source matching the reviewed after-side. Refresh the diff or check out its target revision before opening it on canvas.")
+    val roots = ProjectPaths.rootPathsSuspending(project)
     val opened = openCanvasSessionFile(project, source, store = null, saved = CanvasSession.new(
-        relativePath(project, source.path), "${source.name} · ${snapshot.comparison.summary}"), diffs = diffs)
+        ProjectPaths.relativeToRoots(source.path, roots), "${source.name} · ${snapshot.comparison.summary}"), diffs = diffs)
         ?: error("${selected.path} cannot be shown on canvas. Check that its language plugin is enabled.")
     val rootLine0 = line?.let { (it - 1).coerceAtLeast(0) }
     opened.initialLine = rootLine0
@@ -123,8 +125,8 @@ internal suspend fun prepareDiffCanvasSession(
         opened.exploration.fileDeclarations(source)
         val pending = deferred.map { entry ->
             CanvasPendingFile(
-                filePath = relativePath(project, supported.getValue(entry.path).path),
-                parentPath = entry.parent?.let { supported[it]?.path }?.let { relativePath(project, it) },
+                filePath = ProjectPaths.relativeToRoots(supported.getValue(entry.path).path, roots),
+                parentPath = entry.parent?.let { supported[it]?.path }?.let { ProjectPaths.relativeToRoots(it, roots) },
                 offset = entry.offset,
             )
         }

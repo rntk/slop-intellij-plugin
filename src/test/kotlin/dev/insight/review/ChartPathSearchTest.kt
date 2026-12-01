@@ -7,7 +7,7 @@ import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
 import dev.insight.llm.JsonSchemas
 import dev.insight.llm.LlmToolCall
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -17,7 +17,7 @@ class ChartPathSearchTest {
     private val files = listOf(file("src/main/review/ui/Charts.kt"), file("src/main/review/Model.kt"),
         file("src/main/chat/Chat.kt"), file("README.md"))
 
-    @Test fun `the model explores with the review's tools and answers with paths`() = runBlocking {
+    @Test fun `the model explores with the review's tools and answers with paths`() = runBlockingWithTimeout {
         val requests = mutableListOf<CompletionRequest>()
         val listed = mutableListOf<String>()
         val list = objectTool("list_code_files", "List files.", JsonSchemas.obj(required = emptyList())) {

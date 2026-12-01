@@ -1,12 +1,12 @@
 package dev.insight.agent
 
 import com.google.gson.JsonParser
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
 class SourcePointToolTest {
-    @Test fun `single lines ranges comments and diff sides dispatch without losing coordinates`() = runBlocking {
+    @Test fun `single lines ranges comments and diff sides dispatch without losing coordinates`() = runBlockingWithTimeout {
         val seen = mutableListOf<SourcePoint>()
         val code = sourcePointTool { seen += it; "shown" }
         val diff = sourcePointTool(diff = true) { seen += it; "shown" }
@@ -20,7 +20,7 @@ class SourcePointToolTest {
         assertTrue(diff.definition.parameters["properties"].asJsonObject.has("side"))
     }
 
-    @Test fun `malformed coordinates comments and unsupported sides never dispatch`() = runBlocking {
+    @Test fun `malformed coordinates comments and unsupported sides never dispatch`() = runBlockingWithTimeout {
         var calls = 0
         val code = sourcePointTool { calls++; "" }
         for (input in listOf("{}", """{"path":"a"}""", """{"path":"","line":1}""",

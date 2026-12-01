@@ -1,21 +1,28 @@
 package dev.insight.settings
 
+import com.intellij.BundleBase
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.options.BoundConfigurable
 import com.intellij.openapi.options.ConfigurationException
 import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.ui.DialogPanel
+import com.intellij.openapi.util.text.TextWithMnemonic
 import com.intellij.platform.ide.progress.ModalTaskOwner
 import com.intellij.platform.ide.progress.TaskCancellation
 import com.intellij.platform.ide.progress.runWithModalProgressBlocking
 import com.intellij.ui.dsl.builder.AlignX
 import com.intellij.ui.dsl.builder.COLUMNS_LARGE
 import com.intellij.ui.dsl.builder.bindIntText
+import com.intellij.ui.dsl.builder.bindSelected
 import com.intellij.ui.dsl.builder.bindText
 import com.intellij.ui.dsl.builder.columns
 import com.intellij.ui.dsl.builder.panel
+import com.intellij.util.ui.DialogUtil
 import dev.insight.InsightBundle
 import dev.insight.decisions.DEFAULT_DECISIONS_URL
+import javax.swing.AbstractButton
+import javax.swing.JComponent
+import javax.swing.JLabel
 import javax.swing.JPasswordField
 import javax.swing.JTextField
 import kotlinx.coroutines.CancellationException
@@ -23,6 +30,19 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 private val LOG = logger<ChatSettingsConfigurable>()
+
+internal fun settingsMnemonicLabel(text: String, field: JComponent? = null): JLabel {
+    val label = TextWithMnemonic.parse(text)
+    return JLabel(label.text).apply {
+        displayedMnemonic = label.mnemonicCode
+        displayedMnemonicIndex = label.mnemonicIndex
+        labelFor = field
+    }
+}
+
+internal fun AbstractButton.registerSettingsMnemonic() {
+    DialogUtil.setTextWithMnemonic(this, BundleBase.replaceMnemonicAmpersand(text))
+}
 
 class ChatSettingsConfigurable internal constructor(
     private val runCredentialOperation: (String, () -> Unit) -> Unit,
@@ -84,14 +104,14 @@ class ChatSettingsConfigurable internal constructor(
         editor.reset(storedModels(), storedDefaultId())
         return panel {
             group(InsightBundle.message("settings.group.concurrency")) {
-                row(InsightBundle.message("settings.concurrency.llm")) {
+                row(settingsMnemonicLabel(InsightBundle.message("settings.concurrency.llm"))) {
                     llmLimitField = intTextField(1..Int.MAX_VALUE)
                         .bindIntText({ state.maxConcurrentLlmRequests }, { state.maxConcurrentLlmRequests = it })
                         .comment(InsightBundle.message("settings.concurrency.llm.comment"))
                         .validationOnApply { concurrencyLimitError(it.text)?.let { message -> error(message) } }
                         .component
                 }
-                row(InsightBundle.message("settings.concurrency.decisions")) {
+                row(settingsMnemonicLabel(InsightBundle.message("settings.concurrency.decisions"))) {
                     decisionsLimitField = intTextField(1..Int.MAX_VALUE)
                         .bindIntText({ state.maxConcurrentDecisionRequests }, { state.maxConcurrentDecisionRequests = it })
                         .comment(InsightBundle.message("settings.concurrency.decisions.comment"))
@@ -99,15 +119,21 @@ class ChatSettingsConfigurable internal constructor(
                         .component
                 }
             }
+            row {
+                checkBox(InsightBundle.message("settings.apilog.record"))
+                    .applyToComponent { registerSettingsMnemonic() }
+                    .bindSelected(settings::recordApiTraffic)
+                    .comment(InsightBundle.message("settings.apilog.record.comment"))
+            }
             group(InsightBundle.message("settings.group.decisions")) {
-                row(InsightBundle.message("settings.context.window")) {
+                row(settingsMnemonicLabel(InsightBundle.message("settings.decisions.context.window"))) {
                     decisionsContextField = intTextField(0..Int.MAX_VALUE)
                         .bindIntText({ state.decisionsContextWindowTokens }, { state.decisionsContextWindowTokens = it })
                         .validationOnApply { decisionsContextError(it.text)?.let { message -> error(message) } }
                         .comment(InsightBundle.message("settings.decisions.context.comment"))
                         .component
                 }
-                row(InsightBundle.message("settings.server.url")) {
+                row(settingsMnemonicLabel(InsightBundle.message("settings.decisions.server.url"))) {
                     decisionsUrlField = textField()
                         .bindText({ state.decisionsUrl.orEmpty() }, { state.decisionsUrl = it.trim() })
                         .columns(COLUMNS_LARGE)
@@ -117,7 +143,7 @@ class ChatSettingsConfigurable internal constructor(
                         }
                         .component
                 }
-                row(InsightBundle.message("settings.api.key")) {
+                row(settingsMnemonicLabel(InsightBundle.message("settings.decisions.api.key"))) {
                     decisionsApiKeyField = passwordField()
                         .bindText({ decisionsApiKey }, { decisionsApiKey = it })
                         .columns(COLUMNS_LARGE)
@@ -129,7 +155,7 @@ class ChatSettingsConfigurable internal constructor(
                 }
             }
             group(InsightBundle.message("settings.group.models")) {
-                row(InsightBundle.message("settings.default.model")) {
+                row(settingsMnemonicLabel(InsightBundle.message("settings.default.model"))) {
                     cell(editor.defaultChoice)
                         .comment(InsightBundle.message("settings.default.model.comment"))
                 }

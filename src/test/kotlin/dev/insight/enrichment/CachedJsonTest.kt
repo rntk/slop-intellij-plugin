@@ -4,7 +4,7 @@ import com.google.gson.JsonParser
 import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
 import dev.insight.llm.generativeCacheKey
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -18,7 +18,7 @@ class CachedJsonTest {
 
     private val schema = JsonParser.parseString("""{"type":"object"}""").asJsonObject
 
-    @Test fun `cached answers are reused and failures are not cached`() = runBlocking {
+    @Test fun `cached answers are reused and failures are not cached`() = runBlockingWithTimeout {
         val cache = InMemoryEnrichmentCache()
         var counted = 0
         val first = cachedJson(cache, "k", replies({ Completion("{\"v\":1}") }), "s", "u", schema, 100) { counted++ }

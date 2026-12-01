@@ -7,7 +7,7 @@ import dev.insight.decisions.DecisionQuestion
 import dev.insight.decisions.DecisionRequest
 import dev.insight.llm.LlmConfiguration
 import dev.insight.llm.LlmProvider
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
@@ -54,7 +54,7 @@ class DefaultEndpointsTest {
             val request = DecisionRequest("state", mapOf("q" to DecisionQuestion.Noul("Question?")))
             fun post(url: String, key: String?) {
                 val client = ChatSettings.decisionsClient(url, key, Duration.ofSeconds(5), maxRetries = 0)
-                assertThrows(DecisionApiException::class.java) { runBlocking { client.evaluate(request) } }
+                assertThrows(DecisionApiException::class.java) { runBlockingWithTimeout { client.evaluate(request) } }
             }
             for (key in listOf(null, " ", "secret")) post(" http://$hostPort ", key)
             assertEquals(listOf("Bearer local", "Bearer local", "Bearer secret"), received)

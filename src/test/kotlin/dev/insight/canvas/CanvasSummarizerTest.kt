@@ -5,7 +5,7 @@ import dev.insight.llm.CompletionRequest
 import dev.insight.llm.FinishReason
 import dev.insight.llm.LlmRole
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -30,7 +30,7 @@ class CanvasSummarizerTest {
     }
 
     @Test
-    fun `the summary is trimmed and the card input is derived from its chain`() = runBlocking {
+    fun `the summary is trimmed and the card input is derived from its chain`() = runBlockingWithTimeout {
         val requests = mutableListOf<CompletionRequest>()
         val progress = mutableListOf<String>()
         val summary = CanvasSummarizer({ requests += it; Completion("  Saves the store.\n", finishReason = FinishReason.COMPLETE) })
@@ -66,7 +66,7 @@ class CanvasSummarizerTest {
     }
 
     @Test
-    fun `summary reads source through injected tools`() = runBlocking {
+    fun `summary reads source through injected tools`() = runBlockingWithTimeout {
         var reads = 0
         val tool = object : dev.insight.agent.ChatTool {
             override val definition = dev.insight.llm.LlmTool("read_file", "Read source", com.google.gson.JsonObject())
@@ -91,7 +91,7 @@ class CanvasSummarizerTest {
     }
 
     @Test
-    fun `failures are explained and cancellation propagates`() = runBlocking {
+    fun `failures are explained and cancellation propagates`() = runBlockingWithTimeout {
         suspend fun failure(complete: suspend (CompletionRequest) -> Completion): String = try {
             CanvasSummarizer(complete).summarize(input)
             fail("Expected a failure"); ""

@@ -1,6 +1,8 @@
 package dev.insight.canvas
 
+import dev.insight.core.openInEditor
 import dev.insight.agent.ChatProfile
+import dev.insight.knowledge.ide.ProjectPaths
 import dev.insight.settings.configuredChatBudget
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.actionSystem.ActionUpdateThread
@@ -178,7 +180,7 @@ internal suspend fun openCanvasSessionFile(project: Project, file: VirtualFile,
     store: CanvasSessionStore? = CanvasSessionStore.forProject(project), saved: CanvasSession? = null,
     diffs: Map<String, String> = emptyMap()): CanvasSessionFile? {
     val (exploration, root) = openExploration(project, file) ?: return null
-    val rootPath = relativePath(project, file.path)
+    val rootPath = ProjectPaths.relativeSuspending(project, file.path)
     val session = saved ?: withContext(Dispatchers.IO) {
         store?.list(rootPath)?.firstNotNullOfOrNull { entry ->
             store.load(entry.id)?.takeIf { it.directoryInitialized == file.isDirectory }
@@ -192,12 +194,12 @@ internal suspend fun showSavedCanvasSession(project: Project, source: VirtualFil
     val manager = FileEditorManager.getInstance(project)
     val existing = manager.openFiles.filterIsInstance<CanvasSessionFile>().firstOrNull { it.source == source }
     if (existing != null) {
-        manager.openFile(existing, true)
+        existing.openInEditor(project)
         manager.getEditors(existing).filterIsInstance<CanvasSessionEditor>().forEach { it.selectSession(session) }
         return true
     }
     val opened = withContext(Dispatchers.Default) { openCanvasSessionFile(project, source, saved = session) } ?: return false
-    manager.openFile(opened, true)
+    opened.openInEditor(project)
     return true
 }
 
@@ -221,7 +223,7 @@ class CanvasSessionEditorProvider : FileEditorProvider, DumbAware {
 internal fun openCanvasSessionTab(project: Project, file: CanvasSessionFile) {
     val targetLine = file.initialLine
     val manager = FileEditorManager.getInstance(project)
-    manager.openFile(file, true)
+    file.openInEditor(project)
     if (targetLine != null) {
         manager.getEditors(file).filterIsInstance<CanvasSessionEditor>().forEach { it.revealLine(targetLine) }
     }

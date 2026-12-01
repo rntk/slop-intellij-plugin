@@ -6,7 +6,7 @@ import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummarizer
 import dev.insight.review.ReviewTopics
 import dev.insight.review.summarize
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert
 import org.junit.Test
 
@@ -16,7 +16,7 @@ class CodeReviewEstimateTest {
         listOf(codeFile("docs/README.md", "# Steps\n"), big)
     private val snapshot = codeSnapshot(*files.toTypedArray())
 
-    @Test fun `the estimate matches the requests of a full run`() = runBlocking {
+    @Test fun `the estimate matches the requests of a full run`() = runBlockingWithTimeout {
         val tree = codeSummaryTree(snapshot.files)
         val evidence = CodeSummaryEvidence(snapshot)
         val options = CODE_SUMMARY_OPTIONS.copy(concurrency = 1)

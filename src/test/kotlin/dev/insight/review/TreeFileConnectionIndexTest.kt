@@ -11,7 +11,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 
@@ -36,7 +36,7 @@ class TreeFileConnectionIndexTest : LightJavaCodeInsightFixtureTestCase() {
             assertSame(build, indexJob.children.single())
             blocked.countDown()
             PlatformTestUtil.waitWithEventsDispatching("Remaining waiter should receive the graph", { second.isCompleted }, 20)
-            assertTrue(runBlocking { second.await() }.containsKey("A.java"))
+            assertTrue(runBlockingWithTimeout { second.await() }.containsKey("A.java"))
         } finally {
             blocked.countDown()
             index.cancel()
@@ -59,14 +59,14 @@ class TreeFileConnectionIndexTest : LightJavaCodeInsightFixtureTestCase() {
             val first = scope.async { index.links() }
             val second = scope.async { index.links() }
             PlatformTestUtil.waitWithEventsDispatching("Concurrent requests should resolve", { first.isCompleted && second.isCompleted }, 20)
-            val before = runBlocking { first.await() }
-            assertSame(before, runBlocking { second.await() })
+            val before = runBlockingWithTimeout { first.await() }
+            assertSame(before, runBlockingWithTimeout { second.await() })
             assertTrue(before.getValue("A.java").outgoing.containsKey("B.java"))
             assertSame(before.getValue("A.java").outgoing.getValue("B.java"), before.getValue("B.java").incoming.getValue("A.java"))
 
             val cached = scope.async { index.links() }
             PlatformTestUtil.waitWithEventsDispatching("Cached request should resolve", { cached.isCompleted }, 20)
-            assertSame(before, runBlocking { cached.await() })
+            assertSame(before, runBlockingWithTimeout { cached.await() })
 
             WriteCommandAction.runWriteCommandAction(project) {
                 val document = checkNotNull(PsiDocumentManager.getInstance(project).getDocument(notes))
@@ -75,7 +75,7 @@ class TreeFileConnectionIndexTest : LightJavaCodeInsightFixtureTestCase() {
             }
             val unrelated = scope.async { index.links() }
             PlatformTestUtil.waitWithEventsDispatching("Unrelated edit should keep the graph", { unrelated.isCompleted }, 20)
-            assertSame(before, runBlocking { unrelated.await() })
+            assertSame(before, runBlockingWithTimeout { unrelated.await() })
 
             WriteCommandAction.runWriteCommandAction(project) {
                 val document = checkNotNull(PsiDocumentManager.getInstance(project).getDocument(a))
@@ -84,7 +84,7 @@ class TreeFileConnectionIndexTest : LightJavaCodeInsightFixtureTestCase() {
             }
             val changed = scope.async { index.links() }
             PlatformTestUtil.waitWithEventsDispatching("Updated sources should be indexed", { changed.isCompleted }, 20)
-            val after = runBlocking { changed.await() }
+            val after = runBlockingWithTimeout { changed.await() }
             assertNotSame(before, after)
             assertFalse(after.getValue("A.java").outgoing.containsKey("B.java"))
             assertFalse(after.getValue("B.java").incoming.containsKey("A.java"))
@@ -120,7 +120,7 @@ class TreeFileConnectionIndexTest : LightJavaCodeInsightFixtureTestCase() {
         try {
             val request = scope.async { index.links() }
             PlatformTestUtil.waitWithEventsDispatching("Links should resolve", { request.isCompleted }, 20)
-            val links = runBlocking { request.await() }
+            val links = runBlockingWithTimeout { request.await() }
             assertEquals(emptySet<String>(), links.getValue("loader.js").outgoing.keys)
             assertEquals(setOf("app.js"), links.getValue("view.js").incoming.keys)
             val site = links.getValue("app.js").outgoing.getValue("view.js")

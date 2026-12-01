@@ -107,7 +107,7 @@ class ChatFilePickerTest : BasePlatformTestCase() {
             panel.input.text = "user"
             panel.input.caretPosition = 4
             panel.input.replaceSelection("@")
-            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
             assertFalse("Email addresses should not open file search", picker.isVisible)
 
             panel.input.text = "Ask "

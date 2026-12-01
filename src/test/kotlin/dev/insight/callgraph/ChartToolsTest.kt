@@ -11,7 +11,7 @@ import dev.insight.chat.LlmChatBackend
 import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
 import dev.insight.llm.FinishReason
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -75,7 +75,7 @@ class ChartToolsTest {
         }
     }
 
-    @Test fun `only supported capabilities register tools`() = runBlocking {
+    @Test fun `only supported capabilities register tools`() = runBlockingWithTimeout {
         val full = Context()
         val session = object : ChartChatContext {
             override suspend fun snapshot() = "{}"
@@ -128,7 +128,7 @@ class ChartToolsTest {
         assertEquals(ChartScene.MAX_NODES, sceneProperties.getAsJsonObject("nodes").get("maxItems").asInt)
     }
 
-    @Test fun `validates full batches and requires revision before dispatch`() = runBlocking {
+    @Test fun `validates full batches and requires revision before dispatch`() = runBlockingWithTimeout {
         val context = Context()
         val tool = chartTools(context).single { it.definition.name == "add_chart_nodes" }
         for (json in listOf(
@@ -145,7 +145,7 @@ class ChartToolsTest {
         assertEquals(listOf(Triple("add_chart_nodes", 1, listOf(2, 3))), context.actions)
     }
 
-    @Test fun `scene and analysis tools replace imperative annotation tools`() = runBlocking {
+    @Test fun `scene and analysis tools replace imperative annotation tools`() = runBlockingWithTimeout {
         val context = Context()
         val tools = chartTools(context).associateBy { it.definition.name }
         assertEquals(setOf("get_chart_state", "find_chart_nodes", "get_chart_node_details", "get_function_flow_outline",
@@ -160,7 +160,7 @@ class ChartToolsTest {
         assertEquals(listOf(listOf(1, 2, 3, 3, 8), listOf(1, 2, 3, 5, 12)), context.traces)
     }
 
-    @Test fun `show scene validates structure and bounds before dispatch`() = runBlocking {
+    @Test fun `show scene validates structure and bounds before dispatch`() = runBlockingWithTimeout {
         val context = Context()
         val tool = chartTools(context).single { it.definition.name == "show_scene" }
         val many = (0..30).joinToString { """{"id":$it}""" }
@@ -252,7 +252,7 @@ class ChartToolsTest {
         }
     }
 
-    @Test fun `group and drill tools validate entire requests before dispatch`() = runBlocking {
+    @Test fun `group and drill tools validate entire requests before dispatch`() = runBlockingWithTimeout {
         val context = Context()
         val tools = chartTools(context).associateBy { it.definition.name }
         val group = tools.getValue("group_chart_calls")
@@ -280,7 +280,7 @@ class ChartToolsTest {
         assertEquals(listOf(listOf("b") to true), context.regionExpansions)
     }
 
-    @Test fun `fresh chart state is supplied on every turn without altering saved history`() = runBlocking {
+    @Test fun `fresh chart state is supplied on every turn without altering saved history`() = runBlockingWithTimeout {
         val context = Context()
         val requests = mutableListOf<CompletionRequest>()
         val backend = LlmChatBackend({ request ->
@@ -297,7 +297,7 @@ class ChartToolsTest {
         assertEquals("Explain selection", history.single().text)
     }
 
-    @Test fun `present story validates every beat before dispatch and names the bad beat`() = runBlocking {
+    @Test fun `present story validates every beat before dispatch and names the bad beat`() = runBlockingWithTimeout {
         val context = Context()
         val tool = chartTools(context).single { it.definition.name == "present_story" }
         fun beat(scene: String, caption: String = "Stage") = """{"caption":"$caption","scene":$scene}"""
@@ -326,7 +326,7 @@ class ChartToolsTest {
         assertEquals(ChartScene(nodes = listOf(SceneNode(2, SceneRole.SINK)), dimOthers = false), beats[1].scene)
     }
 
-    @Test fun `followups are bounded short questions and do not touch the chart`() = runBlocking {
+    @Test fun `followups are bounded short questions and do not touch the chart`() = runBlockingWithTimeout {
         val context = Context()
         val received = mutableListOf<List<String>>()
         val tool = chartTools(context) { received += it }.single { it.definition.name == "suggest_followups" }
@@ -341,7 +341,7 @@ class ChartToolsTest {
         assertTrue(context.actions.isEmpty() && context.scenes.isEmpty() && context.stories.isEmpty())
     }
 
-    @Test fun `scene groups externals and snippets are parsed and bounded before dispatch`() = runBlocking {
+    @Test fun `scene groups externals and snippets are parsed and bounded before dispatch`() = runBlockingWithTimeout {
         val context = Context()
         val tool = chartTools(context).single { it.definition.name == "show_scene" }
         fun scene(extra: String) = """{"revision":1,"nodes":[{"id":1}],$extra}"""
@@ -387,7 +387,7 @@ class ChartToolsTest {
         assertEquals(listOf("A", "A"), context.stories.single().second.map { it.scene.groups.single().label })
     }
 
-    @Test fun `suggest externals bounds its node list before dispatch`() = runBlocking {
+    @Test fun `suggest externals bounds its node list before dispatch`() = runBlockingWithTimeout {
         val requested = mutableListOf<List<Int>>()
         val context = object : ChartChatContext, ChartAnalysis by Context() {
             override suspend fun snapshot() = "{}"
@@ -402,7 +402,7 @@ class ChartToolsTest {
         assertEquals(listOf(listOf(3, 4)), requested)
     }
 
-    @Test fun `project map and tour tools validate input before dispatch`() = runBlocking {
+    @Test fun `project map and tour tools validate input before dispatch`() = runBlockingWithTimeout {
         val context = Context()
         val tools = chartTools(context).associateBy { it.definition.name }
         assertEquals("map offset=0", tools.getValue("get_project_map").call(JsonParser.parseString("{}").asJsonObject))
@@ -421,7 +421,7 @@ class ChartToolsTest {
         assertEquals(0, tools.getValue("list_tours").definition.parameters["properties"].asJsonObject.size())
     }
 
-    @Test fun `find_chart_nodes supports semantic filters and outline and catalog validate inputs`() = runBlocking {
+    @Test fun `find_chart_nodes supports semantic filters and outline and catalog validate inputs`() = runBlockingWithTimeout {
         val context = Context()
         val tools = chartTools(context).associateBy { it.definition.name }
 

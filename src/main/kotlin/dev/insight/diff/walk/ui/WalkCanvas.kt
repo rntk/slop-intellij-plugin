@@ -1,6 +1,7 @@
 package dev.insight.diff.walk.ui
 
 import dev.insight.ui.AccessibleCanvas
+import com.intellij.ide.ui.UISettings
 import dev.insight.ui.accessibleAs
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
@@ -606,7 +607,7 @@ internal class WalkCanvas(
             g2.color = CANVAS_BACKGROUND
             g2.fillRect(0, 0, width, height)
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-            g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+            UISettings.setupAntialiasing(g2)
             hits.clear()
             if (board.isEmpty) {
                 paintHint(g2)

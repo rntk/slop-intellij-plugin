@@ -1,7 +1,7 @@
 <idea-plugin>
     <id>dev.insight.workbench</id>
     <name>Insight Workbench</name>
-    <vendor url="https://github.com/rntk/slop-intellij-plugin">Insight Workbench</vendor>
+    <vendor url="https://github.com/rntk/slop-intellij-plugin">rntk</vendor>
     <description><![CDATA[
         Explore your codebase with interactive application and call graphs, review source and VCS changes, and ask questions about your project from the IDE.
         <br/>
@@ -16,7 +16,6 @@
         <br/>Code Review (Tools menu, or Review Code in Directory in the Project view) reviews the code in the project, a folder, or an entry file and the files it depends on, with a chat, summaries from the whole scope down to each file, and topics.
     ]]></description>
     <change-notes><![CDATA[
-        <p>Version 0.1.0 includes:</p>
         <ul>
             <li>Application and call graphs for Java, Kotlin, Python, Go, Rust, JavaScript, and TypeScript when the corresponding language plugins are installed.</li>
             <li>Code and diff review workspaces with navigation, summaries, and notes.</li>

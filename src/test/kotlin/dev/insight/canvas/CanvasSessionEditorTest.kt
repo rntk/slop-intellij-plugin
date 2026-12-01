@@ -18,7 +18,7 @@ import java.awt.Container
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import kotlinx.coroutines.withContext
 
 class CanvasSessionEditorTest : FileEditorManagerTestCase() {
@@ -26,7 +26,7 @@ class CanvasSessionEditorTest : FileEditorManagerTestCase() {
         val task = CoroutineScope(Dispatchers.Default).async { runCatching { block() } }
         try {
             PlatformTestUtil.waitWithEventsDispatching("Canvas work should finish", { task.isCompleted }, 30)
-            return runBlocking { task.await() }.getOrThrow()
+            return runBlockingWithTimeout { task.await() }.getOrThrow()
         } finally {
             task.cancel()
         }
@@ -75,7 +75,7 @@ class CanvasSessionEditorTest : FileEditorManagerTestCase() {
             val panel = activeCanvasSessionPanel(project, tab)!!
             panel.setSize(1200, 600)
             repeat(2) { relayout(panel) }
-            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
 
             val pane = panel.cardViews.getValue(CANVAS_ROOT).sourcePane!!
             val picked65 = pane.pickedRange
@@ -88,7 +88,7 @@ class CanvasSessionEditorTest : FileEditorManagerTestCase() {
             val fileCtx = CodeContext(ContextScopeKind.FILE, "File LongFlow.java", "LongFlow.java", source.path, null, SourceSide.CURRENT, longCode)
             val explore = ContextAction.EP_NAME.extensionList.first { it.id == "explore.canvas" }
             explore.perform(ContextRequest(project, fileCtx, listOf(lineCtx, fileCtx), ContextOrigin.OTHER, ContextData(), null))
-            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
 
             val picked90 = pane.pickedRange
             assertNotNull("Reusing tab at line 90 must update highlight", picked90)
@@ -136,7 +136,7 @@ class CanvasSessionEditorTest : FileEditorManagerTestCase() {
             val panel = activeCanvasSessionPanel(project, tab)!!
             panel.setSize(1200, 600)
             repeat(2) { relayout(panel) }
-            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
 
             val rootPane = panel.cardViews.getValue(CANVAS_ROOT).sourcePane!!
             assertEquals(49, rootPane.editor.document.getLineNumber(rootPane.pickedRange!!.first))

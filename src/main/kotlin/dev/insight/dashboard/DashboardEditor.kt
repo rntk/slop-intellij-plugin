@@ -1,10 +1,10 @@
 package dev.insight.dashboard
 
+import dev.insight.core.openInEditor
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileEditor
-import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorPolicy
 import com.intellij.openapi.fileEditor.FileEditorProvider
 import com.intellij.openapi.fileEditor.FileEditorState
@@ -25,7 +25,7 @@ class DashboardSession {
 }
 
 fun openDashboard(project: Project) {
-    FileEditorManager.getInstance(project).openFile(project.service<DashboardSession>().file, true)
+    project.service<DashboardSession>().file.openInEditor(project)
 }
 
 class OpenDashboardAction : DumbAwareAction() {

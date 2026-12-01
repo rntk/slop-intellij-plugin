@@ -1,6 +1,7 @@
 package dev.insight.review.ui
 
 import com.intellij.icons.AllIcons
+import com.intellij.ide.ui.UISettings
 import com.intellij.ui.components.ActionLink
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
@@ -202,7 +203,7 @@ internal class CircleChartPanel(
             val g = graphics.create() as Graphics2D
             try {
                 g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-                g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+                UISettings.setupAntialiasing(g)
                 val highlight = current
                 for (circle in circles) {
                     val r = circle.r * scale

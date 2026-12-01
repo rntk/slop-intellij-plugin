@@ -2,13 +2,15 @@ package dev.insight.codereview
 
 import dev.insight.diff.FileMetrics
 import dev.insight.diff.Metric
-import junit.framework.TestCase
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
 
-class CodeConstructsTest : TestCase() {
+class CodeConstructsTest {
     private fun file(path: String, vararg counts: Pair<Metric, Int>, skipped: String? = null) =
         FileMetrics(path, "added", emptyMap(), counts.toMap(), emptyList(), skipped)
 
-    fun testCountsConstructsOfEveryFileAndTheFilesHoldingThem() {
+    @Test fun testCountsConstructsOfEveryFileAndTheFilesHoldingThem() {
         val constructs = codeConstructs(listOf(
             file("a.kt", Metric.BRANCHES to 3, Metric.LOOPS to 1, Metric.CODE_LINES to 40),
             file("b.kt", Metric.BRANCHES to 2, Metric.RETURNS to 4),
@@ -20,7 +22,7 @@ class CodeConstructsTest : TestCase() {
         assertEquals(3, constructs.distinctWords)
     }
 
-    fun testNoConstructsWhenNothingWasAnalyzed() {
+    @Test fun testNoConstructsWhenNothingWasAnalyzed() {
         assertTrue(codeConstructs(listOf(file("a.txt", skipped = "Not source code"))).words.isEmpty())
     }
 }

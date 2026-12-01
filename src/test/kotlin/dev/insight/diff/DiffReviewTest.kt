@@ -13,7 +13,7 @@ import dev.insight.review.ReviewSourceRange
 import dev.insight.review.SummaryKind
 import dev.insight.review.buildSummaryTree
 import dev.insight.review.reviewJson
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -442,7 +442,7 @@ class DiffReviewTest {
 
     private fun call(name: String, args: String) = Completion("", toolCalls = listOf(LlmToolCall(name, name, JsonParser.parseString(args).asJsonObject)))
 
-    @Test fun `chat reads several files per call and publishes several notes per call`() = runBlocking {
+    @Test fun `chat reads several files per call and publishes several notes per call`() = runBlockingWithTimeout {
         val context = Context()
         val completions = ArrayDeque(listOf(
             call("read_diff_files", """{"paths":["a.kt","b.kt"]}"""),
@@ -457,7 +457,7 @@ class DiffReviewTest {
         assertEquals(listOf("Replaces the old value.", "Switches the literal."), context.state.notes.map { it.text })
     }
 
-    @Test fun `tool inputs reject malformed paths batches and oversized notes before dispatch`() = runBlocking {
+    @Test fun `tool inputs reject malformed paths batches and oversized notes before dispatch`() = runBlockingWithTimeout {
         val context = Context()
         val tools = diffReviewTools(context)
         val add = tools.single { it.definition.name == "add_diff_notes" }
@@ -488,7 +488,7 @@ class DiffReviewTest {
         assertTrue(context.reads.isEmpty())
     }
 
-    @Test fun `tool results keep code characters unescaped`() = runBlocking {
+    @Test fun `tool results keep code characters unescaped`() = runBlockingWithTimeout {
         val json = Context().read(listOf("b.kt"), 0)
         assertTrue(json, json.contains("x = '<a>'") && json.contains("&& y"))
         assertFalse(json.contains("\\u00"))

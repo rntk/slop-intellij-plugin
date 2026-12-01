@@ -1,16 +1,13 @@
 package dev.insight.review.ui
 
 import com.intellij.openapi.ui.DialogWrapper
-import com.intellij.ui.components.JBLabel
-import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextArea
-import com.intellij.ui.components.panels.VerticalLayout
-import com.intellij.util.ui.JBUI
+import com.intellij.ui.dsl.builder.Align
+import com.intellij.ui.dsl.builder.panel
 import dev.insight.review.SummaryNode
 import dev.insight.review.entryLabel
 import java.awt.Component
 import javax.swing.JComponent
-import javax.swing.JPanel
 
 internal enum class ResummaryDestination(val confirmation: String) {
     VERSION("The result opens as a new summary version."),
@@ -41,12 +38,12 @@ internal class ResummaryDialog(parent: Component, node: SummaryNode, recursive: 
         init()
     }
 
-    override fun createCenterPanel(): JComponent = JPanel(VerticalLayout(JBUI.scale(8))).apply {
-        add(JBLabel(heading))
-        add(JBLabel(description))
-        add(JBLabel(confirmation))
-        add(JBLabel("Custom instructions (optional):"))
-        add(JBScrollPane(text))
+    override fun createCenterPanel(): JComponent = panel {
+        row { label(heading) }
+        row { label(description) }
+        row { label(confirmation) }
+        row { label("Custom instructions (optional):") }
+        row { scrollCell(text).align(Align.FILL) }.resizableRow()
     }
 
     override fun getDimensionServiceKey(): String = "Insight.ResummaryDialog"

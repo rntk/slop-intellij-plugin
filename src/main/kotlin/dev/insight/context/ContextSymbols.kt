@@ -1,6 +1,5 @@
 package dev.insight.context
 
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.fileTypes.FileType
 import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.openapi.fileTypes.LanguageFileType
@@ -12,6 +11,7 @@ import com.intellij.psi.PsiFileFactory
 import com.intellij.psi.PsiNamedElement
 import dev.insight.callgraph.CallGraphLanguageSupport
 import dev.insight.callgraph.ProjectGraphAnalyzer
+import dev.insight.core.readSynchronously
 import dev.insight.diff.LineIndex
 import dev.insight.graph.SymbolKind
 
@@ -22,7 +22,7 @@ private val SYMBOL_KINDS = setOf(SymbolKind.CLASS, SymbolKind.FUNCTION, SymbolKi
  * The declarations around [offset] in [file], innermost first, with their 1-based lines. Languages with call-graph support use its
  * declarations; other languages fall back to named elements spanning several lines. Takes a read action.
  */
-fun enclosingSymbols(file: PsiFile, offset: Int): List<SymbolSpan> = ReadAction.compute<List<SymbolSpan>, RuntimeException> {
+fun enclosingSymbols(file: PsiFile, offset: Int): List<SymbolSpan> = readSynchronously {
     val supported = CallGraphLanguageSupport.EP_NAME.extensionList.any { it.supportsFile(file) }
     val index = LineIndex(file.text)
     val found = mutableListOf<Pair<PsiElement, SymbolKind?>>()
@@ -56,7 +56,7 @@ internal fun symbolsAtOffsetInText(
     fileType: FileType = FileTypeManager.getInstance().getFileTypeByFileName(path.substringAfterLast('/')),
 ): List<SymbolSpan> {
     val type = fileType as? LanguageFileType ?: return emptyList()
-    return ReadAction.compute<List<SymbolSpan>, RuntimeException> {
+    return readSynchronously {
         val file = PsiFileFactory.getInstance(project).createFileFromText(path.substringAfterLast('/'), type, text)
         enclosingSymbols(file, offset)
     }

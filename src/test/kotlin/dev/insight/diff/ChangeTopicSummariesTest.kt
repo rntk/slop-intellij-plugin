@@ -17,7 +17,7 @@ import dev.insight.review.fillSummaryRequest
 import dev.insight.review.resummaryRequest
 import dev.insight.review.seedTopicSummaries
 import dev.insight.review.topicReadingSummaries
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -38,7 +38,7 @@ class ChangeTopicSummariesTest {
         }
     }
 
-    @Test fun `fills missing topics resumes without requests and shares file summaries`() = runBlocking {
+    @Test fun `fills missing topics resumes without requests and shares file summaries`() = runBlockingWithTimeout {
         val state = DiffReviewState()
         state.update(ReviewSnapshot(listOf(file("a.kt"), file("b.kt"), file("c.kt")), emptyList()))
         state.assignTopic(state.revision, "a.kt", "Storage > Wallet")
@@ -86,7 +86,7 @@ class ChangeTopicSummariesTest {
         assertEquals(before, requests)
     }
 
-    @Test fun `one topic fills and resummarizes without the rest of the hierarchy`() = runBlocking {
+    @Test fun `one topic fills and resummarizes without the rest of the hierarchy`() = runBlockingWithTimeout {
         val state = DiffReviewState()
         state.update(ReviewSnapshot(listOf(file("a.kt"), file("b.kt"), file("c.kt"), file("d.kt")), emptyList()))
         state.assignTopic(state.revision, "a.kt", "Storage > Wallet")
@@ -154,7 +154,7 @@ class ChangeTopicSummariesTest {
         assertSame(reclassified, state.topicSummaries)
     }
 
-    @Test fun `topic metadata survives identity changes and large topic sets`() = runBlocking {
+    @Test fun `topic metadata survives identity changes and large topic sets`() = runBlockingWithTimeout {
         val files = (1..10).flatMap { topic -> (1..10).map { file("T$topic/F$it.kt") } }
         val topics = ReviewTopics(files, files.associate { it.path to it.path.substringBefore('/') })
         // UI identities may change without changing the meaning of requests.
@@ -234,7 +234,7 @@ class ChangeTopicSummariesTest {
         assertEquals("Every wallet file in ${sharedTree.root.label}.", reading.text(wallet.id))
     }
 
-    @Test fun `grouping summaries share file summaries with main and topic trees while keeping independent group nodes`() = runBlocking {
+    @Test fun `grouping summaries share file summaries with main and topic trees while keeping independent group nodes`() = runBlockingWithTimeout {
         val state = DiffReviewState()
         state.update(ReviewSnapshot(listOf(file("storage/file.kt"), file("network/http.kt")), emptyList()))
         state.assignTopic(state.revision, "storage/file.kt", "Storage > File > Errors handling")

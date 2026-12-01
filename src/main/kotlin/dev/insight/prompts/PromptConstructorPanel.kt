@@ -29,6 +29,8 @@ import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.components.JBTextField
 import com.intellij.ui.content.ContentFactory
 import com.intellij.util.ui.HTMLEditorKitBuilder
+import com.intellij.ui.dsl.builder.AlignX
+import com.intellij.ui.dsl.builder.panel
 import com.intellij.util.ui.JBUI
 import dev.insight.InsightBundle
 import dev.insight.ui.uiCoroutineScope
@@ -209,9 +211,9 @@ internal class PromptConstructorPanel(private val project: Project) : JPanel(Bor
     private fun save() {
         val kind = ComboBox(PromptKind.entries.toTypedArray()).apply { selectedItem = selected()?.kind ?: PromptKind.PROMPT }
         val name = JBTextField(selected()?.filename ?: "my-prompt.md", 28)
-        val form = JPanel(BorderLayout(JBUI.scale(8), JBUI.scale(8))).apply {
-            add(kind, BorderLayout.NORTH)
-            add(name, BorderLayout.CENTER)
+        val form = panel {
+            row("Kind:") { cell(kind).align(AlignX.FILL) }
+            row("File name:") { cell(name).align(AlignX.FILL) }
         }
         val dialog = object : DialogWrapper(project) {
             init { title = "Save to Prompt Library"; setOKButtonText("Save"); init() }

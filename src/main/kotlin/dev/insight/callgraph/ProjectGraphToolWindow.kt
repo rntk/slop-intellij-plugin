@@ -1,6 +1,7 @@
 package dev.insight.callgraph
 
 import com.intellij.ui.components.JBCheckBox
+import dev.insight.core.openInEditor
 import dev.insight.InsightBundle
 import dev.insight.context.showElementContext
 import dev.insight.knowledge.ide.ProjectPaths
@@ -781,7 +782,7 @@ internal class ProjectGraphPanel(private val project: Project) : JPanel(BorderLa
                     LocalFileSystem.getInstance().refreshAndFindFileByNioFile(enrichment.reportPath)
                 }
                 if (disposed || project.isDisposed || file == null || !file.isValid) return@launch
-                FileEditorManager.getInstance(project).openFile(file, true)
+                file.openInEditor(project)
             } catch (e: Throwable) {
                 if (e is CancellationException || e is ControlFlowException) throw e
                 thisLogger().warn("Could not open enrichment report", e)

@@ -1,14 +1,16 @@
 package dev.insight.callgraph
 
+import dev.insight.core.openInEditor
 import dev.insight.ui.childSupervisorScope
 import dev.insight.context.showElementContext
 
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ModalityState
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.application.ReadConstraint
+import com.intellij.openapi.application.asContextElement
 import com.intellij.openapi.application.constrainedReadAction
+import com.intellij.openapi.application.readAction
 import com.intellij.openapi.components.service
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.editor.Editor
@@ -23,7 +25,6 @@ import com.intellij.openapi.editor.markup.HighlighterTargetArea
 import com.intellij.openapi.editor.markup.TextAttributes
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditor
-import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorPolicy
 import com.intellij.openapi.fileEditor.FileEditorProvider
 import com.intellij.openapi.fileEditor.FileEditorState
@@ -32,6 +33,7 @@ import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.util.UserDataHolderBase
+import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiElement
@@ -40,6 +42,7 @@ import com.intellij.testFramework.LightVirtualFile
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBUI
+import dev.insight.core.readSynchronously
 import dev.insight.graph.CallDirection
 import dev.insight.graph.CallGraphEdge
 import dev.insight.graph.CallGraphResult
@@ -56,6 +59,7 @@ import java.awt.event.InputEvent
 import java.awt.event.MouseEvent
 import java.beans.PropertyChangeListener
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -65,7 +69,7 @@ class SourceCallChainFile(val result: CallGraphResult, val chain: SourceCallChai
     LightVirtualFile("Side by side: $rootName")
 
 fun openSourceCallChain(project: Project, result: CallGraphResult, chain: SourceCallChain, name: String) {
-    FileEditorManager.getInstance(project).openFile(SourceCallChainFile(result, chain, name), true)
+    SourceCallChainFile(result, chain, name).openInEditor(project)
 }
 
 class SourceCallChainEditorProvider : FileEditorProvider, DumbAware {
@@ -304,6 +308,8 @@ internal class SourceCallChainPanel(private val project: Project, private val fi
         private val node = graph.nodes[id]
         private var editor: Editor? = null
         private var loaded = false
+        private var loadJob: Job? = null
+        private var focusRequested = false
         private var verticalOffset: Int? = null
         private var horizontalOffset = 0
         private val title = JLabel()
@@ -375,23 +381,54 @@ internal class SourceCallChainPanel(private val project: Project, private val fi
             val text = if (count == hidden.size) "+ Show $count more $what" else "+ Show $count of ${hidden.size} more $what"
             links.add(JButton(text).apply {
                 horizontalAlignment = SwingConstants.LEFT
-                toolTipText = "<html>${hidden.take(20).joinToString("<br>") { graph.nodes[it].name }}${if (hidden.size > 20) "<br>…" else ""}</html>"
+                toolTipText = hiddenNodesTooltip(hidden.map { graph.nodes[it].name })
                 addActionListener { expand(id, direction) }
             })
         }
 
-        private fun source(): Triple<VirtualFile, Int, Int>? = ReadAction.compute<Triple<VirtualFile, Int, Int>?, Throwable> {
-            val element = file.result.pointers.getOrNull(id)?.element?.takeIf { it.isValid } ?: return@compute null
-            val virtualFile = element.containingFile?.virtualFile ?: return@compute null
-            val range = element.textRange ?: return@compute null
+        private fun source(): Triple<VirtualFile, Int, Int>? = readSynchronously {
+            val element = file.result.pointers.getOrNull(id)?.element?.takeIf { it.isValid } ?: return@readSynchronously null
+            val virtualFile = element.containingFile?.virtualFile ?: return@readSynchronously null
+            val range = element.textRange ?: return@readSynchronously null
             Triple(virtualFile, range.startOffset, range.endOffset)
         }
 
         fun load() {
             if (loaded) return
             loaded = true
+            focusRequested = false
             val source = source()
-            val document = source?.first?.let { ReadAction.compute<Document?, Throwable> { FileDocumentManager.getInstance().getDocument(it) } }
+            if (source == null) {
+                attachDocument(null, null)
+                return
+            }
+            val cached = FileDocumentManager.getInstance().getCachedDocument(source.first)
+            if (cached != null) {
+                attachDocument(source, cached)
+                return
+            }
+            body.removeAll()
+            body.add(JLabel("Loading source…"))
+            body.revalidate()
+            body.repaint()
+            loadJob?.cancel()
+            loadJob = scope.launch {
+                val document = withContext(Dispatchers.IO) {
+                    readAction { if (!source.first.isValid) null else FileDocumentManager.getInstance().getDocument(source.first) }
+                }
+                withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) {
+                    if (!disposed && loaded && !project.isDisposed) {
+                        runOnEdtWithWriteIntent {
+                            if (!disposed && loaded && !project.isDisposed && editor == null) {
+                                attachDocument(source, document)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        private fun attachDocument(source: Triple<VirtualFile, Int, Int>?, document: Document?) {
             body.removeAll()
             if (source == null || document == null) {
                 body.add(JLabel("Source is no longer available. Reopen from Application Graph."))
@@ -415,10 +452,14 @@ internal class SourceCallChainPanel(private val project: Project, private val fi
                 ApplicationManager.getApplication().invokeLater({
                     if (!disposed && editor === viewer) {
                         viewer.scrollingModel.disableAnimation()
-                        val saved = verticalOffset
-                        if (saved == null) viewer.scrollingModel.scrollToCaret(ScrollType.CENTER)
-                        else viewer.scrollingModel.scrollVertically(saved)
-                        viewer.scrollingModel.scrollHorizontally(horizontalOffset)
+                        if (focusRequested) {
+                            focusFunction()
+                        } else {
+                            val saved = verticalOffset
+                            if (saved == null) viewer.scrollingModel.scrollToCaret(ScrollType.CENTER)
+                            else viewer.scrollingModel.scrollVertically(saved)
+                            viewer.scrollingModel.scrollHorizontally(horizontalOffset)
+                        }
                     }
                 }, ModalityState.any())
             }
@@ -448,6 +489,7 @@ internal class SourceCallChainPanel(private val project: Project, private val fi
         }
 
         fun focusFunction() {
+            focusRequested = true
             val viewer = editor ?: return
             val offset = source()?.second ?: return
             viewer.caretModel.moveToOffset(offset.coerceIn(0, viewer.document.textLength))
@@ -455,14 +497,26 @@ internal class SourceCallChainPanel(private val project: Project, private val fi
         }
 
         fun release() {
-            val viewer = editor ?: return
-            verticalOffset = viewer.scrollingModel.verticalScrollOffset
-            horizontalOffset = viewer.scrollingModel.horizontalScrollOffset
-            editor = null
-            loaded = false
-            body.removeAll()
-            body.add(JLabel("Source loads when this column is visible."))
-            EditorFactory.getInstance().releaseEditor(viewer)
+            loadJob?.cancel()
+            loadJob = null
+            val viewer = editor
+            if (viewer != null) {
+                verticalOffset = viewer.scrollingModel.verticalScrollOffset
+                horizontalOffset = viewer.scrollingModel.horizontalScrollOffset
+                editor = null
+                EditorFactory.getInstance().releaseEditor(viewer)
+            }
+            if (loaded || viewer != null) {
+                loaded = false
+                body.removeAll()
+                body.add(JLabel("Source loads when this column is visible."))
+            }
         }
     }
+}
+
+internal fun hiddenNodesTooltip(names: List<String>, limit: Int = 20): String {
+    val shown = names.take(limit).joinToString("<br>") { StringUtil.escapeXmlEntities(it) }
+    val suffix = if (names.size > limit) "<br>…" else ""
+    return "<html>$shown$suffix</html>"
 }

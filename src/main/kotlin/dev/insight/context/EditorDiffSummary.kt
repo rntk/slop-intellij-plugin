@@ -5,7 +5,6 @@ import com.intellij.diff.contents.DocumentContent
 import com.intellij.diff.contents.EmptyContent
 import com.intellij.diff.contents.FileContent
 import com.intellij.diff.requests.ContentDiffRequest
-import com.intellij.diff.tools.fragmented.UnifiedDiffViewer
 import com.intellij.diff.tools.util.DiffDataKeys
 import com.intellij.diff.util.DiffUserDataKeysEx
 import com.intellij.openapi.actionSystem.AnActionEvent
@@ -16,6 +15,7 @@ import com.intellij.openapi.vfs.VirtualFile
 import dev.insight.agent.SourceSide
 import dev.insight.callgraph.DiffService
 import dev.insight.canvas.relativePath
+import dev.insight.core.resolveDiffCaret
 import dev.insight.diff.ReviewFile
 import dev.insight.diff.reviewPatch
 import dev.insight.review.reviewFingerprint
@@ -61,14 +61,10 @@ internal fun captureStandaloneDiffPick(project: Project, event: AnActionEvent, e
     val afterLabel = request.contentTitles.getOrNull(1) ?: "After"
     val editorLine = editor.caretModel.logicalPosition.line
     val viewer = event.getData(DiffDataKeys.DIFF_VIEWER)
-    val (index, line) = if (viewer is UnifiedDiffViewer && viewer.isContentGood) {
-        val side = viewer.transferLineFromOneside(editorLine).second
-        side.index to viewer.transferLineFromOnesideStrict(side, editorLine)
-    } else {
-        val side = contents.indexOfFirst { (it as? DocumentContent)?.document === editor.document }
-        side to if (side >= 0) editorLine else -1
-    }
-    val buildEditorPick = if (viewer !is UnifiedDiffViewer && index == 1) {
+    val coords = resolveDiffCaret(viewer, request, editor, editorLine)
+    val index = coords.side
+    val line = coords.line
+    val buildEditorPick = if (!coords.isUnified && index == 1) {
         FileDocumentManager.getInstance().getFile(editor.document)?.takeIf { it.isLocalSource() }?.let(captureEditor)
     } else null
     val side = if (index == 0 || index < 0 && right is EmptyContent) SourceSide.BEFORE else SourceSide.AFTER

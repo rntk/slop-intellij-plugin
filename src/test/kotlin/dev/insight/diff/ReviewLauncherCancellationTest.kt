@@ -9,14 +9,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import dev.insight.review.ui.ReviewContextSummaryLauncher
 
 class ReviewLauncherCancellationTest : BasePlatformTestCase() {
     private val start = ReviewSummaries(buildSummaryTree(emptyList<ReviewFile>()))
     private val request = ContextSummaryRequest("", emptySet())
 
-    fun testTaskCancellationCompletesCardWhileOwningJobIsActive() = runBlocking {
+    fun testTaskCancellationCompletesCardWhileOwningJobIsActive() = runBlockingWithTimeout {
         val cancellation = CancellationException("Progress cancelled")
         var result: Result<ReviewSummaryRun>? = null
         val launcher = ReviewContextSummaryLauncher(project, this) { throw cancellation }
@@ -28,7 +28,7 @@ class ReviewLauncherCancellationTest : BasePlatformTestCase() {
         assertSame(cancellation, result?.exceptionOrNull())
     }
 
-    fun testOwningJobCancellationDoesNotPublishCompletion() = runBlocking {
+    fun testOwningJobCancellationDoesNotPublishCompletion() = runBlockingWithTimeout {
         var completed = false
         val launcher = ReviewContextSummaryLauncher(project, this) {
             currentCoroutineContext().cancel()

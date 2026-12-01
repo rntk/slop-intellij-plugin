@@ -4,7 +4,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import dev.insight.agent.SourceSide
 import dev.insight.agent.ToolInputException
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -102,7 +102,7 @@ class DiffsWallChatToolsTest {
     }
 
     @Test
-    fun toolsReadAndSearchTheChangeButLeaveTheCanvasAlone() = runBlocking {
+    fun toolsReadAndSearchTheChangeButLeaveTheCanvasAlone() = runBlockingWithTimeout {
         val searched = mutableListOf<DiffSearch>()
         val context = object : DiffReviewContext {
             override suspend fun state(offset: Int, patchBudget: Int) = "{}"
@@ -117,7 +117,7 @@ class DiffsWallChatToolsTest {
         tools.getValue("search_diff").call(json("""{"query":"user","lines":"removed","paths":["src/a.kt"]}"""))
         assertEquals(DiffSearch("user", paths = listOf("src/a.kt"), lines = DiffSearchLines.REMOVED), searched.single())
         assertEquals("src/a.kt BEFORE 4 null", tools.getValue("read_diff_source").call(json("""{"path":"src/a.kt","side":"before","start_line":4}""")))
-        assertThrows(ToolInputException::class.java) { runBlocking { tools.getValue("search_diff").call(json("""{"query":"x","lines":"some"}""")) } }
+        assertThrows(ToolInputException::class.java) { runBlockingWithTimeout { tools.getValue("search_diff").call(json("""{"query":"x","lines":"some"}""")) } }
         Unit
     }
 

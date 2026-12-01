@@ -10,13 +10,13 @@ import java.util.concurrent.Callable
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.editor.ex.EditorEx
 import com.intellij.openapi.fileEditor.FileDocumentManager
-import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.util.Key
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.VirtualFile
+import dev.insight.core.openInTextEditor
 import dev.insight.InsightBundle
 import dev.insight.agent.findSourceFile
 import dev.insight.agent.SourceSide
@@ -164,8 +164,7 @@ internal object ReviewCodeNavigation {
 
                 private fun open(project: Project, file: VirtualFile, offset: Int, action: AnAction, inputEvent: InputEvent?) {
                     if (project.isDisposed) return
-                    val editor = FileEditorManager.getInstance(project)
-                        .openTextEditor(OpenFileDescriptor(project, file, offset), true) as? EditorEx ?: return
+                    val editor = OpenFileDescriptor(project, file, offset).openInTextEditor(focus = true) as? EditorEx ?: return
                     editor.caretModel.moveToOffset(offset)
                     editor.selectionModel.removeSelection()
                     val event = AnActionEvent.createEvent(action, editor.dataContext, null,

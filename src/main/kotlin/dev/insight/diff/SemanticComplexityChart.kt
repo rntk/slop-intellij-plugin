@@ -1,6 +1,7 @@
 package dev.insight.diff
 
 import dev.insight.ui.AccessibleCanvas
+import com.intellij.ide.ui.UISettings
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.itemAnnouncement
 import dev.insight.ui.itemNavigation
@@ -139,7 +140,7 @@ internal class SemanticComplexityChart(
     override fun paintComponent(g: Graphics) {
         val g2 = g.create() as Graphics2D
         try {
-            g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+            UISettings.setupAntialiasing(g2)
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
             g2.color = UIUtil.getListBackground()
             g2.fillRect(0, 0, width, height)

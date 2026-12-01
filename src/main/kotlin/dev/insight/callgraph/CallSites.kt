@@ -7,6 +7,7 @@ import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiRecursiveElementWalkingVisitor
 import com.intellij.psi.PsiWhiteSpace
 import dev.insight.callgraph.ControlNode.*
+import dev.insight.core.textPrefix
 import dev.insight.graph.CallGraphResult
 import dev.insight.graph.CallOperation
 import dev.insight.graph.CallSite
@@ -57,7 +58,7 @@ object CallSiteAnalyzer {
                     if (element !== function && ProjectGraphAnalyzer.kind(element, supports).let { it == SymbolKind.FUNCTION || it == SymbolKind.CLASS }) return
                     val callees = supports.firstNotNullOfOrNull { it.callSite(element) }?.targets.orEmpty().mapNotNull(::target).distinct()
                     for (callee in callees) if (callee != id) found += CallSite(callee, element.textRange.endOffset, frames(element, function, supports),
-                        element.text.take(600), element.textRange.startOffset)
+                        element.textPrefix(600), element.textRange.startOffset)
                     exit(element, function, supports)?.let(found::add)
                     super.visitElement(element)
                 }

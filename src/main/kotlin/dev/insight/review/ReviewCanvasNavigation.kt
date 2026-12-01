@@ -1,7 +1,9 @@
 package dev.insight.review
 
+import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.fileEditor.ex.FileEditorManagerEx
 import com.intellij.openapi.project.Project
+import dev.insight.core.openedEditors
 import java.awt.BorderLayout
 import javax.swing.SwingUtilities
 
@@ -23,6 +25,6 @@ internal fun openReviewCanvas(project: Project, file: ReviewCanvasFile, focus: B
             }?.setAsCurrentWindow(false)
         }
     }
-    manager.openFile(file, focus).filterIsInstance<ReviewCanvasEditor>().firstOrNull()?.attachCanvas()
+    OpenFileDescriptor(project, file).openedEditors(focus).filterIsInstance<ReviewCanvasEditor>().firstOrNull()?.attachCanvas()
 }
 

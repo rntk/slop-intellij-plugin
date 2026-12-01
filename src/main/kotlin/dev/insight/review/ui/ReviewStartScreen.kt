@@ -1,6 +1,7 @@
 package dev.insight.review.ui
 
 import com.intellij.ui.components.JBTextArea
+import com.intellij.ide.ui.UISettings
 import com.intellij.ui.components.JBCheckBox
 import com.intellij.icons.AllIcons
 import com.intellij.ide.ui.laf.darcula.ui.DarculaButtonUI
@@ -304,7 +305,7 @@ private class StepBadge(private val step: Int) : JComponent() {
         val g2 = g.create() as Graphics2D
         try {
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-            g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+            UISettings.setupAntialiasing(g2)
             val size = min(width, height)
             val top = (height - size) / 2
             g2.color = BADGE_BACKGROUND

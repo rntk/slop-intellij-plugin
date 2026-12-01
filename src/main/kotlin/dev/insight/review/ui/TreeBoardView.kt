@@ -2348,7 +2348,6 @@ internal class TreeBoardPanel(
             val g = graphics.create() as Graphics2D
             try {
                 g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-                g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
                 UISettings.setupAntialiasing(g)
 
                 g.color = UIUtil.getListBackground()

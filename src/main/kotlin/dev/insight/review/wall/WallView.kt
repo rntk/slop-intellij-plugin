@@ -1,6 +1,7 @@
 package dev.insight.review.wall
 
 import dev.insight.ui.AccessibleCanvas
+import com.intellij.ide.ui.UISettings
 import dev.insight.ui.accessibleAs
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.Disposable
@@ -30,6 +31,7 @@ import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import com.intellij.util.ui.WrapLayout
+import dev.insight.InsightBundle
 import dev.insight.links.SymbolCandidate
 import dev.insight.links.SymbolCandidateFile
 import dev.insight.links.SymbolHints
@@ -42,7 +44,10 @@ import dev.insight.review.ui.LinkedTextNavigator
 import dev.insight.review.ui.LinkedTextPane
 import dev.insight.review.ui.ReviewTab
 import dev.insight.review.ui.openReportFile
+import dev.insight.review.ui.openReportFileAsync
 import dev.insight.settings.PreferenceKeys
+import dev.insight.ui.keyboardReachable
+import dev.insight.ui.paintFocusRing
 import dev.insight.ui.pixelBorder
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CoroutineScope
@@ -85,6 +90,7 @@ import javax.swing.JPopupMenu
 import javax.swing.KeyStroke
 import javax.swing.SwingUtilities
 import javax.swing.Timer
+import javax.swing.JToggleButton
 import javax.swing.ToolTipManager
 import javax.swing.event.ChangeListener
 import javax.swing.text.JTextComponent
@@ -1389,13 +1395,15 @@ internal class WallView(
     private fun chooseDeclarationForEditor(name: String, candidates: List<SymbolCandidate>, at: RelativePoint?) {
         val p = project ?: return
         val unique = candidates.distinctBy { it.identity }
+        val openCandidate: (SymbolCandidate) -> Unit = { c ->
+            textScope?.launch { openReportFileAsync(p, c.path, c.line..c.line, c.column, c.absolutePath) }
+                ?: openReportFile(p, c.path, c.line..c.line, c.column, c.absolutePath)
+        }
         if (unique.size <= 1) {
-            unique.firstOrNull()?.let { c -> openReportFile(p, c.path, c.line..c.line, c.column, c.absolutePath) }
+            unique.firstOrNull()?.let(openCandidate)
             return
         }
-        chooseDeclaration(name, unique, at ?: defaultPopupAnchor()) { chosen ->
-            openReportFile(p, chosen.path, chosen.line..chosen.line, chosen.column, chosen.absolutePath)
-        }
+        chooseDeclaration(name, unique, at ?: defaultPopupAnchor(), openCandidate)
     }
 
     private fun showLinkSitesPopup(view: BlockView, sites: WallLinkSites, fallbackAnchor: RelativePoint? = null) {
@@ -1573,7 +1581,7 @@ internal class WallView(
                         val source = host.loadProjectSource(resolved, absolutePath, lines)
                         val path = source?.let { host.addProjectSource(it) }
                         if (path == null) {
-                            if (fallbackToEditor && !p.isDisposed) openReportFile(p, rawPath, lines, column, absolutePath)
+                            if (fallbackToEditor && !p.isDisposed) openReportFileAsync(p, rawPath, lines, column, absolutePath)
                             onDone(null)
                             return@launch
                         }
@@ -1582,7 +1590,16 @@ internal class WallView(
                         onDone(revealAddedCard(path, sourcePath, lines, fromChat))
                     }
                 } else {
-                    if (fallbackToEditor) p?.let { openReportFile(it, rawPath, lines, column, absolutePath) }
+                    if (fallbackToEditor && p != null) {
+                        if (scope != null) {
+                            scope.launch {
+                                if (!p.isDisposed) openReportFileAsync(p, rawPath, lines, column, absolutePath)
+                                onDone(null)
+                            }
+                            return
+                        }
+                        openReportFile(p, rawPath, lines, column, absolutePath)
+                    }
                     onDone(null)
                 }
             }
@@ -1875,7 +1892,7 @@ internal class WallView(
             surface.add(panel)
             raiseOverlays()
         }
-        chatTabs[path]?.repaint()
+        chatTabs[path]?.isSelected = chatShown(path)
         surface.revalidate()
         surface.repaint()
         if (path in chatOpen) SwingUtilities.invokeLater {
@@ -2306,7 +2323,28 @@ internal class WallView(
         internal val isFolded: Boolean get() = skim && block.path in folded
         private var summaryPane: LinkedTextPane? = null
         private var inlineSummaryHolder: InlineSummaryHolder? = null
+        private var appliedSummaryPane: LinkedTextPane? = null
+        private var appliedSummaryZoom: Double = Double.NaN
+        private var cachedSummaryPane: LinkedTextPane? = null
+        private var cachedSummaryRevision: Int = -1
+        private var cachedSummaryDocLength: Int = -1
+        private var cachedSummaryBlockWidth: Int = -1
+        private var cachedSummaryZoom: Double = Double.NaN
+        private var cachedSummaryLogicalHeight: Int = -1
+        private var summaryRevision: Int = 0
         internal val summaryTextPane: LinkedTextPane? get() = summaryPane
+
+        private fun invalidateSummaryHeight() {
+            summaryRevision++
+            cachedSummaryLogicalHeight = -1
+        }
+
+        override fun updateUI() {
+            super.updateUI()
+            appliedSummaryZoom = Double.NaN
+            invalidateSummaryHeight()
+        }
+
         private fun isSketch(): Boolean = textFont().size2D * zoom.toFloat() < SKETCH_FONT_SIZE
         private fun richSummaryAvailable(): Boolean =
             project != null && textScope != null && summary != null && !isSketch() && block.path in activeSummaryPaths
@@ -2322,7 +2360,13 @@ internal class WallView(
         /** The height (at 100%) of everything the block holds: its summary, when shown, and its rows. */
         internal val contentHeight: Int get() = fullHeight + lead
         /** The block's painted size at 100%. */
-        val logical: Dimension get() = Dimension(blockWidth, if (isFolded) metrics.headerHeight else cap ?: contentHeight)
+        val logical: Dimension get() {
+            val h = if (isFolded) metrics.headerHeight else {
+                val full = contentHeight
+                (if (skim) null else compact[block.path]?.takeIf { it < full }) ?: full
+            }
+            return Dimension(blockWidth, h)
+        }
         /** Whether Tab, Enter, C and the focus outline are on this block. */
         internal val active: Boolean get() = activePath == block.path
         private val offset: Int get() = if (isCompact) scrolls[block.path] ?: 0 else 0
@@ -2561,20 +2605,20 @@ internal class WallView(
             item(if (isCompact) "Expand" else compactText(), compactTooltip(), canCompact()) {
                 toggleCompact(this@BlockView)
             }
-            item(if (showsSummary) "Hide summary" else SUMMARY, summaryTooltip, hasSummary(block.path)) {
+            item(if (showsSummary) "Hide Summary" else SUMMARY, summaryTooltip, hasSummary(block.path)) {
                 toggleSummary(this@BlockView)
             }
             if (canReview(block.path)) {
-                item(if (isViewed) "Mark unviewed" else "Mark viewed", viewedTooltip(), true) {
+                item(if (isViewed) "Mark Unviewed" else "Mark Viewed", viewedTooltip(), true) {
                     toggleViewed(this@BlockView)
                 }
             }
             // The Chat tab scrolls away with a tall skim block's top; its sticky header keeps the chat in reach.
-            if (chats != null && skim) item(if (chatShown(block.path)) "Hide chat" else "Chat", labels.chatTabTooltip, true) {
+            if (chats != null && skim) item(if (chatShown(block.path)) "Hide Chat" else "Chat", labels.chatTabTooltip, true) {
                 toggleChat(block.path)
             }
             if (canLoadMoreLines()) {
-                item("Load remaining ${block.hiddenLines} lines", "Show the remaining lines of this file", true) {
+                item("Load Remaining ${block.hiddenLines} Lines", "Show the remaining lines of this file", true) {
                     loadMoreLines(block.path)
                 }
             }
@@ -2588,10 +2632,10 @@ internal class WallView(
                     onContext.invoke(block, null, RelativePoint(this, Point(width - 10, metrics.headerHeight / 2)))
                 }
             } else openOnCanvas?.let { open ->
-                item("Open on canvas", "Explore this file as source cards on a canvas session", true) { open(block.path) }
+                item("Open on Canvas", "Explore this file as source cards on a canvas session", true) { open(block.path) }
             }
             onRemoveBlock?.takeIf { linkHost?.isAddedCard(block.path) == true }?.let { remove ->
-                item("Remove from wall", "Remove this added file from the wall", true) {
+                item("Remove from Wall", "Remove this added file from the wall", true) {
                     remove(block.path)
                 }
             }
@@ -2610,9 +2654,13 @@ internal class WallView(
                 if (!showsSummary || block.path !in activeSummaryPaths) {
                     summaryPane = null
                     inlineSummaryHolder = null
+                    appliedSummaryPane = null
+                    appliedSummaryZoom = Double.NaN
+                    invalidateSummaryHeight()
                 }
                 return
             }
+            val created = summaryPane == null
             val pane = summaryPane ?: LinkedTextPane(project!!, textScope!!).apply {
                 name = "${labels.id}-summary:${block.path}"
                 navigator = textNavigator(block.path, fromChat = false)
@@ -2663,7 +2711,10 @@ internal class WallView(
                 }
             }.also { summaryPane = it }
             updateSummaryPaneAppearance(pane)
-            pane.markdown = summary.orEmpty()
+            val nextMarkdown = summary.orEmpty()
+            val markdownChanged = created || pane.markdown != nextMarkdown
+            pane.markdown = nextMarkdown
+            if (markdownChanged) invalidateSummaryHeight()
             val holder = inlineSummaryHolder ?: InlineSummaryHolder().also { inlineSummaryHolder = it }
             if (pane.parent !== holder) {
                 holder.removeAll()
@@ -2674,6 +2725,7 @@ internal class WallView(
         }
 
         private fun updateSummaryPaneAppearance(pane: LinkedTextPane) {
+            if (pane === appliedSummaryPane && zoom == appliedSummaryZoom) return
             val base = UIUtil.getLabelFont()
             val targetFont = base.deriveFont(base.size2D * zoom.toFloat())
             if (pane.font != targetFont) pane.font = targetFont
@@ -2682,9 +2734,13 @@ internal class WallView(
             if (insets.top != pad || insets.left != pad || insets.bottom != pad || insets.right != pad) {
                 pane.border = pixelBorder(pad, pad, pad, pad)
             }
+            appliedSummaryPane = pane
+            appliedSummaryZoom = zoom
+            invalidateSummaryHeight()
         }
 
         private fun onSummaryRendered() {
+            invalidateSummaryHeight()
             // The rendered text sets how much room the summary takes, so the block's height, and the layout, follow it.
             blockResized(this)
             surface.revalidate()
@@ -2694,14 +2750,36 @@ internal class WallView(
         private fun measureSummaryPaneLogicalHeight(): Int {
             val pane = summaryPane ?: return summaryRows().size * metrics.lineHeight + metrics.padding
             updateSummaryPaneAppearance(pane)
+            val docLength = pane.document.length
+            if (docLength <= 0) return summaryRows().size * metrics.lineHeight + metrics.padding
+            if (cachedSummaryLogicalHeight >= 0 &&
+                cachedSummaryPane === pane &&
+                cachedSummaryRevision == summaryRevision &&
+                cachedSummaryDocLength == docLength &&
+                cachedSummaryBlockWidth == blockWidth &&
+                cachedSummaryZoom == zoom
+            ) {
+                return cachedSummaryLogicalHeight
+            }
             val targetW = ((blockWidth * zoom).roundToInt() - 2).coerceAtLeast(JBUI.scale(40))
             val root = pane.ui?.getRootView(pane)
-            if (root != null && pane.document.length > 0) {
+            if (root != null) {
                 val insets = pane.insets
                 val innerW = (targetW - insets.left - insets.right).coerceAtLeast(1).toFloat()
                 root.setSize(innerW, Int.MAX_VALUE.toFloat())
                 val pxHeight = ceil(root.getPreferredSpan(View.Y_AXIS).toDouble()).toInt() + insets.top + insets.bottom
-                return ceil(pxHeight / zoom).toInt().coerceAtLeast(metrics.lineHeight + 2 * metrics.padding)
+                val logicalH = ceil(pxHeight / zoom).toInt().coerceAtLeast(metrics.lineHeight + 2 * metrics.padding)
+                // Restore RootView to the exact height doLayout() will allocate so painting does not see Int.MAX_VALUE
+                // and re-trigger FlowView layout -> preferenceChanged -> revalidate() in an infinite loop.
+                val bandInnerH = ((logicalH * zoom).roundToInt().coerceAtLeast(1) - insets.top - insets.bottom).coerceAtLeast(1).toFloat()
+                root.setSize(innerW, bandInnerH)
+                cachedSummaryPane = pane
+                cachedSummaryRevision = summaryRevision
+                cachedSummaryDocLength = docLength
+                cachedSummaryBlockWidth = blockWidth
+                cachedSummaryZoom = zoom
+                cachedSummaryLogicalHeight = logicalH
+                return logicalH
             }
             return summaryRows().size * metrics.lineHeight + metrics.padding
         }
@@ -2742,7 +2820,11 @@ internal class WallView(
 
             override fun doLayout() {
                 val pane = summaryPane ?: return
-                pane.setBounds(0, 0, width.coerceAtLeast(1), height.coerceAtLeast(1))
+                val w = width.coerceAtLeast(1)
+                val h = height.coerceAtLeast(1)
+                if (pane.x != 0 || pane.y != 0 || pane.width != w || pane.height != h) {
+                    pane.setBounds(0, 0, w, h)
+                }
             }
 
             override fun contains(x: Int, y: Int): Boolean {
@@ -2785,7 +2867,7 @@ internal class WallView(
             val z = zoom
             val arc = (JBUI.scale(8) * z).roundToInt().coerceAtLeast(2)
             try {
-                g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+                UISettings.setupAntialiasing(g2)
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
                 // Zoomed text keeps its advance in proportion, so rows stay as wide as the block was sized for.
                 if (z != 1.0) g2.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON)
@@ -3114,7 +3196,7 @@ internal class WallView(
             val z = zoom
             val arc = (JBUI.scale(8) * z).roundToInt().coerceAtLeast(2)
             try {
-                g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+                UISettings.setupAntialiasing(g2)
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
                 if (z != 1.0) g2.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON)
                 val scheme = scheme()
@@ -3159,19 +3241,22 @@ internal class WallView(
      * The tab on [view]'s right edge that folds and unfolds the file's chat window. It reads "Chat" upright at legible zooms,
      * marks a file that has a conversation with a dot, and takes the link colour while its window is open.
      */
-    internal inner class ChatTab(private val view: BlockView) : JComponent() {
+    internal inner class ChatTab(private val view: BlockView) : JToggleButton() {
         private val path = view.block.path
 
         init {
             name = "${labels.id}-chat-tab:$path"
+            getAccessibleContext().accessibleName = InsightBundle.message("wall.chat.file.accessible.name", path)
+            getAccessibleContext().accessibleDescription = labels.chatTabTooltip
+            isSelected = chatShown(path)
+            isBorderPainted = false
+            isOpaque = false
             cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-            addMouseListener(object : MouseAdapter() {
-                override fun mousePressed(e: MouseEvent) {
-                    if (!SwingUtilities.isLeftMouseButton(e)) return
-                    activate(view)
-                    toggleChat(path)
-                }
-            })
+            keyboardReachable()
+            addActionListener {
+                activate(view)
+                toggleChat(path)
+            }
             ToolTipManager.sharedInstance().registerComponent(this)
         }
 
@@ -3183,7 +3268,7 @@ internal class WallView(
             val g2 = g.create() as Graphics2D
             try {
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-                g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+                UISettings.setupAntialiasing(g2)
                 val open = chatShown(path)
                 val link = JBUI.CurrentTheme.Link.Foreground.ENABLED
                 val background = scheme().defaultBackground
@@ -3194,6 +3279,7 @@ internal class WallView(
                 g2.fill(shape)
                 g2.color = if (open) ColorUtil.withAlpha(link, 0.7) else ColorUtil.withAlpha(JBColor.border(), 0.6)
                 g2.draw(shape)
+                paintFocusRing(g2, this, arc = 4)
                 val muted = UIUtil.getContextHelpForeground()
                 val talked = chats?.hasConversation(path) == true
                 val font = headerFont().let { it.deriveFont(it.size2D * 0.85f * zoom.toFloat()) }

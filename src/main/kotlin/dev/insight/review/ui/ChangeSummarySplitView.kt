@@ -10,6 +10,7 @@ import com.intellij.util.ui.UIUtil
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
+import dev.insight.ui.FirstSizeSplitter
 import dev.insight.ui.pixelBorder
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
@@ -34,7 +35,6 @@ import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.JPopupMenu
 import javax.swing.JScrollPane
-import javax.swing.JSplitPane
 import javax.swing.ScrollPaneConstants
 import javax.swing.Scrollable
 import javax.swing.SwingUtilities
@@ -94,7 +94,7 @@ internal class ChangeSummarySplitPanel(
         treeScrollX: Int,
         rememberTreeWidth: (Int) -> Unit,
         rememberTreeScrollX: (Int) -> Unit,
-    ): JSplitPane {
+    ): FirstSizeSplitter {
         summaryScroll.name = "summary-split-summary-scroll"
         summaryScroll.horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_ALWAYS
         summaryScroll.minimumSize = Dimension(scaled(180), 0)
@@ -158,20 +158,17 @@ internal class ChangeSummarySplitPanel(
         summaryScroll.viewport.addChangeListener { synchronize(summaryScroll, treeScroll) }
         treeScroll.viewport.addChangeListener { synchronize(summaryScroll, treeScroll) }
         SwingUtilities.invokeLater { treeScroll.horizontalScrollBar.value = treeScrollX }
-        return object : JSplitPane(HORIZONTAL_SPLIT, treeScroll, summaryScroll) {
+        val dividerSize = scaled(5)
+        val initialTreeWidth = (treeWidth ?: minOf(treeRows.preferredSize.width, (width * 0.3).roundToInt()))
+            .coerceIn(scaled(120), (width - scaled(180) - dividerSize).coerceAtLeast(scaled(120)))
+        return object : FirstSizeSplitter(treeScroll, summaryScroll, initialTreeWidth,
+            onFirstSizeChanged = { if (it > 0) rememberTreeWidth(it) }) {
             override fun getPreferredSize(): Dimension = Dimension(width, summaryScroll.preferredSize.height)
         }.apply {
             name = "summary-split-panels"
             border = null
             isOpaque = false
-            isContinuousLayout = true
-            dividerSize = scaled(5)
-            resizeWeight = 0.0
-            dividerLocation = (treeWidth ?: minOf(treeRows.preferredSize.width, (width * 0.3).roundToInt()))
-                .coerceIn(scaled(120), (width - scaled(180) - dividerSize).coerceAtLeast(scaled(120)))
-            addPropertyChangeListener(JSplitPane.DIVIDER_LOCATION_PROPERTY) {
-                if (dividerLocation > 0) rememberTreeWidth(dividerLocation)
-            }
+            this.dividerWidth = dividerSize
         }
     }
 

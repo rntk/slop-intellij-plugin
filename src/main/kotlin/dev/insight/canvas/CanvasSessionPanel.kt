@@ -1,5 +1,6 @@
 package dev.insight.canvas
 
+import dev.insight.core.openInEditor
 import dev.insight.ui.childSupervisorScope
 import dev.insight.InsightBundle
 import dev.insight.ui.keyboardReachable
@@ -12,17 +13,16 @@ import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
-import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileChooser.FileChooser
 import com.intellij.openapi.fileChooser.FileChooserDescriptor
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonShortcuts
 import com.intellij.openapi.actionSystem.CustomShortcutSet
+import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.KeyboardShortcut
 import com.intellij.openapi.actionSystem.PlatformCoreDataKeys
 import com.intellij.openapi.editor.ex.EditorEx
-import com.intellij.ide.IdeEventQueue
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
@@ -30,6 +30,7 @@ import com.intellij.openapi.ui.MessageDialogBuilder
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.openapi.wm.IdeGlassPane
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.ui.JBColor
@@ -57,9 +58,10 @@ import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
 import dev.insight.ui.openSourceChain
 import dev.insight.ui.showCardSearch
+import dev.insight.ui.popupAction
+import dev.insight.ui.showActionPopup
 import java.awt.BasicStroke
 import java.awt.BorderLayout
-import java.awt.AWTEvent
 import java.awt.Color
 import java.awt.Component
 import java.awt.Container
@@ -76,6 +78,8 @@ import java.awt.Rectangle
 import java.awt.RenderingHints
 import java.awt.datatransfer.StringSelection
 import java.awt.event.ActionEvent
+import java.awt.event.HierarchyEvent
+import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.event.MouseWheelEvent
 import java.awt.geom.CubicCurve2D
@@ -84,9 +88,7 @@ import javax.swing.AbstractButton
 import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JLabel
-import javax.swing.JMenuItem
 import javax.swing.JPanel
-import javax.swing.JPopupMenu
 import javax.swing.JScrollPane
 import javax.swing.JViewport
 import javax.swing.ScrollPaneConstants
@@ -209,6 +211,8 @@ internal class CanvasSessionPanel(
     /** Whether an Alt + drag pan is under way, and whether the click after its release is still to be swallowed. */
     private var altPanning = false
     private var swallowClick = false
+    private var panGlassPane: IdeGlassPane? = null
+    private var panRegistration: Disposable? = null
 
     private val sessions = JButton("Sessions").apply {
         keyboardReachable()
@@ -315,7 +319,9 @@ internal class CanvasSessionPanel(
     private val subscription = model.subscribe(::changed)
 
     init {
-        IdeEventQueue.getInstance().addDispatcher(::altPan, scope)
+        addHierarchyListener { event ->
+            if (event.changeFlags and HierarchyEvent.PARENT_CHANGED.toLong() != 0L) updatePanGlassPane()
+        }
         content.isFocusable = true
         content.add(selectionButton)
         content.addMouseWheelListener(::wheel)
@@ -838,10 +844,8 @@ internal class CanvasSessionPanel(
         openSourceChain(project, locations, model.card(cardId)?.title ?: model.session.title)
     }
 
-    private fun sideBySideAction(cardId: String) = JMenuItem("Side by side").apply {
-        toolTipText = "Open the chain from the root file to this card in a new tab"
-        addActionListener { openSideBySide(cardId) }
-    }
+    private fun sideBySideAction(cardId: String) =
+        popupAction("Side by side", "Open the chain from the root file to this card in a new tab") { openSideBySide(cardId) }
 
     override fun expandToFile(cardId: String) {
         scope.launch(Dispatchers.EDT) {
@@ -903,32 +907,23 @@ internal class CanvasSessionPanel(
         val selected = pane.selection()
         val cardView = pane.owner?.let(views::get)
         val linkTargets = link?.targets?.filter(controller::canFindUsages).orEmpty()
-        JPopupMenu().apply {
-            pane.source.file?.let { file -> add(JMenuItem("Context…").apply {
-                addActionListener { showFileContext(project, file, line + 1, pane) }
-            }) }
-            if (pane.source.file == null && model.card(pane.owner)?.isDirectoryRoot != true) add(JMenuItem("Go to source").apply {
-                addActionListener { navigate(pane.source, pane.source.path, line) }
+        val group = DefaultActionGroup().apply {
+            pane.source.file?.let { file -> add(popupAction("Context…") { showFileContext(project, file, line + 1, pane) }) }
+            if (pane.source.file == null && model.card(pane.owner)?.isDirectoryRoot != true) add(popupAction("Go to source") {
+                navigate(pane.source, pane.source.path, line)
             })
             if (pane.owner != CANVAS_ROOT) add(sideBySideAction(pane.owner))
             if (link != null && linkTargets.isNotEmpty()) {
-                add(JMenuItem("Find usages").apply {
-                    addActionListener { findLinkUsages(pane, link, event) }
-                })
+                add(popupAction("Find usages") { findLinkUsages(pane, link, event) })
             } else if (cardView?.canFindUsages == true) {
-                add(JMenuItem("Find usages").apply {
-                    addActionListener { cardView.showUsages() }
-                })
+                add(popupAction("Find usages") { cardView.showUsages() })
             }
-            add(JMenuItem("Open card for selection").apply {
-                isEnabled = selected != null
-                addActionListener { openSelection(pane) }
+            add(popupAction("Open card for selection", enabled = selected != null) { openSelection(pane) })
+            add(popupAction("Copy", enabled = selected != null) {
+                pane.editor.selectionModel.selectedText?.let { CopyPasteManager.getInstance().setContents(StringSelection(it)) }
             })
-            add(JMenuItem("Copy").apply {
-                isEnabled = selected != null
-                addActionListener { pane.editor.selectionModel.selectedText?.let { CopyPasteManager.getInstance().setContents(StringSelection(it)) } }
-            })
-        }.show(event.component, event.x, event.y)
+        }
+        showActionPopup(CONTEXT_MENU_PLACE, group, event.component, event.x, event.y)
     }
 
     private fun findLinkUsages(pane: CanvasSourcePane, link: CanvasLink, event: MouseEvent) {
@@ -982,7 +977,7 @@ internal class CanvasSessionPanel(
             val name = file.fileName
             showStatus("Opening $name…")
             try {
-                val found = controller.findFile(file.filePath) ?: error("Cannot find ${file.path}.")
+                val found = controller.findFileSuspending(file.filePath) ?: error("Cannot find ${file.path}.")
                 val card = controller.openFile(parentId, start, end, found)
                 val sites = file.sites(targetName)
                 model.setUsages(card.id, sites)
@@ -1005,7 +1000,7 @@ internal class CanvasSessionPanel(
             showStatus("Cannot find $path.")
             return
         }
-        if (target.fileType.isBinary) FileEditorManager.getInstance(project).openFile(target, true)
+        if (target.fileType.isBinary) target.openInEditor(project)
         else OpenFileDescriptor(project, target, maxOf(line, 0), 0).navigate(true)
     }
 
@@ -1519,21 +1514,19 @@ internal class CanvasSessionPanel(
         val store = services.store
         scope.launch(Dispatchers.EDT) {
             val entries = store?.let { withContext(Dispatchers.IO) { it.list(file.rootPath) } }.orEmpty()
-            JPopupMenu().apply {
-                add(JMenuItem("New session for this $rootKind").apply {
-                    addActionListener { onSwitch(CanvasSession.new(file.rootPath, file.source.name, directory = directory)) }
+            val group = DefaultActionGroup().apply {
+                add(popupAction("New session for this $rootKind") {
+                    onSwitch(CanvasSession.new(file.rootPath, file.source.name, directory = directory))
                 })
                 val others = entries.filter { it.id != model.session.id }
                 if (others.isNotEmpty()) {
                     addSeparator()
-                    others.forEach { entry -> add(JMenuItem(canvasSessionLabel(entry)).apply { addActionListener { switchTo(entry.id) } }) }
+                    others.forEach { entry -> add(popupAction(canvasSessionLabel(entry)) { switchTo(entry.id) }) }
                 }
                 addSeparator()
-                add(JMenuItem("Delete current session…").apply {
-                    isEnabled = store != null
-                    addActionListener { deleteCurrent() }
-                })
-            }.show(button, 0, button.height)
+                add(popupAction("Delete current session…", enabled = store != null) { deleteCurrent() })
+            }
+            showActionPopup(SESSIONS_MENU_PLACE, group, button, 0, button.height)
         }
     }
 
@@ -1816,27 +1809,60 @@ internal class CanvasSessionPanel(
         scrollTo(view.x.toLong() + origin.x + start.x - now.x, view.y.toLong() + origin.y + start.y - now.y)
     }
 
+    private fun updatePanGlassPane() {
+        if (disposed) return
+        val pane = rootPane?.glassPane as? IdeGlassPane
+        if (pane === panGlassPane) return
+        removePanPreprocessors()
+        if (pane == null) return
+
+        val mouse = object : MouseAdapter() {
+            override fun mousePressed(e: MouseEvent) = altPan(e)
+            override fun mouseReleased(e: MouseEvent) = altPan(e)
+            override fun mouseClicked(e: MouseEvent) = altPan(e)
+            override fun mouseEntered(e: MouseEvent) = altPan(e)
+            override fun mouseExited(e: MouseEvent) = altPan(e)
+        }
+        val motion = object : MouseAdapter() {
+            override fun mouseDragged(e: MouseEvent) = altPan(e)
+            override fun mouseMoved(e: MouseEvent) = altPan(e)
+        }
+        val registration = Disposer.newDisposable()
+        panGlassPane = pane
+        panRegistration = registration
+        pane.addMousePreprocessor(mouse, registration)
+        pane.addMouseMotionPreprocessor(motion, registration)
+    }
+
+    private fun removePanPreprocessors() {
+        panRegistration?.let(Disposer::dispose)
+        panRegistration = null
+        panGlassPane = null
+        endDrag()
+        swallowClick = false
+    }
+
     /**
      * Alt + left drag pans the canvas from anywhere, cards and source text included. It runs ahead of the components
      * under the pointer, so text keeps no selection and editors start no column selection.
      */
-    private fun altPan(event: AWTEvent): Boolean {
-        val e = event as? MouseEvent ?: return false
-        if (swallowClick && e !is MouseWheelEvent) {
+    private fun altPan(e: MouseEvent) {
+        if (swallowClick) {
             // The click that Swing may send after the release ends the gesture too.
             swallowClick = false
             if (e.id == MouseEvent.MOUSE_CLICKED) {
                 e.consume()
-                return true
+                return
             }
         }
         if (!altPanning) {
-            if (e.id != MouseEvent.MOUSE_PRESSED || !e.isAltDown || !SwingUtilities.isLeftMouseButton(e)) return false
-            if (!ready || disposed) return false
-            val component = e.component ?: return false
-            if (!SwingUtilities.isDescendingFrom(component, content)) return false
-            val inView = SwingUtilities.convertPoint(component, e.point, scroll.viewport)
-            if (!Rectangle(scroll.viewport.size).contains(inView)) return false
+            if (e.id != MouseEvent.MOUSE_PRESSED || !e.isAltDown || !SwingUtilities.isLeftMouseButton(e)) return
+            if (!ready || disposed) return
+            // Glass pane preprocessors receive events in root pane coordinates.
+            val component = SwingUtilities.getDeepestComponentAt(e.component, e.x, e.y) ?: return
+            if (!SwingUtilities.isDescendingFrom(component, content)) return
+            val inView = SwingUtilities.convertPoint(e.component, e.point, scroll.viewport)
+            if (!Rectangle(scroll.viewport.size).contains(inView)) return
             stopGlides()
             altPanning = true
             dragStart = e.locationOnScreen
@@ -1846,7 +1872,7 @@ internal class CanvasSessionPanel(
                 owner.cursor = Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR)
             }
             e.consume()
-            return true
+            return
         }
         when (e.id) {
             MouseEvent.MOUSE_DRAGGED -> {
@@ -1859,10 +1885,9 @@ internal class CanvasSessionPanel(
                 swallowClick = true
             }
             MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_CLICKED -> Unit
-            else -> return false
+            else -> return
         }
         e.consume()
-        return true
     }
 
     private fun endDrag() {
@@ -1909,7 +1934,7 @@ internal class CanvasSessionPanel(
         viewSave.stop()
         unreveal.stop()
         mouseEvents.dispose()
-        endDrag()
+        removePanPreprocessors()
         subscription.dispose()
         views.values.forEach(Disposer::dispose)
         views.clear()
@@ -2132,6 +2157,8 @@ internal class CanvasSessionPanel(
         val LOG = logger<CanvasSessionPanel>()
         val ARROW = JBColor(Color(130, 150, 200), Color(110, 130, 175))
         val ARROW_ACTIVE = JBColor(Color(76, 112, 220), Color(110, 150, 240))
+        const val CONTEXT_MENU_PLACE = "InsightCanvasSourceContext"
+        const val SESSIONS_MENU_PLACE = "InsightCanvasSessions"
         const val MIN_ZOOM = 0.05
         const val MAX_ZOOM = 3.0
         const val ZOOM_STEP = 1.2

@@ -21,7 +21,7 @@ import dev.insight.llm.LlmToolCall
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import java.awt.Component
 import java.awt.Container
 import java.awt.GraphicsEnvironment
@@ -54,7 +54,7 @@ class FileTracePanelTest : BasePlatformTestCase() {
                 addProperty("code", source)
             }) }
         }
-        runBlocking {
+        runBlockingWithTimeout {
             val data = JsonObject().apply { add("files", files) }
             trace.complete(CompletionRequest(listOf(LlmMessage.user(data.toString())))) { Completion("Answer") }
         }
@@ -85,7 +85,7 @@ class FileTracePanelTest : BasePlatformTestCase() {
     fun `test range links keep disjoint and partial lines separate and work after sorting`() {
         val trace = FileTrace("Read ranges")
         trace.register(listOf(TraceFile("z.kt", source = "one\ntwo\nthree\nfour\nfive"), TraceFile("a.kt", source = "alpha")))
-        runBlocking {
+        runBlockingWithTimeout {
             trace.complete(CompletionRequest(listOf(LlmMessage.tool("read", """{"ranges":[
                 {"path":"z.kt","text":"1| one\n2| two\n4| fo"},
                 {"path":"a.kt","text":"1| alpha"}

@@ -6,7 +6,7 @@ import dev.insight.graph.FlowRegionEvidence
 import dev.insight.graph.SymbolKind
 import dev.insight.llm.Completion
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -49,7 +49,7 @@ class SubflowSummarizerTest {
             "write(user)", contentHash = "excerpt", sourceHash = hash)
     }
 
-    @Test fun `cache reuses evidence but full source edits invalidate it`() = runBlocking {
+    @Test fun `cache reuses evidence but full source edits invalidate it`() = runBlockingWithTimeout {
         val cache = InMemoryEnrichmentCache()
         var requests = 0
         val summarizer = SubflowSummarizer({ request ->
@@ -64,7 +64,7 @@ class SubflowSummarizerTest {
         assertEquals(2, requests)
     }
 
-    @Test fun `network failure falls back and cancellation propagates`() = runBlocking {
+    @Test fun `network failure falls back and cancellation propagates`() = runBlockingWithTimeout {
         val failed = SubflowSummarizer({ throw java.io.IOException("offline") }, InMemoryEnrichmentCache())
             .summarize(listOf(candidate), facts())
         assertTrue(failed.plans.isEmpty())
@@ -76,7 +76,7 @@ class SubflowSummarizerTest {
         } catch (_: CancellationException) { }
     }
 
-    @Test fun `missing source never asks the model to guess`() = runBlocking {
+    @Test fun `missing source never asks the model to guess`() = runBlockingWithTimeout {
         val output = SubflowSummarizer({ error("No request should be sent") }, InMemoryEnrichmentCache())
             .summarize(listOf(candidate), facts().filterKeys { it != 2 })
         assertTrue(output.plans.isEmpty())

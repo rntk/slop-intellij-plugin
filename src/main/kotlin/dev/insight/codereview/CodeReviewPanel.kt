@@ -16,7 +16,6 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.DefaultActionGroup
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.openapi.project.DumbAware
@@ -35,7 +34,9 @@ import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.platform.ide.progress.withBackgroundProgress
+import dev.insight.core.readSynchronously
 import dev.insight.core.withPhaseProgress
+import com.intellij.ui.ColoredTreeCellRenderer
 import com.intellij.ui.ListSpeedSearch
 import com.intellij.ui.PopupHandler
 import com.intellij.ui.TreeSpeedSearch
@@ -65,7 +66,6 @@ import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
 import javax.swing.Timer
 import javax.swing.tree.DefaultMutableTreeNode
-import javax.swing.tree.DefaultTreeCellRenderer
 import javax.swing.tree.DefaultTreeModel
 import javax.swing.tree.TreePath
 import dev.insight.ui.uiCoroutineScope
@@ -85,6 +85,7 @@ import com.intellij.openapi.util.Disposer
 import dev.insight.review.ui.ReviewTabsController
 import dev.insight.review.ui.openFilesOnActivate
 import dev.insight.review.ui.selectedFilePaths
+import dev.insight.review.ui.showReviewFileLoading
 
 private val LOG = logger<CodeReviewPanel>()
 
@@ -101,7 +102,7 @@ class CodeReviewToolWindowFactory : ToolWindowFactory, DumbAware {
 
 /**
  * Passes the Code Review panel to [action], creating it without showing the tool window: the review opens in the editor area,
- * and the side panel shows only once a chat is opened. Should the window have no panel yet, it is activated, which opens the hub.
+ * and the side panel hosts the selected chat. Should the window have no panel yet, it is activated to create one.
  */
 private fun withCodeReviewPanel(project: Project, action: (CodeReviewPanel) -> Unit) {
     val window = ToolWindowManager.getInstance(project).getToolWindow(CODE_REVIEW_TOOL_WINDOW) ?: return
@@ -316,7 +317,7 @@ internal class CodeReviewPanel(
         tabs.add()
         tree.isRootVisible = false
         tree.showsRootHandles = true
-        tree.emptyText.text = "No files"
+        showFileLoading(false)
         TreeSpeedSearch.installOn(tree, true) { path ->
             when (val entry = (path.lastPathComponent as? DefaultMutableTreeNode)?.userObject) {
                 is CodeFile -> entry.path
@@ -325,22 +326,23 @@ internal class CodeReviewPanel(
             }
         }
         ListSpeedSearch.installOn(skippedList)
-        tree.cellRenderer = object : DefaultTreeCellRenderer() {
-            override fun getTreeCellRendererComponent(tree: JTree?, value: Any?, selected: Boolean, expanded: Boolean, leaf: Boolean, row: Int, focus: Boolean): java.awt.Component {
-                super.getTreeCellRendererComponent(tree, value, selected, expanded, leaf, row, focus)
+        tree.cellRenderer = object : ColoredTreeCellRenderer() {
+            override fun customizeCellRenderer(tree: JTree, value: Any?, selected: Boolean, expanded: Boolean, leaf: Boolean, row: Int, hasFocus: Boolean) {
+                toolTipText = null
                 when (val entry = (value as? DefaultMutableTreeNode)?.userObject) {
                     is CodeFile -> {
                         val name = entry.path.substringAfterLast('/')
-                        text = "$name  [${entry.facts.joinToString(" · ")}]"
+                        append("$name  [${entry.facts.joinToString(" · ")}]")
                         icon = FileTypeManager.getInstance().getFileTypeByFileName(name).icon ?: AllIcons.FileTypes.Any_type
                         toolTipText = entry.path
                     }
                     is FolderEntry -> {
+                        append(entry.name)
                         icon = AllIcons.Nodes.Folder
                         toolTipText = entry.path
                     }
+                    else -> append(value?.toString().orEmpty())
                 }
-                return this
             }
         }
         tree.addTreeSelectionListener {
@@ -423,7 +425,7 @@ internal class CodeReviewPanel(
         updateSkipped(null)
         // Loading is bounded by the scope limits and runs in the background; summaries start only on request.
         try {
-            setScope(ReadAction.compute<CodeScope, RuntimeException> { codeScope(project, "") })
+            setScope(readSynchronously { codeScope(project, "") })
         } catch (e: IllegalArgumentException) {
             LOG.debug("Invalid code review scope", e)
             status.text = "Choose a folder or an entry file to review: ${e.message}"
@@ -436,7 +438,7 @@ internal class CodeReviewPanel(
      */
     fun setScope(file: VirtualFile): Boolean {
         try {
-            setScope(ReadAction.compute<CodeScope, RuntimeException> { codeScope(project, file) }.copy(excludes = scope?.excludes.orEmpty()))
+            setScope(readSynchronously { codeScope(project, file) }.copy(excludes = scope?.excludes.orEmpty()))
             return true
         } catch (e: IllegalArgumentException) {
             LOG.debug("Invalid code review scope", e)
@@ -505,6 +507,7 @@ internal class CodeReviewPanel(
         status.text = "Loading ${scope.displayName}…"
         status.toolTipText = scope.absolutePath
         val previous = snapshot
+        showFileLoading(true)
         refreshJob = coroutines.launch(start = CoroutineStart.LAZY) {
             try {
                 runCatchingReported(LOG, "Could not load ${scope.displayName}") {
@@ -539,12 +542,17 @@ internal class CodeReviewPanel(
             } finally {
                 if (refreshJob === coroutineContext[Job]) {
                     refreshJob = null
+                    showFileLoading(false)
                     updateControls()
                 }
             }
         }
         refreshJob?.start()
         updateControls()
+    }
+
+    private fun showFileLoading(loading: Boolean) {
+        tree.showReviewFileLoading(loading, InsightBundle.message("review.files.empty.scope"), scopeControls::apply)
     }
 
     private fun updateControls() {

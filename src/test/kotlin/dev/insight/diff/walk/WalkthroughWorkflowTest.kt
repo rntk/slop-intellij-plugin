@@ -8,7 +8,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -32,7 +32,7 @@ class WalkthroughWorkflowTest {
         assertTrue(walk.missingHunks().isEmpty())
     }
 
-    @Test fun `a rename is linked across files and leftovers are shown as not linked`() = runBlocking<Unit> {
+    @Test fun `a rename is linked across files and leftovers are shown as not linked`() = runBlockingWithTimeout<Unit> {
         val model = RoutedModel(main = listOf(
             toolCall("search_diff", """{"pattern":"loadUser","side":"removed"}"""),
             renameStep,
@@ -84,7 +84,7 @@ class WalkthroughWorkflowTest {
         assertTrue(progress.any { it.phase == WalkPhase.WALKING && it.seed == listOf("src/User.kt#1", "src/User.kt#2") })
     }
 
-    @Test fun `triage decisions order seeds and verification marks weak links`() = runBlocking<Unit> {
+    @Test fun `triage decisions order seeds and verification marks weak links`() = runBlockingWithTimeout<Unit> {
         val decisions = FakeDecisions { id, question, request ->
             if (request.state.asJsonObject.has("links")) return@FakeDecisions noul(if (id == "l3") 0.2 else 0.9)
             val ref = id.substringBefore('.')
@@ -104,7 +104,7 @@ class WalkthroughWorkflowTest {
         assertEveryHunkShown(result)
     }
 
-    @Test fun `failing decisions and failing turns never fail the run`() = runBlocking<Unit> {
+    @Test fun `failing decisions and failing turns never fail the run`() = runBlockingWithTimeout<Unit> {
         val updates = mutableListOf<Walkthrough>()
         val result = WalkthroughWorkflow({ throw IOException("model down") }, { throw IOException("decisions down") },
             options = WalkOptions(maxConsecutiveFailures = 2)).run(files, "", onUpdate = { updates += it })
@@ -116,7 +116,7 @@ class WalkthroughWorkflowTest {
         assertTrue(updates.first().status.values.all { it == HunkStatus.PENDING })
     }
 
-    @Test fun `request budget stops the run and leftovers stay visible`() = runBlocking<Unit> {
+    @Test fun `request budget stops the run and leftovers stay visible`() = runBlockingWithTimeout<Unit> {
         val model = RoutedModel(fallback = { toolCall("walk_status", "{}") })
         val result = WalkthroughWorkflow(model::complete, null, options = WalkOptions(maxRequests = 3)).run(files, "")
         assertEquals(3, model.mainRequests.size)
@@ -124,7 +124,7 @@ class WalkthroughWorkflowTest {
         assertEveryHunkShown(result)
     }
 
-    @Test fun `ask_subagent is limited per turn and reports nested tool calls`() = runBlocking<Unit> {
+    @Test fun `ask_subagent is limited per turn and reports nested tool calls`() = runBlockingWithTimeout<Unit> {
         val model = RoutedModel(
             main = listOf(
                 toolCall("ask_subagent", """{"task":"Find callers of fetchUser","hunk_ids":["src/User.kt#1"]}"""),
@@ -143,7 +143,7 @@ class WalkthroughWorkflowTest {
         assertTrue(model.subRequests.all { request -> request.tools.none { it.name in WalkToolNames.RECORDING || it.name == "ask_subagent" } })
     }
 
-    @Test fun `cancellation emits a finalized partial walkthrough`() = runBlocking<Unit> {
+    @Test fun `cancellation emits a finalized partial walkthrough`() = runBlockingWithTimeout<Unit> {
         val second = CompletableDeferred<Unit>()
         val model = RoutedModel(main = listOf(renameStep, Completion("Done."))) {
             second.complete(Unit)
@@ -160,7 +160,7 @@ class WalkthroughWorkflowTest {
         assertTrue(last.warnings.any { it.contains("cancelled") })
     }
 
-    @Test fun `cancellation during triage shows all hunks as unlinked`() = runBlocking<Unit> {
+    @Test fun `cancellation during triage shows all hunks as unlinked`() = runBlockingWithTimeout<Unit> {
         val triageStarted = CompletableDeferred<Unit>()
         val workflow = WalkthroughWorkflow(complete = { error("No seed turn should start") }, decide = {
             triageStarted.complete(Unit)

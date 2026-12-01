@@ -1,13 +1,12 @@
 package dev.insight.diff
 
-import com.intellij.diff.contents.DocumentContent
 import com.intellij.diff.requests.ContentDiffRequest
-import com.intellij.diff.tools.fragmented.UnifiedDiffViewer
 import com.intellij.diff.tools.util.DiffDataKeys
 import com.intellij.openapi.actionSystem.*
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.util.Key
 import dev.insight.agent.SourceSide
+import dev.insight.core.resolveDiffCaret
 import dev.insight.context.CodeContext
 import dev.insight.context.ContextKey
 import dev.insight.context.ContextScopeKind
@@ -64,18 +63,9 @@ internal fun reviewDiffCaret(e: AnActionEvent): ReviewDiffCaret? {
     // The fallback request shows a patch as plain text, with no source coordinates.
     if (file.before == null || file.after == null) return ReviewDiffCaret(file, editor, null, null, column)
     val viewer = e.getData(DiffDataKeys.DIFF_VIEWER)
-    val side: Int
-    val line: Int
-    if (viewer is UnifiedDiffViewer) {
-        if (!viewer.isContentGood) return ReviewDiffCaret(file, editor, null, null, column)
-        val mapped = viewer.transferLineFromOneside(position.line)
-        side = mapped.second.index
-        line = mapped.second.select(mapped.first)
-        if (viewer.transferLineFromOnesideStrict(mapped.second, position.line) < 0) return ReviewDiffCaret(file, editor, null, null, column)
-    } else {
-        side = request.contents.indexOfFirst { (it as? DocumentContent)?.document === editor.document }
-        line = position.line
-    }
+    val coords = resolveDiffCaret(viewer, request, editor, position.line)
+    val side = coords.side
+    val line = coords.line
     if (side !in 0..1 || line < 0) return ReviewDiffCaret(file, editor, null, null, column)
     return ReviewDiffCaret(file, editor, side, line, column)
 }

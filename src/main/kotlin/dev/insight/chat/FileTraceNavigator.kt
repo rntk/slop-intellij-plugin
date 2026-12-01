@@ -2,7 +2,6 @@ package dev.insight.chat
 
 import com.intellij.openapi.editor.ScrollType
 import com.intellij.openapi.fileEditor.FileDocumentManager
-import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorManagerKeys
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.fileTypes.FileTypeManager
@@ -10,6 +9,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.testFramework.LightVirtualFile
+import dev.insight.core.openInTextEditor
 import dev.insight.agent.TraceDocument
 import dev.insight.agent.findSourceFile
 import dev.insight.ui.runOnEdtWithWriteIntent
@@ -37,8 +37,8 @@ internal class FileTraceNavigator(private val project: Project) {
                     putUserData(FileEditorManagerKeys.FORBID_PREVIEW_TAB, true)
                 }
             }
-            val editor = FileEditorManager.getInstance(project)
-                .openTextEditor(OpenFileDescriptor(project, file, lines.first - 1, 0), true) ?: return@runOnEdtWithWriteIntent
+            val editor = OpenFileDescriptor(project, file, lines.first - 1, 0)
+                .openInTextEditor(focus = true) ?: return@runOnEdtWithWriteIntent
             val start = editor.document.getLineStartOffset(lines.first - 1)
             val end = editor.document.getLineEndOffset(lines.last - 1)
             editor.caretModel.moveToOffset(start)

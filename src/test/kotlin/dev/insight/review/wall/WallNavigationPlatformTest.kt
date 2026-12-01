@@ -602,7 +602,7 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
             assertEquals(WALL_MAX_SKIM_LINES, initialA.block.lines.size)
             assertEquals(totalA - WALL_MAX_SKIM_LINES, initialA.block.hiddenLines)
             assertTrue(initialA.canLoadMoreLines())
-            assertTrue(initialA.buildMenu().components.filterIsInstance<JMenuItem>().any { it.text.startsWith("Load remaining") })
+            assertTrue(initialA.buildMenu().components.filterIsInstance<JMenuItem>().any { it.text.startsWith("Load Remaining") })
 
             // Clicking the footer row loads all remaining rows for a.kt.
             val footerY = initialA.rowTop(initialA.block.lines.size) + initialA.metrics.lineHeight / 2
@@ -774,7 +774,7 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
             paintBlock(plainWall.view.blocks.first())
             assertNull(plainWall.view.blocks.first().viewedToggle)
             assertTrue(plainWall.view.blocks.first().buildMenu().components.filterIsInstance<JMenuItem>().none {
-                it.text == "Mark viewed" || it.text == "Mark unviewed"
+                it.text == "Mark Viewed" || it.text == "Mark Unviewed"
             })
 
             wall.show(DiffsWallContent(scope, files))
@@ -796,9 +796,9 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
             assertTrue(first.isViewed)
 
             // Menu item toggles viewed state back and forth.
-            first.buildMenu().components.filterIsInstance<JMenuItem>().single { it.text == "Mark unviewed" }.doClick()
+            first.buildMenu().components.filterIsInstance<JMenuItem>().single { it.text == "Mark Unviewed" }.doClick()
             assertFalse(reviewed.isReviewed("src/A.kt"))
-            first.buildMenu().components.filterIsInstance<JMenuItem>().single { it.text == "Mark viewed" }.doClick()
+            first.buildMenu().components.filterIsInstance<JMenuItem>().single { it.text == "Mark Viewed" }.doClick()
             assertTrue(reviewed.isReviewed("src/A.kt"))
 
             // Added non-diff source cards cannot be marked viewed.
@@ -822,7 +822,7 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
             assertEquals("Mark all viewed", markAllLink.text)
 
             // Mark src/A.kt viewed again, then filter to unviewed files.
-            wall.view.blocks.first().buildMenu().components.filterIsInstance<JMenuItem>().single { it.text == "Mark viewed" }.doClick()
+            wall.view.blocks.first().buildMenu().components.filterIsInstance<JMenuItem>().single { it.text == "Mark Viewed" }.doClick()
             assertTrue(reviewed.isReviewed("src/A.kt"))
 
             // Filtering hides viewed files and updates header link text.

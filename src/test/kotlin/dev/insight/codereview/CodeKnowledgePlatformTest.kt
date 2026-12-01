@@ -4,7 +4,7 @@ import com.intellij.openapi.components.service
 import com.intellij.testFramework.FileEditorManagerTestCase
 import dev.insight.knowledge.*
 import dev.insight.decisions.*
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -29,7 +29,7 @@ class CodeKnowledgePlatformTest : FileEditorManagerTestCase() {
         }
     }
 
-    fun `test the loaded knowledge base uses the current Decisions configuration`() = runBlocking<Unit> {
+    fun `test the loaded knowledge base uses the current Decisions configuration`() = runBlockingWithTimeout<Unit> {
         val first = FakeEntailment()
         val second = FakeEntailment { 0.1 }
         val base = service.base()

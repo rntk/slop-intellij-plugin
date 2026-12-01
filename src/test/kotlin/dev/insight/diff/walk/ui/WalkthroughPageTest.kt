@@ -9,6 +9,7 @@ import dev.insight.diff.DiffCanvasContent
 import dev.insight.diff.DiffReviewState
 import dev.insight.diff.ReviewSnapshot
 import dev.insight.diff.showNotes
+import dev.insight.diff.walk.HunkStatus
 import dev.insight.diff.walk.LinkDirection
 import dev.insight.diff.walk.RenameFixture
 import dev.insight.diff.walk.WalkCanvasView
@@ -30,6 +31,7 @@ import kotlinx.coroutines.cancel
 import java.awt.Container
 import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
+import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.KeyStroke
 
@@ -57,6 +59,14 @@ class WalkthroughPageTest : BasePlatformTestCase() {
             assertEquals(1 + WalkedFixture.hunks.size, page.listRows().size)
             assertTrue(page.messageLabel.isVisible)
             assertTrue(page.messageLabel.text.contains("Not built yet"))
+            val coverage = page.coverageBar
+            assertEquals("Walkthrough coverage", coverage.accessibleContext.accessibleName)
+            val pending = coverage.components.filterIsInstance<JButton>().single { it.isVisible }
+            assertTrue(pending.isFocusable)
+            assertTrue(pending.width > 0)
+            assertTrue(pending.accessibleContext.accessibleAction.doAccessibleAction(0))
+            assertEquals(WalkListFilter.of(HunkStatus.PENDING), page.filter.selectedItem)
+            page.filter.selectedItem = WalkListFilter.ALL
 
             page.show(WalkthroughContent(WalkedFixture.running, files, running = true, progress = "Walking · 5 / 7 handled", built = true))
             assertEquals("Walking · 5 / 7 handled", page.progressLabel.text)

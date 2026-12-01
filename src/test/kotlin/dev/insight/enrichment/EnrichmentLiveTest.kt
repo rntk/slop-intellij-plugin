@@ -3,6 +3,7 @@ package dev.insight.enrichment
 import com.intellij.openapi.module.Module
 import com.intellij.openapi.roots.ContentEntry
 import com.intellij.openapi.roots.ModifiableRootModel
+import com.intellij.testFramework.LightProjectDescriptor
 import com.intellij.testFramework.PsiTestUtil
 import com.intellij.testFramework.fixtures.DefaultLightProjectDescriptor
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase
@@ -15,7 +16,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 
 /**
  * Enriches this plugin's own sources against the live servers and writes `build/enrichment-report.json` for review.
@@ -27,16 +28,7 @@ class EnrichmentLiveTest : LightJavaCodeInsightFixtureTestCase() {
     override fun getTestDataPath() = "$root/src/main/kotlin"
 
     /** The plugin's real dependencies, so calls into and through them resolve as in the IDE and the graph is complete. */
-    override fun getProjectDescriptor() = object : DefaultLightProjectDescriptor() {
-        override fun configureModule(module: Module, model: ModifiableRootModel, contentEntry: ContentEntry) {
-            super.configureModule(module, model, contentEntry)
-            LIBRARY_CLASSES.mapNotNull { name ->
-                com.intellij.openapi.application.PathManager.getJarPathForClass(Class.forName(name))?.let(Path::of)
-            }.filter { it.toString().endsWith(".jar") }.distinct().forEach { jar ->
-                PsiTestUtil.addLibrary(model, jar.fileName.toString(), jar.parent.toString(), jar.fileName.toString())
-            }
-        }
-    }
+    override fun getProjectDescriptor(): LightProjectDescriptor = PROJECT_DESCRIPTOR
 
     fun `test enriches the plugin's own sources`() {
         myFixture.copyDirectoryToProject("dev/insight", "dev/insight")
@@ -50,7 +42,7 @@ class EnrichmentLiveTest : LightJavaCodeInsightFixtureTestCase() {
         val decisions = ChatSettings.decisionsClient(System.getenv("INSIGHT_ENDPOINT").orEmpty(), System.getenv("INSIGHT_DECISIONS_KEY"))
         val pipeline = EnrichmentPipeline(decisions::evaluate, llm::complete, cache)
         var last = ""
-        val enrichment = runBlocking(Dispatchers.IO) {
+        val enrichment = runBlockingWithTimeout(Dispatchers.IO, timeoutMillis = 300_000) {
             pipeline.run(input) { phase, done, total ->
                 if (phase != last || done == total || done % 50 == 0) println("LIVE $phase $done/$total")
                 last = phase
@@ -75,5 +67,16 @@ class EnrichmentLiveTest : LightJavaCodeInsightFixtureTestCase() {
             "com.intellij.platform.util.progress.RawProgressReporter", "com.intellij.ui.dsl.builder.BuilderKt",
             "com.intellij.openapi.diagnostic.Logger", "com.intellij.openapi.vfs.VirtualFile", "com.intellij.ide.passwordSafe.PasswordSafe",
         )
+
+        val PROJECT_DESCRIPTOR: LightProjectDescriptor = object : DefaultLightProjectDescriptor() {
+            override fun configureModule(module: Module, model: ModifiableRootModel, contentEntry: ContentEntry) {
+                super.configureModule(module, model, contentEntry)
+                LIBRARY_CLASSES.mapNotNull { name ->
+                    com.intellij.openapi.application.PathManager.getJarPathForClass(Class.forName(name))?.let(Path::of)
+                }.filter { it.toString().endsWith(".jar") }.distinct().forEach { jar ->
+                    PsiTestUtil.addLibrary(model, jar.fileName.toString(), jar.parent.toString(), jar.fileName.toString())
+                }
+            }
+        }
     }
 }

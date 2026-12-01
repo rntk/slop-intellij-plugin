@@ -43,6 +43,7 @@ import javax.swing.KeyStroke
 import javax.swing.text.GlyphView
 import javax.swing.text.View
 import javax.swing.text.html.HTMLDocument
+import kotlinx.coroutines.async
 
 class ReportViewerPlatformTest : FileEditorManagerTestCase() {
     private val sampleJava = """
@@ -109,6 +110,19 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
             val editor = FileEditorManager.getInstance(project).selectedTextEditor!!
             assertEquals(widgetFile, com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().getFile(editor.document))
             assertEquals(4, editor.document.getLineNumber(editor.caretModel.offset)) // 0-based for 1-based line 5
+
+            val asyncTask = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).async {
+                openReportFileAsync(project, "src/demo/Widget.java", 3..3)
+            }
+            try {
+                PlatformTestUtil.waitWithEventsDispatching("Async file open should complete", { asyncTask.isCompleted }, 10)
+                assertTrue(kotlinx.coroutines.runBlocking { asyncTask.await() })
+            } finally {
+                asyncTask.cancel()
+            }
+            val asyncEditor = FileEditorManager.getInstance(project).selectedTextEditor!!
+            assertEquals(widgetFile, FileDocumentManager.getInstance().getFile(asyncEditor.document))
+            assertEquals(2, asyncEditor.document.getLineNumber(asyncEditor.caretModel.offset))
 
             // Switching to raw text keeps links active.
             builder.setRawTextMode(true)
@@ -280,7 +294,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
 
             CopyPasteManager.getInstance().setContents(StringSelection(""))
             builder.pasteFromClipboard()
-            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
 
             assertNull(builder.view.errorMessage)
             assertNull(builder.view.source)
@@ -297,7 +311,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
 
             CopyPasteManager.getInstance().setContents(StringSelection("   "))
             builder.pasteFromClipboard()
-            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
 
             assertNull(builder.view.errorMessage)
             assertNotNull(builder.view.rendered)

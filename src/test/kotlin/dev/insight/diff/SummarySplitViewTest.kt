@@ -19,7 +19,7 @@ import javax.swing.JComboBox
 import javax.swing.JComponent
 import javax.swing.JMenuItem
 import javax.swing.JScrollPane
-import javax.swing.JSplitPane
+import dev.insight.ui.FirstSizeSplitter
 import javax.swing.JTextPane
 import javax.swing.ScrollPaneConstants
 import javax.swing.SwingUtilities
@@ -126,7 +126,7 @@ class SummarySplitViewTest : BasePlatformTestCase() {
             layout()
             val left = named("summary-split-tree-scroll") as JScrollPane
             val right = named("summary-split-summary-scroll") as JScrollPane
-            val panels = named("summary-split-panels") as JSplitPane
+            val panels = named("summary-split-panels") as FirstSizeSplitter
             fun assertAlignedAndWithinViewport() {
                 assertEquals(right.viewport.viewPosition.y, left.viewport.viewPosition.y)
                 assertEquals("wrapped summaries fit the viewport", right.viewport.width, right.viewport.view.width)
@@ -143,16 +143,16 @@ class SummarySplitViewTest : BasePlatformTestCase() {
                     assertTrue("the last line fits in the allocated height", area.modelToView2D(long.length - 1).maxY <= area.height)
                 }
             }
-            panels.dividerLocation = 180
+            panels.firstSize = 180
             layout()
             assertAlignedAndWithinViewport()
             val wideHeight = named("summary:root").height
-            panels.dividerLocation = 430
+            panels.firstSize = 430
             layout()
             assertTrue("narrower summaries need taller rows", named("summary:root").height > wideHeight)
             right.verticalScrollBar.value = 400
             assertAlignedAndWithinViewport()
-            panels.dividerLocation = 180
+            panels.firstSize = 180
             layout()
             assertEquals("widening shrinks the rows again", wideHeight, named("summary:root").height)
             assertAlignedAndWithinViewport()
@@ -183,18 +183,18 @@ class SummarySplitViewTest : BasePlatformTestCase() {
             // Separate, resizable panels scroll horizontally on their own and vertically together.
             val scroll = SwingUtilities.getAncestorOfClass(JScrollPane::class.java, named("summary:root")) as JScrollPane
             val treeScroll = named("summary-split-tree-scroll") as JScrollPane
-            val panels = named("summary-split-panels") as JSplitPane
-            assertSame(treeScroll, panels.leftComponent)
-            assertSame(scroll, panels.rightComponent)
+            val panels = named("summary-split-panels") as FirstSizeSplitter
+            assertSame(treeScroll, panels.firstComponent)
+            assertSame(scroll, panels.secondComponent)
             assertSame(named("summary-split-tree"), treeScroll.viewport.view)
             assertSame(named("summary-split-summaries"), scroll.viewport.view)
             val treeX = treeScroll.viewport.viewPosition.x
             scroll.horizontalScrollBar.value = 200
             assertEquals(200, scroll.viewport.viewPosition.x)
             assertEquals(treeX, treeScroll.viewport.viewPosition.x)
-            panels.dividerLocation = 240
+            panels.firstSize = 240
             layoutTree(canvas)
-            assertEquals(240, panels.dividerLocation)
+            assertEquals(240, panels.firstSize)
 
             // Each summary sits at exactly the height and position of its tree row, on a single line.
             for (identity in treeRows()) {
@@ -228,7 +228,7 @@ class SummarySplitViewTest : BasePlatformTestCase() {
 
             // Folding a folder hides its entries on both sides; unfolding brings them back.
             click(named("toggle:directory:src"))
-            assertEquals("divider width survives folding", 240, (named("summary-split-panels") as JSplitPane).dividerLocation)
+            assertEquals("divider width survives folding", 240, (named("summary-split-panels") as FirstSizeSplitter).firstSize)
             assertFalse("directory:src" in canvas.summariesView.expanded)
             assertEquals(treeRows(), summaryRows())
             assertTrue("directory:src" in treeRows())
@@ -270,7 +270,7 @@ class SummarySplitViewTest : BasePlatformTestCase() {
             repeat(3) { layoutTree(canvas) }
             val left = named("summary-split-tree-scroll") as JScrollPane
             val right = named("summary-split-summary-scroll") as JScrollPane
-            val panels = named("summary-split-panels") as JSplitPane
+            val panels = named("summary-split-panels") as FirstSizeSplitter
             right.verticalScrollBar.value = 200
             assertEquals(200, right.viewport.viewPosition.y)
             assertEquals(right.viewport.viewPosition.y, left.viewport.viewPosition.y)
@@ -285,7 +285,7 @@ class SummarySplitViewTest : BasePlatformTestCase() {
             right.horizontalScrollBar.value = 300
             assertEquals(100, left.viewport.viewPosition.x)
             assertEquals(300, right.viewport.viewPosition.x)
-            panels.dividerLocation = 300
+            panels.firstSize = 300
             repeat(3) { layoutTree(canvas) }
             for (node in tree.nodes.filterNot { tree.isHidden(it.id) }) {
                 val treeRow = named("summary-tree:${node.identity}")

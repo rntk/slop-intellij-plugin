@@ -5,6 +5,7 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.PsiTestUtil
@@ -17,11 +18,26 @@ import kotlinx.coroutines.*
 import dev.insight.review.ui.changeFlow
 
 class DiffSymbolsTest : BasePlatformTestCase() {
+    private var addedSourceRoot: VirtualFile? = null
+
     override fun createTempDirTestFixture() = IdeaTestFixtureFactory.getFixtureFactory().createTempDirTestFixture()
 
     override fun setUp() {
         super.setUp()
-        PsiTestUtil.addSourceRoot(module, myFixture.tempDirFixture.findOrCreateDir(""))
+        addedSourceRoot = myFixture.tempDirFixture.findOrCreateDir("").also {
+            PsiTestUtil.addSourceRoot(module, it)
+        }
+    }
+
+    override fun tearDown() {
+        try {
+            addedSourceRoot?.let { PsiTestUtil.removeSourceRoot(module, it) }
+        } catch (e: Throwable) {
+            addSuppressedException(e)
+        } finally {
+            addedSourceRoot = null
+            super.tearDown()
+        }
     }
 
     private fun snapshot(): ReviewSnapshot {

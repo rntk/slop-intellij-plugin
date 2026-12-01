@@ -1,8 +1,8 @@
 package dev.insight.context.actions
 
 import com.intellij.diff.DiffManager
-import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
+import dev.insight.core.openInTextEditor
 import dev.insight.InsightBundle
 import dev.insight.context.ContextAction
 import dev.insight.context.ContextKeys
@@ -27,7 +27,7 @@ internal class OpenInEditorAction : ContextAction {
         val file = request.sourceFile() ?: return report(request.project, InsightBundle.message("context.action.missing.file", request.context.location()))
         val lines = request.context.lines
         val descriptor = OpenFileDescriptor(request.project, file, ((lines?.first ?: 1) - 1).coerceAtLeast(0), 0)
-        val editor = FileEditorManager.getInstance(request.project).openTextEditor(descriptor, true)
+        val editor = descriptor.openInTextEditor(focus = true)
         if (editor != null && lines != null) selectLines(editor, lines)
     }
 }

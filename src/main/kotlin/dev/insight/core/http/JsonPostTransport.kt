@@ -47,7 +47,7 @@ internal class JsonPostTransport(
                 limiter.withPermit {
                     try {
                         traffic?.let { log ->
-                            withContext(Dispatchers.IO) { call = log.begin(httpRequest, body, attempt) }
+                            withContext(Dispatchers.IO) { call = log.beginIfEnabled(httpRequest, body, attempt) }
                         }
                         send(httpRequest)
                     } catch (e: Throwable) {

@@ -26,7 +26,7 @@ import dev.insight.review.resummaryRequest
 import dev.insight.review.reviewJson
 import dev.insight.review.summariesFocus
 import dev.insight.review.summariesReply
-import kotlinx.coroutines.runBlocking
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -36,7 +36,7 @@ class ChangeSummaryTest {
     private fun ReviewSummaryTree.byLocation(location: String) = nodes.single { it.location == location }
     private fun ReviewSummaryTree.labels(node: SummaryNode) = node.children.map { get(it).label }
 
-    @Test fun `local context rejection is not retried as a summary failure`() = runBlocking {
+    @Test fun `local context rejection is not retried as a summary failure`() = runBlockingWithTimeout {
         var requests = 0
         val rejection = dev.insight.llm.LlmContextLimitException("Input exceeds context window")
         try {
@@ -223,7 +223,7 @@ class ChangeSummaryTest {
         assertEquals(setOf(0, nodes.lastIndex), reads)
     }
 
-    @Test fun targetedRegenerationSendsFullInstructionsEvenToSingleChildBranches() = runBlocking {
+    @Test fun targetedRegenerationSendsFullInstructionsEvenToSingleChildBranches() = runBlockingWithTimeout {
         val tree = buildSummaryTree(listOf(file("app/a.kt"), file("elsewhere/b.kt")))
         val original = ReviewSummaries(tree).summarize(tree.nodes.associate { it.id to "Original ${it.location}" })
         val app = tree.byLocation("app/")
@@ -277,7 +277,7 @@ class ChangeSummaryTest {
         }
     }
 
-    private fun run(model: Model, summaries: ReviewSummaries, read: ChatTool? = null, options: ReviewSummaryOptions = ReviewSummaryOptions()) = runBlocking {
+    private fun run(model: Model, summaries: ReviewSummaries, read: ChatTool? = null, options: ReviewSummaryOptions = ReviewSummaryOptions()) = runBlockingWithTimeout {
         var saved = summaries
         val batches = mutableListOf<Set<Int>>()
         diffSummarizer(model::complete, read, options).run(saved, "", { entries ->
@@ -350,7 +350,7 @@ class ChangeSummaryTest {
         assertEquals("Kept.", result.summaries.text(tree.byLocation("app/b.kt").id))
     }
 
-    @Test fun `context rewrite requests only related subtrees and preserves the original and navigation summaries`() = runBlocking {
+    @Test fun `context rewrite requests only related subtrees and preserves the original and navigation summaries`() = runBlockingWithTimeout {
         val tree = buildSummaryTree(listOf(file("app/a.kt"), file("app/b.kt"), file("docs/c.md"), file("docs/d.md")))
         val original = ReviewSummaries(tree).summarize(tree.nodes.associate { it.id to "Original ${it.location}" })
         val app = tree.byLocation("app/")
@@ -377,7 +377,7 @@ class ChangeSummaryTest {
         assertTrue(model.requests.all { it.messages.first().content.contains("rather than answering the query as a question") })
     }
 
-    @Test fun `context rewrite does not fill unrelated missing summaries`() = runBlocking {
+    @Test fun `context rewrite does not fill unrelated missing summaries`() = runBlockingWithTimeout {
         val tree = buildSummaryTree(listOf(file("app/a.kt"), file("app/b.kt"), file("docs/c.md")))
         val id = tree.byLocation("app/a.kt").id
         var version = ReviewSummaries(tree)
@@ -391,7 +391,7 @@ class ChangeSummaryTest {
         assertNull(run.error)
     }
 
-    @Test fun `rewriting an only child does not replace its navigation parent`() = runBlocking {
+    @Test fun `rewriting an only child does not replace its navigation parent`() = runBlockingWithTimeout {
         val tree = buildSummaryTree(listOf(file("a.kt")))
         val original = ReviewSummaries(tree).summarize(mapOf(tree.nodes.last().id to "Original."))
         val ids = setOf(tree.nodes.last().id)
@@ -404,7 +404,7 @@ class ChangeSummaryTest {
         assertEquals("Original.", original.text(tree.nodes.last().id))
     }
 
-    @Test fun `progress includes retained summaries and advances after each concurrent batch is saved`() = runBlocking {
+    @Test fun `progress includes retained summaries and advances after each concurrent batch is saved`() = runBlockingWithTimeout {
         val tree = buildSummaryTree((1..5).map { file("f$it.kt") })
         var saved = ReviewSummaries(tree).summarize(mapOf(tree.byLocation("f1.kt").id to "Kept."))
         val progress = mutableListOf<Pair<Int, Int>>()
@@ -419,7 +419,7 @@ class ChangeSummaryTest {
         assertEquals((1..tree.nodes.size).map { it to tree.nodes.size }, progress)
     }
 
-    @Test fun `incomplete runs do not report full progress`() = runBlocking {
+    @Test fun `incomplete runs do not report full progress`() = runBlockingWithTimeout {
         val tree = buildSummaryTree(listOf(file("app/a.kt"), file("app/b.kt")))
         val model = Model { """{"summaries":[{"id":1,"segments":[{"text":"Only one answer.","from":["1"]}]}]}""" }
         var saved = ReviewSummaries(tree)
@@ -465,7 +465,7 @@ class ChangeSummaryTest {
         val model = Model { if (calls++ == 0) null else throw LlmApiException(401, "{}", null) }
         var saved = ReviewSummaries(tree)
         try {
-            runBlocking { diffSummarizer(model::complete, null).run(saved, "", { saved.summarize(it).also { next -> saved = next } }) }
+            runBlockingWithTimeout { diffSummarizer(model::complete, null).run(saved, "", { saved.summarize(it).also { next -> saved = next } }) }
             fail("Expected the server error")
         } catch (_: LlmApiException) { }
         assertEquals(2, saved.count)
@@ -476,7 +476,7 @@ class ChangeSummaryTest {
         val tree = buildSummaryTree(listOf(big) + (1..5).map { file("app/f$it.kt") })
         val model = Model()
         var saved = ReviewSummaries(tree)
-        val result = runBlocking {
+        val result = runBlockingWithTimeout {
             diffSummarizer(model::complete, null, ReviewSummaryOptions(patchChars = 100, filesPerRequest = 3))
                 .run(saved, "", { saved.summarize(it).also { next -> saved = next } })
         }
@@ -493,7 +493,7 @@ class ChangeSummaryTest {
         // Focus is appended after the overview so the instructions and overview prefix stay cacheable across focus changes.
         val focused = Model()
         var focusedSaved = ReviewSummaries(tree)
-        runBlocking {
+        runBlockingWithTimeout {
             diffSummarizer(focused::complete, null)
                 .run(focusedSaved, "security", { focusedSaved.summarize(it).also { next -> focusedSaved = next } })
         }
