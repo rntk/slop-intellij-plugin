@@ -2,6 +2,8 @@
 
 Insight Workbench is an IntelliJ Platform plugin written in Kotlin (Java 21, Gradle, JUnit 4). See [README.md](README.md) for features and entry points.
 
+For IntelliJ Platform plugin changes, use the [IntelliJ Platform plugin skill](.agents/skills/intellij-platform-plugin/SKILL.md) and open the reference that matches the change.
+
 ## Build and test
 
 Use `./build.sh` for compile, test, and packaging. Don't call `./gradlew` or `./docker.sh` directly; Docker isn't available in agent containers.

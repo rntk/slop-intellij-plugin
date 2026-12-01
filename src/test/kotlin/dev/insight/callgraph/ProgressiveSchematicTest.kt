@@ -399,4 +399,123 @@ class ProgressiveSchematicTest : LightJavaCodeInsightFixtureTestCase() {
             task.cancel()
         }
     }
+
+    fun testMethodUsageSearchIncludesChildOverridesInJava() {
+        val parentFile = myFixture.configureByText("Parent.java", """
+            class Parent {
+                void work() {}
+            }
+        """.trimIndent())
+        myFixture.addFileToProject("Child.java", """
+            class Child extends Parent {
+                @Override
+                void work() {}
+            }
+            class GrandChild extends Child {
+                @Override
+                void work() {}
+            }
+        """.trimIndent())
+        myFixture.addFileToProject("Client.java", """
+            class Client {
+                Runnable callback = new Child()::work;
+                void run(Child child, GrandChild grandChild) {
+                    child.work();
+                    grandChild.work();
+                }
+            }
+        """.trimIndent())
+        val exploration = background { ProgressiveSchematic.open(project, parentFile.virtualFile) }!!
+        val parentWork = exploration.result.symbol("work").id
+        val found = background { exploration.findUsages(parentWork) }
+        assertFalse(found.truncated)
+        assertEquals(3, found.usages.size)
+        assertEquals(2, found.usages.count { it.kind == RelationKind.CALL })
+        assertEquals(1, found.usages.count { it.kind == RelationKind.REFERENCE })
+        assertEquals(setOf("callback", "run"), found.usages.map {
+            (found.result.pointers[it.owner]!!.element as PsiNamedElement).name
+        }.toSet())
+        val run = found.result.symbol("run").id
+        assertTrue(CallGraphEdge(run, parentWork) in found.result.graph.edges)
+
+        val limited = background { exploration.findUsages(parentWork, limit = 2) }
+        assertEquals(2, limited.usages.size)
+        assertTrue(limited.truncated)
+
+        val parentClass = exploration.result.symbol("Parent").id
+        val classUsages = background { exploration.findUsages(parentClass) }
+        assertEquals(1, classUsages.usages.size)
+        assertEquals("Child", (classUsages.result.pointers[classUsages.usages.single().owner]!!.element as PsiNamedElement).name)
+    }
+
+    fun testMethodUsageSearchIncludesChildOverridesInKotlin() {
+        val parentFile = myFixture.configureByText("Parent.kt", """
+            open class Parent {
+                open fun work() {}
+            }
+        """.trimIndent())
+        myFixture.addFileToProject("Child.kt", """
+            class Child : Parent() {
+                override fun work() {}
+            }
+            fun run(child: Child) {
+                child.work()
+            }
+        """.trimIndent())
+        val exploration = background { ProgressiveSchematic.open(project, parentFile.virtualFile) }!!
+        val parentWork = exploration.result.symbol("work").id
+        val found = background { exploration.findUsages(parentWork) }
+        assertEquals(1, found.usages.size)
+        assertEquals(RelationKind.CALL, found.usages.single().kind)
+        assertEquals("run", (found.result.pointers[found.usages.single().owner]!!.element as PsiNamedElement).name)
+    }
+
+    fun testMethodUsageSearchIncludesChildOverridesInPython() {
+        val parentFile = myFixture.configureByText("parent.py", """
+            class Parent:
+                def work(self):
+                    pass
+        """.trimIndent())
+        myFixture.addFileToProject("child.py", """
+            from parent import Parent
+
+            class Child(Parent):
+                def work(self):
+                    pass
+
+            def run():
+                Child().work()
+        """.trimIndent())
+        val exploration = background { ProgressiveSchematic.open(project, parentFile.virtualFile) }!!
+        val parentWork = exploration.result.symbol("work").id
+        val found = background { exploration.findUsages(parentWork) }
+        assertEquals(1, found.usages.size)
+        assertEquals(RelationKind.CALL, found.usages.single().kind)
+        assertEquals("run", (found.result.pointers[found.usages.single().owner]!!.element as PsiNamedElement).name)
+    }
+
+    fun testMethodUsageSearchIncludesChildOverridesInTypeScript() {
+        val parentFile = myFixture.configureByText("parent.ts", """
+            export class Parent {
+                work() {}
+            }
+        """.trimIndent())
+        myFixture.addFileToProject("child.ts", """
+            import { Parent } from "./parent";
+
+            export class Child extends Parent {
+                work() {}
+            }
+
+            export function run() {
+                new Child().work();
+            }
+        """.trimIndent())
+        val exploration = background { ProgressiveSchematic.open(project, parentFile.virtualFile) }!!
+        val parentWork = exploration.result.symbol("work").id
+        val found = background { exploration.findUsages(parentWork) }
+        assertEquals(1, found.usages.size)
+        assertEquals(RelationKind.CALL, found.usages.single().kind)
+        assertEquals("run", (found.result.pointers[found.usages.single().owner]!!.element as PsiNamedElement).name)
+    }
 }

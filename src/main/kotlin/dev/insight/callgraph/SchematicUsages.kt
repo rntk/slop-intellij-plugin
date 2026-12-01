@@ -6,6 +6,7 @@ import com.intellij.psi.PsiComment
 import com.intellij.psi.PsiElement
 import com.intellij.psi.SmartPointerManager
 import com.intellij.psi.search.GlobalSearchScope
+import com.intellij.psi.search.searches.DefinitionsScopedSearch
 import com.intellij.psi.search.searches.ReferencesSearch
 import dev.insight.core.PsiLines
 import dev.insight.graph.CallGraphEdge
@@ -26,22 +27,43 @@ internal fun findSchematicUsages(project: Project, initial: CallGraphResult, id:
     require(limit > 0)
     val target = initial.pointers.getOrNull(id)?.element?.takeIf { it.isValid }
         ?: error("Source is no longer available. Refresh the canvas.")
+    val scope = GlobalSearchScope.projectScope(project)
+    val targetSource = ProjectGraphAnalyzer.source(target)
     val sites = linkedMapOf<Pair<String, Int>, Pair<PsiElement, RelationKind>>()
-    ReferencesSearch.search(target, GlobalSearchScope.projectScope(project)).forEach { reference ->
-        ProgressManager.checkCanceled()
-        val site = reference.element
-        val parents = generateSequence(site) { it.parent }.toList()
-        val path = site.containingFile?.virtualFile?.path
-        if (path != null && parents.none { it is PsiComment }) {
-            val referenceRange = reference.rangeInElement.shiftRight(site.textRange.startOffset)
-            val call = parents.asSequence().takeWhile { it !== site.containingFile }
-                .mapNotNull { element -> CallGraphLanguageSupport.EP_NAME.extensionList.firstNotNullOfOrNull { it.callSite(element) } }
-                .firstOrNull { resolution -> resolution.callee.textRange.contains(referenceRange) &&
-                    resolution.targets.any { ProjectGraphAnalyzer.source(it) == ProjectGraphAnalyzer.source(target) } }
-            val kind = if (call?.operation == CallOperation.INVOKE) RelationKind.CALL else RelationKind.REFERENCE
-            sites[path to (site.textRange.startOffset + reference.rangeInElement.startOffset)] = site to kind
+    fun searchReferences(current: PsiElement, currentSource: PsiElement) {
+        ReferencesSearch.search(current, scope).forEach { reference ->
+            ProgressManager.checkCanceled()
+            val site = reference.element
+            val parents = generateSequence(site) { it.parent }.toList()
+            val path = site.containingFile?.virtualFile?.path
+            if (path != null && parents.none { it is PsiComment }) {
+                val referenceRange = reference.rangeInElement.shiftRight(site.textRange.startOffset)
+                val call = parents.asSequence().takeWhile { it !== site.containingFile }
+                    .mapNotNull { element -> CallGraphLanguageSupport.EP_NAME.extensionList.firstNotNullOfOrNull { it.callSite(element) } }
+                    .firstOrNull { resolution ->
+                        resolution.callee.textRange.contains(referenceRange) &&
+                            resolution.targets.any { resolved ->
+                                val source = ProjectGraphAnalyzer.source(resolved)
+                                source == currentSource || source == targetSource
+                            }
+                    }
+                val kind = if (call?.operation == CallOperation.INVOKE) RelationKind.CALL else RelationKind.REFERENCE
+                sites.putIfAbsent(path to (site.textRange.startOffset + reference.rangeInElement.startOffset), site to kind)
+            }
+            sites.size <= limit
         }
-        sites.size <= limit
+    }
+    searchReferences(target, targetSource)
+    if (sites.size <= limit && CallGraphAnalyzer.isFunction(targetSource)) {
+        val searched = hashSetOf(targetSource)
+        DefinitionsScopedSearch.search(target, scope, true).forEach { definition ->
+            ProgressManager.checkCanceled()
+            val override = ProjectGraphAnalyzer.source(definition)
+            if (override.isValid && CallGraphAnalyzer.isFunction(override) && searched.add(override)) {
+                searchReferences(override, override)
+            }
+            sites.size <= limit
+        }
     }
     var result = initial
     val selected = sites.entries.take(limit)
