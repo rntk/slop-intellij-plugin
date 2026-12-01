@@ -33,7 +33,26 @@ import com.intellij.ui.treeStructure.Tree
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import com.intellij.ui.components.JBTabbedPane
+import com.intellij.ui.components.JBTextField
 import dev.insight.agent.SourceSide
+import dev.insight.decisions.DecisionFn
+import dev.insight.decisions.configuredDecisions
+import dev.insight.review.errors.ErrorHandlingRanker
+import dev.insight.review.errors.ErrorRankingCache
+import dev.insight.review.errors.RankBatchResult
+import dev.insight.review.errors.RankCase
+import dev.insight.review.errors.buildRankCase
+import dev.insight.review.errors.normalizeRankQuestion
+import dev.insight.review.errors.rankCaseId
+import dev.insight.ui.uiCoroutineScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import javax.swing.JSlider
 import dev.insight.diff.DiffFileEditor
 import dev.insight.diff.ReviewFile
 import dev.insight.review.PatchSource
@@ -99,6 +118,7 @@ internal class ErrorHandlingPage(
     private val project: Project?,
     private val onClose: () -> Unit,
     private val onOpenInEditor: (path: String, line: Int) -> Unit,
+    private val decisions: suspend () -> DecisionFn? = { configuredDecisions() },
 ) : Disposable {
 
     /** Marker card class so [NoteCanvas] gives this splitter page the full viewport without outer scrollbars. */
@@ -108,6 +128,10 @@ internal class ErrorHandlingPage(
         val file: FileErrorHandling,
         val range: ErrorHandlingRange,
         val globalIndex: Int,
+        /** Probability that the asked question holds, shown while the Ask tab filters. */
+        val score: Double? = null,
+        /** True in the flat ranked list, where no file node names the file. */
+        val showPath: Boolean = false,
     )
 
     internal data class KindFilterOption(val kind: ErrorHandlingKind?, val label: String) {
@@ -245,11 +269,78 @@ internal class ErrorHandlingPage(
         foreground = UIUtil.getContextHelpForeground()
     }
 
+    // Ask tab: rank occurrences against a question with the Decisions API; answers are cached per question.
+    private val rankingScope = lazy { uiCoroutineScope(project) }
+    private val rankingCache = ErrorRankingCache()
+    private var rankingJob: Job? = null
+    /** The question whose cached scores filter the tree; null until one is asked. */
+    private var askedQuestion: String? = null
+    private var rankingProgress: Pair<Int, Int>? = null
+    private val rankingFailures = LinkedHashMap<String, String>()
+    private var rankingNotice: String? = null
+    private var rankingRun = 0
+
+    private data class AskStats(val ranked: Int, val matching: Int, val unranked: Int)
+    /** Counts for the asked question within the current kind and diff filter. */
+    private var askStats: AskStats? = null
+
+    internal val questionField = JBTextField().apply {
+        name = "error-handling-question"
+        emptyText.text = "Ask about each case, e.g. Is the caught exception ignored?"
+        toolTipText = "A yes/no question asked about every occurrence in the current filter"
+        addActionListener { askOrStop() }
+    }
+
+    internal val askButton = JButton("Ask").apply {
+        name = "error-handling-ask"
+        toolTipText = "Rank the occurrences in the current filter against the question"
+        addActionListener { askOrStop() }
+    }
+
+    internal val thresholdSlider = JSlider(0, 100, DEFAULT_THRESHOLD).apply {
+        name = "error-handling-threshold"
+        toolTipText = "Show cases whose probability of a yes is at least this value"
+        addChangeListener {
+            thresholdLabel.text = "≥ $value%"
+            if (isAskActive()) rebuildTreeAndSelection()
+        }
+    }
+
+    private val thresholdLabel = JBLabel("≥ $DEFAULT_THRESHOLD%").apply {
+        name = "error-handling-threshold-label"
+        preferredSize = Dimension(JBUI.scale(44), preferredSize.height)
+    }
+
+    internal val sortByScoreCheckBox = JBCheckBox("Rank by score", true).apply {
+        name = "error-handling-sort-by-score"
+        toolTipText = "List matching cases by probability instead of by folder"
+        addActionListener { if (isAskActive()) rebuildTreeAndSelection() }
+    }
+
+    internal val rankingStatusLabel = JBLabel().apply {
+        name = "error-handling-ranking-status"
+        foreground = UIUtil.getContextHelpForeground()
+        setAllowAutoWrapping(true)
+        setCopyable(true)
+    }
+
+    private val treeScroll = JBScrollPane(tree)
+    private val allTab = JPanel(BorderLayout())
+    private val askTab = JPanel(BorderLayout()).apply { add(buildAskControls(), BorderLayout.NORTH) }
+
+    internal val leftTabs = JBTabbedPane().apply {
+        name = "error-handling-left-tabs"
+        addTab("All", allTab)
+        addTab("Ask", askTab)
+        addChangeListener { onLeftTabChanged() }
+    }
+
     val card: JPanel = Card().apply {
         name = "error-handling"
         preferredSize = Dimension(JBUI.scale(720), JBUI.scale(480))
         add(buildHeader(), BorderLayout.NORTH)
-        val leftColumn = JBScrollPane(tree).apply {
+        allTab.add(treeScroll, BorderLayout.CENTER)
+        val leftColumn = leftTabs.apply {
             border = JBUI.Borders.customLineRight(JBColor.border())
             minimumSize = Dimension(JBUI.scale(180), 0)
         }
@@ -294,6 +385,154 @@ internal class ErrorHandlingPage(
             add(openEditorButton)
         }
         add(nav, BorderLayout.EAST)
+    }
+
+    private fun buildAskControls(): JComponent = JPanel(BorderLayout(0, JBUI.scale(4))).apply {
+        border = JBUI.Borders.compound(
+            JBUI.Borders.customLineBottom(JBColor.border()),
+            JBUI.Borders.empty(6, 8),
+        )
+        add(JPanel(BorderLayout(JBUI.scale(4), 0)).apply {
+            isOpaque = false
+            add(questionField, BorderLayout.CENTER)
+            add(askButton, BorderLayout.EAST)
+        }, BorderLayout.NORTH)
+        add(JPanel(BorderLayout(JBUI.scale(4), 0)).apply {
+            isOpaque = false
+            add(JBLabel("Threshold"), BorderLayout.WEST)
+            add(thresholdSlider, BorderLayout.CENTER)
+            add(thresholdLabel, BorderLayout.EAST)
+        }, BorderLayout.CENTER)
+        add(JPanel(BorderLayout(0, JBUI.scale(2))).apply {
+            isOpaque = false
+            add(sortByScoreCheckBox, BorderLayout.NORTH)
+            add(rankingStatusLabel, BorderLayout.CENTER)
+        }, BorderLayout.SOUTH)
+        updateRankingStatus()
+    }
+
+    internal fun isAskActive(): Boolean = leftTabs.selectedComponent === askTab
+
+    /** Moves the one tree into the selected tab, then re-filters it for that tab. */
+    private fun onLeftTabChanged() {
+        val host = if (isAskActive()) askTab else allTab
+        if (treeScroll.parent !== host) {
+            treeScroll.parent?.remove(treeScroll)
+            host.add(treeScroll, BorderLayout.CENTER)
+            host.revalidate()
+            host.repaint()
+        }
+        if (isAskActive()) questionField.requestFocusInWindow()
+        rebuildTreeAndSelection()
+    }
+
+    internal fun threshold(): Double = thresholdSlider.value / 100.0
+
+    private fun askOrStop() {
+        if (rankingJob?.isActive == true) {
+            rankingJob?.cancel()
+            return
+        }
+        ask(questionField.text)
+    }
+
+    /**
+     * Asks [question] about every occurrence in the current kind and diff filter. Cached answers are reused, so only
+     * new cases are sent; the tree updates as each request returns.
+     */
+    internal fun ask(question: String) {
+        val normalized = normalizeRankQuestion(question)
+        if (normalized.isEmpty()) {
+            rankingNotice = "Type a question first."
+            updateRankingStatus()
+            return
+        }
+        rankingJob?.cancel()
+        askedQuestion = normalized
+        rankingFailures.clear()
+        rankingNotice = null
+        if (!isAskActive()) leftTabs.selectedComponent = askTab
+        val cardContent = content
+        val report = baseFilteredReport()
+        if (cardContent == null || report == null) {
+            rankingNotice = "Wait for the scan to finish, then ask."
+            rebuildTreeAndSelection()
+            return
+        }
+        val cached = rankingCache.scores(normalized)
+        val files = cardContent.files
+        val run = ++rankingRun
+        fun current() = run == rankingRun
+        rankingProgress = 0 to 0
+        rebuildTreeAndSelection()
+        rankingJob = rankingScope.value.launch {
+            try {
+                val pending: List<RankCase> = withContext(Dispatchers.Default) {
+                    val sources = files.associateBy { it.path }
+                    report.files.flatMap { file ->
+                        file.ranges.mapNotNull { range ->
+                            val text = sourceText(sources[file.path], range.side)
+                            if (rankCaseId(file, range, text) in cached) null else buildRankCase(file, range, text)
+                        }
+                    }
+                }
+                if (pending.isEmpty()) return@launch
+                val decide = decisions()
+                if (decide == null) {
+                    if (current()) rankingNotice = "The Decisions API is not configured. Set it up in Insight Chat settings."
+                    return@launch
+                }
+                if (current()) {
+                    rankingProgress = 0 to pending.size
+                    updateRankingStatus()
+                }
+                var done = 0
+                ErrorHandlingRanker(decide).rank(normalized, pending) { result: RankBatchResult ->
+                    rankingCache.record(normalized, result.scores)
+                    if (!current()) return@rank
+                    rankingFailures.putAll(result.failures)
+                    done += result.scores.size + result.failures.size
+                    rankingProgress = done to pending.size
+                    rebuildTreeAndSelection()
+                }
+            } catch (e: CancellationException) {
+                if (current()) rankingNotice = "Stopped. Ask again to rank the remaining cases."
+                throw e
+            } finally {
+                if (current()) {
+                    rankingProgress = null
+                    rankingJob = null
+                    rebuildTreeAndSelection()
+                }
+            }
+        }
+        updateRankingStatus()
+    }
+
+    /** Recomputes the status line and the Ask/Stop button from the ranking state. */
+    private fun updateRankingStatus() {
+        val running = rankingJob?.isActive == true
+        askButton.text = if (running) "Stop" else "Ask"
+        val question = askedQuestion
+        val progress = rankingProgress
+        val parts = mutableListOf<String>()
+        when {
+            progress != null && progress.second == 0 -> parts += "Preparing cases…"
+            progress != null -> parts += "Ranking ${progress.first} / ${progress.second}…"
+        }
+        if (question != null && progress?.second != 0) {
+            val stats = askStats
+            if (stats != null) {
+                parts += "${stats.matching} of ${stats.ranked} ranked cases ≥ ${thresholdSlider.value}%"
+                if (stats.unranked > 0 && progress == null) parts += "${stats.unranked} not ranked"
+            }
+        }
+        if (rankingFailures.isNotEmpty()) {
+            parts += "${rankingFailures.size} failed (${rankingFailures.values.last()}); ask again to retry"
+        }
+        rankingNotice?.let { parts += it }
+        if (question == null && parts.isEmpty()) parts += "Ask a yes/no question to keep only the cases it fits."
+        rankingStatusLabel.text = parts.joinToString(" · ")
     }
 
     fun show(next: ErrorHandlingCard) {
@@ -399,12 +638,53 @@ internal class ErrorHandlingPage(
         }
     }
 
-    private fun rebuildTreeAndSelection() {
-        val cardContent = content ?: return
-        val ready = cardContent.result as? ErrorHandlingResult.Ready ?: return
+    /** The scan result narrowed by the kind and changed-lines filters, or null before the scan is ready. */
+    private fun baseFilteredReport(): ErrorHandlingReport? {
+        val cardContent = content ?: return null
+        val ready = cardContent.result as? ErrorHandlingResult.Ready ?: return null
         val selectedKind = (kindFilterCombo.selectedItem as? KindFilterOption)?.kind
         val changedOnly = cardContent.isDiff && changedOnlyCheckBox.isSelected
-        val filtered = ready.report.filtered(selectedKind, changedOnly)
+        return ready.report.filtered(selectedKind, changedOnly)
+    }
+
+    /** Scores of [report]'s cases for the asked question, by file path and range; unranked cases are absent. */
+    private fun askScores(report: ErrorHandlingReport, question: String): Map<Pair<String, ErrorHandlingRange>, Double> {
+        val cached = rankingCache.scores(question)
+        if (cached.isEmpty()) return emptyMap()
+        val sources = content?.files.orEmpty().associateBy { it.path }
+        val texts = HashMap<Pair<String, ErrorHandlingSide>, String?>()
+        val scores = HashMap<Pair<String, ErrorHandlingRange>, Double>()
+        for (file in report.files) {
+            for (range in file.ranges) {
+                val text = texts.getOrPut(file.path to range.side) { sourceText(sources[file.path], range.side) }
+                cached[rankCaseId(file, range, text)]?.let { scores[file.path to range] = it }
+            }
+        }
+        return scores
+    }
+
+    private fun rebuildTreeAndSelection() {
+        val cardContent = content ?: return updateRankingStatus()
+        val ready = cardContent.result as? ErrorHandlingResult.Ready ?: return updateRankingStatus()
+        val changedOnly = cardContent.isDiff && changedOnlyCheckBox.isSelected
+        val base = baseFilteredReport() ?: return
+        val question = askedQuestion?.takeIf { isAskActive() }
+        val asking = isAskActive()
+        val scores = question?.let { askScores(base, it) }.orEmpty()
+        val threshold = threshold()
+        val filtered = when {
+            !asking -> base
+            question == null -> ErrorHandlingReport(emptyList(), base.totalFilesScanned, base.unsupportedFiles)
+            else -> ErrorHandlingReport(
+                base.files.mapNotNull { file ->
+                    val matching = file.ranges.filter { range -> scores[file.path to range]?.let { it >= threshold } == true }
+                    if (matching.isEmpty()) null else file.copy(ranges = matching)
+                },
+                base.totalFilesScanned,
+                base.unsupportedFiles,
+            )
+        }
+        askStats = question?.let { AskStats(scores.size, filtered.totalRanges, base.totalRanges - scores.size) }
         filteredReport = filtered
 
         val total = filtered.totalRanges
@@ -413,43 +693,56 @@ internal class ErrorHandlingPage(
             " · ${ready.report.unsupportedFiles} unsupported"
         } else ""
         summaryLabel.text = "Errors handling · $total ${if (total == 1) "occurrence" else "occurrences"} in " +
-            "$fileCount ${if (fileCount == 1) "file" else "files"}$unsupportedNote"
+            "$fileCount ${if (fileCount == 1) "file" else "files"}" +
+            (if (question != null) " match the question" else "") + unsupportedNote
 
         val prevSelected = currentItem()
         val items = mutableListOf<RangeItem>()
         rootNode.removeAllChildren()
 
-        val treeNodes = buildErrorHandlingTree(filtered.files)
-        val rangeTreePaths = mutableListOf<TreePath>()
-        fun populate(parent: DefaultMutableTreeNode, nodes: List<ErrorTreeNode>) {
-            for (node in nodes) {
-                when (node) {
-                    is ErrorDirectoryNode -> {
-                        val dirTreeNode = DefaultMutableTreeNode(node)
-                        parent.add(dirTreeNode)
-                        populate(dirTreeNode, node.children)
-                    }
-                    is ErrorFileNode -> {
-                        val fileTreeNode = DefaultMutableTreeNode(node)
-                        parent.add(fileTreeNode)
-                        for (range in node.file.ranges) {
-                            val item = RangeItem(node.file, range, items.size)
-                            items += item
-                            val leaf = DefaultMutableTreeNode(item)
-                            fileTreeNode.add(leaf)
-                            rangeTreePaths += TreePath(leaf.path)
+        if (question != null && sortByScoreCheckBox.isSelected) {
+            val ranked = filtered.files
+                .flatMap { file -> file.ranges.map { file to it } }
+                .sortedWith(compareByDescending<Pair<FileErrorHandling, ErrorHandlingRange>> { scores[it.first.path to it.second] }
+                    .thenBy { it.first.path }.thenBy { it.second.startLine })
+            for ((file, range) in ranked) {
+                val item = RangeItem(file, range, items.size, scores[file.path to range], showPath = true)
+                items += item
+                rootNode.add(DefaultMutableTreeNode(item))
+            }
+        } else {
+            fun populate(parent: DefaultMutableTreeNode, nodes: List<ErrorTreeNode>) {
+                for (node in nodes) {
+                    when (node) {
+                        is ErrorDirectoryNode -> {
+                            val dirTreeNode = DefaultMutableTreeNode(node)
+                            parent.add(dirTreeNode)
+                            populate(dirTreeNode, node.children)
+                        }
+                        is ErrorFileNode -> {
+                            val fileTreeNode = DefaultMutableTreeNode(node)
+                            parent.add(fileTreeNode)
+                            for (range in node.file.ranges) {
+                                val item = RangeItem(node.file, range, items.size, scores[node.file.path to range])
+                                items += item
+                                fileTreeNode.add(DefaultMutableTreeNode(item))
+                            }
                         }
                     }
                 }
             }
+            populate(rootNode, buildErrorHandlingTree(filtered.files))
         }
-        populate(rootNode, treeNodes)
         flatItems = items
+        updateRankingStatus()
 
         syncingSelection = true
         try {
             tree.emptyText.text = when {
                 ready.report.totalRanges == 0 -> "No error-handling occurrences found in scope"
+                asking && question == null -> "Ask a question above to filter occurrences"
+                asking && rankingProgress != null -> "Ranking occurrences…"
+                asking -> "No ranked occurrences at or above ${thresholdSlider.value}%"
                 changedOnly -> "No error-handling occurrences on changed lines"
                 else -> "No matching error-handling occurrences"
             }
@@ -801,6 +1094,8 @@ internal class ErrorHandlingPage(
     }
 
     override fun dispose() {
+        rankingRun++
+        if (rankingScope.isInitialized()) rankingScope.value.cancel()
         releaseViewer()
     }
 
@@ -828,6 +1123,8 @@ internal class ErrorHandlingPage(
                 }
                 is RangeItem -> {
                     icon = iconForKind(obj.range.kind)
+                    obj.score?.let { append("${(it * 100).toInt()}%  ", SCORE_ATTRIBUTES) }
+                    if (obj.showPath) append("${obj.file.path.substringAfterLast('/')}:", SimpleTextAttributes.REGULAR_ATTRIBUTES)
                     append(formatLineSpan(obj.range), SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES)
                     append(" [${obj.range.label}]", SimpleTextAttributes.REGULAR_ATTRIBUTES)
                     if (content?.isDiff == true && obj.range.inDiff) {
@@ -843,6 +1140,13 @@ internal class ErrorHandlingPage(
 
     companion object {
         private const val SNIPPET_CONTEXT_LINES = 5
+        /** Starting Noul threshold: above 0.7 reads as yes. */
+        private const val DEFAULT_THRESHOLD = 70
+
+        private val SCORE_ATTRIBUTES = SimpleTextAttributes(
+            SimpleTextAttributes.STYLE_BOLD,
+            JBColor(Color(0x1E, 0x5A, 0xA8), Color(0x6F, 0xA8, 0xE8)),
+        )
 
         private val DIFF_TAG_ATTRIBUTES = SimpleTextAttributes(
             SimpleTextAttributes.STYLE_BOLD,
