@@ -9,4 +9,6 @@ internal object PreferenceKeys {
     fun startPipelines(canvasTitle: String) = "${PREFIX}${canvasTitle.replace(" ", "")}.startPipelines"
 
     fun wallMode(wallId: String) = "${PREFIX}wall.$wallId.mode"
+
+    const val ERROR_HANDLING_IGNORE_PATTERNS = "${PREFIX}errorHandling.ignorePatterns"
 }

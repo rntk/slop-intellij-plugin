@@ -2,6 +2,7 @@ package dev.insight.review.ui
 
 import com.intellij.diff.util.Side
 import com.intellij.icons.AllIcons
+import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.editor.EditorFactory
@@ -21,7 +22,11 @@ import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.popup.IconButton
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.Pair as JBPair
+import com.intellij.platform.ide.progress.withBackgroundProgress
+import com.intellij.platform.util.progress.RawProgressReporter
+import com.intellij.platform.util.progress.reportRawProgress
 import com.intellij.ui.ColoredTreeCellRenderer
+import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.InplaceButton
 import com.intellij.ui.JBColor
 import com.intellij.ui.JBSplitter
@@ -32,15 +37,17 @@ import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.treeStructure.Tree
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.NamedColorUtil
 import com.intellij.util.ui.UIUtil
 import com.intellij.ui.components.JBTabbedPane
+import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.components.JBTextField
 import dev.insight.agent.SourceSide
+import dev.insight.codereview.CodeExclusions
 import dev.insight.decisions.DecisionFn
 import dev.insight.decisions.configuredDecisions
 import dev.insight.review.errors.ErrorHandlingRanker
 import dev.insight.review.errors.ErrorRankingCache
-import dev.insight.review.errors.RankBatchResult
 import dev.insight.review.errors.RankCase
 import dev.insight.review.errors.buildRankCase
 import dev.insight.review.errors.normalizeRankQuestion
@@ -50,6 +57,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.swing.JSlider
@@ -62,6 +71,7 @@ import dev.insight.review.ReviewSource
 import dev.insight.review.errors.ErrorDirectoryNode
 import dev.insight.review.errors.ErrorFileNode
 import dev.insight.review.errors.ErrorHandlingKind
+import dev.insight.review.errors.ErrorHandlingIgnore
 import dev.insight.review.errors.ErrorHandlingRange
 import dev.insight.review.errors.ErrorHandlingReport
 import dev.insight.review.errors.ErrorHandlingResult
@@ -71,6 +81,7 @@ import dev.insight.review.errors.ErrorTreeNode
 import dev.insight.review.errors.FileErrorHandling
 import dev.insight.review.errors.buildErrorHandlingTree
 import dev.insight.review.errors.extractSnippet
+import dev.insight.settings.PreferenceKeys
 import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.Cursor
@@ -81,11 +92,15 @@ import java.awt.event.MouseEvent
 import javax.swing.DefaultComboBoxModel
 import javax.swing.JButton
 import javax.swing.JComponent
+import javax.swing.JMenuItem
 import javax.swing.JPanel
+import javax.swing.JPopupMenu
+import javax.swing.JToggleButton
 import javax.swing.JTree
 import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
 import javax.swing.Timer
+import javax.swing.event.DocumentEvent
 import javax.swing.tree.DefaultMutableTreeNode
 import javax.swing.tree.DefaultTreeModel
 import javax.swing.tree.TreePath
@@ -154,6 +169,8 @@ internal class ErrorHandlingPage(
     private var syncingMode = false
     private var selectionChangedByPress = false
     private var userChosenMode: ErrorViewMode? = null
+    private var activeIgnore: ErrorHandlingIgnore = ErrorHandlingIgnore.NONE
+    private var syncingIgnoreText = false
 
     private val summaryLabel = JBLabel("Errors handling").apply {
         name = "error-handling-summary"
@@ -175,6 +192,65 @@ internal class ErrorHandlingPage(
         isVisible = false
         addActionListener {
             if (!syncingSelection) rebuildTreeAndSelection()
+        }
+    }
+
+    internal val ignorePatternsArea = JBTextArea(3, 40).apply {
+        name = "error-handling-ignore-patterns"
+        font = JBFont.regular()
+        emptyText.text = "e.g. test/, *Test.kt, legacy-module/, **/__tests__/**"
+        toolTipText = "<html>Gitignore-style patterns (one per line or comma-separated; <code>#</code> for comments):<br>" +
+            "<code>test/</code> or <code>legacy-module/</code> ignores a folder or module at any depth;<br>" +
+            "<code>*Test.kt</code> or <code>*.spec.ts</code> ignores matching file names;<br>" +
+            "<code>src/test/**</code> or <code>**/__tests__/**</code> matches paths.<br>" +
+            "Ignored paths are hidden from the list and skipped when ranking with Ask.</html>"
+        document.addDocumentListener(object : DocumentAdapter() {
+            override fun textChanged(e: DocumentEvent) {
+                if (!syncingIgnoreText) onIgnoreTextChanged()
+            }
+        })
+    }
+
+    internal val clearIgnoreButton = JButton("Clear").apply {
+        name = "error-handling-ignore-clear"
+        toolTipText = "Clear all ignore patterns"
+        isEnabled = false
+        addActionListener { ignorePatternsArea.text = "" }
+    }
+
+    internal val ignoreErrorLabel = JBLabel().apply {
+        name = "error-handling-ignore-error"
+        foreground = NamedColorUtil.getErrorForeground()
+        isVisible = false
+    }
+
+    internal val ignorePanel: JPanel = JPanel(BorderLayout(0, JBUI.scale(4))).apply {
+        name = "error-handling-ignore-panel"
+        isVisible = false
+        border = JBUI.Borders.compound(
+            JBUI.Borders.customLineTop(JBColor.border()),
+            JBUI.Borders.empty(6, 0, 2, 0),
+        )
+        add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+            isOpaque = false
+            add(JBLabel("Ignore patterns (gitignore-style, one per line or comma-separated)").apply {
+                foreground = UIUtil.getContextHelpForeground()
+                font = JBFont.small()
+            }, BorderLayout.WEST)
+            add(clearIgnoreButton, BorderLayout.EAST)
+        }, BorderLayout.NORTH)
+        add(JBScrollPane(ignorePatternsArea), BorderLayout.CENTER)
+        add(ignoreErrorLabel, BorderLayout.SOUTH)
+    }
+
+    internal val ignoreToggleButton = JToggleButton("Ignore", AllIcons.General.Filter).apply {
+        name = "error-handling-ignore-toggle"
+        toolTipText = "Filter out tests, files, folders, or modules using gitignore-style patterns (also skipped by Ask)"
+        addActionListener {
+            ignorePanel.isVisible = isSelected
+            card.revalidate()
+            card.repaint()
+            if (isSelected) ignorePatternsArea.requestFocusInWindow()
         }
     }
 
@@ -202,6 +278,11 @@ internal class ErrorHandlingPage(
         addMouseListener(object : MouseAdapter() {
             override fun mousePressed(e: MouseEvent) {
                 selectionChangedByPress = false
+                if (e.isPopupTrigger) showTreeContextMenu(e)
+            }
+
+            override fun mouseReleased(e: MouseEvent) {
+                if (e.isPopupTrigger) showTreeContextMenu(e)
             }
 
             override fun mouseClicked(e: MouseEvent) {
@@ -356,19 +437,40 @@ internal class ErrorHandlingPage(
         add(splitter, BorderLayout.CENTER)
     }
 
-    private fun buildHeader(): JComponent = JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+    private fun buildHeader(): JComponent = JPanel(BorderLayout(0, JBUI.scale(4))).apply {
         border = JBUI.Borders.compound(
             JBUI.Borders.customLineBottom(JBColor.border()),
             JBUI.Borders.empty(6, 10, 6, 8),
         )
-        add(summaryLabel, BorderLayout.WEST)
-        val controls = JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(6), 0)).apply {
+        val topBar = JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
             isOpaque = false
-            add(changedOnlyCheckBox)
-            add(kindFilterCombo)
-            add(closeButton)
+            add(summaryLabel, BorderLayout.WEST)
+            val controls = JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(6), 0)).apply {
+                isOpaque = false
+                add(changedOnlyCheckBox)
+                add(kindFilterCombo)
+                add(ignoreToggleButton)
+                add(closeButton)
+            }
+            add(controls, BorderLayout.EAST)
         }
-        add(controls, BorderLayout.EAST)
+        add(topBar, BorderLayout.NORTH)
+        add(ignorePanel, BorderLayout.CENTER)
+    }
+
+    init {
+        val saved = project?.let { PropertiesComponent.getInstance(it).getValue(PreferenceKeys.ERROR_HANDLING_IGNORE_PATTERNS, "") }.orEmpty()
+        if (saved.isNotBlank()) {
+            syncingIgnoreText = true
+            try {
+                ignorePatternsArea.text = saved
+            } finally {
+                syncingIgnoreText = false
+            }
+            activeIgnore = runCatching { ErrorHandlingIgnore.parse(saved) }.getOrDefault(ErrorHandlingIgnore.NONE)
+            clearIgnoreButton.isEnabled = true
+            ignoreToggleButton.text = if (activeIgnore.isEmpty) "Ignore" else "Ignore (${activeIgnore.size})"
+        }
     }
 
     private fun buildToolbar(): JComponent = JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
@@ -466,34 +568,51 @@ internal class ErrorHandlingPage(
         rankingProgress = 0 to 0
         rebuildTreeAndSelection()
         rankingJob = rankingScope.value.launch {
-            try {
+            suspend fun rankPending(progress: RawProgressReporter?) {
+                progress?.text("Preparing cases…")
                 val pending: List<RankCase> = withContext(Dispatchers.Default) {
+                    val context = currentCoroutineContext()
                     val sources = files.associateBy { it.path }
                     report.files.flatMap { file ->
                         file.ranges.mapNotNull { range ->
+                            context.ensureActive()
                             val text = sourceText(sources[file.path], range.side)
                             if (rankCaseId(file, range, text) in cached) null else buildRankCase(file, range, text)
                         }
                     }
                 }
-                if (pending.isEmpty()) return@launch
+                if (pending.isEmpty()) return
                 val decide = decisions()
                 if (decide == null) {
                     if (current()) rankingNotice = "The Decisions API is not configured. Set it up in Insight Chat settings."
-                    return@launch
+                    return
                 }
+                progress?.text("Ranking occurrences…")
+                progress?.fraction(0.0)
                 if (current()) {
                     rankingProgress = 0 to pending.size
                     updateRankingStatus()
                 }
                 var done = 0
-                ErrorHandlingRanker(decide).rank(normalized, pending) { result: RankBatchResult ->
-                    rankingCache.record(normalized, result.scores)
+                ErrorHandlingRanker(decide).rank(normalized, pending) { result ->
+                    currentCoroutineContext().ensureActive()
                     if (!current()) return@rank
+                    rankingCache.record(normalized, result.scores)
                     rankingFailures.putAll(result.failures)
                     done += result.scores.size + result.failures.size
+                    progress?.fraction(done.toDouble() / pending.size)
                     rankingProgress = done to pending.size
                     rebuildTreeAndSelection()
+                }
+            }
+
+            try {
+                if (project == null) {
+                    rankPending(null)
+                } else {
+                    withBackgroundProgress(project, "Ranking error-handling occurrences", cancellable = true) {
+                        reportRawProgress { rankPending(it) }
+                    }
                 }
             } catch (e: CancellationException) {
                 if (current()) rankingNotice = "Stopped. Ask again to rank the remaining cases."
@@ -562,7 +681,7 @@ internal class ErrorHandlingPage(
                 clearSelection()
             }
             is ErrorHandlingResult.Ready -> {
-                updateKindFilter(result.report)
+                updateKindFilter(result.report.filtered(ignore = activeIgnore))
                 rebuildTreeAndSelection()
             }
         }
@@ -638,13 +757,79 @@ internal class ErrorHandlingPage(
         }
     }
 
-    /** The scan result narrowed by the kind and changed-lines filters, or null before the scan is ready. */
+    internal fun setIgnorePatterns(text: String) {
+        syncingIgnoreText = true
+        try {
+            ignorePatternsArea.text = text
+        } finally {
+            syncingIgnoreText = false
+        }
+        onIgnoreTextChanged()
+    }
+
+    private fun onIgnoreTextChanged() {
+        val raw = ignorePatternsArea.text
+        clearIgnoreButton.isEnabled = raw.isNotEmpty()
+        val parsed = try {
+            ErrorHandlingIgnore.parse(raw)
+        } catch (e: IllegalArgumentException) {
+            ignoreErrorLabel.text = e.message ?: "Invalid ignore pattern"
+            ignoreErrorLabel.isVisible = true
+            return
+        }
+        ignoreErrorLabel.isVisible = false
+        ignoreErrorLabel.text = ""
+        project?.let {
+            PropertiesComponent.getInstance(it).setValue(PreferenceKeys.ERROR_HANDLING_IGNORE_PATTERNS, raw, "")
+        }
+        if (parsed == activeIgnore) return
+        activeIgnore = parsed
+        ignoreToggleButton.text = if (parsed.isEmpty) "Ignore" else "Ignore (${parsed.size})"
+        val ready = content?.result as? ErrorHandlingResult.Ready ?: return
+        updateKindFilter(ready.report.filtered(ignore = activeIgnore))
+        rebuildTreeAndSelection()
+    }
+
+    private fun appendIgnorePattern(pattern: String) {
+        val current = ignorePatternsArea.text.trimEnd()
+        ignorePatternsArea.text = if (current.isEmpty()) pattern else "$current\n$pattern"
+        if (!ignoreToggleButton.isSelected) {
+            ignoreToggleButton.isSelected = true
+            ignorePanel.isVisible = true
+            card.revalidate()
+            card.repaint()
+        }
+    }
+
+    private fun showTreeContextMenu(e: MouseEvent) {
+        val path = tree.getPathForLocation(e.x, e.y) ?: return
+        tree.selectionPath = path
+        val node = path.lastPathComponent as? DefaultMutableTreeNode ?: return
+        val menu = JPopupMenu()
+        when (val obj = node.userObject) {
+            is ErrorDirectoryNode -> {
+                if (obj.fullPath.isEmpty()) return
+                menu.add(JMenuItem("Ignore folder \"${obj.label}\"").apply {
+                    addActionListener { appendIgnorePattern(CodeExclusions.exact(obj.fullPath, directory = true)) }
+                })
+            }
+            is ErrorFileNode -> {
+                menu.add(JMenuItem("Ignore file \"${obj.label}\"").apply {
+                    addActionListener { appendIgnorePattern(CodeExclusions.exact(obj.file.path, directory = false)) }
+                })
+            }
+            else -> return
+        }
+        menu.show(tree, e.x, e.y)
+    }
+
+    /** The scan result narrowed by the ignore list, kind, and changed-lines filters, or null before the scan is ready. */
     private fun baseFilteredReport(): ErrorHandlingReport? {
         val cardContent = content ?: return null
         val ready = cardContent.result as? ErrorHandlingResult.Ready ?: return null
         val selectedKind = (kindFilterCombo.selectedItem as? KindFilterOption)?.kind
         val changedOnly = cardContent.isDiff && changedOnlyCheckBox.isSelected
-        return ready.report.filtered(selectedKind, changedOnly)
+        return ready.report.filtered(selectedKind, changedOnly, activeIgnore)
     }
 
     /** Scores of [report]'s cases for the asked question, by file path and range; unranked cases are absent. */
@@ -689,12 +874,16 @@ internal class ErrorHandlingPage(
 
         val total = filtered.totalRanges
         val fileCount = filtered.filesWithErrors.size
+        val ignoredFiles = if (activeIgnore.isEmpty) 0 else ready.report.filesWithErrors.count { activeIgnore.isIgnored(it.path) }
+        val ignoredNote = if (ignoredFiles > 0) {
+            " · $ignoredFiles ${if (ignoredFiles == 1) "file" else "files"} ignored"
+        } else ""
         val unsupportedNote = if (ready.report.unsupportedFiles > 0) {
             " · ${ready.report.unsupportedFiles} unsupported"
         } else ""
         summaryLabel.text = "Errors handling · $total ${if (total == 1) "occurrence" else "occurrences"} in " +
             "$fileCount ${if (fileCount == 1) "file" else "files"}" +
-            (if (question != null) " match the question" else "") + unsupportedNote
+            (if (question != null) " match the question" else "") + ignoredNote + unsupportedNote
 
         val prevSelected = currentItem()
         val items = mutableListOf<RangeItem>()
@@ -740,6 +929,8 @@ internal class ErrorHandlingPage(
         try {
             tree.emptyText.text = when {
                 ready.report.totalRanges == 0 -> "No error-handling occurrences found in scope"
+                !activeIgnore.isEmpty && ready.report.filtered(ignore = activeIgnore).totalRanges == 0 ->
+                    "All error-handling occurrences are hidden by the ignore list"
                 asking && question == null -> "Ask a question above to filter occurrences"
                 asking && rankingProgress != null -> "Ranking occurrences…"
                 asking -> "No ranked occurrences at or above ${thresholdSlider.value}%"

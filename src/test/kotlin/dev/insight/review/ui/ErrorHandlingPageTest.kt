@@ -1,5 +1,6 @@
 package dev.insight.review.ui
 
+import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
@@ -7,6 +8,10 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.codereview.CodeReviewTab
 import dev.insight.codereview.codeFile
 import dev.insight.codereview.codeSnapshot
+import dev.insight.decisions.DecisionAnswer
+import dev.insight.decisions.DecisionRequest
+import dev.insight.decisions.DecisionResponse
+import dev.insight.decisions.DecisionUsage
 import dev.insight.diff.DiffReviewTab
 import dev.insight.diff.ReviewFile
 import dev.insight.diff.ReviewSnapshot
@@ -14,6 +19,7 @@ import dev.insight.review.CanvasTabKey
 import dev.insight.review.errors.ErrorHandlingAnalyzer
 import dev.insight.review.errors.ErrorHandlingKind
 import dev.insight.review.errors.ErrorHandlingResult
+import dev.insight.settings.PreferenceKeys
 import dev.insight.testing.runBlockingWithTimeout
 
 class ErrorHandlingPageTest : BasePlatformTestCase() {
@@ -186,6 +192,108 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
             }, 10)
         } finally {
             ApplicationManager.getApplication().invokeAndWait { Disposer.dispose(diffTab) }
+        }
+    }
+
+    fun `test ignore list filters tree, validates patterns, and skips ignored files when asking Decisions API`() {
+        val prodSource = """
+            package demo
+            fun prod() {
+                throw IllegalStateException("prod")
+            }
+        """.trimIndent() + "\n"
+        val testSource = """
+            package demo
+            fun testCase() {
+                try {
+                    prod()
+                } catch (e: Exception) {
+                    throw RuntimeException(e)
+                }
+            }
+        """.trimIndent() + "\n"
+        val moduleSource = """
+            package legacy
+            fun legacyFn(x: String?) {
+                requireNotNull(x)
+            }
+        """.trimIndent() + "\n"
+
+        val files = listOf(
+            codeFile("app/src/main/Prod.kt", prodSource),
+            codeFile("app/src/test/ProdTest.kt", testSource),
+            codeFile("legacy-module/src/Legacy.kt", moduleSource),
+        )
+        val report = runBlockingWithTimeout { ErrorHandlingAnalyzer(project).analyze(files) }
+        assertEquals(4, report.totalRanges)
+
+        val askedFiles = mutableListOf<String>()
+        val page = ErrorHandlingPage(
+            project = project,
+            onClose = {},
+            onOpenInEditor = { _, _ -> },
+            decisions = {
+                { request: DecisionRequest ->
+                    for (question in request.questions.values) {
+                        val file = question.instructions.asJsonObject.getAsJsonObject("site")["file"].asString
+                        synchronized(askedFiles) { askedFiles += file }
+                    }
+                    DecisionResponse(
+                        "test",
+                        request.questions.keys.associateWith { DecisionAnswer.Noul(0.95) },
+                        DecisionUsage(1, 1),
+                    )
+                }
+            },
+        )
+        try {
+            ApplicationManager.getApplication().invokeAndWait {
+                page.show(ErrorHandlingCard(files, ErrorHandlingResult.Ready(report), isDiff = false, revision = 1))
+                assertEquals(4, page.itemCount())
+
+                // Toggle ignore panel and add patterns for test/ and legacy-module/
+                page.ignoreToggleButton.doClick()
+                assertTrue(page.ignorePanel.isVisible)
+                page.setIgnorePatterns("test/\nlegacy-module/")
+
+                assertEquals("Ignore (2)", page.ignoreToggleButton.text)
+                assertFalse(page.ignoreErrorLabel.isVisible)
+                assertEquals(1, page.itemCount())
+                assertEquals("app/src/main/Prod.kt", page.currentItem()?.file?.path)
+                // Kind filter counts reflect only non-ignored files (1 Throw / Raise + "All kinds (1)")
+                assertEquals(2, page.kindFilterCombo.itemCount)
+
+                // Invalid pattern shows error and preserves prior valid ignore filter
+                page.setIgnorePatterns("src/[broken")
+                assertTrue(page.ignoreErrorLabel.isVisible)
+                assertEquals(1, page.itemCount())
+
+                // Restore valid ignore patterns before running Ask
+                page.setIgnorePatterns("test/\nlegacy-module/")
+                assertFalse(page.ignoreErrorLabel.isVisible)
+
+                // Ask Decisions API: only Prod.kt should be sent, never ProdTest.kt or Legacy.kt
+                page.ask("Is this exception unhandled?")
+            }
+
+            PlatformTestUtil.waitWithEventsDispatching("Ask ranking should finish", {
+                askedFiles.isNotEmpty() && page.itemCount() == 1 && page.currentItem()?.score != null
+            }, 10)
+
+            assertEquals(listOf("app/src/main/Prod.kt"), askedFiles)
+
+            // Clearing the ignore list restores all 4 occurrences
+            ApplicationManager.getApplication().invokeAndWait {
+                page.clearIgnoreButton.doClick()
+                assertEquals("Ignore", page.ignoreToggleButton.text)
+                assertEquals("", page.ignorePatternsArea.text)
+                // Switch back to All tab to see all 4 occurrences without Ask filter
+                page.leftTabs.selectedIndex = 0
+                assertEquals(4, page.itemCount())
+            }
+        } finally {
+            PropertiesComponent.getInstance(project).unsetValue(PreferenceKeys.ERROR_HANDLING_IGNORE_PATTERNS)
+            ApplicationManager.getApplication().invokeAndWait { Disposer.dispose(page) }
         }
     }
 }

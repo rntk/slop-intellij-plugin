@@ -1,5 +1,7 @@
 package dev.insight.review.errors
 
+import dev.insight.codereview.CodeExclusions
+
 /** Categories of error-handling constructs surfaced in the Errors handling view. */
 enum class ErrorHandlingKind(val label: String) {
     TRY_CATCH("Try / Catch"),
@@ -50,17 +52,59 @@ data class ErrorHandlingReport(
         get() = files.flatMap { it.ranges }.groupingBy { it.kind }.eachCount()
 
     /** Returns a pruned report containing only matching ranges and files that still have at least one range. */
-    fun filtered(kind: ErrorHandlingKind? = null, changedOnly: Boolean = false): ErrorHandlingReport {
-        if (kind == null && !changedOnly) {
+    fun filtered(
+        kind: ErrorHandlingKind? = null,
+        changedOnly: Boolean = false,
+        ignore: ErrorHandlingIgnore = ErrorHandlingIgnore.NONE,
+    ): ErrorHandlingReport {
+        if (kind == null && !changedOnly && ignore.isEmpty) {
             return ErrorHandlingReport(filesWithErrors, totalFilesScanned, unsupportedFiles)
         }
         val filteredFiles = files.mapNotNull { file ->
+            if (ignore.isIgnored(file.path)) return@mapNotNull null
             val matching = file.ranges.filter { range ->
                 (kind == null || range.kind == kind) && (!changedOnly || range.inDiff)
             }
             if (matching.isEmpty()) null else file.copy(ranges = matching)
         }
         return ErrorHandlingReport(filteredFiles, totalFilesScanned, unsupportedFiles)
+    }
+}
+
+/**
+ * Gitignore-style ignore list for filtering out test files, modules, or directories from
+ * [ErrorHandlingReport] and skipping them when ranking with the Decisions API.
+ */
+data class ErrorHandlingIgnore(val patterns: List<String>) {
+    private val exclusions = CodeExclusions(patterns)
+
+    val isEmpty: Boolean get() = exclusions.isEmpty
+    val size: Int get() = patterns.size
+
+    fun isIgnored(path: String): Boolean {
+        if (exclusions.isEmpty) return false
+        val normalized = path.replace('\\', '/').removePrefix("./").trimStart('/')
+        return exclusions.excludes(normalized)
+    }
+
+    companion object {
+        val NONE = ErrorHandlingIgnore(emptyList())
+
+        /**
+         * Parses gitignore-style patterns from [text], stripping blank lines and `#` comments.
+         * Supports newline-, comma-, and semicolon-separated patterns; throws [IllegalArgumentException]
+         * if any pattern is invalid.
+         */
+        fun parse(text: String): ErrorHandlingIgnore {
+            val cleaned = text.lines()
+                .filter { line ->
+                    val trimmed = line.trim()
+                    trimmed.isNotEmpty() && !trimmed.startsWith("#")
+                }
+                .joinToString("\n")
+            if (cleaned.isEmpty()) return NONE
+            return ErrorHandlingIgnore(CodeExclusions.parse(cleaned))
+        }
     }
 }
 

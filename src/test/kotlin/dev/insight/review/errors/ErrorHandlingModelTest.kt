@@ -1,6 +1,8 @@
 package dev.insight.review.errors
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -96,5 +98,70 @@ class ErrorHandlingModelTest {
         assertEquals(5, bottom.firstLine)
         assertEquals(12, bottom.lastLine)
         assertTrue(bottom.text.endsWith("line 12"))
+    }
+
+    @Test
+    fun `ErrorHandlingIgnore parses gitignore-style patterns, comments, and rejects invalid patterns`() {
+        val ignore = ErrorHandlingIgnore.parse(
+            """
+            # Ignore tests and legacy module
+            test/
+            *Test.kt, *.spec.ts
+
+            legacy-module/
+            **/__tests__/**
+            src/test/**
+            """.trimIndent(),
+        )
+        assertFalse(ignore.isEmpty)
+        assertEquals(6, ignore.size)
+        assertTrue(ignore.isIgnored("test/Foo.kt"))
+        assertTrue(ignore.isIgnored("module-a/test/Bar.kt"))
+        assertTrue(ignore.isIgnored("src/main/FooTest.kt"))
+        assertTrue(ignore.isIgnored("web/Button.spec.ts"))
+        assertTrue(ignore.isIgnored("legacy-module/src/Main.java"))
+        assertTrue(ignore.isIgnored("packages/ui/__tests__/App.test.tsx"))
+        assertTrue(ignore.isIgnored("src/test/kotlin/Helper.kt"))
+        assertFalse(ignore.isIgnored("src/main/kotlin/App.kt"))
+
+        assertTrue(ErrorHandlingIgnore.parse("# only comments\n\n   ").isEmpty)
+        assertThrows(IllegalArgumentException::class.java) { ErrorHandlingIgnore.parse("src/../bad") }
+        assertThrows(IllegalArgumentException::class.java) { ErrorHandlingIgnore.parse("src/[unclosed") }
+    }
+
+    @Test
+    fun `ErrorHandlingReport filtered excludes ignored files and composes with kind and changedOnly`() {
+        val prod = FileErrorHandling(
+            path = "core/src/Main.kt",
+            absolutePath = "/p/core/src/Main.kt",
+            ranges = listOf(
+                ErrorHandlingRange(5, 6, ErrorHandlingKind.TRY_CATCH, "try", "try {", inDiff = false),
+                ErrorHandlingRange(10, 10, ErrorHandlingKind.THROW_RAISE, "throw", "throw e", inDiff = true),
+            ),
+        )
+        val testFile = FileErrorHandling(
+            path = "core/src/test/MainTest.kt",
+            absolutePath = "/p/core/src/test/MainTest.kt",
+            ranges = listOf(ErrorHandlingRange(8, 8, ErrorHandlingKind.THROW_RAISE, "throw", "throw e", inDiff = true)),
+        )
+        val ignoredModule = FileErrorHandling(
+            path = "legacy-module/App.kt",
+            absolutePath = "/p/legacy-module/App.kt",
+            ranges = listOf(ErrorHandlingRange(12, 12, ErrorHandlingKind.TRY_CATCH, "try", "try {", inDiff = true)),
+        )
+        val report = ErrorHandlingReport(listOf(prod, testFile, ignoredModule), totalFilesScanned = 3, unsupportedFiles = 0)
+        val ignore = ErrorHandlingIgnore.parse("test/\nlegacy-module/")
+
+        val filtered = report.filtered(ignore = ignore)
+        assertEquals(2, filtered.totalRanges)
+        assertEquals(listOf("core/src/Main.kt"), filtered.filesWithErrors.map { it.path })
+
+        val filteredKindAndDiff = report.filtered(
+            kind = ErrorHandlingKind.THROW_RAISE,
+            changedOnly = true,
+            ignore = ignore,
+        )
+        assertEquals(1, filteredKindAndDiff.totalRanges)
+        assertEquals(10, filteredKindAndDiff.filesWithErrors.single().ranges.single().startLine)
     }
 }
