@@ -1,5 +1,11 @@
 package dev.insight.review.ui
 
+import com.intellij.diff.impl.DiffSettingsHolder
+import com.intellij.diff.tools.fragmented.UnifiedDiffTool
+import com.intellij.diff.tools.fragmented.UnifiedDiffViewer
+import com.intellij.diff.tools.simple.SimpleDiffTool
+import com.intellij.diff.tools.util.base.DiffViewerBase
+import com.intellij.diff.util.Side
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.util.Disposer
@@ -8,18 +14,25 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.codereview.CodeReviewTab
 import dev.insight.codereview.codeFile
 import dev.insight.codereview.codeSnapshot
+import dev.insight.agent.ChatRole
 import dev.insight.agent.SourceSide
+import dev.insight.agent.projectContextTools
 import dev.insight.context.ContextData
 import dev.insight.decisions.DecisionAnswer
 import dev.insight.decisions.DecisionRequest
 import dev.insight.decisions.DecisionResponse
 import dev.insight.decisions.DecisionUsage
+import dev.insight.diff.DiffFileEditor
 import dev.insight.diff.DiffReviewTab
 import dev.insight.diff.ReviewFile
 import dev.insight.diff.ReviewSnapshot
 import dev.insight.context.ContextKeys
 import dev.insight.context.ContextScopeKind
 import dev.insight.llm.Completion
+import dev.insight.llm.LlmRole
+import dev.insight.llm.LlmToolCall
+import com.google.gson.JsonParser
+import dev.insight.review.errors.ErrorChatScope
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSummaries
@@ -29,8 +42,11 @@ import dev.insight.review.SummaryNode
 import dev.insight.review.buildSummaryTree
 import dev.insight.review.errors.ErrorHandlingAnalyzer
 import dev.insight.review.errors.ErrorHandlingKind
+import dev.insight.review.errors.ErrorHandlingRange
+import dev.insight.review.errors.ErrorHandlingReport
 import dev.insight.review.errors.ErrorHandlingResult
 import dev.insight.review.errors.ErrorHandlingSide
+import dev.insight.review.errors.FileErrorHandling
 import dev.insight.review.errors.errorSiteSources
 import dev.insight.settings.PreferenceKeys
 import dev.insight.testing.runBlockingWithTimeout
@@ -44,6 +60,7 @@ import javax.swing.JMenuItem
 import javax.swing.JPopupMenu
 import javax.swing.JScrollPane
 import javax.swing.SwingUtilities
+import javax.swing.tree.TreePath
 
 class ErrorHandlingPageTest : BasePlatformTestCase() {
     fun `test code review tree filtering stepping and snippet mode`() {
@@ -94,9 +111,9 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                 val folderRow = fileRow.parentPath
                 fun actions(path: javax.swing.tree.TreePath) =
                     page.treeContextMenu(path)?.components?.filterIsInstance<JMenuItem>()?.map { it.text }
-                assertEquals(listOf("Context…", "Ignore file \"Alpha.java\""), actions(fileRow))
+                assertEquals(listOf("Context…", "Chat about file", "Ignore file \"Alpha.java\""), actions(fileRow))
                 assertEquals(listOf("Ignore folder \"src/demo\""), actions(folderRow))
-                assertEquals(listOf("Context…"), actions(occurrence))
+                assertEquals(listOf("Context…", "Chat about occurrence", "Chat about file"), actions(occurrence))
                 val range = page.currentItem()!!.range
                 val lines = range.startLine..range.endLine
                 val source = files.first()
@@ -204,6 +221,55 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
             }
         } finally {
             ApplicationManager.getApplication().invokeAndWait { Disposer.dispose(page) }
+        }
+    }
+
+    fun `test file and occurrence rows navigate in both diff tools`() {
+        val path = "src/Example.kt"
+        val after = (1..80).joinToString("\n") { "// line $it" }
+        val before = "// removed line\n$after"
+        val file = ReviewFile(path, "/p/$path", null, "modified", "", "fp", before, after)
+        val ranges = listOf(10, 65).map {
+            ErrorHandlingRange(it, it, ErrorHandlingKind.THROW_RAISE, "Throw", "", inDiff = true)
+        }
+        val report = ErrorHandlingReport(listOf(FileErrorHandling(path, "/p/$path", ranges)), 1, 0)
+        val page = ErrorHandlingPage(project = project, onClose = {}, onOpenInEditor = { _, _ -> })
+        val settings = DiffSettingsHolder.DiffSettings.getSettings()
+        val originalToolOrder = settings.diffToolsOrder.toList()
+        try {
+            ApplicationManager.getApplication().invokeAndWait {
+                page.show(ErrorHandlingCard(listOf(file), ErrorHandlingResult.Ready(report), isDiff = true, revision = 1))
+                val firstRow = page.tree.selectionPath
+                val fileRow = firstRow.parentPath
+                val secondRow = fileRow.pathByAddingChild(page.tree.model.getChild(fileRow.lastPathComponent, 1))
+                val diff = descendants(page.card).filterIsInstance<DiffFileEditor>().single()
+                for (tool in listOf(SimpleDiffTool.INSTANCE, UnifiedDiffTool.INSTANCE)) {
+                    diff.panel.switchToDiffTool(tool)
+                    PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+                    val viewer = diff.panel.activeViewer as DiffViewerBase
+                    viewer.rediff(true)
+                    val editor = if (viewer is UnifiedDiffViewer) viewer.editor else diff.editors(Side.RIGHT).single()
+                    fun assertAt(line: Int) {
+                        val actual = editor.caretModel.logicalPosition.line
+                        val sourceLine = if (viewer is UnifiedDiffViewer) viewer.transferLineFromOnesideStrict(Side.RIGHT, actual) else actual
+                        assertEquals(line - 1, sourceLine)
+                    }
+                    fun select(path: TreePath, line: Int) {
+                        page.tree.selectionPath = path
+                        assertEquals(path, page.tree.selectionPath)
+                        assertAt(line)
+                    }
+
+                    select(secondRow, 65)
+                    select(fileRow, 10)
+                    select(firstRow, 10)
+                }
+            }
+        } finally {
+            ApplicationManager.getApplication().invokeAndWait {
+                Disposer.dispose(page)
+                settings.diffToolsOrder = originalToolOrder
+            }
         }
     }
 
@@ -644,6 +710,107 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
 
         viewport.viewPosition = Point()
         assertEquals(start, SwingUtilities.convertPoint(heading, 0, 0, viewport).y)
+    }
+
+    fun `test docked chat opens for occurrence and file and uses project read and list tools`() {
+        val mainSource = """
+            package demo
+            fun callHelper() {
+                try {
+                    loadData()
+                } catch (e: Exception) {
+                    throw IllegalStateException(e)
+                }
+            }
+        """.trimIndent() + "\n"
+        val helperSource = """
+            package demo
+            fun loadData(): String {
+                throw java.io.IOException("disk error")
+            }
+        """.trimIndent() + "\n"
+        myFixture.addFileToProject("src/demo/Main.kt", mainSource)
+        myFixture.addFileToProject("src/demo/Helper.kt", helperSource)
+
+        val files = listOf(codeFile("src/demo/Main.kt", mainSource))
+        val report = runBlockingWithTimeout { ErrorHandlingAnalyzer(project).analyze(files) }
+        assertTrue(report.totalRanges >= 1)
+
+        val seenSystemPrompts = mutableListOf<String>()
+        var round = 0
+        val page = ErrorHandlingPage(
+            project = project,
+            onClose = {},
+            onOpenInEditor = { _, _ -> },
+            completion = {
+                { request ->
+                    seenSystemPrompts += request.messages.first { it.role == LlmRole.SYSTEM }.content
+                    round++
+                    when (round) {
+                        1 -> Completion("", toolCalls = listOf(LlmToolCall("t1", "list_files", JsonParser.parseString("{}").asJsonObject)))
+                        2 -> Completion("", toolCalls = listOf(LlmToolCall("t2", "read_file", JsonParser.parseString("""{"path":"src/demo/Helper.kt"}""").asJsonObject)))
+                        else -> Completion("`loadData()` in `src/demo/Helper.kt:3` throws `IOException`.")
+                    }
+                }
+            },
+            chatTools = { projectContextTools(project) },
+        )
+        try {
+            lateinit var occurrenceKey: String
+            lateinit var fileKey: String
+            ApplicationManager.getApplication().invokeAndWait {
+                page.show(ErrorHandlingCard(files, ErrorHandlingResult.Ready(report), isDiff = false, revision = 1))
+                val item = page.currentItem()!!
+                occurrenceKey = ErrorChatScope.Occurrence(item.file, item.range).key
+                fileKey = ErrorChatScope.File(item.file).key
+
+                assertTrue(page.chatOccurrenceButton.isEnabled)
+                assertTrue(page.chatFileButton.isEnabled)
+                assertNull(page.shownChatKey())
+
+                // Open occurrence chat via toolbar button, then toggle it closed and back open.
+                page.chatOccurrenceButton.doClick()
+                assertEquals(occurrenceKey, page.shownChatKey())
+                assertNotNull(page.chatWindow(occurrenceKey))
+
+                page.chatOccurrenceButton.doClick()
+                assertNull(page.shownChatKey())
+
+                // Open file chat via toolbar button, then switch back to occurrence chat.
+                page.chatFileButton.doClick()
+                assertEquals(fileKey, page.shownChatKey())
+                assertNotNull(page.chatWindow(fileKey))
+
+                page.chatOccurrenceButton.doClick()
+                assertEquals(occurrenceKey, page.shownChatKey())
+                page.chatWindow(occurrenceKey)!!.send("What can loadData() throw?")
+            }
+
+            PlatformTestUtil.waitWhileBusy {
+                val win = page.chatWindow(occurrenceKey) ?: return@waitWhileBusy true
+                // Wait until the assistant reply arrives.
+                val sessionBusy = descendants(win).none { it.name == "error-handling-chat-status" }
+                sessionBusy || seenSystemPrompts.size < 3
+            }
+
+            // Wait for EDT notification and transcript update.
+            val deadline = System.currentTimeMillis() + 5_000
+            var replyFound = false
+            while (System.currentTimeMillis() < deadline && !replyFound) {
+                ApplicationManager.getApplication().invokeAndWait {
+                    PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+                    val win = page.chatWindow(occurrenceKey)
+                    val texts = win?.let(::descendants)?.filterIsInstance<javax.swing.JEditorPane>()?.map { it.text }.orEmpty()
+                    replyFound = texts.any { it.contains("Helper.kt") && it.contains("IOException") }
+                }
+                if (!replyFound) Thread.sleep(25)
+            }
+            assertTrue("Expected assistant reply referencing Helper.kt and IOException", replyFound)
+            assertTrue(seenSystemPrompts.first().contains("src/demo/Main.kt"))
+            assertTrue(seenSystemPrompts.first().contains("try {"))
+        } finally {
+            ApplicationManager.getApplication().invokeAndWait { Disposer.dispose(page) }
+        }
     }
 
     private companion object {

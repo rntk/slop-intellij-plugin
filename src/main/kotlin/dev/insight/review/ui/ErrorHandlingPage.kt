@@ -1,9 +1,13 @@
 package dev.insight.review.ui
 
+import com.intellij.diff.tools.fragmented.UnifiedDiffViewer
+import com.intellij.diff.tools.util.base.DiffViewerBase
+import com.intellij.diff.tools.util.base.DiffViewerListener
 import com.intellij.diff.util.Side
 import com.intellij.icons.AllIcons
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.application.EDT
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.LineNumberConverter
@@ -43,7 +47,13 @@ import com.intellij.util.ui.UIUtil
 import com.intellij.ui.components.JBTabbedPane
 import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.components.JBTextField
+import dev.insight.agent.ChatBackend
+import dev.insight.agent.ChatMessage
+import dev.insight.agent.ChatProfile
+import dev.insight.agent.ChatTool
 import dev.insight.agent.SourceSide
+import dev.insight.agent.ToolCallEvent
+import dev.insight.agent.projectContextTools
 import dev.insight.codereview.CodeExclusions
 import dev.insight.context.ContextSummaryActions
 import dev.insight.context.ReviewDestination
@@ -51,6 +61,7 @@ import dev.insight.decisions.DecisionFn
 import dev.insight.decisions.configuredDecisions
 import dev.insight.llm.CompletionFn
 import dev.insight.settings.ChatSettings
+import dev.insight.settings.configuredChatBudget
 import dev.insight.review.errors.ErrorHandlingRanker
 import dev.insight.review.errors.ErrorRankingCache
 import dev.insight.review.errors.RankCase
@@ -74,6 +85,8 @@ import dev.insight.review.ReviewCodeLocation
 import dev.insight.review.ReviewCodeNavigation
 import dev.insight.review.ReviewSource
 import dev.insight.review.SummaryNode
+import dev.insight.review.errors.ErrorChatScope
+import dev.insight.review.errors.ErrorChatTarget
 import dev.insight.review.errors.ErrorDirectoryNode
 import dev.insight.review.errors.ErrorFileNode
 import dev.insight.review.errors.ErrorHandlingKind
@@ -86,7 +99,12 @@ import dev.insight.review.errors.ErrorSnippet
 import dev.insight.review.errors.ErrorTreeNode
 import dev.insight.review.errors.FileErrorHandling
 import dev.insight.review.errors.buildErrorHandlingTree
+import dev.insight.review.errors.errorChatText
+import dev.insight.review.errors.errorChatWelcome
+import dev.insight.review.errors.errorHandlingChatBackend
 import dev.insight.review.errors.extractSnippet
+import dev.insight.review.wall.WallChatPanel
+import dev.insight.review.wall.WallChats
 import dev.insight.settings.PreferenceKeys
 import java.awt.BorderLayout
 import java.awt.Color
@@ -105,7 +123,6 @@ import javax.swing.JToggleButton
 import javax.swing.JTree
 import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
-import javax.swing.Timer
 import javax.swing.event.DocumentEvent
 import javax.swing.tree.DefaultMutableTreeNode
 import javax.swing.tree.DefaultTreeModel
@@ -140,11 +157,12 @@ internal class ErrorHandlingPage(
     private val onClose: () -> Unit,
     private val onOpenInEditor: (path: String, line: Int) -> Unit,
     private val decisions: suspend () -> DecisionFn? = { configuredDecisions() },
-    completion: suspend () -> CompletionFn? = { ChatSettings.getInstance().deferredCompletion() },
+    private val completion: suspend () -> CompletionFn? = { ChatSettings.getInstance().deferredCompletion() },
     private val openOnCanvas: ((SummaryNode) -> Unit)? = null,
     private val openOnWall: ((List<ReviewSource>, String) -> Unit)? = null,
     private val reviewDestinations: () -> Map<ReviewDestination, () -> Unit> = { emptyMap() },
     private val summaryActions: ContextSummaryActions? = null,
+    private val chatTools: () -> List<ChatTool> = { project?.let(::projectContextTools).orEmpty() },
 ) : Disposable {
 
     /** Marker card class so [NoteCanvas] gives this splitter page the full viewport without outer scrollbars. */
@@ -348,15 +366,64 @@ internal class ErrorHandlingPage(
         }
     }
 
+    internal val chatOccurrenceButton = JButton("Chat", AllIcons.Toolwindows.ToolWindowMessages).apply {
+        name = "error-handling-chat-occurrence"
+        toolTipText = "Chat with the LLM about the selected error-handling occurrence"
+        isVisible = project != null
+        isEnabled = false
+        addActionListener {
+            currentItem()?.let { item -> toggleChat(ErrorChatScope.Occurrence(item.file, item.range)) }
+        }
+    }
+
+    internal val chatFileButton = JButton("Chat file", AllIcons.Toolwindows.ToolWindowMessages).apply {
+        name = "error-handling-chat-file"
+        toolTipText = "Chat with the LLM about error handling in the selected file"
+        isVisible = project != null
+        isEnabled = false
+        addActionListener {
+            currentItem()?.let { item -> toggleChat(ErrorChatScope.File(item.file)) }
+        }
+    }
+
     private val viewerHost = JPanel(BorderLayout()).apply {
         name = "error-handling-viewer-host"
+    }
+
+    // Docked LLM chat: scoped to either the selected occurrence or its file, with project read/list tools.
+    private val chatScope = lazy { uiCoroutineScope(project) }
+    private val chatScopes = LinkedHashMap<String, ErrorChatScope>()
+    private val chats = lazy {
+        project?.let { p ->
+            WallChats(
+                project = p,
+                scope = chatScope.value,
+                backend = ::chatBackend,
+                welcome = { key -> chatScopes[key]?.let(::errorChatWelcome) ?: "Ask about error handling." },
+                subject = { key -> chatScopes[key]?.subject ?: key },
+            )
+        }
+    }
+    private val chatPanels = HashMap<String, WallChatPanel>()
+    private var shownChatKey: String? = null
+    private val chatTitle = JBLabel().apply {
+        name = "error-handling-chat-title"
+        font = JBFont.label().asBold()
+        border = JBUI.Borders.empty(6, 10, 0, 10)
+    }
+    private val chatDock = JPanel(BorderLayout()).apply {
+        name = "error-handling-chat-dock"
+        minimumSize = Dimension(JBUI.scale(260), 0)
+        add(chatTitle, BorderLayout.NORTH)
+    }
+    private val viewerSplit = JBSplitter(false, 0.58f).apply {
+        firstComponent = viewerHost
     }
 
     private var activeViewerKey: ViewerKey? = null
     private var activeEditor: EditorEx? = null
     private var activeDiffEditor: DiffFileEditor? = null
     private val activeHighlighters = mutableListOf<RangeHighlighter>()
-    private var diffHighlightTimer: Timer? = null
     private val emptyViewerLabel = JBLabel("Select an error-handling occurrence on the left to inspect its source.", SwingConstants.CENTER).apply {
         foreground = UIUtil.getContextHelpForeground()
     }
@@ -434,6 +501,10 @@ internal class ErrorHandlingPage(
         openOnWall = openOnWall,
         reviewDestinations = reviewDestinations,
         summaryActions = summaryActions,
+        onChatOccurrence = if (project != null) { file, range ->
+            revealSite(file.path, range)
+            openChat(ErrorChatScope.Occurrence(file, range))
+        } else null,
     )
 
     internal val mainTabs = JBTabbedPane().apply { name = "error-handling-main-tabs" }
@@ -450,7 +521,8 @@ internal class ErrorHandlingPage(
         val rightColumn = JPanel(BorderLayout()).apply {
             minimumSize = Dimension(JBUI.scale(260), 0)
             add(buildToolbar(), BorderLayout.NORTH)
-            add(viewerHost.apply { add(emptyViewerLabel, BorderLayout.CENTER) }, BorderLayout.CENTER)
+            viewerHost.add(emptyViewerLabel, BorderLayout.CENTER)
+            add(viewerSplit, BorderLayout.CENTER)
         }
         val splitter = JBSplitter(false, 0.30f).apply {
             firstComponent = leftColumn
@@ -526,6 +598,8 @@ internal class ErrorHandlingPage(
             add(prevButton)
             add(nextButton)
             add(viewModeCombo)
+            add(chatOccurrenceButton)
+            add(chatFileButton)
             add(openEditorButton)
         }
         add(nav, BorderLayout.EAST)
@@ -874,12 +948,33 @@ internal class ErrorHandlingPage(
             }
             is ErrorFileNode -> {
                 addContext(obj.file)
+                if (project != null) {
+                    menu.add(JMenuItem("Chat about file", AllIcons.Toolwindows.ToolWindowMessages).apply {
+                        addActionListener { openChat(ErrorChatScope.File(obj.file)) }
+                    })
+                }
                 if (menu.componentCount > 0) menu.addSeparator()
                 menu.add(JMenuItem("Ignore file \"${obj.label}\"").apply {
                     addActionListener { appendIgnorePattern(CodeExclusions.exact(obj.file.path, directory = false)) }
                 })
             }
-            is RangeItem -> addContext(obj.file, obj.range)
+            is RangeItem -> {
+                addContext(obj.file, obj.range)
+                if (project != null) {
+                    menu.add(JMenuItem("Chat about occurrence", AllIcons.Toolwindows.ToolWindowMessages).apply {
+                        addActionListener {
+                            selectFlatIndex(obj.globalIndex, syncTree = false)
+                            openChat(ErrorChatScope.Occurrence(obj.file, obj.range))
+                        }
+                    })
+                    menu.add(JMenuItem("Chat about file", AllIcons.Toolwindows.ToolWindowMessages).apply {
+                        addActionListener {
+                            selectFlatIndex(obj.globalIndex, syncTree = false)
+                            openChat(ErrorChatScope.File(obj.file))
+                        }
+                    })
+                }
+            }
             else -> return null
         }
         return menu.takeIf { it.componentCount > 0 }
@@ -1054,6 +1149,8 @@ internal class ErrorHandlingPage(
         val item = flatItems[index]
         prevButton.isEnabled = flatItems.size > 1
         nextButton.isEnabled = flatItems.size > 1
+        chatOccurrenceButton.isEnabled = project != null
+        chatFileButton.isEnabled = project != null
         openEditorButton.isEnabled = true
         selectionLabel.text = "${item.file.path} · Range ${index + 1} / ${flatItems.size} · " +
             "${formatLineSpan(item.range)} · ${item.range.label}"
@@ -1077,7 +1174,7 @@ internal class ErrorHandlingPage(
     private fun activateNode(node: DefaultMutableTreeNode?) {
         if (node == null) return
         val first = firstRangeItem(node) ?: return
-        selectFlatIndex(first.globalIndex, syncTree = node.userObject !is RangeItem)
+        selectFlatIndex(first.globalIndex, syncTree = false)
     }
 
     private fun firstRangeItem(node: DefaultMutableTreeNode): RangeItem? {
@@ -1105,6 +1202,8 @@ internal class ErrorHandlingPage(
         selectedIndex = -1
         prevButton.isEnabled = false
         nextButton.isEnabled = false
+        chatOccurrenceButton.isEnabled = false
+        chatFileButton.isEnabled = false
         openEditorButton.isEnabled = false
         selectionLabel.text = "No selection"
         releaseViewer()
@@ -1272,56 +1371,63 @@ internal class ErrorHandlingPage(
             viewerHost.add(created, BorderLayout.CENTER)
             viewerHost.revalidate()
             viewerHost.repaint()
+            fun listenForRediff() {
+                val viewer = created.panel.activeViewer as? DiffViewerBase ?: return
+                viewer.addListener(object : DiffViewerListener() {
+                    override fun onAfterRediff() {
+                        if (created.panel.activeViewer === viewer) showDiffSelection(created)
+                    }
+                })
+            }
+            created.panel.addViewerChangedListener(created) {
+                listenForRediff()
+                showDiffSelection(created)
+            }
+            listenForRediff()
             created
         }
 
-        scheduleDiffHighlightAndScroll(diffEditor, diffSide, item)
+        showDiffSelection(diffEditor)
     }
 
-    private fun scheduleDiffHighlightAndScroll(diffEditor: DiffFileEditor, diffSide: Side, item: RangeItem) {
-        diffHighlightTimer?.stop()
-        diffHighlightTimer = null
+    private fun showDiffSelection(diffEditor: DiffFileEditor) {
+        if (activeDiffEditor !== diffEditor || diffEditor.isDisposed) return
+        val item = currentItem() ?: return
+        val viewer = diffEditor.panel.activeViewer ?: return
+        if (viewer is DiffViewerBase && viewer.hasPendingRediff()) return
+        if (viewer is UnifiedDiffViewer && !viewer.isContentGood) return
 
-        fun applyToEditors(): Boolean {
-            if (diffEditor.isDisposed || activeDiffEditor !== diffEditor) return true
-            val editors = diffEditor.editors(diffSide)
-            if (editors.isEmpty()) return false
-            clearHighlighters()
-            for (editor in editors) {
-                val doc = editor.document
-                if (doc.lineCount == 0) continue
-                for (range in item.file.ranges.filter { it.side == item.range.side }) {
-                    val startZero = (range.startLine - 1).coerceIn(0, doc.lineCount - 1)
-                    val endZero = (range.endLine - 1).coerceIn(startZero, doc.lineCount - 1)
-                    val isSelected = range == item.range
-                    val layer = if (isSelected) HighlighterLayer.SELECTION - 1 else HighlighterLayer.SELECTION - 2
-                    val attrs = if (isSelected) activeHighlightAttributes() else passiveHighlightAttributes()
-                    activeHighlighters += editor.markupModel.addRangeHighlighter(
-                        doc.getLineStartOffset(startZero),
-                        doc.getLineEndOffset(endZero),
-                        layer,
-                        attrs,
-                        HighlighterTargetArea.LINES_IN_RANGE,
-                    )
-                }
-                val targetLine = (item.range.startLine - 1).coerceIn(0, doc.lineCount - 1)
-                editor.caretModel.moveToOffset(doc.getLineStartOffset(targetLine))
-                editor.scrollingModel.scrollToCaret(ScrollType.CENTER)
+        val side = if (item.range.side == ErrorHandlingSide.BEFORE) Side.LEFT else Side.RIGHT
+        val editors = if (viewer is UnifiedDiffViewer) listOf(viewer.editor) else diffEditor.editors(side)
+        clearHighlighters()
+        for (editor in editors) {
+            val doc = editor.document
+            fun toEditorLine(sourceLine: Int): Int? {
+                val line = sourceLine - 1
+                val mapped = if (viewer is UnifiedDiffViewer) viewer.transferLineToOnesideStrict(side, line) else line
+                return mapped.takeIf { it in 0 until doc.lineCount }
             }
-            return true
-        }
 
-        if (applyToEditors()) return
-        var attempts = 0
-        diffHighlightTimer = Timer(50, null).apply {
-            addActionListener {
-                if (applyToEditors() || ++attempts >= 20) {
-                    stop()
-                    if (diffHighlightTimer === this) diffHighlightTimer = null
-                }
+            for (range in item.file.ranges.filter { it.side == item.range.side }) {
+                val start = toEditorLine(range.startLine) ?: continue
+                val end = toEditorLine(range.endLine) ?: start
+                val selected = range == item.range
+                activeHighlighters += editor.markupModel.addRangeHighlighter(
+                    doc.getLineStartOffset(start),
+                    doc.getLineEndOffset(end.coerceAtLeast(start)),
+                    if (selected) HighlighterLayer.SELECTION - 1 else HighlighterLayer.SELECTION - 2,
+                    if (selected) activeHighlightAttributes() else passiveHighlightAttributes(),
+                    HighlighterTargetArea.LINES_IN_RANGE,
+                )
             }
-            initialDelay = 0
-            start()
+            val targetLine = toEditorLine(item.range.startLine) ?: continue
+            val offset = doc.getLineStartOffset(targetLine)
+            val folding = editor.foldingModel
+            folding.getCollapsedRegionAtOffset(offset)?.let { region ->
+                folding.runBatchFoldingOperation { region.isExpanded = true }
+            }
+            editor.caretModel.moveToOffset(offset)
+            editor.scrollingModel.scrollToCaret(ScrollType.CENTER)
         }
     }
 
@@ -1333,8 +1439,6 @@ internal class ErrorHandlingPage(
     }
 
     private fun releaseViewer() {
-        diffHighlightTimer?.stop()
-        diffHighlightTimer = null
         clearHighlighters()
         activeViewerKey = null
         activeEditor?.let { editor ->
@@ -1347,7 +1451,66 @@ internal class ErrorHandlingPage(
         }
     }
 
+    internal fun toggleChat(scope: ErrorChatScope) {
+        if (shownChatKey == scope.key) hideChat() else openChat(scope)
+    }
+
+    internal fun openChat(scope: ErrorChatScope) {
+        val wallChats = chats.value ?: return
+        chatScopes[scope.key] = scope
+        val panel = chatPanels.getOrPut(scope.key) {
+            WallChatPanel(
+                path = scope.key,
+                chats = wallChats,
+                words = errorChatText(scope),
+                id = "error-handling",
+                onClose = { if (shownChatKey == scope.key) hideChat() },
+            )
+        }
+        chatDock.components.filterIsInstance<WallChatPanel>().forEach(chatDock::remove)
+        chatDock.add(panel, BorderLayout.CENTER)
+        shownChatKey = scope.key
+        val text = errorChatText(scope)
+        chatTitle.text = text.title
+        chatTitle.toolTipText = text.titleTooltip
+        if (viewerSplit.secondComponent !== chatDock) viewerSplit.secondComponent = chatDock
+        chatDock.revalidate()
+        chatDock.repaint()
+        SwingUtilities.invokeLater { if (shownChatKey == scope.key) panel.input.requestFocusInWindow() }
+    }
+
+    internal fun hideChat() {
+        shownChatKey = null
+        chatDock.components.filterIsInstance<WallChatPanel>().forEach(chatDock::remove)
+        viewerSplit.secondComponent = null
+        viewerSplit.revalidate()
+        viewerSplit.repaint()
+    }
+
+    internal fun shownChatKey(): String? = shownChatKey
+
+    internal fun chatWindow(key: String): WallChatPanel? = chatPanels[key]
+
+    private fun chatBackend(key: String): ChatBackend = object : ChatBackend {
+        override suspend fun reply(messages: List<ChatMessage>, onToolCall: suspend (ToolCallEvent) -> Unit): String {
+            val target = withContext(Dispatchers.EDT) {
+                val scope = chatScopes[key] ?: return@withContext null
+                val cardContent = content
+                val source = cardContent?.files?.firstOrNull { it.path == scope.file.path }
+                ErrorChatTarget(scope, source, cardContent?.isDiff == true)
+            } ?: return "The selected error-handling context is no longer available."
+            val complete = completion()
+                ?: return "No LLM model is configured. Set one up in Insight Chat settings."
+            val budget = configuredChatBudget(ChatProfile.FOCUSED)
+            return errorHandlingChatBackend(target, complete, chatTools(), budget).reply(messages, onToolCall)
+        }
+    }
+
     override fun dispose() {
+        chatPanels.values.forEach(Disposer::dispose)
+        chatPanels.clear()
+        if (chats.isInitialized()) chats.value?.let(Disposer::dispose)
+        if (chatScope.isInitialized()) chatScope.value.cancel()
         Disposer.dispose(topicsTab)
         rankingRun++
         if (rankingScope.isInitialized()) rankingScope.value.cancel()

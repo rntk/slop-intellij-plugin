@@ -8,7 +8,7 @@ The page's Topics tab classifies the occurrences in the current filter with the 
 
 The page's header also includes a gitignore-style Ignore list (and right-click shortcuts in the tree) to hide matching test files, folders, or modules from the tree and skip them when ranking with the Decisions API.
 
-In **Occurrences**, right-click a file or an occurrence and choose **Context…**. An occurrence opens the picker with its lines selected so you can jump directly to the relevant code.
+In **Occurrences**, right-click a file or an occurrence and choose **Context…**. An occurrence opens the picker with its lines selected so you can jump directly to the relevant code. You can also chat with the LLM in the context of either the selected occurrence (**Chat** in the toolbar or **Chat about occurrence** in the tree/Topics context menu) or the whole file (**Chat file** or **Chat about file**). Each chat opens in a dock beside the viewer with the current snippet and file metadata pinned in context, plus read-only project tools (`list_files`, `read_file`, `search_text`) so the model can inspect more of the file or related project files when needed.
 
 The page is the best starting point for understanding how results are presented and explored. The analyzer and shared model describe how findings are produced and represented; the review tab connects analysis to the page.
 
@@ -17,5 +17,6 @@ The page is the best starting point for understanding how results are presented 
 - [Finding model](../src/main/kotlin/dev/insight/review/errors/ErrorHandlingModel.kt)
 - [Question ranking](../src/main/kotlin/dev/insight/review/errors/ErrorHandlingRanking.kt)
 - [Occurrence topics](../src/main/kotlin/dev/insight/review/errors/ErrorHandlingTopics.kt)
+- [Scoped chat](../src/main/kotlin/dev/insight/review/errors/ErrorHandlingChat.kt)
 - [Review tab integration](../src/main/kotlin/dev/insight/review/ui/ReviewTab.kt)
 

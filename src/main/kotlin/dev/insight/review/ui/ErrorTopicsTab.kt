@@ -1,5 +1,6 @@
 package dev.insight.review.ui
 
+import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.diagnostic.logger
@@ -23,6 +24,7 @@ import dev.insight.review.SummaryNode
 import dev.insight.review.errors.ErrorHandlingRange
 import dev.insight.review.errors.ErrorHandlingReport
 import dev.insight.review.errors.ErrorSiteSource
+import dev.insight.review.errors.FileErrorHandling
 import dev.insight.review.errors.errorSiteSources
 import dev.insight.review.errors.errorTopicGenerator
 import dev.insight.review.errors.errorTopicReason
@@ -58,6 +60,7 @@ internal class ErrorTopicsTab(
     private val openOnWall: ((List<ReviewSource>, String) -> Unit)? = null,
     private val reviewDestinations: () -> Map<ReviewDestination, () -> Unit> = { emptyMap() },
     private val summaryActions: ContextSummaryActions? = null,
+    private val onChatOccurrence: ((FileErrorHandling, ErrorHandlingRange) -> Unit)? = null,
 ) : Disposable {
     val component = JPanel(BorderLayout())
 
@@ -179,6 +182,12 @@ internal class ErrorTopicsTab(
                     this, ownerProject, node.label, sites, sourcesByPath,
                     openOnCanvas, openOnWall, reviewDestinations(), summaryActions,
                 )
+                val single = sites.singleOrNull()
+                if (single != null && onChatOccurrence != null) {
+                    add(javax.swing.JMenuItem("Chat about occurrence", AllIcons.Toolwindows.ToolWindowMessages).apply {
+                        addActionListener { onChatOccurrence.invoke(single.file, single.range) }
+                    })
+                }
             }
         }
     }
