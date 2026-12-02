@@ -8,7 +8,10 @@ import com.intellij.openapi.util.Key
 import dev.insight.agent.SourceSide
 import dev.insight.core.resolveDiffCaret
 import dev.insight.context.CodeContext
+import dev.insight.context.ContextData
 import dev.insight.context.ContextKey
+import dev.insight.context.ContextKeys
+import dev.insight.context.hunkAt
 import dev.insight.context.ContextScopeKind
 import dev.insight.context.ContextSummaryActions
 import dev.insight.context.ReviewDestination
@@ -35,15 +38,41 @@ internal val REVIEW_DIFF_HIGHLIGHTS = Key.create<List<List<Int>>>("insight.revie
 
 internal val REVIEW_CONTEXT_FILES = ContextKey<List<ReviewFile>>("reviewContextFiles")
 internal val REVIEW_CONTEXT_SESSION = ContextKey<() -> ReviewDiffSession?>("reviewContextSession")
-internal class ReviewDiffSession(val files: List<ReviewFile>, val openWall: (List<ReviewFile>, String) -> Unit,
-    val destinations: Map<ReviewDestination, () -> Unit> = emptyMap(), private val summaryActions: ContextSummaryActions? = null) {
-    fun summaryActionsFor(file: ReviewFile): ContextSummaryActions? =
-        summaryActions?.takeIf { files.any { it.path == file.path && it.fingerprint == file.fingerprint } }
+internal class ReviewDiffSession(
+    val files: List<ReviewFile>,
+    private val openWall: (List<ReviewFile>, String) -> Unit,
+    val destinations: Map<ReviewDestination, () -> Unit> = emptyMap(),
+    private val summaryActions: ContextSummaryActions? = null,
+    private val openCanvas: ((ReviewFile, Int?) -> Unit)? = null,
+    private val revealOnWall: ((ReviewFile, CodeContext) -> Unit)? = null,
+) {
+    fun contains(file: ReviewFile): Boolean = files.any { it.path == file.path && it.fingerprint == file.fingerprint }
+
+    fun summaryActionsFor(file: ReviewFile): ContextSummaryActions? = summaryActions?.takeIf { contains(file) }
+
+    fun addPickerActions(data: ContextData, file: ReviewFile, line: Int?) {
+        if (!contains(file)) return
+        if (destinations.isNotEmpty()) data.put(ContextKeys.REVIEW_DESTINATIONS, destinations)
+        if (ContextKeys.SUMMARY_GENERATION !in data) summaryActionsFor(file)?.let { data.put(ContextKeys.SUMMARY_GENERATION, it) }
+        data.put(ContextKeys.OPEN_ON_DIFFS_WALL) { context -> openContext(file, context) }
+        if (openCanvas != null && file.status != "deleted" && file.after != null) {
+            data.put(ContextKeys.OPEN_ON_CANVAS) { context ->
+                val anchor = context.lines?.first ?: line
+                val afterLine = if (anchor != null && context.side == SourceSide.BEFORE) {
+                    wallLines(file.patch).firstOrNull { it.old == anchor }?.new
+                        ?: hunkAt(file.patch, anchor, SourceSide.BEFORE)?.after?.first
+                } else anchor
+                openCanvas(file, afterLine)
+            }
+        }
+    }
 
     fun openContext(file: ReviewFile, context: CodeContext) {
         val paths = if (context.kind == ContextScopeKind.CHANGE) context.files.toSet() else setOf(file.path)
         val selected = files.filter { it.path in paths }
-        if (selected.isNotEmpty()) openWall(selected, context.label)
+        if (selected.isEmpty()) return
+        openWall(selected, context.label)
+        if (context.kind != ContextScopeKind.CHANGE) revealOnWall?.invoke(file, context)
     }
 }
 

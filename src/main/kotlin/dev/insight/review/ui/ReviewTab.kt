@@ -146,7 +146,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         generateOwned = { path, kind -> scopedSummaryFill.requestOwned(path, kind) },
     )
 
-    protected fun embeddedReviewContext(location: ReviewCodeLocation): ContextData =
+    protected open fun embeddedReviewContext(location: ReviewCodeLocation): ContextData =
         embeddedPickerEvidence(location, state.snapshotFiles, if (disposed) null else summaryActionsAtCurrentRevision())
 
     private fun summaryActionsAtCurrentRevision(): ContextSummaryActions {
@@ -193,6 +193,9 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         }
         add(ReviewDestination.TOPICS, CanvasTabKey.Topics)
         add(ReviewDestination.GROUPING, CanvasTabKey.Grouping)
+        add(ReviewDestination.CHARTS, CanvasTabKey.Charts)
+        add(ReviewDestination.ERROR_HANDLING, CanvasTabKey.ErrorHandling)
+        add(ReviewDestination.WALKTHROUGH, CanvasTabKey.Walkthrough)
         add(ReviewDestination.WORDS, CanvasTabKey.Words)
         add(ReviewDestination.METRICS, CanvasTabKey.Semantic)
         add(ReviewDestination.MOVES, CanvasTabKey.Moves)

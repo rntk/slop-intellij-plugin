@@ -1,5 +1,6 @@
 package dev.insight.diff
 
+import dev.insight.agent.SourceSide
 import dev.insight.review.FileSummaries
 import dev.insight.review.wall.MAX_ADDED_BLOCK_LINES
 import dev.insight.review.wall.WALL_MAX_LINES
@@ -130,9 +131,9 @@ internal fun wallBlock(
 
 /**
  * Finds the 0-based row index in unified [patch] matching 1-based [targetLine] by tracking hunk coordinates,
- * preferring the first new-side match (`+` or context row) and falling back to the first old-side match (`-` or context row).
+ * using [side] when given, otherwise preferring the first new-side match and falling back to the first old-side match.
  */
-internal fun wallPatchTargetRow(patch: String, targetLine: Int): Int? {
+internal fun wallPatchTargetRow(patch: String, targetLine: Int, side: SourceSide = SourceSide.CURRENT): Int? {
     if (patch.isEmpty() || targetLine <= 0) return null
     val end = when {
         patch.endsWith("\r\n") -> patch.length - 2
@@ -160,16 +161,16 @@ internal fun wallPatchTargetRow(patch: String, targetLine: Int): Int? {
             }
             !inHunk || (len > 0 && (patch[start] == '[' || patch[start] == '\\')) -> Unit
             len > 0 && patch[start] == '+' -> {
-                if (new == targetLine) return row
+                if (side != SourceSide.BEFORE && new == targetLine) return row
                 new++
             }
             len > 0 && patch[start] == '-' -> {
-                if (old == targetLine && firstOldMatch == null) firstOldMatch = row
+                if (side != SourceSide.AFTER && old == targetLine && firstOldMatch == null) firstOldMatch = row
                 old++
             }
             else -> {
-                if (new == targetLine) return row
-                if (old == targetLine && firstOldMatch == null) firstOldMatch = row
+                if (side != SourceSide.BEFORE && new == targetLine) return row
+                if (side != SourceSide.AFTER && old == targetLine && firstOldMatch == null) firstOldMatch = row
                 old++
                 new++
             }
@@ -192,8 +193,9 @@ internal fun wallExpandDiffBlock(
     maxLines: Int = WALL_MAX_LINES,
     maxSkimLines: Int = WALL_MAX_SKIM_LINES,
     maxExpandedLines: Int = MAX_ADDED_BLOCK_LINES,
+    side: SourceSide = SourceSide.CURRENT,
 ): WallBlock? {
-    val targetRow = wallPatchTargetRow(file.patch, targetLine) ?: return null
+    val targetRow = wallPatchTargetRow(file.patch, targetLine, side) ?: return null
     if (targetRow < current.lines.size || targetRow >= maxExpandedLines) return null
     val neededLines = minOf(maxExpandedLines, maxOf(maxLines, current.lines.size, targetRow + 51))
     val available = current.lines.size + current.more.size

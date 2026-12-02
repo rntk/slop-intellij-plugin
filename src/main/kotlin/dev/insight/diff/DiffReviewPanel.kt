@@ -577,9 +577,10 @@ internal class DiffReviewPanel(
 
     private fun showDiff(path: String) {
         val file = state.snapshot.files.firstOrNull { it.path == path } ?: return
-        val tab = tabs.selectedLive
-        val session = tab?.let { { it.diffSession().takeIf { captured -> captured.files.any { it.path == file.path } } } }
-        DiffManager.getInstance().showDiff(project, createDiffRequest(project, file, session))
+        val tab = (listOfNotNull(tabs.selectedLive) + tabs.live).firstOrNull { review ->
+            review.state.snapshot.files.any { it.path == file.path && it.fingerprint == file.fingerprint }
+        }
+        DiffManager.getInstance().showDiff(project, createDiffRequest(project, file, tab?.let { it::diffSession }))
     }
 
     override fun dispose() {

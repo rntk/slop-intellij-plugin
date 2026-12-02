@@ -1,6 +1,7 @@
 package dev.insight.review.wall
 
 import com.intellij.openapi.project.Project
+import dev.insight.agent.SourceSide
 import dev.insight.context.ContextPick
 import dev.insight.links.SymbolCandidate
 import dev.insight.links.SymbolCandidateFile
@@ -74,17 +75,17 @@ internal fun normalizeWallPath(path: String): String =
     path.trim().replace('\\', '/').replace(Regex("/+"), "/").removePrefix("./").trim('/')
 
 /**
- * Finds the row index in [lines] corresponding to 1-based [targetLines]: preferring exact new-side line matches, then
- * exact old-side matches (for deleted/before lines), then the nearest numbered row when the target lies outside diff hunks.
+ * Finds the exact or nearest row for 1-based [targetLines] on [side]. With no explicit side, prefer exact new-side
+ * matches, then exact old-side matches, then the nearest numbered row on either side.
  */
-internal fun wallTargetRow(lines: List<WallLine>, targetLines: IntRange?): WallRowTarget? {
+internal fun wallTargetRow(lines: List<WallLine>, targetLines: IntRange?, side: SourceSide = SourceSide.CURRENT): WallRowTarget? {
     if (targetLines == null || lines.isEmpty()) return null
     val newMatches = lines.indices.filter { lines[it].new?.let { n -> n in targetLines } == true }
-    if (newMatches.isNotEmpty()) {
+    if (side != SourceSide.BEFORE && newMatches.isNotEmpty()) {
         return WallRowTarget(newMatches.first(), exact = true, highlightedRows = newMatches.toSet())
     }
     val oldMatches = lines.indices.filter { lines[it].old?.let { o -> o in targetLines } == true }
-    if (oldMatches.isNotEmpty()) {
+    if (side != SourceSide.AFTER && oldMatches.isNotEmpty()) {
         return WallRowTarget(oldMatches.first(), exact = true, highlightedRows = oldMatches.toSet())
     }
     val anchor = targetLines.first
@@ -93,7 +94,11 @@ internal fun wallTargetRow(lines: List<WallLine>, targetLines: IntRange?): WallR
     for ((index, line) in lines.withIndex()) {
         val dNew = line.new?.let { abs(it - anchor) } ?: Int.MAX_VALUE
         val dOld = line.old?.let { abs(it - anchor) } ?: Int.MAX_VALUE
-        val dist = minOf(dNew, dOld)
+        val dist = when (side) {
+            SourceSide.BEFORE -> dOld
+            SourceSide.AFTER -> dNew
+            SourceSide.CURRENT -> minOf(dNew, dOld)
+        }
         if (dist < bestDist) {
             bestDist = dist
             bestIdx = index

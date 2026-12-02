@@ -1,5 +1,6 @@
 package dev.insight.diff
 
+import dev.insight.agent.SourceSide
 import dev.insight.review.FileSummaries
 import dev.insight.review.wall.WALL_MAX_LINES
 import dev.insight.review.wall.WALL_MAX_SKIM_LINES
@@ -33,6 +34,16 @@ class DiffsWallModelTest {
         assertEquals(WallLine(WallLine.Kind.ADDED, "+new", new = 4), lines[3])
         // A tab-led line is context; tabs are expanded so monospace columns line up.
         assertEquals(WallLine(WallLine.Kind.CONTEXT, "    end", 5, 5), lines[4])
+    }
+
+    @Test
+    fun diffContextTargetsTheSelectedSideWhenLineNumbersOverlap() {
+        val patch = "@@ -4 +4 @@\n-old\n+new\n"
+        val rows = wallLines(patch)
+        assertEquals(setOf(1), wallTargetRow(rows, 4..4, SourceSide.BEFORE)?.highlightedRows)
+        assertEquals(setOf(2), wallTargetRow(rows, 4..4, SourceSide.AFTER)?.highlightedRows)
+        assertEquals(1, wallPatchTargetRow(patch, 4, SourceSide.BEFORE))
+        assertEquals(2, wallPatchTargetRow(patch, 4, SourceSide.AFTER))
     }
 
     @Test

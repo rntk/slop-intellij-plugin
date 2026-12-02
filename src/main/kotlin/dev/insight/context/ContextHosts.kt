@@ -68,7 +68,7 @@ internal fun symbolsForCapturedText(project: Project, path: String, absolutePath
  * [allFiles] holds several files. A side without text has no symbols.
  */
 internal fun reviewDiffPick(project: Project, origin: ContextOrigin, file: ReviewFile, line: Int?, side: SourceSide,
-    allFiles: List<ReviewFile>?, data: ContextData = ContextData()): ContextPick {
+    allFiles: List<ReviewFile>?, data: ContextData = ContextData(), selection: IntRange? = null): ContextPick {
     val text = if (side == SourceSide.BEFORE) file.before else file.after
     val symbols = if (line != null && text != null) {
         val path = if (side == SourceSide.BEFORE) file.previousPath ?: file.path else file.path
@@ -77,7 +77,7 @@ internal fun reviewDiffPick(project: Project, origin: ContextOrigin, file: Revie
     } else emptyList()
     data.put(ContextKeys.REVIEW_FILE, file)
     data.put(dev.insight.diff.REVIEW_CONTEXT_FILES, allFiles ?: listOf(file))
-    return ContextPick(origin, diffScopes(file, line, side, symbols, allFiles), data)
+    return ContextPick(origin, diffScopes(file, line, side, symbols, allFiles, selection), data)
 }
 
 /**

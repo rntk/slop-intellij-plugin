@@ -4,6 +4,7 @@ import com.intellij.diff.DiffManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import dev.insight.core.openInTextEditor
 import dev.insight.InsightBundle
+import dev.insight.agent.SourceSide
 import dev.insight.context.ContextAction
 import dev.insight.context.ContextKeys
 import dev.insight.context.ContextRequest
@@ -48,7 +49,13 @@ internal class OpenInIdeDiffAction : ContextAction {
             val files = request.data[REVIEW_CONTEXT_FILES] ?: listOf(file)
             ReviewDiffSession(files, { selected, title ->
                 open(request.context.copy(kind = ContextScopeKind.CHANGE, label = title, path = null, files = selected.map { it.path }))
-            }, request.data[ContextKeys.REVIEW_DESTINATIONS].orEmpty(), request.data[ContextKeys.SUMMARY_GENERATION])
+            }, request.data[ContextKeys.REVIEW_DESTINATIONS].orEmpty(), request.data[ContextKeys.SUMMARY_GENERATION],
+                openCanvas = request.data[ContextKeys.OPEN_ON_CANVAS]?.let { openCanvas ->
+                    { source, line ->
+                        openCanvas(request.context.copy(path = source.path, side = SourceSide.AFTER, lines = line?.let { it..it }))
+                    }
+                },
+            )
         }
         // Without both sides the diff shows the patch itself, whose lines are not the file's.
         val trace = diffLineTrace(file.path, request.context).takeIf { file.before != null && file.after != null }

@@ -6,6 +6,7 @@ import com.intellij.ui.awt.RelativePoint
 import dev.insight.agent.SourceSide
 import dev.insight.agent.findSourceFile
 import dev.insight.canvas.openCanvasSession
+import dev.insight.context.CodeContext
 import dev.insight.context.ContextData
 import dev.insight.context.ContextKeys
 import dev.insight.context.ContextOrigin
@@ -210,6 +211,10 @@ internal class DiffCanvasCards(
 
     fun selectWordOverview() = metricsCards.selectWordOverview()
 
+    internal fun revealWallContext(file: ReviewFile, context: CodeContext) {
+        wall.revealContext(file, context)
+    }
+
     internal fun chooseWordScope(scope: WordScope) = metricsCards.chooseWordScope(scope)
 
     private fun wallCard(content: DiffsWallContent): JPanel = wall.card.also { wall.show(content) }
@@ -221,12 +226,8 @@ internal class DiffCanvasCards(
         val data = ContextData()
         diffSession?.let { data.put(REVIEW_CONTEXT_SESSION, it) }
         val session = diffSession?.invoke()
-        session?.let {
-            data.put(ContextKeys.REVIEW_DESTINATIONS, it.destinations)
-            it.summaryActionsFor(file)?.let { summary -> data.put(ContextKeys.SUMMARY_GENERATION, summary) }
-            data.put(ContextKeys.OPEN_ON_DIFFS_WALL) { context -> it.openContext(file, context) }
-        }
         val (side, number) = wallLineSide(line)
+        session?.addPickerActions(data, file, number)
         val files = session?.files ?: content.walkthrough?.files
         prepareContextPicker(project, point.component, point) {
             findSourceFile(project, file.path, file.absolutePath)?.let { currentFile ->

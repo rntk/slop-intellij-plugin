@@ -7,6 +7,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.ui.awt.RelativePoint
 import dev.insight.agent.SourceSide
+import dev.insight.context.CodeContext
 import dev.insight.context.ContextData
 import dev.insight.context.ContextKeys
 import dev.insight.context.ContextOrigin
@@ -290,6 +291,19 @@ internal class DiffsWallView(
         prepareContextPicker(project, point.component, point) {
             capturedSourcePick(project, ContextOrigin.DIFFS_WALL, added.path, added.absolutePath, added.text, lineNumber, data)
         }
+    }
+
+    internal fun revealContext(file: ReviewFile, context: CodeContext) {
+        if (diffFileFor(file.path)?.fingerprint != file.fingerprint || !view.ensurePathLoaded(file.path)) return
+        val block = blockForPath(file.path) ?: return
+        if (context.lines != null && block.hiddenLines > 0) {
+            wallExpandDiffBlock(file, block, context.lines.first, side = context.side)?.let { expanded ->
+                expandedBlocks[file.path] = expanded
+                rebuildAndShow()
+            }
+        }
+        val rows = view.blocks.firstOrNull { it.block.path == file.path }?.block?.lines.orEmpty()
+        view.revealBlock(file.path, wallTargetRow(rows, context.lines, context.side))
     }
 
     /** Shows [content]; a new scope relays the blocks out, the same scope keeps where they were moved. */

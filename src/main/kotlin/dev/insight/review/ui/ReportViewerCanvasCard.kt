@@ -987,6 +987,9 @@ internal class ReportViewerCanvasCard(
                     { selected, title -> wall(selected, title) },
                     reviewDestinations(),
                     summaryActions,
+                    openCanvas = openOnCanvas?.let { open ->
+                        { source, line -> open(fileContextNode(source, line?.let { it..it })) }
+                    },
                 )
             }
         }

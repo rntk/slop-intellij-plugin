@@ -21,7 +21,9 @@ import dev.insight.diff.ReviewDiffCaret
 import dev.insight.diff.reviewDiffCaret
 import dev.insight.diff.reviewDiffLocation
 import dev.insight.diff.REVIEW_DIFF_SESSION
-import dev.insight.diff.ReviewDiffSession
+import dev.insight.diff.REVIEW_CONTEXT_FILES
+import dev.insight.diff.REVIEW_CONTEXT_SESSION
+import dev.insight.core.resolveDiffCaret
 import dev.insight.knowledge.ide.ProjectPaths
 import dev.insight.review.ReviewCodeLocation
 import dev.insight.review.ReviewCodeNavigation
@@ -74,7 +76,9 @@ internal class PickContextAction : DumbAwareAction() {
             }
             return
         }
-        val prepare = if (diff != null) captureReviewDiffPick(project, diff, diffRequest?.getUserData(REVIEW_DIFF_SESSION)) else {
+        val prepare = if (diff != null && diffRequest is ContentDiffRequest) {
+            captureReviewDiffPick(project, diff, diffRequest, e.getData(DiffDataKeys.DIFF_VIEWER))
+        } else {
             val standaloneDiff = (diffRequest as? ContentDiffRequest)?.let { request ->
                 captureStandaloneDiffPick(project, e, editor, request) { file ->
                     captureEditorPick(project, ContextOrigin.IDE_DIFF, editor, file)
@@ -86,23 +90,39 @@ internal class PickContextAction : DumbAwareAction() {
         }
         prepareContextPicker(project, editor.contentComponent, JBPopupFactory.getInstance().guessBestPopupLocation(editor), prepare)
     }
+}
 
-    private fun captureReviewDiffPick(project: Project, caret: ReviewDiffCaret, sessionProvider: (() -> ReviewDiffSession?)?): () -> ContextPick {
-        val session = sessionProvider?.invoke()
-        val side = if (caret.side == 0) SourceSide.BEFORE else SourceSide.AFTER
-        val location = reviewDiffLocation(caret) ?: ReviewCodeLocation(caret.file.path, caret.file.fullFileText.orEmpty(),
-            1, 0, caret.file.absolutePath, side, reviewFile = caret.file)
-        val data = if (session == null) ReviewCodeNavigation.reviewContext(caret.editor.contentComponent, location) else ContextData()
-        data.put(ContextKeys.EDITOR, caret.editor).put(ContextKeys.OFFSET, caret.editor.caretModel.offset)
-        sessionProvider?.let { data.put(dev.insight.diff.REVIEW_CONTEXT_SESSION, it) }
-        session?.let { captured ->
-            if (captured.destinations.isNotEmpty()) data.put(ContextKeys.REVIEW_DESTINATIONS, captured.destinations)
-            captured.summaryActionsFor(caret.file)?.let { data.put(ContextKeys.SUMMARY_GENERATION, it) }
-            data.put(ContextKeys.OPEN_ON_DIFFS_WALL) { context -> captured.openContext(caret.file, context) }
-        }
-        val file = caret.file
-        val line = caret.line?.plus(1)
-        val files = session?.files
-        return { reviewDiffPick(project, ContextOrigin.IDE_DIFF, file, line, side, files, data) }
+/** Captures the selection in source coordinates before building the picker off the EDT. */
+internal fun captureReviewDiffPick(project: Project, caret: ReviewDiffCaret, request: ContentDiffRequest, viewer: Any?): () -> ContextPick {
+    val file = caret.file
+    val side = when (caret.side) {
+        0 -> SourceSide.BEFORE
+        1 -> SourceSide.AFTER
+        else -> if (file.status == "deleted") SourceSide.BEFORE else SourceSide.AFTER
     }
+    val location = reviewDiffLocation(caret) ?: ReviewCodeLocation(file.path, file.fullFileText.orEmpty(), 1, 0,
+        file.absolutePath, side, reviewFile = file)
+    val editor = caret.editor
+    val sessionProvider = request.getUserData(REVIEW_DIFF_SESSION)
+    val requestSession = sessionProvider?.invoke()?.takeIf { it.contains(file) }
+    val data = if (requestSession == null) ReviewCodeNavigation.reviewContext(editor.contentComponent, location) else ContextData()
+    data.put(ContextKeys.EDITOR, editor).put(ContextKeys.OFFSET, editor.caretModel.offset)
+    val line = caret.line?.plus(1)
+    if (requestSession != null) {
+        sessionProvider?.let { data.put(REVIEW_CONTEXT_SESSION, it) }
+        requestSession.addPickerActions(data, file, line)
+    }
+    val files = requestSession?.files ?: data[REVIEW_CONTEXT_FILES]
+    val selected = editor.caretModel.currentCaret
+    val selection = if (caret.side != null && selected.hasSelection()) {
+        val document = editor.document
+        val start = document.getLineNumber(selected.selectionStart)
+        val end = document.getLineNumber(selected.selectionEnd - 1)
+        val first = resolveDiffCaret(viewer, request, editor, start)
+        val last = resolveDiffCaret(viewer, request, editor, end)
+        if (first.side == caret.side && last.side == caret.side && first.line >= 0 && last.line - first.line == end - start)
+            (first.line + 1)..(last.line + 1)
+        else null
+    } else null
+    return { reviewDiffPick(project, ContextOrigin.IDE_DIFF, file, line, side, files, data, selection) }
 }

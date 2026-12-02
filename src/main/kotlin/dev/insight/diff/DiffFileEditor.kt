@@ -45,21 +45,22 @@ internal fun createFullFileSnapshot(file: ReviewFile): LightVirtualFile {
 }
 
 /** Build each native diff only when visited, keeping large folders inexpensive to open. */
-internal fun createDirectoryDiffChain(project: Project?, files: List<ReviewFile>): SimpleDiffRequestChain {
+internal fun createDirectoryDiffChain(project: Project?, files: List<ReviewFile>,
+    session: (() -> ReviewDiffSession?)? = null): SimpleDiffRequestChain {
     require(files.isNotEmpty())
     return SimpleDiffRequestChain.fromProducers(files.map { file ->
         object : DiffRequestProducer {
             override fun getName() = file.path
             override fun process(context: UserDataHolder, indicator: ProgressIndicator): SimpleDiffRequest {
                 indicator.checkCanceled()
-                return createDiffRequest(project, file)
+                return createDiffRequest(project, file, session)
             }
         }
     })
 }
 
-internal fun showDirectoryDiff(project: Project, files: List<ReviewFile>) {
-    if (files.isNotEmpty()) DiffManager.getInstance().showDiff(project, createDirectoryDiffChain(project, files), DiffDialogHints.DEFAULT)
+internal fun showDirectoryDiff(project: Project, files: List<ReviewFile>, session: () -> ReviewDiffSession?) {
+    if (files.isNotEmpty()) DiffManager.getInstance().showDiff(project, createDirectoryDiffChain(project, files, session), DiffDialogHints.DEFAULT)
 }
 
 internal fun createDiffRequest(project: Project?, file: ReviewFile, session: (() -> ReviewDiffSession?)? = null): SimpleDiffRequest {

@@ -83,15 +83,19 @@ internal fun sourceSymbolScope(path: String, absolutePath: String?, text: String
 }
 
 /**
- * Candidate scopes at [line] (null for none) on [side] of a diff [file], narrow to wide: the line, the enclosing [symbols]
+ * Candidate scopes on [side] of a diff [file], narrow to wide: the [selection], the caret [line], the enclosing [symbols]
  * (innermost first; their source lines on that side), the hunk containing the line, the file's diff, the whole file on that side,
  * and the whole change when [allFiles] holds more than one file.
  */
-fun diffScopes(file: ReviewFile, line: Int?, side: SourceSide, symbols: List<SymbolSpan>, allFiles: List<ReviewFile>?): List<CodeContext> {
+fun diffScopes(file: ReviewFile, line: Int?, side: SourceSide, symbols: List<SymbolSpan>, allFiles: List<ReviewFile>?,
+    selection: IntRange? = null): List<CodeContext> {
     val sideText = (if (side == SourceSide.BEFORE) file.before else file.after).orEmpty()
     fun context(kind: ContextScopeKind, label: String, lines: IntRange?, text: String, patch: Boolean = false, symbol: ContextSymbol? = null) =
         CodeContext(kind, label, file.path, file.absolutePath, lines, side, capContext(text), patch, symbol)
     return buildList {
+        if (selection != null && sideText.isNotEmpty()) {
+            add(context(ContextScopeKind.SELECTION, "Selection ${rangeLabel(selection)}", selection, slice(sideText, selection)))
+        }
         val hunk = line?.let { hunkAt(file.patch, it, side) }
         if (line != null) {
             // A side without loaded text still shows the line through its patch row.

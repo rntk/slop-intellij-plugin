@@ -1,12 +1,20 @@
 package dev.insight.context
 
 import com.intellij.diff.DiffContentFactory
+import com.intellij.diff.contents.DocumentContent
+import com.intellij.openapi.editor.EditorFactory
 import com.intellij.diff.requests.SimpleDiffRequest
 import com.intellij.testFramework.TestActionEvent
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.agent.SourceSide
 import dev.insight.context.actions.ContextSummaryGeneration
+import dev.insight.context.actions.OpenCanvasSessionContextAction
+import dev.insight.context.actions.OpenDiffsWallContextAction
+import dev.insight.context.actions.SessionWalkthroughAction
+import dev.insight.diff.ReviewDiffCaret
+import dev.insight.diff.ReviewDiffSession
 import dev.insight.diff.ReviewFile
+import dev.insight.diff.createDiffRequest
 import dev.insight.diff.wallLineSide
 import dev.insight.review.wall.WallLine
 
@@ -29,6 +37,53 @@ class ContextHostsTest : BasePlatformTestCase() {
         assertEquals(ContextOrigin.DIFFS_WALL, pick.origin)
         assertEquals(listOf("src/A.java", "src/B.java"), pick.candidates.last().files)
         assertEquals(1, pick.defaultIndex)
+    }
+
+    fun testNativeDiffPickerOpensTheSelectedLinesInReviewViews() {
+        var canvas: Pair<ReviewFile, Int?>? = null
+        var wall: List<ReviewFile>? = null
+        var revealed: CodeContext? = null
+        var walkthrough = false
+        val session = ReviewDiffSession(
+            listOf(file, other), { files, _ -> wall = files },
+            destinations = mapOf(ReviewDestination.WALKTHROUGH to { walkthrough = true }),
+            openCanvas = { opened, line -> canvas = opened to line },
+            revealOnWall = { _, context -> revealed = context },
+        )
+        val diff = createDiffRequest(project, file) { session }
+        val document = (diff.contents[1] as DocumentContent).document
+        val factory = EditorFactory.getInstance()
+        val editor = factory.createEditor(document, project)
+        try {
+            editor.selectionModel.setSelection(document.getLineStartOffset(2), document.getLineStartOffset(4))
+            val pick = captureReviewDiffPick(project, ReviewDiffCaret(file, editor, 1, 2, 0), diff, null).invoke()
+            val selection = pick.candidates[pick.defaultIndex]
+            assertEquals(ContextScopeKind.SELECTION, selection.kind)
+            assertEquals(3..4, selection.lines)
+            assertTrue(selection.text.contains("int y = 3;"))
+            val request = ContextRequest(project, selection, pick.candidates, pick.origin, pick.data, null)
+            val canvasAction = OpenCanvasSessionContextAction()
+            val wallAction = OpenDiffsWallContextAction()
+            val walkthroughAction = SessionWalkthroughAction()
+            assertTrue(canvasAction.isAvailable(request))
+            assertTrue(wallAction.isAvailable(request))
+            assertTrue(walkthroughAction.isAvailable(request))
+            canvasAction.perform(request)
+            wallAction.perform(request)
+            walkthroughAction.perform(request)
+            assertEquals(file to 3, canvas)
+            assertEquals(listOf(file), wall)
+            assertEquals(selection, revealed)
+            assertTrue(walkthrough)
+
+            val change = pick.candidates.single { it.kind == ContextScopeKind.CHANGE }
+            val changeRequest = ContextRequest(project, change, pick.candidates, pick.origin, pick.data, null)
+            assertFalse(canvasAction.isAvailable(changeRequest))
+            wallAction.perform(changeRequest)
+            assertEquals(listOf(file, other), wall)
+        } finally {
+            factory.releaseEditor(editor)
+        }
     }
 
     fun testDiffPickOnTheBeforeSideParsesTheOldText() {

@@ -25,6 +25,8 @@ import dev.insight.agent.TraceFile
 import dev.insight.agent.projectContextTools
 import dev.insight.agent.tracedFileCompletion
 import dev.insight.chat.*
+import dev.insight.context.ContextData
+import dev.insight.context.ContextKeys
 import dev.insight.context.ReviewDestination
 import dev.insight.core.withCountProgress
 import dev.insight.llm.CompletionFn
@@ -118,12 +120,12 @@ internal class DiffReviewTab(
     /** Opens a new tab whose chat is focused on a summary entry. */
     private val toChat: (ChatFocus) -> Unit = {},
     /** Opens a file of the change on a canvas session, with its related changed files. */
-    openOnCanvas: ((path: String, line: Int?) -> Unit)? = null,
+    private val openOnCanvas: ((path: String, line: Int?) -> Unit)? = null,
     cache: ReviewDiskCache? = null,
 ) : ReviewTab<ReviewFile, DiffReviewState>(project, DiffReviewState(paths, cache, project.service<ReviewedMarkStore>()), focus,
     ReviewVocabulary.DIFF) {
     private val sourcePoints = SourcePoints(project, "Diff chat")
-    private val openDirectoryDiff: (List<ReviewFile>) -> Unit = { files -> showDirectoryDiff(project, files) }
+    private val openDirectoryDiff: (List<ReviewFile>) -> Unit = { files -> showDirectoryDiff(project, files, ::diffSession) }
     /**
      * The Diffs wall's chats about single files, and under [WALL_CANVAS_CHAT] its own chat about all its diffs, kept for the
      * tab's life so they outlast the wall's layouts and scopes.
@@ -144,7 +146,7 @@ internal class DiffReviewTab(
         else "Ask about this change. It, its steps and the changes linked to it are in this chat's context; the rest of the change " +
             "and other project files are read when a question needs them."
     }, subject = { key -> if (key == WALL_CANVAS_CHAT) "the walkthrough's canvas" else state.walkthroughOrPending.hunk(key)?.let(::walkHunkName) ?: key })
-    private val diffCards = DiffCanvasCards(showDiff, project,
+    private val diffCards: DiffCanvasCards = DiffCanvasCards(showDiff, project,
         openDirectoryDiff = openDirectoryDiff,
         openMovesOnWall = { files -> openDiffsWall(files, "Moved code") },
         metricActions = MetricCardActions(
@@ -704,7 +706,34 @@ internal class DiffReviewTab(
         showCanvas { canvas.focusWall() }
     }
 
-    internal fun diffSession() = ReviewDiffSession(state.snapshot.files.toList(), ::openDiffsWall, reviewDestinations(), contextSummaryActions)
+    internal fun diffSession(): ReviewDiffSession = ReviewDiffSession(
+        state.snapshot.files, ::openDiffsWall, reviewDestinations(), contextSummaryActions,
+        openCanvas = openOnCanvas?.let { open ->
+            { file, line ->
+                if (!disposed && !state.refreshing &&
+                    state.snapshot.files.any { it.path == file.path && it.fingerprint == file.fingerprint }
+                ) {
+                    open(file.path, line)
+                }
+            }
+        },
+        revealOnWall = { file, context ->
+            if (!disposed && !state.refreshing) diffCards.revealWallContext(file, context)
+        },
+    )
+
+    override fun embeddedReviewContext(location: ReviewCodeLocation): ContextData {
+        val data = super.embeddedReviewContext(location)
+        val file = data[ContextKeys.REVIEW_FILE] ?: return data
+        if (disposed || state.refreshing) return data
+        val session = diffSession()
+        if (session.contains(file)) {
+            session.addPickerActions(data, file, location.line)
+            data.put(REVIEW_CONTEXT_FILES, session.files)
+            data.put(REVIEW_CONTEXT_SESSION, ::diffSession)
+        }
+        return data
+    }
 
     private var semanticJob: Job? = null
     private var semanticCounting: List<ReviewFile>? = null
