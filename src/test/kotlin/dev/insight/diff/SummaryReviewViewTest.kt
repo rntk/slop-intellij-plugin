@@ -236,7 +236,7 @@ class SummaryReviewViewTest : BasePlatformTestCase() {
                 val card = TopicsCard(topics, summaries, canRun = true)
                 val canvas = NoteCanvas({}, {}, reviewed = state.reviewed, summaryActions = SummaryCanvasActions(markReviewed = state::setReviewedPaths)).apply {
                     setSize(1600, 900)
-                    if (isGrouping) groupingView.mode = mode else topicsView.mode = mode
+                    if (isGrouping) { groupingView.mode = mode; groupingTreeView.treeLevel = 100 } else { topicsView.mode = mode; topicsTreeView.treeLevel = 100 }
                 }
                 try {
                     state.setReviewedPaths(listOf("docs/readme.md"), true)
@@ -245,10 +245,12 @@ class SummaryReviewViewTest : BasePlatformTestCase() {
                         else CanvasState(emptyList(), topics = card)
                     )
                     fun toggle() = descendants(canvas).filterIsInstance<JCheckBox>().single { it.name == "topics-show-only-unviewed" }
-                    fun hasTopic(identity: String) = descendants(canvas).any { it.name?.contains(identity) == true }
+                    fun hasTopic(identity: String) = descendants(canvas).any { it.name?.contains(identity) == true ||
+                        it.name == "summary-tree:topic-tree/topic:${identity.lowercase()}" }
                     fun hasFile(path: String) = when (mode) {
                         ChangeTopicsMode.DOCUMENT -> descendants(canvas).any { it.name == "file:$path" }
                         ChangeTopicsMode.HIERARCHY -> descendants(canvas).any { it.name == "reviewed:file:$path" }
+                        ChangeTopicsMode.TREE -> descendants(canvas).any { it.name == "summary-tree:topic-tree/file:$path" }
                         ChangeTopicsMode.RADAR -> true
                     }
 

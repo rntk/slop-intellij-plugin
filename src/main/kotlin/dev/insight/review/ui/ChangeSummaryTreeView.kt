@@ -35,8 +35,12 @@ internal class ChangeSummaryTreePanel(
     private val actions: ChangeSummaryActions,
     private val project: Project?,
     private val vocabulary: dev.insight.review.ReviewVocabulary = dev.insight.review.ReviewVocabulary.DIFF,
+    /** The tree to show; by default the claims of [card]'s summaries. */
+    linkRoot: SummaryLinkNode? = null,
+    /** Each entry's context menu; by default the summary entry menu. */
+    private val entryMenu: ((dev.insight.review.SummaryNode) -> JPopupMenu)? = null,
 ) : JPanel(null), Disposable {
-    private val root = summaryLinkTree(card.summaries) { state.shows(it, card.summaries) }
+    private val root = linkRoot ?: summaryLinkTree(card.summaries) { state.shows(it, card.summaries) }
     private val wordWeights = SummaryWordWeights(card.summaries)
     internal var zoom = state.treeZoom ?: zoom
         private set
@@ -438,12 +442,16 @@ internal class ChangeSummaryTreePanel(
         val marker = if (node.children.isNotEmpty() || node.file) if (folded) "▸ " else "▾ " else ""
         val directory = node.directory().let { if (it.length > MAX_DIRECTORY) "…" + it.takeLast(MAX_DIRECTORY - 1) else it }
         // A claim is a segment of its owner's summary, so it is weighted against the owner's child summaries or leaf source, as in the split view.
-        val cloud = if (state.tagsCloud && (!node.file || node.parts.isNotEmpty())) cloudHtml(node.text, wordWeights[node.owner.id], label.font.size2D) else null
-        if (directory.isEmpty() && node.text.length <= 60 && cloud == null) { label.text = marker + node.text; return }
+        // A file leaf with a heading reads as its summary too.
+        val cloud = if (state.tagsCloud && node.text.isNotEmpty() && (!node.file || node.parts.isNotEmpty() || node.heading.isNotEmpty()))
+            cloudHtml(node.text, wordWeights[node.owner.id], label.font.size2D) else null
+        if (directory.isEmpty() && node.text.length <= 60 && cloud == null && node.heading.isEmpty()) { label.text = marker + node.text; return }
         val width = if (node.text.length > 60) " style='width:${scaled(WRAP_WIDTH)}px'" else ""
         val below = if (directory.isEmpty()) "" else "<br><small><font color='" + ColorUtil.toHtmlColor(help) + "'>" +
             XmlStringUtil.escapeString(directory) + "</font></small>"
-        label.text = "<html><div" + width + ">" + marker + (cloud ?: XmlStringUtil.escapeString(node.text)) + below + "</div></html>"
+        val heading = if (node.heading.isEmpty()) "" else "<b>" + XmlStringUtil.escapeString(node.heading) + "</b>" +
+            if (node.text.isEmpty()) "" else "<br>"
+        label.text = "<html><div" + width + ">" + marker + heading + (cloud ?: XmlStringUtil.escapeString(node.text)) + below + "</div></html>"
     }
 
     /**
@@ -487,7 +495,8 @@ internal class ChangeSummaryTreePanel(
             }
             entries += Entry(node, label, folded)
             style(label, node, folded)
-            label.componentPopupMenu = summaryEntryMenu(node.owner, card, state, actions, vocabulary, "summary-tree-action", canFold = false).apply {
+            label.componentPopupMenu = (entryMenu?.invoke(node.owner)
+                ?: summaryEntryMenu(node.owner, card, state, actions, vocabulary, "summary-tree-action", canFold = false)).apply {
                 for ((index, text) in listOf("Unfold all", "Unfold all source/diff").withIndex()) {
                     insert(JMenuItem(text).apply {
                         name = "summary-tree-action:$text"
@@ -500,7 +509,7 @@ internal class ChangeSummaryTreePanel(
                     addActionListener { showFullSummary(node) }
                 }, 2)
             }
-            val width = if (node.text.isEmpty()) scaled(20) else minOf(scaled(MAX_WIDTH), maxOf(scaled(MIN_WIDTH), label.preferredSize.width))
+            val width = if (node.text.isEmpty() && node.heading.isEmpty()) scaled(20) else minOf(scaled(MAX_WIDTH), maxOf(scaled(MIN_WIDTH), label.preferredSize.width))
             val height = heightFor(label, width)
             var y = top
             val children = if (folded) emptyList() else node.children

@@ -116,7 +116,9 @@ class DiffsWallMenuTest : BasePlatformTestCase() {
             val opened = mutableListOf<Pair<Set<String>, String>>()
             val canvas = topicsCanvas(mode, { files, title -> opened += files.map { it.path }.toSet() to title }, topics)
             try {
-                fun menu(name: String) = (descendants(canvas).first { it.name == name } as JComponent).componentPopupMenu
+                // The tree names its entries by their reading identity: "topic:storage > wallet".
+                fun menu(name: String) = (descendants(canvas).first { it.name == if (mode == ChangeTopicsMode.TREE)
+                    "summary-tree:topic-tree/topic:" + name.substringAfter(':').substringAfter(':') else name } as JComponent).componentPopupMenu
                 wallItems(menu("topic:0:storage")).single().doClick()
                 wallItems(menu("topic:1:storage > wallet")).single().doClick()
                 wallItems(menu("topic:0:ui")).single().doClick()

@@ -11,7 +11,33 @@ internal data class SummaryLinkNode(
     val children: List<SummaryLinkNode> = emptyList(),
     /** The summary parts this occurrence reads as; several once a repeating chain merges into it. */
     val parts: List<SummaryPart> = emptyList(),
+    /** A name shown in bold above [text], such as a topic's; empty for claims. */
+    val heading: String = "",
 )
+
+/**
+ * One occurrence per entry of a topic or group tree: each topic reads as its name over its whole summary and unfolds to its
+ * subtopics and files, so the tree reads broad to specific rather than claim by claim. A file leaf shows its summary, or
+ * its name while it has none. Groups of a large topic and parts of large files are skipped, as in the topic hierarchy.
+ */
+internal fun topicLinkTree(summaries: ReviewSummaries, visible: (SummaryNode) -> Boolean = { true }): SummaryLinkNode {
+    val tree = summaries.tree
+    fun shown(node: SummaryNode): List<SummaryNode> = node.children.map { tree[it] }.flatMap { child ->
+        when (child.kind) {
+            SummaryKind.GROUP -> shown(child)
+            SummaryKind.CHUNK -> emptyList()
+            else -> listOf(child)
+        }
+    }.filter(visible)
+    fun build(node: SummaryNode): SummaryLinkNode {
+        val text = summaries.text(node.id)?.trim().orEmpty()
+        val key = "topic-tree/${node.identity}"
+        return if (node.kind == SummaryKind.FILE) SummaryLinkNode(key, text.ifEmpty { node.label }, node, file = true,
+            heading = if (text.isEmpty()) "" else node.label)
+        else SummaryLinkNode(key, text, node, children = shown(node).map(::build), heading = node.label)
+    }
+    return build(tree.root)
+}
 
 /** Segment [segment] of node [node]'s summary. */
 internal data class SummaryPart(val node: Int, val segment: Int)

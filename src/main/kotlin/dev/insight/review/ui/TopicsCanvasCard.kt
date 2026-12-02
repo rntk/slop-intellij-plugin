@@ -8,6 +8,8 @@ import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.InplaceButton
 import com.intellij.ui.JBColor
 import com.intellij.ui.SearchTextField
+import com.intellij.ui.components.JBTextField
+import dev.insight.review.ReviewSummarySnapshot
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBFont
@@ -67,6 +69,10 @@ internal class TopicsCanvasCard(
     private var hierarchyPreview: HierarchyPreviewPanel? = null
     private var showHierarchyDiffs = false
     private var hierarchyPreviewPaths = emptyList<String>()
+    /** The Tree view's folds, zoom and opened files, kept across rebuilds; the shown tree is disposed with each card. */
+    internal val treeView = ChangeSummariesViewState(reviewed)
+    private var treePanel: ChangeSummaryTreePanel? = null
+    private var treeNavigatePath = ""
     private var currentCard: JPanel? = null
     private val review = SummaryReviewSession(reviewed)
     private val trace = SummaryTraceSession(view, { content?.reading }, canvasActions.openLines,
@@ -97,6 +103,7 @@ internal class TopicsCanvasCard(
         if (content == null) {
             hierarchyPreview?.let(com.intellij.openapi.util.Disposer::dispose)
             hierarchyPreview = null
+            disposeTree()
             hierarchyPreviewPaths = emptyList()
             scroll = 0
             currentCard = null
@@ -125,6 +132,7 @@ internal class TopicsCanvasCard(
     ): JPanel {
         hierarchyPreview?.let(com.intellij.openapi.util.Disposer::dispose)
         hierarchyPreview = null
+        disposeTree()
         val topics = content.topics
         // The header, levels and width follow every file, so typing in the search fields does not move them.
         val outline = view.fullOutline(content)
@@ -132,9 +140,11 @@ internal class TopicsCanvasCard(
         val hierarchy = view.mode == ChangeTopicsMode.HIERARCHY
         val radar = view.mode == ChangeTopicsMode.RADAR
         val document = view.mode == ChangeTopicsMode.DOCUMENT
+        val tree = view.mode == ChangeTopicsMode.TREE
         val viewZoom = if (document) documentZoom else 1.0
         val width = if (hierarchy) cardWidth(HierarchyColumnsPanel.defaultWidth(outline.depth))
             else if (radar) cardWidth(RadarChartPanel.DEFAULT_WIDTH)
+            else if (tree) cardWidth(TREE_WIDTH)
             else ChangeTopicsPanel.defaultWidth(view.railDepth(outline), viewZoom)
         val header = JPanel(BorderLayout(scaled(8), 0)).apply {
             name = "topics-controls"
@@ -177,12 +187,18 @@ internal class TopicsCanvasCard(
             }
             val views = buildList<JComponent> {
                 if (document) add(controls)
-                if (outline.depth > 0) add(topicLevels(outline))
+                // The tree has its own levels beside its Navigate field.
+                if (outline.depth > 0 && !tree) add(topicLevels(outline))
                 add(viewSelector("topics-mode", ChangeTopicsMode.entries, view.mode, 0, smallFont,
-                    { when (it) { ChangeTopicsMode.DOCUMENT -> "Document"; ChangeTopicsMode.HIERARCHY -> "Hierarchy"; ChangeTopicsMode.RADAR -> "Radar" } },
+                    { when (it) {
+                        ChangeTopicsMode.DOCUMENT -> "Document"; ChangeTopicsMode.HIERARCHY -> "Hierarchy"
+                        ChangeTopicsMode.TREE -> "Tree"; ChangeTopicsMode.RADAR -> "Radar"
+                    } },
                     { when (it) {
                         ChangeTopicsMode.DOCUMENT -> "Every ${labels.entry} in ${labels.singular} order, with its summary and the ${labels.singular} rail"
                         ChangeTopicsMode.HIERARCHY -> "${labels.plural.replaceFirstChar { ch -> ch.titlecase() }} broad to specific, left to right, with each ${labels.entry}'s summary"
+                        ChangeTopicsMode.TREE -> "Each ${labels.singular} and its summary; unfold it for its sub${labels.plural} and ${labels.entries}, " +
+                            "and a ${labels.entry} for its ${if (vocabulary == ReviewVocabulary.CODE) "source" else "diff"}"
                         ChangeTopicsMode.RADAR -> "How many ${vocabulary.radarLines} the ${labels.plural} at the picked level hold"
                     } }) {
                     view.mode = it; scroll = 0; canvasActions.refresh()
@@ -218,7 +234,8 @@ internal class TopicsCanvasCard(
         }
         val noMatches = shown.files.isEmpty() && outline.files.isNotEmpty()
         val inner = width - scaled(2 * PADDING + 4) - scaled(16)
-        val columns = if (noMatches || radar) null else {
+        val linkTree = if (tree && !noMatches) topicTree(content, shown, entryMenu) else null
+        val columns = if (noMatches || radar || tree) null else {
             val panelActions = ChangeTopicActions(openFile = canvasActions.openFile, showDiffCard = sourceActions.showDiffCard, refresh = { canvasActions.refresh() },
                 trace = trace::trace, openNode = canvasActions.openNode, showNode = canvasActions.showNode,
                 review = review.presentation(content.reading, canvasActions.toggleReviewed),
@@ -226,7 +243,7 @@ internal class TopicsCanvasCard(
             if (hierarchy) ChangeTopicHierarchyPanel(content, view, inner, viewZoom, panelActions, vocabulary)
             else ChangeTopicsPanel(content, view, inner, viewZoom, panelActions, vocabulary, project)
         }
-        val body = JPanel(BorderLayout()).apply {
+        val body = linkTree ?: JPanel(BorderLayout()).apply {
             isOpaque = false
             border = JBUI.Borders.empty(10, PADDING, 12, PADDING)
             add(JPanel(VerticalLayout(scaled(8))).apply {
@@ -271,7 +288,15 @@ internal class TopicsCanvasCard(
         }
         header.add(search, BorderLayout.EAST)
         val card = JPanel(BorderLayout()).apply { background = UIUtil.getListBackground(); border = cardBorder() }
-        card.add(header, BorderLayout.NORTH)
+        card.add(if (linkTree == null) header else JPanel(BorderLayout()).apply {
+            isOpaque = false
+            add(header, BorderLayout.NORTH)
+            add(linkTree.navigationControls(JBTextField(treeNavigatePath).apply {
+                this.document.addDocumentListener(object : DocumentAdapter() {
+                    override fun textChanged(e: DocumentEvent) { treeNavigatePath = text }
+                })
+            }, scaledFont(JBFont.small())).apply { border = JBUI.Borders.empty(4, 12) }, BorderLayout.SOUTH)
+        }, BorderLayout.NORTH)
         val bodyScroll = JBScrollPane(body).apply {
             border = null; isOpaque = false; viewport.isOpaque = false
             // A deep hierarchy may scroll sideways; leave room for that scroll bar.
@@ -329,6 +354,30 @@ internal class TopicsCanvasCard(
         addActionListener { view.selectLevel(selectedIndex, outline); canvasActions.refresh() }
     }
 
+    /**
+     * The topics as a left-to-right tree of the topic summaries the hierarchy reads: each topic shows its name and summary and
+     * unfolds to its subtopics and files, and a file unfolds to its diff or source. Only the files [shown] by the search
+     * fields and unviewed filter remain, with the topics above them.
+     */
+    private fun topicTree(content: TopicsCard, shown: TopicOutline, entryMenu: ((String) -> JPopupMenu)?): ChangeSummaryTreePanel {
+        val reading = content.reading
+        val paths = shown.files.mapTo(hashSetOf()) { it.path }
+        val root = topicLinkTree(reading) { node -> node.files.any { it in paths } }
+        treeView.tagsCloud = view.tagsCloud
+        val actions = ChangeSummaryActions(toggle = {}, select = {}, openFile = canvasActions.openFile,
+            showDiffCard = sourceActions.showDiffCard, trace = trace::trace, openNode = canvasActions.openNode,
+            showNode = canvasActions.showNode, review = review.presentation(reading, canvasActions.toggleReviewed),
+            refresh = { canvasActions.refresh() }, summaryTree = reading.tree)
+        return ChangeSummaryTreePanel(SummariesCard(ReviewSummarySnapshot(reading, canGenerate = content.canRun), content.canRun),
+            treeView, 1.0, actions, project, vocabulary, linkRoot = root,
+            entryMenu = entryMenu?.let { menu -> { node -> menu(node.identity) } }).also { treePanel = it }
+    }
+
+    private fun disposeTree() {
+        treePanel?.let(com.intellij.openapi.util.Disposer::dispose)
+        treePanel = null
+    }
+
     private fun cardWidth(default: Int) = scaled(default)
     private fun cardBorder() =
         JBUI.Borders.compound(JBUI.Borders.customLine(JBColor.border(), 1), JBUI.Borders.empty(1))
@@ -339,6 +388,7 @@ internal class TopicsCanvasCard(
     override fun dispose() {
         hierarchyPreview?.let(com.intellij.openapi.util.Disposer::dispose)
         hierarchyPreview = null
+        disposeTree()
         currentCard = null
         trace.stop()
         review.stop()
@@ -347,5 +397,6 @@ internal class TopicsCanvasCard(
     private companion object {
         const val PADDING = 12
         const val MAX_TOPICS_HEIGHT = 900
+        const val TREE_WIDTH = 840
     }
 }

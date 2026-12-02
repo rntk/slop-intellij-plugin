@@ -81,9 +81,10 @@ internal data class TopicsCard(
 
 /**
  * The document reads every file in topic order; the hierarchy reads the topics left to right with each file's summary; the
- * radar compares how many lines the topics at the picked level hold.
+ * radar compares how many lines the topics at the picked level hold; the tree reads each topic and its summary left to right,
+ * unfolding to its subtopics and files.
  */
-internal enum class ChangeTopicsMode { HIERARCHY, RADAR, DOCUMENT }
+internal enum class ChangeTopicsMode { HIERARCHY, TREE, RADAR, DOCUMENT }
 
 /** What the shown outline was filtered for: the card, both trimmed queries, and the unviewed filter. */
 private data class OutlineFilter(

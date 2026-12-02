@@ -90,6 +90,8 @@ internal class NoteCanvas(
     private val grouping: TopicsCard? get() = state.grouping
     internal val topicsView get() = topicsCardBuilder.view
     internal val groupingView get() = groupingCardBuilder.view
+    internal val topicsTreeView get() = topicsCardBuilder.treeView
+    internal val groupingTreeView get() = groupingCardBuilder.treeView
     private val topicsCardBuilder = TopicsCanvasCard(vocabulary, reviewed, sourceActions, summaryActions, topicActions,
         TopicsCanvasActions(open, openSummaryNode, showSummaryNode, openSummaryLines, ::toggleReviewed,
             refresh = { refreshCard(CanvasTabKey.Topics) }), project)
