@@ -1,5 +1,6 @@
 package dev.insight.review.ui
 
+import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextArea
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.fileEditor.FileEditorManager
@@ -18,6 +19,7 @@ import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
+import javax.swing.ScrollPaneConstants
 
 /**
  * A review panel's hub in the editor area, "Diff Review: Views": the review tabs strip, where each tab shows its scope and
@@ -39,6 +41,35 @@ internal class ReviewHubScreen(
         addActionListener { newTab() }
     }
 
+    private val overviewText = JBTextArea().apply {
+        name = "review-hub-summary-text"
+        isEditable = false; lineWrap = true; wrapStyleWord = true
+        isOpaque = false; border = JBUI.Borders.empty(2, 0); font = JBFont.label()
+    }
+
+    /** The selected tab's summary of the whole source, beside the New tab button; hidden until there is one. */
+    internal val overview = JBScrollPane(overviewText).apply {
+        name = "review-hub-summary"
+        border = null; isOpaque = false; viewport.isOpaque = false
+        horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
+        preferredSize = JBUI.size(100, 72)
+        isVisible = false
+    }
+
+    /** Shows [text], the selected tab's ready summary of the whole source; null or blank hides it. */
+    fun showOverview(text: String?) {
+        val shown = text?.trim()?.takeIf { it.isNotEmpty() }
+        if (overviewText.text != (shown ?: "")) {
+            overviewText.text = shown ?: ""
+            overviewText.caretPosition = 0
+        }
+        if (overview.isVisible != (shown != null)) {
+            overview.isVisible = shown != null
+            page.revalidate()
+            page.repaint()
+        }
+    }
+
     /** The page shown in the editor; internal for tests. */
     internal val page: JComponent = JPanel(BorderLayout()).apply {
         border = JBUI.Borders.empty(20, 28)
@@ -49,7 +80,10 @@ internal class ReviewHubScreen(
                 isEditable = false; isFocusable = false; lineWrap = true; wrapStyleWord = true
                 isOpaque = false; border = null; font = JBFont.label(); foreground = UIUtil.getContextHelpForeground()
             })
-            add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply { add(newTabButton) })
+            add(JPanel(BorderLayout(JBUI.scale(12), 0)).apply {
+                add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply { add(newTabButton) }, BorderLayout.WEST)
+                add(overview, BorderLayout.CENTER)
+            })
         }, BorderLayout.NORTH)
         add(tabsHost, BorderLayout.CENTER)
     }

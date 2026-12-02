@@ -76,7 +76,7 @@ class CanvasChatActivationPlatformTest : FileEditorManagerTestCase() {
             project.messageBus.syncPublisher(ToolWindowManagerListener.TOPIC).toolWindowShown(window)
             assertTrue("A later ordinary window show must open the hub", manager.isFileOpen(hub.file))
             assertFalse(manager.isFileOpen(chat))
-            assertEquals("An ordinary window show keeps the side panel open", 0, hidden)
+            assertEquals("An ordinary window show hides the side panel again", 1, hidden)
 
             // The Open chat tile selects its tab and shows its chat in the window, which stays open.
             originalTab.tileGrid.click("chat")
@@ -85,7 +85,7 @@ class CanvasChatActivationPlatformTest : FileEditorManagerTestCase() {
                 assertNotNull("Tool window activation must be pending", activation)
                 activation!!.run()
             }
-            assertEquals("Opening the chat keeps the window open", 0, hidden)
+            assertEquals("Opening the chat keeps the window open", 1, hidden)
             assertTrue(descendants(panel).any { it === originalTab.chat })
         } finally {
             Disposer.dispose(panel as com.intellij.openapi.Disposable)

@@ -968,6 +968,43 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
         }
     }
 
+    fun testHeaderControlFontsAreScaledByTwentyPercent() {
+        fun descendants(root: Container): List<Component> = root.components.flatMap {
+            listOf(it) + ((it as? Container)?.let(::descendants) ?: emptyList())
+        }
+        val wall = DiffsWallView(
+            { _, _ -> }, {}, project = project,
+            review = WallReviewSupport({ false }, { _, _ -> }),
+        )
+        try {
+            val files = listOf(ReviewFile("src/A.kt", "/repo/src/A.kt", "old\n", "modified", "@@ -1 +1 @@\n-old\n+new\n", "1"))
+            wall.show(DiffsWallContent(WallScope(null, "All changes"), files))
+            val pane = JScrollPane(wall.card).apply { setSize(1200, 800); relayout(this) }
+            val smallSize = com.intellij.util.ui.JBFont.small().size2D
+
+            val header = (wall.card as WallView.Card).header
+            val headerLabel = descendants(header).filterIsInstance<JLabel>().first { it.text.startsWith("Diffs wall") }
+            assertEquals(smallSize, headerLabel.font.size2D, 0.01f)
+
+            val zoomLabel = descendants(header).filterIsInstance<JLabel>().single { it.name == "diffs-wall-zoom" }
+            assertEquals(smallSize * 1.2f, zoomLabel.font.size2D, 0.05f)
+
+            val links = descendants(header).filterIsInstance<ActionLink>()
+            assertTrue(links.isNotEmpty())
+            links.forEach { link ->
+                assertEquals("${link.name ?: link.text} font size", smallSize * 1.2f, link.font.size2D, 0.05f)
+            }
+
+            val titleFont = wall.view.headerFont()
+            val cardControlFont = wall.view.cardHeaderControlFont()
+            assertEquals(titleFont.size2D * 1.08f, cardControlFont.size2D, 0.05f)
+            val block = wall.view.blocks.single()
+            assertTrue(block.metrics.headerHeight >= pane.getFontMetrics(cardControlFont).height)
+        } finally {
+            Disposer.dispose(wall)
+        }
+    }
+
     private fun relayout(component: Container) {
         component.doLayout()
         component.components.filterIsInstance<Container>().forEach(::relayout)

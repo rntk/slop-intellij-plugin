@@ -516,7 +516,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             manager.closeFile(panel.hub.file)
             project.messageBus.syncPublisher(com.intellij.openapi.wm.ex.ToolWindowManagerListener.TOPIC).toolWindowShown(shownWindow())
             assertTrue("Showing the tool window opens the hub", manager.isFileOpen(panel.hub.file))
-            assertEquals("Showing the tool window keeps it open", 0, hidden)
+            assertEquals("The side panel stays hidden until a chat is opened", 1, hidden)
             assertFalse(manager.isFileOpen(first.canvasFile))
             panel.start.continueButton.doClick()
             assertFalse("Continue opens the hub, not a view", manager.isFileOpen(first.canvasFile))
@@ -544,7 +544,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             project.messageBus.syncPublisher(com.intellij.openapi.wm.ex.ToolWindowManagerListener.TOPIC).toolWindowShown(shownWindow())
             assertTrue("Showing the Diff Review tool window must reopen a closed hub", manager.isFileOpen(panel.hub.file))
             assertFalse(manager.isFileOpen(first.canvasFile))
-            assertEquals(0, hidden)
+            assertEquals(2, hidden)
             openCanvasButton.doClick()
             assertTrue(manager.isFileOpen(first.canvasFile))
 

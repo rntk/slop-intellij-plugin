@@ -196,18 +196,18 @@ internal class WallView(
     private val zoomLabel = JLabel("100%").apply {
         name = "${labels.id}-zoom"
         foreground = ColorUtil.withAlpha(UIUtil.getContextHelpForeground(), 0.8)
-        font = JBFont.small()
+        font = headerControlFont()
         toolTipText = "Zoom; click for 100% (${WALL_MENU_KEY}0)"
         cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
         addMouseListener(object : MouseAdapter() {
             override fun mouseClicked(e: MouseEvent) { zoomTo(1.0) }
         })
     }
-    private val allLink = ActionLink(labels.showAll) { showAll() }.apply { font = JBFont.small() }
+    private val allLink = ActionLink(labels.showAll) { showAll() }.apply { font = headerControlFont() }
     /** Unfolds the wall's own chat about all its files; there only with [chats]. */
     private val canvasChatLink = ActionLink(labels.canvasChatLink) { toggleCanvasChat() }.apply {
         name = "${labels.id}-canvas-chat-link"
-        font = JBFont.small()
+        font = headerControlFont()
         toolTipText = labels.canvasChatLinkTooltip
         isVisible = chats != null
     }
@@ -217,7 +217,7 @@ internal class WallView(
     /** Switches between the cards and the skim column. */
     private val modeLink = ActionLink(modeLinkText()) { switchMode(if (mode == WallMode.SKIM) WallMode.CARDS else WallMode.SKIM) }.apply {
         name = "${labels.id}-mode"
-        font = JBFont.small()
+        font = headerControlFont()
         toolTipText = modeLinkTooltip()
     }
     /** Filters the wall to unviewed files when [review] is available. */
@@ -225,27 +225,27 @@ internal class WallView(
         private set
     private val unviewedLink = ActionLink(unviewedLinkText()) { setShowOnlyUnviewed(!showOnlyUnviewed) }.apply {
         name = "${labels.id}-unviewed"
-        font = JBFont.small()
+        font = headerControlFont()
         toolTipText = unviewedLinkTooltip()
         isVisible = review != null
     }
     /** Marks every reviewable file on the wall viewed, or unviewed when all are already viewed. */
     private val markAllViewedLink = ActionLink("Mark all viewed") { toggleAllViewed() }.apply {
         name = "${labels.id}-mark-all-viewed"
-        font = JBFont.small()
+        font = headerControlFont()
         toolTipText = "Mark all files on this wall as viewed"
         isVisible = false
     }
     /** Shows the summary of every file that has one above its rows, or hides them again; never asks for new summaries. */
     private val summariesLink = ActionLink("Summaries") { toggleAllSummaries() }.apply {
         name = "${labels.id}-summaries"
-        font = JBFont.small()
+        font = headerControlFont()
         isVisible = false
     }
     /** Loads the next chunk of files when a large wall is chunked. */
     private val loadMoreLink = ActionLink("") { loadMore() }.apply {
         name = "${labels.id}-load-more"
-        font = JBFont.small()
+        font = headerControlFont()
         isVisible = false
     }
     private val surface = Surface()
@@ -991,14 +991,23 @@ internal class WallView(
 
     private fun textFont(): Font = scheme().let { it.getFont(EditorFontType.PLAIN).deriveFont(it.editorFontSize2D) }
 
-    private fun headerFont(): Font = textFont().let { it.deriveFont(it.size2D * 0.92f) }
+    internal fun headerFont(): Font = textFont().let { it.deriveFont(it.size2D * CARD_HEADER_SCALE) }
+
+    internal fun cardHeaderControlFont(): Font = headerFont().let { it.deriveFont(it.size2D * CARD_HEADER_CONTROL_SCALE) }
 
     /** Measures at 100%. */
     private fun metrics(): WallMetrics {
         val text = surface.getFontMetrics(textFont())
         val header = surface.getFontMetrics(headerFont())
+        val headerControls = surface.getFontMetrics(cardHeaderControlFont())
         val padding = JBUI.scale(6)
-        return WallMetrics(text.charWidth('m'), text.height, header.height + 2 * padding, padding, JBUI.scale(24))
+        return WallMetrics(
+            text.charWidth('m'),
+            text.height,
+            maxOf(header.height, headerControls.height) + 2 * padding,
+            padding,
+            JBUI.scale(24),
+        )
     }
 
     private val gap: Int get() = JBUI.scale(24)
@@ -3095,7 +3104,8 @@ internal class WallView(
                 sketch(g2, " " + title, pad - metrics.charWidth * z, top + (headerHeight / 4).roundToInt(), (headerHeight / 2).roundToInt())
                 return
             }
-            g2.font = headerFont().let { it.deriveFont(it.size2D * z.toFloat()) }
+            val titleFont = headerFont().let { it.deriveFont(it.size2D * z.toFloat()) }
+            g2.font = titleFont
             val fm = g2.fontMetrics
             val baseline = (top + (headerHeight - fm.height) / 2 + fm.ascent + JBUI.scale(1) * z).toFloat()
             var x = pad.toFloat()
@@ -3111,32 +3121,32 @@ internal class WallView(
                 g2.drawString(block.stats, x, baseline)
                 x += fm.stringWidth(block.stats) + fm.charWidth(' ') * 2
             }
-            g2.font = g2.font.deriveFont(g2.font.size2D * 0.9f)
-            val small = g2.fontMetrics
+            g2.font = cardHeaderControlFont().let { it.deriveFont(it.size2D * z.toFloat()) }
+            val controlFm = g2.fontMetrics
             val link = JBUI.CurrentTheme.Link.Foreground.ENABLED
             val quiet = ColorUtil.withAlpha(muted, 0.7)
             if (canCompact()) {
                 val word = compactText()
                 g2.color = if (isCompact || isFolded) link else quiet
                 g2.drawString(word, x, baseline)
-                toggle = Rectangle(x.toInt() - JBUI.scale(2), top, small.stringWidth(word) + JBUI.scale(4), headerHeight.roundToInt())
-                x += small.stringWidth(word) + small.charWidth(' ') * 2
+                toggle = Rectangle(x.toInt() - JBUI.scale(2), top, controlFm.stringWidth(word) + JBUI.scale(4), headerHeight.roundToInt())
+                x += controlFm.stringWidth(word) + controlFm.charWidth(' ') * 2
             }
             // A file with a summary has one to show; without one, the switch asks for it when the wall can.
             if (hasSummary(block.path)) {
                 g2.color = if (showsSummary) link else quiet
                 g2.drawString(SUMMARY, x, baseline)
-                summaryToggle = Rectangle(x.toInt() - JBUI.scale(2), top, small.stringWidth(SUMMARY) + JBUI.scale(4), headerHeight.roundToInt())
-                x += small.stringWidth(SUMMARY) + small.charWidth(' ') * 2
+                summaryToggle = Rectangle(x.toInt() - JBUI.scale(2), top, controlFm.stringWidth(SUMMARY) + JBUI.scale(4), headerHeight.roundToInt())
+                x += controlFm.stringWidth(SUMMARY) + controlFm.charWidth(' ') * 2
             }
             if (canReview(block.path)) {
                 g2.color = if (isViewed) link else quiet
                 g2.drawString(VIEWED, x, baseline)
-                viewedToggle = Rectangle(x.toInt() - JBUI.scale(2), top, small.stringWidth(VIEWED) + JBUI.scale(4), headerHeight.roundToInt())
-                x += small.stringWidth(VIEWED) + small.charWidth(' ') * 2
+                viewedToggle = Rectangle(x.toInt() - JBUI.scale(2), top, controlFm.stringWidth(VIEWED) + JBUI.scale(4), headerHeight.roundToInt())
+                x += controlFm.stringWidth(VIEWED) + controlFm.charWidth(' ') * 2
             }
             // The menu sits at the header's right end, where the title cannot push it away.
-            val menuWidth = small.stringWidth(MENU) + JBUI.scale(8)
+            val menuWidth = controlFm.stringWidth(MENU) + JBUI.scale(8)
             val menuX = (blockWidth * z - pad).toFloat() - menuWidth
             if (menuX >= x) {
                 g2.color = quiet
@@ -3145,6 +3155,8 @@ internal class WallView(
             }
             // The skim column says where the file sits in it, so a long read keeps its bearings.
             if (skim) {
+                g2.font = titleFont.deriveFont(titleFont.size2D * CARD_HEADER_QUIET_SCALE)
+                val small = g2.fontMetrics
                 val place = "${views.indexOf(this@BlockView) + 1} / ${views.size}"
                 val placeX = (if (menuToggle != null) menuX else (blockWidth * z - pad).toFloat()) - small.stringWidth(place) - small.charWidth(' ') * 2
                 if (placeX >= x) {
@@ -3312,6 +3324,10 @@ internal class WallView(
     }
 
     private companion object {
+        const val HEADER_CONTROL_FONT_SCALE = 1.2f
+        const val CARD_HEADER_SCALE = 0.92f
+        const val CARD_HEADER_QUIET_SCALE = 0.9f
+        const val CARD_HEADER_CONTROL_SCALE = CARD_HEADER_QUIET_SCALE * HEADER_CONTROL_FONT_SCALE
         val CHAT_TAB_WIDTH = JBUI.scale(18)
         val CHAT_TAB_HEIGHT = JBUI.scale(60)
         const val MIN_TAB_FONT_SIZE = 7f
@@ -3330,6 +3346,8 @@ internal class WallView(
         const val SUMMARY = "Summary"
         const val VIEWED = "Viewed"
         const val MENU = "..."
+
+        fun headerControlFont(): Font = JBFont.small().let { it.deriveFont(it.size2D * HEADER_CONTROL_FONT_SCALE) }
 
         /** The scheme's diff colour softened toward the background, so dozens of tinted blocks stay calm. */
         fun tint(scheme: EditorColorsScheme, key: TextAttributesKey, fallback: Color, background: Color): Color =

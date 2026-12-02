@@ -273,9 +273,20 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         if (!disposed) tileTimer.restart()
     }
 
+    /** The ready summary of the whole source, or null while none is written or restored. */
+    internal fun overviewSummary(): String? {
+        val summaries = state.summaries.reading
+        val root = summaries.tree.nodes.firstOrNull() ?: return null
+        return summaries.text(root.id)?.takeIf { it.isNotBlank() }
+    }
+
+    /** Told the tab's [overviewSummary] whenever the tiles refresh; the hub shows the selected tab's. */
+    var onOverviewChanged: (String?) -> Unit = {}
+
     /** Sets every tile's stats now; they read values in memory only (EDT). Internal for tests. */
     internal fun refreshTiles() {
         if (disposed) return
+        onOverviewChanged(overviewSummary())
         val grid = tileGrid
         grid.setStats(SOURCE_TILE, sourceStats())
         views.forEach { grid.setStats(viewTileId(it.key), it.stats()) }
@@ -763,6 +774,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         onCanvasSelected = {}
         onOpenSource = {}
         onOpenChat = {}
+        onOverviewChanged = {}
         tileTimer.stop()
         canvasTimer.stop()
         canvas.onPageFocused = {}

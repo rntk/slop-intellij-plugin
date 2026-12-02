@@ -102,7 +102,7 @@ class CodeReviewToolWindowFactory : ToolWindowFactory, DumbAware {
 
 /**
  * Passes the Code Review panel to [action], creating it without showing the tool window: the review opens in the editor area,
- * and the side panel hosts the selected chat. Should the window have no panel yet, it is activated to create one.
+ * and the side panel shows only once a chat is opened. Should the window have no panel yet, it is activated, which opens the hub.
  */
 private fun withCodeReviewPanel(project: Project, action: (CodeReviewPanel) -> Unit) {
     val window = ToolWindowManager.getInstance(project).getToolWindow(CODE_REVIEW_TOOL_WINDOW) ?: return

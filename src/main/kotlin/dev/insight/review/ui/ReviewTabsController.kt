@@ -36,7 +36,8 @@ import javax.swing.tree.DefaultMutableTreeNode
 /**
  * The review tabs of a panel: adding, renaming, selecting and closing them, To Chat, and the navigation between the hub, the
  * Start page and the tool window. The tabs strip lives on the [hub] in the editor area; the tool window ([pages]) holds only
- * the selected tab's chat. Showing the tool window from its stripe button also opens the hub. [create] makes a tab for a scope (null: everything)
+ * the selected tab's chat and stays hidden until the chat is asked for. Showing the tool window any other way, such as with
+ * its stripe button, opens the hub instead and hides the window again. [create] makes a tab for a scope (null: everything)
  * and chat focus; [prepare] brings a new tab up to date with the panel's snapshot.
  */
 internal class ReviewTabsController<T : ReviewTab<*, *>>(
@@ -90,6 +91,7 @@ internal class ReviewTabsController<T : ReviewTab<*, *>>(
         tabs.addListener(object : TabsListener {
             override fun selectionChanged(oldSelection: TabInfo?, newSelection: TabInfo?) {
                 showSelectedChat()
+                hub.showOverview(tabOf(newSelection)?.overviewSummary())
                 tabOf(newSelection)?.highlight(selectedPaths().toSet())
             }
         }, this)
@@ -112,7 +114,9 @@ internal class ReviewTabsController<T : ReviewTab<*, *>>(
         project.messageBus.connect(this).subscribe(ToolWindowManagerListener.TOPIC, object : ToolWindowManagerListener {
             override fun toolWindowShown(toolWindow: ToolWindow) {
                 if (toolWindow.id != toolWindowId || disposed || selectingFromCanvas || chatActivations > 0) return
+                // Not a request for the chat: the stripe button or the Tools action leads to the hub, and the panel stays hidden.
                 if (readyToOpenCanvas) openDefault(true)
+                toolWindow.hide()
             }
         })
         if (!readyToOpenCanvas) {
@@ -166,7 +170,7 @@ internal class ReviewTabsController<T : ReviewTab<*, *>>(
         activateChat()
     }
 
-    /** Activates the selected tab's chat while preserving the open editor view. */
+    /** Activates the tool window to show the selected tab's chat, which the shown-window listener leaves open. */
     private fun activateChat() {
         ToolWindowManager.getInstance(project).getToolWindow(toolWindowId)?.let { window ->
             // Activation may show the window asynchronously, after the tab-selection guard has been released.
@@ -206,6 +210,7 @@ internal class ReviewTabsController<T : ReviewTab<*, *>>(
         tab.rename(name)
         tab.onOpenSource = { start?.open(true) }
         tab.onOpenChat = { showChat(tab) }
+        tab.onOverviewChanged = { text -> if (!disposed && tabs.selectedInfo?.component === tab) hub.showOverview(text) }
         tab.onCanvasSelected = {
             if (!disposed && tab in reviewTabs && tabs.selectedInfo !== info) {
                 selectingFromCanvas = true
