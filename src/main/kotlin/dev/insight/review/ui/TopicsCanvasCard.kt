@@ -42,7 +42,12 @@ internal data class TopicsCardLabels(
     val singular: String = "topic",
     val plural: String = "topics",
     val closeText: String = "Remove change topics",
-)
+    /** Entries of the card, such as "file" or "site"; summaries and source previews are offered only for files. */
+    val entry: String = "file",
+    val entries: String = "files",
+) {
+    val forFiles: Boolean get() = entry == "file"
+}
 
 /** Topics presentation and the search, trace and reading state retained across card rebuilds. */
 internal class TopicsCanvasCard(
@@ -54,6 +59,7 @@ internal class TopicsCanvasCard(
     private val canvasActions: TopicsCanvasActions,
     private val project: Project? = null,
     private val labels: TopicsCardLabels = TopicsCardLabels(vocabulary.topicsTitle, vocabulary.topicsTooltip),
+    private val stickHeadersToBodyViewport: Boolean = false,
 ) : Disposable {
     val view = ChangeTopicsViewState(vocabulary.foldLargeTopics, reviewed)
     var scroll = 0
@@ -68,9 +74,9 @@ internal class TopicsCanvasCard(
 
     /** Search fields stay alive across rebuilds so typing keeps its focus and caret. */
     private val topicSearchField = searchField("topics-topic-search", "Filter ${labels.plural}",
-        "Hide files whose ${labels.singular} does not match the typed words (fuzzy)", { view.topicFilter }) { view.topicFilter = it }
+        "Hide ${labels.entries} whose ${labels.singular} does not match the typed words (fuzzy)", { view.topicFilter }) { view.topicFilter = it }
     private val topicSummarySearchField = searchField("topics-summary-search", "Filter summaries",
-        "Hide files whose name, path or summary does not match the typed words (fuzzy)", { view.summaryFilter }) { view.summaryFilter = it }
+        "Hide ${labels.entries} whose name, path or summary does not match the typed words (fuzzy)", { view.summaryFilter }) { view.summaryFilter = it }
 
     private fun searchField(name: String, empty: String, tooltip: String, get: () -> String, set: (String) -> Unit) =
         SearchTextField(false).apply {
@@ -143,7 +149,7 @@ internal class TopicsCanvasCard(
             }, BorderLayout.CENTER)
             val smallFont = scaledFont(JBFont.small())
             val toggles = buildList<JComponent> {
-                if (hierarchy) add(PillCheckBox(if (vocabulary == ReviewVocabulary.CODE) "Show source" else "Show diffs",
+                if (hierarchy && labels.forFiles) add(PillCheckBox(if (vocabulary == ReviewVocabulary.CODE) "Show source" else "Show diffs",
                     "topics-show-diffs", "Show file previews beside the hierarchy", showHierarchyDiffs).apply {
                     font = smallFont
                     addActionListener { showHierarchyDiffs = isSelected; canvasActions.refresh() }
@@ -164,7 +170,7 @@ internal class TopicsCanvasCard(
                     addActionListener { view.tagsCloud = isSelected; canvasActions.refresh() }
                 })
                 add(PillCheckBox("Show only unviewed", "topics-show-only-unviewed",
-                    "Show only unviewed files and their ${labels.plural}", view.showOnlyUnviewed).apply {
+                    "Show only unviewed ${labels.entries} and their ${labels.plural}", view.showOnlyUnviewed).apply {
                     font = smallFont
                     addActionListener { view.showOnlyUnviewed = isSelected; canvasActions.refresh() }
                 })
@@ -175,8 +181,8 @@ internal class TopicsCanvasCard(
                 add(viewSelector("topics-mode", ChangeTopicsMode.entries, view.mode, 0, smallFont,
                     { when (it) { ChangeTopicsMode.DOCUMENT -> "Document"; ChangeTopicsMode.HIERARCHY -> "Hierarchy"; ChangeTopicsMode.RADAR -> "Radar" } },
                     { when (it) {
-                        ChangeTopicsMode.DOCUMENT -> "Every file in ${labels.singular} order, with its summary and the ${labels.singular} rail"
-                        ChangeTopicsMode.HIERARCHY -> "${labels.plural.replaceFirstChar { ch -> ch.titlecase() }} broad to specific, left to right, with each file's summary"
+                        ChangeTopicsMode.DOCUMENT -> "Every ${labels.entry} in ${labels.singular} order, with its summary and the ${labels.singular} rail"
+                        ChangeTopicsMode.HIERARCHY -> "${labels.plural.replaceFirstChar { ch -> ch.titlecase() }} broad to specific, left to right, with each ${labels.entry}'s summary"
                         ChangeTopicsMode.RADAR -> "How many ${vocabulary.radarLines} the ${labels.plural} at the picked level hold"
                     } }) {
                     view.mode = it; scroll = 0; canvasActions.refresh()
@@ -187,20 +193,20 @@ internal class TopicsCanvasCard(
                     topics.labels.isEmpty() -> "Classify"
                     topics.complete -> "Regenerate"
                     else -> "Continue"
-                }, tooltip = if (topics.complete) "Classify every file again (${labels.command})" else "Give every remaining file a ${labels.singular} (${labels.command})",
+                }, tooltip = if (topics.complete) "Classify every ${labels.entry} again (${labels.command})" else "Give every remaining ${labels.entry} a ${labels.singular} (${labels.command})",
                     primary = true).apply {
                     font = smallFont
                     isEnabled = content.canRun && topics.files.isNotEmpty()
                     addActionListener { topicActions.generateTopics() }
                 })
-                add(PillButton("Fill summaries",
+                if (labels.forFiles) add(PillButton("Fill summaries",
                     tooltip = "Fill missing summaries for every ${labels.singular} and sub${labels.singular}, including folded ${labels.plural}").apply {
                     font = smallFont
                     isEnabled = content.canRun && !generationRunning && outline.nodes.isNotEmpty() && !content.topicSummaries.complete
                     addActionListener { topicActions.fillTopicSummaries() }
                 })
                 val summaries = content.summaries
-                if (summaries.total > 0 && !summaries.complete) add(PillButton(if (summaries.count == 0) "Summarize" else "Continue summaries",
+                if (labels.forFiles && summaries.total > 0 && !summaries.complete) add(PillButton(if (summaries.count == 0) "Summarize" else "Continue summaries",
                     tooltip = vocabulary.topicsSummarizeTooltip).apply {
                     font = smallFont
                     isEnabled = content.canRun
@@ -210,38 +216,49 @@ internal class TopicsCanvasCard(
             }
             add(pillToolbarRow(toggles, views, actions), BorderLayout.WEST)
         }
-        val body = JPanel(BorderLayout()).apply {
-            isOpaque = false
-            border = JBUI.Borders.empty(10, PADDING, 12, PADDING)
+        val noMatches = shown.files.isEmpty() && outline.files.isNotEmpty()
+        val inner = width - scaled(2 * PADDING + 4) - scaled(16)
+        val columns = if (noMatches || radar) null else {
             val panelActions = ChangeTopicActions(openFile = canvasActions.openFile, showDiffCard = sourceActions.showDiffCard, refresh = { canvasActions.refresh() },
                 trace = trace::trace, openNode = canvasActions.openNode, showNode = canvasActions.showNode,
                 review = review.presentation(content.reading, canvasActions.toggleReviewed),
                 entryMenu = entryMenu)
-            val inner = width - scaled(2 * PADDING + 4) - scaled(16)
+            if (hierarchy) ChangeTopicHierarchyPanel(content, view, inner, viewZoom, panelActions, vocabulary)
+            else ChangeTopicsPanel(content, view, inner, viewZoom, panelActions, vocabulary, project)
+        }
+        val body = JPanel(BorderLayout()).apply {
+            isOpaque = false
+            border = JBUI.Borders.empty(10, PADDING, 12, PADDING)
             add(JPanel(VerticalLayout(scaled(8))).apply {
                 isOpaque = false
-                if (shown.files.isEmpty() && outline.files.isNotEmpty()) {
+                if (columns != null) add(columns)
+                else if (noMatches) {
                     val emptyMessage = if (view.showOnlyUnviewed && view.topicFilter.isBlank() && view.summaryFilter.isBlank())
-                        "No unviewed files." else "No files match the search."
+                        "No unviewed ${labels.entries}." else "No ${labels.entries} match the search."
                     add(JLabel(emptyMessage).apply {
                         name = "topics-no-matches"
                         font = scaledFont(JBFont.label()).deriveFont(java.awt.Font.ITALIC); foreground = UIUtil.getContextHelpForeground()
                     })
                 }
-                else if (radar) {
+                else {
                     val chart = topicRadar(shown, view.radarLevel(outline), "Awaiting ${labels.singular}", view.radarSymbols)
                     val status = JLabel(radarStatus(chart, view.radarSeries)).apply {
                         name = "topics-radar-status"
                         font = scaledFont(JBFont.small()); foreground = UIUtil.getContextHelpForeground()
                     }
                     add(status)
-                    add(RadarChartPanel(chart, inner, viewZoom, view.radarLog, canvasActions.openFile, view.radarSeries) { selected ->
+                    val radarIdentity = buildMap {
+                        for (file in shown.files) put("file:${file.path}", "file:${file.path}")
+                        for (node in shown.nodes) put("topic:${node.level}:${node.identity}", ChangeTopicsViewState.identity(node))
+                    }
+                    add(RadarChartPanel(chart, inner, viewZoom, view.radarLog, canvasActions.openFile, view.radarSeries,
+                        axisMenu = entryMenu?.let { menu ->
+                            { axis -> radarIdentity[axis.identity]?.let(menu)?.takeIf { it.componentCount > 0 } }
+                        }) { selected ->
                         view.radarSeries = selected
                         status.text = radarStatus(chart, selected)
                     })
                 }
-                else add(if (hierarchy) ChangeTopicHierarchyPanel(content, view, inner, viewZoom, panelActions, vocabulary)
-                    else ChangeTopicsPanel(content, view, inner, viewZoom, panelActions, vocabulary, project))
             }, BorderLayout.CENTER)
         }
         val search = JPanel(FlowLayout(FlowLayout.RIGHT, scaled(8), 0)).apply {
@@ -263,6 +280,17 @@ internal class TopicsCanvasCard(
             verticalScrollBar.unitIncrement = scaled(16)
             horizontalScrollBar.unitIncrement = scaled(16)
             if (document) installWheelZoom(this)
+            if (stickHeadersToBodyViewport && columns != null) {
+                // Headers move relative to the view as it scrolls, so repaint instead of blitting the old pixels.
+                viewport.scrollMode = JViewport.SIMPLE_SCROLL_MODE
+                viewport.addChangeListener {
+                    val top = SwingUtilities.convertPoint(viewport, 0, 0, columns).y
+                    when (columns) {
+                        is HierarchyColumnsPanel -> columns.updateStickyHeaders(top)
+                        is DocumentColumnsPanel -> columns.updateStickyHeaders(top)
+                    }
+                }
+            }
             // The viewport has no size yet; restore the reading position after layout.
             val restore = scroll
             verticalScrollBar.addAdjustmentListener { if (currentCard === card) scroll = it.value }
@@ -304,7 +332,7 @@ internal class TopicsCanvasCard(
     private fun cardWidth(default: Int) = scaled(default)
     private fun cardBorder() =
         JBUI.Borders.compound(JBUI.Borders.customLine(JBColor.border(), 1), JBUI.Borders.empty(1))
-    private fun files(count: Int) = if (count == 1) "1 file" else "$count files"
+    private fun files(count: Int) = if (count == 1) "1 ${labels.entry}" else "$count ${labels.entries}"
     private fun scaled(value: Int) = zoomScaled(value, 1.0)
     private fun scaledFont(font: java.awt.Font) = font.zoomed(1.0)
 

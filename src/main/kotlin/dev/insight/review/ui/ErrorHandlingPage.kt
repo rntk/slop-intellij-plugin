@@ -31,6 +31,7 @@ import com.intellij.ui.InplaceButton
 import com.intellij.ui.JBColor
 import com.intellij.ui.JBSplitter
 import com.intellij.ui.SimpleTextAttributes
+import com.intellij.ui.awt.RelativePoint
 import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
@@ -44,8 +45,12 @@ import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.components.JBTextField
 import dev.insight.agent.SourceSide
 import dev.insight.codereview.CodeExclusions
+import dev.insight.context.ContextSummaryActions
+import dev.insight.context.ReviewDestination
 import dev.insight.decisions.DecisionFn
 import dev.insight.decisions.configuredDecisions
+import dev.insight.llm.CompletionFn
+import dev.insight.settings.ChatSettings
 import dev.insight.review.errors.ErrorHandlingRanker
 import dev.insight.review.errors.ErrorRankingCache
 import dev.insight.review.errors.RankCase
@@ -68,6 +73,7 @@ import dev.insight.review.PatchSource
 import dev.insight.review.ReviewCodeLocation
 import dev.insight.review.ReviewCodeNavigation
 import dev.insight.review.ReviewSource
+import dev.insight.review.SummaryNode
 import dev.insight.review.errors.ErrorDirectoryNode
 import dev.insight.review.errors.ErrorFileNode
 import dev.insight.review.errors.ErrorHandlingKind
@@ -134,6 +140,11 @@ internal class ErrorHandlingPage(
     private val onClose: () -> Unit,
     private val onOpenInEditor: (path: String, line: Int) -> Unit,
     private val decisions: suspend () -> DecisionFn? = { configuredDecisions() },
+    completion: suspend () -> CompletionFn? = { ChatSettings.getInstance().deferredCompletion() },
+    private val openOnCanvas: ((SummaryNode) -> Unit)? = null,
+    private val openOnWall: ((List<ReviewSource>, String) -> Unit)? = null,
+    private val reviewDestinations: () -> Map<ReviewDestination, () -> Unit> = { emptyMap() },
+    private val summaryActions: ContextSummaryActions? = null,
 ) : Disposable {
 
     /** Marker card class so [NoteCanvas] gives this splitter page the full viewport without outer scrollbars. */
@@ -416,6 +427,17 @@ internal class ErrorHandlingPage(
         addChangeListener { onLeftTabChanged() }
     }
 
+    // Topics tab: the model classifies each site in the current filter into a hierarchical topic.
+    internal val topicsTab = ErrorTopicsTab(
+        project, onOpenInEditor, ::revealSite, completion,
+        openOnCanvas = openOnCanvas,
+        openOnWall = openOnWall,
+        reviewDestinations = reviewDestinations,
+        summaryActions = summaryActions,
+    )
+
+    internal val mainTabs = JBTabbedPane().apply { name = "error-handling-main-tabs" }
+
     val card: JPanel = Card().apply {
         name = "error-handling"
         preferredSize = Dimension(JBUI.scale(720), JBUI.scale(480))
@@ -434,7 +456,27 @@ internal class ErrorHandlingPage(
             firstComponent = leftColumn
             secondComponent = rightColumn
         }
-        add(splitter, BorderLayout.CENTER)
+        mainTabs.addTab("Occurrences", splitter)
+        mainTabs.addTab("Topics", topicsTab.component)
+        mainTabs.addChangeListener { syncTopics() }
+        add(mainTabs, BorderLayout.CENTER)
+    }
+
+    internal fun isTopicsActive(): Boolean = mainTabs.selectedComponent === topicsTab.component
+
+    /** Passes the scan and the current filters to the Topics tab while it is shown. */
+    private fun syncTopics() {
+        if (!isTopicsActive()) return
+        val ready = content?.result as? ErrorHandlingResult.Ready
+        topicsTab.update(ready?.report?.filtered(ignore = activeIgnore), baseFilteredReport(), content?.files.orEmpty())
+    }
+
+    /** Shows the occurrence at [path] and [range] in the Occurrences tab, when the current filters list it. */
+    private fun revealSite(path: String, range: ErrorHandlingRange) {
+        mainTabs.selectedIndex = 0
+        if (isAskActive()) leftTabs.selectedComponent = allTab
+        val index = flatItems.indexOfFirst { it.file.path == path && it.range == range }
+        if (index >= 0) selectFlatIndex(index, syncTree = true)
     }
 
     private fun buildHeader(): JComponent = JPanel(BorderLayout(0, JBUI.scale(4))).apply {
@@ -685,6 +727,7 @@ internal class ErrorHandlingPage(
                 rebuildTreeAndSelection()
             }
         }
+        syncTopics()
     }
 
     internal fun currentItem(): RangeItem? = flatItems.getOrNull(selectedIndex)
@@ -804,23 +847,42 @@ internal class ErrorHandlingPage(
     private fun showTreeContextMenu(e: MouseEvent) {
         val path = tree.getPathForLocation(e.x, e.y) ?: return
         tree.selectionPath = path
-        val node = path.lastPathComponent as? DefaultMutableTreeNode ?: return
+        treeContextMenu(path, RelativePoint(tree, e.point))?.show(tree, e.x, e.y)
+    }
+
+    internal fun treeContextMenu(path: TreePath, at: RelativePoint? = null): JPopupMenu? {
+        val node = path.lastPathComponent as? DefaultMutableTreeNode ?: return null
         val menu = JPopupMenu()
+        fun addContext(file: FileErrorHandling, occurrence: ErrorHandlingRange? = null) {
+            val source = content?.files?.firstOrNull { it.path == file.path } ?: return
+            addSummaryContextItem(
+                menu, project, fileContextNode(source, occurrence?.let { it.startLine..it.endLine }), listOf(source),
+                openOnCanvas = openOnCanvas,
+                openOnWall = openOnWall,
+                reviewDestinations = reviewDestinations(),
+                summaryActions = summaryActions,
+                at = at,
+                occurrence = occurrence,
+            )
+        }
         when (val obj = node.userObject) {
             is ErrorDirectoryNode -> {
-                if (obj.fullPath.isEmpty()) return
+                if (obj.fullPath.isEmpty()) return null
                 menu.add(JMenuItem("Ignore folder \"${obj.label}\"").apply {
                     addActionListener { appendIgnorePattern(CodeExclusions.exact(obj.fullPath, directory = true)) }
                 })
             }
             is ErrorFileNode -> {
+                addContext(obj.file)
+                if (menu.componentCount > 0) menu.addSeparator()
                 menu.add(JMenuItem("Ignore file \"${obj.label}\"").apply {
                     addActionListener { appendIgnorePattern(CodeExclusions.exact(obj.file.path, directory = false)) }
                 })
             }
-            else -> return
+            is RangeItem -> addContext(obj.file, obj.range)
+            else -> return null
         }
-        menu.show(tree, e.x, e.y)
+        return menu.takeIf { it.componentCount > 0 }
     }
 
     /** The scan result narrowed by the ignore list, kind, and changed-lines filters, or null before the scan is ready. */
@@ -849,6 +911,7 @@ internal class ErrorHandlingPage(
     }
 
     private fun rebuildTreeAndSelection() {
+        syncTopics()
         val cardContent = content ?: return updateRankingStatus()
         val ready = cardContent.result as? ErrorHandlingResult.Ready ?: return updateRankingStatus()
         val changedOnly = cardContent.isDiff && changedOnlyCheckBox.isSelected
@@ -1285,6 +1348,7 @@ internal class ErrorHandlingPage(
     }
 
     override fun dispose() {
+        Disposer.dispose(topicsTab)
         rankingRun++
         if (rankingScope.isInitialized()) rankingScope.value.cancel()
         releaseViewer()

@@ -4,7 +4,11 @@ The Errors handling flow surfaces error-related constructs found in the files of
 
 When there are many occurrences, the page's Ask tab narrows them: the user asks a yes/no question, each occurrence is judged against it by the Decisions API, and a threshold filters the list. Answers are cached per question, so moving the threshold or revisiting a question needs no new requests.
 
+The page's Topics tab classifies the occurrences in the current filter with the same pipeline and views as the Code Review Topics view, treating each occurrence instead of each file as an entry. The model sees the occurrence with surrounding code and may read and list project files for more context; it returns a hierarchical topic (how the failure is handled, then which failure) and a short reason shown as the occurrence's summary. Topics and sites in the Topics tab offer the [Context picker](context-picker.md) (for example, to open on the [Diffs wall](diffs-wall.md) or Code wall, in a [canvas session](canvas-session.md), or in editors).
+
 The page's header also includes a gitignore-style Ignore list (and right-click shortcuts in the tree) to hide matching test files, folders, or modules from the tree and skip them when ranking with the Decisions API.
+
+In **Occurrences**, right-click a file or an occurrence and choose **Context…**. An occurrence opens the picker with its lines selected so you can jump directly to the relevant code.
 
 The page is the best starting point for understanding how results are presented and explored. The analyzer and shared model describe how findings are produced and represented; the review tab connects analysis to the page.
 
@@ -12,5 +16,6 @@ The page is the best starting point for understanding how results are presented 
 - [Analyzer](../src/main/kotlin/dev/insight/review/errors/ErrorHandlingAnalyzer.kt)
 - [Finding model](../src/main/kotlin/dev/insight/review/errors/ErrorHandlingModel.kt)
 - [Question ranking](../src/main/kotlin/dev/insight/review/errors/ErrorHandlingRanking.kt)
+- [Occurrence topics](../src/main/kotlin/dev/insight/review/errors/ErrorHandlingTopics.kt)
 - [Review tab integration](../src/main/kotlin/dev/insight/review/ui/ReviewTab.kt)
 

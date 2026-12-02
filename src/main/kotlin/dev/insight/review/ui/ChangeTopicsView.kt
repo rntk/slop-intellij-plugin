@@ -1,9 +1,12 @@
 package dev.insight.review.ui
 
+import dev.insight.agent.SourceSide
 import dev.insight.review.PatchSource
 import com.intellij.ide.ui.UISettings
 import dev.insight.diff.ReviewFile
 import dev.insight.review.RadarSeries
+import dev.insight.review.errors.ErrorHandlingSide
+import dev.insight.review.errors.ErrorSiteSource
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.diff.DiffColors
 import com.intellij.openapi.editor.colors.EditorColorsManager
@@ -643,6 +646,14 @@ internal abstract class DocumentColumnsPanel(
                 add(JLabel("… ${patch.hiddenLines} more lines").apply { font = font(JBFont.small()); foreground = help })
                 add(ActionLink("View full diff") { openFile(file) }.apply { font = font(JBFont.small()) })
             }, BorderLayout.SOUTH)
+        } else if (file is ErrorSiteSource) {
+            val side = if (file.sourceFile is PatchSource) {
+                if (file.range.side == ErrorHandlingSide.BEFORE) SourceSide.BEFORE else SourceSide.AFTER
+            } else SourceSide.CURRENT
+            val sourceView = SourceTextView(file.text, 0, zoom, firstLine = file.firstLine).apply {
+                enableNavigation(project, file.file.path, file.fileText ?: file.text, file.absolutePath, side, file.sourceFile as? ReviewFile)
+            }
+            add(scrollableSource(sourceView, inner), BorderLayout.CENTER)
         } else add(scrollableSource(SourceTextView(file.text, 0, zoom).apply { enableNavigation(project, file) }, inner), BorderLayout.CENTER)
         preferredSize = Dimension(width, preferredSize.height)
     }
@@ -927,10 +938,16 @@ internal class ChangeTopicsPanel(
             state.documentFiles = next
             actions.refresh()
         }
-        // A rail card is a topic's entry: it offers the same actions as the topic in the hierarchy.
+        // A rail card, file section, or margin note offers the same entry actions as the hierarchy.
         for (component in components) {
-            val node = component.name?.takeIf { it.startsWith("topic:") }?.let { nodesByKey[it.removePrefix("topic:")] }
-            if (node != null && component is JComponent) actions.installEntryMenu(component, ChangeTopicsViewState.identity(node))
+            val name = component.name ?: continue
+            val identity = when {
+                name.startsWith("topic:") -> nodesByKey[name.removePrefix("topic:")]?.let(ChangeTopicsViewState::identity)
+                name.startsWith("file:") -> name
+                name.startsWith("summary:") -> "file:${name.removePrefix("summary:")}"
+                else -> null
+            }
+            if (identity != null && component is JComponent) actions.installEntryMenu(component, identity)
         }
     }
 

@@ -4,6 +4,8 @@ import com.intellij.openapi.editor.colors.EditorColorsManager
 import com.intellij.ide.ui.UISettings
 import com.intellij.openapi.editor.colors.EditorFontType
 import com.intellij.openapi.project.Project
+import dev.insight.agent.SourceSide
+import dev.insight.diff.ReviewFile
 import dev.insight.review.ReviewCodeLocation
 import dev.insight.review.ReviewCodeNavigation
 import dev.insight.review.ReviewSource
@@ -105,13 +107,24 @@ internal class SourceTextView(
         if (y < pad || y >= pad + lineCount * lineHeight) null else firstLine + (y - pad) / lineHeight
 
     fun enableNavigation(project: Project?, source: ReviewSource) {
+        enableNavigation(project, source.path, source.text, source.absolutePath)
+    }
+
+    fun enableNavigation(
+        project: Project?,
+        path: String,
+        fullText: String?,
+        absolutePath: String?,
+        side: SourceSide = SourceSide.CURRENT,
+        reviewFile: ReviewFile? = null,
+    ) {
         ReviewCodeNavigation.install(this, project) { point ->
             val row = lineAt(point.y)
             val column = row?.let {
                 ReviewCodeNavigation.columnAt(line(it - firstLine), point.x - numberWidth - 3 * pad, metrics::stringWidth)
             }
-            if (row == null || column == null || source.text == null) null
-            else ReviewCodeLocation(source.path, source.text!!, row, column, source.absolutePath)
+            if (row == null || column == null || fullText == null) null
+            else ReviewCodeLocation(path, fullText, row, column, absolutePath, side, reviewFile)
         }
     }
 

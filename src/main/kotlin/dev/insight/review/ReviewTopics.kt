@@ -156,8 +156,13 @@ class ReviewTopicGenerator internal constructor(
     maxContextChars: Int = 48_000,
     /** Input allowance for the actual output budget, recalculated after truncation. */
     private val contextCharsForOutput: (Int) -> Int = { maxContextChars },
+    /** Tools offered beside [readTool] when the evidence is cut, such as project file listing and reading. */
+    extraTools: List<ChatTool> = emptyList(),
+    private val maxToolRounds: Int = 100,
 ) {
-    init { require(patchChars > 0 && attempts > 0 && concurrency > 0) }
+    private val tools = listOfNotNull(readTool) + extraTools
+
+    init { require(patchChars > 0 && attempts > 0 && concurrency > 0 && maxToolRounds >= 0) }
 
     suspend fun run(
         start: ReviewTopics,
@@ -165,6 +170,8 @@ class ReviewTopicGenerator internal constructor(
         save: suspend (String, String) -> ReviewTopics,
         onToolCall: suspend (ToolCallEvent) -> Unit = {},
         onProgress: suspend (Int, Int) -> Unit = { _, _ -> },
+        /** Every accepted answer with its file path, before the topic is saved; lets callers keep fields beside the topic. */
+        onAnswer: suspend (String, JsonObject) -> Unit = { _, _ -> },
     ): ReviewTopicsRun {
         var current = start
         val requests = AtomicInteger()
@@ -176,9 +183,10 @@ class ReviewTopicGenerator internal constructor(
             // The topics saved so far, including the vocabulary this file's requests offer.
             val seen = mutex.withLock { current }
             if (file.path in seen.labels) return
-            val topic = classify(file, seen, focus, counted, onToolCall, error) ?: return
+            val (topic, answer) = classify(file, seen, focus, counted, onToolCall, error) ?: return
             // Save outside the retry handler: stale snapshots must terminate the run immediately.
             mutex.withLock {
+                onAnswer(file.path, answer)
                 current = save(file.path, topic)
                 onProgress(current.labels.size, current.files.size)
             }
@@ -188,7 +196,7 @@ class ReviewTopicGenerator internal constructor(
         return ReviewTopicsRun(current, requests.get(), error.get().takeUnless { current.complete })
     }
 
-    /** The topic of [file], or null once its attempts are spent; [error] keeps the last failure. */
+    /** The topic of [file] with the answer it came from, or null once its attempts are spent; [error] keeps the last failure. */
     private suspend fun classify(
         file: ReviewSource,
         seen: ReviewTopics,
@@ -196,7 +204,7 @@ class ReviewTopicGenerator internal constructor(
         counted: CompletionFn,
         onToolCall: suspend (ToolCallEvent) -> Unit,
         error: AtomicReference<String?>,
-    ): String? {
+    ): Pair<String, JsonObject>? {
         // The output allowance includes reasoning, even though the final label is tiny.
         // Keep the raised budget across retries instead of restarting at the original limit.
         var outputBudget = dev.insight.llm.DEFAULT_OUTPUT_TOKENS
@@ -211,15 +219,15 @@ class ReviewTopicGenerator internal constructor(
                 val budgeted: CompletionFn = { request ->
                     counted(request.copy(maxTokens = outputBudget))
                 }
-                val answer = if (shown.cut && readTool != null) {
-                    val reply = ToolChatRunner(budgeted, listOf(readTool), maxToolRounds = 100,
+                val answer = if (shown.cut && tools.isNotEmpty()) {
+                    val reply = ToolChatRunner(budgeted, tools, maxToolRounds = maxToolRounds,
                         maxContextChars = contextCharsForOutput(outputBudget), evictionTarget = 0.75)
                         .run(listOf(LlmMessage.system(system), LlmMessage.user(user)), onToolCall)
                     parseJsonObjectLeniently(reply.reply) ?: throw
                         if (reply.finishReason == dev.insight.llm.FinishReason.TRUNCATED) LlmTruncatedException("Topic answer was truncated")
                         else IOException("Topic answer is not JSON")
                 } else completeJson(budgeted, system, user, SCHEMA, maxTokens = outputBudget, attempts = 1, retryTruncated = false)
-                decode(answer) ?: throw IllegalStateException("Topic answer needs a valid 2–5 level path")
+                (decode(answer) ?: throw IllegalStateException("Topic answer needs a valid 2–5 level path")) to answer
             } catch (e: CancellationException) {
                 throw e
             } catch (e: LlmContextLimitException) {

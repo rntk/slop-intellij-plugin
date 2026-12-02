@@ -155,6 +155,10 @@ internal class NoteCanvas(
             project = project,
             onClose = { onRemoveErrorHandling() },
             onOpenInEditor = { path, line -> onOpenErrorHandlingFile(path, line) },
+            openOnCanvas = summaryActions.openOnCanvas,
+            openOnWall = summaryActions.openOnWall,
+            reviewDestinations = { reviewDestinations() },
+            summaryActions = summaryActions.contextSummaryActions,
         ).also { Disposer.register(this, it) }
     }
     private val errorHandlingPage by errorHandlingView
@@ -926,7 +930,7 @@ internal class NoteCanvas(
         currentContent: () -> TopicsCard? = { topics },
     ): ((String) -> JPopupMenu)? {
         val canSummarize = summaryActions.contextSummaries != null && actions.saveTopicSummaries != null
-        if (!canSummarize && summaryActions.chatNode == null && summaryActions.openOnWall == null) return null
+        if (project == null && !canSummarize && summaryActions.chatNode == null && summaryActions.openOnWall == null) return null
         val seeded by lazy { seedTopicSummaries(content.topicSummaries, content.summaries) }
         val nodes by lazy { seeded.tree.nodes.associateBy { it.identity } }
         val sources by lazy { content.summaries.tree.nodes.mapNotNull { it.file } }
@@ -935,6 +939,7 @@ internal class NoteCanvas(
             JPopupMenu().apply {
                 val node = nodes[identity] ?: return@apply
                 addSummaryContextItem(this, project, node, sources,
+                    openOnCanvas = summaryActions.openOnCanvas,
                     openOnWall = summaryActions.openOnWall, reviewDestinations = reviewDestinations(),
                     summaryActions = summaryActions.contextSummaryActions)
                 val enabled = content.canRun && !summaryGenerationRunning

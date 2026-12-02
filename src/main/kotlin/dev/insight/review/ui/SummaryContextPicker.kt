@@ -12,38 +12,135 @@ import dev.insight.review.ReviewSummaryTree
 import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
 import dev.insight.review.TreeRailCard
+import dev.insight.review.errors.ErrorHandlingRange
+import dev.insight.review.errors.ErrorHandlingSide
+import dev.insight.review.errors.ErrorSiteSource
+import dev.insight.review.errors.errorSourceText
 import javax.swing.JMenuItem
 import javax.swing.JPopupMenu
 import javax.swing.JComponent
+
+private fun addReviewContextItem(menu: JPopupMenu, project: Project, at: RelativePoint? = null, prepare: () -> ContextPick?) {
+    menu.add(JMenuItem("Context…").apply {
+        name = "summary-action:Context"
+        addActionListener {
+            // Entry items can be moved into a lazy popup or merged into a summary's text menu.
+            val owner = (parent as? JPopupMenu)?.invoker as? JComponent ?: return@addActionListener
+            prepareContextPicker(project, owner, at ?: RelativePoint.getSouthWestOf(owner), prepare)
+        }
+    })
+}
 
 /** Summary headings keep their evidence snapshots when moving into the shared context hub. */
 internal fun addSummaryContextItem(menu: JPopupMenu, project: Project?, node: SummaryNode,
     sources: List<ReviewSource>, openOnCanvas: ((SummaryNode) -> Unit)? = null,
     openOnWall: ((List<ReviewSource>, String) -> Unit)? = null,
     reviewDestinations: Map<ReviewDestination, () -> Unit> = emptyMap(), summaryActions: ContextSummaryActions? = null,
-    declaration: OutlineDeclaration? = null) {
+    declaration: OutlineDeclaration? = null, at: RelativePoint? = null, occurrence: ErrorHandlingRange? = null) {
     if (project == null) return
     val paths = node.files.toHashSet()
     val files = sources.filter { it.path in paths }.distinctBy { it.path }
     if (files.isEmpty()) return
-    menu.add(JMenuItem("Context…").apply {
-        name = "summary-action:Context"
-        addActionListener {
-            val owner = menu.invoker as? JComponent ?: return@addActionListener
-            prepareContextPicker(project, owner, RelativePoint.getSouthWestOf(owner)) {
-                val data = ContextData()
-                if (reviewDestinations.isNotEmpty()) data.put(ContextKeys.REVIEW_DESTINATIONS, reviewDestinations)
-                summaryActions?.let { data.put(ContextKeys.SUMMARY_GENERATION, it) }
-                putReviewWallOpeners(data, files, openOnWall)
-                openOnCanvas?.takeIf { files.size == 1 }?.let { open ->
-                    data.put(ContextKeys.OPEN_ON_CANVAS) { context -> open(node.copy(lines = context.lines ?: node.lines)) }
-                }
-                val scopes = summaryPickerScopes(project, node, files, data, declaration)
-                ContextPick(ContextOrigin.OTHER, scopes, data)
-            }
+    addReviewContextItem(menu, project, at) {
+        val data = ContextData()
+        if (reviewDestinations.isNotEmpty()) data.put(ContextKeys.REVIEW_DESTINATIONS, reviewDestinations)
+        summaryActions?.let { data.put(ContextKeys.SUMMARY_GENERATION, it) }
+        if (files.size > 1) data.put(ContextKeys.LINKED_FILES, files.map { LinkedFile(it.path, it.absolutePath) })
+        putReviewWallOpeners(data, files, openOnWall)
+        openOnCanvas?.takeIf { files.size == 1 }?.let { open ->
+            data.put(ContextKeys.OPEN_ON_CANVAS) { context -> open(node.copy(lines = context.lines ?: node.lines)) }
         }
-    })
+        val scopes = if (occurrence != null && files.size == 1) {
+            errorOccurrencePickerScopes(project, files.single(), occurrence, data)
+        } else {
+            summaryPickerScopes(project, node, files, data, declaration)
+        }
+        ContextPick(ContextOrigin.OTHER, scopes, data)
+    }
 }
+
+/** Adds a Context picker item for an Error Topics entry (a topic group or single error-handling site). */
+internal fun addErrorTopicContextItem(
+    menu: JPopupMenu,
+    project: Project?,
+    label: String,
+    sites: List<ErrorSiteSource>,
+    sourcesByPath: Map<String, ReviewSource>,
+    openOnCanvas: ((SummaryNode) -> Unit)? = null,
+    openOnWall: ((List<ReviewSource>, String) -> Unit)? = null,
+    reviewDestinations: Map<ReviewDestination, () -> Unit> = emptyMap(),
+    summaryActions: ContextSummaryActions? = null,
+) {
+    if (project == null || sites.none { it.file.path in sourcesByPath }) return
+    addReviewContextItem(menu, project) {
+        errorTopicContextPick(
+            project, label, sites, sourcesByPath, openOnCanvas, openOnWall, reviewDestinations, summaryActions,
+        )
+    }
+}
+
+/** Builds the Context picker scopes and extras for an Error Topics entry covering [sites]. */
+internal fun errorTopicContextPick(
+    project: Project,
+    label: String,
+    sites: List<ErrorSiteSource>,
+    sourcesByPath: Map<String, ReviewSource>,
+    openOnCanvas: ((SummaryNode) -> Unit)? = null,
+    openOnWall: ((List<ReviewSource>, String) -> Unit)? = null,
+    reviewDestinations: Map<ReviewDestination, () -> Unit> = emptyMap(),
+    summaryActions: ContextSummaryActions? = null,
+): ContextPick? {
+    val firstSiteByPath = LinkedHashMap<String, ErrorSiteSource>()
+    for (site in sites) firstSiteByPath.putIfAbsent(site.file.path, site)
+    val files = firstSiteByPath.keys.mapNotNull(sourcesByPath::get)
+    if (files.isEmpty()) return null
+
+    val data = ContextData()
+    if (reviewDestinations.isNotEmpty()) data.put(ContextKeys.REVIEW_DESTINATIONS, reviewDestinations)
+    summaryActions?.let { data.put(ContextKeys.SUMMARY_GENERATION, it) }
+    putReviewWallOpeners(data, files, openOnWall)
+
+    if (files.size > 1) {
+        data.put(
+            ContextKeys.LINKED_FILES,
+            files.map { file ->
+                val range = firstSiteByPath[file.path]?.range
+                LinkedFile(file.path, file.absolutePath, range?.let { it.startLine..it.endLine })
+            },
+        )
+        val scope = CodeContext(
+            ContextScopeKind.CHANGE, label, null, null, null, SourceSide.CURRENT,
+            reviewFilesPreview(files), files.all { it is PatchSource }, files = files.map { it.path },
+        )
+        return ContextPick(ContextOrigin.OTHER, listOf(scope), data)
+    }
+
+    val file = files.single()
+    val singleSite = sites.singleOrNull()
+    val siteLines = singleSite?.range?.let { it.startLine..it.endLine }
+    if (openOnCanvas != null) {
+        val fileNode = fileContextNode(file, siteLines)
+        data.put(ContextKeys.OPEN_ON_CANVAS) { context -> openOnCanvas(fileNode.copy(lines = context.lines ?: fileNode.lines)) }
+    }
+
+    val scopes = if (singleSite == null) singleFilePickerScopes(project, file, data)
+        else errorOccurrencePickerScopes(project, file, singleSite.range, data)
+    return if (scopes.isEmpty()) null else ContextPick(ContextOrigin.OTHER, scopes, data)
+}
+
+internal fun fileContextNode(file: ReviewSource, lines: IntRange? = null): SummaryNode = SummaryNode(
+    id = 0,
+    kind = SummaryKind.FILE,
+    path = file.path,
+    label = file.path.substringAfterLast('/'),
+    parent = null,
+    children = emptyList(),
+    files = listOf(file.path),
+    key = "file:${file.path}",
+    identity = "file:${file.path}",
+    file = file,
+    lines = lines,
+)
 
 /** Adds a Context picker item for a Tree board Topic or Group [card] and its visible [sources]. */
 internal fun addTreeRailCardContextItem(
@@ -59,17 +156,11 @@ internal fun addTreeRailCardContextItem(
     at: RelativePoint? = null,
 ) {
     if (project == null || sources.none { it.path in card.files }) return
-    menu.add(JMenuItem("Context…").apply {
-        name = "summary-action:Context"
-        addActionListener {
-            val owner = menu.invoker as? JComponent ?: return@addActionListener
-            prepareContextPicker(project, owner, at ?: RelativePoint.getSouthWestOf(owner)) {
-                treeRailCardContextPick(
-                    project, card, sources, tree, openOnCanvas, openOnWall, reviewDestinations, summaryActions,
-                )
-            }
-        }
-    })
+    addReviewContextItem(menu, project, at) {
+        treeRailCardContextPick(
+            project, card, sources, tree, openOnCanvas, openOnWall, reviewDestinations, summaryActions,
+        )
+    }
 }
 
 /** Builds the Context picker scopes and extras for a Tree board Topic or Group [card] scoped to [sources]. */
@@ -170,4 +261,32 @@ private fun singleFilePickerScopes(
             else -> source.candidates
         }
     }.orEmpty()
+}
+
+internal fun errorOccurrencePickerScopes(
+    project: Project,
+    file: ReviewSource,
+    occurrence: ErrorHandlingRange,
+    data: ContextData,
+): List<CodeContext> {
+    val lines = occurrence.startLine..occurrence.endLine
+    val side = when {
+        file !is PatchSource -> SourceSide.CURRENT
+        occurrence.side == ErrorHandlingSide.BEFORE || file.after == null -> SourceSide.BEFORE
+        else -> SourceSide.AFTER
+    }
+    val text = errorSourceText(file, occurrence.side)
+    val excerpt = text?.lineSequence()?.drop(lines.first - 1)?.take(lines.last - lines.first + 1)?.joinToString("\n")
+        ?: occurrence.summary
+    val scope = CodeContext(ContextScopeKind.SELECTION, "${occurrence.kind.label}: ${occurrence.label}",
+        file.path, file.absolutePath, lines, side, capContext(excerpt))
+    val candidates = when (file) {
+        is ReviewFile -> reviewDiffPick(project, ContextOrigin.OTHER, file, lines.first, side, listOf(file), data).candidates
+        is PatchSource -> listOf(CodeContext(ContextScopeKind.FILE_DIFF, "File diff", file.path, file.absolutePath,
+            null, side, capContext(file.patch), true))
+        else -> text?.let {
+            capturedSourcePick(project, ContextOrigin.OTHER, file.path, file.absolutePath, it, lines.first, data).candidates
+        }.orEmpty()
+    }
+    return listOf(scope) + candidates
 }

@@ -8,6 +8,8 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.codereview.CodeReviewTab
 import dev.insight.codereview.codeFile
 import dev.insight.codereview.codeSnapshot
+import dev.insight.agent.SourceSide
+import dev.insight.context.ContextData
 import dev.insight.decisions.DecisionAnswer
 import dev.insight.decisions.DecisionRequest
 import dev.insight.decisions.DecisionResponse
@@ -15,12 +17,33 @@ import dev.insight.decisions.DecisionUsage
 import dev.insight.diff.DiffReviewTab
 import dev.insight.diff.ReviewFile
 import dev.insight.diff.ReviewSnapshot
+import dev.insight.context.ContextKeys
+import dev.insight.context.ContextScopeKind
+import dev.insight.llm.Completion
 import dev.insight.review.CanvasTabKey
+import dev.insight.review.ReviewSource
+import dev.insight.review.ReviewSummaries
+import dev.insight.review.ReviewTopics
+import dev.insight.review.ReviewVocabulary
+import dev.insight.review.SummaryNode
+import dev.insight.review.buildSummaryTree
 import dev.insight.review.errors.ErrorHandlingAnalyzer
 import dev.insight.review.errors.ErrorHandlingKind
 import dev.insight.review.errors.ErrorHandlingResult
+import dev.insight.review.errors.ErrorHandlingSide
+import dev.insight.review.errors.errorSiteSources
 import dev.insight.settings.PreferenceKeys
 import dev.insight.testing.runBlockingWithTimeout
+import java.awt.Component
+import java.awt.Container
+import java.awt.Point
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.swing.JComponent
+import javax.swing.JLabel
+import javax.swing.JMenuItem
+import javax.swing.JPopupMenu
+import javax.swing.JScrollPane
+import javax.swing.SwingUtilities
 
 class ErrorHandlingPageTest : BasePlatformTestCase() {
     fun `test code review tree filtering stepping and snippet mode`() {
@@ -65,6 +88,22 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                 assertEquals(3, page.itemCount())
                 assertEquals("src/demo/Alpha.java", page.currentItem()?.file?.path)
                 assertEquals(ErrorHandlingKind.TRY_CATCH, page.currentItem()?.range?.kind)
+
+                val occurrence = page.tree.selectionPath
+                val fileRow = occurrence.parentPath
+                val folderRow = fileRow.parentPath
+                fun actions(path: javax.swing.tree.TreePath) =
+                    page.treeContextMenu(path)?.components?.filterIsInstance<JMenuItem>()?.map { it.text }
+                assertEquals(listOf("Context…", "Ignore file \"Alpha.java\""), actions(fileRow))
+                assertEquals(listOf("Ignore folder \"src/demo\""), actions(folderRow))
+                assertEquals(listOf("Context…"), actions(occurrence))
+                val range = page.currentItem()!!.range
+                val lines = range.startLine..range.endLine
+                val source = files.first()
+                val scopes = errorOccurrencePickerScopes(project, source, range, ContextData())
+                assertEquals(ContextScopeKind.SELECTION, scopes.first().kind)
+                assertEquals(lines, scopes.first().lines)
+                assertTrue(scopes.any { it.kind == ContextScopeKind.FILE && it.lines == null })
 
                 // Step forward through all 3 items and wrap around
                 page.step(1)
@@ -144,6 +183,21 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                 assertEquals(1, page.itemCount())
                 assertEquals(ErrorHandlingKind.THROW_RAISE, page.currentItem()?.range?.kind)
                 assertTrue(page.currentItem()?.range?.inDiff == true)
+                assertEquals("Context…", (page.treeContextMenu(page.tree.selectionPath)?.getComponent(0) as JMenuItem).text)
+                val range = page.currentItem()!!.range
+                val lines = range.startLine..range.endLine
+                val scopes = errorOccurrencePickerScopes(project, reviewFile, range, ContextData())
+                assertEquals(ContextScopeKind.SELECTION, scopes.first().kind)
+                assertEquals(lines, scopes.first().lines)
+                assertEquals(SourceSide.AFTER, scopes.first().side)
+                assertTrue(scopes.any { it.kind == ContextScopeKind.FILE_DIFF })
+
+                val removed = report.files.single().ranges.first().copy(side = ErrorHandlingSide.BEFORE)
+                val removedLines = removed.startLine..removed.endLine
+                val removedScopes = errorOccurrencePickerScopes(project, reviewFile, removed, ContextData())
+                assertEquals(SourceSide.BEFORE, removedScopes.first().side)
+                assertEquals(removedLines, removedScopes.first().lines)
+                assertTrue(removedScopes.first().text.contains("catch"))
 
                 page.setViewMode(ErrorViewMode.FULL_FILE)
                 assertEquals(ErrorViewMode.FULL_FILE, page.viewModeCombo.selectedItem)
@@ -295,5 +349,314 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
             PropertiesComponent.getInstance(project).unsetValue(PreferenceKeys.ERROR_HANDLING_IGNORE_PATTERNS)
             ApplicationManager.getApplication().invokeAndWait { Disposer.dispose(page) }
         }
+    }
+
+    fun `test Topics tab renders the topics card for the scanned sites`() {
+        val files = listOf(codeFile("src/demo/Alpha.kt", TOPICS_SOURCE))
+        val report = runBlockingWithTimeout { ErrorHandlingAnalyzer(project).analyze(files) }
+        assertTrue(report.totalRanges > 0)
+
+        val page = ErrorHandlingPage(project = project, onClose = {}, onOpenInEditor = { _, _ -> })
+        try {
+            ApplicationManager.getApplication().invokeAndWait {
+                page.show(ErrorHandlingCard(files, ErrorHandlingResult.Ready(report), isDiff = false, revision = 1))
+                assertFalse(page.isTopicsActive())
+                page.mainTabs.selectedComponent = page.topicsTab.component
+                assertTrue(page.isTopicsActive())
+                val status = descendants(page.topicsTab.component).filterIsInstance<JLabel>().single { it.name == "topics-status" }
+                assertTrue(status.text, status.text.contains("0 of ${report.totalRanges} sites"))
+            }
+        } finally {
+            ApplicationManager.getApplication().invokeAndWait { Disposer.dispose(page) }
+        }
+    }
+
+    fun `test Topics tab classifies every site and keeps topic headings visible while scrolling`() {
+        val files = (1..8).map { codeFile("src/demo/Alpha$it.kt", TOPICS_SOURCE) }
+        val report = runBlockingWithTimeout { ErrorHandlingAnalyzer(project).analyze(files) }
+        val total = report.totalRanges
+        assertTrue(total > 0)
+
+        val page = ErrorHandlingPage(
+            project = project,
+            onClose = {},
+            onOpenInEditor = { _, _ -> },
+            completion = { { _ -> Completion("""{"topic":"Log and continue > I/O","reason":"r"}""") } },
+        )
+        try {
+            ApplicationManager.getApplication().invokeAndWait {
+                page.show(ErrorHandlingCard(files, ErrorHandlingResult.Ready(report), isDiff = false, revision = 1))
+                page.mainTabs.selectedComponent = page.topicsTab.component
+                page.topicsTab.classifyOrStop()
+            }
+            PlatformTestUtil.waitWithEventsDispatching("Topics classification should finish", {
+                !page.topicsTab.isRunning()
+            }, 20)
+            ApplicationManager.getApplication().invokeAndWait {
+                val status = descendants(page.topicsTab.component).filterIsInstance<JLabel>().single { it.name == "error-topics-status" }
+                assertTrue(status.text, status.text.startsWith("$total of $total sites classified"))
+                val header = descendants(page.topicsTab.component).filterIsInstance<JLabel>().single { it.name == "topics-status" }
+                assertTrue(header.text, header.text.contains("$total of $total sites"))
+
+                val tab = page.topicsTab.component
+                assertStickyTopicHeading(tab)
+                selectTopicsMode(descendants(tab), "Document")
+                assertStickyTopicHeading(tab)
+            }
+        } finally {
+            ApplicationManager.getApplication().invokeAndWait { Disposer.dispose(page) }
+        }
+    }
+
+    fun `test errorTopicContextPick for multi-file diff topic`() {
+        val fileA = ReviewFile("src/demo/A.kt", "/repo/src/demo/A.kt", null, "added", "", "fpA", before = null, after = TOPICS_SOURCE)
+        val fileB = ReviewFile("src/demo/B.kt", "/repo/src/demo/B.kt", null, "added", "", "fpB", before = null, after = TOPICS_SOURCE)
+        val files = listOf(fileA, fileB)
+        val report = runBlockingWithTimeout { ErrorHandlingAnalyzer(project).analyze(files) }
+        val sites = errorSiteSources(report, files.associateBy { it.path })
+        assertTrue(sites.size >= 4)
+
+        var wallOpened: Pair<List<ReviewSource>, String>? = null
+        val pick = errorTopicContextPick(
+            project = project,
+            label = "Log and continue",
+            sites = sites,
+            sourcesByPath = files.associateBy { it.path },
+            openOnWall = { selected, title -> wallOpened = selected to title },
+        )!!
+
+        val scope = pick.candidates.single()
+        assertEquals(ContextScopeKind.CHANGE, scope.kind)
+        assertEquals(listOf("src/demo/A.kt", "src/demo/B.kt"), scope.files)
+        val linked = pick.data[ContextKeys.LINKED_FILES]!!
+        assertEquals(listOf("src/demo/A.kt", "src/demo/B.kt"), linked.map { it.path })
+        assertNotNull(linked[0].lines)
+
+        pick.data[ContextKeys.OPEN_ON_DIFFS_WALL]!!.invoke(scope)
+        assertEquals(files to "Log and continue", wallOpened)
+        assertNull(pick.data[ContextKeys.OPEN_ON_CODE_WALL])
+    }
+
+    fun `test errorTopicContextPick for multi-file code topic`() {
+        val fileA = codeFile("src/demo/A.kt", TOPICS_SOURCE)
+        val fileB = codeFile("src/demo/B.kt", TOPICS_SOURCE)
+        val files = listOf(fileA, fileB)
+        val report = runBlockingWithTimeout { ErrorHandlingAnalyzer(project).analyze(files) }
+        val sites = errorSiteSources(report, files.associateBy { it.path })
+
+        var wallOpened: Pair<List<ReviewSource>, String>? = null
+        val pick = errorTopicContextPick(
+            project = project,
+            label = "Log and continue",
+            sites = sites,
+            sourcesByPath = files.associateBy { it.path },
+            openOnWall = { selected, title -> wallOpened = selected to title },
+        )!!
+
+        val scope = pick.candidates.single()
+        assertEquals(ContextScopeKind.CHANGE, scope.kind)
+        assertEquals(listOf("src/demo/A.kt", "src/demo/B.kt"), pick.data[ContextKeys.LINKED_FILES]!!.map { it.path })
+        pick.data[ContextKeys.OPEN_ON_CODE_WALL]!!.invoke(scope)
+        assertEquals(files to "Log and continue", wallOpened)
+        assertNull(pick.data[ContextKeys.OPEN_ON_DIFFS_WALL])
+    }
+
+    fun `test errorTopicContextPick for single error site`() {
+        val code = codeFile("src/demo/Alpha.kt", TOPICS_SOURCE)
+        val diff = ReviewFile("src/demo/Alpha.kt", "/repo/src/demo/Alpha.kt", null, "added", "", "fpAlpha", before = null, after = TOPICS_SOURCE)
+        val codeReport = runBlockingWithTimeout { ErrorHandlingAnalyzer(project).analyze(listOf(code)) }
+        val codeSite = errorSiteSources(codeReport, mapOf(code.path to code)).first()
+
+        var canvasNode: SummaryNode? = null
+        var codeWallOpened: Pair<List<ReviewSource>, String>? = null
+        val codePick = errorTopicContextPick(
+            project = project,
+            label = codeSite.path,
+            sites = listOf(codeSite),
+            sourcesByPath = mapOf(code.path to code),
+            openOnCanvas = { canvasNode = it },
+            openOnWall = { selected, title -> codeWallOpened = selected to title },
+        )!!
+
+        val firstScope = codePick.candidates.first()
+        assertEquals(ContextScopeKind.SELECTION, firstScope.kind)
+        assertEquals(codeSite.range.startLine..codeSite.range.endLine, firstScope.lines)
+        assertTrue(codePick.candidates.any { it.kind == ContextScopeKind.FILE })
+        codePick.data[ContextKeys.OPEN_ON_CANVAS]!!.invoke(firstScope)
+        assertEquals(code.path, canvasNode?.path)
+        assertEquals(codeSite.range.startLine..codeSite.range.endLine, canvasNode?.lines)
+        codePick.data[ContextKeys.OPEN_ON_CODE_WALL]!!.invoke(firstScope)
+        assertEquals(listOf(code) to firstScope.label, codeWallOpened)
+
+        val diffReport = runBlockingWithTimeout { ErrorHandlingAnalyzer(project).analyze(listOf(diff)) }
+        val diffSite = errorSiteSources(diffReport, mapOf(diff.path to diff)).first()
+        var diffsWallOpened: Pair<List<ReviewSource>, String>? = null
+        val diffPick = errorTopicContextPick(
+            project = project,
+            label = diffSite.path,
+            sites = listOf(diffSite),
+            sourcesByPath = mapOf(diff.path to diff),
+            openOnWall = { selected, title -> diffsWallOpened = selected to title },
+        )!!
+        assertEquals(ContextScopeKind.SELECTION, diffPick.candidates.first().kind)
+        assertTrue(diffPick.candidates.any { it.kind == ContextScopeKind.FILE_DIFF })
+        diffPick.data[ContextKeys.OPEN_ON_DIFFS_WALL]!!.invoke(diffPick.candidates.first())
+        assertEquals(listOf(diff) to diffPick.candidates.first().label, diffsWallOpened)
+    }
+
+    fun `test ErrorTopicsTab installs Context menu across Hierarchy Document and Radar modes`() {
+        val files = listOf(codeFile("src/demo/Alpha.kt", TOPICS_SOURCE), codeFile("src/demo/Beta.kt", TOPICS_SOURCE))
+        val report = runBlockingWithTimeout { ErrorHandlingAnalyzer(project).analyze(files) }
+        val total = report.totalRanges
+        assertTrue(total > 0)
+
+        val page = ErrorHandlingPage(
+            project = project,
+            onClose = {},
+            onOpenInEditor = { _, _ -> },
+            completion = { { _ -> Completion("""{"topic":"Log and continue > I/O","reason":"r"}""") } },
+        )
+        try {
+            ApplicationManager.getApplication().invokeAndWait {
+                page.show(ErrorHandlingCard(files, ErrorHandlingResult.Ready(report), isDiff = false, revision = 1))
+                page.mainTabs.selectedComponent = page.topicsTab.component
+                page.topicsTab.classifyOrStop()
+            }
+            PlatformTestUtil.waitWithEventsDispatching("Topics classification should finish", {
+                !page.topicsTab.isRunning()
+            }, 20)
+            ApplicationManager.getApplication().invokeAndWait {
+                val tab = page.topicsTab.component
+                assertHasContextMenu(descendants(tab).filterIsInstance<JComponent>().first { it.name?.startsWith("topic:0:") == true })
+                assertHasContextMenu(descendants(tab).filterIsInstance<JComponent>().first { it.name?.startsWith("file:") == true })
+
+                selectTopicsMode(descendants(tab), "Document")
+                assertHasContextMenu(descendants(tab).filterIsInstance<JComponent>().first { it.name?.startsWith("topic:0:") == true })
+                assertHasContextMenu(descendants(tab).filterIsInstance<JComponent>().first { it.name?.startsWith("file:") == true })
+                assertHasContextMenu(descendants(tab).filterIsInstance<JComponent>().first { it.name?.startsWith("summary:") == true })
+
+                selectTopicsMode(descendants(tab), "Radar")
+                val radar = descendants(tab).filterIsInstance<RadarChartPanel>().single()
+                radar.setSize(520, 520)
+                val radarMenu = radar.contextMenuAt(Point(radar.width / 2, radar.height / 4))
+                assertNotNull(radarMenu)
+                assertTrue(radarMenu!!.components.filterIsInstance<JMenuItem>().any { it.name == "summary-action:Context" })
+            }
+        } finally {
+            ApplicationManager.getApplication().invokeAndWait { Disposer.dispose(page) }
+        }
+    }
+
+    fun `test NoteCanvas Topics view installs Context menu across Hierarchy Document and Radar modes`() {
+        val files = listOf(codeFile("src/demo/Alpha.kt", TOPICS_SOURCE), codeFile("src/demo/Beta.kt", TOPICS_SOURCE))
+        val topics = ReviewTopics(files, mapOf("src/demo/Alpha.kt" to "Errors > Catch", "src/demo/Beta.kt" to "Errors > Catch"))
+        val canvas = NoteCanvas(
+            {},
+            {},
+            project = project,
+            vocabulary = ReviewVocabulary.CODE,
+            summaryActions = SummaryCanvasActions(openOnCanvas = {}),
+        ).apply { setSize(1200, 800) }
+        try {
+            ApplicationManager.getApplication().invokeAndWait {
+                canvas.showNotes(CanvasState(emptyList(), topics = TopicsCard(topics, ReviewSummaries(buildSummaryTree(files)), canRun = true)))
+                assertHasContextMenu(descendants(canvas).filterIsInstance<JComponent>().first { it.name?.startsWith("topic:0:") == true })
+                assertHasContextMenu(descendants(canvas).filterIsInstance<JComponent>().first { it.name?.startsWith("file:") == true })
+
+                selectTopicsMode(descendants(canvas), "Document")
+                assertHasContextMenu(descendants(canvas).filterIsInstance<JComponent>().first { it.name?.startsWith("topic:0:") == true })
+                assertHasContextMenu(descendants(canvas).filterIsInstance<JComponent>().first { it.name?.startsWith("file:") == true })
+
+                selectTopicsMode(descendants(canvas), "Radar")
+                val radar = descendants(canvas).filterIsInstance<RadarChartPanel>().single()
+                radar.setSize(520, 520)
+                val radarMenu = radar.contextMenuAt(Point(radar.width / 2, radar.height / 4))
+                assertNotNull(radarMenu)
+                assertTrue(radarMenu!!.components.filterIsInstance<JMenuItem>().any { it.name == "summary-action:Context" })
+            }
+        } finally {
+            ApplicationManager.getApplication().invokeAndWait { Disposer.dispose(canvas) }
+        }
+    }
+
+    fun `test Context action prepares scopes after it moves into the displayed menu`() {
+        val captured = codeFile("src/demo/Alpha.kt", TOPICS_SOURCE)
+        val prepared = AtomicBoolean()
+        val source = object : ReviewSource by captured {
+            override val text: String?
+                get() = captured.text.also { prepared.set(true) }
+        }
+        ApplicationManager.getApplication().invokeAndWait {
+            val owner = JLabel("Topic")
+            installSummaryEntryMenu(owner) {
+                JPopupMenu().apply {
+                    addSummaryContextItem(this, project, fileContextNode(source), listOf(source))
+                }
+            }
+            val displayed = owner.componentPopupMenu
+            displayed.invoker = owner
+            (displayed.getComponent(0) as JMenuItem).doClick(0)
+        }
+        PlatformTestUtil.waitWithEventsDispatching("Context should prepare scopes from the displayed menu", {
+            prepared.get()
+        }, 5)
+    }
+
+    private fun assertHasContextMenu(component: JComponent) {
+        val popup = component.componentPopupMenu as? JPopupMenu
+        assertNotNull("Expected popup menu on ${component.name}", popup)
+        if (popup!!.componentCount == 0) {
+            popup.popupMenuListeners.forEach {
+                it.popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent(popup))
+            }
+        }
+        assertTrue(
+            "Expected summary-action:Context in popup menu of ${component.name}",
+            popup.components.filterIsInstance<JMenuItem>().any { it.name == "summary-action:Context" },
+        )
+    }
+
+    private fun descendants(container: Container): List<Component> =
+        container.components.flatMap { listOf(it) + (it as? Container)?.let(::descendants).orEmpty() }
+
+    private fun assertStickyTopicHeading(tab: Container) {
+        val topic = descendants(tab).filterIsInstance<JComponent>().first { it.name?.startsWith("topic:0:") == true }
+        val scroll = SwingUtilities.getAncestorOfClass(JScrollPane::class.java, topic) as JScrollPane
+        scroll.setSize(1100, 200)
+        fun layout(container: Container) {
+            container.doLayout()
+            container.components.filterIsInstance<Container>().forEach(::layout)
+        }
+        layout(scroll)
+
+        val viewport = scroll.viewport
+        viewport.viewPosition = Point()
+        val heading = topic.getComponent(0)
+        val start = SwingUtilities.convertPoint(heading, 0, 0, viewport.view).y
+        val offset = start + heading.height + 10
+        assertTrue(topic.height > heading.height + offset)
+        assertTrue(scroll.verticalScrollBar.maximum - scroll.verticalScrollBar.visibleAmount >= offset)
+
+        viewport.viewPosition = Point(0, offset)
+        assertEquals(0, SwingUtilities.convertPoint(heading, 0, 0, viewport).y)
+        topic.doLayout()
+        assertEquals(0, SwingUtilities.convertPoint(heading, 0, 0, viewport).y)
+
+        viewport.viewPosition = Point()
+        assertEquals(start, SwingUtilities.convertPoint(heading, 0, 0, viewport).y)
+    }
+
+    private companion object {
+        val TOPICS_SOURCE = """
+            package demo
+            fun alpha() {
+                try {
+                    step()
+                } catch (e: Exception) {
+                    println(e)
+                }
+                requireNotNull(null as String?)
+            }
+        """.trimIndent() + "\n"
     }
 }
