@@ -7,8 +7,8 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /**
- * The geometry of the Tree view's fold and unfold transitions. Parts glide between layouts, and the viewport follows an anchor
- * part, so what the reader is looking at stays in place while the rest of the tree reflows around it.
+ * The geometry of the Tree view's transitions. Parts glide between layouts while the viewport follows an anchor or reveals
+ * the section the reader opened or folded.
  */
 internal object SummaryTreeMotion {
     const val DURATION_MS = 240
@@ -58,12 +58,17 @@ internal object SummaryTreeMotion {
         (anchor.y - offset.y).coerceIn(0, maxOf(0, extent.height - port.height)),
     )
 
-    /** The smallest scroll from [current] that brings [target] fully into view, with a [margin] around it when it fits. */
+    /** Scroll just enough to show [target]. If it is bigger than the viewport, start at its top or left edge. */
     fun reveal(target: Rectangle, current: Point, port: Dimension, extent: Dimension, margin: Int): Point {
         fun axis(start: Int, size: Int, view: Int, now: Int, total: Int): Int {
-            val low = start - margin
-            val high = start + size + margin - view
-            val next = if (low < now) low else if (high > now) high else now
+            val padding = minOf(margin, maxOf(0, view - size) / 2)
+            val low = start - padding
+            val high = start + size + padding - view
+            val next = when {
+                size > view || low < now -> low
+                high > now -> high
+                else -> now
+            }
             return next.coerceIn(0, maxOf(0, total - view))
         }
         return Point(axis(target.x, target.width, port.width, current.x, extent.width),

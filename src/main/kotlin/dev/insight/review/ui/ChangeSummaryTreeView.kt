@@ -221,6 +221,17 @@ internal class ChangeSummaryTreePanel(
         node.children.forEach { unfold(it, withSource) }
     }
 
+    private fun revealUnfolded(node: SummaryLinkNode) {
+        val previous = layout.targets.keys
+        val opened = editors.keys.toSet()
+        fun revealedBounds(branch: SummaryLinkNode, next: Layout): Rectangle? {
+            if (branch.file) return editors[branch.key]?.bounds?.takeIf { branch.key !in opened }
+            val children = branch.children.mapNotNull { child -> next.targets[child.key]?.takeIf { child.key !in previous } }
+            return children.reduceOrNull(Rectangle::union) ?: branch.children.firstNotNullOfOrNull { revealedBounds(it, next) }
+        }
+        rebuild(animate = true) { revealedBounds(node, it) }
+    }
+
     internal fun navigate(path: String, withSource: Boolean): Boolean {
         val keys = root.pathKeys(path)
         if (keys.isEmpty()) return false
@@ -241,11 +252,8 @@ internal class ChangeSummaryTreePanel(
         reveal(root, 0, false)
         fun leaf(node: SummaryLinkNode): String? =
             if (node.file && node.key in keys) node.key else node.children.firstNotNullOfOrNull(::leaf)
-        // An animated rebuild scrolls as it goes; otherwise the new layout is in place and can be scrolled to now.
-        if (!rebuild(animate = true, reveal = leaf(root))) {
-            viewport?.viewSize = preferredSize
-            entries.firstOrNull { it.node.file && it.node.key in keys }?.label?.let { scrollRectToVisible(it.bounds) }
-        }
+        val key = leaf(root)
+        rebuild(animate = true) { it.targets[key] }
         return true
     }
 
@@ -455,13 +463,12 @@ internal class ChangeSummaryTreePanel(
     }
 
     /**
-     * Lays the tree out again. With [animate], parts glide from where they were shown to their new places and the viewport
-     * follows [anchor] (by default the part nearest the middle of the view), so the reader keeps their place. Otherwise the new
-     * layout appears at once. [reveal] is a part to scroll into view as the transition runs. Returns whether it is animating.
+     * Lays the tree out again. [reveal] can pick a region of the new layout to scroll into view.
+     * Animated changes without a reveal keep the part nearest the middle of the viewport in place.
      */
-    private fun rebuild(animate: Boolean = false, anchor: String? = null, reveal: String? = null): Boolean {
-        val animating = animate && canAnimate()
-        val before = if (animating) snapshot() else null
+    private fun rebuild(animate: Boolean = false, reveal: ((Layout) -> Rectangle?)? = null) {
+        val before = if (animate && canAnimate()) snapshot() else null
+        val viewBefore = if (reveal != null) viewport?.viewRect else null
         stopMotion()
         val unused = editors.keys.toMutableSet()
         removeAll(); entries.clear()
@@ -481,6 +488,7 @@ internal class ChangeSummaryTreePanel(
                 installPointer(this)
                 addActionListener {
                     if (panned || leaving) return@addActionListener
+                    if (!node.file && node.children.isEmpty()) return@addActionListener
                     if (node.file) {
                         if (!state.treeOpenedFiles.add(node.key)) state.treeOpenedFiles.remove(node.key)
                     } else if (folded) {
@@ -490,7 +498,8 @@ internal class ChangeSummaryTreePanel(
                         state.treeExpanded.remove(node.key)
                         state.treeFolded.add(node.key)
                     }
-                    rebuild(animate = true, anchor = node.key)
+                    if (folded) revealUnfolded(node)
+                    else rebuild(animate = true) { it.targets[node.key] }
                 }
             }
             entries += Entry(node, label, folded)
@@ -500,7 +509,7 @@ internal class ChangeSummaryTreePanel(
                 for ((index, text) in listOf("Unfold all", "Unfold all source/diff").withIndex()) {
                     insert(JMenuItem(text).apply {
                         name = "summary-tree-action:$text"
-                        addActionListener { unfold(node, index == 1); rebuild(animate = true, anchor = node.key) }
+                        addActionListener { unfold(node, index == 1); revealUnfolded(node) }
                     }, index)
                 }
                 insert(JMenuItem("Full summary").apply {
@@ -579,8 +588,16 @@ internal class ChangeSummaryTreePanel(
         shown.clear()
         shown += next.targets.mapValues { Rectangle(it.value) }
         edges = branches.map { Edge(it.first, it.second) }
-        if (before == null) return false
-        return beginMotion(before, previous, anchor, reveal)
+        val view = viewBefore?.let { start ->
+            reveal?.invoke(next)?.let { bounds ->
+                start.location to SummaryTreeMotion.reveal(bounds, start.location, start.size, preferredSize, scaled(REVEAL_MARGIN))
+            }
+        }
+        if (before != null && beginMotion(before, previous, view)) return
+        if (view != null) viewport?.let {
+            it.viewSize = preferredSize
+            it.viewPosition = view.second
+        }
     }
 
     /** The bounds of every shown part, and the viewport and extent they are seen in, as a transition's starting point. */
@@ -614,15 +631,15 @@ internal class ChangeSummaryTreePanel(
     internal var animated: Boolean? = null
     private fun canAnimate() = animated ?: (isShowing && viewport != null)
 
-    private fun beginMotion(before: Snapshot, previous: Layout, anchorKey: String?, revealKey: String?): Boolean {
+    private fun beginMotion(before: Snapshot, previous: Layout, view: Pair<Point, Point>?): Boolean {
         val targets = layout.targets
         val stays = targets.keys.filter { it in before.shown }.toSet()
         val leaving = before.shown.keys.filter { it !in targets && it in before.labels }
         val appearing = targets.keys - stays
         if (appearing.isEmpty() && leaving.isEmpty() && stays.all { before.shown[it]!!.location == targets[it]!!.location } &&
-            before.extent == preferredSize) return false
+            before.extent == preferredSize && (view == null || view.first == view.second)) return false
         val port = before.port
-        val anchor = anchorKey?.takeIf { it in stays } ?: SummaryTreeMotion.pickAnchor(before.shown, stays, Rectangle(before.view, port))
+        val anchor = if (view == null) SummaryTreeMotion.pickAnchor(before.shown, stays, Rectangle(before.view, port)) else null
         val offset = anchor?.let { Point(before.shown[it]!!.x - before.view.x, before.shown[it]!!.y - before.view.y) } ?: Point()
         val from = targets.mapValues { (key, rect) ->
             before.shown[key]?.location ?: SummaryTreeMotion.origin(key, rect.location, layout.parents, before.shown)
@@ -639,11 +656,8 @@ internal class ChangeSummaryTreePanel(
             val was = before.editorAt[frame.key] ?: return@mapNotNull null
             if (was == frame.location) null else Triple(frame, was, frame.location)
         }
-        val view = revealKey?.let { key ->
-            targets[key]?.let { SummaryTreeMotion.reveal(it, before.view, port, preferredSize, scaled(REVEAL_MARGIN)) }
-        }?.let { before.view to it }
         val next = Motion(from, gone, appearing, branches, movingEditors, before.extent to Dimension(preferredSize),
-            anchor.takeIf { view == null }, offset, view)
+            anchor, offset, view)
         motion = next
         for (ghost in gone) {
             ghost.label.leaving = true

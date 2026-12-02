@@ -52,4 +52,12 @@ class SummaryTreeMotionTest {
         assertEquals(Point(1000 + 20 + 5 - 300, 70), SummaryTreeMotion.reveal(Rectangle(1000, 80, 20, 10), Point(50, 70), port, extent, 5))
         assertEquals(Point(0, 0), SummaryTreeMotion.reveal(Rectangle(2, 2, 20, 10), Point(50, 70), port, extent, 5))
     }
+
+    @Test fun testRevealStartsAtTheTopLeftOfAnOversizedSection() {
+        val target = Rectangle(500, 600, 600, 300)
+        val port = Dimension(300, 200)
+        val extent = Dimension(2000, 2000)
+        assertEquals(target.location, SummaryTreeMotion.reveal(target, Point(550, 650), port, extent, 40))
+        assertEquals(target.location, SummaryTreeMotion.reveal(target, Point(50, 70), port, extent, 40))
+    }
 }

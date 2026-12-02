@@ -5,10 +5,12 @@ import dev.insight.review.*
 import dev.insight.review.ui.*
 import java.awt.Component
 import java.awt.Container
+import java.awt.Point
 import com.intellij.util.ui.UIUtil
 import javax.swing.JButton
 import javax.swing.JComboBox
 import javax.swing.JMenuItem
+import javax.swing.JScrollPane
 import javax.swing.JTextField
 
 class SummaryTreeViewTest : BasePlatformTestCase() {
@@ -66,41 +68,44 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
         } finally { panel.dispose() }
     }
 
-    fun testAnimatedFoldingKeepsTheClickedPartWhereItWasAndRemovesLeavingPartsAtTheEnd() {
+    fun testAnimatedFoldingRevealsTheParentAndUnfoldingRevealsItsChildren() {
         val summaries = deepSummaries((0 until 10).flatMap { listOf("d$it/f1.kt", "d$it/f2.kt") })
         val root = summaryLinkTree(summaries)
         val state = ChangeSummariesViewState().apply { treeLevel = 100 }
         val panel = ChangeSummaryTreePanel(SummariesCard(summaries, false, false), state, 1.0,
             ChangeSummaryActions({}, {}, {}, {}), project)
-        val scroll = javax.swing.JScrollPane(panel).apply { setSize(500, 200); doLayout(); viewport.doLayout() }
+        val scroll = JScrollPane(panel).apply { setSize(180, 200); doLayout(); viewport.doLayout() }
         try {
             val port = scroll.viewport
             panel.animated = true
             fun folders(node: SummaryLinkNode): List<SummaryLinkNode> = (if (node.children.size == 2 && node.children.all { it.file }) listOf(node) else emptyList()) + node.children.flatMap(::folders)
-            val key = folders(root)[5].key
-            fun clicked() = treeButtons(panel).single { it.name == "summary-tree:$key" }
-            port.viewPosition = java.awt.Point(0, clicked().y - 80)
-            val offset = clicked().y - port.viewPosition.y
-            assertTrue("The part starts in view: $offset", offset in 0..200)
+            val branch = folders(root)[5]
+            fun button(key: String) = treeButtons(panel).single { it.name == "summary-tree:$key" }
+            fun clicked() = button(branch.key)
+            port.viewPosition = Point(clicked().x + clicked().width - 20, clicked().y - 80)
+            assertTrue(port.viewRect.intersects(clicked().bounds))
+            assertFalse(port.viewRect.contains(clicked().bounds))
             val visible = treeButtons(panel).size
-            val canvasY = clicked().y
+            val start = port.viewPosition
             clicked().doClick()
             // The leaving parts stay while they glide into their parent and fade.
             assertEquals(visible, treeButtons(panel).size)
-            for (progress in listOf(0.0, 0.25, 0.5, 0.75, 1.0)) {
-                panel.motionFrame(progress)
-                assertEquals("Progress $progress", offset, clicked().y - port.viewPosition.y)
-            }
-            assertEquals(visible - 2, treeButtons(panel).size)
-            assertTrue("The fold reflowed the tree, so the view had to follow", clicked().y != canvasY)
-            // Unfolding again brings them back from their parent, still without moving the clicked part.
-            clicked().doClick()
-            assertEquals(visible - 2 + 2, treeButtons(panel).size)
+            assertEquals(start, port.viewPosition)
             panel.motionFrame(0.5)
-            assertEquals(offset, clicked().y - port.viewPosition.y)
+            val midway = port.viewPosition.x
+            assertTrue(midway < start.x)
             panel.motionFrame(1.0)
+            assertTrue(port.viewPosition.x < midway)
+            assertEquals(visible - 2, treeButtons(panel).size)
+            assertTrue(port.viewRect.contains(clicked().bounds))
+
+            val foldedX = port.viewPosition.x
+            clicked().doClick()
             assertEquals(visible, treeButtons(panel).size)
-            assertEquals(offset, clicked().y - port.viewPosition.y)
+            panel.motionFrame(0.5)
+            assertTrue(port.viewPosition.x > foldedX)
+            panel.motionFrame(1.0)
+            assertTrue(branch.children.all { port.viewRect.contains(button(it.key).bounds) })
         } finally { panel.dispose() }
     }
 
@@ -568,6 +573,26 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
             assertEquals(java.awt.Dimension(1000, 500), reopened.parent.size)
             panel.resizeDiff(key, 0, 0)
             assertEquals(java.awt.Dimension(320, 160), reopened.parent.size)
+        } finally { panel.dispose() }
+    }
+
+    fun testFileToggleRevealsTheStartOfItsDiffAndReturnsToTheFile() {
+        val summaries = deepSummaries()
+        val state = ChangeSummariesViewState().apply { treeLevel = 100 }
+        val panel = ChangeSummaryTreePanel(SummariesCard(summaries, false, false), state, 1.0,
+            ChangeSummaryActions({}, {}, {}, {}), project)
+        val scroll = JScrollPane(panel).apply { setSize(300, 200); doLayout(); viewport.doLayout() }
+        try {
+            fun file() = treeButtons(panel).single { it.text.contains("c.kt") }
+            val port = scroll.viewport
+            port.viewPosition = Point(file().x, 0)
+            file().doClick()
+            val editor = descendants(panel).filterIsInstance<DiffFileEditor>().single().parent
+            assertEquals(editor.location, port.viewPosition)
+
+            file().doClick()
+            assertTrue(port.viewRect.contains(file().bounds))
+            assertTrue(descendants(panel).none { it is DiffFileEditor })
         } finally { panel.dispose() }
     }
 
