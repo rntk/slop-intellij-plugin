@@ -1,6 +1,5 @@
 package dev.insight.diff
 
-import dev.insight.review.wall.readAddedWallSource
 import com.intellij.diff.DiffManager
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.project.Project
@@ -11,47 +10,32 @@ import dev.insight.context.CodeContext
 import dev.insight.context.ContextData
 import dev.insight.context.ContextKeys
 import dev.insight.context.ContextOrigin
-import dev.insight.context.ContextPick
 import dev.insight.context.ContextSummaryActions
 import dev.insight.context.capturedSourcePick
 import dev.insight.context.reviewDiffPick
 import dev.insight.context.prepareContextPicker
 import dev.insight.review.SummaryKind
-import dev.insight.review.ReportLink
-import dev.insight.review.ReportProjectIndex
 import dev.insight.review.ReviewSummaryTree
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ui.EvidenceLine
 import dev.insight.review.ui.LineSide
 import dev.insight.review.ui.LineTrace
-import dev.insight.review.ui.findReportSourceFile
-import dev.insight.review.ui.matchingReviewSource
 import dev.insight.review.ui.openReportFile
-import dev.insight.review.ui.readVirtualFileText
-import dev.insight.review.ui.captureReportLinkContextPick
 import dev.insight.review.wall.AddedWallSource
-import dev.insight.review.wall.MAX_ADDED_BLOCK_LINES
-import dev.insight.review.wall.MAX_ADDED_FILE_BYTES
 import dev.insight.review.wall.WALL_LOAD_CHUNK
-import dev.insight.review.wall.WALL_MAX_LINES
-import dev.insight.review.wall.WALL_MAX_SKIM_LINES
 import dev.insight.review.wall.WALL_MENU_KEY
+import dev.insight.review.wall.WallCardStore
 import dev.insight.review.wall.WallChatText
 import dev.insight.review.wall.WallChats
 import dev.insight.review.wall.WallBlock
-import dev.insight.review.wall.WallContent
 import dev.insight.review.wall.WallHighlighter
 import dev.insight.review.wall.WallLabels
 import dev.insight.review.wall.WallLine
-import dev.insight.review.wall.WallLinkHost
 import dev.insight.review.wall.WallLinkSupport
 import dev.insight.review.wall.WallReviewSupport
 import dev.insight.review.wall.WallSyntax
 import dev.insight.review.wall.WallView
 import dev.insight.review.wall.WALL_SKIM_CONTROLS
-import dev.insight.review.wall.normalizeWallPath
-import dev.insight.review.wall.wallAddedSourceBlock
-import dev.insight.review.wall.wallExpandBlockForLine
 import dev.insight.review.wall.wallRowSpans
 import dev.insight.review.wall.wallSideExtents
 import dev.insight.review.wall.wallTargetRow
@@ -105,130 +89,28 @@ internal class DiffsWallView(
         openDiff, showAllChanges, chats, project, openOnCanvas, openOnWall, reviewDestinations,
         summaryActions, scope, allFiles, summaryTree, loadChunk, null,
     )
-    private var files: List<ReviewFile> = emptyList()
-    private var filesByPath: Map<String, ReviewFile> = emptyMap()
-    private var baseContent: DiffsWallContent? = null
-    private val blockCache = mutableMapOf<String, Pair<ReviewFile, WallBlock>>()
-    private val addedDiffs = linkedMapOf<String, ReviewFile>()
-    private val addedSources = linkedMapOf<String, AddedWallSource>()
-    private val expandedBlocks = mutableMapOf<String, WallBlock>()
-
-    private fun snapshotFiles(): List<ReviewFile> = allFiles?.invoke() ?: files
-
-    private fun diffFileFor(path: String): ReviewFile? =
-        filesByPath[path] ?: addedDiffs[path]
-
-    private fun baseBlockFor(file: ReviewFile): WallBlock {
-        val cached = blockCache[file.path]
-        if (cached != null && cached.first == file) return cached.second
-        return wallBlock(file).also { blockCache[file.path] = file to it }
-    }
-
-    private fun blockForPath(path: String): WallBlock? {
-        expandedBlocks[path]?.let { return it }
-        filesByPath[path]?.let { return baseBlockFor(it) }
-        addedDiffs[path]?.let { return baseBlockFor(it) }
-        return addedSources[path]?.let { wallAddedSourceBlock(it.path, it.text, it.targetLine, badge = "not in diff") }
-    }
-
-    private fun expandForTargetLine(path: String, current: WallBlock, targetLine: Int): WallBlock? {
-        val rf = diffFileFor(path)
-        if (rf != null) return wallExpandDiffBlock(rf, current, targetLine)
-        if (wallTargetRow(current.lines, targetLine..targetLine)?.exact == true) return null
-        val expanded = wallExpandBlockForLine(current, targetLine)
-        if (expanded !== current) return expanded
-        if (current.hiddenLines <= current.more.size) return null
-        val src = addedSources[path] ?: return null
-        if (targetLine > MAX_ADDED_BLOCK_LINES) return null
-        val maxSkim = minOf(MAX_ADDED_BLOCK_LINES, maxOf(WALL_MAX_SKIM_LINES, targetLine + 51))
-        val larger = wallAddedSourceBlock(src.path, src.text, targetLine, "not in diff", WALL_MAX_LINES, maxSkim)
-        return larger.takeIf { it.lines.size > current.lines.size }
-    }
-
-    private val linkHost = object : WallLinkHost {
-        override val isDiffWall: Boolean = true
-
-        override fun scopePaths(): List<String> = snapshotFiles().map { it.path }
-
-        override fun previousPaths(): Map<String, String> =
-            (files + addedDiffs.values + snapshotFiles()).mapNotNull { f ->
-                f.previousPath?.takeIf { it != f.path }?.let { it to f.path }
-            }.toMap()
-
-        override fun wallPathFor(path: String, absolutePath: String?): String {
-            val normAbs = absolutePath?.let(ReportProjectIndex::normalizeAbsPath)
-            val all = snapshotFiles()
-            if (normAbs != null) {
-                all.firstOrNull { it.absolutePath.isNotBlank() && ReportProjectIndex.normalizeAbsPath(it.absolutePath) == normAbs }
-                    ?.let { return it.path }
-                addedSources.values.firstOrNull { !it.absolutePath.isNullOrBlank() && ReportProjectIndex.normalizeAbsPath(it.absolutePath) == normAbs }
-                    ?.let { return it.path }
-            }
-            val norm = normalizeWallPath(path)
-            all.firstOrNull { normalizeWallPath(it.path) == norm }?.let { return it.path }
-            all.firstOrNull { it.previousPath?.let(::normalizeWallPath) == norm }?.let { return it.path }
-            return norm
-        }
-
-        override fun ensureCard(path: String, absolutePath: String?, lines: IntRange?): String? {
-            val all = snapshotFiles()
-            val matchingDiff = matchingReviewSource(all, path, absolutePath) as? ReviewFile
-                ?: all.firstOrNull { it.previousPath?.let(::normalizeWallPath) == normalizeWallPath(path) }
-            if (matchingDiff != null) {
-                val inBase = matchingDiff.path in filesByPath
-                if (!inBase) addedDiffs[matchingDiff.path] = matchingDiff
-                val expanded = lines?.first?.let { target ->
-                    val current = expandedBlocks[matchingDiff.path] ?: baseBlockFor(matchingDiff)
-                    expandForTargetLine(matchingDiff.path, current, target)
-                }
-                if (expanded != null) expandedBlocks[matchingDiff.path] = expanded
-                if (!inBase || expanded != null) rebuildAndShow()
-                return matchingDiff.path
-            }
-            return null
-        }
-
-        override suspend fun loadProjectSource(path: String, absolutePath: String?, lines: IntRange?): AddedWallSource? =
-            project?.let { p -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { readAddedWallSource(p, path, absolutePath, lines) } }
-
-        override fun addProjectSource(source: AddedWallSource): String? {
-            addedSources[source.path] = source
-            expandedBlocks.remove(source.path)
-            rebuildAndShow()
-            return source.path
-        }
-
-        override fun ensureLineLoaded(path: String, targetLine: Int): Boolean {
-            val current = view.blocks.firstOrNull { it.block.path == path }?.block ?: blockForPath(path) ?: return false
-            val expanded = expandForTargetLine(path, current, targetLine) ?: return false
-            expandedBlocks[path] = expanded
-            rebuildAndShow()
-            return true
-        }
-
-        override fun isAddedCard(path: String): Boolean = path in addedDiffs || path in addedSources
-
-        override fun captureContextPick(link: ReportLink, path: String, absolutePath: String?): (() -> ContextPick?)? {
-            val p = project ?: return null
-            return captureReportLinkContextPick(
-                p, link.kind, path, link.lines,
-                reviewFiles = snapshotFiles(),
-                summaryTree = summaryTree?.invoke(),
-                reviewDestinations = reviewDestinations?.invoke().orEmpty(),
-                summaryActions = summaryActions,
-                openOnWall = openOnWall?.let { open -> { srcs, title -> open(srcs.filterIsInstance<ReviewFile>(), title) } },
-                openOnCanvas = openOnCanvas?.let { open -> { node -> open(node.path, node.lines?.first) } },
-                absolutePath = absolutePath,
-            )
-        }
-    }
+    private val store: WallCardStore<ReviewFile> = WallCardStore(
+        isDiffWall = true,
+        addedSourceBadge = "not in diff",
+        buildBlock = ::wallBlock,
+        expandScopeBlock = { file, current, targetLine -> wallExpandDiffBlock(file, current, targetLine) },
+        allFiles = allFiles,
+        project = project,
+        summaryTree = summaryTree,
+        reviewDestinations = reviewDestinations,
+        summaryActions = summaryActions,
+        openOnWall = openOnWall?.let { open -> { srcs, title -> open(srcs.filterIsInstance<ReviewFile>(), title) } },
+        openOnCanvas = openOnCanvas,
+        currentDisplayedBlock = { path -> view.blocks.firstOrNull { it.block.path == path }?.block },
+        onChanged = { view.show(it) },
+    )
 
     val view: WallView = WallView(
         DIFFS_WALL_LABELS,
         openLine = ::openWallTarget,
         showAll = showAllChanges,
         chats = chats,
-        highlighter = diffsWallHighlighter(project, ::diffFileFor, addedSources::get),
+        highlighter = diffsWallHighlighter(project, store::scopeFileFor, store::addedSourceFor),
         openOnCanvas = openOnCanvas?.let { open -> { path -> open(path, null) } },
         onContext = project?.let { p -> { block, line, point -> showContext(p, block, line, point) } },
         summarize = summaryActions?.let { actions -> { path -> actions.generate(path, SummaryKind.FILE) } },
@@ -236,14 +118,14 @@ internal class DiffsWallView(
         links = WallLinkSupport(
             project = project,
             coroutineScope = scope,
-            linkHost = linkHost,
+            linkHost = store,
             canSummarize = summaryActions?.let { actions ->
-                { path -> path !in addedSources && actions.available(path, SummaryKind.FILE) }
+                { path -> !store.isAddedSource(path) && actions.available(path, SummaryKind.FILE) }
             },
-            onRemoveBlock = ::removeAdded,
+            onRemoveBlock = store::removeAdded,
         ),
         loadChunk = loadChunk,
-        review = review?.let { r -> r.copy(canReview = { path -> path !in addedSources && r.canReview(path) }) },
+        review = review?.let { r -> r.copy(canReview = { path -> !store.isAddedSource(path) && r.canReview(path) }) },
     ).also { Disposer.register(this, it) }
     val card: JPanel get() = view.card
 
@@ -251,28 +133,21 @@ internal class DiffsWallView(
     fun syncReviewed() = view.syncReviewed()
 
     private fun openWallTarget(path: String, line: WallLine?) {
-        diffFileFor(path)?.let { openDiff(it, line); return }
-        val src = addedSources[path] ?: return
+        store.scopeFileFor(path)?.let { openDiff(it, line); return }
+        val src = store.addedSourceFor(path) ?: return
         val p = project ?: return
         openReportFile(p, src.path, line?.new?.let { it..it }, absolutePath = src.absolutePath)
     }
 
-    private fun removeAdded(path: String) {
-        val removed = addedDiffs.remove(path) != null || addedSources.remove(path) != null
-        if (!removed) return
-        expandedBlocks.remove(path)
-        rebuildAndShow()
-    }
-
     /** Opens the context picker for a right-click on [block]: the diff scopes at the row, and the whole wall as one change. */
     private fun showContext(project: Project, block: WallBlock, line: WallLine?, point: RelativePoint) {
-        val file = diffFileFor(block.path)
+        val file = store.scopeFileFor(block.path)
         if (file != null) {
             val (side, number) = wallLineSide(line)
             val data = ContextData()
             reviewDestinations?.invoke()?.let { data.put(ContextKeys.REVIEW_DESTINATIONS, it) }
             summaryActions?.let { data.put(ContextKeys.SUMMARY_GENERATION, it) }
-            val contextFiles = (snapshotFiles() + addedDiffs.values).distinctBy { it.path }
+            val contextFiles = store.contextScopeFiles()
             openOnWall?.let { open -> data.put(ContextKeys.OPEN_ON_DIFFS_WALL) { context ->
                 val paths = if (context.kind == dev.insight.context.ContextScopeKind.CHANGE) context.files.toSet() else setOf(file.path)
                 val selected = contextFiles.filter { it.path in paths }
@@ -284,7 +159,7 @@ internal class DiffsWallView(
             }
             return
         }
-        val added = addedSources[block.path] ?: return
+        val added = store.addedSourceFor(block.path) ?: return
         val data = ContextData()
         reviewDestinations?.invoke()?.let { data.put(ContextKeys.REVIEW_DESTINATIONS, it) }
         val lineNumber = line?.new
@@ -294,12 +169,11 @@ internal class DiffsWallView(
     }
 
     internal fun revealContext(file: ReviewFile, context: CodeContext) {
-        if (diffFileFor(file.path)?.fingerprint != file.fingerprint || !view.ensurePathLoaded(file.path)) return
-        val block = blockForPath(file.path) ?: return
+        if (store.scopeFileFor(file.path)?.fingerprint != file.fingerprint || !view.ensurePathLoaded(file.path)) return
+        val block = store.blockForPath(file.path) ?: return
         if (context.lines != null && block.hiddenLines > 0) {
             wallExpandDiffBlock(file, block, context.lines.first, side = context.side)?.let { expanded ->
-                expandedBlocks[file.path] = expanded
-                rebuildAndShow()
+                store.putExpandedBlock(file.path, expanded)
             }
         }
         val rows = view.blocks.firstOrNull { it.block.path == file.path }?.block?.lines.orEmpty()
@@ -307,51 +181,7 @@ internal class DiffsWallView(
     }
 
     /** Shows [content]; a new scope relays the blocks out, the same scope keeps where they were moved. */
-    fun show(content: DiffsWallContent) {
-        val scopeChanged = content.scope != baseContent?.scope
-        if (scopeChanged) {
-            addedDiffs.clear()
-            addedSources.clear()
-            expandedBlocks.clear()
-            blockCache.clear()
-        }
-        val basePaths = content.files.map { it.path }.toSet()
-        val allByPath = snapshotFiles().associateBy { it.path }
-        addedDiffs.entries.filter { (path, prev) -> path in basePaths || allByPath[path] != prev }.map { it.key }.forEach {
-            expandedBlocks.remove(it)
-        }
-        addedDiffs.keys.retainAll { it !in basePaths && it in allByPath }
-        addedDiffs.replaceAll { path, _ -> allByPath.getValue(path) }
-        addedSources.keys.removeAll { it in basePaths || it in allByPath }
-        expandedBlocks.keys.retainAll { it in basePaths || it in addedDiffs || it in addedSources }
-
-        val oldByPath = filesByPath
-        files = content.files
-        filesByPath = content.files.associateBy { it.path }
-        for ((path, rf) in filesByPath) {
-            if (oldByPath[path] != rf) expandedBlocks.remove(path)
-        }
-        blockCache.keys.retainAll(filesByPath.keys + addedDiffs.keys)
-        baseContent = content
-        rebuildAndShow()
-    }
-
-    private fun rebuildAndShow() {
-        val content = baseContent ?: return
-        val allPaths = buildList(files.size + addedDiffs.size + addedSources.size) {
-            files.forEach { add(it.path) }
-            addedDiffs.keys.forEach { add(it) }
-            addedSources.keys.forEach { add(it) }
-        }
-        val wall = WallContent(
-            scope = content.scope,
-            blocks = emptyList(),
-            summaries = content.summaries,
-            allPaths = allPaths,
-            blockFor = ::blockForPath,
-        )
-        view.show(wall)
-    }
+    fun show(content: DiffsWallContent) = store.show(content.scope, content.files, content.summaries)
 
     override fun dispose() = Unit
 }

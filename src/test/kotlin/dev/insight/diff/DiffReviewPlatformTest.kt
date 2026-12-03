@@ -243,13 +243,8 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             tab.update(ReviewSnapshot(files, emptyList()))
             chooseView(tab, "Diffs wall")
             fun blocks() = descendants(tab.canvas).filterIsInstance<WallView.BlockView>().onEach { it.parent.doLayout() }
-            fun paint(block: WallView.BlockView) {
-                val image = java.awt.image.BufferedImage(block.width.coerceAtLeast(1), block.height.coerceAtLeast(1), java.awt.image.BufferedImage.TYPE_INT_ARGB)
-                block.paint(image.createGraphics())
-            }
             fun press(block: WallView.BlockView, at: java.awt.Point) = block.dispatchEvent(java.awt.event.MouseEvent(block,
                 java.awt.event.MouseEvent.MOUSE_PRESSED, 0L, java.awt.event.InputEvent.BUTTON1_DOWN_MASK, at.x, at.y, 1, false, java.awt.event.MouseEvent.BUTTON1))
-            blocks().forEach(::paint)
             // Without summaries every file still has the link, which asks for its summary; none shows one yet.
             assertTrue(blocks().all { it.summaryToggle != null && !it.showsSummary })
 
@@ -258,7 +253,6 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             tab.state.summarize(tab.state.revision, tree.nodes.filter { it.kind == SummaryKind.FILE && it.path == "src/a.kt" }.associate { it.id to "Adds the new behaviour." })
             tab.update(ReviewSnapshot(files, emptyList()))
             val before = blocks().single { it.block.path == "src/a.kt" }.size
-            blocks().forEach(::paint)
             val withSummary = blocks().single { it.block.path == "src/a.kt" }
             assertNotNull(blocks().single { it.block.path == "src/b.kt" }.summaryToggle)
             val link = withSummary.summaryToggle!!

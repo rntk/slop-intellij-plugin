@@ -3,10 +3,14 @@ package dev.insight.codereview
 import dev.insight.review.FileSummaries
 import dev.insight.review.ReviewNote
 import dev.insight.review.ReviewSourceRange
+import dev.insight.review.wall.WALL_MAX_LINES
+import dev.insight.review.wall.WALL_MAX_SKIM_LINES
 import dev.insight.review.wall.WallLine
 import dev.insight.review.wall.WallScope
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -87,5 +91,32 @@ class CodeWallTest {
         }
         assertEquals(listOf("point_to_code", "list_code_files", "read_code", "search_code", "get_code_summaries"),
             codeWallChatTools(context).map { it.definition.name })
+    }
+
+    @Test fun `codeWallExpandBlock expands within more, past skim cap, and preserves expanded lines in loadMore`() {
+        val large = file("src/Large.kt", 3_000)
+        val initial = codeWallBlock(large)
+        assertEquals(WALL_MAX_LINES, initial.lines.size)
+
+        // Already loaded line returns null.
+        assertNull(codeWallExpandBlock(large, initial, targetLine = 50))
+        // Non-positive or out-of-range line returns null.
+        assertNull(codeWallExpandBlock(large, initial, targetLine = 0))
+        assertNull(codeWallExpandBlock(large, initial, targetLine = 5_000))
+
+        // Within initial `more` buffer (401..WALL_MAX_SKIM_LINES).
+        val inMore = codeWallExpandBlock(large, initial, targetLine = 450)
+        assertNotNull(inMore)
+        assertTrue(inMore!!.lines.any { it.new == 450 })
+
+        // Past WALL_MAX_SKIM_LINES: grows `lines` and keeps expanded `lines.size` when `loadMore` is invoked.
+        val deep = codeWallExpandBlock(large, initial, targetLine = 2_400)
+        assertNotNull(deep)
+        assertEquals(2_450, deep!!.lines.size)
+        assertTrue(deep.lines.any { it.new == 2_400 })
+        val skimExpanded = deep.loadMore?.invoke(Int.MAX_VALUE)
+        assertNotNull(skimExpanded)
+        assertEquals(2_450, skimExpanded!!.lines.size)
+        assertEquals(3_000, skimExpanded.lines.size + skimExpanded.more.size)
     }
 }

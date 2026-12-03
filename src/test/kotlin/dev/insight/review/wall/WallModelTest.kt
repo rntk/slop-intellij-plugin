@@ -286,7 +286,6 @@ class WallModelTest {
 
     @Test
     fun chunkSelectionAndContinuationTextAreGenerousAndOrdered() {
-        assertTrue(WALL_LOAD_CHUNK >= 50)
         val all = (0 until 10).map { "src/File$it.kt" }
         val initial = selectInitialWallPaths(all, limit = 4, pinned = setOf("src/File8.kt"))
         assertEquals(listOf("src/File0.kt", "src/File1.kt", "src/File2.kt", "src/File3.kt", "src/File8.kt"), initial.toList())

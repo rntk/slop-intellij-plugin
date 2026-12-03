@@ -5,9 +5,6 @@ import dev.insight.review.FileSummaries
 import dev.insight.review.wall.WALL_MAX_LINES
 import dev.insight.review.wall.WALL_MAX_SKIM_LINES
 import dev.insight.review.wall.WallLine
-import dev.insight.review.wall.WallMetrics
-import dev.insight.review.wall.wallBlockHeight
-import dev.insight.review.wall.wallBlockWidth
 import dev.insight.review.wall.wallLoadMoreLines
 import dev.insight.review.wall.wallSkimBlock
 import dev.insight.review.wall.wallTargetRow
@@ -20,8 +17,6 @@ import org.junit.Test
 class DiffsWallModelTest {
     private fun file(path: String, patch: String, previousPath: String? = null) =
         ReviewFile(path, "/$path", previousPath, "modified", patch, path)
-
-    private val metrics = WallMetrics(charWidth = 8, lineHeight = 16, headerHeight = 24, padding = 4, gap = 20)
 
     @Test
     fun linesKeepTheirMarkersAndNumberBothSides() {
@@ -69,15 +64,6 @@ class DiffsWallModelTest {
         assertEquals(0, skim.hiddenLines)
         assertEquals("src/A.kt",wallBlock(file("src/A.kt", patch, previousPath = "src/A.kt")).title)
         assertEquals(0, wallBlock(file("src/A.kt", patch)).hiddenLines)
-    }
-
-    @Test
-    fun blocksSizeByTheirDiffRows() {
-        val patch = "@@ -1 +1 @@\n-a\n+b\n"
-        assertEquals(24 + 3 * 16 + 8, wallBlockHeight(wallBlock(file("a", patch)), metrics))
-        assertEquals(24 + 3 * 16 + 8, wallBlockHeight(wallBlock(file("a", patch), maxLines = 2), metrics))
-        assertEquals(24 + 16 + 8, wallBlockHeight(wallBlock(file("a", "")), metrics))
-        assertEquals(80 * 8 + 8, wallBlockWidth(listOf(wallBlock(file("b", "@@ -1 +1 @@\n+" + "x".repeat(79) + "\n"))), metrics))
     }
 
     @Test

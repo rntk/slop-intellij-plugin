@@ -1,12 +1,15 @@
 package dev.insight.codereview
 
 import dev.insight.review.FileSummaries
+import dev.insight.review.wall.MAX_ADDED_BLOCK_LINES
 import dev.insight.review.wall.WALL_MAX_LINES
 import dev.insight.review.wall.WALL_MAX_SKIM_LINES
 import dev.insight.review.wall.WallBlock
 import dev.insight.review.wall.WallContent
 import dev.insight.review.wall.WallScope
+import dev.insight.review.wall.wallExpandBlockForLine
 import dev.insight.review.wall.wallSourceLines
+import dev.insight.review.wall.wallTargetRow
 
 /**
  * What the Code wall shows: [scope] names it and keeps its layout; [files] are its current snapshot files, in order; [summaries]
@@ -47,4 +50,22 @@ internal fun codeWallBlock(
         { nextMaxSkim -> codeWallBlock(file, maxLines, maxOf(parseLimit, nextMaxSkim)) }
     } else null
     return WallBlock(file.path, file.path, stats, lines, hiddenLines, more, loadMore)
+}
+
+/**
+ * Expands [current] to materialize [targetLine] when it lies past the currently shown prefix.
+ */
+internal fun codeWallExpandBlock(
+    file: CodeFile,
+    current: WallBlock,
+    targetLine: Int,
+): WallBlock? {
+    if (targetLine <= 0) return null
+    if (wallTargetRow(current.lines, targetLine..targetLine)?.exact == true) return null
+    val expanded = wallExpandBlockForLine(current, targetLine)
+    if (expanded !== current) return expanded
+    if (current.hiddenLines <= current.more.size || targetLine > MAX_ADDED_BLOCK_LINES || targetLine > file.lineCount) return null
+    val neededLines = minOf(MAX_ADDED_BLOCK_LINES, maxOf(WALL_MAX_LINES, current.lines.size, targetLine + 50))
+    return codeWallBlock(file, neededLines, maxOf(WALL_MAX_SKIM_LINES, neededLines))
+        .takeIf { it.lines.size > current.lines.size }
 }

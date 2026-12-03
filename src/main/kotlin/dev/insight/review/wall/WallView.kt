@@ -1,6 +1,7 @@
 package dev.insight.review.wall
 
 import dev.insight.ui.AccessibleCanvas
+import com.intellij.ide.ui.AntialiasingType
 import com.intellij.ide.ui.UISettings
 import dev.insight.ui.accessibleAs
 import com.intellij.ide.util.PropertiesComponent
@@ -77,6 +78,7 @@ import java.awt.event.InputEvent
 import java.awt.event.KeyEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
+import java.awt.font.FontRenderContext
 import java.awt.geom.Point2D
 import java.awt.geom.RoundRectangle2D
 import javax.swing.AbstractAction
@@ -278,11 +280,8 @@ internal class WallView(
     private var allPaths: List<String> = emptyList()
     private val loadedPaths = linkedSetOf<String>()
     private var shown: List<WallBlock> = emptyList()
-    /** File summaries and the files whose summary is being written; a block asking for one shows that until it arrives. */
-    private var summaries = FileSummaries()
-    /** Blocks showing their summary above their rows. */
-    private val summarized = mutableSetOf<String>()
-    /** Paths among [summarized] currently materialized as rich HTML summary panes. */
+    private val summaryState = WallSummaryState()
+    /** Paths among [WallSummaryState.openedPaths] currently materialized as rich HTML summary panes. */
     private var activeSummaryPaths: Set<String> = emptySet()
     /** Where each block sits at 100%, by path. */
     private val positions = mutableMapOf<String, Point>()
@@ -374,7 +373,7 @@ internal class WallView(
             views.forEach { if (it.showsSummary && !it.visibleRect.isEmpty) it.doLayout() }
         }
         if (linkSitesPanels.isNotEmpty()) placeLinkSites()
-        if (summarized.size > WALL_ACTIVE_SUMMARY_LIMIT && activePath == prevActive) reconcileActiveSummaries()
+        if (summaryState.openedPaths.size > WALL_ACTIVE_SUMMARY_LIMIT && activePath == prevActive) reconcileActiveSummaries()
     }
     private var highlights: WallHighlights<String>? = null
     private var disposed = false
@@ -479,12 +478,11 @@ internal class WallView(
     /** Shows [content]; a new scope relays the blocks out, the same scope keeps where they were moved. */
     fun show(content: WallContent) {
         lastContent = content
-        val incomingAllPaths = if (showOnlyUnviewed && review != null) content.allPaths.filterNot(::isViewed) else content.allPaths
+        val incomingAllPaths = wallListedPaths(content.allPaths, showOnlyUnviewed && review != null, ::isViewed)
         val prevAllPaths = allPaths
         val scopeChanged = content.scope != scope
         val wasEmpty = prevAllPaths.isEmpty() && shown.isEmpty()
-        val hadAllLoaded = prevAllPaths.isNotEmpty() && loadedPaths.size >= prevAllPaths.size && shown.size == prevAllPaths.size
-        val currentAllSet = incomingAllPaths.toSet()
+        val nextLoaded = wallLoadedPaths(incomingAllPaths, prevAllPaths, loadedPaths, shown.size, scopeChanged, loadChunk)
 
         if (scopeChanged) {
             stopAnimation()
@@ -501,7 +499,7 @@ internal class WallView(
             expanded.clear()
             scrolls.clear()
             horizontalScrolls.clear()
-            summarized.clear()
+            summaryState.clearOpened()
             activeSummaryPaths = emptySet()
             folded.clear()
             modeStates.clear()
@@ -511,37 +509,20 @@ internal class WallView(
             activePath = null
             firstStep = true
             overview = null
-            loadedPaths.clear()
             // A new layout starts folded; each file's chats stay to be unfolded again.
             chatOpen.clear()
             linkSitesPanels.clear()
             // The canvas restores the page's previous scroll after its rebuild; a new layout starts at the top instead.
             SwingUtilities.invokeLater { SwingUtilities.invokeLater { viewport()?.viewPosition = Point(0, 0); focusWhenOpened() } }
         } else {
-            loadedPaths.retainAll(currentAllSet)
-            expandedLinePaths.retainAll(currentAllSet)
-            expandedLineBlocks.keys.retainAll(currentAllSet)
+            val listed = incomingAllPaths.toSet()
+            expandedLinePaths.retainAll(listed)
+            expandedLineBlocks.keys.retainAll(listed)
         }
+        loadedPaths.clear()
+        loadedPaths.addAll(nextLoaded)
 
-        if (scopeChanged || (wasEmpty && incomingAllPaths.isNotEmpty())) {
-            loadedPaths.addAll(selectInitialWallPaths(incomingAllPaths, loadChunk))
-        } else if (hadAllLoaded && incomingAllPaths.size <= loadChunk) {
-            loadedPaths.addAll(incomingAllPaths)
-        } else if (loadedPaths.isEmpty() && incomingAllPaths.isNotEmpty()) {
-            loadedPaths.addAll(selectInitialWallPaths(incomingAllPaths, loadChunk))
-        }
-
-        val byPath = if (content.blockFor == null) content.blocks.associateBy { it.path } else emptyMap()
-        val nextShown = incomingAllPaths.filter { it in loadedPaths }.mapNotNull { path ->
-            val raw = content.blockFor?.invoke(path) ?: byPath[path] ?: return@mapNotNull null
-            if (path in expandedLinePaths && raw.loadMore != null) {
-                val cached = expandedLineBlocks[path]
-                if (cached != null && cached.first == raw) cached.second
-                else wallLoadMoreLines(raw).also { expandedLineBlocks[path] = raw to it }
-            } else {
-                raw
-            }
-        }
+        val nextShown = wallShownBlocks(content, incomingAllPaths, loadedPaths, expandedLinePaths, expandedLineBlocks)
         allPaths = incomingAllPaths
         allLink.isVisible = content.scope.paths != null
         updateHeaderAndContinuation(content.scope, nextShown.size)
@@ -555,9 +536,8 @@ internal class WallView(
                 surface.repaint()
             }
             // Only summaries arrived or changed: blocks keep their size and place, and repaint with the new text.
-            if (content.summaries != summaries) {
-                summaries = content.summaries
-                forgetMissingSummaries()
+            if (content.summaries != summaryState.summaries) {
+                summaryState.update(content.summaries)
                 reconcileActiveSummaries(syncAll = true)
                 if (mode == WallMode.SKIM) {
                     // Shown summaries take room in the skim column, so new text restacks it.
@@ -572,8 +552,7 @@ internal class WallView(
         packedFor = null
         scope = content.scope
         shown = nextShown
-        summaries = content.summaries
-        forgetMissingSummaries()
+        summaryState.update(content.summaries)
         val currentPaths = nextShown.map { it.path }.toSet()
         folded.retainAll(currentPaths)
         positions.keys.retainAll(currentPaths)
@@ -624,11 +603,7 @@ internal class WallView(
     internal fun loadMore(count: Int = loadChunk): Int {
         val next = selectNextWallPaths(allPaths, loadedPaths, count)
         if (next.isEmpty()) return 0
-        if (mode == WallMode.CARDS && !arranged && views.isNotEmpty()) {
-            ensureLayout()
-            arranged = true
-            lockedCardWidth = views.first().blockWidth
-        }
+        arrangeBeforeJoin()
         loadedPaths.addAll(next)
         lastContent?.let(::show)
         return next.size
@@ -651,16 +626,20 @@ internal class WallView(
         if (showOnlyUnviewed && isViewed(path)) setShowOnlyUnviewed(false)
         if (path in loadedPaths && views.any { it.block.path == path }) return true
         if (path !in allPaths && linkHost?.ensureCard(path, null, null) == null) return false
-        if (mode == WallMode.CARDS && !arranged && views.isNotEmpty()) {
-            ensureLayout()
-            arranged = true
-            lockedCardWidth = views.first().blockWidth
-        }
+        arrangeBeforeJoin()
         val added = loadedPaths.add(path)
         if (added || views.none { it.block.path == path }) {
             lastContent?.let(::show)
         }
         return views.any { it.block.path == path }
+    }
+
+    /** Freezes the current cards layout and width, so cards joining the wall are placed around the existing ones instead of relaying them all out. */
+    private fun arrangeBeforeJoin() {
+        if (mode != WallMode.CARDS || arranged || views.isEmpty()) return
+        ensureLayout()
+        arranged = true
+        lockedCardWidth = views.first().blockWidth
     }
 
     /** Places newly loaded or joined cards into non-overlapping positions when [arranged] is active in cards mode. */
@@ -1059,11 +1038,11 @@ internal class WallView(
     private fun reconcileActiveSummaries(syncAll: Boolean = false) {
         refreshSummariesLink()
         val previous = activeSummaryPaths
-        val next = if (summarized.size <= WALL_ACTIVE_SUMMARY_LIMIT) {
-            summarized.toSet()
+        val next = if (summaryState.openedPaths.size <= WALL_ACTIVE_SUMMARY_LIMIT) {
+            summaryState.openedPaths.toSet()
         } else {
             if (layoutRects.size < views.size) ensureLayout()
-            selectActiveSummaryPaths(summarized, layoutRects, currentLogicalViewport(), activePath)
+            selectActiveSummaryPaths(summaryState.openedPaths, layoutRects, currentLogicalViewport(), activePath)
         }
         val changed = next != previous
         activeSummaryPaths = next
@@ -1074,7 +1053,7 @@ internal class WallView(
                 val path = view.block.path
                 val wasActive = path in previous
                 val isActive = path in next
-                wasActive != isActive || (path in summarized && isActive && view.summaryTextPane == null)
+                wasActive != isActive || (path in summaryState.openedPaths && isActive && view.summaryTextPane == null)
             }.forEach { it.syncSummary() }
             if (mode == WallMode.SKIM) {
                 packedFor = null
@@ -1163,7 +1142,7 @@ internal class WallView(
     private fun setZoom(value: Double) {
         // The skim column's width follows the zoom so it keeps filling the page.
         // Cards pack again only while a summary is shown, whose height depends on whether it is legible at this zoom.
-        if (value != zoom && (mode == WallMode.SKIM || (!arranged && summarized.isNotEmpty()))) packedFor = null
+        if (value != zoom && (mode == WallMode.SKIM || (!arranged && summaryState.openedPaths.isNotEmpty()))) packedFor = null
         val changed = value != zoom
         zoom = value
         zoomLabel.text = "${(value * 100).roundToInt()}%"
@@ -1262,17 +1241,12 @@ internal class WallView(
         }
     }
 
-    /** A block whose summary is gone, and is not being written, shows its rows again. */
-    private fun forgetMissingSummaries() {
-        summarized.retainAll(summaries::covers)
-    }
-
     /** Paths of the blocks on the wall whose file has a summary, or one being written. */
-    private fun summarizablePaths(): List<String> = views.map { it.block.path }.filter(summaries::covers)
+    private fun summarizablePaths(): List<String> = views.map { it.block.path }.filter(summaryState::covers)
 
     private fun allSummariesShown(): Boolean {
         val paths = summarizablePaths()
-        return paths.isNotEmpty() && paths.all { it in summarized }
+        return paths.isNotEmpty() && paths.all { it in summaryState.openedPaths }
     }
 
     private fun refreshSummariesLink() {
@@ -1290,13 +1264,10 @@ internal class WallView(
     internal fun toggleAllSummaries() {
         val paths = summarizablePaths()
         if (paths.isEmpty()) return
-        if (allSummariesShown()) {
-            summarized.removeAll(paths.toSet())
-        } else {
-            summarized.addAll(paths)
-            // The skim column shows the summary of a folded file above its rows, so they open too.
-            if (mode == WallMode.SKIM) folded.removeAll(paths.toSet())
-        }
+        val show = !allSummariesShown()
+        summaryState.setOpened(paths, show)
+        // The skim column shows the summary of a folded file above its rows, so they open too.
+        if (show && mode == WallMode.SKIM) folded.removeAll(paths.toSet())
         reconcileActiveSummaries(syncAll = true)
         // Summaries add rows above the diffs, so the blocks grow or shrink.
         views.filter { it.block.path in paths }.forEach(::blockResized)
@@ -1311,7 +1282,7 @@ internal class WallView(
 
     /** Whether the file at [path] has a summary to show, or one the wall can ask for. */
     private fun hasSummary(path: String): Boolean =
-        summaries.covers(path) || (summarize != null && (canSummarize?.invoke(path) ?: true))
+        summaryState.covers(path) || (summarize != null && (canSummarize?.invoke(path) ?: true))
 
     /**
      * Shows [view]'s summary above its rows, or hides it again. A file without a summary asks for one and shows that it is
@@ -1319,13 +1290,11 @@ internal class WallView(
      */
     private fun toggleSummary(view: BlockView) {
         val path = view.block.path
-        if (path in summarized) {
-            summarized -= path
-        } else if (summaries.covers(path) || (canSummarize?.invoke(path) != false && summarize?.invoke(path) == true)) {
-            summarized += path
-            // The skim column shows the summary of a folded file above its rows, so it opens too.
-            if (mode == WallMode.SKIM) folded -= path
+        val opened = summaryState.toggle(path) {
+            canSummarize?.invoke(path) != false && summarize?.invoke(path) == true
         }
+        // The skim column shows the summary of a folded file above its rows, so it opens too.
+        if (opened && mode == WallMode.SKIM) folded -= path
         reconcileActiveSummaries()
         view.syncSummary()
         // The summary adds rows above the diff, so the block grows or shrinks and the layout follows.
@@ -1564,11 +1533,7 @@ internal class WallView(
                 onDone(move.path)
             }
             is WallTextMove.AddAndScroll -> {
-                if (mode == WallMode.CARDS && !arranged && views.isNotEmpty()) {
-                    ensureLayout()
-                    arranged = true
-                    lockedCardWidth = views.first().blockWidth
-                }
+                arrangeBeforeJoin()
                 pendingAnchorPath = sourcePath
                 val addedPath = try {
                     val inScopePath = findUnloadedScopePath(resolved)
@@ -1938,7 +1903,7 @@ internal class WallView(
     private fun activate(view: BlockView) {
         val previous = activeBlock
         activePath = view.block.path
-        if (summarized.size > WALL_ACTIVE_SUMMARY_LIMIT) reconcileActiveSummaries()
+        if (summaryState.openedPaths.size > WALL_ACTIVE_SUMMARY_LIMIT) reconcileActiveSummaries()
         surface.setComponentZOrder(view, 0)
         // Open overlays stay in front of blocks.
         if (linkSitesPanels.isNotEmpty() || mode == WallMode.SKIM || chatOpen.isNotEmpty() || canvasChatOpen) raiseOverlays()
@@ -2385,8 +2350,9 @@ internal class WallView(
         internal val stickyTop: Int get() {
             if (!skim) return 0
             val visible = visibleRect.takeIf { !it.isEmpty } ?: return 0
-            return wallStickyOffset(visible.y, height, (metrics.headerHeight * zoom).roundToInt())
+            return wallStickyOffset(visible.y, height, headerHeightPx)
         }
+        private val headerHeightPx: Int get() = (metrics.headerHeight * zoom).roundToInt()
         /**
          * Whether the summary stays under the header while the rows scroll beneath it: in a compact card and in the skim column,
          * unless it would leave the rows too little room.
@@ -2416,22 +2382,50 @@ internal class WallView(
         /** Where row [index] is painted, from the block's top, at the current zoom. */
         internal fun rowTop(index: Int): Int =
             ((metrics.headerHeight + metrics.padding + lead - offset + index * metrics.lineHeight) * zoom).roundToInt()
-        /** Where the Compact switch was last painted, or null when the block is too short for it. */
-        private var toggle: Rectangle? = null
-        /** Where the "..." menu button was last painted, or null while the header is sketched. */
-        private var menuToggle: Rectangle? = null
-        /** Where the Summary switch was last painted, or null when the file has no summary and none can be asked for. */
-        internal var summaryToggle: Rectangle? = null
-            private set
-        /** Where the Viewed switch was last painted, or null when the file has no viewed state. */
-        internal var viewedToggle: Rectangle? = null
-            private set
+        /** Where the header's title, stats and switches sit at the current zoom, or null while the header is sketched. */
+        private fun headerLayout(top: Int = stickyTop, paintContext: FontRenderContext? = null): WallHeaderLayout? {
+            val z = zoom
+            if (isSketch()) return null
+            val titleFont = headerFont().let { it.deriveFont(it.size2D * z.toFloat()) }
+            val controlFont = cardHeaderControlFont().let { it.deriveFont(it.size2D * z.toFloat()) }
+            // Before a paint, use the display transform with the same text hints as paintComponent.
+            val frc = paintContext ?: FontRenderContext(
+                getFontMetrics(titleFont).fontRenderContext.transform,
+                AntialiasingType.getKeyForCurrentScope(false),
+                if (z == 1.0) UISettings.getPreferredFractionalMetricsValue() else RenderingHints.VALUE_FRACTIONALMETRICS_ON,
+            )
+            val controls = buildList {
+                if (canCompact()) add(WallHeaderControl.Kind.COMPACT to compactText())
+                // A file with a summary has one to show; without one, the switch asks for it when the wall can.
+                if (hasSummary(block.path)) add(WallHeaderControl.Kind.SUMMARY to SUMMARY)
+                if (canReview(block.path)) add(WallHeaderControl.Kind.VIEWED to VIEWED)
+            }
+            return wallHeaderLayout(
+                title = block.title,
+                stats = block.stats,
+                controls = controls,
+                // The menu sits at the header's right end, where the title cannot push it away.
+                menu = MENU,
+                pad = (metrics.padding * z).toFloat(),
+                width = (blockWidth * z).toFloat(),
+                top = top,
+                height = headerHeightPx,
+                titleWidth = { titleFont.getStringBounds(it, frc).width.toFloat() },
+                controlWidth = { controlFont.getStringBounds(it, frc).width.toFloat() },
+                slack = JBUI.scale(2),
+                menuPadding = JBUI.scale(4),
+            )
+        }
+        /** Where the Summary switch is, or null when the file has no summary and none can be asked for, or the header is sketched. */
+        internal val summaryToggle: Rectangle? get() = headerLayout()?.bounds(WallHeaderControl.Kind.SUMMARY)
+        /** Where the Viewed switch is, or null when the file has no viewed state, or the header is sketched. */
+        internal val viewedToggle: Rectangle? get() = headerLayout()?.bounds(WallHeaderControl.Kind.VIEWED)
         internal val isViewed: Boolean get() = isViewed(block.path)
-        private val summary: String? get() = summaries.text(block.path)
+        private val summary: String? get() = summaryState.text(block.path)
         /** Whether the file's summary is being written and has not arrived yet. */
-        private val writingSummary: Boolean get() = summaries.isPending(block.path)
+        private val writingSummary: Boolean get() = summaryState.isPending(block.path)
         /** Whether the summary, or the note that it is being written, is shown in place of the rows. */
-        internal val showsSummary: Boolean get() = block.path in summarized && (summary != null || writingSummary)
+        internal val showsSummary: Boolean get() = summaryState.isShown(block.path)
         private val summaryTooltip: String get() = when {
             showsSummary -> labels.bodyTooltip
             summary == null && !writingSummary -> labels.summarizeTooltip
@@ -2449,21 +2443,12 @@ internal class WallView(
                     if (!SwingUtilities.isLeftMouseButton(e)) return
                     surface.requestFocusInWindow()
                     activate(this@BlockView)
-                    if (onToggle(e.point)) {
-                        toggleCompact(this@BlockView)
-                        return
-                    }
-                    if (onSummaryToggle(e.point)) {
-                        toggleSummary(this@BlockView)
-                        return
-                    }
-                    if (onViewedToggle(e.point)) {
-                        toggleViewed(this@BlockView)
-                        return
-                    }
-                    if (onMenu(e.point)) {
-                        showMenu(e.point)
-                        return
+                    when (headerControlAt(e.point)) {
+                        WallHeaderControl.Kind.COMPACT -> return toggleCompact(this@BlockView)
+                        WallHeaderControl.Kind.SUMMARY -> return toggleSummary(this@BlockView)
+                        WallHeaderControl.Kind.VIEWED -> return toggleViewed(this@BlockView)
+                        WallHeaderControl.Kind.MENU -> return showMenu(e.point)
+                        null -> {}
                     }
                     if (onMoreLines(e.point)) {
                         loadMoreLines(block.path)
@@ -2559,16 +2544,13 @@ internal class WallView(
         val canScrollHorizontally: Boolean get() = maxHorizontalScroll > 0
         val canScrollVertically: Boolean get() = cap != null
 
-        private fun onToggle(point: Point) = toggle?.contains(point) == true
+        private fun headerControlAt(point: Point): WallHeaderControl.Kind? {
+            val top = stickyTop
+            if (point.y < top || point.y >= top + headerHeightPx) return null
+            return headerLayout(top)?.controlAt(point)?.kind
+        }
 
-        private fun onSummaryToggle(point: Point) = summaryToggle?.contains(point) == true
-
-        private fun onViewedToggle(point: Point) = viewedToggle?.contains(point) == true
-
-        private fun onMenu(point: Point) = menuToggle?.contains(point) == true
-
-        private fun onHeaderControl(point: Point) =
-            onToggle(point) || onSummaryToggle(point) || onViewedToggle(point) || onMenu(point)
+        private fun onHeaderControl(point: Point) = headerControlAt(point) != null
 
         private fun viewedTooltip(): String =
             if (isViewed) "Mark this file as unviewed (V)" else "Mark this file as viewed (V)"
@@ -2852,13 +2834,12 @@ internal class WallView(
         private fun summaryRows(): List<String> =
             wallWrap(summary ?: if (writingSummary) labels.summarizing else "", (blockWidth - 2 * metrics.padding) / metrics.charWidth.coerceAtLeast(1))
 
-        override fun getToolTipText(event: MouseEvent): String? = when {
-            onToggle(event.point) -> compactTooltip()
-            onSummaryToggle(event.point) -> summaryTooltip
-            onViewedToggle(event.point) -> viewedTooltip()
-            onMenu(event.point) -> "More actions"
-            onMoreLines(event.point) -> "Load the remaining ${block.hiddenLines} lines of this file"
-            else -> null
+        override fun getToolTipText(event: MouseEvent): String? = when (headerControlAt(event.point)) {
+            WallHeaderControl.Kind.COMPACT -> compactTooltip()
+            WallHeaderControl.Kind.SUMMARY -> summaryTooltip
+            WallHeaderControl.Kind.VIEWED -> viewedTooltip()
+            WallHeaderControl.Kind.MENU -> "More actions"
+            null -> if (onMoreLines(event.point)) "Load the remaining ${block.hiddenLines} lines of this file" else null
         }
 
         override fun getPreferredSize() = logical.let { Dimension((it.width * zoom).roundToInt(), (it.height * zoom).roundToInt()) }
@@ -2894,7 +2875,7 @@ internal class WallView(
                 // The header stays put while a compact body scrolls beneath it, and sticks to the page's top in the skim column.
                 val stick = stickyTop
                 paintHeader(g2, scheme, muted, sketch, stick)
-                val bodyTop = stick + (metrics.headerHeight * z).roundToInt()
+                val bodyTop = stick + headerHeightPx
                 if (stick > 0) {
                     g2.color = ColorUtil.withAlpha(JBColor.border(), 0.6)
                     g2.drawLine(1, bodyTop - 1, width - 2, bodyTop - 1)
@@ -3091,75 +3072,48 @@ internal class WallView(
         /** The path with its folder muted, then the block's stats and the Compact and Summary switches, in a smaller editor font. */
         private fun paintHeader(g2: Graphics2D, scheme: EditorColorsScheme, muted: Color, sketch: Boolean, top: Int) {
             val z = zoom
-            val pad = metrics.padding * z
             val headerHeight = metrics.headerHeight * z
             val title = block.title
-            val split = title.lastIndexOf('/') + 1
-            toggle = null
-            summaryToggle = null
-            viewedToggle = null
-            menuToggle = null
-            if (sketch) {
+            val layout = if (sketch) null else headerLayout(top, g2.fontRenderContext)
+            if (layout == null) {
                 g2.color = scheme.defaultForeground
-                sketch(g2, " " + title, pad - metrics.charWidth * z, top + (headerHeight / 4).roundToInt(), (headerHeight / 2).roundToInt())
+                sketch(g2, " " + title, metrics.padding * z - metrics.charWidth * z, top + (headerHeight / 4).roundToInt(), (headerHeight / 2).roundToInt())
                 return
             }
+            val split = title.lastIndexOf('/') + 1
             val titleFont = headerFont().let { it.deriveFont(it.size2D * z.toFloat()) }
             g2.font = titleFont
             val fm = g2.fontMetrics
             val baseline = (top + (headerHeight - fm.height) / 2 + fm.ascent + JBUI.scale(1) * z).toFloat()
-            var x = pad.toFloat()
             g2.color = muted
-            g2.drawString(title.substring(0, split), x, baseline)
-            x += fm.stringWidth(title.substring(0, split))
+            g2.drawString(title.substring(0, split), layout.folderX, baseline)
             // A folded or viewed file reads as set aside.
             g2.color = if (isFolded || isViewed) muted else scheme.defaultForeground
-            g2.drawString(title.substring(split), x, baseline)
-            x += fm.stringWidth(title.substring(split)) + fm.charWidth(' ') * 2
-            g2.color = ColorUtil.withAlpha(muted, 0.8)
-            if (block.stats.isNotEmpty()) {
-                g2.drawString(block.stats, x, baseline)
-                x += fm.stringWidth(block.stats) + fm.charWidth(' ') * 2
+            g2.drawString(title.substring(split), layout.nameX, baseline)
+            layout.statsX?.let {
+                g2.color = ColorUtil.withAlpha(muted, 0.8)
+                g2.drawString(block.stats, it, baseline)
             }
             g2.font = cardHeaderControlFont().let { it.deriveFont(it.size2D * z.toFloat()) }
-            val controlFm = g2.fontMetrics
             val link = JBUI.CurrentTheme.Link.Foreground.ENABLED
             val quiet = ColorUtil.withAlpha(muted, 0.7)
-            if (canCompact()) {
-                val word = compactText()
-                g2.color = if (isCompact || isFolded) link else quiet
-                g2.drawString(word, x, baseline)
-                toggle = Rectangle(x.toInt() - JBUI.scale(2), top, controlFm.stringWidth(word) + JBUI.scale(4), headerHeight.roundToInt())
-                x += controlFm.stringWidth(word) + controlFm.charWidth(' ') * 2
-            }
-            // A file with a summary has one to show; without one, the switch asks for it when the wall can.
-            if (hasSummary(block.path)) {
-                g2.color = if (showsSummary) link else quiet
-                g2.drawString(SUMMARY, x, baseline)
-                summaryToggle = Rectangle(x.toInt() - JBUI.scale(2), top, controlFm.stringWidth(SUMMARY) + JBUI.scale(4), headerHeight.roundToInt())
-                x += controlFm.stringWidth(SUMMARY) + controlFm.charWidth(' ') * 2
-            }
-            if (canReview(block.path)) {
-                g2.color = if (isViewed) link else quiet
-                g2.drawString(VIEWED, x, baseline)
-                viewedToggle = Rectangle(x.toInt() - JBUI.scale(2), top, controlFm.stringWidth(VIEWED) + JBUI.scale(4), headerHeight.roundToInt())
-                x += controlFm.stringWidth(VIEWED) + controlFm.charWidth(' ') * 2
-            }
-            // The menu sits at the header's right end, where the title cannot push it away.
-            val menuWidth = controlFm.stringWidth(MENU) + JBUI.scale(8)
-            val menuX = (blockWidth * z - pad).toFloat() - menuWidth
-            if (menuX >= x) {
-                g2.color = quiet
-                g2.drawString(MENU, menuX + JBUI.scale(4), baseline)
-                menuToggle = Rectangle(menuX.toInt(), top, menuWidth, headerHeight.roundToInt())
+            for (control in layout.controls) {
+                val on = when (control.kind) {
+                    WallHeaderControl.Kind.COMPACT -> isCompact || isFolded
+                    WallHeaderControl.Kind.SUMMARY -> showsSummary
+                    WallHeaderControl.Kind.VIEWED -> isViewed
+                    WallHeaderControl.Kind.MENU -> false
+                }
+                g2.color = if (on) link else quiet
+                g2.drawString(control.text, control.textX, baseline)
             }
             // The skim column says where the file sits in it, so a long read keeps its bearings.
             if (skim) {
                 g2.font = titleFont.deriveFont(titleFont.size2D * CARD_HEADER_QUIET_SCALE)
                 val small = g2.fontMetrics
                 val place = "${views.indexOf(this@BlockView) + 1} / ${views.size}"
-                val placeX = (if (menuToggle != null) menuX else (blockWidth * z - pad).toFloat()) - small.stringWidth(place) - small.charWidth(' ') * 2
-                if (placeX >= x) {
+                val placeX = layout.right - small.stringWidth(place) - small.charWidth(' ') * 2
+                if (placeX >= layout.end) {
                     g2.color = quiet
                     g2.drawString(place, placeX, baseline)
                 }

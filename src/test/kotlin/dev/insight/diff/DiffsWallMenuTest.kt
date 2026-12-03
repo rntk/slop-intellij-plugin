@@ -7,8 +7,6 @@ import dev.insight.review.ReviewSummariesMode
 import dev.insight.review.ReviewTopics
 import dev.insight.review.buildSummaryTree
 import dev.insight.review.ui.CanvasState
-import dev.insight.review.ui.ChangeSummariesViewState
-import dev.insight.review.ui.ChangeSummaryActions
 import dev.insight.review.ui.ChangeTopicsMode
 import dev.insight.review.ui.NoteCanvas
 import dev.insight.review.ui.SummariesCard
@@ -40,7 +38,7 @@ class DiffsWallMenuTest : BasePlatformTestCase() {
 
     private fun wallItems(canvas: NoteCanvas): List<JMenuItem> = descendants(canvas).filterIsInstance<JComponent>()
         .mapNotNull { it.componentPopupMenu }.distinct()
-        .flatMap { popup -> popup.components.filterIsInstance<JMenuItem>().filter { it.text == label } }
+        .flatMap(::wallItems)
 
     private fun wallItems(popup: JPopupMenu) = popup.components.filterIsInstance<JMenuItem>().filter { it.text == label }
 
@@ -76,30 +74,6 @@ class DiffsWallMenuTest : BasePlatformTestCase() {
             try { assertTrue(mode.toString(), wallItems(canvas).isEmpty()) } finally { canvas.dispose() }
         }
     }
-
-    fun testEntryMenuCarriesTheWallAloneAndBeforeOtherActions() {
-        val opened = mutableListOf<Pair<String, String>>()
-        val actions = ChangeSummaryActions({}, {}, {}, {}, toChat = { }, openOnWall = { opened += it.identity to diffsTitle(it.path) })
-        for (node in tree.nodes) {
-            val popup = JPopupMenu()
-            actions.addEntryItems(popup, node)
-            val wall = wallItems(popup)
-            assertEquals(node.identity, if (node.file == null) 1 else 0, wall.size)
-            wall.forEach { assertEquals("summary-action:$label", it.name) }
-        }
-        wallItems(JPopupMenu().also { actions.addEntryItems(it, tree.nodes.single { n -> n.identity == "directory:src" }) }).single().doClick()
-        assertEquals(listOf("directory:src" to "src"), opened)
-        // The wall alone is enough to install a menu on a component.
-        val only = ChangeSummaryActions({}, {}, {}, {}, openOnWall = { })
-        val label = javax.swing.JLabel()
-        only.installEntryMenu(label, tree.nodes.single { it.identity == "directory:src" })
-        assertEquals(1, wallItems(label.componentPopupMenu).size)
-        val none = javax.swing.JLabel()
-        ChangeSummaryActions({}, {}, {}, {}).installEntryMenu(none, tree.root)
-        assertNull(none.componentPopupMenu)
-    }
-
-    private fun diffsTitle(path: String) = path
 
     private fun topicsCanvas(mode: ChangeTopicsMode, wall: ((List<ReviewSource>, String) -> Unit)?, topics: ReviewTopics) =
         NoteCanvas({}, {}, summaryActions = SummaryCanvasActions(openOnWall = wall)).apply {

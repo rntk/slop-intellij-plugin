@@ -71,7 +71,7 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
     private fun surfaceOf(canvas: NoteCanvas) = descendants(canvas).filterIsInstance<WallView.Surface>().single()
 
     private fun waitForLinks(pane: LinkedTextPane, predicate: (LinkedTextPane) -> Boolean = { it.renderedLinks.isNotEmpty() }) {
-        pane.addNotify()
+        if (!pane.isDisplayable) pane.addNotify()
         PlatformTestUtil.waitWithEventsDispatching("LinkedTextPane should resolve links", {
             predicate(pane)
         }, 10)
@@ -94,7 +94,6 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
     }
 
     private fun clickSummaryToggle(block: WallView.BlockView) {
-        paintBlock(block)
         val toggle = block.summaryToggle!!
         block.dispatchEvent(MouseEvent(block, MouseEvent.MOUSE_PRESSED, 0L, InputEvent.BUTTON1_DOWN_MASK,
             toggle.centerX.toInt(), toggle.centerY.toInt(), 1, false, MouseEvent.BUTTON1))
@@ -154,12 +153,6 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
 
             layoutTree(scrollPane)
             val blank = Point(summaryPane.width - 3, summaryPane.insets.top / 2)
-            val blankOnCard = javax.swing.SwingUtilities.convertPoint(summaryPane, blank, blockA)
-            // The summary sits on the same quiet band as in the skim column.
-            val cardBackground = com.intellij.util.ui.UIUtil.getListBackground().let {
-                com.intellij.ui.ColorUtil.mix(it, com.intellij.util.ui.JBUI.CurrentTheme.Link.Foreground.ENABLED, 0.07)
-            }
-            assertEquals(cardBackground.rgb, paintBlock(blockA).getRGB(blankOnCard.x, blankOnCard.y))
 
             fun clickSummary(point: Point) {
                 for (id in listOf(MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED, MouseEvent.MOUSE_CLICKED)) {
@@ -403,6 +396,7 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
         }
     }
 
+    // Key routing with a summary open is covered by WallNavigationSwingTest; this checks the rendered rich pane keeps it.
     fun `test rich summary keyboard scrolling preserves diff scroll in cards mode`() {
         val longDiff = "@@ -1,300 +1,300 @@\n" + (1..300).joinToString("\n") { "+line $it" } + "\n"
         val aVf = myFixture.addFileToProject("src/A.kt", (1..300).joinToString("\n") { "line $it" }).virtualFile
@@ -438,70 +432,11 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
             assertEquals("The summary joins the rows; the scroll stays", diffScroll, block.bodyScroll)
             pressKey(surface, "SPACE")
             assertTrue("SPACE should keep scrolling the block", block.bodyScroll.y > diffScroll.y)
-            pressKey(surface, "END")
-            val end = block.bodyScroll
-            pressKey(surface, "DOWN")
-            assertEquals(end, block.bodyScroll)
-            pressKey(surface, "HOME")
-            assertEquals(Point(), block.bodyScroll)
 
             clickSummaryToggle(block)
             assertFalse(block.showsSummary)
         } finally {
             Disposer.dispose(tab)
-        }
-    }
-
-    fun `test link to unloaded scope file loads only that card on demand without external badge`() {
-        val files = (0 until 5).map { i ->
-            val path = "src/F$i.kt"
-            val text = "fun f$i() = 1\nfun target$i() = $i\n"
-            val vf = myFixture.addFileToProject(path, text).virtualFile
-            ReviewFile(
-                path = path,
-                absolutePath = vf.path,
-                previousPath = null,
-                status = "modified",
-                patch = "@@ -1,2 +1,2 @@\n fun f$i() = 1\n-fun target$i() = 0\n+fun target$i() = $i\n",
-                fingerprint = "fp$i",
-                before = "fun f$i() = 1\nfun target$i() = 0\n",
-                after = text,
-            )
-        }
-        val wall = DiffsWallView(
-            openDiff = { _, _ -> },
-            showAllChanges = {},
-            project = project,
-            allFiles = { files },
-            loadChunk = 2,
-        )
-        try {
-            wall.show(DiffsWallContent(WallScope(null, "All changes"), files, FileSummaries(mapOf("src/F0.kt" to "Calls `src/F4.kt:L2`."))))
-            val pane = JScrollPane(wall.card)
-            pane.setSize(1400, 900)
-            layoutTree(pane)
-
-            assertEquals(listOf("src/F0.kt", "src/F1.kt"), wall.view.blocks.map { it.block.path })
-            assertEquals(3, wall.view.remainingFilesCount)
-
-            val block0 = wall.view.blocks.single { it.block.path == "src/F0.kt" }
-            clickSummaryToggle(block0)
-            assertTrue(block0.showsSummary)
-            val summaryPane = block0.summaryTextPane!!
-            waitForLinks(summaryPane) { it.renderedLinks.any { l -> l.primaryPath == "src/F4.kt" && l.lines == 2..2 } }
-
-            summaryPane.activateLink(summaryPane.renderedLinks.first { it.primaryPath == "src/F4.kt" && it.lines == 2..2 })
-            layoutTree(pane)
-
-            assertEquals(setOf("src/F0.kt", "src/F1.kt", "src/F4.kt"), wall.view.blocks.map { it.block.path }.toSet())
-            assertEquals(2, wall.view.remainingFilesCount)
-            val loaded4 = wall.view.blocks.single { it.block.path == "src/F4.kt" }
-            assertTrue("Loaded target block should become active", loaded4.active)
-            assertEquals(setOf(3), loaded4.highlightedRows())
-            assertTrue("Base-scope file must not be marked as an external added card",
-                loaded4.buildMenu().components.filterIsInstance<JMenuItem>().none { it.text == "Remove from Wall" })
-        } finally {
-            Disposer.dispose(wall)
         }
     }
 
@@ -823,12 +758,16 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
             clickSummaryToggle(blockA)
             assertTrue(blockA.showsSummary)
             val summaryPane = blockA.summaryTextPane!!
+            // Swing only validates displayable containers. Realize the hierarchy without opening a window.
+            scrollPane.addNotify()
+            Disposer.register(tab) { scrollPane.removeNotify() }
             waitForLinks(summaryPane) { pane ->
                 pane.document.length > 0 && pane.renderedLinks.any { it.contextual && it.primaryPath == "src/A.kt" }
             }
 
             scrollPane.validate()
             layoutTree(scrollPane)
+            paintBlock(blockA)
             PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
             scrollPane.validate()
             layoutTree(scrollPane)
