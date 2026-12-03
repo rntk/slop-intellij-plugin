@@ -1,0 +1,167 @@
+package dev.insight.codereview
+
+import dev.insight.review.OutlineDeclaration
+import dev.insight.review.RadarSymbolKind
+import dev.insight.review.RadarSymbols
+import dev.insight.review.SourceOutline
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DeepTopicsIndexTest {
+    private val absolute = "/project/src/Auth.kt"
+
+    private fun fn(name: String, lines: IntRange) =
+        OutlineDeclaration(RadarSymbolKind.FUNCTION, name, lines, bytes = 10, symbols = RadarSymbols(mapOf(RadarSymbolKind.FUNCTION to 1)))
+
+    private fun units(text: String, vararg decls: OutlineDeclaration) =
+        extractDeepTopicUnitsFromOutline("src/Auth.kt", absolute, text, SourceOutline(decls.toList()))
+
+    private val original = "fun login() {\n  check()\n}\nfun logout() {\n  clear()\n}"
+
+    private fun originalUnits() = units(original, fn("login", 1..3), fn("logout", 4..6))
+
+    private class Disk {
+        val saved = HashMap<String, DeepTopicFileEntries>()
+        var writes = 0
+        fun core() = DeepTopicsIndexCore(load = { saved[it] }, save = { path, value ->
+            writes++
+            if (value == null) saved.remove(path) else saved[path] = value
+        })
+    }
+
+    @Test
+    fun `saved topics restore for unchanged atoms and survive a new index`() {
+        val disk = Disk()
+        val core = disk.core()
+        val (login, logout) = originalUnits()
+        core.put(login, "Auth > Session > Login", "Starts a session")
+        core.put(logout, "Auth > Session > Logout", "Ends a session")
+
+        val reopened = Disk().apply { saved.putAll(disk.saved) }.core()
+        val restored = reopened.restore(originalUnits())
+        assertEquals("Auth > Session > Login", restored[login.path]?.topic)
+        assertEquals("Starts a session", restored[login.path]?.reason)
+        assertEquals("Ends a session", restored[logout.path]?.reason)
+    }
+
+    @Test
+    fun `edited atoms match their entry as stale and moved atoms stay fresh`() {
+        val core = Disk().core()
+        originalUnits().forEach { core.put(it, "Auth > ${it.qualifiedName}", null) }
+        val edited = "// header\nfun login() {\n  check()\n}\nfun logout() {\n  clearAll()\n}"
+        val current = units(edited, fn("login", 2..4), fn("logout", 5..7))
+
+        val matches = matchDeepTopics(current, core.entries(absolute)!!.entries).associateBy { it.unit.qualifiedName }
+        assertFalse(matches.getValue("login").stale)
+        assertTrue(matches.getValue("logout").stale)
+        assertEquals(setOf(current[0].path), core.restore(current).keys)
+
+        val lenses = deepTopicLenses(current, core.entries(absolute)!!.entries)
+        assertEquals(listOf(2, 5), lenses.map { it.line })
+        assertEquals("Auth › logout (outdated)", lenses[1].text)
+    }
+
+    @Test
+    fun `reclassifying replaces the stale entry and remove forgets the file`() {
+        val disk = Disk()
+        val core = disk.core()
+        originalUnits().forEach { core.put(it, "Auth > Old", "old reason") }
+        val edited = units("fun login() {\n  check(1)\n}\nfun logout() {\n  clear()\n}", fn("login", 1..3), fn("logout", 4..6))
+        core.put(edited[0], "Auth > New", null)
+
+        val entries = core.entries(absolute)!!.entries
+        assertEquals(2, entries.size)
+        assertEquals(listOf("Auth > New", "Auth > Old"), entries.map { it.topic })
+        assertNull("a new topic does not keep the old reason", entries[0].reason)
+
+        val writes = disk.writes
+        core.put(edited[1], "Auth > Old", "old reason")
+        assertEquals("an unchanged entry is not saved again", writes, disk.writes)
+
+        core.remove(edited)
+        assertNull(core.entries(absolute))
+        assertNull(disk.saved[absolute])
+    }
+
+    @Test
+    fun `classifying one overload keeps the other overload entry`() {
+        val disk = Disk()
+        val core = disk.core()
+        val text = "fun parse(a: Int) {\n  one()\n}\nfun parse(b: String) {\n  two()\n}"
+        val overloads = units(text, fn("parse", 1..3), fn("parse", 4..6))
+        // The second overload has no entry yet; it must not take the first one's as stale.
+        core.put(overloads[0], "Parsing > 1", null, overloads)
+        core.put(overloads[1], "Parsing > 4", null, overloads)
+        assertEquals(2, core.entries(absolute)!!.entries.size)
+
+        val edited = units("fun parse(a: Int) {\n  one()\n}\nfun parse(b: String) {\n  three()\n}", fn("parse", 1..3), fn("parse", 4..6))
+        core.put(edited[1], "Parsing > Text", null, edited)
+
+        val entries = core.entries(absolute)!!.entries
+        assertEquals(listOf("Parsing > 1", "Parsing > Text"), entries.map { it.topic })
+        assertEquals(setOf(edited[0].path, edited[1].path), core.restore(edited).keys)
+
+        core.remove(listOf(edited[1])) { edited }
+        assertEquals(listOf("Parsing > 1"), core.entries(absolute)!!.entries.map { it.topic })
+    }
+
+    @Test
+    fun `reclassifying a file drops entries for removed declarations`() {
+        val core = Disk().core()
+        originalUnits().forEach { core.put(it, "Auth > ${it.qualifiedName}", null) }
+        val current = units("fun login() {\n  check(1)\n}", fn("login", 1..3))
+        core.put(current.single(), "Auth > Updated login", null, current, pruneMissing = true)
+
+        assertEquals(listOf("login"), core.entries(absolute)!!.entries.map { it.qualifiedName })
+        assertEquals(listOf("login"), matchDeepTopics(originalUnits(), core.entries(absolute)!!.entries).map { it.unit.qualifiedName })
+    }
+
+    @Test
+    fun `whole file clear drops entries outside the current outline`() {
+        val disk = Disk()
+        val core = disk.core()
+        originalUnits().forEach { core.put(it, "Auth > ${it.qualifiedName}", null) }
+
+        assertEquals(setOf(absolute), core.remove(emptyList(), wholeFiles = setOf(absolute)))
+        assertNull(core.entries(absolute))
+        assertNull(disk.saved[absolute])
+    }
+
+    @Test
+    fun `an answer queued before cache clear cannot restore cleared entries`() {
+        val disk = Disk()
+        val core = disk.core()
+        val unit = originalUnits().first()
+        val generation = core.generation
+        core.put(unit, "Auth > Login", null)
+        synchronized(core) {
+            disk.saved.clear()
+            core.forget()
+        }
+
+        val changed = core.mutate(generation) {
+            core.put(unit, "Auth > Old answer", null)
+            setOf(absolute)
+        }
+        assertTrue(changed.isEmpty())
+        assertNull(core.entries(absolute))
+    }
+
+    @Test
+    fun `entries round trip through json and skip damaged items`() {
+        val value = DeepTopicFileEntries("src/Auth.kt", listOf(
+            DeepTopicEntry("Auth.login", "FUNCTION", "h1", "Auth > Login", "why", 3),
+            DeepTopicEntry("Auth.logout", null, "h2", "Auth > Logout"),
+        ))
+        assertEquals(value, deepTopicEntriesFromJson(deepTopicEntriesToJson(value)))
+
+        val damaged = deepTopicEntriesToJson(value).asJsonObject.apply {
+            getAsJsonArray("entries").add(com.google.gson.JsonObject().apply { addProperty("name", "x") })
+        }
+        assertEquals(2, deepTopicEntriesFromJson(damaged)!!.entries.size)
+        assertNull(deepTopicEntriesFromJson(com.google.gson.JsonPrimitive("bad")))
+    }
+}

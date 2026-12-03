@@ -55,6 +55,12 @@ class CodeReviewState(paths: Set<String>? = null, cache: ReviewDiskCache? = null
     fun showWords() { wordsVisible = true }
     fun hideWords() { wordsVisible = false }
 
+    /** Whether the Deep topics page is shown. */
+    var deepTopicsVisible = false
+        private set
+    fun showDeepTopics() { deepTopicsVisible = true }
+    fun hideDeepTopics() { deepTopicsVisible = false }
+
     /** The scope of the Code wall while it is on the canvas; see [wallFiles]. */
     var wallScope: WallScope? = null
         private set
@@ -65,6 +71,7 @@ class CodeReviewState(paths: Set<String>? = null, cache: ReviewDiskCache? = null
     override fun clearNotes() {
         super.clearNotes()
         wordsVisible = false
+        deepTopicsVisible = false
         wallScope = null
     }
 

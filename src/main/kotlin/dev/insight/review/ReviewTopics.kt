@@ -6,6 +6,7 @@ import dev.insight.agent.ChatTool
 import dev.insight.agent.ToolCallEvent
 import dev.insight.agent.ToolChatRunner
 import dev.insight.agent.ToolInputException
+import dev.insight.agent.ToolRegistry
 import dev.insight.llm.JsonSchemas
 import dev.insight.llm.completeJson
 import dev.insight.llm.forEachConcurrently
@@ -159,8 +160,11 @@ class ReviewTopicGenerator internal constructor(
     /** Tools offered beside [readTool] when the evidence is cut, such as project file listing and reading. */
     extraTools: List<ChatTool> = emptyList(),
     private val maxToolRounds: Int = 100,
+    /** Tools the model may load with search_tools when the evidence is cut, instead of receiving their schemas up front. */
+    private val registry: ToolRegistry? = null,
 ) {
     private val tools = listOfNotNull(readTool) + extraTools
+    private val offersTools = tools.isNotEmpty() || registry?.tools?.isNotEmpty() == true
 
     init { require(patchChars > 0 && attempts > 0 && concurrency > 0 && maxToolRounds >= 0) }
 
@@ -219,9 +223,9 @@ class ReviewTopicGenerator internal constructor(
                 val budgeted: CompletionFn = { request ->
                     counted(request.copy(maxTokens = outputBudget))
                 }
-                val answer = if (shown.cut && tools.isNotEmpty()) {
+                val answer = if (shown.cut && offersTools) {
                     val reply = ToolChatRunner(budgeted, tools, maxToolRounds = maxToolRounds,
-                        maxContextChars = contextCharsForOutput(outputBudget), evictionTarget = 0.75)
+                        maxContextChars = contextCharsForOutput(outputBudget), evictionTarget = 0.75, registry = registry)
                         .run(listOf(LlmMessage.system(system), LlmMessage.user(user)), onToolCall)
                     parseJsonObjectLeniently(reply.reply) ?: throw
                         if (reply.finishReason == dev.insight.llm.FinishReason.TRUNCATED) LlmTruncatedException("Topic answer was truncated")

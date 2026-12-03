@@ -192,6 +192,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
             destinations[destination] = { if (!disposed && !state.refreshing) openSummariesMode(mode) }
         }
         add(ReviewDestination.TOPICS, CanvasTabKey.Topics)
+        add(ReviewDestination.DEEP_TOPICS, CanvasTabKey.DeepTopics)
         add(ReviewDestination.GROUPING, CanvasTabKey.Grouping)
         add(ReviewDestination.CHARTS, CanvasTabKey.Charts)
         add(ReviewDestination.ERROR_HANDLING, CanvasTabKey.ErrorHandling)

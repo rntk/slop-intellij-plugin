@@ -155,7 +155,11 @@ internal class CodeReviewTab(
         showAllFiles = { openCodeWall(state.snapshot.files, ALL_FILES) }, wallChats = wallChats, project = project,
         reviewDestinations = { reviewDestinations() },
         contextSummaryActions = contextSummaryActions,
-        wallLinks = CodeWallLinks(scope, { state.snapshot.files }, { state.summaries.tree }, ::openCodeWall))
+        wallLinks = CodeWallLinks(scope, { state.snapshot.files }, { state.summaries.tree }, ::openCodeWall),
+        removeDeepTopics = { state.hideDeepTopics(); renderCanvas() },
+        onDeepTopicsChanged = ::scheduleTileRefresh,
+        deepTopicsCompletion = complete?.let { c -> { c } },
+        openDeepTopicsNode = { node -> showSourceBlock(node.path, node.lines) })
     /** The words shown, and the words of every file, kept so choosing every file again needs no count. */
     private var wordCount: WordCount? = null
     private var allWords: WordCount? = null
@@ -258,6 +262,8 @@ internal class CodeReviewTab(
             "Read each file in folder order alongside its summary and folder cards"),
         ReviewViewOption(CanvasTabKey.Topics, "Topics",
             "Read the code grouped by topic, broad to specific, with each file's summary (/topics)") { topicStats(state.topics, "topic") },
+        ReviewViewOption(CanvasTabKey.DeepTopics, "Deep topics",
+            "Group functions, methods, and types by topic using PSI structure") { codeCards.deepTopicsStats() },
         ReviewViewOption(CanvasTabKey.Charts, "Charts",
             "Explore source lines, byte sizes and file counts by directory, or compare code structure on a radar"),
         ReviewViewOption(CanvasTabKey.ErrorHandling, "Errors handling",
@@ -284,6 +290,7 @@ internal class CodeReviewTab(
 
     override fun openView(key: CanvasTabKey) {
         when (key) {
+            CanvasTabKey.DeepTopics -> openDeepTopics()
             CanvasTabKey.Words -> openWords()
             CanvasTabKey.Wall -> openCodeWall(state.snapshot.files, ALL_FILES)
             else -> super.openView(key)
@@ -459,6 +466,13 @@ internal class CodeReviewTab(
         runScheduled()
         scheduleTileRefresh()
         return previousNotes - state.notes.size
+    }
+
+    /** Shows the Deep topics page on the canvas and focuses it. */
+    fun openDeepTopics() {
+        state.showDeepTopics()
+        renderCanvas()
+        showCanvas { canvas.focusDeepTopics() }
     }
 
     /** Counted from the snapshot by code, so the cloud needs no chat turn. */
@@ -725,6 +739,7 @@ internal class CodeReviewTab(
         else CodeWordsPage(wordCount?.words, wordScope, wordScopes,
             updating = wordCount?.counts(state.snapshot.files, wordScope) != true)
         codeCards.wall = state.wallScope?.let { CodeWallContent(it, state.wallFiles, snapshot.files) }
+        codeCards.deepTopicsFiles = if (state.deepTopicsVisible) state.snapshot.files else null
         canvas.showNotes(CanvasState(state.notes, state.sources, summaries = summariesCard(snapshot), topics = topicsCard(), fileView = fileViewCard(),
             explanation = explanations.result, charts = chartsCard(snapshot), reportViewer = reportViewerCard(),
             errorHandling = errorHandlingCard()))

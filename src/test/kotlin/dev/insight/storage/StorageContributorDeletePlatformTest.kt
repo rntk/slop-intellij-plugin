@@ -2,12 +2,16 @@ package dev.insight.storage
 
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.application.EDT
+import com.intellij.openapi.application.WriteAction
 import com.intellij.openapi.components.service
+import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.testFramework.FileEditorManagerTestCase
 import com.intellij.testFramework.PlatformTestUtil
 import dev.insight.InsightBundle
 import dev.insight.apilog.ApiLogKind
 import dev.insight.apilog.ApiLogs
+import dev.insight.codereview.DeepTopicsIndex
+import dev.insight.codereview.extractDeepTopicUnitsFromOutline
 import dev.insight.enrichment.EnrichmentService
 import dev.insight.knowledge.KnowledgeService
 import dev.insight.settings.ChatSettings
@@ -16,7 +20,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -69,6 +76,86 @@ class StorageContributorDeletePlatformTest : FileEditorManagerTestCase() {
         assertTrue(result.failures.isEmpty())
         assertFalse(Files.exists(service.cachePath))
         assertFalse(Files.exists(service.reportPath))
+    }
+
+    fun `test deep topics cache is scanned, cleaned, pruned on remove, and cleared across projects`() = runWithEvents {
+        val index = project.service<DeepTopicsIndex>()
+        val unit = extractDeepTopicUnitsFromOutline(
+            filePath = "src/Auth.kt",
+            absolutePath = "/project/src/Auth.kt",
+            text = "fun login() {}",
+            outline = null,
+        ).single()
+        val dir = InsightPaths.deepTopicsDir(InsightPaths.systemDir(), project.locationHash)
+        var cleared = 0
+        val unsubscribe = index.addClearListener { cleared++ }
+        try {
+            index.core.put(unit, "Auth > Login", "Signs in")
+            index.flush()
+            assertTrue(Files.exists(dir))
+
+            val manager = IdeStoredDataManager(project)
+            val item = manager.scan().single { it.id == "current:deep-topics" }
+            assertEquals(StorageKind.CACHE, item.kind)
+            assertTrue(item.isCleanableCache)
+
+            val cleanResult = manager.cleanCaches(listOf(item))
+            assertEquals(1, cleanResult.deletedCount)
+            assertTrue(cleanResult.failures.isEmpty())
+            assertEquals(1, cleared)
+            assertNull(index.core.entries(unit.absolutePath))
+            assertFalse(Files.exists(dir))
+            assertFalse(manager.scan().any { it.id == "current:deep-topics" })
+
+            // Removing all entries for a file and flushing deletes the on-disk file and prunes the empty directory.
+            index.core.put(unit, "Auth > Login", "Signs in")
+            index.flush()
+            assertTrue(Files.exists(dir))
+            index.core.remove(listOf(unit))
+            index.flush()
+            assertNull(index.core.entries(unit.absolutePath))
+            assertFalse(Files.exists(dir))
+
+            // Cross-project cleanup clears the live open project's DeepTopicsIndex in memory and on disk.
+            index.core.put(unit, "Auth > Login", "Signs in")
+            index.flush()
+            val otherItem = IdeStoredDataManager(null).scan().single { it.id == "other-project-cache:${project.locationHash}" }
+            val otherResult = IdeStoredDataManager(null).deleteItems(listOf(otherItem))
+            assertEquals(1, otherResult.deletedCount)
+            assertTrue(otherResult.failures.isEmpty())
+            assertEquals(2, cleared)
+            assertNull(index.core.entries(unit.absolutePath))
+            assertFalse(Files.exists(dir))
+        } finally {
+            unsubscribe()
+            index.clear()
+        }
+    }
+
+    fun `test renaming a source directory drops deep topics for its files`() = runWithEvents {
+        val directory = Files.createTempDirectory("deep-topics-source")
+        val source = Files.writeString(directory.resolve("Auth.kt"), "fun login() {}")
+        val file = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(source)!!
+        val parent = file.parent
+        val index = project.service<DeepTopicsIndex>()
+        val unit = extractDeepTopicUnitsFromOutline(file.name, file.path, "fun login() {}", outline = null).single()
+        try {
+            withContext(Dispatchers.IO) {
+                index.core.put(unit, "Auth > Login", null)
+                index.flush()
+            }
+            WriteAction.run<Throwable> { parent.rename(this, "${parent.name}-renamed") }
+            withContext(Dispatchers.IO) {
+                withTimeout(5_000) {
+                    while (index.core.entries(unit.absolutePath) != null) delay(10)
+                }
+                index.flush()
+                assertNull(index.core.entries(file.path))
+            }
+        } finally {
+            WriteAction.run<Throwable> { parent.delete(this) }
+            index.clear()
+        }
     }
 
     fun `test legacy review caches, canvas sessions and boards are deleted and the local directory pruned`() = runWithEvents {

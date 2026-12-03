@@ -128,4 +128,17 @@ class ContextActionRulesTest {
         assertEquals("**ctx**", appendToChatInput("  \n", "**ctx**"))
         assertEquals("why?\n\n**ctx**", appendToChatInput("why?\n", "**ctx**"))
     }
+
+    @Test
+    fun deepTopicsAvailableForDirectoryFileAndSymbolOnDisk() {
+        assertTrue(canOpenDeepTopics(facts(context(ContextScopeKind.DIRECTORY, lines = null))))
+        assertTrue(canOpenDeepTopics(facts(context(ContextScopeKind.FILE, lines = null))))
+        assertTrue(canOpenDeepTopics(facts(context(ContextScopeKind.SYMBOL, lines = 10..25, symbol = "class"))))
+        assertFalse(canOpenDeepTopics(facts(context(ContextScopeKind.SYMBOL, lines = null, symbol = "class"))))
+        assertFalse(canOpenDeepTopics(facts(context(ContextScopeKind.LINE, lines = 10..10))))
+        assertFalse(canOpenDeepTopics(facts(context(ContextScopeKind.SELECTION, lines = 10..12))))
+        assertFalse(canOpenDeepTopics(facts(context(ContextScopeKind.CHANGE, lines = null, path = null), file = false)))
+        assertFalse(canOpenDeepTopics(facts(context(ContextScopeKind.FILE, SourceSide.BEFORE, lines = null), review = true)))
+        assertFalse(canOpenDeepTopics(facts(context(ContextScopeKind.DIRECTORY, lines = null), file = false)))
+    }
 }

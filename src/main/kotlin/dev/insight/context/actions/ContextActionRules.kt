@@ -64,6 +64,13 @@ internal fun canOpenSideBySide(f: ContextFacts) = f.onDisk && f.context.lines !=
 
 internal fun canShowInSummaryTree(f: ContextFacts) = f.onDisk && f.kind == ContextScopeKind.FILE
 
+internal fun canOpenDeepTopics(f: ContextFacts) = when (f.kind) {
+    ContextScopeKind.DIRECTORY -> f.hasFile
+    ContextScopeKind.FILE -> f.onDisk
+    ContextScopeKind.SYMBOL -> f.onDisk && f.context.lines != null
+    else -> false
+}
+
 /** The most lines of a range the IDE diff is asked to highlight. */
 private const val MAX_HIGHLIGHTED_LINES = 5_000
 

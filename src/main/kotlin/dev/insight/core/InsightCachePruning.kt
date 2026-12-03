@@ -14,7 +14,8 @@ import kotlin.io.path.name
 /**
  * Removes regenerable per-project caches under the IDE system directory for projects that are not open and whose cache
  * has not been touched for [DEFAULT_MAX_AGE]. Only caches are removed (paths from [InsightPaths]): the review cache under
- * `insight/<location hash>/review-cache` and the enrichment files `insight-enrichment/<location hash>(-report).json`.
+ * `insight/<location hash>/review-cache`, Deep topics under `insight/<location hash>/deep-topics`, and the enrichment
+ * files `insight-enrichment/<location hash>(-report).json`.
  * Saved canvas sessions and other user data in `insight/<location hash>` are kept; the hash directory is deleted only
  * once it is empty. Pruning only deletes and never creates files. Review marks an older version kept in a pruned review
  * cache are lost, as before marks moved to workspace state: the closed project's workspace state is not loaded to import them.
@@ -30,6 +31,8 @@ internal object InsightCachePruning {
         for (projectDir in children(insight).filter { Files.isDirectory(it, NOFOLLOW_LINKS) && it.name !in activeHashes }) {
             val cache = InsightPaths.reviewCacheDir(systemDir, projectDir.name)
             if (Files.isDirectory(cache, NOFOLLOW_LINKS) && lastModified(cache) < cutoff) deleteTree(cache)
+            val deepTopics = InsightPaths.deepTopicsDir(systemDir, projectDir.name)
+            if (Files.isDirectory(deepTopics, NOFOLLOW_LINKS) && lastModified(deepTopics) < cutoff) deleteTree(deepTopics)
             if (children(projectDir).isEmpty()) delete(projectDir)
         }
         for (file in children(InsightPaths.enrichmentRoot(systemDir)).filter { Files.isRegularFile(it) }) {

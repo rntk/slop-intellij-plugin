@@ -8,7 +8,9 @@ import dev.insight.callgraph.ProjectGraphAnalyzer
 import dev.insight.callgraph.openCallGraph
 import dev.insight.callgraph.openFlowChart
 import dev.insight.canvas.openCanvasSession
+import dev.insight.codereview.DeepTopicsTarget
 import dev.insight.codereview.findCodeScopeFile
+import dev.insight.codereview.openDeepTopics
 import dev.insight.codereview.showInSummaryTree
 import dev.insight.codereview.openOnCodeWall
 import dev.insight.context.ContextAction
@@ -155,5 +157,57 @@ internal class OpenCodeWallContextAction : ContextAction {
         request.data[ContextKeys.OPEN_ON_CODE_WALL]?.let { return it(request.context) }
         val file = request.sourceFile() ?: return report(request.project, InsightBundle.message("context.action.missing.file", request.context.location()))
         openOnCodeWall(request.project, file)
+    }
+}
+
+/** Opens the Deep topics view for the picked directory, file, or symbol/class. */
+internal class OpenDeepTopicsContextAction : ContextAction {
+    override val id = "explore.deepTopics"
+    override val title get() = InsightBundle.message("context.action.deep.topics")
+    override val group = "Explore"
+    override val order = 55
+
+    override fun isAvailable(request: ContextRequest) = canOpenDeepTopics(request.facts())
+
+    override fun perform(request: ContextRequest) {
+        val context = request.context
+        val project = request.project
+        when (context.kind) {
+            ContextScopeKind.DIRECTORY -> {
+                val path = context.path.orEmpty()
+                val label = path.substringAfterLast('/').ifEmpty { project.name }
+                val directory = request.data[ContextKeys.VIRTUAL_FILE]?.takeIf { it.isValid && it.isDirectory }
+                if (directory != null) {
+                    openDeepTopics(project, DeepTopicsTarget.Directory(path, directory.path, label))
+                    return
+                }
+                val absolutePath = context.absolutePath ?: return
+                resolveThenShow(
+                    project,
+                    InsightBundle.message("context.action.missing.file", context.location()),
+                    resolve = { findCodeScopeFile(project, absolutePath, directory = true) },
+                    show = { dir -> openDeepTopics(project, DeepTopicsTarget.Directory(path, dir.path, label)) },
+                )
+            }
+            ContextScopeKind.FILE -> {
+                val file = request.sourceFile()
+                    ?: return report(project, InsightBundle.message("context.action.missing.file", context.location()))
+                val path = context.path ?: file.name
+                openDeepTopics(project, DeepTopicsTarget.File(path, file.path, path.substringAfterLast('/')))
+            }
+            ContextScopeKind.SYMBOL -> {
+                val file = request.sourceFile()
+                    ?: return report(project, InsightBundle.message("context.action.missing.file", context.location()))
+                val lines = context.lines ?: return
+                val symbol = context.symbol ?: return
+                val path = context.path ?: file.name
+                val displayName = "${symbol.qualifiedName ?: symbol.name} (${path.substringAfterLast('/')})"
+                openDeepTopics(
+                    project,
+                    DeepTopicsTarget.Symbol(path, file.path, symbol.name, symbol.qualifiedName, lines, displayName),
+                )
+            }
+            else -> {}
+        }
     }
 }

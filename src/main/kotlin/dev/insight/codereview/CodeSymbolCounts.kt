@@ -6,6 +6,7 @@ import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.psi.PsiComment
 import com.intellij.psi.PsiElement
+import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiFileFactory
 import com.intellij.psi.PsiNamedElement
 import com.intellij.psi.PsiRecursiveElementWalkingVisitor
@@ -35,7 +36,12 @@ internal fun codeStructure(project: Project, name: String, type: FileType, text:
     val language = (type as? LanguageFileType)?.language ?: return null
     if (supports.none { it.supportsLanguage(language) }) return null
     val psi = PsiFileFactory.getInstance(project).createFileFromText(name, type, text)
-    val support = supports.firstOrNull { it.supportsFile(psi) } ?: return null
+    return codeStructure(psi, text, outline)
+}
+
+/** Uses an existing PSI tree and the text of the same committed snapshot. Call in a read action. */
+internal fun codeStructure(psi: PsiFile, text: String, outline: Boolean = true): SourceStructure? {
+    val support = CallGraphLanguageSupport.EP_NAME.extensionList.firstOrNull { it.supportsFile(psi) } ?: return null
     val lines = LineIndex(text)
     val root = Frame(null, null, inFunction = false, keepsMembers = false)
     val stack = ArrayDeque(listOf(root))

@@ -49,6 +49,9 @@ class ReviewDiskCache internal constructor(
     private val ioLock = Any()
     private val writeRequested = scope?.let { Channel<Unit>(Channel.CONFLATED) }
 
+    /** Runs [block] ordered against [clear], for stores that write their own entries to this cache. */
+    internal fun <T> serialized(block: () -> T): T = synchronized(ioLock, block)
+
     init {
         if (scope != null && writeRequested != null) {
             scope.launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
@@ -81,6 +84,21 @@ class ReviewDiskCache internal constructor(
                 add("value", value)
             })
         }.onFailure { rethrowCancellation(it); LOG.warn("Could not write cached review $category/$slot", it) }
+    }
+
+    internal fun delete(category: String, slot: String) {
+        runCatching {
+            val target = file(category, slot)
+            Files.deleteIfExists(target)
+            deleteIfEmpty(target.parent)
+            deleteIfEmpty(directory)
+        }.onFailure { rethrowCancellation(it); LOG.warn("Could not delete cached review $category/$slot", it) }
+    }
+
+    private fun deleteIfEmpty(dir: Path?) {
+        if (dir == null || !Files.isDirectory(dir, NOFOLLOW_LINKS)) return
+        val empty = Files.list(dir).use { it.findFirst().isEmpty }
+        if (empty) Files.deleteIfExists(dir)
     }
 
     internal fun isLoaded(slot: String): Boolean = writeRequested == null || results.containsKey(slot)

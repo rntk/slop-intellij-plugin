@@ -28,6 +28,7 @@ internal class SessionSummaryTreeAction : SessionViewAction(ReviewDestination.TR
 internal class SessionSummaryDiffAction : SessionViewAction(ReviewDestination.DIFF, "context.action.review.diff", 15)
 internal class SessionSummaryDocumentAction : SessionViewAction(ReviewDestination.DOCUMENT, "context.action.review.document", 16)
 internal class SessionTopicsAction : SessionViewAction(ReviewDestination.TOPICS, "context.action.review.topics", 20)
+internal class SessionDeepTopicsAction : SessionViewAction(ReviewDestination.DEEP_TOPICS, "context.action.review.deep_topics", 25)
 internal class SessionGroupingAction : SessionViewAction(ReviewDestination.GROUPING, "context.action.review.grouping", 30)
 internal class SessionChartsAction : SessionViewAction(ReviewDestination.CHARTS, "context.action.review.charts", 31)
 internal class SessionErrorsAction : SessionViewAction(ReviewDestination.ERROR_HANDLING, "context.action.review.errors", 32)

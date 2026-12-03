@@ -95,6 +95,9 @@
                         serviceImplementation="dev.insight.links.ProjectSymbolIdFilter"
                         testServiceImplementation="dev.insight.links.UnfilteredSymbolIdFilter"/>
         <fileEditorProvider implementation="dev.insight.chat.SourcePointsEditorProvider"/>
+        <fileEditorProvider implementation="dev.insight.codereview.DeepTopicsEditorProvider"/>
+        <codeInsight.daemonBoundCodeVisionProvider implementation="dev.insight.codereview.DeepTopicsCodeVisionProvider"/>
+        <config.codeVisionGroupSettingProvider implementation="dev.insight.codereview.DeepTopicsCodeVisionSettings"/>
     </extensions>
     <!-- The call graph uses Kotlin PSI references only, so it works with both the K1 and K2 Kotlin front ends. -->
     <extensions defaultExtensionNs="org.jetbrains.kotlin">
@@ -102,6 +105,7 @@
     </extensions>
     <extensions defaultExtensionNs="dev.insight">
         <storageContributor implementation="dev.insight.review.ReviewStorageContributor"/>
+        <storageContributor implementation="dev.insight.codereview.DeepTopicsStorageContributor"/>
         <storageContributor implementation="dev.insight.enrichment.EnrichmentStorageContributor"/>
         <storageContributor implementation="dev.insight.canvas.CanvasStorageContributor"/>
         <storageContributor implementation="dev.insight.knowledge.KnowledgeStorageContributor"/>
@@ -124,6 +128,7 @@
         <contextAction implementation="dev.insight.context.actions.SessionSummaryTreeAction"/>
         <contextAction implementation="dev.insight.context.actions.SessionSummaryDiffAction"/>
         <contextAction implementation="dev.insight.context.actions.SessionTopicsAction"/>
+        <contextAction implementation="dev.insight.context.actions.SessionDeepTopicsAction"/>
         <contextAction implementation="dev.insight.context.actions.SessionGroupingAction"/>
         <contextAction implementation="dev.insight.context.actions.SessionChartsAction"/>
         <contextAction implementation="dev.insight.context.actions.SessionErrorsAction"/>
@@ -138,6 +143,7 @@
         <contextAction implementation="dev.insight.context.actions.AddToFlowChartContextAction"/>
         <contextAction implementation="dev.insight.context.actions.OpenSideBySideContextAction"/>
         <contextAction implementation="dev.insight.context.actions.ShowInSummaryTreeContextAction"/>
+        <contextAction implementation="dev.insight.context.actions.OpenDeepTopicsContextAction"/>
         <contextAction implementation="dev.insight.context.actions.SummarizeFileContextAction"/>
         <contextAction implementation="dev.insight.context.actions.SummarizeFileDiffContextAction"/>
         <contextAction implementation="dev.insight.context.actions.SummarizeDirectoryContextAction"/>

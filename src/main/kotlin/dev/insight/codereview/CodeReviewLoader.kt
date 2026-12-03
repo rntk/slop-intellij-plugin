@@ -79,10 +79,14 @@ internal class CodeReviewLoader(private val project: Project) {
         return Found(walked.files.map { relativePath(roots, it) to it }, 0, walked.beyond, walked.excluded)
     }
 
-    private sealed interface LoadResult {
+    internal sealed interface LoadResult {
         class Loaded(val file: CodeFile) : LoadResult
         class Skipped(val reason: SkipReason) : LoadResult
     }
+
+    /** Reads one [file] under the same eligibility rules as a scope: binary, too large, generated and minified files are skipped. */
+    internal suspend fun loadFile(path: String, file: VirtualFile, limits: CodeLimits = CodeLimits()): LoadResult =
+        withContext(Dispatchers.Default) { read(path, file, previous = null, limits) }
 
     /**
      * Collects content files under [directory] in project-relative path order. Each top-level folder is walked in its own

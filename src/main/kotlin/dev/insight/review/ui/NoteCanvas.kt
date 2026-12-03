@@ -344,7 +344,7 @@ internal class NoteCanvas(
     fun highlight(paths: Set<String>) {
         highlighted = paths
         cards.forEach { (key, card) ->
-            if (card !is TreeChartCard && card !is ErrorHandlingPage.Card) {
+            if (card !is TreeChartCard && card !is ErrorHandlingPage.Card && card !is dev.insight.codereview.DeepTopicsView.Card) {
                 card.border = cardBorder(key == focused || (key as? ReviewNoteKey)?.paths.orEmpty().any { it in paths })
             }
         }
@@ -361,6 +361,7 @@ internal class NoteCanvas(
     }
 
     internal fun focusTopics() { focusCard(CanvasTabKey.Topics) }
+    internal fun focusDeepTopics() { focusCard(CanvasTabKey.DeepTopics) }
     internal fun focusCharts() { focusCard(CanvasTabKey.Charts) }
     internal fun focusErrorHandling() { focusCard(CanvasTabKey.ErrorHandling) }
     internal fun focusReportViewer() { focusCard(CanvasTabKey.ReportViewer) }
@@ -406,6 +407,7 @@ internal class NoteCanvas(
 
     private fun tabTitle(key: CanvasTabKey): String = extension?.title(key) ?: when (key) {
         CanvasTabKey.Topics -> "Topics"
+        CanvasTabKey.DeepTopics -> "Deep topics"
         CanvasTabKey.Grouping -> "Grouping"
         is CanvasTabKey.SummaryPage, is CanvasTabKey.SummarySearch -> summariesCardBuilder.title(key)
         CanvasTabKey.Charts -> "Charts"
@@ -434,7 +436,9 @@ internal class NoteCanvas(
             override fun getScrollableUnitIncrement(r: Rectangle, orientation: Int, direction: Int) = scaled(16)
             override fun getScrollableBlockIncrement(r: Rectangle, orientation: Int, direction: Int) =
                 if (orientation == SwingConstants.VERTICAL) r.height else r.width
-            private fun fillsViewport() = components.firstOrNull().let { it is TreeChartCard || it is ErrorHandlingPage.Card }
+            private fun fillsViewport() = components.firstOrNull().let {
+                it is TreeChartCard || it is ErrorHandlingPage.Card || it is dev.insight.codereview.DeepTopicsView.Card
+            }
             override fun getScrollableTracksViewportWidth() = fillsViewport() || parent.width >= preferredSize.width
             override fun getScrollableTracksViewportHeight() = fillsViewport() || parent.height >= preferredSize.height
         }
@@ -1087,7 +1091,7 @@ internal class NoteCanvas(
     private fun refreshCard(key: CanvasTabKey) {
         if (key !in cards) return
         val card = when (key) {
-            CanvasTabKey.Words, CanvasTabKey.Semantic, CanvasTabKey.Moves, CanvasTabKey.Wall, CanvasTabKey.Walkthrough ->
+            CanvasTabKey.DeepTopics, CanvasTabKey.Words, CanvasTabKey.Semantic, CanvasTabKey.Moves, CanvasTabKey.Wall, CanvasTabKey.Walkthrough ->
                 extension?.card(key, snapshotCards)
             CanvasTabKey.Topics -> topics?.let(::topicsCard)
             CanvasTabKey.Grouping -> grouping?.let(::groupingCard)

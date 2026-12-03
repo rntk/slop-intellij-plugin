@@ -14,15 +14,18 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.context.ReviewDestination
 import dev.insight.context.ContextSummaryActions
+import dev.insight.llm.CompletionFn
 import dev.insight.review.FileSummaries
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ReviewSummaryTree
 import dev.insight.review.ReviewVocabulary
+import dev.insight.review.SummaryNode
 import dev.insight.review.WordScope
 import dev.insight.review.ui.CanvasExtension
 import dev.insight.review.ui.ChangeSummariesViewState
 import dev.insight.review.ui.ChangeSummaryActions
 import dev.insight.review.ui.PillButton
+import dev.insight.review.ui.ReviewTileStat
 import dev.insight.review.ui.SnapshotCanvasCards
 import dev.insight.review.ui.SummariesCard
 import dev.insight.review.ui.SummaryDiffView
@@ -79,11 +82,15 @@ internal class CodeCanvasCards(
     /** The chats wall blocks unfold; null leaves blocks without a Chat tab. */
     wallChats: WallChats? = null,
     /** The project the wall's syntax highlighting is looked up for. */
-    project: Project? = null,
+    private val project: Project? = null,
     reviewDestinations: () -> Map<ReviewDestination, () -> Unit> = { emptyMap() },
     contextSummaryActions: ContextSummaryActions? = null,
 ) : CanvasExtension {
     private var wallLinks: CodeWallLinks? = null
+    private var removeDeepTopics: () -> Unit = {}
+    private var onDeepTopicsChanged: () -> Unit = {}
+    private var deepTopicsCompletion: (suspend () -> CompletionFn?)? = null
+    private var openDeepTopicsNode: ((SummaryNode) -> Unit)? = null
 
     internal constructor(
         open: (String) -> Unit,
@@ -97,12 +104,26 @@ internal class CodeCanvasCards(
         reviewDestinations: () -> Map<ReviewDestination, () -> Unit>,
         contextSummaryActions: ContextSummaryActions?,
         wallLinks: CodeWallLinks,
+        removeDeepTopics: () -> Unit = {},
+        onDeepTopicsChanged: () -> Unit = {},
+        deepTopicsCompletion: (suspend () -> CompletionFn?)? = null,
+        openDeepTopicsNode: ((SummaryNode) -> Unit)? = null,
     ) : this(open, removeWords, chooseWordScope, chooseWordView, openWallFile, showAllFiles, wallChats, project, reviewDestinations,
         contextSummaryActions) {
         this.wallLinks = wallLinks
+        this.removeDeepTopics = removeDeepTopics
+        this.onDeepTopicsChanged = onDeepTopicsChanged
+        this.deepTopicsCompletion = deepTopicsCompletion
+        this.openDeepTopicsNode = openDeepTopicsNode
     }
 
     var words: CodeWordsPage? = null
+    /** The files of the Deep topics page; null removes the page, which also stops the view's extraction and classification. */
+    var deepTopicsFiles: List<CodeFile>? = null
+        set(value) {
+            field = value
+            if (value == null && deepTopicsView.isInitialized()) deepTopicsView.value.stop()
+        }
     private var refresh: (CanvasTabKey) -> Unit = {}
     var wall: CodeWallContent? = null
     // One view for the tab session, so block positions survive canvas rebuilds.
@@ -112,6 +133,20 @@ internal class CodeCanvasCards(
             wallLinks?.summaryTree, wallLinks?.openOnWall).also { Disposer.register(this, it) }
     }
     private val wallPage by wallView
+    private val deepTopicsView = lazy {
+        DeepTopicsView(
+            project = project,
+            // Relative paths resolve within the review's snapshot.
+            openAt = { path, _, line -> openWallFile(path, line) },
+            completion = { deepTopicsCompletion?.invoke() ?: configuredCompletion() },
+            onClose = { removeDeepTopics() },
+            onChanged = { onDeepTopicsChanged() },
+            openOnCanvas = openDeepTopicsNode,
+            openOnWall = wallLinks?.openOnWall?.let { opener -> { files, title -> opener(files.filterIsInstance<CodeFile>(), title) } },
+            reviewDestinations = reviewDestinations,
+            summaryActions = contextSummaryActions,
+        ).also { Disposer.register(this, it) }
+    }
     /** Placing the words is slow, so the cloud is kept across rebuilds while its counts are the same. */
     private var cloud: CodeWordCloud? = null
 
@@ -125,22 +160,31 @@ internal class CodeCanvasCards(
 
     override fun leadingCards(): Map<CanvasTabKey, JPanel> = listOfNotNull(
         wall?.let { CanvasTabKey.Wall to wallCard(it) },
+        deepTopicsFiles?.let { CanvasTabKey.DeepTopics to deepTopicsCard(it) },
         words?.let { CanvasTabKey.Words to wordsCard(it) },
     ).toMap()
 
     override fun trailingCards(snapshots: SnapshotCanvasCards): Map<CanvasTabKey, JPanel> = emptyMap()
 
     override fun card(key: CanvasTabKey, snapshots: SnapshotCanvasCards): JPanel? = when (key) {
+        CanvasTabKey.DeepTopics -> deepTopicsFiles?.let(::deepTopicsCard)
         CanvasTabKey.Words -> words?.let(::wordsCard)
         CanvasTabKey.Wall -> wall?.let(::wallCard)
         else -> null
     }
 
     override fun title(key: CanvasTabKey): String? = when (key) {
+        CanvasTabKey.DeepTopics -> "Deep topics"
         CanvasTabKey.Words -> "Words"
         CanvasTabKey.Wall -> ReviewVocabulary.CODE.wallName
         else -> null
     }
+
+    internal fun deepTopicsStats(): List<ReviewTileStat> =
+        if (deepTopicsView.isInitialized()) deepTopicsView.value.stats() else emptyList()
+
+    private fun deepTopicsCard(files: List<CodeFile>): JPanel =
+        deepTopicsView.value.also { it.updateFiles(files) }.component
 
     override fun summaryDiffView(card: SummariesCard, state: ChangeSummariesViewState, zoom: Double,
                                  actions: ChangeSummaryActions): SummaryDiffView? = null
@@ -243,6 +287,7 @@ internal class CodeCanvasCards(
 
     override fun dispose() {
         words = null
+        deepTopicsFiles = null
         wall = null
         cloud = null
     }

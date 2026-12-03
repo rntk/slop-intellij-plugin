@@ -5,6 +5,7 @@ import dev.insight.review.PatchSource
 import com.intellij.ide.ui.UISettings
 import dev.insight.diff.ReviewFile
 import dev.insight.review.RadarSeries
+import dev.insight.codereview.DeepTopicSource
 import dev.insight.review.errors.ErrorHandlingSide
 import dev.insight.review.errors.ErrorSiteSource
 import com.intellij.icons.AllIcons
@@ -655,6 +656,11 @@ internal abstract class DocumentColumnsPanel(
                 enableNavigation(project, file.file.path, file.fileText ?: file.text, file.absolutePath, side, file.sourceFile as? ReviewFile)
             }
             add(scrollableSource(sourceView, inner), BorderLayout.CENTER)
+        } else if (file is DeepTopicSource) {
+            val sourceView = SourceTextView(file.text, 0, zoom, firstLine = file.firstLine).apply {
+                enableNavigation(project, file.filePath, file.fileText ?: file.text, file.absolutePath, SourceSide.CURRENT, null)
+            }
+            add(scrollableSource(sourceView, inner), BorderLayout.CENTER)
         } else add(scrollableSource(SourceTextView(file.text, 0, zoom).apply { enableNavigation(project, file) }, inner), BorderLayout.CENTER)
         preferredSize = Dimension(width, preferredSize.height)
     }
@@ -675,10 +681,11 @@ internal abstract class DocumentColumnsPanel(
         border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(JBColor.border()), pixelBorder(scaled(4), scaled(8), scaled(4), scaled(4)))
         toolTipText = file.path
         val name = file.path.substringAfterLast('/')
+        val iconName = (file as? DeepTopicSource)?.filePath?.substringAfterLast('/') ?: name
         add(JPanel().apply {
             layout = BoxLayout(this, BoxLayout.X_AXIS)
             isOpaque = false
-            add(JLabel(FileTypeManager.getInstance().getFileTypeByFileName(name).icon ?: AllIcons.FileTypes.Any_type))
+            add(JLabel(FileTypeManager.getInstance().getFileTypeByFileName(iconName).icon ?: AllIcons.FileTypes.Any_type))
             add(Box.createHorizontalStrut(scaled(6)))
             add(ActionLink(if (file is PatchSource) name else file.path) { openFile(file) }.apply {
                 font = cardFont(JBFont.label().asBold()).forReviewName(); toolTipText = vocabulary.openTooltip(file.path)

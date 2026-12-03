@@ -3,6 +3,7 @@ package dev.insight.review.ui
 import com.intellij.openapi.project.Project
 import com.intellij.ui.awt.RelativePoint
 import dev.insight.agent.SourceSide
+import dev.insight.codereview.DeepTopicSource
 import dev.insight.context.*
 import dev.insight.diff.ReviewFile
 import dev.insight.review.OutlineDeclaration
@@ -125,6 +126,94 @@ internal fun errorTopicContextPick(
 
     val scopes = if (singleSite == null) singleFilePickerScopes(project, file, data)
         else errorOccurrencePickerScopes(project, file, singleSite.range, data)
+    return if (scopes.isEmpty()) null else ContextPick(ContextOrigin.OTHER, scopes, data)
+}
+
+/** Adds a Context picker item for a Deep Topics entry (a topic group or single symbol). */
+internal fun addDeepTopicContextItem(
+    menu: JPopupMenu,
+    project: Project?,
+    label: String,
+    units: List<DeepTopicSource>,
+    sourcesByPath: Map<String, ReviewSource>,
+    openOnCanvas: ((SummaryNode) -> Unit)? = null,
+    openOnWall: ((List<ReviewSource>, String) -> Unit)? = null,
+    reviewDestinations: Map<ReviewDestination, () -> Unit> = emptyMap(),
+    summaryActions: ContextSummaryActions? = null,
+) {
+    if (project == null || units.none { it.filePath in sourcesByPath }) return
+    addReviewContextItem(menu, project) {
+        deepTopicContextPick(
+            project, label, units, sourcesByPath, openOnCanvas, openOnWall, reviewDestinations, summaryActions,
+        )
+    }
+}
+
+/** Builds the Context picker scopes and extras for a Deep Topics entry covering [units]. */
+internal fun deepTopicContextPick(
+    project: Project,
+    label: String,
+    units: List<DeepTopicSource>,
+    sourcesByPath: Map<String, ReviewSource>,
+    openOnCanvas: ((SummaryNode) -> Unit)? = null,
+    openOnWall: ((List<ReviewSource>, String) -> Unit)? = null,
+    reviewDestinations: Map<ReviewDestination, () -> Unit> = emptyMap(),
+    summaryActions: ContextSummaryActions? = null,
+): ContextPick? {
+    val firstUnitByPath = LinkedHashMap<String, DeepTopicSource>()
+    for (unit in units) firstUnitByPath.putIfAbsent(unit.filePath, unit)
+    val files = firstUnitByPath.keys.mapNotNull(sourcesByPath::get)
+    if (files.isEmpty()) return null
+
+    val data = ContextData()
+    if (reviewDestinations.isNotEmpty()) data.put(ContextKeys.REVIEW_DESTINATIONS, reviewDestinations)
+    summaryActions?.let { data.put(ContextKeys.SUMMARY_GENERATION, it) }
+    putReviewWallOpeners(data, files, openOnWall)
+
+    if (files.size > 1) {
+        data.put(
+            ContextKeys.LINKED_FILES,
+            files.map { file ->
+                val range = firstUnitByPath[file.path]?.lines
+                LinkedFile(file.path, file.absolutePath, range)
+            },
+        )
+        val scope = CodeContext(
+            ContextScopeKind.CHANGE, label, null, null, null, SourceSide.CURRENT,
+            reviewFilesPreview(files), false, files = files.map { it.path },
+        )
+        return ContextPick(ContextOrigin.OTHER, listOf(scope), data)
+    }
+
+    val file = files.single()
+    val singleUnit = units.singleOrNull()
+    if (openOnCanvas != null) {
+        val fileNode = fileContextNode(file, singleUnit?.lines)
+        data.put(ContextKeys.OPEN_ON_CANVAS) { context -> openOnCanvas(fileNode.copy(lines = context.lines ?: fileNode.lines)) }
+    }
+
+    val fileScopes = singleFilePickerScopes(project, file, data, singleUnit?.lines)
+    val scopes = if (singleUnit != null && singleUnit.symbolKind != null) {
+        val symbol = ContextSymbol(
+            singleUnit.qualifiedName.substringAfterLast('.'),
+            singleUnit.qualifiedName,
+            singleUnit.symbolKind.unit,
+        )
+        val symbolScope = CodeContext(
+            ContextScopeKind.SYMBOL,
+            "${singleUnit.symbolKind.unit.replaceFirstChar { it.titlecase() }} ${singleUnit.qualifiedName}",
+            singleUnit.filePath,
+            singleUnit.absolutePath,
+            singleUnit.lines,
+            SourceSide.CURRENT,
+            capContext(singleUnit.text.orEmpty()),
+            symbol = symbol,
+        )
+        val remaining = fileScopes.filterNot { it.kind == ContextScopeKind.SYMBOL && it.lines == singleUnit.lines }
+        listOf(symbolScope) + remaining
+    } else {
+        fileScopes
+    }
     return if (scopes.isEmpty()) null else ContextPick(ContextOrigin.OTHER, scopes, data)
 }
 

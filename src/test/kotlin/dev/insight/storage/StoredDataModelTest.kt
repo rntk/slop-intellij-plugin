@@ -85,6 +85,8 @@ class StoredDataModelTest {
 
         Files.createDirectories(systemDir.resolve("insight/$closedHash/review-cache"))
         Files.write(systemDir.resolve("insight/$closedHash/review-cache/y.json"), ByteArray(200))
+        Files.createDirectories(systemDir.resolve("insight/$closedHash/deep-topics"))
+        Files.write(systemDir.resolve("insight/$closedHash/deep-topics/dt.json"), ByteArray(50))
         Files.createDirectories(systemDir.resolve("insight/$closedHash/canvas-sessions"))
         Files.write(systemDir.resolve("insight/$closedHash/canvas-sessions/s1.json"), ByteArray(300))
         Files.createDirectories(systemDir.resolve("insight-enrichment"))
@@ -100,7 +102,7 @@ class StoredDataModelTest {
 
         val closedCache = items.single { it.id == "other-project-cache:$closedHash" }
         assertTrue(closedCache.isCleanableCache)
-        assertEquals(300L, closedCache.sizeBytes)
+        assertEquals(350L, closedCache.sizeBytes)
         assertEquals(StorageKind.CACHE, closedCache.kind)
 
         val closedSessions = items.single { it.id == "other-project-sessions:$closedHash" }
@@ -180,6 +182,7 @@ class StoredDataModelTest {
         assertNull(InsightPaths.enrichmentProjectHash(".json"))
         assertNull(InsightPaths.enrichmentProjectHash("-report.json"))
         assertEquals(system.resolve("insight/abc/review-cache"), InsightPaths.reviewCacheDir(system, "abc"))
+        assertEquals(system.resolve("insight/abc/deep-topics"), InsightPaths.deepTopicsDir(system, "abc"))
         assertEquals(system.resolve("insight/abc/canvas-sessions"), InsightPaths.canvasSessionsDir(system, "abc"))
     }
 
@@ -214,11 +217,13 @@ class StoredDataModelTest {
         val hash = "closed"
         Files.createDirectories(InsightPaths.reviewCacheDir(systemDir, hash))
         Files.write(InsightPaths.reviewCacheDir(systemDir, hash).resolve("a.json"), ByteArray(10))
+        Files.createDirectories(InsightPaths.deepTopicsDir(systemDir, hash))
+        Files.write(InsightPaths.deepTopicsDir(systemDir, hash).resolve("dt.json"), ByteArray(7))
         Files.createDirectories(InsightPaths.enrichmentRoot(systemDir))
         Files.write(InsightPaths.enrichmentReportFile(systemDir, hash), ByteArray(5))
         val item = scanOtherProjectsDiskData(systemDir, null, emptyMap()).single()
         assertEquals("other-project-cache:$hash", item.id)
-        assertEquals(15L, item.sizeBytes)
+        assertEquals(22L, item.sizeBytes)
 
         val manager = IdeStoredDataManager(null, { emptyList() }, { StorageContext(it, systemDir, emptyMap()) { null } })
         assertEquals(1, manager.cleanCaches(listOf(item)).deletedCount)

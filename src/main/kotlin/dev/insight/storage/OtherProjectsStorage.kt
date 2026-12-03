@@ -2,6 +2,7 @@ package dev.insight.storage
 
 import com.intellij.openapi.components.service
 import dev.insight.InsightBundle
+import dev.insight.codereview.DeepTopicsIndex
 import dev.insight.enrichment.EnrichmentService
 import dev.insight.review.ReviewDiskCache
 import kotlinx.coroutines.Dispatchers
@@ -48,9 +49,10 @@ internal fun scanOtherProjectsDiskData(
 private fun projectCacheItem(systemDir: Path, owner: OtherProjectRef, projectDir: Path?): StoredDataItem? {
     val hash = owner.hash
     val reviewCacheDir = InsightPaths.reviewCacheDir(systemDir, hash).takeIf { projectDir != null && Files.exists(it) }
+    val deepTopicsDir = InsightPaths.deepTopicsDir(systemDir, hash).takeIf { projectDir != null && Files.exists(it) }
     val enrichmentFile = InsightPaths.enrichmentCacheFile(systemDir, hash).takeIf { Files.isRegularFile(it) }
     val reportFile = InsightPaths.enrichmentReportFile(systemDir, hash).takeIf { Files.isRegularFile(it) }
-    val paths = listOfNotNull(reviewCacheDir, enrichmentFile, reportFile)
+    val paths = listOfNotNull(reviewCacheDir, deepTopicsDir, enrichmentFile, reportFile)
     val stats = paths.mapNotNull(::measurePath).takeIf { it.isNotEmpty() } ?: return null
     val total = PathStats(stats.sumOf { it.bytes }, stats.sumOf { it.fileCount }, stats.mapNotNull { it.lastModifiedMillis }.maxOrNull())
     val location = paths.first()
@@ -76,6 +78,10 @@ private fun projectCacheItem(systemDir: Path, owner: OtherProjectRef, projectDir
                 reviewCacheDir?.let { dir ->
                     val path = validateStoragePath(systemDir, dir)
                     if (live != null) ReviewDiskCache.forProject(live).clear() else ReviewDiskCache.clearDirectory(path)
+                }
+                deepTopicsDir?.let { dir ->
+                    val path = validateStoragePath(systemDir, dir)
+                    if (live != null) live.service<DeepTopicsIndex>().clear() else ReviewDiskCache.clearDirectory(path)
                 }
                 enrichmentFile?.let { file ->
                     val path = validateStoragePath(systemDir, file)
@@ -123,7 +129,7 @@ private fun canvasSessionsItem(systemDir: Path, owner: OtherProjectRef, projectD
 
 private fun extraDataItems(systemDir: Path, owner: OtherProjectRef, projectDir: Path): List<StoredDataItem> =
     listDirectory(projectDir)
-        .filter { it.name != InsightPaths.REVIEW_CACHE && it.name != InsightPaths.CANVAS_SESSIONS }
+        .filter { it.name != InsightPaths.REVIEW_CACHE && it.name != InsightPaths.DEEP_TOPICS && it.name != InsightPaths.CANVAS_SESSIONS }
         .sortedBy { it.name }
         .mapNotNull { extra ->
             val stats = measurePath(extra) ?: return@mapNotNull null
