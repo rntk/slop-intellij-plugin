@@ -29,7 +29,9 @@ class FileEnrichmentCache(private val file: Path) : EnrichmentCache {
         val texts = ConcurrentHashMap<String, String>()
     }
 
-    private val initialState = lazy { load() }
+    // First load must publish its state before clear inspects it, or wait until the backing file is deleted.
+    private val stateLock = Any()
+    private val initialState = lazy(stateLock) { load() }
     private val state by initialState
     @Volatile private var dirty = false
     private val writeLock = Mutex()
@@ -39,13 +41,37 @@ class FileEnrichmentCache(private val file: Path) : EnrichmentCache {
     }
 
     override fun node(key: String) = state.nodes[key]
-    override fun putNode(key: String, value: NodeAnnotation) { state.nodes[key] = value; dirty = true }
+    override fun putNode(key: String, value: NodeAnnotation) = synchronized(stateLock) {
+        state.nodes[key] = value
+        dirty = true
+    }
     override fun edge(key: String) = state.edges[key]
-    override fun putEdge(key: String, value: EdgeAnnotation) { state.edges[key] = value; dirty = true }
+    override fun putEdge(key: String, value: EdgeAnnotation) = synchronized(stateLock) {
+        state.edges[key] = value
+        dirty = true
+    }
     override fun text(key: String) = state.texts[key]
-    override fun putText(key: String, value: String) { state.texts[key] = value; dirty = true }
+    override fun putText(key: String, value: String) = synchronized(stateLock) {
+        state.texts[key] = value
+        dirty = true
+    }
 
     override suspend fun flush() = writeLock.withLock { writeIfDirty() }
+
+    /** Clears all cached judgments from memory (if loaded) and deletes the backing file. */
+    suspend fun clear() = withContext(Dispatchers.IO) {
+        writeLock.withLock {
+            synchronized(stateLock) {
+                Files.deleteIfExists(file)
+                if (initialState.isInitialized()) {
+                    state.nodes.clear()
+                    state.edges.clear()
+                    state.texts.clear()
+                }
+                dirty = false
+            }
+        }
+    }
 
     private suspend fun writeIfDirty() {
         if (!dirty) return

@@ -47,8 +47,11 @@ class CanvasSessionStoreTest {
         assertEquals(listOf(CanvasSessionEntry("new", "src/Main.kt", "Main", 20, 2), CanvasSessionEntry("old", "src/Main.kt", "Main", 10, 2)),
             store.list("src/Main.kt"))
         assertFalse(Files.exists(directory.resolve(".gitignore")))
-        assertTrue(store.delete("old"))
-        assertFalse(store.delete("old"))
+        assertEquals(CanvasSessionStore.DeleteResult.DELETED, store.delete("old"))
+        assertEquals(CanvasSessionStore.DeleteResult.NOT_FOUND, store.delete("old"))
+        assertEquals(CanvasSessionStore.DeleteResult.DELETED, store.delete("other"))
+        assertEquals(CanvasSessionStore.DeleteResult.NOT_FOUND, store.delete("other"))
+        assertEquals(CanvasSessionStore.DeleteResult.FAILED, store.delete("../escape"))
         assertNull(store.load("old"))
         assertTrue(Files.list(directory).use { files -> files.noneMatch { it.fileName.toString().endsWith(".tmp") } })
     }
@@ -377,7 +380,7 @@ class CanvasSessionStoreTest {
         assertFalse(Files.exists(migratedDir.resolve(".gitignore")))
         assertFalse(Files.exists(migratedDir.resolve("notes.txt")))
 
-        assertTrue(migratedStore.delete("drop"))
+        assertEquals(CanvasSessionStore.DeleteResult.DELETED, migratedStore.delete("drop"))
         val reopenedStore = CanvasSessionStore(migratedDir, legacyDir)
         assertEquals(listOf("keep"), reopenedStore.list().map { it.id })
         assertNull(reopenedStore.load("drop"))

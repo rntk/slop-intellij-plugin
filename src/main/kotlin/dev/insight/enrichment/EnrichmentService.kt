@@ -1,6 +1,5 @@
 package dev.insight.enrichment
 
-import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.application.smartReadAction
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.progress.ProgressManager
@@ -15,6 +14,7 @@ import dev.insight.graph.SymbolKind
 import dev.insight.knowledge.ide.ProjectPaths
 import dev.insight.settings.ChatSettings
 import dev.insight.settings.configuredLlmClient
+import dev.insight.storage.InsightPaths
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlinx.coroutines.CoroutineScope
@@ -33,11 +33,22 @@ class EnrichmentSnapshot(val graph: CallGraph, val input: EnrichmentInput, val e
 class EnrichmentService(private val project: Project, val scope: CoroutineScope) {
     @Volatile var latest: EnrichmentSnapshot? = null
         private set
-    private val cache = FileEnrichmentCache(Path.of(PathManager.getSystemPath(), "insight-enrichment", "${project.locationHash}.json"))
+    val cachePath: Path = InsightPaths.enrichmentCacheFile(InsightPaths.systemDir(), project.locationHash)
+    private val cache = FileEnrichmentCache(cachePath)
     private val reportLock = Mutex()
 
     /** Where [enrich] writes the readable [EnrichmentReport]; outside the project so nothing is added to version control. */
-    val reportPath: Path get() = Path.of(PathManager.getSystemPath(), "insight-enrichment", "${project.locationHash}-report.json")
+    val reportPath: Path get() = InsightPaths.enrichmentReportFile(InsightPaths.systemDir(), project.locationHash)
+
+    /** Clears the persistent enrichment cache from memory and disk. */
+    suspend fun clearCache() = cache.clear()
+
+    /** Deletes the report file; the in-memory [latest] enrichment stays usable. */
+    suspend fun deleteReport() {
+        reportLock.withLock {
+            withContext(Dispatchers.IO) { Files.deleteIfExists(reportPath) }
+        }
+    }
 
     /** Reuses the existing LLM endpoint and persistent cache. */
     suspend fun summarizeSubflows(candidates: List<FlowRegionEvidence>, facts: Map<Int, SymbolFacts>,

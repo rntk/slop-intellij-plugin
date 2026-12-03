@@ -2,6 +2,7 @@ package dev.insight.knowledge.ide
 
 import dev.insight.knowledge.KnowledgePartition
 import dev.insight.agent.ProjectDataPaths
+import dev.insight.storage.InsightPaths
 
 /**
  * Directory names that are tooling state in any project. Ambiguous names such as `build`, `out`, `target`, `dist` or
@@ -9,7 +10,7 @@ import dev.insight.agent.ProjectDataPaths
  * through the project model.
  */
 private val TOOLING_DIRS = setOf(
-    "node_modules", ".git", ".gradle", ".idea", ".insight-review-cache", "__pycache__", ".venv", "venv", ".svn", ".hg",
+    "node_modules", ".git", ".gradle", ".idea", InsightPaths.LEGACY_DOT_REVIEW_CACHE, "__pycache__", ".venv", "venv", ".svn", ".hg",
 )
 
 /**

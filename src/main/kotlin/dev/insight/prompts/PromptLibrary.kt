@@ -42,15 +42,20 @@ internal data class PromptItem(
 /** A library is a folder containing prompts/ and appendices/, compatible with the example project. */
 internal class PromptLibrary(private val root: Path) {
     fun list(): List<PromptItem> = PromptKind.entries.flatMap { kind ->
-        val directory = root.resolve(kind.folder)
-        if (!Files.exists(directory, NOFOLLOW_LINKS)) emptyList() else {
-            require(!Files.isSymbolicLink(directory)) { "Library directories cannot be symbolic links" }
-            Files.list(directory).use { paths ->
-                paths.filter { Files.isRegularFile(it, NOFOLLOW_LINKS) && it.fileName.toString().endsWith(".md") && !it.fileName.toString().startsWith('.') }
-                    .map { PromptItem.parse(it.fileName.toString(), kind, Files.readString(it)) }.toList()
-            }
-        }
+        files(kind).map { PromptItem.parse(it.fileName.toString(), kind, Files.readString(it)) }
     }.sortedBy { it.title.lowercase() }
+
+    fun files(kind: PromptKind): List<Path> {
+        val directory = root.resolve(kind.folder)
+        if (!Files.exists(directory, NOFOLLOW_LINKS)) return emptyList()
+        require(!Files.isSymbolicLink(directory)) { "Library directories cannot be symbolic links" }
+        return Files.list(directory).use { paths ->
+            paths.filter {
+                val name = it.fileName.toString()
+                Files.isRegularFile(it, NOFOLLOW_LINKS) && name.endsWith(".md") && !name.startsWith('.')
+            }.toList()
+        }
+    }
 
     fun save(kind: PromptKind, filename: String, content: String, overwrite: Boolean = false): PromptItem {
         val name = safeFilename(filename)

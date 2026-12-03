@@ -1,6 +1,7 @@
 package dev.insight.canvas
 
 import dev.insight.core.openInEditor
+import dev.insight.InsightBundle
 import dev.insight.agent.ChatProfile
 import dev.insight.knowledge.ide.ProjectPaths
 import dev.insight.settings.configuredChatBudget
@@ -41,6 +42,7 @@ import dev.insight.ui.CANVAS_SESSION_NOTIFICATION_GROUP
 import dev.insight.ui.notifyWorkbench
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
@@ -203,11 +205,60 @@ internal suspend fun showSavedCanvasSession(project: Project, source: VirtualFil
     return true
 }
 
-/** Called on the EDT: deletes session [id] from an open canvas editor that shows it; false when none does. */
-internal fun discardOpenCanvasSession(project: Project, id: String): Boolean {
-    val manager = FileEditorManager.getInstance(project)
-    return manager.openFiles.filterIsInstance<CanvasSessionFile>().any { file ->
-        manager.getEditors(file).filterIsInstance<CanvasSessionEditor>().any { it.discardSession(id) }
+/** Outcome of [deleteCanvasSession]; only [FAILED] means something went wrong that the IDE log explains. */
+internal enum class CanvasDeleteResult {
+    DELETED, NOT_FOUND,
+
+    /** Another discard of the same session is already running. */
+    BUSY,
+
+    /** The project is disposed or has no session store. */
+    UNAVAILABLE,
+
+    /** The file could not be removed; the store logged why. */
+    FAILED;
+
+    /** True when the session no longer exists on disk. */
+    val gone: Boolean get() = this == DELETED || this == NOT_FOUND
+
+    /** A user-facing explanation when the session is still on disk, null when it is gone. */
+    val failureMessage: String?
+        get() = when (this) {
+            DELETED, NOT_FOUND -> null
+            BUSY -> InsightBundle.message("dialog.canvas.delete.busy")
+            UNAVAILABLE -> InsightBundle.message("dialog.canvas.delete.unavailable")
+            FAILED -> InsightBundle.message("dialog.canvas.delete.failed")
+        }
+}
+
+/** Discards the saved session and switches any editors showing it to another session. */
+internal suspend fun deleteCanvasSession(project: Project, id: String): CanvasDeleteResult = withContext(Dispatchers.EDT) {
+    if (project.isDisposed) return@withContext CanvasDeleteResult.UNAVAILABLE
+    val store = CanvasSessionStore.forProject(project) ?: return@withContext CanvasDeleteResult.UNAVAILABLE
+    val panels = FileEditorManager.getInstance(project).allEditors.filterIsInstance<CanvasSessionEditor>()
+        .map { it.activePanel }.filter { it.model.session.id == id }
+    if (panels.any { it.discarding }) return@withContext CanvasDeleteResult.BUSY
+    val rootPath = panels.firstOrNull()?.model?.session?.rootPath
+    withContext(NonCancellable) {
+        panels.forEach(CanvasSessionPanel::beginDiscard)
+        val (result, next) = try {
+            withContext(Dispatchers.IO) {
+                panels.forEach(CanvasSessionPanel::flushForDiscard)
+                val result = when (store.delete(id)) {
+                    CanvasSessionStore.DeleteResult.DELETED -> CanvasDeleteResult.DELETED
+                    CanvasSessionStore.DeleteResult.NOT_FOUND -> CanvasDeleteResult.NOT_FOUND
+                    CanvasSessionStore.DeleteResult.FAILED -> CanvasDeleteResult.FAILED
+                }
+                result to rootPath?.takeIf { result.gone }?.let { path ->
+                    store.list(path).firstNotNullOfOrNull { store.load(it.id) }
+                }
+            }
+        } catch (e: Throwable) {
+            panels.forEach(CanvasSessionPanel::cancelDiscard)
+            throw e
+        }
+        if (result.gone) panels.forEach { it.finishDiscard(next) } else panels.forEach(CanvasSessionPanel::cancelDiscard)
+        result
     }
 }
 
@@ -247,13 +298,6 @@ private class CanvasSessionEditor(private val project: Project, private val file
 
     fun revealLine(line: Int) {
         panel.revealInitialLine(line)
-    }
-
-    /** Deletes [id] when this editor shows it; returns whether it did. */
-    fun discardSession(id: String): Boolean {
-        if (panel.model.session.id != id) return false
-        panel.discard()
-        return true
     }
 
     private fun create(session: CanvasSession) = CanvasSessionPanel(project, file, session, services, onSwitch = ::switchTo).also {

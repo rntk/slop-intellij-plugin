@@ -45,7 +45,7 @@ open class ChatSession(
 
     private val chart = backendFactory.chartContext()
     private val history = mutableListOf(ChatMessage(ChatRole.NOTICE, welcome ?: if (chart == null)
-        "Welcome to Insight. Ask about this project, or open the dashboard to explore the sample visualizations."
+        "Welcome to Insight. Ask about this project."
         else "Ask about this flow chart. I show the answer on the chart: paths, entry points, data flows and the steps involved."))
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
     private var turn: Job? = null

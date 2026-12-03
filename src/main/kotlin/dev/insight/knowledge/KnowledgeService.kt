@@ -18,6 +18,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.nio.file.Path
@@ -122,6 +123,18 @@ class KnowledgeService(private val project: Project, private val scope: Coroutin
 
     /** Frees the slot if [job] holds it. */
     fun end(job: Job) { running.compareAndSet(job, null) }
+
+    /** Wait for the current run, then exclude first loads until its storage has been removed. Call off EDT. */
+    internal suspend fun resetLoaded(deleteStorage: (Path) -> Unit) {
+        running.get()?.cancelAndJoin()
+        synchronized(this) {
+            try {
+                deleteStorage(checkNotNull(directory()))
+            } finally {
+                base = null
+            }
+        }
+    }
 
     /** Cancels the running run, whoever started it. What it already recorded stays in the ledger. */
     fun stop() { running.get()?.cancel() }

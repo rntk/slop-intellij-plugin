@@ -84,8 +84,7 @@ class OpenPromptConstructorAction : DumbAwareAction() {
 internal class PromptConstructorPanel(private val project: Project) : JPanel(BorderLayout(0, JBUI.scale(8))), Disposable {
     private val state get() = project.service<PromptConstructorState>().state
     private val scope = uiCoroutineScope(project)
-    private var root = Path.of(state.libraryPath?.takeIf { it.isNotBlank() }
-        ?: Path.of(project.basePath ?: System.getProperty("user.home"), ".insight", "prompt-library").toString())
+    private var root = project.service<PromptConstructorState>().libraryRoot
     private var items = emptyList<PromptItem>()
     private val search = JBTextField().apply { emptyText.text = "Search titles, tags and content" }
     private val category = ComboBox(arrayOf("All", "Prompts", "Appendices"))
@@ -104,6 +103,9 @@ internal class PromptConstructorPanel(private val project: Project) : JPanel(Bor
     private val libraryLocation = JLabel()
     private val previewTimer = Timer(250) { updatePreview() }.apply { isRepeats = false }
     private val operationButtons = mutableListOf<JButton>()
+    private val connection = project.messageBus.connect()
+    private var operationGeneration = 0L
+    private var runningOperations = 0
 
     init {
         border = JBUI.Borders.empty(10)
@@ -165,6 +167,21 @@ internal class PromptConstructorPanel(private val project: Project) : JPanel(Bor
         }
         editor.actionMap.put("copyPrompt", object : AbstractAction() {
             override fun actionPerformed(e: ActionEvent?) = copy()
+        })
+        connection.subscribe(PromptConstructorState.RESET_TOPIC, PromptConstructorState.ResetListener {
+            val draft = state.draft.orEmpty()
+            if (editor.text != draft) {
+                editor.text = draft
+                previewTimer.stop()
+                updatePreview()
+            }
+            val newRoot = project.service<PromptConstructorState>().libraryRoot
+            if (root != newRoot) {
+                root = newRoot
+                items = emptyList()
+                filter()
+                reload()
+            }
         })
         updateCounts()
         reload()
@@ -238,10 +255,11 @@ internal class PromptConstructorPanel(private val project: Project) : JPanel(Bor
             ).ask(project)
         ) return
         val content = editor.text
-        val repository = PromptLibrary(root)
+        val libraryRoot = root
+        val repository = PromptLibrary(libraryRoot)
         work("Saving…", {
             repository.save(type, filename, content, overwrite)
-            refreshVfs(root, recursive = true)
+            refreshVfs(libraryRoot, recursive = true)
         }) { reload() }
     }
 
@@ -252,10 +270,11 @@ internal class PromptConstructorPanel(private val project: Project) : JPanel(Bor
             InsightBundle.message("dialog.prompt.delete.message", item.kind.folder, item.filename),
         ).ask(project)
         if (!confirmed) return
-        val repository = PromptLibrary(root)
+        val libraryRoot = root
+        val repository = PromptLibrary(libraryRoot)
         work("Deleting…", {
             repository.delete(item)
-            refreshVfs(root, recursive = true)
+            refreshVfs(libraryRoot, recursive = true)
         }) { reload() }
     }
 
@@ -283,7 +302,8 @@ internal class PromptConstructorPanel(private val project: Project) : JPanel(Bor
         ).ask(project)
 
     private fun seed() {
-        val repository = PromptLibrary(root)
+        val libraryRoot = root
+        val repository = PromptLibrary(libraryRoot)
         work("Adding starter templates…", {
             for ((kind, filename, text) in listOf(
                 Triple(PromptKind.PROMPT, "code-review.md", "# Code Review\n\nReview the supplied code for correctness, security and maintainability. Cite file paths and lines for each finding."),
@@ -292,7 +312,7 @@ internal class PromptConstructorPanel(private val project: Project) : JPanel(Bor
             )) {
                 try { repository.save(kind, filename, text) } catch (_: FileAlreadyExistsException) { /* Preserve user files. */ }
             }
-            refreshVfs(root, recursive = true)
+            refreshVfs(libraryRoot, recursive = true)
         }) { reload() }
     }
 
@@ -308,19 +328,26 @@ internal class PromptConstructorPanel(private val project: Project) : JPanel(Bor
         preview.caretPosition = 0
     }
 
+    /**
+     * Runs [task] off the EDT, then [done] on the UI. A newer operation supersedes an older one's [done] (its result is for a stale
+     * library), but never its failure, and the buttons stay disabled until every running operation has finished.
+     */
     private fun <T> work(message: String, task: () -> T, done: (T) -> Unit) {
+        val generation = ++operationGeneration
+        runningOperations++
         status.text = message
         operationButtons.forEach { it.isEnabled = false }
         scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) { task() }
-                operationButtons.forEach { it.isEnabled = true }
-                done(result)
+                if (generation == operationGeneration) done(result)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                operationButtons.forEach { it.isEnabled = true }
                 status.text = if (e is FileAlreadyExistsException) "That filename already exists. Save with a new name." else "Could not complete operation: ${e.message}"
                 status.toolTipText = status.text
+            } finally {
+                // After done(): a follow-up work() from it has already counted itself, so the buttons stay disabled.
+                if (--runningOperations == 0) operationButtons.forEach { it.isEnabled = true }
             }
         }
     }
@@ -329,7 +356,11 @@ internal class PromptConstructorPanel(private val project: Project) : JPanel(Bor
         LocalFileSystem.getInstance().refreshNioFiles(listOf(path), /* async = */ true, recursive, null)
     }
 
-    override fun dispose() { previewTimer.stop(); scope.cancel() }
+    override fun dispose() {
+        connection.disconnect()
+        previewTimer.stop()
+        scope.cancel()
+    }
 }
 
 private fun change(action: () -> Unit) = object : DocumentAdapter() {

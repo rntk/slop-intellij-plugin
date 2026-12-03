@@ -6,6 +6,7 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.BaseState
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.SimplePersistentStateComponent
@@ -350,10 +351,12 @@ internal object TourJson {
 /** Saved tours of the project, stored as one JSON document in the local project workspace. EDT. */
 @Service(Service.Level.PROJECT)
 @State(
-    name = "InsightChartTours",
+    name = ChartTourStore.STATE_NAME,
     storages = [Storage(StoragePathMacros.WORKSPACE_FILE), Storage("insight-tours.xml", deprecated = true)],
 )
 class ChartTourStore : SimplePersistentStateComponent<ChartTourStore.ToursState>(ToursState()) {
+    companion object { const val STATE_NAME = "InsightChartTours" }
+
     class ToursState : BaseState() { var json by string() }
 
     private var parsed: Pair<String?, List<SavedTour>>? = null
@@ -379,7 +382,10 @@ class ChartTourStore : SimplePersistentStateComponent<ChartTourStore.ToursState>
         return true
     }
 
-    fun delete(name: String) { write(tours.filter { it.name != name }) }
+    fun delete(name: String) {
+        ApplicationManager.getApplication().assertIsDispatchThread()
+        write(tours.filter { it.name != name })
+    }
 
     private fun write(tours: List<SavedTour>) { state.json = TourJson.write(tours) }
 }

@@ -31,7 +31,7 @@ internal fun openReportSelectionChat(project: Project, excerpt: String, parent: 
             contextLabel = "Selected report text",
         )
     }, welcome = "Ask a question about the selected report text.")
-    val panel = ChatPanel(project, session, title = "Report Chat", showDashboard = false, compactTools = true).apply {
+    val panel = ChatPanel(project, session, title = "Report Chat", compactTools = true).apply {
         preferredSize = JBUI.size(640, 460)
     }
     val popup = JBPopupFactory.getInstance().createComponentPopupBuilder(panel, panel.input)

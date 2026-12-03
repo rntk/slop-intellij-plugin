@@ -92,4 +92,41 @@ class ChatSettingsTest {
         state.modelList[0].model = "edited-model"
         assertTrue(state.modificationCount > before)
     }
+
+    private fun model(id: String, credential: String = "") = ChatSettings.ModelState().also {
+        it.id = id
+        it.name = id
+        it.credential = credential
+    }
+
+    @Test
+    fun `test removing a model moves the default and frees an unshared credential`() {
+        val state = ChatSettings.State()
+        state.modelList = mutableListOf(model("a", "shared"), model("b", "shared"), model("c"))
+        state.defaultModelId = "a"
+        state.modelsMigrated = true
+
+        assertEquals(ChatSettings.ModelRemoval.REMOVED to null, state.removeModel("a"))
+        assertEquals(listOf("b", "c"), state.models.map { it.id })
+        assertEquals("b", state.defaultModelId)
+
+        assertEquals(ChatSettings.ModelRemoval.REMOVED to "shared", state.removeModel("b"))
+        assertEquals("c", state.defaultModelId)
+        assertEquals(ChatSettings.ModelRemoval.NOT_FOUND to null, state.removeModel("b"))
+        assertEquals(ChatSettings.ModelRemoval.LAST_MODEL to null, state.removeModel("c"))
+        assertEquals(listOf("c"), state.models.map { it.id })
+    }
+
+    @Test
+    fun `test legacy provider fields are detected only after migration and cleared`() {
+        val state = legacyState()
+        assertFalse(state.hasLegacyProviderFields)
+        state.migrate()
+        assertTrue(state.hasLegacyProviderFields)
+        val migrated = state.models.map { it.configuration() }
+
+        state.clearLegacyProviderFields()
+        assertFalse(state.hasLegacyProviderFields)
+        assertEquals(migrated, state.models.map { it.configuration() })
+    }
 }

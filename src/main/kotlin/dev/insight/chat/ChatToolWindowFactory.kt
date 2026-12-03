@@ -21,7 +21,6 @@ import com.intellij.util.messages.MessageBusConnection
 import com.intellij.util.ui.WrapLayout
 import dev.insight.agent.ChatMessage
 import dev.insight.agent.ChatRole
-import dev.insight.dashboard.openDashboard
 import dev.insight.review.ui.LinkedTextPane
 import dev.insight.settings.ChatSettingsConfigurable
 import dev.insight.ui.heading
@@ -56,7 +55,6 @@ class ChatPanel(
     private val chartMode: Boolean = false,
     private val scopeLabel: String? = null,
     private val title: String? = null,
-    private val showDashboard: Boolean = !chartMode,
     showFileTrace: Boolean = false,
     /** Show tool calls as one line each, without their results; for small floating chats. */
     private val compactTools: Boolean = false,
@@ -99,7 +97,6 @@ class ChatPanel(
                 scopeLabel?.let { label -> add(JLabel(label).apply { toolTipText = label }, BorderLayout.SOUTH) }
             }, BorderLayout.NORTH)
             add(JPanel(FlowLayout(FlowLayout.LEFT, 0, JBUI.scale(4))).apply {
-                if (showDashboard) add(JButton("Open dashboard").apply { addActionListener { openDashboard(project) } })
                 add(clear)
                 if (chartMode) add(undoChart)
                 add(JButton("LLM settings").apply {

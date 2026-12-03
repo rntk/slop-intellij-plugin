@@ -53,12 +53,6 @@ class EnrichmentLlmLiveTest {
             Declaration(SymbolKind.CLASS, "CallGraphRequest", "data class CallGraphRequest(val direction: CallDirection, val maxDepth: Int, val maxNodes: Int)"),
             Declaration(SymbolKind.CLASS, "CallGraphService", "class CallGraphService(private val project: Project, val scope: CoroutineScope)", listOf("buildProject", "build")),
         ),
-        "$root/dashboard/Charts.kt" to listOf(
-            Declaration(SymbolKind.CLASS, "Chart", "abstract class Chart : JPanel()", listOf("draw")),
-            Declaration(SymbolKind.CLASS, "ActivityChart", "class ActivityChart(values: List<Int>) : Chart()", listOf("draw")),
-            Declaration(SymbolKind.CLASS, "CoverageChart", "class CoverageChart : Chart()", listOf("draw")),
-            Declaration(SymbolKind.CLASS, "ModuleGraph", "class ModuleGraph : Chart()", listOf("draw")),
-        ),
     )
 
     private fun input(): EnrichmentInput {

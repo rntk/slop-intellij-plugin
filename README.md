@@ -9,7 +9,8 @@ A Kotlin plugin for JetBrains IDEs that combines interactive codebase visualizat
 - **Code Review**: Canvas-based workspace for understanding the code in the project or a folder, with chat tools, summaries from the whole scope down to each file and the parts of large files, and topics.
 - **Prompt Constructor**: A separate tool window for searching Markdown prompts and appendices, composing a persistent draft, previewing, copying, and saving or exporting it. Open it from Tools → Insight Workbench → Open Prompt Constructor. Choose a library folder containing `prompts/` and `appendices/` (for the example, choose `pgen-ui/data`). New libraries default to `.insight/prompt-library` in the project; starter templates can be added from the panel.
 - **LLM Chat & Tooling**: Configurable local and hosted LLM integration equipped with read-only project tools for codebase Q&A, enrichment, and guided chart navigation.
-- **Dashboard & Utilities**: Native editor dashboard views and standalone API clients for structured evaluation.
+- **Storage & Data**: Settings → Tools → Insight Storage & Data (or Tools → Insight Workbench → Manage Stored Data…) lists the caches, API logs, saved sessions, preferences, and settings Insight keeps for this project, the IDE, and other projects, and deletes or cleans them on confirmation.
+- **Utilities**: Standalone API clients for structured evaluation.
 
 Code analysis supports Java, Kotlin, Python, Go, Rust, JavaScript and TypeScript when the corresponding IDE language plugin is installed. Rust support uses the JetBrains Rust plugin (`com.jetbrains.rust`), including functions, methods, trait declarations, structs, enums, fields, bindings, imports and call sites.
 

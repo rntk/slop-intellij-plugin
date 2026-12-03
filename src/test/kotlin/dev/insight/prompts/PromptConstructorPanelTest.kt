@@ -7,12 +7,39 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import java.awt.Component
 import java.awt.Container
 import javax.swing.JButton
+import javax.swing.JLabel
 import javax.swing.JList
 import javax.swing.JTabbedPane
 import javax.swing.JTextArea
 import javax.swing.JTextField
 
 class PromptConstructorPanelTest : BasePlatformTestCase() {
+    fun `test forgetting library and clearing state update the open panel`() {
+        val directory = FileUtil.createTempDirectory("prompt-library", "test", true)
+        val service = project.service<PromptConstructorState>()
+        service.state.libraryPath = directory.path
+        service.state.draft = "Saved draft"
+        val panel = PromptConstructorPanel(project)
+        try {
+            val editor = descendants(panel).filterIsInstance<JTextArea>().single { it.isEditable }
+            assertFalse(service.forgetLibrary(directory.path + "-other"))
+            assertEquals(directory.path, service.state.libraryPath)
+            assertTrue(service.forgetLibrary(directory.path))
+            assertEquals("Saved draft", editor.text)
+            val defaultRoot = PromptConstructorState.defaultLibraryPath(project.basePath).toString()
+            assertTrue(descendants(panel).filterIsInstance<JLabel>().any { it.text == defaultRoot })
+
+            service.clear()
+            assertEquals("", editor.text)
+            editor.append("New draft")
+            assertEquals("New draft", service.state.draft)
+            assertEquals("", service.state.libraryPath.orEmpty())
+        } finally {
+            panel.dispose()
+            FileUtil.delete(directory)
+        }
+    }
+
     fun `test library components insert at cursor and draft survives reopening`() {
         val directory = FileUtil.createTempDirectory("prompt-library", "test", true)
         val state = project.service<PromptConstructorState>().state

@@ -404,7 +404,7 @@ internal class CodeReviewTab(
         }
     }
 
-    override val chat = ChatPanel(project, session, title = "Code Chat", showDashboard = false, showFileTrace = true)
+    override val chat = ChatPanel(project, session, title = "Code Chat", showFileTrace = true)
     override val chatInput get() = chat.input
 
     init {

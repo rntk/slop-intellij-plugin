@@ -36,7 +36,7 @@ class EnrichmentLiveTest : LightJavaCodeInsightFixtureTestCase() {
         val facts = SymbolFactsExtractor.extract(project, result)
         val calls = { graph: dev.insight.graph.CallGraph -> graph.edges.count { it.kind == RelationKind.CALL } }
         println("LIVE graph: ${result.graph.nodes.size} nodes, ${calls(result.graph)} calls (${calls(liftCalls(result.graph))} lifted), ${facts.size} facts")
-        val input = EnrichmentInput("Insight Workbench (IntelliJ plugin: application graph, LLM chat, dashboard)", result.graph, facts)
+        val input = EnrichmentInput("Insight Workbench (IntelliJ plugin: application graph, LLM chat)", result.graph, facts)
         val cache = FileEnrichmentCache(Path.of(root, "build", "enrichment-cache.json"))
         val llm = LlamaCppClient(System.getenv("INSIGHT_LLM_URL") ?: LLAMA_CPP_DEFAULT_BASE_URL, requestTimeout = Duration.ofSeconds(300))
         val decisions = ChatSettings.decisionsClient(System.getenv("INSIGHT_ENDPOINT").orEmpty(), System.getenv("INSIGHT_DECISIONS_KEY"))

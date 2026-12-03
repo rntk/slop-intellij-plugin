@@ -1017,7 +1017,6 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             assertFalse(viewsEnabled(withStart(panel).filterIsInstance<JBTabs>().single().selectedInfo!!.component as DiffReviewTab))
             assertTrue(buttons.any { it.text == "Send" })
             assertTrue(buttons.any { it.text == "LLM settings" })
-            assertFalse(buttons.any { it.text == "Open dashboard" })
             assertTrue(withStart(panel).filterIsInstance<JLabel>().any { it.text == "Untracked · include in review" })
             val page = panel.start.page as Container
             val untracked = descendants(page).filterIsInstance<UntrackedFilesTree>().single()

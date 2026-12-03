@@ -134,8 +134,9 @@ internal class CanvasSessionPanel(
     /** Last asynchronous flush launched on disposal, exposed for tests to await completion. */
     internal var lastFlushJob: Job? = null
         private set
-    /** Off once the session is deleted, so nothing writes it again. */
+    /** Off during deletion, so autosave cannot recreate the session. */
     private var persist = true
+    internal val discarding: Boolean get() = !persist
     override var zoom = 1.0
         private set
     private var disposed = false
@@ -1539,7 +1540,7 @@ internal class CanvasSessionPanel(
     }
 
     private fun deleteCurrent() {
-        val store = services.store ?: return
+        if (services.store == null) return
         val session = model.session
         val opened = session.cards.count { it.kind != CardKind.ROOT }
         val cards = if (opened == 1) InsightBundle.message("dialog.canvas.cards.one") else InsightBundle.message("dialog.canvas.cards.many", opened.toString())
@@ -1548,23 +1549,29 @@ internal class CanvasSessionPanel(
             InsightBundle.message("dialog.canvas.delete.message", session.title, cards),
         ).ask(project)
         if (!confirmed) return
-        discard()
+        scope.launch(Dispatchers.EDT) {
+            deleteCanvasSession(project, session.id).failureMessage?.let(::showStatus)
+        }
     }
 
-    /** Deletes this session without asking and shows the file's next saved session, or a new one. */
-    fun discard() {
-        val store = services.store ?: return
-        val session = model.session
+    /** Called on the EDT before any saves are drained and the file is removed. */
+    internal fun beginDiscard() {
         persist = false
         viewSave.stop()
-        scope.launch(Dispatchers.EDT) {
-            val next = withContext(Dispatchers.IO) {
-                autosave?.flush()
-                store.delete(session.id)
-                store.list(file.rootPath).firstNotNullOfOrNull { store.load(it.id) }
-            }
-            onSwitch(next ?: CanvasSession.new(file.rootPath, file.source.name, directory = directory))
-        }
+    }
+
+    internal fun flushForDiscard() {
+        autosave?.flush()
+    }
+
+    internal fun finishDiscard(next: CanvasSession?) {
+        if (!disposed) onSwitch(next ?: CanvasSession.new(file.rootPath, file.source.name, directory = directory))
+    }
+
+    internal fun cancelDiscard() {
+        if (disposed) return
+        persist = true
+        autosave?.request(model.session)
     }
 
     private fun showStatus(text: String) {

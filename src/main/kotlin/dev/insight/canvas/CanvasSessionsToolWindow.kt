@@ -164,16 +164,9 @@ internal class CanvasSessionsPanel(private val project: Project) : JPanel(Border
             InsightBundle.message("dialog.canvas.delete.of.message", entry.title, entry.rootPath, cards),
         ).ask(project)
         if (!confirmed) return
-        // An open editor showing it would save it again on close, so that editor deletes it and switches away itself.
-        if (discardOpenCanvasSession(project, entry.id)) {
-            status.text = "Deleted ${entry.title}"
-            entries = entries.filter { it.id != entry.id }
-            filter()
-            return
-        }
         scope.launch(Dispatchers.EDT) {
-            val removed = withContext(Dispatchers.IO) { store?.delete(entry.id) == true }
-            status.text = if (removed) "Deleted ${entry.title}" else "Could not delete session. See the IDE log."
+            val failure = deleteCanvasSession(project, entry.id).failureMessage
+            status.text = failure ?: "Deleted ${entry.title}"
             refresh()
         }
     }

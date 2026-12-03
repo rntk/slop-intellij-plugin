@@ -136,7 +136,7 @@ class FileTracePanelTest : BasePlatformTestCase() {
                 }
             }
         })
-        val panel = ChatPanel(project, session, showDashboard = false, showFileTrace = true)
+        val panel = ChatPanel(project, session, showFileTrace = true)
         try {
             session.send("Explain first")
             PlatformTestUtil.waitWithEventsDispatching("Reply should finish", { !session.busy }, 10)
@@ -186,7 +186,7 @@ class FileTracePanelTest : BasePlatformTestCase() {
                 }
             }, projectContextTools(project), projectChatSystemPrompt())
         })
-        val panel = ChatPanel(project, session, showDashboard = false, showFileTrace = true)
+        val panel = ChatPanel(project, session, showFileTrace = true)
         try {
             session.send("Check the rules")
             PlatformTestUtil.waitWithEventsDispatching("Tool loop should finish", { !session.busy }, 10)

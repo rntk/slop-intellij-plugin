@@ -14,6 +14,7 @@ import dev.insight.context.ContextOrigin
 import dev.insight.context.ContextRequest
 import dev.insight.context.ContextScopeKind
 import dev.insight.context.LinkedFile
+import dev.insight.storage.IdeStoredDataManager
 import java.awt.Container
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -152,5 +153,50 @@ class CanvasSessionEditorTest : FileEditorManagerTestCase() {
 
     fun testOpenCanvasSessionActionIsDumbAware() {
         assertTrue(OpenCanvasSessionAction() is DumbAware)
+    }
+
+    fun testStorageDeletionDiscardsOpenSessionBeforeReturning() {
+        val source = myFixture.configureByText("Discard.java", "class Discard {}").virtualFile
+        val session = CanvasSession.new(relativePath(project, source.path))
+        val store = CanvasSessionStore.forProject(project)!!
+        val fileEditors = FileEditorManager.getInstance(project)
+        val storage = IdeStoredDataManager(project)
+        assertTrue(background { store.save(session) })
+        try {
+            assertTrue(background { withContext(Dispatchers.EDT) { showSavedCanvasSession(project, source, session) } })
+            val file = fileEditors.openFiles.filterIsInstance<CanvasSessionFile>().single()
+            val item = background { storage.scan().single { it.id == "current:canvas-session:${session.id}" } }
+            val panel = activeCanvasSessionPanel(project, file)!!
+            panel.model.setDraft(CANVAS_ROOT, "Unsaved chat draft")
+
+            val result = background { storage.deleteItems(listOf(item)) }
+            assertEquals(1, result.deletedCount)
+            assertTrue(result.failures.isEmpty())
+            assertFalse(session.id == activeCanvasSessionPanel(project, file)!!.model.session.id)
+            assertNull(background { store.load(session.id) })
+            assertNull("Discarded panel must skip its usual close-time save", panel.lastFlushJob)
+        } finally {
+            fileEditors.openFiles.filterIsInstance<CanvasSessionFile>().forEach(fileEditors::closeFile)
+            background { store.delete(session.id) }
+        }
+    }
+
+    fun testDeletingUnsavedOpenSessionDiscardsWithoutPersisting() {
+        val source = myFixture.configureByText("UnsavedDiscard.java", "class UnsavedDiscard {}").virtualFile
+        val store = CanvasSessionStore.forProject(project)!!
+        val fileEditors = FileEditorManager.getInstance(project)
+        val file = background { openCanvasSessionFile(project, source, store = store)!! }
+        val sessionId = file.session.id
+        assertNull(background { store.load(sessionId) })
+        try {
+            background { withContext(Dispatchers.EDT) { openCanvasSessionTab(project, file) } }
+            assertTrue(background { deleteCanvasSession(project, sessionId) }.gone)
+            val panel = activeCanvasSessionPanel(project, file)!!
+            assertFalse(sessionId == panel.model.session.id)
+            assertNull(background { store.load(sessionId) })
+        } finally {
+            fileEditors.openFiles.filterIsInstance<CanvasSessionFile>().forEach(fileEditors::closeFile)
+            background { store.delete(sessionId) }
+        }
     }
 }

@@ -4,6 +4,7 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import dev.insight.storage.InsightPaths
 import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -11,7 +12,7 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 
 /** Directory of a project's knowledge, relative to its root. */
-const val KNOWLEDGE_DIR = ".insight/knowledge"
+const val KNOWLEDGE_DIR = "${InsightPaths.PROJECT_LOCAL_DIR}/${InsightPaths.KNOWLEDGE}"
 
 /** The knowledge directory of the project at [projectRoot]. */
 fun defaultKnowledgeDir(projectRoot: Path): Path = projectRoot.resolve(KNOWLEDGE_DIR)

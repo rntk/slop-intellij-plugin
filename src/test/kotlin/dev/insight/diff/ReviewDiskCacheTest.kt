@@ -298,6 +298,94 @@ class ReviewDiskCacheTest {
         assertTrue(marks.state.scopes.isEmpty())
     }
 
+    private fun writeLegacyMarks(vararg slots: String) {
+        for (slot in slots) {
+            cache().write("results", slot, slot, JsonObject().apply {
+                add("reviewed", JsonObject().apply { addProperty("mark-$slot", "true") })
+                add("summaries", JsonObject().apply { addProperty("summary", "generated") })
+            })
+        }
+    }
+
+    private fun ReviewedMarkStore.reloaded() = ReviewedMarkStore().also {
+        it.loadState(XmlSerializer.deserialize(XmlSerializer.serialize(state), ReviewedMarkStore.SavedState::class.java))
+    }
+
+    @Test fun `legacy marks of loaded and unopened scopes survive a cache clear in the mark store`() = runBlockingWithTimeout {
+        writeLegacyMarks("loaded", "unopened")
+        val job = SupervisorJob()
+        val disk = ReviewDiskCache(directory, CoroutineScope(job), marks)
+        try {
+            disk.preload("loaded")
+            assertTrue(marks.isLegacyImported)
+            disk.clear()
+
+            assertFalse(Files.exists(directory))
+            assertFalse("no archive is written next to the cache", Files.exists(directory.parent.resolve("legacy-reviewed-marks")))
+            assertEquals(0, disk.results("loaded") { it.getValue(ReviewDiskCache.SUMMARIES).size })
+            val reopened = marks.reloaded()
+            assertEquals(setOf("mark-loaded"), reopened.keys("loaded"))
+            assertEquals(setOf("mark-unopened"), reopened.keys("unopened"))
+            assertTrue(reopened.isLegacyImported)
+        } finally {
+            job.cancelAndJoin()
+        }
+    }
+
+    @Test fun `clearing the cache imports legacy marks even when no scope was opened`() {
+        writeLegacyMarks("unopened")
+        ReviewDiskCache(directory, null, marks).clear()
+        assertFalse(Files.exists(directory))
+        assertEquals(setOf("mark-unopened"), marks.keys("unopened"))
+    }
+
+    @Test fun `legacy import keeps newer marks of scopes the store already has and runs once`() {
+        writeLegacyMarks("kept", "imported")
+        marks.set("kept", listOf("newer"), true)
+        cache().importLegacyMarks(marks)
+        assertEquals(setOf("newer"), marks.keys("kept"))
+        assertEquals(setOf("mark-imported"), marks.keys("imported"))
+
+        marks.set("imported", listOf("mark-imported"), false)
+        cache().importLegacyMarks(marks)
+        assertTrue(marks.keys("imported").isEmpty())
+    }
+
+    @Test fun `clearing all marks does not resurrect legacy marks after workspace state reloads`() {
+        writeLegacyMarks("loaded", "unopened")
+        cache().importLegacyMarks(marks)
+        assertEquals(setOf("mark-loaded"), marks.keys("loaded"))
+
+        marks.clear()
+        val reopened = marks.reloaded()
+        cache().importLegacyMarks(reopened)
+        assertTrue(reopened.keys("loaded").isEmpty())
+        assertTrue(reopened.keys("unopened").isEmpty())
+        assertEquals(ReviewedMarkStore.Summary(0, 0), reopened.summary())
+        reopened.set("loaded", listOf("new"), true)
+        assertEquals(setOf("new"), reopened.keys("loaded"))
+    }
+
+    @Test fun `clearing marks before any import also discards legacy marks`() {
+        writeLegacyMarks("unopened")
+        marks.clear()
+        cache().importLegacyMarks(marks)
+        assertTrue(marks.keys("unopened").isEmpty())
+    }
+
+    @Test fun `clearing a linked cache directory removes only the link`() {
+        val target = temp.root.toPath().resolve("target")
+        val kept = Files.createDirectories(target.resolve("sub")).resolve("kept.json")
+        Files.writeString(kept, "{}")
+        Files.createDirectories(directory.parent)
+        Files.createSymbolicLink(directory, target)
+
+        ReviewDiskCache.clearDirectory(directory)
+
+        assertFalse(Files.exists(directory, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+        assertTrue(Files.exists(kept))
+    }
+
     @Test fun `one changed file misses only its own entries and those of every node above it`() {
         fun file(path: String, fingerprint: String = "1") = ReviewFile(path, "/repo/$path", null, "modified", "patch $path", fingerprint)
         val files = listOf(file("app/a.kt"), file("app/b.kt"), file("lib/c.kt"))

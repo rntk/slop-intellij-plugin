@@ -48,12 +48,13 @@ import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSummaryTree
 import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
+import dev.insight.storage.InsightPaths
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 private const val MAX_INDEXED_FILES = 100_000
 private val REPORT_FILE_EXTENSIONS = setOf("md", "markdown", "mdown", "mkd", "txt", "log")
-private val IGNORED_DIR_NAMES = setOf(".idea", ".git", ".insight-review-cache")
+private val IGNORED_DIR_NAMES = setOf(".idea", ".git", InsightPaths.LEGACY_DOT_REVIEW_CACHE)
 
 /** Project-wide file/directory index plus sorted `.md`/`.txt`/`.log` report candidates. */
 internal data class ProjectReportSnapshot(

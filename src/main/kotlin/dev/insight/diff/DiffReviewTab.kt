@@ -473,7 +473,7 @@ internal class DiffReviewTab(
         }
     }
 
-    override val chat = ChatPanel(project, session, title = "Diff Chat", showDashboard = false, showFileTrace = true)
+    override val chat = ChatPanel(project, session, title = "Diff Chat", showFileTrace = true)
     override val chatInput get() = chat.input
 
     init {

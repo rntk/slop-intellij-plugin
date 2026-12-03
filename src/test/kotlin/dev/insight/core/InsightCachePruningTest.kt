@@ -1,5 +1,7 @@
 package dev.insight.core
 
+import com.google.gson.JsonObject
+import dev.insight.review.ReviewDiskCache
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -50,5 +52,23 @@ class InsightCachePruningTest {
     @Test
     fun `a missing system directory is ignored`() {
         InsightCachePruning.pruneSystemCaches(temp.root.toPath().resolve("missing"), emptySet(), now = now)
+    }
+
+    @Test
+    fun `pruning a cache with legacy marks removes the emptied project directory and creates no files`() {
+        val system = temp.root.toPath()
+        val directory = system.resolve("insight/closed/review-cache")
+        ReviewDiskCache(directory).write("results", "scope", "scope", JsonObject().apply {
+            add("reviewed", JsonObject().apply { addProperty("evidence", "true") })
+            add("summaries", JsonObject().apply { addProperty("summary", "generated") })
+        })
+        Files.walk(directory).use { paths ->
+            paths.filter { Files.isRegularFile(it) }.forEach { Files.setLastModifiedTime(it, FileTime.from(old)) }
+        }
+
+        InsightCachePruning.pruneSystemCaches(system, emptySet(), now = now)
+
+        assertFalse(Files.exists(system.resolve("insight/closed")))
+        assertEquals(emptyList<Path>(), Files.walk(system).use { paths -> paths.filter { !Files.isDirectory(it) }.toList() })
     }
 }

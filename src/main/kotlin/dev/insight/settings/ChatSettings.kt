@@ -3,6 +3,7 @@ package dev.insight.settings
 import com.intellij.credentialStore.CredentialAttributes
 import com.intellij.credentialStore.generateServiceName
 import com.intellij.ide.passwordSafe.PasswordSafe
+import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.BaseState
 import com.intellij.openapi.components.RoamingType
 import com.intellij.openapi.components.Service
@@ -38,7 +39,7 @@ import kotlinx.coroutines.withContext
  * another for its next turns.
  */
 @Service(Service.Level.APP)
-@State(name = "InsightChatSettings", storages = [Storage("insight-chat.xml", roamingType = RoamingType.DISABLED)])
+@State(name = "InsightChatSettings", storages = [Storage(ChatSettings.STORAGE_FILE, roamingType = RoamingType.DISABLED)])
 class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State()) {
     // Inherits the original fields so settings saved before models were named still load; see [State.models].
     class State : ProviderState() {
@@ -94,6 +95,34 @@ class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State())
                 defaultModelId = legacyId(provider)
             }
             modelsMigrated = true
+        }
+
+        /**
+         * Removes the model with [id] like the settings dialog's model list: never the last model, and the default passes
+         * to the first model left. Returns the result and the removed model's credential entry when no remaining model
+         * shares it, so the caller can delete that key.
+         */
+        internal fun removeModel(id: String): Pair<ModelRemoval, String?> {
+            migrate()
+            val removed = modelList.firstOrNull { it.id == id } ?: return ModelRemoval.NOT_FOUND to null
+            if (modelList.size <= 1) return ModelRemoval.LAST_MODEL to null
+            modelList = modelList.filter { it !== removed }.toMutableList()
+            if (defaultModelId == id) defaultModelId = modelList.first().id.orEmpty()
+            val credential = removed.credentialName.takeIf { name -> modelList.none { it.credentialName == name } }
+            return ModelRemoval.REMOVED to credential
+        }
+
+        /** True when the per-provider fields read before models were named still hold values after migration. */
+        internal val hasLegacyProviderFields: Boolean get() = modelsMigrated &&
+            (listOf(this, openAi, deepSeek, anthropic).any { !it.serverUrl.isNullOrBlank() || !it.model.isNullOrBlank() })
+
+        /** Clears the per-provider fields that migration to named models no longer reads. */
+        internal fun clearLegacyProviderFields() {
+            serverUrl = ""
+            model = ""
+            openAi = ProviderState()
+            deepSeek = ProviderState()
+            anthropic = ProviderState()
         }
 
         private fun legacyModels(): List<ModelState> = LlmProvider.entries.mapNotNull { legacy ->
@@ -209,6 +238,26 @@ class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State())
         ApiRequestLimits.decisions.resize(state.maxConcurrentDecisionRequests.coerceAtLeast(1))
     }
 
+    internal enum class ModelRemoval { REMOVED, NOT_FOUND, LAST_MODEL }
+
+    /**
+     * Removes the model with [id] outside the settings dialog, with the dialog's rules (see [State.removeModel]): state
+     * changes on the EDT, and the model's API key is deleted on IO unless another model shares its entry.
+     */
+    internal suspend fun removeModel(id: String): ModelRemoval {
+        val (result, orphanedCredential) = withContext(Dispatchers.EDT) {
+            state.removeModel(id).also { updateRequestLimits() }
+        }
+        if (orphanedCredential != null) withContext(Dispatchers.IO) { setApiKey(orphanedCredential, null) }
+        return result
+    }
+
+    /** See [State.hasLegacyProviderFields]. */
+    internal val hasLegacyProviderFields: Boolean get() = state.hasLegacyProviderFields
+
+    /** See [State.clearLegacyProviderFields]. Call on the EDT, like other settings changes. */
+    internal fun clearLegacyProviderFields() = state.clearLegacyProviderFields()
+
     // Resolved keys stay in memory so per-request client creation doesn't hit the keychain each time.
     // Writes go through this class and refresh the entry; changes made outside the IDE show after a restart.
     private val keyCache = ConcurrentHashMap<CredentialAttributes, Optional<String>>()
@@ -240,6 +289,9 @@ class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State())
         @RequiresBackgroundThread set(value) = write(decisionsCredentials, value)
 
     companion object {
+        /** The options file the settings are stored in. */
+        internal const val STORAGE_FILE = "insight-chat.xml"
+
         private fun credentials(name: String) = CredentialAttributes(generateServiceName("Insight Workbench", name))
         private val decisionsCredentials = CredentialAttributes(generateServiceName("Insight Workbench", "Decisions API key"))
 

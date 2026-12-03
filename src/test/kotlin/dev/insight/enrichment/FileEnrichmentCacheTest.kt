@@ -87,6 +87,35 @@ class FileEnrichmentCacheTest {
         assertEquals(listOf("cache.json"), Files.list(path().parent).use { s -> s.map { it.fileName.toString() }.toList() })
     }
 
+    @Test fun `clear removes loaded and unloaded entries from subsequent writes`() = runBlockingWithTimeout {
+        for (preload in listOf(false, true)) {
+            FileEnrichmentCache(path()).apply {
+                putText("old", "persisted")
+                flush()
+            }
+            val cache = FileEnrichmentCache(path())
+            if (preload) {
+                cache.preload()
+                assertEquals("persisted", cache.text("old"))
+                cache.putText("pending", "unflushed")
+            }
+
+            cache.clear()
+
+            cache.preload()
+            assertNull(cache.text("old"))
+            assertNull(cache.text("pending"))
+            cache.flush()
+            assertEquals(false, Files.exists(path()))
+            cache.putText("new", "retained")
+            cache.flush()
+            val reloaded = FileEnrichmentCache(path())
+            assertNull(reloaded.text("old"))
+            assertNull(reloaded.text("pending"))
+            assertEquals("retained", reloaded.text("new"))
+        }
+    }
+
     @Test fun `concurrent writers are all persisted`() = runBlockingWithTimeout {
         val cache = FileEnrichmentCache(path())
         val executor = Executors.newFixedThreadPool(8) { task ->

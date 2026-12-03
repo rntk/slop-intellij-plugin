@@ -1,44 +1,45 @@
 package dev.insight.core
 
 import com.intellij.openapi.diagnostic.logger
+import dev.insight.review.ReviewDiskCache
+import dev.insight.storage.InsightPaths
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
-import kotlin.io.path.isDirectory
 import kotlin.io.path.name
 
 /**
  * Removes regenerable per-project caches under the IDE system directory for projects that are not open and whose cache
- * has not been touched for [DEFAULT_MAX_AGE]. Only caches are removed: the review cache under
+ * has not been touched for [DEFAULT_MAX_AGE]. Only caches are removed (paths from [InsightPaths]): the review cache under
  * `insight/<location hash>/review-cache` and the enrichment files `insight-enrichment/<location hash>(-report).json`.
  * Saved canvas sessions and other user data in `insight/<location hash>` are kept; the hash directory is deleted only
- * once it is empty.
+ * once it is empty. Pruning only deletes and never creates files. Review marks an older version kept in a pruned review
+ * cache are lost, as before marks moved to workspace state: the closed project's workspace state is not loaded to import them.
  */
 internal object InsightCachePruning {
     val DEFAULT_MAX_AGE: Duration = Duration.ofDays(30)
-    private const val REVIEW_CACHE = "review-cache"
     private val log = logger<InsightCachePruning>()
 
     /** Prunes caches under [systemDir] of every project hash not in [activeHashes]. Blocking IO; call off the EDT. */
     fun pruneSystemCaches(systemDir: Path, activeHashes: Set<String>, maxAge: Duration = DEFAULT_MAX_AGE, now: Instant = Instant.now()) {
         val cutoff = now.minus(maxAge)
-        val insight = systemDir.resolve("insight")
-        for (projectDir in children(insight).filter { it.isDirectory() && it.name !in activeHashes }) {
-            val cache = projectDir.resolve(REVIEW_CACHE)
-            if (cache.isDirectory() && lastModified(cache) < cutoff) deleteTree(cache)
+        val insight = InsightPaths.projectsRoot(systemDir)
+        for (projectDir in children(insight).filter { Files.isDirectory(it, NOFOLLOW_LINKS) && it.name !in activeHashes }) {
+            val cache = InsightPaths.reviewCacheDir(systemDir, projectDir.name)
+            if (Files.isDirectory(cache, NOFOLLOW_LINKS) && lastModified(cache) < cutoff) deleteTree(cache)
             if (children(projectDir).isEmpty()) delete(projectDir)
         }
-        val enrichment = systemDir.resolve("insight-enrichment")
-        for (file in children(enrichment).filter { Files.isRegularFile(it) && it.name.endsWith(".json") }) {
-            val hash = file.name.removeSuffix(".json").removeSuffix("-report")
+        for (file in children(InsightPaths.enrichmentRoot(systemDir)).filter { Files.isRegularFile(it) }) {
+            val hash = InsightPaths.enrichmentProjectHash(file.name) ?: continue
             if (hash !in activeHashes && lastModified(file) < cutoff) delete(file)
         }
     }
 
     private fun children(dir: Path): List<Path> = try {
-        if (dir.isDirectory()) Files.list(dir).use { it.toList() } else emptyList()
+        if (Files.isDirectory(dir, NOFOLLOW_LINKS)) Files.list(dir).use { it.toList() } else emptyList()
     } catch (e: IOException) {
         log.debug("Cannot list $dir", e)
         emptyList()
@@ -61,7 +62,7 @@ internal object InsightCachePruning {
 
     private fun deleteTree(dir: Path) {
         try {
-            Files.walk(dir).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(::delete) }
+            ReviewDiskCache.clearDirectory(dir)
         } catch (e: IOException) {
             log.debug("Cannot delete $dir", e)
         }
