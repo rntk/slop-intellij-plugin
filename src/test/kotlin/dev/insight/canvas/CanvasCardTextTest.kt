@@ -62,14 +62,9 @@ class CanvasCardTextTest {
 
     @Test
     fun `saved sessions are listed with their size and time`() {
-        val zone = TimeZone.getDefault()
-        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
-        try {
-            assertEquals("Main.kt · 1 card · Jan 2 03:04", canvasSessionLabel(CanvasSessionEntry("a", "src/Main.kt", "Main.kt",
-                java.time.Instant.parse("2024-01-02T03:04:00Z").toEpochMilli(), 1), Locale.US))
-            assertTrue(canvasSessionLabel(CanvasSessionEntry("a", "src/Main.kt", "Main.kt", 0, 3), Locale.US).contains("3 cards"))
-        } finally {
-            TimeZone.setDefault(zone)
-        }
+        val utc = TimeZone.getTimeZone("UTC")
+        assertEquals("Main.kt · 1 card · Jan 2 03:04", canvasSessionLabel(CanvasSessionEntry("a", "src/Main.kt", "Main.kt",
+            java.time.Instant.parse("2024-01-02T03:04:00Z").toEpochMilli(), 1), Locale.US, utc))
+        assertTrue(canvasSessionLabel(CanvasSessionEntry("a", "src/Main.kt", "Main.kt", 0, 3), Locale.US, utc).contains("3 cards"))
     }
 }

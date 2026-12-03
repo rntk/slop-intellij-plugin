@@ -7,6 +7,7 @@ import dev.insight.graph.CallGraphNode
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 /** Why a symbol card has no live source: its target lies outside the project, or the IDE could not resolve it. */
 enum class CanvasTargetNote(val label: String, val notice: String) {
@@ -74,9 +75,9 @@ fun canvasTargetLabel(node: CallGraphNode, path: (String?) -> String?): String {
 }
 
 /** A saved session as listed in the Sessions menu: `Main.kt · 3 cards · Oct 31 14:02`. */
-fun canvasSessionLabel(entry: CanvasSessionEntry, locale: Locale = Locale.getDefault()): String {
+fun canvasSessionLabel(entry: CanvasSessionEntry, locale: Locale = Locale.getDefault(), zone: TimeZone = TimeZone.getDefault()): String {
     val cards = if (entry.cards == 1) "1 card" else "${entry.cards} cards"
-    val time = SimpleDateFormat("MMM d HH:mm", locale).format(Date(entry.updated))
+    val time = SimpleDateFormat("MMM d HH:mm", locale).apply { timeZone = zone }.format(Date(entry.updated))
     return "${entry.title} · $cards · $time"
 }
 

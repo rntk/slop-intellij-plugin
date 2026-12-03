@@ -322,7 +322,9 @@ class CanvasSessionStore @JvmOverloads constructor(
 class CanvasSessionAutosave(private val store: CanvasSessionStore, private val scope: CoroutineScope, private val delayMs: Long = 1_000,
     private val context: CoroutineContext = Dispatchers.IO,
     /** The write, replaceable in tests to block or observe it. */
-    private val saver: (CanvasSession) -> Boolean = store::save) {
+    private val saver: (CanvasSession) -> Boolean = store::save,
+    /** The debounce wait, replaceable in tests to avoid real-time delays. */
+    private val debounce: suspend () -> Unit = { delay(delayMs) }) {
     private val pending = AtomicReference<CanvasSession?>(null)
     private val lock = Any()
     private var job: Job? = null
@@ -347,7 +349,7 @@ class CanvasSessionAutosave(private val store: CanvasSessionStore, private val s
     private suspend fun drain() {
         val self = currentCoroutineContext()[Job]
         while (true) {
-            delay(delayMs)
+            debounce()
             write()
             synchronized(lock) {
                 if (job !== self) return

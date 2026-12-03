@@ -2,7 +2,6 @@ package dev.insight.canvas
 
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase
-import java.awt.Container
 import java.awt.Point
 import java.awt.event.InputEvent
 import java.awt.event.MouseWheelEvent
@@ -15,11 +14,7 @@ class CanvasViewerNavigationTest : LightJavaCodeInsightFixtureTestCase() {
         try {
             pane.maxHeight = 180
             pane.setSize(300, 200)
-            fun layout(container: Container) {
-                container.doLayout()
-                container.components.filterIsInstance<Container>().forEach(::layout)
-            }
-            layout(pane)
+            relayout(pane)
             test(pane)
         } finally {
             Disposer.dispose(pane)
@@ -66,11 +61,7 @@ class CanvasViewerNavigationTest : LightJavaCodeInsightFixtureTestCase() {
         try {
             narrow.maxHeight = 180
             narrow.setSize(300, 200)
-            fun layout(container: Container) {
-                container.doLayout()
-                container.components.filterIsInstance<Container>().forEach(::layout)
-            }
-            layout(narrow)
+            relayout(narrow)
             assertFalse(canScrollCanvasViewer(narrow.editor, horizontal = true))
             assertTrue(canScrollCanvasViewer(narrow.editor, horizontal = false))
 
@@ -88,14 +79,6 @@ class CanvasViewerNavigationTest : LightJavaCodeInsightFixtureTestCase() {
             assertTrue(canScrollCanvasViewer(wide.editor, horizontal = true))
             assertFalse(canScrollCanvasViewer(wide.editor, horizontal = false))
         }
-    }
-
-    fun testCanvasWheelDeltaHandlesZeroWholeAndSmallFractionalTurns() {
-        assertEquals(0, canvasWheelDelta(0.0, 20))
-        assertEquals(60, canvasWheelDelta(1.0, 20))
-        assertEquals(-60, canvasWheelDelta(-1.0, 20))
-        assertEquals(1, canvasWheelDelta(0.005, 20))
-        assertEquals(-1, canvasWheelDelta(-0.005, 20))
     }
 
     fun testUnboundedVerticalAxisBelongsToCanvas() = viewer { pane ->

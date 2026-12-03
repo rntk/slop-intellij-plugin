@@ -7,10 +7,6 @@ import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiFile
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import dev.insight.testing.runBlockingWithTimeout
 import java.awt.Container
 import java.awt.Point
 import java.awt.event.InputEvent
@@ -21,18 +17,8 @@ import javax.swing.JLabel
 import javax.swing.JViewport
 
 class CanvasDynamicLoadingTest : LightJavaCodeInsightFixtureTestCase() {
-    private fun <T> background(block: suspend () -> T): T {
-        val task = CoroutineScope(Dispatchers.Default).async { runCatching { block() } }
-        try {
-            PlatformTestUtil.waitWithEventsDispatching("Canvas work should finish", { task.isCompleted }, 30)
-            return runBlockingWithTimeout { task.await() }.getOrThrow()
-        } finally {
-            task.cancel()
-        }
-    }
-
     private fun sessionFile(file: PsiFile, session: CanvasSession? = null): CanvasSessionFile {
-        val opened = background { openCanvasSessionFile(project, file.virtualFile, store = null) }
+        val opened = runInCanvasBackground { openCanvasSessionFile(project, file.virtualFile, store = null) }
         assertNotNull(opened)
         session?.let { opened!!.session = it }
         return opened!!
@@ -57,7 +43,7 @@ class CanvasDynamicLoadingTest : LightJavaCodeInsightFixtureTestCase() {
         myFixture.addFileToProject("scope/F8.java", "class F8 {}")
 
         val directory = f1.virtualFile.parent
-        val opened = background { openCanvasSessionFile(project, directory, store = null) }!!
+        val opened = runInCanvasBackground { openCanvasSessionFile(project, directory, store = null) }!!
         val storePath = Files.createTempDirectory("dir-chunked")
         try {
             val store = CanvasSessionStore(storePath)
@@ -136,12 +122,12 @@ class CanvasDynamicLoadingTest : LightJavaCodeInsightFixtureTestCase() {
         val builderModel = CanvasSessionModel(CanvasSession.new("Flow.java"))
         val builder = CanvasSessionController(project, file.virtualFile, initialOpened.exploration, initialOpened.root, builderModel)
         Disposer.register(testRootDisposable, builder)
-        background { builder.loadRoot() }
+        runInCanvasBackground { builder.loadRoot() }
         fun openChild(parentId: String, name: String): CanvasCard {
             val src = builder.source(parentId)!!
             val link = src.links.first { l -> l.targets.any { builder.node(it)?.name?.substringBefore('(') == name } }
             val target = link.targets.first { builder.node(it)?.name?.substringBefore('(') == name }
-            return background { builder.openSymbol(parentId, link.range.first, link.range.last + 1, target) }
+            return runInCanvasBackground { builder.openSymbol(parentId, link.range.first, link.range.last + 1, target) }
         }
         val a = openChild(CANVAS_ROOT, "a")
         val b = openChild(CANVAS_ROOT, "b")
@@ -185,7 +171,7 @@ class CanvasDynamicLoadingTest : LightJavaCodeInsightFixtureTestCase() {
             assertFalse(c2.id in panel.cardViews)
 
             // On-demand chain load for deep deferred card a2.
-            val loadedA2 = background { panel.ensureCardLoaded(a2.id) }
+            val loadedA2 = runInCanvasBackground { panel.ensureCardLoaded(a2.id) }
             assertTrue(loadedA2)
             assertTrue(a1.id in panel.cardViews)
             assertTrue(a2.id in panel.cardViews)
@@ -195,7 +181,7 @@ class CanvasDynamicLoadingTest : LightJavaCodeInsightFixtureTestCase() {
             // LLM tools dynamically load deferred card c2 when queried/shown.
             val tools = canvasTools(panel.actions, CANVAS_ROOT)
             val showArgs = JsonObject().apply { addProperty("card", c2.id) }
-            val shownMsg = background { tools.first { it.definition.name == "show_card" }.call(showArgs) }
+            val shownMsg = runInCanvasBackground { tools.first { it.definition.name == "show_card" }.call(showArgs) }
             assertTrue(shownMsg.contains(c2.id))
             assertTrue(c1.id in panel.cardViews)
             assertTrue(c2.id in panel.cardViews)
@@ -211,7 +197,7 @@ class CanvasDynamicLoadingTest : LightJavaCodeInsightFixtureTestCase() {
         val f3 = myFixture.addFileToProject("L3.java", "class L3 {}")
         val f4 = myFixture.addFileToProject("L4.java", "class L4 {}")
 
-        val prepared = background {
+        val prepared = runInCanvasBackground {
             prepareLinkedFilesCanvas(project, listOf(root.virtualFile, f1.virtualFile, f2.virtualFile, f3.virtualFile, f4.virtualFile),
                 "Linked", initialLimit = 2)
         }!!
@@ -241,7 +227,7 @@ class CanvasDynamicLoadingTest : LightJavaCodeInsightFixtureTestCase() {
         val f2 = myFixture.addFileToProject("P2.java", "class P2 {}")
         val f3 = myFixture.addFileToProject("P3.java", "class P3 {}")
 
-        val prepared = background {
+        val prepared = runInCanvasBackground {
             prepareLinkedFilesCanvas(project, listOf(root.virtualFile, f1.virtualFile, f2.virtualFile, f3.virtualFile),
                 "Linked", initialLimit = 1)
         }!!
@@ -313,7 +299,7 @@ class CanvasDynamicLoadingTest : LightJavaCodeInsightFixtureTestCase() {
         val notes = myFixture.addFileToProject("notes.txt", "plain text")
         val f3 = myFixture.addFileToProject("R3.java", "class R3 {}")
 
-        val prepared = background {
+        val prepared = runInCanvasBackground {
             prepareLinkedFilesCanvas(
                 project,
                 listOf(root.virtualFile, f1.virtualFile, f2.virtualFile, notes.virtualFile, f3.virtualFile),
@@ -369,7 +355,7 @@ class CanvasDynamicLoadingTest : LightJavaCodeInsightFixtureTestCase() {
         myFixture.addFileToProject("scope2/F5.java", "class F5 { static void help() {} }")
 
         val directory = f1.virtualFile.parent
-        val opened = background { openCanvasSessionFile(project, directory, store = null) }!!
+        val opened = runInCanvasBackground { openCanvasSessionFile(project, directory, store = null) }!!
         val services = CanvasSessionServices(null, { error("No summary") }) { _, _ -> error("No chat") }
         val panel = CanvasSessionPanel(project, opened, opened.session, services, loadChunk = 2) {}
         try {
@@ -399,18 +385,18 @@ class CanvasDynamicLoadingTest : LightJavaCodeInsightFixtureTestCase() {
         myFixture.addFileToProject("scope3/C.java", "class C { static void help() {} }")
 
         val directory = f1.virtualFile.parent
-        val opened = background { openCanvasSessionFile(project, directory, store = null) }!!
+        val opened = runInCanvasBackground { openCanvasSessionFile(project, directory, store = null) }!!
         val model = CanvasSessionModel(opened.session)
         val controller = CanvasSessionController(project, opened.source, opened.exploration, opened.root, model)
         Disposer.register(testRootDisposable, controller)
 
-        background {
+        runInCanvasBackground {
             controller.loadRoot()
             controller.initializeDirectory(limit = 2) { _, _ -> }
         }
         val aCard = model.cards.single { it.title == "A.java" }
         var removed = false
-        val added = background {
+        val added = runInCanvasBackground {
             controller.loadMoreDirectoryFiles(limit = 1) { _, _ ->
                 if (!removed) {
                     removed = true
@@ -438,12 +424,12 @@ class CanvasDynamicLoadingTest : LightJavaCodeInsightFixtureTestCase() {
         val builderModel = CanvasSessionModel(CanvasSession.new("Moved.java"))
         val builder = CanvasSessionController(project, file.virtualFile, initialOpened.exploration, initialOpened.root, builderModel)
         Disposer.register(testRootDisposable, builder)
-        background { builder.loadRoot() }
+        runInCanvasBackground { builder.loadRoot() }
         fun openChild(name: String): CanvasCard {
             val src = builder.source(CANVAS_ROOT)!!
             val link = src.links.first { l -> l.targets.any { builder.node(it)?.name?.substringBefore('(') == name } }
             val target = link.targets.first { builder.node(it)?.name?.substringBefore('(') == name }
-            return background { builder.openSymbol(CANVAS_ROOT, link.range.first, link.range.last + 1, target) }
+            return runInCanvasBackground { builder.openSymbol(CANVAS_ROOT, link.range.first, link.range.last + 1, target) }
         }
         openChild("a")
         val b = openChild("b")
@@ -462,7 +448,7 @@ class CanvasDynamicLoadingTest : LightJavaCodeInsightFixtureTestCase() {
             PlatformTestUtil.waitWithEventsDispatching("Initial chunk should load", { panel.ready }, 30)
             assertFalse(b.id in panel.cardViews)
 
-            assertTrue(background { panel.ensureCardLoaded(b.id) })
+            assertTrue(runInCanvasBackground { panel.ensureCardLoaded(b.id) })
             val updated = panel.model.card(b.id)!!
             assertEquals(b.firstLine + 5, updated.firstLine)
             assertEquals(updated.firstLine, panel.cardViews.getValue(b.id).card.firstLine)
@@ -560,10 +546,6 @@ class CanvasDynamicLoadingTest : LightJavaCodeInsightFixtureTestCase() {
                 val job = panel.openSymbol(CANVAS_ROOT, link, target)
                 PlatformTestUtil.waitWithEventsDispatching("Card m$i should open", { job.isCompleted }, 30)
             }
-            fun relayout(container: Container) {
-                container.doLayout()
-                container.components.filterIsInstance<Container>().forEach(::relayout)
-            }
             repeat(2) { relayout(panel) }
             val viewport = panel.canvas.parent as JViewport
             viewport.viewPosition = Point(0, 0)
@@ -576,7 +558,7 @@ class CanvasDynamicLoadingTest : LightJavaCodeInsightFixtureTestCase() {
             assertNotNull("Far off-screen cards should hibernate", hibernatedView)
             assertNull(hibernatedView!!.sourcePane)
 
-            background { panel.actions.show(hibernatedView.id) }
+            runInCanvasBackground { panel.actions.show(hibernatedView.id) }
             assertFalse("Showing a hibernated card must re-materialize its editor", hibernatedView.hibernated)
             assertNotNull(hibernatedView.sourcePane)
             assertEquals(panel.controller.source(hibernatedView.id)!!.text, hibernatedView.sourcePane!!.source.text)
@@ -595,7 +577,7 @@ class CanvasDynamicLoadingTest : LightJavaCodeInsightFixtureTestCase() {
         val f1 = myFixture.addFileToProject("LL1.java", longClass("LL1"))
         val f2 = myFixture.addFileToProject("LL2.java", longClass("LL2"))
 
-        val prepared = background {
+        val prepared = runInCanvasBackground {
             prepareLinkedFilesCanvas(
                 project,
                 listOf(
@@ -625,10 +607,6 @@ class CanvasDynamicLoadingTest : LightJavaCodeInsightFixtureTestCase() {
             try {
                 panel.setSize(1200, 600)
                 PlatformTestUtil.waitWithEventsDispatching("Linked session should load", { panel.ready }, 30)
-                fun relayout(container: Container) {
-                    container.doLayout()
-                    container.components.filterIsInstance<Container>().forEach(::relayout)
-                }
                 repeat(2) { relayout(panel) }
                 PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
 

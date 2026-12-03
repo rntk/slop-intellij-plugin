@@ -182,7 +182,7 @@ internal class CanvasCardView(
     }
 
     private val summaryText = host.linkedSummaryText(initial.id)
-    private val summaryStatus = host.zoomFont(JLabel().apply { foreground = UIUtil.getContextHelpForeground() })
+    internal val summaryStatus = host.zoomFont(JLabel().apply { foreground = UIUtil.getContextHelpForeground() })
     private val summaryRetry = host.zoomFont(ActionLink("Summarize") { requestSummary() })
     private val workflows = CanvasCardWorkflows(
         id, host.model, host.scope, source = { host.controller.source(id) },

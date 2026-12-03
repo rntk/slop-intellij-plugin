@@ -39,4 +39,12 @@ class CanvasMotionTest {
         motion.retain(setOf("a"))
         assertFalse(motion.active(10))
     }
+
+    @Test fun `canvasWheelDelta handles zero, whole and small fractional turns`() {
+        assertEquals(0, canvasWheelDelta(0.0, 20))
+        assertEquals(60, canvasWheelDelta(1.0, 20))
+        assertEquals(-60, canvasWheelDelta(-1.0, 20))
+        assertEquals(1, canvasWheelDelta(0.005, 20))
+        assertEquals(-1, canvasWheelDelta(-0.005, 20))
+    }
 }

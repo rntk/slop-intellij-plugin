@@ -4,11 +4,6 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.psi.PsiFile
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import dev.insight.testing.runBlockingWithTimeout
-import java.awt.Container
 import java.awt.Dimension
 import java.awt.Point
 import java.awt.event.ActionEvent
@@ -135,6 +130,12 @@ class CanvasSessionNavigationTest : LightJavaCodeInsightFixtureTestCase() {
         wheel(panel.canvas, modifiers = InputEvent.SHIFT_DOWN_MASK)
         assertEquals(end, editor.scrollingModel.visibleArea.location)
         assertEquals(canvas, viewport.viewPosition)
+
+        panel.model.setFolded(first.id, CardSection.SOURCE, true)
+        panel.stepCard(forward = false)
+        panel.stepCard(forward = true)
+        press(panel, "DOWN")
+        assertEquals("Folded code does not receive navigation", end, editor.scrollingModel.visibleArea.location)
     }
 
     fun testHorizontalOnlyAndVerticalOnlyCardsRouteOtherAxisToCanvas() {
@@ -270,7 +271,7 @@ class CanvasSessionNavigationTest : LightJavaCodeInsightFixtureTestCase() {
             assertFalse(panel.hasFocusedCard)
             assertNull(panel.focusedCard)
 
-            // Ctrl/Cmd zoom keys step smoothly and snap back to 100% across 1.0.
+            // Ctrl/Cmd and bare zoom keys step smoothly and snap back to 100% across 1.0.
             press(panel, "ctrl EQUALS")
             assertTrue(panel.zoom > 1.0)
             press(panel, "ctrl MINUS")
@@ -280,6 +281,20 @@ class CanvasSessionNavigationTest : LightJavaCodeInsightFixtureTestCase() {
             assertTrue(panel.zoom > 1.2)
             press(panel, "ctrl 0")
             assertEquals(1.0, panel.zoom, 0.0001)
+            press(panel, "typed +")
+            assertTrue(panel.zoom > 1.0)
+            press(panel, "typed 0")
+            assertEquals(1.0, panel.zoom, 0.0001)
+
+            // Tab and Shift+Tab cycle cards along the trail and wrap through the root file.
+            press(panel, "TAB")
+            assertEquals(listOf("LongFile.java", first.card.title), panel.trailTitles)
+            press(panel, "TAB")
+            assertEquals(listOf("LongFile.java", second.card.title), panel.trailTitles)
+            press(panel, "TAB")
+            assertEquals("Tab wraps from the last card to the root file", listOf("LongFile.java"), panel.trailTitles)
+            press(panel, "shift TAB")
+            assertEquals(listOf("LongFile.java", second.card.title), panel.trailTitles)
         }
     }
 
@@ -289,6 +304,8 @@ class CanvasSessionNavigationTest : LightJavaCodeInsightFixtureTestCase() {
         val childView = panel.cardViews.getValue(child.id)
         val root = panel.canvas.components.single { it.name == "canvas-root" }
         repeat(2) { relayout(panel) }
+        panel.stepCard(forward = false)
+        assertEquals(listOf("LongFile.java", parent.card.title, child.title), panel.trailTitles)
         viewport.viewPosition = childView.location
         assertFalse(viewport.viewRect.contains(parent.location))
 
@@ -296,10 +313,12 @@ class CanvasSessionNavigationTest : LightJavaCodeInsightFixtureTestCase() {
 
         assertTrue("Closing the child should bring the parent into view", viewport.viewRect.contains(parent.location))
         assertFalse(viewport.viewRect.contains(root.location))
+        assertEquals(listOf("LongFile.java", parent.card.title), panel.trailTitles)
 
         panel.close(parent.id)
 
         assertTrue("Closing a card opened from the root should bring the root into view", viewport.viewRect.contains(root.location))
+        assertEquals(listOf("LongFile.java"), panel.trailTitles)
     }
 
     fun testPanningPastLeftAndTopEdgesGrowsCanvas() = withLongPanel { panel, cards, viewport ->
@@ -391,18 +410,8 @@ class CanvasSessionNavigationTest : LightJavaCodeInsightFixtureTestCase() {
         }
     }
 
-    private fun <T> background(block: suspend () -> T): T {
-        val task = CoroutineScope(Dispatchers.Default).async { runCatching { block() } }
-        try {
-            PlatformTestUtil.waitWithEventsDispatching("Canvas work should finish", { task.isCompleted }, 30)
-            return runBlockingWithTimeout { task.await() }.getOrThrow()
-        } finally {
-            task.cancel()
-        }
-    }
-
     private fun sessionFile(file: PsiFile, session: CanvasSession? = null): CanvasSessionFile {
-        val opened = background { openCanvasSessionFile(project, file.virtualFile, store = null) }
+        val opened = runInCanvasBackground { openCanvasSessionFile(project, file.virtualFile, store = null) }
         assertNotNull("The file must be shown", opened)
         session?.let { opened!!.session = it }
         return opened!!
@@ -414,11 +423,6 @@ class CanvasSessionNavigationTest : LightJavaCodeInsightFixtureTestCase() {
             return link to target
         }
         error("No link to $name")
-    }
-
-    private fun relayout(container: Container) {
-        container.doLayout()
-        container.components.filterIsInstance<Container>().forEach(::relayout)
     }
 
     private fun press(panel: CanvasSessionPanel, stroke: String) {

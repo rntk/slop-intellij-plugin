@@ -1,12 +1,11 @@
 package dev.insight.canvas
 
 import dev.insight.agent.ChatRole
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withTimeout
 import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -206,11 +205,13 @@ class CanvasSessionStoreTest {
         val store = CanvasSessionStore(directory)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
-            val autosave = CanvasSessionAutosave(store, scope, delayMs = 200)
+            val gate = CompletableDeferred<Unit>()
+            val autosave = CanvasSessionAutosave(store, scope, debounce = { gate.await() })
             autosave.request(session("s", "a", 1))
             autosave.request(session("s", "a", 2))
             autosave.request(session("s", "a", 3))
             assertTrue(autosave.dirty)
+            gate.complete(Unit)
             autosave.join()
             assertFalse(autosave.dirty)
             assertEquals(3L, store.load("s")!!.updated)
@@ -232,21 +233,21 @@ class CanvasSessionStoreTest {
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
             val written = CopyOnWriteArrayList<Long>()
-            val autosave = CanvasSessionAutosave(store, scope, delayMs = 20) { session ->
+            val autosave = CanvasSessionAutosave(store, scope, saver = { session ->
                 written += session.updated
                 if (session.updated == 1L) {
                     entered.countDown()
                     assertTrue(release.await(10, TimeUnit.SECONDS))
                 }
                 store.save(session)
-            }
+            }, debounce = {})
             autosave.request(session("s", "a", 1))
             assertTrue(entered.await(10, TimeUnit.SECONDS))
             autosave.request(session("s", "a", 2))
             assertTrue(autosave.dirty)
             release.countDown()
-            withTimeout(10_000) { while (autosave.dirty || written.size < 2) delay(10) }
             autosave.join()
+            assertFalse(autosave.dirty)
             assertEquals(listOf(1L, 2L), written.toList())
             assertEquals(2L, store.load("s")!!.updated)
             // The worker retired, so a later request schedules a new one.
