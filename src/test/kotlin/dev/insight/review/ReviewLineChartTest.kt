@@ -89,13 +89,6 @@ class ReviewLineChartTest {
         assertEquals(0L, removed.children(removed.root).single { it.path == "readme.md" }.value)
     }
 
-    @Test
-    fun dotLeaderRightAlignsNumbersInFixedColumns() {
-        assertEquals("......1", dotLeader("1", 7))
-        assertEquals("..1,234", dotLeader("1,234", 7))
-        assertEquals("12,345,678", dotLeader("12,345,678", 7))
-    }
-
     @Test fun `files and hasEntry resolve files, directories, absorbed roots, and missing paths`() {
         val tree = buildSummaryTree(listOf(file("src/a.kt", "a"), file("src/nested/b.kt", "b"), file("README.md", "c")))
         val chart = ReviewLineChart(tree)

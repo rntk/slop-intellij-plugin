@@ -76,4 +76,17 @@ class ChartPathSearchTest {
         assertEquals("src/main", chart.directory("src/main/chat").path)
         assertEquals(listOf("src/main/review/ui/Charts.kt"), chart.files("src/main").map { it.path })
     }
+
+    @Test fun `scoped radar measures only search matches inside its directory`() {
+        val match = "src/main/review/ui/Charts.kt"
+        val sources = files.filterNot { it.path == match } + listOf(
+            file(match, "one\ntwo\n"),
+            file("src/main/review/ui/Other.kt"),
+        )
+        val chart = ReviewLineChart(buildSummaryTree(sources), LineChartMetric.FOUND, only = setOf(match, "README.md"))
+        val radar = scopedRadar(chart, chart.directory("src/main/review/ui"))
+        val axis = radar.chart.axes.single()
+        assertEquals(match, axis.path)
+        assertEquals(ScopedRadarMeasure(value = 2L, files = 1), radar.measures[axis])
+    }
 }

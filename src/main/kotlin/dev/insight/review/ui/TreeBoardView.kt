@@ -23,6 +23,7 @@ import dev.insight.review.RadarSeries
 import dev.insight.review.ReportTargetKind
 import dev.insight.review.ReviewLineChart
 import dev.insight.review.ReviewTreeBoard
+import dev.insight.review.TreeBoardScope
 import dev.insight.review.ReviewedFiles
 import dev.insight.review.SummaryLinkSpan
 import dev.insight.review.TreeBoardHighlight
@@ -201,31 +202,21 @@ internal class TreeBoardPanel(
     private val numberColor: Color get() = metric.diffSeries?.let(RadarChartPanel::color) ?: UIUtil.getLabelForeground()
     private val accentColor: Color get() = metric.diffSeries?.let(RadarChartPanel::color) ?: JBUI.CurrentTheme.Focus.focusColor()
 
-    private var collapsedPaths: Set<String> = collapsed
-    private var focusCollapsedPaths: Set<String> = emptySet()
+    /** Which rows show and which files the folder actions reach. */
+    private val scope = TreeBoardScope(
+        chart, collapsed,
+        showOnlyUnviewed = initialShowOnlyUnviewed && reviewed != null,
+        viewed = readViewedPaths(),
+        focusFiles = initialFocusSelection?.links?.visibleFiles,
+        fileOrder = { railFileOrder },
+    )
     private var expandedSummaryPaths: Set<String> = expandedSummaries.intersect(fileSummaries.keys)
     private val resolvedSummaryLinks = HashMap<SummaryText, PlainTextLinks>()
     private val summaryLinkJobs = HashMap<SummaryText, Job>()
     private var listeningSummaryLinks = false
     private val summaryLinksChanged: () -> Unit = { loadSummaryLinks() }
     private var savedViewport: Triple<Double, Double, Double>? = null
-    private val isFocused: Boolean get() = focusSelection?.links != null
-    private val activeCollapsedPaths: Set<String> get() = if (isFocused) focusCollapsedPaths else collapsedPaths
-    private val visibleFocusFiles: Set<String>? get() = focusSelection?.links?.visibleFiles
-    private var viewedPaths = readViewedPaths()
-    private val viewedDirectories = HashMap<String, Boolean>()
     private var viewedRevision = reviewed?.revision
-    private var showOnlyUnviewed = initialShowOnlyUnviewed && reviewed != null
-    private val visibleFiles: Set<String>?
-        get() = if (showOnlyUnviewed) {
-            (visibleFocusFiles ?: chartFiles).minus(viewedPaths)
-        } else {
-            visibleFocusFiles
-        }
-
-    private val chartFiles: Set<String> by lazy {
-        chart.files(chart.root.path).mapNotNullTo(HashSet()) { it.path.takeIf { path -> chart.entry(path) != null } }
-    }
 
     private val viewport = TreeBoardViewport(initialPanX ?: 0.0, initialPanY, initialZoom)
     private var cursorIndex: Int = -1
@@ -441,11 +432,11 @@ internal class TreeBoardPanel(
         text = "Show only unviewed",
         name = "charts-tree-show-only-unviewed",
         tooltip = "Show unviewed files and their folders",
-        selected = showOnlyUnviewed,
+        selected = scope.showOnlyUnviewed,
         accentProvider = { accentColor },
     ).apply {
         addActionListener {
-            showOnlyUnviewed = isSelected
+            scope.showOnlyUnviewed(isSelected)
             rebuildBoard(this@TreeBoardPanel.cursorPath)
             showOnlyUnviewedChanged(isSelected)
         }
@@ -566,7 +557,7 @@ internal class TreeBoardPanel(
                 savedViewport = Triple(viewport.zoom, viewport.panX, viewport.panY)
             }
             if (nowFocused && targetChanged) {
-                focusCollapsedPaths = emptySet()
+                scope.focus(value?.links?.visibleFiles)
                 rebuildBoard(value?.path ?: cursorPath)
                 resetViewport()
                 if (canvas.height > 0 && cursorIndex >= 0) {
@@ -575,6 +566,7 @@ internal class TreeBoardPanel(
                 zoomLabel.text = zoomText()
                 notifyViewportChanged()
             } else if (wasFocused && !nowFocused) {
+                scope.focus(null)
                 rebuildBoard(cursorPath)
                 savedViewport?.let { (z, px, py) ->
                     savedViewport = null
@@ -594,11 +586,7 @@ internal class TreeBoardPanel(
             canvas.repaint()
         }
 
-    private var boardVisibleFiles = visibleFiles
-
-    var board: ReviewTreeBoard =
-        ReviewTreeBoard(chart, activeCollapsedPaths, boardVisibleFiles, railFileOrder, summarizeFilteredFiles = showOnlyUnviewed)
-        private set
+    val board: ReviewTreeBoard get() = scope.board
 
     var connectionSelection: TreeConnectionSelection? = null
         set(value) {
@@ -820,52 +808,17 @@ internal class TreeBoardPanel(
         })
     }
 
-    fun toggleCollapsed(path: String) {
-        val currentIdx = board.indexOf(path)
-        val node = board.nodes.getOrNull(currentIdx) ?: return
-        if (!node.collapsible) return
-        val nextCursor = if (node.collapsed) cursorPath else board.cursorAfterCollapse(cursorPath, path)
-        val current = activeCollapsedPaths
-        val next = if (path in current) current - path else current + path
-        if (isFocused) {
-            focusCollapsedPaths = next
-            rebuildBoard(nextCursor)
-        } else {
-            collapsedPaths = next
-            rebuildBoard(nextCursor)
-            collapsedChanged(collapsedPaths)
-        }
-    }
+    fun toggleCollapsed(path: String) = applyFold(scope.toggleCollapsed(path, cursorPath))
 
-    fun foldAll() {
-        val all = board.allCollapsiblePaths()
-        val next = if (showOnlyUnviewed) all + (activeCollapsedPaths - chart.root.path) else all
-        if (next == activeCollapsedPaths) return
-        val nextCursor = cursorPath?.let { path ->
-            val topDir = all.firstOrNull { path == it || (it.isNotEmpty() && ReviewLineChart.isBeneath(path, it)) }
-            topDir ?: path
-        }
-        if (isFocused) {
-            focusCollapsedPaths = next
-            rebuildBoard(nextCursor)
-        } else {
-            collapsedPaths = next
-            rebuildBoard(nextCursor)
-            collapsedChanged(collapsedPaths)
-        }
-    }
+    fun foldAll() = applyFold(scope.foldAll(cursorPath))
 
-    fun unfoldAll() {
-        if (activeCollapsedPaths.isEmpty()) return
-        val keep = cursorPath
-        if (isFocused) {
-            focusCollapsedPaths = emptySet()
-            rebuildBoard(keep)
-        } else {
-            collapsedPaths = emptySet()
-            rebuildBoard(keep)
-            collapsedChanged(collapsedPaths)
-        }
+    fun unfoldAll() = applyFold(scope.unfoldAll(cursorPath))
+
+    private fun applyFold(change: TreeBoardScope.FoldChange?) {
+        if (change == null) return
+        rebuildBoard(change.cursor)
+        // Folds made while focused are dropped on leaving focus, so only the reader's own folds are kept.
+        if (!scope.focused) collapsedChanged(scope.collapsed)
     }
 
     fun moveCursor(index: Int, reveal: Boolean = true) {
@@ -954,46 +907,26 @@ internal class TreeBoardPanel(
     fun refreshViewed() {
         if (viewedRevision == reviewed?.revision) return
         viewedRevision = reviewed?.revision
-        viewedPaths = readViewedPaths()
-        viewedDirectories.clear()
-        if (showOnlyUnviewed) rebuildBoard(cursorPath) else canvas.repaint()
+        if (scope.viewed(readViewedPaths())) rebuildBoard(cursorPath) else canvas.repaint()
     }
 
     private fun canMarkViewed(node: TreeBoardNode): Boolean =
         markViewed != null && reviewed != null && node.entry.files > 0
 
-    private fun isViewed(node: TreeBoardNode): Boolean =
-        if (!node.entry.directory) node.entry.path in viewedPaths
-        else if (viewedPaths.isEmpty() || showOnlyUnviewed) false
-        else viewedDirectories.getOrPut(node.entry.path) {
-            val paths = reviewablePaths(node.entry.path)
-            paths.isNotEmpty() && paths.all { it in viewedPaths }
-        }
-
-    private fun reviewablePaths(folder: String): List<String> {
-        val focusFiles = visibleFocusFiles
-        return chart.files(folder).mapNotNull { source ->
-            source.path.takeIf { it in chartFiles && (focusFiles == null || it in focusFiles) }
-        }
-    }
+    private fun isViewed(node: TreeBoardNode): Boolean = scope.isViewed(node.entry)
 
     private fun toggleViewed(node: TreeBoardNode) {
-        val paths = if (node.entry.directory) reviewablePaths(node.entry.path) else listOf(node.entry.path)
+        val paths = scope.viewedTargets(node.entry)
         if (paths.isEmpty()) return
         markViewed?.invoke(paths, !isViewed(node))
         refreshViewed()
     }
 
-    private fun visibleSources(path: String): List<ReviewSource> =
-        chart.files(path).filter { boardVisibleFiles?.contains(it.path) ?: true }
+    private fun visibleSources(path: String): List<ReviewSource> = scope.visibleSources(path)
 
     private fun rebuildBoard(preferredCursorPath: String?) {
         val previousHover = hoveredPath
-        val previousVisibleFiles = boardVisibleFiles
-        boardVisibleFiles = visibleFiles
-        val scopeChanged = previousVisibleFiles != boardVisibleFiles
-        if (scopeChanged) viewedDirectories.clear()
-        board = ReviewTreeBoard(chart, activeCollapsedPaths, boardVisibleFiles, railFileOrder, summarizeFilteredFiles = showOnlyUnviewed)
+        val scopeChanged = scope.rebuild()
         cursorIndex = cursorIndexFor(preferredCursorPath)
         hoveredIndex = board.indexOf(previousHover)
         updateStatus()
@@ -1013,18 +946,7 @@ internal class TreeBoardPanel(
         cursorChanged(cursorPath)
     }
 
-    private fun cursorIndexFor(path: String?): Int {
-        if (path == null) return -1
-        var index = board.indexOf(path)
-        if (showOnlyUnviewed) {
-            var ancestor: String = path
-            while (index < 0 && '/' in ancestor) {
-                ancestor = ancestor.substringBeforeLast('/')
-                index = board.indexOf(ancestor)
-            }
-        }
-        return if (index >= 0 || board.nodes.isEmpty()) index else 0
-    }
+    private fun cursorIndexFor(path: String?): Int = scope.cursorIndexFor(path)
 
     private fun clearTreeSelection() {
         val hadCursor = cursorIndex >= 0
@@ -1390,11 +1312,7 @@ internal class TreeBoardPanel(
             selection.message != null -> "${selection.message} · ${selection.path}"
             links == null || links.linkedFiles.isEmpty() -> "Focused: ${selection.path} · No linked files within this review"
             else -> {
-                val hiddenByTab = links.visibleFiles.count { path ->
-                    board.indexOf(path) < 0 && activeCollapsedPaths.none { collapsed ->
-                        path == collapsed || (collapsed.isNotEmpty() && ReviewLineChart.isBeneath(path, collapsed))
-                    }
-                }
+                val hiddenByTab = scope.hiddenOutsideFolds(links.visibleFiles)
                 val hiddenHint = if (hiddenByTab > 0) " · $hiddenByTab hidden by current tab" else ""
                 "Focused: ${selection.path} · ${links.incoming.size} incoming · ${links.outgoing.size} outgoing$hiddenHint"
             }
@@ -1403,7 +1321,7 @@ internal class TreeBoardPanel(
         updateDetailsCard()
     }
 
-    private fun noUnviewedFiles(): Boolean = showOnlyUnviewed && board.nodes.first().entry.files == 0
+    private fun noUnviewedFiles(): Boolean = scope.noUnviewedFiles
 
     private fun activeDetailsStatus(): JLabel = when {
         noUnviewedFiles() -> statusLabel
@@ -2254,9 +2172,9 @@ internal class TreeBoardPanel(
             var maxRight = board.nodes.maxOfOrNull { rowRightWorld(it, boldMetrics, plainMetrics, layout, briefStartWorldByParent) } ?: 0.0
             val laneCount = visibleConnections().size
             if (laneCount > 0) maxRight += connectionLaneOffset(laneCount - 1)
-            val unfoldedKey = boardVisibleFiles to isRailVisible
+            val unfoldedKey = scope.visibleFiles to isRailVisible
             val unfolded = cachedUnfoldedRight?.takeIf { it.first == unfoldedKey }?.second
-                ?: ReviewTreeBoard(chart, visibleFiles = boardVisibleFiles, summarizeFilteredFiles = showOnlyUnviewed).nodes
+                ?: scope.unfoldedBoard().nodes
                     .maxOfOrNull { rowRightWorld(it, boldMetrics, plainMetrics, null) }.let { it ?: 0.0 }
                     .also { cachedUnfoldedRight = unfoldedKey to it }
             return maxOf(maxRight, unfolded).also { cachedTreeRight = it }

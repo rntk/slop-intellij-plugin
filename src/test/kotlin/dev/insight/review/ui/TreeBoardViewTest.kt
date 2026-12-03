@@ -123,7 +123,7 @@ class TreeBoardViewTest : BasePlatformTestCase() {
         val builder = ChartsCanvasCard(ReviewVocabulary.CODE, {}, {}, search = ChartSearchActions(scope) { error("Unused") },
             reviewed = ReviewedFiles().apply { restore(listOf(file)) })
         try {
-            builder.view.chart = "Tree"
+            builder.view.chart = ChartType.TREE
             builder.view.searchStatus = "The search failed. ${"Long message. ".repeat(20)}"
             val card = builder.card(ChartsCard(ReviewSummaries(buildSummaryTree(listOf(file)))))
             card.setSize(JBUI.scale(900), JBUI.scale(740))
@@ -464,7 +464,7 @@ class TreeBoardViewTest : BasePlatformTestCase() {
         )
         val builder = ChartsCanvasCard(ReviewVocabulary.CODE, {}, {})
         try {
-            builder.view.chart = "Tree"
+            builder.view.chart = ChartType.TREE
             val card = builder.card(ChartsCard(ReviewSummaries(buildSummaryTree(files))))
             card.setSize(JBUI.scale(900), JBUI.scale(600))
             layoutTree(card)
@@ -522,7 +522,7 @@ class TreeBoardViewTest : BasePlatformTestCase() {
         for (previewWidth in listOf(JBUI.scale(700), JBUI.scale(900))) {
             val builder = ChartsCanvasCard(ReviewVocabulary.CODE, {}, {}, project = project)
             try {
-                builder.view.chart = "Tree"
+                builder.view.chart = ChartType.TREE
                 builder.view.treePreviewWidth = previewWidth
                 val card = builder.card(ChartsCard(ReviewSummaries(buildSummaryTree(listOf(file)))))
                 card.setSize(JBUI.scale(900), JBUI.scale(400))

@@ -23,7 +23,7 @@ class TreeSourcePreviewTest : BasePlatformTestCase() {
     fun testPreviewFollowsHoverWhenEnabledAndPinsFromTheRowIcon() {
         val builder = ChartsCanvasCard(ReviewVocabulary.CODE, {}, {}, project = project)
         try {
-            builder.view.chart = "Tree"
+            builder.view.chart = ChartType.TREE
             val card = builder.card(ChartsCard(ReviewSummaries(buildSummaryTree(files))))
             card.setSize(JBUI.scale(1200), JBUI.scale(800))
             layoutTree(card)

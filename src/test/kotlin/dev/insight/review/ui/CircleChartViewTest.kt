@@ -27,7 +27,7 @@ class CircleChartViewTest {
         val scope = CoroutineScope(SupervisorJob())
         val builder = ChartsCanvasCard(ReviewVocabulary.CODE, {}, {}, search = ChartSearchActions(scope) { error("Unused") })
         try {
-            builder.view.chart = "Circles"
+            builder.view.chart = ChartType.CIRCLES
             builder.view.linesPath = "src"
             builder.view.searchStatus = "The search failed. ${"Long message. ".repeat(20)}"
             val card = builder.card(ChartsCard(ReviewSummaries(buildSummaryTree(listOf(file)))))

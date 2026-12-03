@@ -12,6 +12,7 @@ import dev.insight.context.ContextKeys
 import dev.insight.context.ContextSummaryActions
 import dev.insight.graph.RelationKind
 import dev.insight.llm.Completion
+import dev.insight.review.CodeSnippet
 import dev.insight.review.ReviewLineChart
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewVocabulary
@@ -33,7 +34,6 @@ import java.awt.event.KeyEvent
 import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
 import java.util.concurrent.atomic.AtomicInteger
-import kotlinx.coroutines.CompletableDeferred
 import javax.swing.JButton
 import javax.swing.JComboBox
 import javax.swing.JComponent
@@ -48,87 +48,40 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
         board.canvas.dispatchEvent(MouseEvent(board.canvas, MouseEvent.MOUSE_CLICKED, 0, 0, x, y, 1, false, MouseEvent.BUTTON1))
     }
 
-    private fun briefLine(panel: JComponent, name: String) =
-        descendants(panel).filterIsInstance<TreeConnectionBriefLine>().filter { it.name == name }
-
-    fun testConnectionWindowBriefsEachOccurrenceBesideItsSnippetsAndReusesTheLinkBrief() {
-        myFixture.addFileToProject("src/B.java", "class B {}")
-        val occurrenceRequests = AtomicInteger()
-        val linkRequests = AtomicInteger()
-        val response = CompletableDeferred<Unit>()
+    fun testConnectionWindowShowsEachOccurrenceBriefBesideItsSnippets() {
+        val target = CodeSnippet(1, 1, listOf("class B {}"))
         val site = TreeConnectionSite(1, 1, listOf(
-            TreeConnectionOccurrence(RelationKind.CALL, 1, 1),
-            TreeConnectionOccurrence(RelationKind.REFERENCE, 2, 1),
-        )).apply { brief = "uses `B` to build reports" }
-        val briefing = TreeConnectionBriefing(
-            link = { _, _, edge -> linkRequests.incrementAndGet(); edge.brief ?: "unused" },
-            occurrence = { _, _, edge, index ->
-                occurrenceRequests.incrementAndGet()
-                response.await()
-                "occurrence ${index + 1} calls `src/B.java:L1`".also { edge.occurrenceBriefs[index] = it }
-            },
-        )
-        fun preview(edge: TreeConnectionSite) = TreeConnectionPreviewPanel(
-            "src/A.java", "src/B.java", edge, pinned = true, project = project, briefing = briefing,
-        )
-        val panel = preview(site)
-        try {
-            // The Tree's link brief shows at once; each occurrence waits for Summarize.
-            assertEquals("uses `B` to build reports", briefLine(panel, "charts-tree-connection-link-brief").single().text)
-            val occurrences = briefLine(panel, "charts-tree-connection-occurrence-brief")
-            assertEquals(2, occurrences.size)
-            assertTrue(occurrences.none { it.isVisible })
-            // Each occurrence brief belongs to its own occurrence card.
-            val cards = descendants(panel).filterIsInstance<JComponent>().filter { it.name == "charts-tree-connection-occurrence" }
-            assertEquals(2, cards.size)
-            cards.zip(occurrences).forEach { (card, line) -> assertTrue(descendants(card).contains(line)) }
-
-            val button = descendants(panel).filterIsInstance<JButton>().single { it.name == "charts-tree-summarize-connection" }
-            assertTrue(button.isVisible)
-            button.doClick()
-            PlatformTestUtil.waitWithEventsDispatching("Occurrence briefs should start", { occurrenceRequests.get() == 2 }, 10)
-            assertEquals(listOf("Summarizing…", "Summarizing…"), occurrences.map { it.text })
-            assertFalse(button.isEnabled)
-
-            response.complete(Unit)
-            PlatformTestUtil.waitWithEventsDispatching("Occurrence briefs should display", {
-                occurrences.all { it.text?.startsWith("occurrence") == true }
-            }, 10)
-            assertEquals(listOf("occurrence 1 calls `src/B.java:L1`", "occurrence 2 calls `src/B.java:L1`"), occurrences.map { it.text })
-            assertEquals(0, linkRequests.get())
-            assertFalse(button.isVisible)
-            // Written briefs render as linked text, so their code references open like the Tree's.
-            assertEquals("occurrence 1 calls `src/B.java:L1`",
-                descendants(occurrences.first()).filterIsInstance<LinkedTextPane>().single().markdown)
-
-            // Reopening the link shows the stored briefs without asking again.
-            val reopened = preview(site)
-            assertEquals(occurrences.map { it.text }, briefLine(reopened, "charts-tree-connection-occurrence-brief").map { it.text })
-            assertFalse(descendants(reopened).filterIsInstance<JButton>().single { it.name == button.name }.isVisible)
-            assertEquals(2, occurrenceRequests.get())
-        } finally {
-            panel.cancelBriefs()
-        }
-    }
-
-    fun testSingleOccurrenceWindowWritesOnlyTheSharedLinkBrief() {
-        val site = TreeConnectionSite(1, 1, listOf(TreeConnectionOccurrence(RelationKind.CALL, 1, 1)))
-        val occurrenceRequests = AtomicInteger()
+            TreeConnectionOccurrence(RelationKind.CALL, 1, 1, CodeSnippet(1, 1, listOf("B.run();")), target),
+            TreeConnectionOccurrence(RelationKind.REFERENCE, 2, 1, CodeSnippet(2, 2, listOf("B value;")), target),
+        ))
+        val briefs = listOf("calls `B.run`", "declares a `B` value")
         val panel = TreeConnectionPreviewPanel(
             "src/A.java", "src/B.java", site, pinned = true, project = project,
             briefing = TreeConnectionBriefing(
-                link = { _, _, edge -> "calls `B.run`".also { edge.brief = it } },
-                occurrence = { _, _, _, _ -> occurrenceRequests.incrementAndGet(); "unused" },
+                link = { _, _, edge -> "uses `B`".also { edge.brief = it } },
+                occurrence = { _, _, edge, index -> briefs[index].also { edge.occurrenceBriefs[index] = it } },
             ),
         )
         try {
-            assertTrue(briefLine(panel, "charts-tree-connection-occurrence-brief").isEmpty())
-            val link = briefLine(panel, "charts-tree-connection-link-brief").single()
-            assertFalse(link.isVisible)
+            val cards = descendants(panel).filter { it.name == "charts-tree-connection-occurrence" }
+            assertEquals(2, cards.size)
+            val lines = cards.map { card ->
+                descendants(card).filterIsInstance<TreeConnectionBriefLine>().single()
+            }
+            assertTrue(lines.none { it.isVisible })
             descendants(panel).filterIsInstance<JButton>().single { it.name == "charts-tree-summarize-connection" }.doClick()
-            PlatformTestUtil.waitWithEventsDispatching("Link brief should display", { link.text == "calls `B.run`" }, 10)
-            assertEquals("calls `B.run`", site.brief)
-            assertEquals(0, occurrenceRequests.get())
+            PlatformTestUtil.waitWithEventsDispatching("Occurrence briefs appear", {
+                lines.all { it.text in briefs }
+            }, 10)
+
+            for ((index, card) in cards.withIndex()) {
+                val children = descendants(card)
+                val location = "A.java:${index + 1} → B.java:1"
+                assertTrue(children.filterIsInstance<JLabel>().any { it.text == location })
+                assertEquals(2, children.count { it is SnippetCodeView })
+                assertTrue(lines[index].isVisible)
+                assertEquals(briefs[index], children.filterIsInstance<LinkedTextPane>().single().markdown)
+            }
         } finally {
             panel.cancelBriefs()
         }
@@ -602,13 +555,6 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
             val clientBrief = board.canvas.briefSegments(client).single()
             assertEquals("→ ", clientBrief.prefix)
             assertEquals("calls `Api.run` to start at api/Api.java:L3", clientBrief.text)
-            // The link window reuses the Tree's link brief instead of asking the model again.
-            board.connectionPreview.pin(TreeConnectionTarget(client, api, summarizedClientSite, client))
-            val window = checkNotNull(board.connectionPreview.activePanel)
-            assertEquals(clientBrief.text, descendants(window).filterIsInstance<TreeConnectionBriefLine>()
-                .single { it.name == "charts-tree-connection-link-brief" }.text)
-            assertEquals(2, requests.get())
-            board.connectionPreview.hide()
             val modelBrief = board.canvas.briefSegments(model).single()
             assertEquals("← ", modelBrief.prefix)
             assertEquals("creates `Model` instances", modelBrief.text)

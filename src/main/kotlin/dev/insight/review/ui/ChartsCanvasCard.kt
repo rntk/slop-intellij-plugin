@@ -28,7 +28,6 @@ import dev.insight.context.ReviewDestination
 import dev.insight.context.ContextSummaryActions
 import dev.insight.review.ChartSearchResult
 import dev.insight.review.LineChartMetric
-import dev.insight.review.matchChartPaths
 import dev.insight.review.OutlineDeclaration
 import dev.insight.review.RadarChart
 import dev.insight.review.RadarSeries
@@ -43,16 +42,12 @@ import dev.insight.review.ReviewedFiles
 import dev.insight.review.SourceOutlines
 import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
-import dev.insight.review.SharedCalls
 import dev.insight.review.TreeConnectionSite
 import dev.insight.review.TreeFileConnectionIndex
-import dev.insight.review.TreeBrief
 import dev.insight.review.TreeBriefer
 import dev.insight.review.TreeBriefs
 import dev.insight.review.TreeRailMode
-import dev.insight.review.briefTreeLinks
 import dev.insight.review.buildTreeRailModel
-import dev.insight.review.collectRelatedFiles
 import dev.insight.review.oneLineBrief
 import dev.insight.review.summaryRadar
 import dev.insight.ui.uiCoroutineScope
@@ -76,7 +71,6 @@ import javax.swing.ScrollPaneConstants
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -107,7 +101,7 @@ internal data class ChartsCard(
 internal class ChartsViewState {
     /** The radar's folder level, 1 being the root's entries; null picks the first level with a few entries. */
     var radarLevel: Int? = null
-    var chart: String? = null
+    var chart: ChartType = ChartType.LINES
     var linesPath: String? = null
     var linesPreview: LineChartPreview? = null
     var linesTagsCloud = false
@@ -188,6 +182,7 @@ internal class ChartsCanvasCard(
     private val markViewed: ((List<String>, Boolean) -> Unit)? = null,
 ) : Disposable {
     val view = ChartsViewState()
+    private val presentation = ChartsPresentation(view, vocabulary == ReviewVocabulary.DIFF, search != null)
     private val zoom = 1.0
     private var preview: HierarchyPreviewPanel? = null
     private var currentCard: JPanel? = null
@@ -197,15 +192,12 @@ internal class ChartsCanvasCard(
     private val symbolErrors = mutableMapOf<String, String>()
     private val treeScope = lazy { uiCoroutineScope(project) }
     private val treeConnectionScope by treeScope
-    // The Tree and a link window asking for the same link brief at once share one model request.
-    private val linkBriefCalls by lazy { SharedCalls<TreeConnectionSite, String>(treeConnectionScope) }
-    private var treeConnectionJob: Job? = null
-    private var treeFocusJob: Job? = null
     private var treeConnectionIndex: TreeFileConnectionIndex? = null
-    private var treeConnectionSelection: TreeConnectionSelection? = null
-    private var treeFocusSelection: TreeFocusSelection? = null
-    private var treeBriefJob: Job? = null
-    private var treeBriefs: TreeBriefs? = null
+    private val treeLinksLazy = lazy {
+        TreeLinkCoordinator(treeConnectionScope, treeLinkDisplay, treeBriefer?.let(::treeLinkWriter), ::fileSummaryBrief, ::treeBriefProgress)
+    }
+    /** Link resolution, focus and briefs, kept while the page is rebuilt; created when the Tree first needs it. */
+    private val treeLinks by treeLinksLazy
     private val chartsContent = MutableStateFlow<ChartsCard?>(null)
     private var currentTreeBoard: TreeBoardPanel? = null
     fun refreshViewed() { currentTreeBoard?.refreshViewed() }
@@ -231,35 +223,25 @@ internal class ChartsCanvasCard(
         preview?.let(Disposer::dispose)
         preview = null
         activeSymbolKey = null
-        val radar = view.chart == "Radar"
-        val circles = view.chart == CIRCLES
-        val tree = view.chart == TREE
-        // The line hierarchy, the tree board and the circles share the metric tabs, the directory and the search.
-        val tabbed = !radar
-        val lines = tabbed && !circles && !tree
         val diff = vocabulary == ReviewVocabulary.DIFF
-        val linesTitle = if (diff) "Changed lines" else "File metrics"
         if (searchRevision != content.revision) resetTreeSelections()
         searchRevision = content.revision
-        // A search names the files of the revision it ran against; a new revision may have removed or changed them.
-        if (view.searchResult?.let { it.revision != content.revision } == true) {
-            view.searchResult = null
-            view.searchStatus = null
-        }
-        val baseMetrics = if (diff) listOf(LineChartMetric.ADDED, LineChartMetric.REMOVED)
-            else listOf(LineChartMetric.LINES, LineChartMetric.SIZE, LineChartMetric.ITEMS) + LineChartMetric.lenses(
-                content.tree.files)
-        val metrics = baseMetrics + listOfNotNull(LineChartMetric.FOUND.takeIf { search != null && view.searchResult?.files?.isNotEmpty() == true })
-        val metric = view.lineMetric?.takeIf { it in metrics } ?: metrics.first()
+        val (chartType, metrics, metric) = presentation.page(content.tree.files, content.revision)
+        val radar = chartType == ChartType.RADAR
+        val circles = chartType == ChartType.CIRCLES
+        val tree = chartType == ChartType.TREE
+        // The line hierarchy, the tree board and the circles share the metric tabs, the directory and the search.
+        val tabbed = chartType.tabbed
+        val lines = chartType == ChartType.LINES
         val chart by lazy { summaryRadar(content.tree, view.radarLevel, view.radarSymbols) }
         val width = scaled(RadarChartPanel.DEFAULT_WIDTH)
         val chartOptions = pillToolbarRow(
             listOfNotNull(
-                PillComboBox(listOf(linesTitle, TREE, CIRCLES, "Radar"), name = "charts-type-selector", prefix = "Chart").apply {
+                PillComboBox(ChartType.labels(diff), name = "charts-type-selector", prefix = "Chart").apply {
                     accessibleContext.accessibleName = "Chart type"
                     font = scaledFont(JBFont.small())
-                    selectedItem = when { lines -> linesTitle; tree -> TREE; circles -> CIRCLES; else -> "Radar" }
-                    addActionListener { view.chart = selectedItem as String; refresh() }
+                    selectedItem = chartType.label(diff)
+                    addActionListener { view.chart = ChartType.fromLabel(selectedItem as String, diff); refresh() }
                 },
                 if (radar && chart.levels > 1) radarLevels(chart) else null,
             ),
@@ -278,15 +260,8 @@ internal class ChartsCanvasCard(
         )
         val inner = width - scaled(2 * PADDING + 4) - scaled(16)
         val hierarchy = if (tabbed) ReviewLineChart(content.tree, metric, outlines,
-            only = view.searchResult?.files?.takeIf { metric == LineChartMetric.FOUND }) else null
-        val activePreview = hierarchy?.takeIf { lines }?.let { chart ->
-            view.linesPreview?.takeIf {
-                when (it.kind) {
-                    LineChartPreviewKind.CIRCLES, LineChartPreviewKind.RADAR -> chart.entry(it.path) != null
-                    else -> chart.hasEntry(it.path)
-                }
-            }.also { view.linesPreview = it }
-        }
+            only = presentation.only(metric)) else null
+        val activePreview = hierarchy?.takeIf { lines }?.let(presentation::preview)
         val lineChart = if (hierarchy != null && lines) LineChartPanel(
             hierarchy,
             view.linesPath,
@@ -301,7 +276,7 @@ internal class ChartsCanvasCard(
             contextMenu = project?.let { { entry -> contextMenu(content.tree, entry, hierarchy.files(hierarchy.root.path)) } },
             preview = activePreview,
             togglePreview = { selection ->
-                view.linesPreview = if (view.linesPreview == selection) null else selection
+                presentation.togglePreview(selection)
                 rebuildKeepingFocus()
             },
             expanded = view.linesExpanded,
@@ -383,10 +358,10 @@ internal class ChartsCanvasCard(
             },
             openAt = openAt ?: { path, _ -> open(path) },
             project = project,
-            connectionBriefing = connectionBriefing(hierarchy),
-            toggleConnections = treeConnectionIndex?.let { index -> { path -> toggleTreeConnections(index, path) } },
-            toggleBriefs = treeConnectionIndex?.takeIf { treeBriefer != null }?.let { index ->
-                { path -> toggleTreeBriefs(index, hierarchy, path) }
+            connectionBriefing = treeLinks.connectionBriefing(),
+            toggleConnections = treeConnectionIndex?.let { index -> { path -> treeLinks.toggleConnections(index::links, path) } },
+            toggleBriefs = treeConnectionIndex?.takeIf { treeLinks.canBrief }?.let { index ->
+                { path -> treeLinks.toggleBriefs(index::links, path) }
             },
             fileSummaries = fileSummaries,
             expandedSummaries = expandedSummaries,
@@ -438,14 +413,11 @@ internal class ChartsCanvasCard(
                     )
                 }
             },
-            initialFocusSelection = treeFocusSelection,
+            initialFocusSelection = treeLinks.focusSelection,
             toggleFocus = treeConnectionIndex?.let { index ->
-                { path, directory -> toggleTreeFocus(index, path, directory, hierarchy.files(path).map { it.path }) }
+                { path, directory -> treeLinks.toggleFocus(index::links, path, directory, hierarchy.files(path).map { it.path }) }
             },
-            clearFocus = {
-                treeFocusJob?.cancel()
-                showTreeFocus(null)
-            },
+            clearFocus = { treeLinks.clearFocus() },
             railContextMenu = project?.let {
                 { card, point ->
                     JPopupMenu().apply {
@@ -466,8 +438,8 @@ internal class ChartsCanvasCard(
             summaryPositionChanged = { view.treeSummaryPosition = it },
         ).apply {
             preferredSize = Dimension(width, scaled(BOARD_HEIGHT))
-            connectionSelection = treeConnectionSelection
-            briefs = treeBriefs
+            connectionSelection = treeLinks.connectionSelection
+            briefs = treeLinks.briefs
         } else null
         currentTreeBoard = treeBoard
         val body = JPanel(VerticalLayout(scaled(8))).apply {
@@ -611,172 +583,36 @@ internal class ChartsCanvasCard(
         else if (board != null) add(JPanel().apply { isOpaque = false }, constraints)
     }
 
-    private fun toggleTreeConnections(index: TreeFileConnectionIndex, path: String) {
-        treeConnectionJob?.cancel()
-        if (treeConnectionSelection?.path == path) {
-            showTreeConnections(null)
-            return
-        }
-        showTreeConnections(TreeConnectionSelection(path, message = "Resolving code connections…"))
-        treeConnectionJob = treeConnectionScope.launch {
-            val selection = try {
-                resolveTreeConnections(index, path)
-            } catch (e: CancellationException) {
-                // Cancelled from the progress UI rather than by toggling or closing the chart: clear the pending message.
-                if (isActive) showTreeConnections(null)
-                throw e
-            }
-            if (isActive) showTreeConnections(selection)
+    /** Shows the coordinator's state on the current Tree board. */
+    private val treeLinkDisplay = object : TreeLinkDisplay {
+        override fun showConnections(selection: TreeConnectionSelection?) { currentTreeBoard?.connectionSelection = selection }
+        override fun showFocus(selection: TreeFocusSelection?) { currentTreeBoard?.focusSelection = selection }
+        override fun showBriefs(briefs: TreeBriefs?) { currentTreeBoard?.briefs = briefs }
+        override fun drawn(path: String): Boolean = currentTreeBoard?.board?.let { it.indexOf(path) >= 0 } ?: true
+        override fun hideConnectionPreview() { currentTreeBoard?.hideConnectionPreview() }
+    }
+
+    /** Writes briefs with a model client created on first use, off the EDT, from project-relative paths. */
+    private fun treeLinkWriter(newBriefer: () -> TreeBriefer): () -> TreeLinkWriter = {
+        object : TreeLinkWriter {
+            val briefer by lazy(newBriefer)
+            override suspend fun link(from: String, to: String, site: TreeConnectionSite): String =
+                withContext(Dispatchers.IO) { briefer.link(projectPath(from), projectPath(to), site) }
+            override suspend fun occurrence(from: String, to: String, site: TreeConnectionSite, index: Int): String =
+                withContext(Dispatchers.IO) { briefer.occurrence(projectPath(from), projectPath(to), site, index) }
         }
     }
 
-    /** The links of [path], or a selection whose message says why there are none. */
-    private suspend fun resolveTreeConnections(index: TreeFileConnectionIndex, path: String): TreeConnectionSelection = try {
-        val connections = index.links()[path]
-        if (connections == null) TreeConnectionSelection(path, message = "No live source available")
-        else TreeConnectionSelection(path, connections)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        if (e is ControlFlowException) throw e
-        LOG.warn("Could not resolve code connections for $path", e)
-        TreeConnectionSelection(path, message = "Could not resolve code connections. See the IDE log.")
-    }
-
-    private fun showTreeConnections(selection: TreeConnectionSelection?) {
-        treeConnectionSelection = selection
-        currentTreeBoard?.connectionSelection = selection
-        // Briefs describe the shown links; hiding them or showing another file's links drops the briefs.
-        if (treeBriefs != null && treeBriefs?.path != selection?.path) {
-            treeBriefJob?.cancel()
-            showTreeBriefs(null)
-        }
-    }
-
-    /**
-     * Shows [path]'s links, then writes one-line briefs beside the rows: what [path] does and how each linked file relates
-     * to it. Toggling the same file again hides the briefs and cancels those still running.
-     */
-    private fun toggleTreeBriefs(index: TreeFileConnectionIndex, hierarchy: ReviewLineChart, path: String) {
-        val newBriefer = treeBriefer ?: return
-        treeBriefJob?.cancel()
-        if (treeBriefs?.takeIf { it.requested }?.path == path) {
-            showTreeBriefs(null)
-            if (treeConnectionSelection?.connections == null) showTreeConnections(null)
-            return
-        }
-        treeConnectionJob?.cancel()
-        if (treeConnectionSelection?.path != path) {
-            showTreeConnections(TreeConnectionSelection(path, message = "Resolving code connections…"))
-        }
-        showTreeBriefs(TreeBriefs.pending(path))
-        treeBriefJob = treeConnectionScope.launch {
-            try {
-                val selection = resolveTreeConnections(index, path)
-                if (!isActive) return@launch
-                showTreeConnections(selection)
-                val connections = selection.connections ?: run {
-                    // The connection status already says why there are no links.
-                    showTreeBriefs(null)
-                    return@launch
+    /** Runs a Summarize action under a cancellable background progress when there is a project. */
+    private suspend fun treeBriefProgress(title: String, run: suspend (report: (TreeBriefs) -> Unit) -> Unit) {
+        val owner = project ?: return run {}
+        withBackgroundProgress(owner, title) {
+            withFractionProgress { report ->
+                run { briefs ->
+                    report("Summarized ${briefs.done} of ${briefs.total}", if (briefs.total > 0) briefs.done.toDouble() / briefs.total else null)
                 }
-                val briefer by lazy(newBriefer)
-                // Brief only the links drawn on the board; files hidden by folds or the current tab have no arrow to label.
-                val drawn = currentTreeBoard?.board?.let { board ->
-                    (connections.incoming.keys + connections.outgoing.keys).filterTo(HashSet()) { board.indexOf(it) >= 0 }
-                }
-                val writeBriefs: suspend (onUpdate: (TreeBriefs) -> Unit) -> Unit = { onUpdate ->
-                    briefTreeLinks(
-                        path, connections,
-                        linked = { drawn == null || it in drawn },
-                        briefFile = ::fileSummaryBrief,
-                        briefLink = { from, to, site -> linkBrief(hierarchy, { briefer }, from, to, site) },
-                        onUpdate = { if (isActive) onUpdate(it) },
-                    )
-                }
-                if (project == null) writeBriefs(::showTreeBriefs)
-                else withBackgroundProgress(project, "Summarizing ${path.substringAfterLast('/')} and its links") {
-                    withFractionProgress { report ->
-                        writeBriefs { briefs ->
-                            showTreeBriefs(briefs)
-                            report(
-                                "Summarized ${briefs.done} of ${briefs.total}",
-                                if (briefs.total > 0) briefs.done.toDouble() / briefs.total else null,
-                            )
-                        }
-                    }
-                }
-            } catch (e: CancellationException) {
-                // Cancelled from the progress UI: keep finished briefs and drop the pending ones.
-                if (isActive) {
-                    if (treeConnectionSelection?.connections == null) showTreeConnections(null)
-                    else treeBriefs?.let { showTreeBriefs(it.withoutPending()) }
-                }
-                throw e
             }
         }
-    }
-
-    /**
-     * How [from] uses [to] in one line: the same brief beside the Tree row and atop the link window, written once per
-     * link and stored on [site]. Callers asking for the same link at once share one request. Runs on the EDT; the model
-     * call runs off it.
-     */
-    private suspend fun linkBrief(hierarchy: ReviewLineChart, briefer: () -> TreeBriefer, from: String, to: String, site: TreeConnectionSite): String =
-        site.brief ?: linkBriefCalls.await(site) {
-            site.brief ?: withContext(Dispatchers.IO) {
-                briefer().link(projectPath(hierarchy, from), projectPath(hierarchy, to), site)
-            }.also { site.brief = it }
-        }
-
-    /**
-     * The link window's briefs: the Tree's link brief, reused or written the same way, and one per occurrence. Each
-     * Summarize action creates its own client, so changed model settings apply to the next action.
-     */
-    private fun connectionBriefing(hierarchy: ReviewLineChart): TreeConnectionBriefing? {
-        val newBriefer = treeBriefer ?: return null
-        return TreeConnectionBriefing {
-            val created by lazy(newBriefer)
-            val briefer = { created }
-            TreeConnectionBriefing.Request(
-                link = { from, to, site ->
-                    val known = site.brief
-                    linkBrief(hierarchy, briefer, from, to, site).also { if (known == null) linkBriefWritten(from, to, it) }
-                },
-                occurrence = { from, to, site, index ->
-                    site.occurrenceBriefs[index] ?: withContext(Dispatchers.IO) {
-                        briefer().occurrence(projectPath(hierarchy, from), projectPath(hierarchy, to), site, index)
-                    }.also { site.occurrenceBriefs[index] = it }
-                },
-            )
-        }
-    }
-
-    /**
-     * Shows a link brief the link window wrote beside its Tree row too: within the Tree's briefs when it shows that
-     * link's, or on its own while the Tree shows the connections of either end.
-     */
-    private fun linkBriefWritten(from: String, to: String, text: String) {
-        val connections = treeConnectionSelection?.takeIf { it.path == from || it.path == to }?.connections
-        val current = treeBriefs?.takeIf { it.requested || it.path == treeConnectionSelection?.path }
-            ?: treeConnectionSelection?.takeIf { connections != null }?.let { TreeBriefs(it.path, file = null) }
-            ?: return
-        fun shows(briefs: Map<String, TreeBrief>, links: Map<String, TreeConnectionSite>?, other: String) =
-            briefs[other] !is TreeBrief.Ready && (other in briefs || !current.requested && links?.containsKey(other) == true)
-        val ready = TreeBrief.Ready(text)
-        val next = when {
-            current.path == to && shows(current.incoming, connections?.incoming, from) ->
-                current.copy(incoming = current.incoming + (from to ready))
-            current.path == from && shows(current.outgoing, connections?.outgoing, to) ->
-                current.copy(outgoing = current.outgoing + (to to ready))
-            else -> return
-        }
-        showTreeBriefs(next)
-    }
-
-    private fun showTreeBriefs(briefs: TreeBriefs?) {
-        treeBriefs = briefs
-        currentTreeBoard?.briefs = briefs
     }
 
     /** Uses the ordinary review fill so other views receive the full summary, including its source references. */
@@ -802,38 +638,9 @@ internal class ChartsCanvasCard(
     }
 
     /** The project-relative path the model's file tools understand for a review [path]. */
-    private fun projectPath(hierarchy: ReviewLineChart, path: String): String {
-        val absolute = hierarchy.source(path)?.absolutePath
+    private fun projectPath(path: String): String {
+        val absolute = chartsContent.value?.connectionSources?.get(path)
         return if (project != null && !absolute.isNullOrBlank()) relativePath(project, absolute) else path
-    }
-
-    private fun toggleTreeFocus(index: TreeFileConnectionIndex, path: String, directory: Boolean, files: List<String>) {
-        treeFocusJob?.cancel()
-        if (treeFocusSelection?.path == path) {
-            showTreeFocus(null)
-            return
-        }
-        showTreeFocus(TreeFocusSelection(path, directory, message = "Resolving linked files…"))
-        treeFocusJob = treeConnectionScope.launch {
-            val selection = try {
-                val links = collectRelatedFiles(files, index.links())
-                if (links == null) TreeFocusSelection(path, directory, message = "No live source available")
-                else TreeFocusSelection(path, directory, links)
-            } catch (e: CancellationException) {
-                if (isActive) showTreeFocus(null)
-                throw e
-            } catch (e: Exception) {
-                if (e is ControlFlowException) throw e
-                LOG.warn("Could not resolve linked files for $path", e)
-                TreeFocusSelection(path, directory, message = "Could not resolve linked files. See the IDE log.")
-            }
-            if (isActive) showTreeFocus(selection)
-        }
-    }
-
-    private fun showTreeFocus(selection: TreeFocusSelection?) {
-        treeFocusSelection = selection
-        currentTreeBoard?.focusSelection = selection
     }
 
     private fun resetTreeConnections() {
@@ -843,16 +650,7 @@ internal class ChartsCanvasCard(
     }
 
     private fun resetTreeSelections() {
-        treeConnectionJob?.cancel()
-        treeConnectionJob = null
-        treeBriefJob?.cancel()
-        treeBriefJob = null
-        treeBriefs = null
-        treeFocusJob?.cancel()
-        treeFocusJob = null
-        treeConnectionSelection = null
-        treeFocusSelection = null
-        currentTreeBoard?.hideConnectionPreview()
+        if (treeLinksLazy.isInitialized()) treeLinks.reset() else currentTreeBoard?.hideConnectionPreview()
     }
 
     private fun metricTabs(metrics: List<LineChartMetric>, selected: LineChartMetric, content: JComponent?) =
@@ -972,16 +770,7 @@ internal class ChartsCanvasCard(
         actions.scope.launch {
             try {
                 val paths = withContext(Dispatchers.IO) { start().find(query) }
-                if (revision != searchRevision) {
-                    view.searchStatus = "The review changed during the search. Send again to search the current files."
-                    return@launch
-                }
-                val found = matchChartPaths(paths, files)
-                view.searchResult = ChartSearchResult(query, paths, found, revision).takeIf { found.isNotEmpty() } ?: view.searchResult
-                view.searchStatus = when {
-                    found.isEmpty() -> "No matching files for “${query.ellipsized(SEARCH_TAB_CHARS)}”."
-                    else -> "${found.size} ${if (found.size == 1) "file" else "files"} found — see the Search tab."
-                }
+                presentation.searchFinished(query, paths, files, revision, searchRevision)
             } catch (e: Exception) {
                 if (e is CancellationException || e is ControlFlowException) throw e
                 LOG.warn("Charts search failed", e)
@@ -992,8 +781,6 @@ internal class ChartsCanvasCard(
             }
         }
     }
-
-    private fun String.ellipsized(max: Int) = if (length <= max) this else take(max - 1) + "…"
 
     /** Rebuilds the card, returning keyboard focus to the chart when it had it. */
     private fun rebuildKeepingFocus() {
@@ -1167,9 +954,7 @@ internal class ChartsCanvasCard(
         const val PADDING = 12
         const val MIN_PREVIEW_HEIGHT = 560
         const val MAX_HEIGHT = 820
-        const val SEARCH_TAB_CHARS = 28
-        const val TREE = "Tree"
-        const val CIRCLES = "Circles"
+        const val SEARCH_TAB_CHARS = ChartsPresentation.SEARCH_TAB_CHARS
         const val MAX_CIRCLES_DIAMETER = 680
         const val BOARD_HEIGHT = 680
     }

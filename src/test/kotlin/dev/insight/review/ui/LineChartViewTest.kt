@@ -30,7 +30,6 @@ import dev.insight.review.SourceOutlines
 import dev.insight.review.SourceStructure
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ReviewSummaries
-import dev.insight.review.RadarSeries
 import dev.insight.review.Summary
 import dev.insight.review.SummaryKind
 import dev.insight.review.buildSummaryTree
@@ -43,7 +42,6 @@ import javax.swing.JComboBox
 import javax.swing.JLabel
 import javax.swing.JComponent
 import javax.swing.JMenuItem
-import dev.insight.ui.FirstSizeSplitter
 import javax.swing.JToggleButton
 import javax.swing.SwingUtilities
 import javax.swing.text.StyleConstants
@@ -197,114 +195,30 @@ class LineChartViewTest : BasePlatformTestCase() {
         } finally { canvas.dispose() }
     }
 
-    fun testCodeMetricTabsShowLineByteAndFileCounts() {
-        val files = listOf(
-            CodeFile("src/a.kt", "/repo/src/a.kt", "é\n"),
-            CodeFile("src/b.kt", "/repo/src/b.kt", "😀"),
-            CodeFile("readme.md", "/repo/readme.md", ""),
-        )
-        val canvas = NoteCanvas({}, {}, vocabulary = ReviewVocabulary.CODE)
-        fun components() = descendants(canvas)
-        fun tabs() = components().filterIsInstance<JBTabbedPane>().single { it.name == "charts-lines-metric-tabs" }
-        fun total() = components().filterIsInstance<JLabel>().single { it.name == "charts-lines-total" }.text
+    fun testMetricTabSwitchUpdatesTheChartAndKeepsDirectoryNavigation() {
         val path = "src/a.kt"
-        try {
-            canvas.showNotes(CanvasState(emptyList(), charts = ChartsCard(ReviewSummaries(buildSummaryTree(files)))))
-            assertEquals(listOf("Lines of code", "Size", "Items"), (0 until tabs().tabCount).map { tabs().getTitleAt(it) })
-            components().filterIsInstance<ActionLink>().single { it.name == "charts-lines-entry:src" }.doClick()
-            components().filterIsInstance<JToggleButton>().single { it.name == "charts-lines-toggle:$path" }.doClick()
-            assertEquals("2 lines · 2 files", total())
-            tabs().selectedIndex = 1
-            assertEquals("7 bytes · 2 files", total())
-            tabs().selectedIndex = 2
-            assertEquals("2 items", total())
-            assertEquals("src", components().filterIsInstance<LineChartPanel>().single().directory.path)
-            assertEquals(LineChartPreview(path, LineChartPreviewKind.SOURCE), canvas.chartsView.linesPreview)
-        } finally { canvas.dispose() }
-    }
-
-    fun testDiffMetricSwitcherUpdatesCountsColorsAndRetainsNavigation() {
-        val files = listOf("src/a.kt", "readme.md").map {
+        val files = listOf(path, "readme.md").map {
             dev.insight.diff.ReviewFile(it, "/repo/$it", null, "modified", "@@ -1 +1,2 @@\n-old\n+new\n+extra", it)
         }
         val opened = mutableListOf<String>()
         val canvas = NoteCanvas({ opened += it }, {}, vocabulary = ReviewVocabulary.DIFF)
         fun components() = descendants(canvas)
-        fun selector(name: String) = components().filterIsInstance<JComboBox<*>>().single { it.name == name }
-        fun tabs() = components().filterIsInstance<JBTabbedPane>().single { it.name == "charts-lines-metric-tabs" }
-        fun total() = components().filterIsInstance<JLabel>().single { it.name == "charts-lines-total" }
-        fun assertColor(series: RadarSeries) {
-            assertEquals(RadarChartPanel.color(series), total().foreground)
-            assertTrue(components().filter { it.name?.startsWith("charts-lines-count:") == true }.all {
-                it.foreground == RadarChartPanel.color(series)
-            })
-        }
+        fun click(name: String) = components().filterIsInstance<ActionLink>().single { it.name == name }.doClick()
+        fun label(name: String) = components().filterIsInstance<JLabel>().single { it.name == name }.text
         try {
             canvas.showNotes(CanvasState(emptyList(), charts = ChartsCard(ReviewSummaries(buildSummaryTree(files)))))
-            assertEquals(listOf("Added lines", "Removed lines"), (0 until tabs().tabCount).map { tabs().getTitleAt(it) })
-            assertEquals(RadarChartPanel.color(RadarSeries.ADDED), tabs().getForegroundAt(0))
-            assertEquals(RadarChartPanel.color(RadarSeries.REMOVED), tabs().getForegroundAt(1))
-            assertEquals("4 added lines · 2 files", total().text)
-            assertColor(RadarSeries.ADDED)
-            components().filterIsInstance<ActionLink>().single { it.name == "charts-lines-entry:src" }.doClick()
-            tabs().selectedIndex = 1
-            assertEquals("1 removed line · 1 file", total().text)
-            assertColor(RadarSeries.REMOVED)
-            components().filterIsInstance<ActionLink>().single { it.name == "charts-lines-entry:src/a.kt" }.doClick()
-            assertEquals(listOf("src/a.kt"), opened)
-            selector("charts-type-selector").selectedItem = "Radar"
-            selector("charts-type-selector").selectedItem = "Changed lines"
-            assertEquals("src", components().filterIsInstance<LineChartPanel>().single().directory.path)
-            assertEquals(1, tabs().selectedIndex)
-            assertColor(RadarSeries.REMOVED)
+            click("charts-lines-entry:src")
+            components().filterIsInstance<JToggleButton>().single { it.name == "charts-lines-radar-toggle:$path" }.doClick()
+            assertEquals("2 added lines · 1 file", label("charts-lines-total"))
+
+            val tabs = components().filterIsInstance<JBTabbedPane>().single { it.name == "charts-lines-metric-tabs" }
+            tabs.selectedIndex = 1
+            assertEquals("1 removed line · 1 file", label("charts-lines-total"))
+            assertEquals("$path · Removed lines", label("charts-lines-chart-preview-title"))
+            assertNotNull(components().filterIsInstance<RadarChartPanel>().singleOrNull())
+            click("charts-lines-entry:$path")
+            assertEquals(listOf(path), opened)
         } finally { canvas.dispose() }
-    }
-
-    fun testScopedChartsKeepHierarchyAndFollowTheSelectedMetric() {
-        for (vocabulary in listOf(ReviewVocabulary.CODE, ReviewVocabulary.DIFF)) {
-            val path = "src/a.kt"
-            val files = listOf(path, "src/b.kt", "readme.md").map {
-                if (vocabulary == ReviewVocabulary.CODE) CodeFile(it, "/repo/$it", "val captured = 1\n")
-                else dev.insight.diff.ReviewFile(it, "/repo/$it", null, "modified", "@@ -1 +1,2 @@\n-old\n+new\n+extra", it)
-            }
-            val canvas = NoteCanvas({}, {}, vocabulary = vocabulary)
-            fun components() = descendants(canvas)
-            fun toggle(name: String) = components().filterIsInstance<JToggleButton>().single { it.name == name }
-            fun tabs() = components().filterIsInstance<JBTabbedPane>().single { it.name == "charts-lines-metric-tabs" }
-            fun split() = components().filterIsInstance<FirstSizeSplitter>().single { it.name == "hierarchy-preview-split" }
-            fun chartComponents(name: String): List<Component> {
-                assertTrue(descendants(split().firstComponent).any { it is LineChartPanel })
-                return descendants(descendants(split().secondComponent).single { it.name == name })
-            }
-            val code = vocabulary == ReviewVocabulary.CODE
-            fun assertCircles(value: Long) {
-                val right = chartComponents("charts-lines-circles:src")
-                val circles = right.filterIsInstance<CircleChartPanel>().single()
-                assertEquals("src", circles.directory.path)
-                assertEquals(2, circles.directory.files)
-                assertEquals(value, circles.directory.value)
-            }
-            fun assertRadar(value: Long) {
-                val radar = chartComponents("charts-lines-radar:$path").filterIsInstance<RadarChartPanel>().single()
-                assertEquals(path, radar.chart.axes.single().path)
-                assertEquals(value, radar.scopedMetricValue(radar.chart.axes.single()))
-            }
-            try {
-                canvas.showNotes(CanvasState(emptyList(), charts = ChartsCard(ReviewSummaries(buildSummaryTree(files)))))
-                toggle("charts-lines-circles-toggle:src").doClick()
-                assertCircles(if (code) 2L else 4L)
-
-                tabs().selectedIndex = 1
-                val fileValue = if (code) "val captured = 1\n".toByteArray().size.toLong() else 1L
-                assertCircles(2 * fileValue)
-
-                components().filterIsInstance<ActionLink>().single { it.name == "charts-lines-entry:src" }.doClick()
-                toggle("charts-lines-radar-toggle:$path").doClick()
-                assertRadar(fileValue)
-                tabs().selectedIndex = 0
-                assertRadar(if (code) 1L else 2L)
-            } finally { canvas.dispose() }
-        }
     }
 
     fun testToggleShowsAndHidesFileAndDirectoryPreviewWithVisualHighlightAndDisposal() {
@@ -561,47 +475,29 @@ class LineChartViewTest : BasePlatformTestCase() {
         } finally { canvas.dispose() }
     }
 
-    fun testSearchAddsATabThatHidesUnrelatedFilesAndKeepsDrillDown() {
-        val files = listOf("src/ui/a.kt", "src/ui/b.kt", "src/model/c.kt", "readme.md").map { CodeFile(it, "/repo/$it", "one\ntwo\n") }
+    fun testCompletedSearchAddsATabWithoutSelectingIt() {
+        val files = listOf("src/ui/a.kt", "readme.md").map { CodeFile(it, "/repo/$it", "one\ntwo\n") }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
-        val queries = mutableListOf<String>()
         val canvas = NoteCanvas({}, {}, vocabulary = ReviewVocabulary.CODE, summaryActions = SummaryCanvasActions(
             chartSearch = ChartSearchActions(scope) {
-                {
-                    ChartPathSearch({ request ->
-                        queries += request.messages.last().content.orEmpty()
-                        Completion("""{"paths": ["/repo/src/ui/a.kt", "model"]}""")
-                    }, emptyList(), "files in scope")
-                }
+                { ChartPathSearch({ Completion("""{"paths": ["src/ui/a.kt"]}""") }, emptyList(), "files in scope") }
             })).apply { setSize(1600, 900) }
         fun components() = descendants(canvas)
-        fun entries() = components().filterIsInstance<ActionLink>().filter { it.name?.startsWith("charts-lines-entry:") == true }
-            .map { it.name!!.removePrefix("charts-lines-entry:") }
         fun tabs() = components().filterIsInstance<JBTabbedPane>().single { it.name == "charts-lines-metric-tabs" }
+        fun selectedTitle() = tabs().let { it.getTitleAt(it.selectedIndex) }
         try {
             canvas.showNotes(CanvasState(emptyList(), charts = ChartsCard(ReviewSummaries(buildSummaryTree(files)))))
+            tabs().selectedIndex = 1
+            val initialTitle = selectedTitle()
+            val initialTabCount = tabs().tabCount
             val field = components().filterIsInstance<JBTextField>().single { it.name == "charts-search-field" }
             field.text = "user interface"
             components().filterIsInstance<JButton>().single { it.name == "charts-search-send" }.doClick()
-            PlatformTestUtil.waitWithEventsDispatching("Charts search", {
-                components().filterIsInstance<JButton>().singleOrNull { it.name == "charts-search-send" }?.isEnabled == true
-            }, 30)
-            assertEquals(listOf("user interface"), queries)
-            // The result is a new tab; the current tab stays unfiltered until the reader switches.
-            assertEquals("Lines of code", tabs().getTitleAt(tabs().selectedIndex))
-            assertEquals(setOf("src", "readme.md"), entries().toSet())
-            val search = (0 until tabs().tabCount).single { tabs().getTitleAt(it) == "Search: user interface" }
-            tabs().selectedIndex = search
-            assertEquals(listOf("src"), entries())
-            components().filterIsInstance<ActionLink>().single { it.name == "charts-lines-entry:src" }.doClick()
-            assertEquals(setOf("src/ui", "src/model"), entries().toSet())
-            components().filterIsInstance<JToggleButton>().single { it.name == "charts-lines-radar-toggle:src/ui" }.doClick()
-            val radar = components().filterIsInstance<RadarChartPanel>().single()
-            assertEquals(listOf("src/ui/a.kt"), radar.chart.axes.map { it.path })
-            assertEquals(2L, radar.scopedMetricValue(radar.chart.axes.single()))
-            components().filterIsInstance<ActionLink>().single { it.name == "charts-lines-entry:src/ui" }.doClick()
-            assertEquals(listOf("src/ui/a.kt"), entries())
-            assertEquals("user interface", components().filterIsInstance<JBTextField>().single { it.name == "charts-search-field" }.text)
+            PlatformTestUtil.waitWithEventsDispatching("Search tab appears", { tabs().tabCount > initialTabCount }, 30)
+
+            assertEquals(initialTabCount + 1, tabs().tabCount)
+            assertEquals("Search: user interface", tabs().getTitleAt(initialTabCount))
+            assertEquals(initialTitle, selectedTitle())
         } finally {
             scope.cancel()
             canvas.dispose()

@@ -1023,9 +1023,7 @@ internal class NoteCanvas(
         if (content == previous) return
         chartsCardBuilder.update(content)
         state = state.copy(charts = content)
-        if (content?.tree != previous?.tree ||
-            chartsView.chart == "Tree" ||
-            (chartsView.chart != "Radar" && chartsView.linesPreview?.kind == LineChartPreviewKind.SUMMARY)) {
+        if (content?.tree != previous?.tree || chartsView.followsContent) {
             refreshCard(CanvasTabKey.Charts)
         }
     }
