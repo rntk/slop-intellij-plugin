@@ -74,6 +74,25 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
         return background { openSymbol(parentId, link.range.first, link.range.last + 1, target) }
     }
 
+    fun testSourceIsAvailableToListenersRegisteredBeforeTheController() {
+        val file = myFixture.configureByText("Flow.java", source)
+        val opened = sessionFile(file)
+        val model = CanvasSessionModel(opened.session)
+        lateinit var canvas: CanvasSessionController
+        val observed = mutableListOf<CanvasSource?>()
+        Disposer.register(testRootDisposable, model.subscribe { change ->
+            if (change is CanvasChange.CardOpened) observed += canvas.source(change.card.id)
+        })
+        canvas = CanvasSessionController(project, file.virtualFile, opened.exploration, opened.root, model)
+        Disposer.register(testRootDisposable, canvas)
+        background { canvas.loadRoot() }
+
+        val entry = canvas.open(CANVAS_ROOT, "entry")
+        assertEquals(entry.id, canvas.open(CANVAS_ROOT, "entry").id)
+        assertEquals(1, observed.size)
+        assertEquals(entry.text, observed.single()?.text)
+    }
+
     fun testDirectoryCanvasLinksRelatedFilesAndKeepsStandaloneFilesOnRestore() {
         val a = myFixture.addFileToProject("scope/A.java", "class A { void run() { B.help(); } }")
         myFixture.addFileToProject("scope/B.java", "class B { static void help() {} }")

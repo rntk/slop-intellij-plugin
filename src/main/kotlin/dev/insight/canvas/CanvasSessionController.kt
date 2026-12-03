@@ -96,20 +96,13 @@ internal class CanvasSessionController(
     @Volatile private var exploration: ProgressiveSchematic = exploration
     @Volatile private var rootNode: Int? = rootNode
     private val sources = ConcurrentHashMap<String, CanvasSource>()
-    /** The source of the card being opened; the model's listener takes it once the card has an id. */
-    private var opening: CanvasSource? = null
     private val pendingDirectory = mutableListOf<VirtualFile>()
 
     val pendingDirectoryCount: Int get() = pendingDirectory.size
     val pendingLinkedFiles: List<CanvasPendingFile> get() = model.session.pendingFiles
 
-    // Subscribed first, so views listening to the model find each new card's source.
     private val subscription = model.subscribe { change ->
-        when (change) {
-            is CanvasChange.CardOpened -> opening?.let { sources[change.card.id] = it }.also { opening = null }
-            is CanvasChange.CardsRemoved -> change.ids.forEach(sources::remove)
-            else -> Unit
-        }
+        if (change is CanvasChange.CardsRemoved) change.ids.forEach(sources::remove)
     }
 
     fun node(id: Int): CallGraphNode? = exploration.result.graph.nodes.getOrNull(id)
@@ -496,8 +489,9 @@ internal class CanvasSessionController(
         return withContext(Dispatchers.EDT) {
             model.findOpen(parentId, CardKind.SYMBOL, anchor, built.second)?.let { return@withContext it }
             checkNotNull(source(parentId)) { "The card to open from was closed." }
-            open(built.first) { model.open(parentId, CardKind.SYMBOL, anchor, it.path, it.firstLine, it.text, built.second,
-                openedBy = openedBy) }
+            val shown = built.first
+            model.open(parentId, CardKind.SYMBOL, anchor, shown.path, shown.firstLine, shown.text, built.second,
+                openedBy = openedBy) { sources[it.id] = shown }
         }
     }
 
@@ -511,7 +505,8 @@ internal class CanvasSessionController(
         val anchor = cardAnchor(parent.text, from, to, parent.firstLine)
         model.findOpen(parentId, CardKind.SELECTION, anchor, null)?.let { return it }
         val source = CanvasSource(text, linksInSlice(parent.links, from, to), anchor.line, parent.path, parent.file)
-        return open(source) { model.open(parentId, CardKind.SELECTION, anchor, it.path, it.firstLine, it.text, openedBy = openedBy) }
+        return model.open(parentId, CardKind.SELECTION, anchor, source.path, source.firstLine, source.text,
+            openedBy = openedBy) { sources[it.id] = source }
     }
 
     /** Attaches any local file, including files outside the project and languages absent from the graph. */
@@ -531,7 +526,7 @@ internal class CanvasSessionController(
         val path = relative(file.path).orEmpty()
         val shown = CanvasSource(content.text, emptyList(), 0, path, file, notice = attachmentNotice(content.attachment))
         return withContext(Dispatchers.EDT) {
-            open(shown) { model.attach(parentId, path, content.text, content.attachment, content.truncated) }
+            model.attach(parentId, path, content.text, content.attachment, content.truncated) { sources[it.id] = shown }
         }
     }
 
@@ -552,8 +547,8 @@ internal class CanvasSessionController(
         return withContext(Dispatchers.EDT) {
             model.findOpen(parentId, CardKind.SYMBOL, anchor, ref)?.let { return@withContext it }
             checkNotNull(source(parentId)) { "The card to open from was closed." }
-            open(shown) { model.open(parentId, CardKind.SYMBOL, anchor, path, it.firstLine, it.text, ref, wholeFile = true,
-                openedBy = openedBy) }
+            model.open(parentId, CardKind.SYMBOL, anchor, path, shown.firstLine, shown.text, ref, wholeFile = true,
+                openedBy = openedBy) { sources[it.id] = shown }
         }
     }
 
@@ -707,7 +702,7 @@ internal class CanvasSessionController(
                 LOG.warn("Could not restore canvas card ${card.title} of ${model.session.rootPath}", e)
                 savedSuspending(card, "Could not resolve this card again: ${e.message ?: e.javaClass.simpleName}.")
             }
-            sources[card.id] = restored
+            if (model.card(card.id) != null) sources[card.id] = restored
         }
     }
 
@@ -803,15 +798,6 @@ internal class CanvasSessionController(
 
     private suspend fun savedSuspending(card: CanvasCard, notice: String) =
         CanvasSource(card.text, emptyList(), card.firstLine, card.filePath, findFileSuspending(card.filePath), notice = notice)
-
-    private fun open(source: CanvasSource, open: (CanvasSource) -> CanvasCard): CanvasCard {
-        opening = source
-        try {
-            return open(source)
-        } finally {
-            opening = null
-        }
-    }
 
     override fun dispose() {
         subscription.dispose()

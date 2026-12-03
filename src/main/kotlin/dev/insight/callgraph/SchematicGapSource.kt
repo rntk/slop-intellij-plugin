@@ -24,8 +24,8 @@ internal fun schematicGapSource(project: Project, file: VirtualFile, firstLine: 
     val psi = checkNotNull(PsiManager.getInstance(project).findFile(file)) { "Source is unavailable" }
     val document = checkNotNull(PsiDocumentManager.getInstance(project).getDocument(psi)) { "Source is unavailable" }
     val lines = document.text.split('\n')
-    check(lines.drop(firstLine).take(shown.size) == shown) {
-        "Source changed. Refresh the canvas to summarize its gaps."
+    if (lines.drop(firstLine).take(shown.size) != shown) {
+        throw StaleSchematicException("Source changed. Refresh the canvas to summarize its gaps.")
     }
     val start = document.getLineStartOffset(unit.first)
     val end = document.getLineEndOffset(unit.last)

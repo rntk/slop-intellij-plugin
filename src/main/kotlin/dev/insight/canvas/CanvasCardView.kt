@@ -2,13 +2,8 @@ package dev.insight.canvas
 
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
-import com.intellij.openapi.application.EDT
-import com.intellij.openapi.diagnostic.ControlFlowException
-import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
-import com.intellij.platform.ide.progress.withBackgroundProgress
-import dev.insight.core.withTextProgress
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.ActionLink
 import com.intellij.util.ui.JBUI
@@ -34,12 +29,7 @@ import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /** What a card needs from the canvas it sits on. */
 internal interface CanvasCardHost {
@@ -194,7 +184,11 @@ internal class CanvasCardView(
     private val summaryText = host.linkedSummaryText(initial.id)
     private val summaryStatus = host.zoomFont(JLabel().apply { foreground = UIUtil.getContextHelpForeground() })
     private val summaryRetry = host.zoomFont(ActionLink("Summarize") { requestSummary() })
-    private var summaryJob: Job? = null
+    private val workflows = CanvasCardWorkflows(
+        id, host.model, host.scope, source = { host.controller.source(id) },
+        summarize = { summarizeCanvasCard(host.project, host.services, it) },
+        findUsages = { host.controller.findUsages(it) },
+    )
     private var renderedSummaryPending = false
     private val summary = CanvasFoldSection(host, id, CardSection.SUMMARY, "Summary", JPanel(StackLayout { scaled(2) }).apply {
         isOpaque = false
@@ -236,8 +230,6 @@ internal class CanvasCardView(
         foreground = ACCENT
         isVisible = card.openedBy == CardOpenedBy.LLM
     }, JBUI.Fonts.smallFont().deriveFont(Font.BOLD))
-    private var usageSearch: Job? = null
-    private var usagesLoaded = false
     internal val usages = JPanel(StackLayout { scaled(2) }).apply {
         name = "canvas-usages"
         isOpaque = false
@@ -287,7 +279,7 @@ internal class CanvasCardView(
         host.zoomFont(metaLabel, labelFont)
         host.zoomFont(summaryStatus, labelFont)
         metaLabel.foreground = UIUtil.getContextHelpForeground()
-        summaryStatus.foreground = if (card.summaryError != null && summaryJob?.isActive != true) NOTICE else UIUtil.getContextHelpForeground()
+        summaryStatus.foreground = if (card.summaryError != null && !workflows.summarizing) NOTICE else UIUtil.getContextHelpForeground()
         updateBorder()
         revalidate()
         repaint()
@@ -297,9 +289,9 @@ internal class CanvasCardView(
     fun menuActions(): List<CanvasCardAction> = buildList {
         val what = if (isRoot) card.rootKind else "card"
         if (isRoot) add(CanvasCardAction("canvas-summarize", summaryRetry.text, InsightBundle.message("canvas.card.summarize.description", what),
-            enabled = summaryJob?.isActive != true && summarizedText().isNotBlank()) { requestSummary() })
+            enabled = !workflows.summarizing && summarizedText().isNotBlank()) { requestSummary() })
         if (canFindUsages) add(CanvasCardAction("canvas-find-usages", usagesLabel(), InsightBundle.message("canvas.card.find.usages.description"),
-            enabled = usageSearch?.isActive != true) { showUsages() })
+            enabled = !workflows.searchingUsages) { showUsages() })
         if (canExpand) add(CanvasCardAction("canvas-expand", InsightBundle.message("canvas.card.expand"), InsightBundle.message("canvas.card.expand.description")) {
             host.expandToFile(id)
         })
@@ -324,10 +316,10 @@ internal class CanvasCardView(
     }
 
     /** The text a summary is written from: the card's snapshot, or the root file's source, which is not saved. */
-    private fun summarizedText(): String = if (isRoot) source?.text.orEmpty() else card.text
+    private fun summarizedText(): String = canvasCardSummaryText(card, source)
 
     private fun usagesLabel() = when {
-        usagesLoaded -> if (usages.isVisible) InsightBundle.message("canvas.card.usages.hide") else InsightBundle.message("canvas.card.usages.show")
+        workflows.usagesLoaded -> if (usages.isVisible) InsightBundle.message("canvas.card.usages.hide") else InsightBundle.message("canvas.card.usages.show")
         usages.isVisible -> InsightBundle.message("canvas.card.usages.retry")
         else -> InsightBundle.message("canvas.card.usages.find")
     }
@@ -335,7 +327,7 @@ internal class CanvasCardView(
     /** Shows [next], the card's state in the model. */
     fun update(next: CanvasCard) {
         // The input already shows a typed draft; keystrokes need no card refresh or canvas layout.
-        val draftOnly = rendered && host.controller.source(id) === source && renderedSummaryPending == (summaryJob?.isActive == true) &&
+        val draftOnly = rendered && host.controller.source(id) === source && renderedSummaryPending == workflows.summarizing &&
             card.activeChatId == next.activeChatId &&
             card.copy(chats = next.chats) == next && card.chats.size == next.chats.size &&
             card.chats.zip(next.chats).all { (a, b) -> a.copy(draft = b.draft) == b }
@@ -345,11 +337,7 @@ internal class CanvasCardView(
         val fresh = host.controller.source(id)
         val sourceChanged = fresh !== source
         if (sourceChanged) {
-            summaryJob?.cancel()
-            summaryJob = null
-            usageSearch?.cancel()
-            usageSearch = null
-            usagesLoaded = false
+            workflows.reset()
             usages.removeAll()
             usages.isVisible = false
             sourcePane?.let(Disposer::dispose)
@@ -400,7 +388,7 @@ internal class CanvasCardView(
         sourcePane?.isVisible = CardSection.SOURCE !in next.folded
         hibernatedPlaceholder.isVisible = CardSection.SOURCE !in next.folded
         sourceSection.title.text = canvasSourceTitle(shown)
-        val pending = summaryJob?.isActive == true
+        val pending = workflows.summarizing
         renderedSummaryPending = pending
         summaryText.markdown = next.summary.orEmpty()
         summaryText.isVisible = next.summary != null
@@ -434,52 +422,9 @@ internal class CanvasCardView(
 
     /** Asks for the summary, only on request and never when a card opens; the result is saved in the model. */
     fun requestSummary() {
-        val current = host.model.card(id) ?: return
-        val summarized = if (isRoot) summarizedText() else current.text
-        if (summaryJob?.isActive == true || summarized.isBlank()) return
-        val input = if (isRoot) CanvasSummaryInput(CardKind.SYMBOL, current.title, current.filePath, source?.firstLine ?: 0, summarized,
-            symbolKind = current.rootKind.uppercase(), language = host.controller.rootFile.fileType.displayName)
-        else CanvasSummaryInput.of(current, host.model.session.rootPath, host.model.chain(id), language())
-        val requestedSource = source
-        val symbolSummaries = host.services.symbolSummaries
-        val declaration = requestedSource?.takeIf { current.kind == CardKind.SYMBOL && !current.wholeFile }?.let {
-            it.summarySpan?.summarySource(it.path, it.text)
-        }
-        summaryJob = host.scope.launch(Dispatchers.EDT) {
-            try {
-                val text = withBackgroundProgress(host.project, "Summarizing ${current.title}") {
-                    withTextProgress { report ->
-                        withContext(Dispatchers.Default) {
-                            if (declaration != null && symbolSummaries != null) {
-                                symbolSummaries.summarize(declaration, host.services.complete,
-                                    refresh = current.summary != null || current.summaryError != null, report)
-                            } else {
-                                val complete = withContext(Dispatchers.IO) { host.services.complete() }
-                                CanvasSummarizer(complete, tools = host.services.summaryTools(),
-                                    maxContextChars = host.services.maxContextChars()).summarize(input, report)
-                            }
-                        }
-                    }
-                }
-                host.model.setSummary(id, text)
-            } catch (e: CanvasSummaryException) {
-                LOG.info("Canvas card summary failed: ${e.message}", e.cause)
-                host.model.setSummary(id, null, e.message)
-            } catch (e: Throwable) {
-                if (e is CancellationException || e is ControlFlowException) throw e
-                LOG.warn("Canvas card summary failed", e)
-                host.model.setSummary(id, null, "The summary failed: ${e.message ?: e.javaClass.simpleName}. See the IDE log.")
-            } finally {
-                if (source === requestedSource) {
-                    summaryJob = null
-                    host.model.card(id)?.let(::update)
-                }
-            }
-        }
-        update(current)
+        val rootLanguage = if (isRoot) host.controller.rootFile.fileType.displayName else null
+        workflows.requestSummary(rootLanguage, ::update)
     }
-
-    private fun language(): String? = source?.file?.fileType?.displayName?.takeIf { it.isNotBlank() }
 
     /** Asks the card's selected chat [text]. */
     internal fun send(text: String) = chat.send(text)
@@ -488,7 +433,7 @@ internal class CanvasCardView(
     val chatBusy: Boolean get() = chat.replying
 
     /** Whether any background work or active drag prevents safely hibernating this card's editor. */
-    val busy: Boolean get() = chatBusy || summaryJob?.isActive == true || usageSearch?.isActive == true || resizing
+    val busy: Boolean get() = chatBusy || workflows.summarizing || workflows.searchingUsages || resizing
 
     /** Whether this card can release its heavy `EditorEx` viewer when off-screen. */
     val canHibernate: Boolean
@@ -681,67 +626,60 @@ internal class CanvasCardView(
     /** Searches the project for references to this card's symbol, or toggles the loaded usage list. */
     fun showUsages() {
         val target = source?.node?.takeIf { canFindUsages } ?: return
-        if (usageSearch?.isActive == true) return
-        if (usagesLoaded) {
+        if (workflows.searchingUsages) return
+        if (workflows.usagesLoaded) {
             usages.isVisible = !usages.isVisible
-            revalidate()
-            repaint()
-            host.cardResized()
+            updateUsagesLayout()
             return
         }
-        val requestedSource = source
-        usageSearch = host.scope.launch(Dispatchers.EDT) {
-            try {
-                val found = host.controller.findUsages(target)
-                if (source !== requestedSource) return@launch
-                usages.removeAll()
-                usages.isVisible = true
-                usages.add(JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0)).apply {
-                    isOpaque = false
-                    add(host.zoomFont(JLabel(
-                        if (found.usages.isEmpty()) "No project usages found."
-                        else canvasUsedByTitle(found)
-                    ).apply { foreground = UIUtil.getContextHelpForeground() }))
-                    add(host.zoomFont(ActionLink("Hide") { showUsages() }.apply { name = "canvas-hide-usages" }))
-                })
-                canvasUsageFiles(found.usages).forEach { file ->
-                    usages.add(JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
-                        name = "canvas-usage-file"
-                        isOpaque = false
-                        border = JBUI.Borders.empty(1, 4, 1, 0)
-                        add(host.zoomFont(ActionLink("${file.fileName} (${file.usages.size})") {
-                            host.openUsageFile(id, file, found.targetName)
-                        }.apply {
-                            toolTipText = "Open ${file.path} with its usage sites listed on the card"
-                        }))
-                        add(host.zoomFont(JLabel(file.detail + file.directory.takeIf { it.isNotEmpty() }?.let { " · $it" }.orEmpty()).apply {
-                            foreground = UIUtil.getContextHelpForeground()
-                        }))
-                    })
-                }
-                if (found.truncated) {
-                    usages.add(host.zoomFont(JLabel("More usages exist; showing ${found.usages.size} sites.").apply {
-                        foreground = UIUtil.getContextHelpForeground()
-                    }))
-                }
-                usagesLoaded = true
-            } catch (e: Throwable) {
-                if (e is CancellationException || e is ControlFlowException) throw e
-                LOG.warn("Unable to find canvas usages", e)
-                usages.removeAll()
-                usages.isVisible = true
-                usages.add(host.zoomFont(JLabel("Unable to find usages: ${e.message ?: e.javaClass.simpleName}").apply {
-                    foreground = NOTICE
-                }))
-            } finally {
-                if (source === requestedSource) {
-                    usageSearch = null
-                    revalidate()
-                    repaint()
-                    host.cardResized()
-                }
-            }
+        workflows.searchUsages(target, ::renderUsages, ::updateUsagesLayout)
+    }
+
+    private fun renderUsages(result: Result<CanvasUsageSearch>) {
+        usages.removeAll()
+        usages.isVisible = true
+        val failure = result.exceptionOrNull()
+        if (failure != null) {
+            usages.add(host.zoomFont(JLabel("Unable to find usages: ${failure.message ?: failure.javaClass.simpleName}").apply {
+                foreground = NOTICE
+            }))
+            return
         }
+        val found = result.getOrThrow()
+        usages.add(JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0)).apply {
+            isOpaque = false
+            add(host.zoomFont(JLabel(
+                if (found.usages.isEmpty()) "No project usages found."
+                else canvasUsedByTitle(found)
+            ).apply { foreground = UIUtil.getContextHelpForeground() }))
+            add(host.zoomFont(ActionLink("Hide") { showUsages() }.apply { name = "canvas-hide-usages" }))
+        })
+        canvasUsageFiles(found.usages).forEach { file ->
+            usages.add(JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
+                name = "canvas-usage-file"
+                isOpaque = false
+                border = JBUI.Borders.empty(1, 4, 1, 0)
+                add(host.zoomFont(ActionLink("${file.fileName} (${file.usages.size})") {
+                    host.openUsageFile(id, file, found.targetName)
+                }.apply {
+                    toolTipText = "Open ${file.path} with its usage sites listed on the card"
+                }))
+                add(host.zoomFont(JLabel(file.detail + file.directory.takeIf { it.isNotEmpty() }?.let { " · $it" }.orEmpty()).apply {
+                    foreground = UIUtil.getContextHelpForeground()
+                }))
+            })
+        }
+        if (found.truncated) {
+            usages.add(host.zoomFont(JLabel("More usages exist; showing ${found.usages.size} sites.").apply {
+                foreground = UIUtil.getContextHelpForeground()
+            }))
+        }
+    }
+
+    private fun updateUsagesLayout() {
+        revalidate()
+        repaint()
+        host.cardResized()
     }
 
     /** The size the card is shown at: the one being dragged to while resizing, else the saved one. */
@@ -860,8 +798,7 @@ internal class CanvasCardView(
     fun headerMiddle(): Int = (components.firstOrNull()?.let { it.y + it.height / 2 } ?: scaled(12))
 
     override fun dispose() {
-        summaryJob?.cancel()
-        usageSearch?.cancel()
+        workflows.reset()
         Disposer.dispose(chat)
         sourcePane?.let(Disposer::dispose)
         diffPane?.let(Disposer::dispose)
@@ -877,7 +814,6 @@ internal class CanvasCardView(
     }
 
     private companion object {
-        val LOG = logger<CanvasCardView>()
         val NOTICE = JBColor(Color(160, 95, 20), Color(214, 165, 90))
         val ACCENT = JBColor(Color(76, 112, 220), Color(110, 150, 240))
 

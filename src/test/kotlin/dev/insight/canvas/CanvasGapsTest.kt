@@ -1,6 +1,9 @@
 package dev.insight.canvas
 
+import dev.insight.callgraph.GapSource
 import dev.insight.callgraph.GapUnit
+import dev.insight.callgraph.StaleSchematicException
+import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -26,6 +29,30 @@ class CanvasGapsTest {
         val summarized = GapSummary(12, 12, source.gapHash(12, 12)!!, "Sets x.")
         assertEquals(listOf(GapUnit(10, 10)), source.unsummarizedGaps(listOf(summarized)))
         assertEquals(listOf(GapUnit(10, 10), GapUnit(12, 12)), source.unsummarizedGaps(listOf(summarized.copy(hash = 0))))
+    }
+
+    @Test
+    fun `batch preserves earlier summaries and stops reading when the source changes`() = runBlockingWithTimeout {
+        val read = mutableListOf<Int>()
+        val published = mutableListOf<GapSummary>()
+        val units = listOf(GapUnit(10, 10), GapUnit(12, 12), GapUnit(13, 13))
+        val workflow = CanvasGapSummaries(
+            read = { unit ->
+                read += unit.first
+                if (unit.first == 12) throw StaleSchematicException("Source changed.")
+                GapSource(source.path, source.text.lines(), "")
+            },
+            summarize = { _, _ -> " Explains the import. " },
+            isCurrent = { true },
+            publish = { published += it },
+            onFailure = {},
+        )
+
+        val result = workflow.run(source, units) { _, _ -> }
+
+        assertEquals(listOf(10, 12), read)
+        assertEquals(listOf(GapSummary(10, 10, source.gapHash(10, 10)!!, "Explains the import.")), published)
+        assertEquals(CanvasGapSummaries.Result(2, "Source changed."), result)
     }
 
     @Test

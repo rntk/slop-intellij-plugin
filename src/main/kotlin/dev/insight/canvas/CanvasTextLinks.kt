@@ -88,3 +88,30 @@ internal fun canvasTextAnchor(parentText: String, name: String?): IntRange? {
     if (name.isNullOrBlank()) return null
     return Regex("(?<![\\w$])${Regex.escape(name)}(?![\\w$])").find(parentText)?.range
 }
+
+/** What each card shows, for leading text links to cards already on the canvas. */
+internal fun canvasShownSpans(
+    session: CanvasSession,
+    source: (String) -> CanvasSource?,
+    canvasPath: (String) -> String,
+): List<CanvasShownSpan> {
+    val columns = HashMap<String, Pair<Int, Int>>()
+    // A selection's columns follow from its offsets in its parent's text, and that parent may be a selection too.
+    fun selectionColumns(card: CanvasCard): Pair<Int, Int>? {
+        if (card.kind != CardKind.SELECTION) return null
+        columns[card.id]?.let { return it }
+        val parentId = card.parentId ?: return null
+        val parentText = source(parentId)?.text ?: return null
+        val parentStart = session.card(parentId)?.let(::selectionColumns)?.first ?: 0
+        return canvasSelectionColumns(parentText, parentStart, card.anchor).also { columns[card.id] = it }
+    }
+    return session.cards.filterNot { it.isDirectoryRoot }.map { card ->
+        val live = source(card.id)
+        val first = live?.firstLine ?: card.firstLine
+        val last = first + (live?.text ?: card.text).count { it == '\n' }
+        val selected = selectionColumns(card)
+        CanvasShownSpan(card.id, canvasPath(card.filePath), first..last,
+            whole = card.kind == CardKind.ROOT || card.kind == CardKind.ATTACHMENT || card.wholeFile,
+            startColumn = selected?.first ?: 0, endColumn = selected?.second)
+    }
+}

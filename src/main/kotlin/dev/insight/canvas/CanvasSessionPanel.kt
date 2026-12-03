@@ -103,6 +103,7 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
@@ -150,8 +151,8 @@ internal class CanvasSessionPanel(
     /** Every card's view, the root card's first, once the root file is shown. */
     private val views = LinkedHashMap<String, CanvasCardView>()
     internal val cardViews: Map<String, CanvasCardView> get() = views
-    /** Currently loaded card ids (root-closed subset when a large graph is chunked). */
-    private val loadedIds = LinkedHashSet<String>()
+    private val presentation = CanvasSessionPresentation(model, loadChunk)
+    private val loading = CanvasSessionLoading(model, controller, presentation, directory, loadChunk, ::requestSave)
     /** Inline continuation stubs by synthetic `more:<parentId>` id. */
     private val moreViews = LinkedHashMap<String, CanvasMoreCard>()
     internal val moreCards: Map<String, CanvasMoreCard> get() = moreViews
@@ -165,7 +166,7 @@ internal class CanvasSessionPanel(
     /** Each card's anchor, in its parent's y, as last laid out; arrows start there. */
     private val anchorYs = HashMap<String, Int>()
     private var message: JComponent? = null
-    private var revealed: String? = null
+    private val revealed: String? get() = presentation.revealedId
 
     private val content = Canvas()
     internal val canvas: JComponent get() = content
@@ -273,15 +274,10 @@ internal class CanvasSessionPanel(
         })
     }
 
-    /** The card the reader is on, which the trail leads to. */
-    private var current: String = CANVAS_ROOT
-    /** Whether card [focusedId] owns keyboard and wheel navigation. */
-    private var cardFocused = false
-    private var focusedId: String? = null
+    private val focusedId: String? get() = presentation.focusedId
+    private val cardFocused: Boolean get() = focusedId != null
     internal val hasFocusedCard: Boolean get() = cardFocused
-    internal val focusedCard: String? get() = if (cardFocused) focusedId else null
-    /** The root-first ids of [current]'s chain, as last shown, so the trail can step back when a card closes. */
-    private var trail: List<String> = listOf(CANVAS_ROOT)
+    internal val focusedCard: String? get() = focusedId
     private val breadcrumbs = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
         name = "canvas-breadcrumbs"
         isOpaque = false
@@ -299,7 +295,7 @@ internal class CanvasSessionPanel(
     private val gapJobs = HashMap<String, Job>()
 
     /** The trail from the root file to the current card, as its crumbs read: the file name, then each card's title. */
-    internal val trailTitles: List<String> get() = trail.mapNotNull { model.card(it)?.title }
+    internal val trailTitles: List<String> get() = presentation.trail.mapNotNull { model.card(it)?.title }
 
     override val diffs: Map<String, String> get() = file.currentDiffs
 
@@ -362,23 +358,13 @@ internal class CanvasSessionPanel(
         showMessage("Reading ${file.source.name}…")
         scope.launch(Dispatchers.EDT) {
             try {
-                val root = controller.loadRoot()
-                loadedIds.clear()
-                if (directory && !model.session.directoryInitialized) {
-                    showMessage("Finding connections in ${file.source.name}…")
-                    controller.initializeDirectory(loadChunk) { index, count -> showMessage("Opening file $index of $count…") }
-                    loadedIds.addAll(model.cards.map { it.id })
-                    if (persist) autosave?.request(model.session)
-                } else if (model.cards.size > 1) {
-                    loadedIds.addAll(selectInitialLoadedCards(model.cards, loadChunk))
-                    controller.restore(loadedIds) { index, count -> showMessage("Restoring card $index of $count…") }
-                    if (persist && model.session.pendingFiles.isNotEmpty()) autosave?.request(model.session)
-                } else {
-                    loadedIds += CANVAS_ROOT
-                    if (persist && model.session.pendingFiles.isNotEmpty()) autosave?.request(model.session)
-                }
+                val root = loading.load(
+                    onDirectory = { showMessage("Finding connections in ${file.source.name}…") },
+                    onCard = { index, count -> showMessage("Restoring card $index of $count…") },
+                    onFile = { index, count -> showMessage("Opening file $index of $count…") },
+                )
                 showMessage(null)
-                model.cards.filter { it.id in loadedIds }.forEach { card ->
+                presentation.loadedCards.forEach { card ->
                     addView(card, materialize = activeEditorCount() < activeEditorLimit)
                 }
                 syncContinuationControls()
@@ -428,13 +414,12 @@ internal class CanvasSessionPanel(
         hideSelectionButton()
         ready = false
         refreshButton.isEnabled = false
-        val targetIds = loadedIds.toSet()
         return scope.launch(Dispatchers.EDT) {
             showStatus("Reading ${file.source.name} again…")
             var problem: String? = null
             try {
                 // The views pick up the fresh sources, the root file's included, as they resync.
-                controller.refresh(targetIds) { index, count -> showStatus("Refreshing card $index of $count…") }
+                loading.refresh { index, count -> showStatus("Refreshing card $index of $count…") }
             } catch (e: Throwable) {
                 if (e is CancellationException || e is ControlFlowException) throw e
                 LOG.warn("Unable to refresh canvas session of ${file.rootPath}", e)
@@ -452,19 +437,17 @@ internal class CanvasSessionPanel(
 
     /** Brings the views in line with the loaded subset and the controller's sources after changes made while not [ready]. */
     private fun resyncViews() {
-        loadedIds.retainAll { model.card(it) != null }
-        views.keys.filter { it !in loadedIds }.forEach { id ->
+        presentation.reconcile()
+        views.keys.filter { it !in presentation.loadedIds }.forEach { id ->
             views.remove(id)?.let { view ->
                 content.remove(view)
                 Disposer.dispose(view)
             }
             anchorYs.remove(id)
         }
-        model.cards.filter { it.id in loadedIds }.forEach { card ->
+        presentation.loadedCards.forEach { card ->
             views[card.id]?.update(card) ?: addView(card, materialize = activeEditorCount() < activeEditorLimit)
         }
-        if (cardFocused && focusedId !in views) setCardFocus(false)
-        if (model.card(current) == null) current = trail.lastOrNull { model.card(it) != null } ?: CANVAS_ROOT
         refreshTrail()
         syncContinuationControls()
         refreshAnchors()
@@ -474,12 +457,16 @@ internal class CanvasSessionPanel(
         content.repaint()
     }
 
-    private fun changed(change: CanvasChange) {
+    private fun requestSave() {
         if (persist) autosave?.request(model.session)
+    }
+
+    private fun changed(change: CanvasChange) {
+        requestSave()
         if (!ready) return
         when (change) {
             is CanvasChange.CardOpened -> {
-                loadedIds += change.card.id
+                if (presentation.accept(listOf(change.card)).isEmpty()) return
                 content.entering.add(change.card.id)
                 addView(change.card, materialize = true)
                 showStatus("")
@@ -487,14 +474,14 @@ internal class CanvasSessionPanel(
                 if (views.size > activeEditorLimit) viewportSync.restart()
             }
             is CanvasChange.CardsOpened -> {
-                mountLoadedCards(change.cards)
+                mountLoadedCards(presentation.accept(change.cards))
                 showStatus("")
                 syncContinuationControls()
                 content.validate()
                 reconcileActiveEditors()
             }
             is CanvasChange.CardsRemoved -> {
-                loadedIds.removeAll(change.ids)
+                presentation.reconcile()
                 change.ids.forEach { id ->
                     views.remove(id)?.let { view ->
                         content.remove(view)
@@ -504,9 +491,6 @@ internal class CanvasSessionPanel(
                     anchorYs.remove(id)
                     gapJobs.remove(id)?.cancel()
                 }
-                if (cardFocused && focusedId in change.ids) setCardFocus(false)
-                // The trail steps back to the nearest card left open.
-                if (current in change.ids) current = trail.lastOrNull { it !in change.ids } ?: CANVAS_ROOT
                 refreshTrail()
                 syncContinuationControls()
             }
@@ -516,7 +500,7 @@ internal class CanvasSessionPanel(
                 val titleChanged = view.card.title != change.card.title
                 view.update(change.card)
                 if (anchorsChanged) refreshAnchors()
-                if (titleChanged && change.card.id in trail) refreshTrail()
+                if (titleChanged && change.card.id in presentation.trail) refreshTrail()
             }
             else -> return
         }
@@ -538,38 +522,22 @@ internal class CanvasSessionPanel(
     /** Loads the next chunk of deferred cards or pending files (scoped to [branchParentId] when specified). */
     internal fun loadMore(branchParentId: String? = null): Job? {
         if (disposed || !ready || loadMoreJob?.isActive == true) return null
-        lateinit var launched: Job
-        launched = scope.launch(Dispatchers.EDT) {
+        val launched = scope.launch(Dispatchers.EDT, start = CoroutineStart.LAZY) {
             var problem: String? = null
             try {
-                val deferred = selectNextLoadedCards(model.cards, loadedIds, loadChunk, branchParentId)
-                if (deferred.isNotEmpty()) {
-                    controller.restoreCards(deferred) { index, count -> showStatus("Loading card $index of $count…") }
-                    if (!disposed) mountLoadedCards(deferred)
-                }
-                val left = loadChunk - deferred.size
-                if (left > 0 && !disposed) {
-                    if (directory && controller.pendingDirectoryCount > 0 &&
-                        (branchParentId == null || branchParentId == CANVAS_ROOT)) {
-                        controller.loadMoreDirectoryFiles(left) { index, count ->
-                            showStatus("Opening file $index of $count…")
-                        }
-                        if (persist) autosave?.request(model.session)
-                    } else if (controller.pendingLinkedFiles.isNotEmpty()) {
-                        val result = controller.loadMorePendingFiles(left, branchParentId, loadedIds) { index, count ->
-                            showStatus("Opening file $index of $count…")
-                        }
-                        if (persist) autosave?.request(model.session)
-                        problem = formatPendingLoadNotice(result)
-                    }
-                }
+                problem = loading.loadMore(
+                    branchParentId,
+                    onCard = { index, count -> showStatus("Loading card $index of $count…") },
+                    onFile = { index, count -> showStatus("Opening file $index of $count…") },
+                    mount = { mountLoadedCards(it) },
+                )
             } catch (e: Throwable) {
                 if (e is CancellationException || e is ControlFlowException) throw e
                 LOG.warn("Unable to load more canvas cards of ${file.rootPath}", e)
                 problem = "Could not load more: ${e.message ?: e.javaClass.simpleName}"
             } finally {
-                if (!disposed) {
-                    if (loadMoreJob === launched) loadMoreJob = null
+                if (!disposed && loadMoreJob === coroutineContext[Job]) {
+                    loadMoreJob = null
                     showStatus(problem.orEmpty())
                     syncContinuationControls()
                     refreshAnchors()
@@ -581,26 +549,29 @@ internal class CanvasSessionPanel(
             }
         }
         loadMoreJob = launched
+        launched.start()
         syncContinuationControls()
         return launched
     }
 
     /** Loads [cardId] and its unloaded ancestor chain on demand, and ensures its editor is materialized. */
     internal suspend fun ensureCardLoaded(cardId: String): Boolean = withContext(Dispatchers.EDT) {
+        // Not gated on [ready]: loadChain waits on the restore lock, so a card opened during a refresh loads after it.
         if (disposed) return@withContext false
         loadMoreJob?.join()
         if (disposed) return@withContext false
-        if (cardId in loadedIds && cardId in views) {
-            views[cardId]?.materializeSource()
+        views[cardId]?.let {
+            it.materializeSource()
             return@withContext true
         }
         if (model.card(cardId) == null) return@withContext false
-        val chain = selectChainToLoad(model.cards, loadedIds, cardId)
-        if (chain.isEmpty()) return@withContext cardId in views
-        showStatus("Loading ${chain.last().title}…")
-        controller.restoreCards(chain) { index, count -> showStatus("Loading card $index of $count…") }
+        loading.loadChain(
+            cardId,
+            onStart = { showStatus("Loading ${it.title}…") },
+            onCard = { index, count -> showStatus("Loading card $index of $count…") },
+            mount = { mountLoadedCards(it, forceMaterializeId = cardId) },
+        )
         if (disposed) return@withContext false
-        mountLoadedCards(chain, forceMaterializeId = cardId)
         views[cardId]?.materializeSource()
         showStatus("")
         syncContinuationControls()
@@ -615,27 +586,17 @@ internal class CanvasSessionPanel(
     private fun mountLoadedCards(cards: List<CanvasCard>, forceMaterializeId: String? = null) {
         val added = mutableListOf<CanvasCardView>()
         for (card in cards) {
-            val current = model.card(card.id) ?: continue
-            if (current.parentId != null && current.parentId !in loadedIds) continue
-            loadedIds += current.id
-            if (current.id !in views) {
-                val view = addView(current, materialize = current.id == forceMaterializeId || activeEditorCount() < activeEditorLimit)
-                if (view != null) {
-                    content.entering.add(current.id)
-                    added += view
-                }
+            val view = addView(card, materialize = card.id == forceMaterializeId || activeEditorCount() < activeEditorLimit)
+            if (view != null) {
+                content.entering.add(card.id)
+                added += view
             }
         }
         restoreCardScrollsFor(added)
     }
 
-    private fun currentDeferredBranches(): List<CanvasDeferredBranch> {
-        val pendingByParent = controller.pendingLinkedByParent(loadedIds)
-        return deferredBranches(model.cards, loadedIds, pendingByParent, controller.pendingDirectoryCount)
-    }
-
     private fun syncContinuationControls() {
-        val branches = currentDeferredBranches()
+        val branches = loading.deferredBranches()
         syncMoreViews(branches)
         updateLoadMoreControl(branches)
     }
@@ -669,7 +630,7 @@ internal class CanvasSessionPanel(
             revalidate()
             return
         }
-        val loaded = (loadedIds.size - 1).coerceAtLeast(0)
+        val loaded = (presentation.loadedIds.size - 1).coerceAtLeast(0)
         val total = loaded + remaining
         val loading = loadMoreJob?.isActive == true
         loadMoreButton.text = if (loading) "Loading…" else "Load more ($loaded / $total)"
@@ -784,7 +745,7 @@ internal class CanvasSessionPanel(
         override fun source(cardId: String): CanvasSource? = controller.source(cardId)
         override suspend fun loadSource(cardId: String): CanvasSource? {
             withContext(Dispatchers.EDT) {
-                if (!disposed && ready && cardId !in loadedIds && model.card(cardId) != null) ensureCardLoaded(cardId)
+                if (!disposed && ready && cardId !in presentation.loadedIds && model.card(cardId) != null) ensureCardLoaded(cardId)
             }
             return controller.source(cardId)
         }
@@ -1051,28 +1012,8 @@ internal class CanvasSessionPanel(
 
     private fun nearness(contextId: String): (String) -> Int = { canvasCardNearness(model.session, contextId, it) }
 
-    /** What each card shows, for leading text links to cards already on the canvas. */
-    private fun shownSpans(): List<CanvasShownSpan> {
-        val columns = HashMap<String, Pair<Int, Int>>()
-        // A selection's columns follow from its offsets in its parent's text, and that parent may be a selection too.
-        fun selectionColumns(card: CanvasCard): Pair<Int, Int>? {
-            if (card.kind != CardKind.SELECTION) return null
-            columns[card.id]?.let { return it }
-            val parentId = card.parentId ?: return null
-            val parentText = controller.source(parentId)?.text ?: return null
-            val parentStart = model.session.card(parentId)?.let(::selectionColumns)?.first ?: 0
-            return canvasSelectionColumns(parentText, parentStart, card.anchor).also { columns[card.id] = it }
-        }
-        return model.cards.filterNot { it.isDirectoryRoot }.map { card ->
-            val source = controller.source(card.id)
-            val first = source?.firstLine ?: card.firstLine
-            val last = first + (source?.text ?: card.text).count { it == '\n' }
-            val selected = selectionColumns(card)
-            CanvasShownSpan(card.id, canvasPath(card.filePath), first..last,
-                whole = card.kind == CardKind.ROOT || card.kind == CardKind.ATTACHMENT || card.wholeFile,
-                startColumn = selected?.first ?: 0, endColumn = selected?.second)
-        }
-    }
+    private fun shownSpans(): List<CanvasShownSpan> =
+        canvasShownSpans(model.session, controller::source, ::canvasPath)
 
     /** Where a card opened from a link in [parentId]'s text anchors: where its source names [name], else its own name. */
     private fun textAnchor(parentId: String, name: String): Pair<Int, Int> {
@@ -1157,13 +1098,11 @@ internal class CanvasSessionPanel(
     }
 
     private fun setCardFocus(focused: Boolean, cardId: String? = null) {
-        val nextFocused = focused && cardId != null && cardId in views
-        val nextId = if (nextFocused) cardId else null
-        if (nextFocused == cardFocused && nextId == focusedId) return
-        focusedId?.let { views[it]?.focused = false }
-        cardFocused = nextFocused
-        focusedId = nextId
-        nextId?.let {
+        val previous = focusedId
+        presentation.focus(cardId?.takeIf { focused && it in views })
+        if (previous == focusedId) return
+        previous?.let { views[it]?.focused = false }
+        focusedId?.let {
             views[it]?.let { view ->
                 view.materializeSource()
                 view.focused = true
@@ -1176,7 +1115,7 @@ internal class CanvasSessionPanel(
         unreveal.stop()
         revealed?.let { views[it]?.highlighted = false }
         if (revealed != null) {
-            revealed = null
+            presentation.reveal(null)
             content.repaint()
         }
     }
@@ -1232,8 +1171,8 @@ internal class CanvasSessionPanel(
             return
         }
         revealed?.let { views[it]?.highlighted = false }
-        revealed = cardId
         val view = views[cardId] ?: return
+        presentation.reveal(cardId)
         view.materializeSource()
         view.highlighted = true
         select(cardId)
@@ -1311,17 +1250,13 @@ internal class CanvasSessionPanel(
 
     /** Makes [cardId] the card the trail leads to. */
     private fun select(cardId: String) {
-        val next = cardId.takeIf { model.card(it) != null } ?: CANVAS_ROOT
-        if (next == current && trail == model.chain(next).map(CanvasCard::id)) return
-        current = next
-        refreshTrail()
+        if (presentation.select(cardId)) refreshTrail()
     }
 
-    /** Shows the trail from the root file to [current]: a crumb for each, which moves the canvas there. */
+    /** Shows the trail from the root file to the selected card. */
     private fun refreshTrail() {
-        trail = model.chain(current).map(CanvasCard::id).ifEmpty { listOf(CANVAS_ROOT) }
         breadcrumbs.removeAll()
-        val steps = trail.mapNotNull { id -> model.card(id)?.let { id to it.title } }
+        val steps = presentation.trail.mapNotNull { id -> model.card(id)?.let { id to it.title } }
         steps.forEachIndexed { index, (id, title) ->
             if (index > 0) breadcrumbs.add(JLabel("›").apply { foreground = UIUtil.getContextHelpForeground() })
             breadcrumbs.add(ActionLink(title) { moveTo(id) }.apply {
@@ -1353,42 +1288,26 @@ internal class CanvasSessionPanel(
         }
         val name = model.card(cardId)?.title ?: file.source.name
         gapJobs[cardId] = scope.launch(Dispatchers.EDT) {
-            var failed = 0
-            var problem: String? = null
             try {
                 val complete = withContext(Dispatchers.IO) { services.complete() }
                 val workflow = SchematicGapWorkflow(services.maxContextChars(), complete)
-                withBackgroundProgress(project, "Summarizing gaps of $name") {
+                val summaries = CanvasGapSummaries(
+                    read = { controller.gapSource(cardId, it) },
+                    summarize = { input, unit -> withContext(Dispatchers.Default) { workflow.summarize(input, unit) } },
+                    isCurrent = { controller.source(cardId) === source },
+                    publish = { model.addGapSummary(cardId, it) },
+                    onFailure = { LOG.warn("Canvas gap summary of $name failed", it) },
+                )
+                val result = withBackgroundProgress(project, "Summarizing gaps of $name") {
                     withCountProgress("Summarizing gaps of $name", "gaps") { onProgress ->
-                        for ((index, unit) in units.withIndex()) {
-                            if (controller.source(cardId) !== source) break
-                            onProgress(index, units.size)
-                            showStatus("Summarizing gaps of $name: ${index + 1} / ${units.size}…")
-                            try {
-                                val input = controller.gapSource(cardId, unit)
-                                val text = withContext(Dispatchers.Default) {
-                                    workflow.summarize(input, unit)?.trim()?.takeIf { it.isNotEmpty() }
-                                }
-                                val hash = source.gapHash(unit.first, unit.last)
-                                if (text != null && hash != null && controller.source(cardId) === source) {
-                                    model.addGapSummary(cardId, GapSummary(unit.first, unit.last, hash, text))
-                                }
-                            } catch (e: Throwable) {
-                                if (e is CancellationException || e is ControlFlowException) throw e
-                                LOG.warn("Canvas gap summary of $name failed", e)
-                                failed++
-                                problem = e.message ?: e.javaClass.simpleName
-                                // A changed file fails every remaining gap the same way.
-                                if (e is IllegalStateException && problem.startsWith("Source changed")) {
-                                    failed += units.size - index - 1
-                                    break
-                                }
-                            }
-                            onProgress(index + 1, units.size)
-                        }
+                        summaries.run(source, units) { completed, total ->
+                            onProgress(completed, total)
+                            showStatus("Summarizing gaps of $name: ${completed + 1} / $total…")
+                        }.also { onProgress(units.size, units.size) }
                     }
                 }
-                showStatus(if (failed == 0) "" else "$failed of ${units.size} gaps of $name could not be summarized: $problem")
+                showStatus(if (result.failed == 0) "" else
+                    "${result.failed} of ${units.size} gaps of $name could not be summarized: ${result.problem}")
             } catch (e: CancellationException) {
                 showStatus("")
                 throw e
@@ -1490,26 +1409,13 @@ internal class CanvasSessionPanel(
 
     /** Moves to the card after (or before) the current one in opening order, wrapping around through the root file. */
     internal fun stepCard(forward: Boolean) {
-        val order = model.cards.map { it.id }.filter { it in views }
-        if (order.isEmpty()) return
-        val anchor = if (cardFocused) focusedId else current
-        val index = order.indexOf(anchor).coerceAtLeast(0)
-        val next = order[Math.floorMod(index + if (forward) 1 else -1, order.size)]
-        if (next == CANVAS_ROOT) {
-            current = CANVAS_ROOT
-            refreshTrail()
-        }
+        val next = presentation.step(forward) ?: return
+        if (next == CANVAS_ROOT) select(CANVAS_ROOT)
         moveTo(next)
         content.requestFocusInWindow()
     }
 
-    /** Folds the file and every loaded card's summary, source and chat; again to unfold them. */
-    private fun foldAll() {
-        val sections = listOf(CardSection.SUMMARY, CardSection.SOURCE, CardSection.CHAT)
-        val loaded = model.cards.filter { it.id in loadedIds }
-        val fold = !loaded.all { it.folded.containsAll(sections) }
-        loaded.map { it.id }.forEach { id -> sections.forEach { model.setFolded(id, it, fold) } }
-    }
+    private fun foldAll() = presentation.foldAll()
 
     private fun showSessions(button: JComponent) {
         val store = services.store
@@ -1571,7 +1477,7 @@ internal class CanvasSessionPanel(
     internal fun cancelDiscard() {
         if (disposed) return
         persist = true
-        autosave?.request(model.session)
+        requestSave()
     }
 
     private fun showStatus(text: String) {

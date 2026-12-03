@@ -266,9 +266,11 @@ class CanvasSessionModel(initial: CanvasSession, private val clock: () -> Long =
     /**
      * Opens a card from [parentId] at [anchor], or returns the card already open there for the same [kind] and
      * [symbol]. [text] is bounded by [CANVAS_CARD_TEXT_LIMIT]; a [wholeFile] card shows its whole file.
+     * [prepare] registers transient data for a newly created card before publishing it to the session and listeners.
      */
     fun open(parentId: String, kind: CardKind, anchor: CardAnchor, filePath: String, firstLine: Int, text: String,
-        symbol: SymbolRef? = null, wholeFile: Boolean = false, openedBy: CardOpenedBy = CardOpenedBy.USER): CanvasCard {
+        symbol: SymbolRef? = null, wholeFile: Boolean = false, openedBy: CardOpenedBy = CardOpenedBy.USER,
+        prepare: (CanvasCard) -> Unit = {}): CanvasCard {
         require(card(parentId) != null) { "Unknown parent card $parentId" }
         require(kind != CardKind.SYMBOL || symbol != null) { "A symbol card needs its symbol" }
         require(kind != CardKind.ROOT) { "A session has one root card" }
@@ -276,9 +278,7 @@ class CanvasSessionModel(initial: CanvasSession, private val clock: () -> Long =
         val (bounded, truncated) = boundCardText(text)
         val card = CanvasCard(ids(), parentId, kind, anchor, symbol, filePath, firstLine, bounded, truncated,
             wholeFile = wholeFile, openedBy = openedBy)
-        session = session.copy(cards = session.cards + card, updated = clock())
-        notify(CanvasChange.CardOpened(card))
-        return card
+        return publishCard(card, prepare)
     }
 
     /** The card open from [parentId] at the same anchor range for the same symbol, if any. */
@@ -297,14 +297,21 @@ class CanvasSessionModel(initial: CanvasSession, private val clock: () -> Long =
         return removed
     }
 
-    /** Attaches a file to a card, independently of the source language and available symbols. */
-    fun attach(parentId: String, filePath: String, text: String, attachment: CanvasAttachment, truncated: Boolean = false): CanvasCard {
+    /** Attaches a file to a card. [prepare] registers transient data for a new attachment before it is published. */
+    fun attach(parentId: String, filePath: String, text: String, attachment: CanvasAttachment, truncated: Boolean = false,
+        prepare: (CanvasCard) -> Unit = {}): CanvasCard {
         val parent = requireNotNull(card(parentId)) { "Unknown parent card $parentId" }
         cards.firstOrNull { it.parentId == parentId && it.kind == CardKind.ATTACHMENT && it.filePath == filePath }?.let { return it }
         val (bounded, cut) = boundCardText(text)
         val card = CanvasCard(ids(), parentId, CardKind.ATTACHMENT, CardAnchor(0, 0, parent.firstLine),
             null, filePath, 0, bounded, truncated || cut, attachment = attachment)
-        session = session.copy(cards = session.cards + card, updated = clock())
+        return publishCard(card, prepare)
+    }
+
+    private fun publishCard(card: CanvasCard, prepare: (CanvasCard) -> Unit): CanvasCard {
+        val next = session.copy(cards = session.cards + card, updated = clock())
+        prepare(card)
+        session = next
         notify(CanvasChange.CardOpened(card))
         return card
     }
