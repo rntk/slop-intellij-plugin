@@ -11,7 +11,6 @@
         <br/>Entry Points (an Application Graph tab) compares application entry points found with the LLM API and Decisions API.
         <br/>Show Call Graph (Tools menu) draws the callers and callees of a function in any of those languages.
         <br/>Diff Review provides a canvas for reviewing working-tree or historical VCS changes, with scoped tabs, summaries and notes.
-        <br/>Prompt Constructor searches Markdown prompt and appendix libraries and composes drafts for preview, copying and export.
         <br/>Insight API Logs shows LLM and Decisions API requests and responses, with copying, export and persistent history for debugging.
         <br/>Code Review (Tools menu, or Review Code in Directory in the Project view) reviews the code in the project, a folder, or an entry file and the files it depends on, with a chat, summaries from the whole scope down to each file, and topics.
     ]]></description>
@@ -19,7 +18,7 @@
         <ul>
             <li>Application and call graphs for Java, Kotlin, Python, Go, Rust, JavaScript, and TypeScript when the corresponding language plugins are installed.</li>
             <li>Code and diff review workspaces with navigation, summaries, and notes.</li>
-            <li>Project chat with configurable LLM providers, a Markdown prompt constructor, and API request logs.</li>
+            <li>Project chat with configurable LLM providers, and API request logs.</li>
         </ul>
     ]]></change-notes>
     <depends>com.intellij.modules.platform</depends>
@@ -61,8 +60,6 @@
                            key="notification.group.insight.review.summaries"/>
         <notificationGroup id="Insight Workbench" displayType="BALLOON" isLogByDefault="true"
                            key="notification.group.insight.workbench"/>
-        <toolWindow id="Prompt Constructor" anchor="right" icon="/icons/prompts.svg"
-                    factoryClass="dev.insight.prompts.PromptConstructorToolWindowFactory"/>
         <toolWindow id="Application Graph" anchor="right" icon="/icons/application-graph.svg"
                     factoryClass="dev.insight.callgraph.ProjectGraphToolWindowFactory"/>
         <toolWindow id="Insight Chat" anchor="right" icon="/icons/chat.svg"
@@ -110,7 +107,6 @@
         <storageContributor implementation="dev.insight.canvas.CanvasStorageContributor"/>
         <storageContributor implementation="dev.insight.knowledge.KnowledgeStorageContributor"/>
         <storageContributor implementation="dev.insight.callgraph.ChartTourStorageContributor"/>
-        <storageContributor implementation="dev.insight.prompts.PromptStorageContributor"/>
         <storageContributor implementation="dev.insight.settings.PreferenceStorageContributor"/>
         <storageContributor implementation="dev.insight.apilog.ApiLogStorageContributor"/>
         <storageContributor implementation="dev.insight.settings.ChatSettingsStorageContributor"/>
@@ -180,10 +176,6 @@
         </action>
         <action id="Insight.OpenCodeWall" class="dev.insight.codereview.OpenCodeWallAction" icon="/icons/insight.svg">
             <add-to-group group-id="Insight.ContextMenu" anchor="last"/>
-        </action>
-        <action id="Insight.OpenPromptConstructor" class="dev.insight.prompts.OpenPromptConstructorAction"
-                icon="/icons/insight.svg">
-            <add-to-group group-id="Insight.ToolsMenu" anchor="last"/>
         </action>
         <action id="Insight.OpenDiffReview" class="dev.insight.diff.OpenDiffReviewAction"
                 icon="/icons/insight.svg">

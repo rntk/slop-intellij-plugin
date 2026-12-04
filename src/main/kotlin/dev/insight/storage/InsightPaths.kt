@@ -10,7 +10,7 @@ import java.nio.file.Path
  * - `<system>/insight/<location hash>/review-cache`, `.../deep-topics`, and `.../canvas-sessions` (plus other per-project data)
  * - `<system>/insight-enrichment/<location hash>.json` and `<location hash>-report.json`
  * - `<system>/insight-api/llm.jsonl` and `decisions.jsonl`
- * - `<project>/.insight/...`: the knowledge base, the default prompt library, and legacy project-local data
+ * - `<project>/.insight/...`: the knowledge base and legacy project-local data
  */
 internal object InsightPaths {
     const val PROJECTS_DIR = "insight"
@@ -20,10 +20,9 @@ internal object InsightPaths {
     const val DEEP_TOPICS = "deep-topics"
     const val CANVAS_SESSIONS = "canvas-sessions"
 
-    /** The project-local directory; holds the knowledge base and prompt library, and formerly caches and sessions. */
+    /** The project-local directory; holds the knowledge base, and formerly caches and sessions. */
     const val PROJECT_LOCAL_DIR = ".insight"
     const val KNOWLEDGE = "knowledge"
-    const val PROMPT_LIBRARY = "prompt-library"
     const val LEGACY_BOARDS = "boards"
     const val LEGACY_DOT_REVIEW_CACHE = ".insight-review-cache"
 
@@ -58,7 +57,6 @@ internal object InsightPaths {
     fun legacyDotReviewCacheDir(projectRoot: Path): Path = projectRoot.resolve(LEGACY_DOT_REVIEW_CACHE)
     fun legacyCanvasSessionsDir(projectRoot: Path): Path = projectLocalDir(projectRoot).resolve(CANVAS_SESSIONS)
     fun legacyBoardsDir(projectRoot: Path): Path = projectLocalDir(projectRoot).resolve(LEGACY_BOARDS)
-    fun defaultPromptLibrary(projectRoot: Path): Path = projectLocalDir(projectRoot).resolve(PROMPT_LIBRARY)
 
     /** True for a directory named [PROJECT_LOCAL_DIR], which cleanup removes once it is empty. */
     fun isProjectLocalDir(path: Path?): Boolean = path?.fileName?.toString() == PROJECT_LOCAL_DIR
