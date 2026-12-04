@@ -18,7 +18,7 @@ Each hunk card can also show its file's summary above its diff via the **summary
 
 With the canvas focused, the arrow keys pan it. Page Up and Page Down move by a screenful with a small overlap. Hold Shift to page horizontally. Home and End move to the top and bottom of the opened cards.
 
-Each hunk card has its own chats, and the canvas has one about all its cards; one shows at a time beside the canvas. A card's chat knows the hunk, its steps and the hunks linked to it; the canvas chat knows the steps and every card on the canvas with the links between them. Both follow the shared [chats](chats.md) conventions and read the rest of the walkthrough, both sides of the changed files and project files through read-only tools.
+Each hunk card has its own chats, and the canvas has one about all its cards; one shows at a time beside the canvas. A card's chat knows the hunk, its steps and the hunks linked to it; the canvas chat knows the steps and every card on the canvas with the links between them. Both follow the shared [chats](chats.md) conventions and read the rest of the walkthrough, both sides of the changed files and project files through read-only tools. Links in chat messages keep the reader on the canvas, as on the [Diffs wall](diffs-wall.md): a file, line or symbol link reveals the hunk card that shows it, opening it when it is not on the canvas yet, and opens the editor when no hunk shows it; Ctrl/Cmd+click always opens the editor.
 
 Right-click a hunk card to open the [context picker](context-picker.md). Clicking a diff row uses that row's side and line. The picker can open the current project file in a [canvas session](canvas-session.md) when the file exists locally.
 

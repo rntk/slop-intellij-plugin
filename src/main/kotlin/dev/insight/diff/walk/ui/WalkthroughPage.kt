@@ -306,7 +306,8 @@ internal class WalkthroughPage(
         val chats = actions.chats ?: return
         if (shownChat == key) { hideChat(); return }
         val panel = chatPanels.getOrPut(key) {
-            WallChatPanel(key, chats, chatText(key), "walkthrough", onClose = { if (shownChat == key) hideChat() })
+            WallChatPanel(key, chats, chatText(key), "walkthrough", onClose = { if (shownChat == key) hideChat() },
+                navigator = canvas.textNavigator(key.takeUnless { it == WALL_CANVAS_CHAT }))
         }
         chatDock.components.filterIsInstance<WallChatPanel>().forEach(chatDock::remove)
         chatDock.add(panel, BorderLayout.CENTER)
