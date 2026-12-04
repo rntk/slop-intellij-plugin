@@ -24,6 +24,7 @@ import dev.insight.diff.walk.WalkCoverage
 import dev.insight.diff.walk.WalkHunk
 import dev.insight.diff.walk.WalkStepKind
 import dev.insight.diff.walk.Walkthrough
+import dev.insight.review.FileSummaries
 import dev.insight.review.ui.LinkedTextPane
 import dev.insight.diff.walk.WalkCanvasView
 import dev.insight.review.wall.WALL_CANVAS_CHAT
@@ -70,6 +71,8 @@ internal data class WalkthroughContent(
     val built: Boolean = false,
     /** The walkthroughs the reader can switch between: the whole change first, then scoped picks. One choice hides the selector. */
     val runs: List<WalkRunChoice> = emptyList(),
+    /** File summaries available for the walkthrough's files, including those being written. */
+    val summaries: FileSummaries = FileSummaries(),
 )
 
 /** A walkthrough the page can show: the whole change when [key] is null, else the scoped pick with that [WalkScope] key. */
@@ -98,6 +101,10 @@ internal class WalkthroughActions(
      * the canvas; null leaves the page without chats.
      */
     val chats: WallChats? = null,
+    /** Requests a file summary when a hunk's file has none; true when it is being written. */
+    val summarize: ((path: String) -> Boolean)? = null,
+    /** Whether a summary can be requested for [path]. */
+    val canSummarize: ((path: String) -> Boolean)? = null,
 )
 
 /**
@@ -118,7 +125,10 @@ internal class WalkthroughPage(
     internal val canvas: WalkCanvas = WalkCanvas(project, WalkCanvasActions(
         openDiff = { hunk, line -> files[hunk.path]?.let { actions.openDiff(it, line) } },
         focusChanged = { focusChanged(it) },
-        boardChanged = { if (filter.selectedItem == WalkListFilter.NOT_ON_CANVAS) refreshList() },
+        boardChanged = {
+            if (filter.selectedItem == WalkListFilter.NOT_ON_CANVAS) refreshList()
+            refreshSummariesLink()
+        },
         zoomChanged = { zoomLabel.text = "${(it * 100).roundToInt()}%" },
         showContext = actions.showContext?.let { show ->
             { hunk, line, point -> files[hunk.path]?.let { show(it, hunk, line, point) } }
@@ -129,6 +139,9 @@ internal class WalkthroughPage(
             if (chats == null) WalkChatMark()
             else WalkChatMark(open = shownChat == hunkId, started = chats.hasConversation(hunkId), busy = chats.busy(hunkId))
         },
+        summarize = actions.summarize,
+        canSummarize = actions.canSummarize,
+        summaryChanged = ::refreshSummariesLink,
     ))
 
     /** The chat windows made so far, by key; one shows in the dock beside the canvas at a time. */
@@ -141,6 +154,9 @@ internal class WalkthroughPage(
         add(chatTitle, BorderLayout.NORTH)
     }
     private val canvasSplit = JBSplitter(false, 0.62f).apply { firstComponent = canvas }
+    internal val summariesLink: JLabel = smallButton("Summaries", "Show the summary of every card whose file has one above its diff") {
+        canvas.toggleAllSummaries()
+    }.apply { name = "walkthrough-summaries"; isVisible = false }
     private val canvasChatLink: JLabel? = actions.chats?.let {
         smallButton(CANVAS_CHAT_SHOW, "Chat about every card on the canvas, its steps and links") { toggleChat(WALL_CANVAS_CHAT) }
             .apply { name = "walkthrough-canvas-chat" }
@@ -264,10 +280,22 @@ internal class WalkthroughPage(
                 add(smallButton("+", "Zoom in (+)") { canvas.zoomTo(canvas.zoom * WalkCanvas.KEY_ZOOM) })
                 add(smallButton("Fit", "Show every card (F)") { canvas.fit() })
                 add(smallButton("Clear", "Remove every card from the canvas") { canvas.clear() })
+                add(summariesLink)
                 canvasChatLink?.let(::add)
             }, BorderLayout.EAST)
         }, BorderLayout.NORTH)
         add(canvasSplit, BorderLayout.CENTER)
+    }
+
+    private fun refreshSummariesLink() {
+        summariesLink.isVisible = canvas.summarizableCards().isNotEmpty()
+        if (canvas.allSummariesShown()) {
+            summariesLink.text = "Hide summaries"
+            summariesLink.toolTipText = "Hide the summary above every card's diff"
+        } else {
+            summariesLink.text = "Summaries"
+            summariesLink.toolTipText = "Show the summary of every card whose file has one above its diff"
+        }
     }
 
     /**
@@ -356,6 +384,8 @@ internal class WalkthroughPage(
             selectedStep = null
         }
         if (previous.walkthrough !== walkthrough || previous.files !== content.files) canvas.show(walkthrough, content.files)
+        if (previous.summaries != content.summaries) canvas.updateSummaries(content.summaries)
+        refreshSummariesLink()
         // A scoped walkthrough opens on its pick, and shows what it is linked to once a run has linked it.
         if (scope != null && (switched || (walkthrough.complete && !previous.walkthrough.complete))) {
             scope.hunks.filter { walkthrough.hunk(it) != null }.forEach { canvas.openHunk(it); canvas.openAllLinked(it) }

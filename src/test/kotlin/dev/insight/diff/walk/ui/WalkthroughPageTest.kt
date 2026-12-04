@@ -4,6 +4,8 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.UIUtil
 import dev.insight.diff.DiffCanvasCards
 import dev.insight.diff.DiffCanvasContent
 import dev.insight.diff.DiffReviewState
@@ -18,6 +20,7 @@ import dev.insight.diff.walk.Walkthrough
 import dev.insight.diff.walk.reviewFile
 import dev.insight.diff.walk.scopedTo
 import dev.insight.review.CanvasTabKey
+import dev.insight.review.FileSummaries
 import dev.insight.review.ui.NoteCanvas
 import dev.insight.agent.ChatBackend
 import dev.insight.agent.ChatMessage
@@ -35,6 +38,7 @@ import java.awt.image.BufferedImage
 import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.KeyStroke
+import kotlin.math.roundToInt
 
 class WalkthroughPageTest : BasePlatformTestCase() {
     private val files = RenameFixture.files
@@ -168,6 +172,55 @@ class WalkthroughPageTest : BasePlatformTestCase() {
         }
     }
 
+    fun testSelectingHunkRowsShowsLinksBetweenOpenCards() {
+        val page = WalkthroughPage(null, null, WalkthroughActions())
+        try {
+            val walkthrough = WalkedFixture.finished
+            page.show(WalkthroughContent(walkthrough, files, built = true))
+            page.activate(page.listRows().first())
+            val rows = page.listRows().filterIsInstance<WalkListRow.Hunk>().associateBy { it.hunk.id }
+            page.activate(rows.getValue(WalkedFixture.A))
+            val board = page.canvas.board
+            assertEquals(listOf(WalkEdge(WalkedFixture.DECL, WalkedFixture.A, null)), board.edges)
+            assertEquals(WalkedFixture.A, board.focused)
+            assertFalse(WalkedFixture.B in board)
+            assertFalse(WalkedFixture.TEST in board)
+
+            page.activate(rows.getValue(WalkedFixture.B))
+            assertEquals(3, board.edges.size)
+            page.canvas.openGroup(WalkedFixture.A, WalkGroupKey(WalkRelation.SAME_EDIT, LinkDirection.SYMMETRIC))
+            assertEquals(3, board.edges.size)
+
+            page.show(WalkthroughContent(walkthrough.copy(links = walkthrough.links.filterNot { it.to == WalkedFixture.A }), files, built = true))
+            assertEquals(2, board.edges.size)
+        } finally {
+            Disposer.dispose(page)
+        }
+    }
+
+    fun testThePaintedNoteHasAHitTargetForItsMarkdownLink() {
+        val canvas = WalkCanvas(project, highlight = false)
+        try {
+            canvas.setSize(1200, 900)
+            val step = WalkedFixture.finished.steps.first().copy(explanation = "[the caller](src/A.kt#L6)")
+            canvas.show(WalkedFixture.finished.copy(steps = listOf(step)), files)
+            canvas.openStep(step.id)
+            val noteId = walkNoteId(step.id)
+            canvas.reveal(noteId, glide = false)
+            val note = canvas.board.card(noteId)!!.rect
+            val lineHeight = canvas.getFontMetrics(UIUtil.getLabelFont()).height
+            val x = (note.x - canvas.cameraX).roundToInt() + JBUI.scale(12)
+            val y = (note.y - canvas.cameraY).roundToInt() + JBUI.scale(12) + lineHeight * 3 / 2
+            val move = MouseEvent(canvas, MouseEvent.MOUSE_MOVED, 0, 0, x, y, 0, false)
+            PlatformTestUtil.waitWithEventsDispatching("The painted note exposes the file and line target", {
+                paint(canvas)
+                canvas.getToolTipText(move)?.contains("src/A.kt:L6") == true
+            }, 10)
+        } finally {
+            Disposer.dispose(canvas)
+        }
+    }
+
     fun testCanvasNavigationKeysMoveTheCamera() {
         val canvas = WalkCanvas(null)
         try {
@@ -269,11 +322,118 @@ class WalkthroughPageTest : BasePlatformTestCase() {
             assertEquals(listOf("unlinked"), page.listRows().filterIsInstance<WalkListRow.Group>().map { it.id })
             assertTrue(cards.updateWalkthrough(content.copy(walkthrough = WalkedFixture.finished, message = null, built = true)))
             assertEquals(3, page.listRows().filterIsInstance<WalkListRow.Group>().size)
+            page.openStep("S1")
+            cards.updateWalkthroughSummaries(FileSummaries(texts = mapOf("src/User.kt" to "Declares the helper.")))
+            assertTrue(page.summariesLink.isVisible)
             canvas.showNotes(cards, DiffCanvasContent(walkthrough = content))
             assertSame("One page lives across rebuilds", page, cards.walkthroughPage)
             canvas.showNotes(cards, DiffCanvasContent())
             assertFalse(CanvasTabKey.Walkthrough in canvas.pageKeys)
             assertFalse(cards.updateWalkthrough(content))
+        } finally {
+            Disposer.dispose(canvas)
+        }
+    }
+
+    fun testCardsToggleFileSummariesAndUpdateToolbar() {
+        val page = WalkthroughPage(null, null, WalkthroughActions())
+        try {
+            page.card.setSize(1400, 900)
+            page.show(WalkthroughContent(
+                WalkedFixture.finished,
+                files,
+                built = true,
+                summaries = FileSummaries(texts = mapOf("src/User.kt" to "Declares the renamed helper.")),
+            ))
+            page.openStep("S1")
+            page.canvas.openHunk(WalkedFixture.A)
+            assertTrue(page.summariesLink.isVisible)
+            assertEquals("Summaries", page.summariesLink.text)
+
+            val initialHeight = page.canvas.board.card(WalkedFixture.DECL)!!.rect.height
+            page.canvas.toggleSummary(WalkedFixture.DECL)
+            assertTrue(page.canvas.showsSummary(WalkedFixture.DECL))
+            assertTrue(page.canvas.board.card(WalkedFixture.DECL)!!.rect.height > initialHeight)
+            assertEquals("Hide summaries", page.summariesLink.text)
+
+            page.canvas.focus(WalkedFixture.DECL)
+            val key = page.canvas.getInputMap(JComponent.WHEN_FOCUSED).get(KeyStroke.getKeyStroke("typed s"))
+            assertNotNull(key)
+            page.canvas.actionMap.get(key).actionPerformed(null)
+            assertFalse(page.canvas.showsSummary(WalkedFixture.DECL))
+            assertEquals(initialHeight, page.canvas.board.card(WalkedFixture.DECL)!!.rect.height)
+            assertEquals("Summaries", page.summariesLink.text)
+
+            page.canvas.toggleAllSummaries()
+            assertTrue(page.canvas.showsSummary(WalkedFixture.DECL))
+            assertFalse(page.canvas.showsSummary(WalkedFixture.A))
+            assertEquals("Hide summaries", page.summariesLink.text)
+
+            page.canvas.toggleAllSummaries()
+            assertFalse(page.canvas.showsSummary(WalkedFixture.DECL))
+        } finally {
+            Disposer.dispose(page)
+        }
+    }
+
+    fun testMissingSummaryRequestsGenerationAndUpdatesInPlace() {
+        val requested = mutableListOf<String>()
+        lateinit var page: WalkthroughPage
+        var content = WalkthroughContent(WalkedFixture.finished, files, built = true)
+        page = WalkthroughPage(null, null, WalkthroughActions(summarize = { path ->
+            requested += path
+            content = content.copy(summaries = FileSummaries(pending = setOf(path)))
+            page.show(content)
+            true
+        }))
+        try {
+            page.card.setSize(1400, 900)
+            page.canvas.setSize(900, 700)
+            page.show(content)
+            page.openStep("S1")
+            val baseHeight = page.canvas.board.card(WalkedFixture.DECL)!!.rect.height
+
+            page.canvas.toggleSummary(WalkedFixture.DECL)
+            assertEquals(listOf("src/User.kt"), requested)
+            assertTrue(page.canvas.showsSummary(WalkedFixture.DECL))
+            val pendingHeight = page.canvas.board.card(WalkedFixture.DECL)!!.rect.height
+            assertTrue(pendingHeight > baseHeight)
+            paint(page.canvas)
+
+            content = content.copy(summaries = FileSummaries(texts = mapOf("src/User.kt" to "Line 1\nLine 2\nLine 3\nLine 4")))
+            page.show(content)
+            assertTrue(page.canvas.showsSummary(WalkedFixture.DECL))
+            assertTrue(page.canvas.board.card(WalkedFixture.DECL)!!.rect.height > pendingHeight)
+            paint(page.canvas)
+        } finally {
+            Disposer.dispose(page)
+        }
+    }
+
+    fun testPaintedCardSummaryHasAHitTargetForItsMarkdownLink() {
+        val canvas = WalkCanvas(project, highlight = false)
+        try {
+            canvas.setSize(1200, 900)
+            canvas.show(WalkedFixture.finished, files)
+            canvas.updateSummaries(FileSummaries(texts = mapOf("src/User.kt" to "[the caller](src/A.kt#L6)")))
+            canvas.openStep("S1")
+            canvas.toggleSummary(WalkedFixture.DECL)
+            canvas.reveal(WalkedFixture.DECL, glide = false)
+            val card = canvas.board.card(WalkedFixture.DECL)!!.rect
+            val uiFont = UIUtil.getLabelFont()
+            val uiMetrics = canvas.getFontMetrics(uiFont)
+            val smallMetrics = canvas.getFontMetrics(uiFont.deriveFont(uiFont.size2D * 0.9f))
+            val pad = JBUI.scale(8)
+            val titleHeight = uiMetrics.height + JBUI.scale(4)
+            val placeHeight = smallMetrics.height + JBUI.scale(4)
+            val summaryTop = card.y + pad + titleHeight + placeHeight + JBUI.scale(6)
+            val x = (card.x - canvas.cameraX).roundToInt() + pad + JBUI.scale(16)
+            val y = (summaryTop - canvas.cameraY).roundToInt() + uiMetrics.height / 2
+            val move = MouseEvent(canvas, MouseEvent.MOUSE_MOVED, 0, 0, x, y, 0, false)
+            PlatformTestUtil.waitWithEventsDispatching("The painted card summary exposes the file and line target", {
+                paint(canvas)
+                canvas.getToolTipText(move)?.contains("src/A.kt:L6") == true
+            }, 10)
         } finally {
             Disposer.dispose(canvas)
         }

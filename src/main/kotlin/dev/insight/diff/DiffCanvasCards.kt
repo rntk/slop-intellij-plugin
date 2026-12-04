@@ -24,6 +24,7 @@ import dev.insight.review.ReviewNoteKey
 import dev.insight.review.ReviewSummaryTree
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ReviewedFiles
+import dev.insight.review.SummaryKind
 import dev.insight.review.WordScope
 import dev.insight.review.ui.CanvasExtension
 import dev.insight.review.ui.ChangeSummariesViewState
@@ -143,7 +144,9 @@ internal class DiffCanvasCards(
             run = { walkthroughActions.run(it) }, stop = { walkthroughActions.stop() },
             selectRun = { walkthroughActions.selectRun(it) }, removeRun = { walkthroughActions.removeRun(it) },
             openDiff = { file, line -> walkthroughActions.openDiff(file, line) },
-            showContext = project?.let { ::showWalkthroughContext }, chats = walkthroughActions.chats))
+            showContext = project?.let { ::showWalkthroughContext }, chats = walkthroughActions.chats,
+            summarize = contextSummaryActions?.let { actions -> { path -> actions.generate(path, SummaryKind.FILE) } },
+            canSummarize = contextSummaryActions?.let { actions -> { path -> actions.available(path, SummaryKind.FILE) } }))
     }
     internal val walkthroughPage by walkView
 
@@ -254,6 +257,14 @@ internal class DiffCanvasCards(
         if (current.summaries == summaries) return
         content = content.copy(wall = current.copy(summaries = summaries))
         wall.show(content.wall!!)
+    }
+
+    /** Gives the Walkthrough page the latest file summaries without rebuilding the canvas. */
+    fun updateWalkthroughSummaries(summaries: FileSummaries) {
+        val current = content.walkthrough ?: return
+        if (current.summaries == summaries) return
+        content = content.copy(walkthrough = current.copy(summaries = summaries))
+        walkthroughPage.show(content.walkthrough!!)
     }
 
     private fun diffCard(file: ReviewFile, snapshots: SnapshotCanvasCards): JPanel =

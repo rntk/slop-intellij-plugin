@@ -11,6 +11,11 @@ import dev.insight.diff.walk.WalkStep
 import dev.insight.diff.walk.WalkStepKind
 import dev.insight.diff.walk.Walkthrough
 import dev.insight.diff.walk.walkHunks
+import dev.insight.links.SymbolNames
+import dev.insight.review.ReportProjectIndex
+import dev.insight.review.ReportTargetKind
+import dev.insight.review.ReportThemeColors
+import dev.insight.review.renderMarkdownReport
 import dev.insight.review.ui.ReviewTileStat
 import dev.insight.review.wall.WallLine
 import org.junit.Assert.assertEquals
@@ -46,6 +51,28 @@ internal object WalkedFixture {
 
 class WalkPresentationTest {
     private val w = WalkedFixture.running
+
+    @Test fun `canvas notes keep markdown link labels and report targets`() {
+        val report = renderMarkdownReport(
+            "Call `fetchUser` from [the caller](src/A.kt#L6). See [docs](https://example.com) and src/A.kt:7.",
+            ReportProjectIndex().withExtraFiles(listOf("src/A.kt")),
+            ReportThemeColors.DEFAULT,
+            mapSource = false,
+            symbols = SymbolNames.of(listOf("fetchUser")),
+            embedded = true,
+        )
+        val content = walkNoteContent(report)
+        assertEquals(
+            listOf("fetchUser", "the caller", "docs", "src/A.kt:7"),
+            content.links.map { content.text.substring(it.start, it.end) },
+        )
+        assertEquals(
+            listOf(ReportTargetKind.SYMBOL, ReportTargetKind.FILE, ReportTargetKind.EXTERNAL_URL, ReportTargetKind.FILE),
+            content.links.map { it.link.kind },
+        )
+        assertEquals(6..6, content.links[1].link.lines)
+        assertEquals(7..7, content.links[3].link.lines)
+    }
 
     @Test fun `chips name each link group with its count`() {
         assertEquals(listOf("leads to 2", "tested by 1"), w.linksOf(WalkedFixture.DECL).map(::walkChipLabel))

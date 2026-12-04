@@ -1,6 +1,7 @@
 package dev.insight.diff.walk.ui
 
 import dev.insight.diff.walk.LinkDirection
+import dev.insight.diff.walk.WalkLink
 import dev.insight.diff.walk.WalkLinkGroup
 import dev.insight.diff.walk.WalkRelation
 import dev.insight.diff.walk.WalkStep
@@ -60,10 +61,13 @@ internal data class WalkCard(
 internal fun walkNoteId(stepId: String) = "note:$stepId"
 
 /**
- * An arrow between two cards, drawn from [from], the card it was opened from, to [to]. [group] is the link group, seen from
- * [from], that opened it; null for a hunk opened as part of its step without a direct link.
+ * An arrow between two cards. [group] preserves the relation and perspective of the chip that opened the arrow, when one
+ * was used. Otherwise the canvas derives the label from the walkthrough.
  */
 internal data class WalkEdge(val from: String, val to: String, val group: WalkGroupKey?)
+
+private fun edgeEndpoints(from: String, to: String): Pair<String, String> =
+    if (from < to) Pair(from, to) else Pair(to, from)
 
 /** What opening something did: the card to bring into view and the cards added. */
 internal data class WalkOpen(val reveal: String?, val added: List<String> = emptyList())
@@ -96,14 +100,15 @@ internal class WalkBoard(
     val spacing: WalkSpacing = WalkSpacing(),
 ) {
     private val byId = LinkedHashMap<String, WalkCard>()
-    private val edgeList = mutableListOf<WalkEdge>()
+    private val openedEdges = LinkedHashMap<Pair<String, String>, WalkEdge>()
+    private val visibleLinks = LinkedHashMap<Pair<String, String>, WalkEdge>()
     /** Link groups opened from a card, so its chips can offer the rest. */
     private val openedGroups = HashMap<String, MutableSet<WalkGroupKey>>()
     /** Steps whose hunks were opened from their note. */
     private val openedSteps = HashSet<String>()
 
     val cards: List<WalkCard> get() = byId.values.toList()
-    val edges: List<WalkEdge> get() = edgeList.toList()
+    val edges: List<WalkEdge> get() = openedEdges.values + visibleLinks.filterKeys { it !in openedEdges }.values
     val isEmpty: Boolean get() = byId.isEmpty()
 
     /** The focused card, which the trail leads to. */
@@ -114,6 +119,16 @@ internal class WalkBoard(
     operator fun contains(id: String): Boolean = id in byId
     fun opened(cardId: String, group: WalkGroupKey): Boolean = openedGroups[cardId]?.contains(group) == true
     fun stepOpened(stepId: String): Boolean = stepId in openedSteps
+
+    /** Draw the recorded links whose endpoints are both open, including links published by a running walkthrough. */
+    fun showLinks(links: List<WalkLink>) {
+        visibleLinks.clear()
+        for (link in links) {
+            if (link.from != link.to && byId[link.from]?.kind == WalkCard.Kind.HUNK && byId[link.to]?.kind == WalkCard.Kind.HUNK) {
+                visibleLinks.putIfAbsent(edgeEndpoints(link.from, link.to), WalkEdge(link.from, link.to, null))
+            }
+        }
+    }
 
     /** The space every card covers, or null when the canvas is empty. */
     fun bounds(): WalkRect? = byId.values.map { it.rect }.reduceOrNull(WalkRect::union)
@@ -204,7 +219,7 @@ internal class WalkBoard(
     /** Whether [step] is shown for card [cardId]: its root joined to the card, or, on the root itself, its note on the canvas. */
     fun stepShownFor(cardId: String, step: WalkStep): Boolean =
         if (byId[cardId]?.ref == step.rootHunk) walkNoteId(step.id) in byId
-        else step.rootHunk in byId && edgeList.any { (it.from == step.rootHunk && it.to == cardId) || (it.from == cardId && it.to == step.rootHunk) }
+        else edgeEndpoints(step.rootHunk, cardId).let { it in openedEdges || it in visibleLinks }
 
     /**
      * Opens the hunks of [group], seen from card [cardId], in a column beside it: up to [limit] not yet on the canvas, the
@@ -245,20 +260,56 @@ internal class WalkBoard(
         if (gone.isEmpty()) return
         gone.forEach { byId.remove(it); openedGroups.remove(it) }
         byId.replaceAll { _, card -> if (card.parent in gone) card.copy(parent = null) else card }
-        edgeList.removeAll { it.from in gone || it.to in gone }
+        openedEdges.values.removeAll { it.from in gone || it.to in gone }
+        visibleLinks.values.removeAll { it.from in gone || it.to in gone }
         openedSteps.retainAll(stepIds)
         if (focused in gone) focused = null
     }
 
+    /**
+     * Re-measures hunk cards in [cardIds] (e.g. when their file summary opens or closes) and pushes down any overlapping
+     * cards below a card that grew. Returns the IDs of cards whose position moved.
+     */
+    fun resize(cardIds: Collection<String>): List<String> {
+        var grew = false
+        for (id in cardIds) {
+            val card = byId[id] ?: continue
+            if (card.kind != WalkCard.Kind.HUNK) continue
+            val next = measure(card.ref)
+            if (next.width != card.rect.width || next.height != card.rect.height) {
+                if (next.height > card.rect.height) grew = true
+                byId[id] = card.copy(rect = card.rect.copy(width = next.width, height = next.height))
+            }
+        }
+        if (!grew) return emptyList()
+        val ordered = byId.values.sortedWith(compareBy<WalkCard>({ it.rect.y }, { it.rect.x }))
+        val placed = mutableListOf<WalkCard>()
+        val moved = mutableListOf<String>()
+        val margin = spacing.rowGap / 2
+        for (card in ordered) {
+            var rect = card.rect
+            while (true) {
+                val blocking = placed.filter { it.rect.overlaps(rect, margin) }.maxOfOrNull { it.rect.bottom } ?: break
+                rect = rect.copy(y = blocking + spacing.rowGap)
+            }
+            val updated = if (rect != card.rect) {
+                moved += card.id
+                card.copy(rect = rect).also { byId[card.id] = it }
+            } else card
+            placed += updated
+        }
+        return moved
+    }
+
     fun clear() {
-        byId.clear(); edgeList.clear(); openedGroups.clear(); openedSteps.clear(); focused = null
+        byId.clear(); openedEdges.clear(); visibleLinks.clear(); openedGroups.clear(); openedSteps.clear(); focused = null
     }
 
     private fun add(card: WalkCard) { byId[card.id] = card }
 
     private fun connect(from: String, to: String, group: WalkGroupKey?) {
-        if (from == to || edgeList.any { (it.from == from && it.to == to) || (it.from == to && it.to == from) }) return
-        edgeList += WalkEdge(from, to, group)
+        if (from == to) return
+        openedEdges.putIfAbsent(edgeEndpoints(from, to), WalkEdge(from, to, group))
     }
 
     /** Places [hunkIds] in a column on [side] of [parent], from its top down, each in the first free spot. */

@@ -174,4 +174,33 @@ class WalkBoardTest {
         assertEquals(WalkSide.RIGHT, walkSide(LinkDirection.SYMMETRIC))
         assertEquals("caused by", WalkGroupKey(WalkRelation.CAUSES, LinkDirection.INCOMING).label)
     }
+
+    @Test fun `resizing a card grows it, pushes overlapping cards down, and keeps other columns intact`() {
+        var h1 = 100
+        var h2 = 100
+        val board = WalkBoard({ WalkSize(300, when (it) { "e1" -> h1; "e2" -> h2; else -> 100 }) }, { WalkSize(300, 40) }, spacing)
+        board.openHunk("root")
+        board.openGroup("root", group(WalkRelation.CAUSES, LinkDirection.OUTGOING, "root", "e1", "e2", "e3"))
+
+        h1 = 180
+        val moved = board.resize(listOf("e1"))
+        assertEquals(180, board.card("e1")!!.rect.height)
+        assertEquals(WalkRect(0, 0, 300, 100), board.card("root")!!.rect)
+        assertEquals(listOf("e2", "e3"), moved)
+        assertEquals(190, board.card("e2")!!.rect.y)
+        assertEquals(300, board.card("e3")!!.rect.y)
+
+        // Shrinking reduces height without pulling other cards back up.
+        h1 = 100
+        assertTrue(board.resize(listOf("e1")).isEmpty())
+        assertEquals(100, board.card("e1")!!.rect.height)
+        assertEquals(190, board.card("e2")!!.rect.y)
+
+        // Growing multiple cards in the same column resolves all overlaps cleanly.
+        h1 = 160
+        h2 = 150
+        board.resize(listOf("e1", "e2"))
+        val rects = board.cards.map { it.rect }
+        rects.forEachIndexed { i, a -> rects.drop(i + 1).forEach { b -> assertFalse("$a overlaps $b", a.overlaps(b)) } }
+    }
 }

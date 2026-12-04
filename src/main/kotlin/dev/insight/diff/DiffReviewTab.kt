@@ -671,7 +671,7 @@ internal class DiffReviewTab(
         return WalkthroughContent(shown, state.snapshot.files, running = active && here,
             progress = walkProgress?.takeIf { here }, message = message,
             canRun = !state.refreshing && state.snapshot.files.isNotEmpty() && !(active && !here),
-            built = built && message == null, runs = runs)
+            built = built && message == null, runs = runs, summaries = summarySnapshot().files)
     }
 
     /** Updates the page and tile after a run's update, without rebuilding the canvas. */
@@ -898,6 +898,7 @@ internal class DiffReviewTab(
     override fun summariesChanged(snapshot: ReviewSummarySnapshot) {
         super.summariesChanged(snapshot)
         diffCards.updateWallSummaries(snapshot.files)
+        diffCards.updateWalkthroughSummaries(snapshot.files)
     }
 
     override fun renderCanvas() {

@@ -14,6 +14,8 @@ Scheduled runs and runs started from the Walkthrough page or chat appear in Inte
 
 The page streams the run's updates in place. Its canvas follows the [canvas session](canvas-session.md) conventions: unbounded pan and zoom, diff cards with their link groups as chips that open linked cards beside them, a step chip on each card that leads back to the step showing it (its root and note open on the left, joined by an arrow), arrows labelled with the relation, a trail from the step's root, and gliding moves.
 
+Each hunk card can also show its file's summary above its diff via the **summary** chip in the card's title bar (or pressing `S` on the focused card), and the **Summaries** toolbar toggle opens or hides all available summaries across open cards. A file without a summary has one written on request through the ordinary summaries pipeline, saved into the review's Summaries tree so other views reuse it, and card summaries render clickable file, line, and symbol links just as step notes do.
+
 With the canvas focused, the arrow keys pan it. Page Up and Page Down move by a screenful with a small overlap. Hold Shift to page horizontally. Home and End move to the top and bottom of the opened cards.
 
 Each hunk card has its own chats, and the canvas has one about all its cards; one shows at a time beside the canvas. A card's chat knows the hunk, its steps and the hunks linked to it; the canvas chat knows the steps and every card on the canvas with the links between them. Both follow the shared [chats](chats.md) conventions and read the rest of the walkthrough, both sides of the changed files and project files through read-only tools.
