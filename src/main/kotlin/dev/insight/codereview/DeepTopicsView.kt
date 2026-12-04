@@ -118,7 +118,11 @@ internal class DeepTopicsView(
     /** Every declaration of the shown files by absolute path, which the index matches saved entries against. */
     private var fileUnits: Map<String, List<DeepTopicSource>> = emptyMap()
     private var outlinedFiles: Set<String> = emptySet()
-    /** The summary tree of [allUnits], built once per extraction; answers only change its texts. */
+    /** Import blocks of the shown files: shown beside [allUnits], with topics derived from their labels, never classified. */
+    private var importUnits: List<DeepTopicSource> = emptyList()
+    /** Saved `(qualified name, topic)` entries of imported project files outside the view, by absolute path. */
+    private var importedTopics: Map<String, List<Pair<String, String>>> = emptyMap()
+    /** The summary tree of [allUnits] and [importUnits], built once per extraction; answers only change its texts. */
     private var reasonTree: ReviewSummaryTree? = null
     private var unitsByPath: Map<String, DeepTopicSource> = emptyMap()
     private var sourcesByPath: Map<String, ReviewSource> = emptyMap()
@@ -176,6 +180,8 @@ internal class DeepTopicsView(
         allUnits = emptyList()
         fileUnits = emptyMap()
         outlinedFiles = emptySet()
+        importUnits = emptyList()
+        importedTopics = emptyMap()
         wholeFiles = emptySet()
         reasonTree = null
         unitsByPath = emptyMap()
@@ -227,6 +233,8 @@ internal class DeepTopicsView(
             allUnits = emptyList()
             fileUnits = emptyMap()
             outlinedFiles = emptySet()
+            importUnits = emptyList()
+            importedTopics = emptyMap()
             wholeFiles = emptySet()
             reasonTree = null
             unitsByPath = emptyMap()
@@ -259,14 +267,18 @@ internal class DeepTopicsView(
             try {
                 val extraction = extractDeepTopicUnits(project, files, targetLines, targetName)
                 clearJob?.join()
-                val saved = withContext(Dispatchers.IO) { index?.restore(extraction.units).orEmpty() }
+                val (saved, imported) = withContext(Dispatchers.IO) {
+                    index?.restore(extraction.units).orEmpty() to index?.let { importedEntries(it, extraction) }.orEmpty()
+                }
                 withContext(Dispatchers.EDT) {
                     if (currentExtract == extractRun) {
                         extractJob = null
+                        val unchanged = clearEpoch == startClearEpoch
                         applyExtractedUnits(
                             extraction,
                             targetLines == null,
-                            if (clearEpoch == startClearEpoch) saved else emptyMap(),
+                            if (unchanged) saved else emptyMap(),
+                            if (unchanged) imported else emptyMap(),
                         )
                     }
                 }
@@ -295,6 +307,7 @@ internal class DeepTopicsView(
         extraction: DeepTopicExtraction,
         wholeFileScope: Boolean,
         saved: Map<String, DeepTopicEntry> = emptyMap(),
+        imported: Map<String, List<Pair<String, String>>> = emptyMap(),
     ) {
         // A run started on the previous symbols must not save its answers onto these.
         stopClassification()
@@ -302,9 +315,11 @@ internal class DeepTopicsView(
         allUnits = units
         fileUnits = extraction.fileUnits
         outlinedFiles = extraction.outlinedFiles
+        importUnits = extraction.imports
+        importedTopics = imported
         wholeFiles = if (wholeFileScope) fileUnits.keys else emptySet()
         reasonTree = null
-        unitsByPath = units.associateBy { it.path }
+        unitsByPath = (units + importUnits).associateBy { it.path }
         var restored = deepTopicsFor(units, topics)
         for ((path, entry) in saved) {
             if (path in restored.labels) continue
@@ -313,7 +328,7 @@ internal class DeepTopicsView(
         }
         topics = restored
         reasons.keys.retainAll(restored.labels.keys)
-        reviewed.restore(units)
+        reviewed.restore(units + importUnits)
         navigation.reset()
         placeholderMessage = null
         card = null
@@ -335,8 +350,22 @@ internal class DeepTopicsView(
         val current = topics ?: return null
         val canRun = classifyJob?.isActive != true && !isExtracting() && clearJob?.isActive != true
         card?.takeIf { it.canRun == canRun }?.let { return it }
-        val tree = reasonTree ?: deepTopicReasonTree(allUnits).also { reasonTree = it }
-        return TopicsCard(current, deepTopicReasons(tree, reasons), canRun = canRun).also { card = it }
+        val tree = reasonTree ?: deepTopicReasonTree(allUnits + importUnits).also { reasonTree = it }
+        // Derived after every change of labels, so import blocks follow the code they import as it is classified.
+        val derived = deriveImportTopics(importUnits, allUnits, current.labels, importedTopics)
+        val shown = if (derived.isEmpty()) current
+        else ReviewTopics(allUnits + importUnits, current.labels + derived.mapValues { it.value.label })
+        val shownReasons = if (derived.isEmpty()) reasons else reasons + derived.mapValues { it.value.reason }
+        return TopicsCard(shown, deepTopicReasons(tree, shownReasons), canRun = canRun).also { card = it }
+    }
+
+    /** Saved entries of the project files [extraction]'s imports resolve to, other than the files it shows. */
+    private fun importedEntries(core: DeepTopicsIndexCore, extraction: DeepTopicExtraction): Map<String, List<Pair<String, String>>> {
+        val targets = extraction.imports.flatMap { unit -> unit.imports.mapNotNull { it.target?.absolutePath } }
+            .filterTo(LinkedHashSet()) { it !in extraction.fileUnits }
+        return targets.mapNotNull { path ->
+            core.entries(path)?.entries?.map { it.qualifiedName to it.topic }?.takeIf { it.isNotEmpty() }?.let { path to it }
+        }.toMap()
     }
 
     /** Coalesces the refreshes of a run's answers into one render per [RENDER_BATCH_MS]. */
@@ -426,6 +455,7 @@ internal class DeepTopicsView(
         clearEpoch++
         stopClassification()
         topics = topics?.let { ReviewTopics(allUnits) }
+        importedTopics = emptyMap()
         reasons.clear()
         status = null
         card = null

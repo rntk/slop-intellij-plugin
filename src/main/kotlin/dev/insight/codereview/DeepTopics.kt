@@ -51,6 +51,8 @@ class DeepTopicSource internal constructor(
     override val fingerprint: String,
     val firstLine: Int = lines.first,
     val sourceFile: ReviewSource? = null,
+    /** The imports of an import block, whose topic is derived from them rather than classified. */
+    internal val imports: List<DeepTopicImport> = emptyList(),
 ) : ReviewSource {
     internal val indexHash by lazy(LazyThreadSafetyMode.PUBLICATION) {
         reviewFingerprint("deep-topic", qualifiedName, symbolKind?.name.orEmpty(), text.orEmpty())
@@ -216,12 +218,14 @@ private fun findTargetDeclaration(
 
 /**
  * The atoms to show, and every declaration of their files by absolute path; they differ when a single symbol is targeted.
- * The index matches saved entries against [fileUnits], so overloads outside the target keep their entries.
+ * The index matches saved entries against [fileUnits], so overloads outside the target keep their entries. [imports] are
+ * the import blocks of whole files, whose topics are derived rather than classified or saved.
  */
 internal class DeepTopicExtraction(
     val units: List<DeepTopicSource>,
     val fileUnits: Map<String, List<DeepTopicSource>>,
     val outlinedFiles: Set<String>,
+    val imports: List<DeepTopicSource> = emptyList(),
 )
 
 /** Extracts [file]'s atoms from [outline], and its whole set of declarations when a symbol is targeted. */
@@ -230,13 +234,17 @@ internal fun deepTopicExtraction(
     outline: SourceOutline?,
     targetLines: IntRange?,
     targetName: String?,
+    imports: List<DeepTopicImport> = emptyList(),
 ): DeepTopicExtraction {
     val all = extractDeepTopicUnitsFromOutline(file.path, file.absolutePath, file.text, outline, sourceFile = file)
     val units = if (targetLines == null) all else extractDeepTopicUnitsFromOutline(
         file.path, file.absolutePath, file.text, outline, sourceFile = file, targetLines = targetLines, targetName = targetName,
     )
     val outlinedFiles = if (outline != null) setOf(file.absolutePath) else emptySet()
-    return DeepTopicExtraction(units, mapOf(file.absolutePath to all), outlinedFiles)
+    // Without an outline, one fallback atom covers the whole file, imports included.
+    val importUnits = if (targetLines != null || outline == null) emptyList()
+    else deepTopicImportUnits(file, imports, all.map { it.lines })
+    return DeepTopicExtraction(units, mapOf(file.absolutePath to all), outlinedFiles, importUnits)
 }
 
 /**
@@ -252,25 +260,37 @@ internal suspend fun extractDeepTopicUnits(
     val units = mutableListOf<DeepTopicSource>()
     val fileUnits = HashMap<String, List<DeepTopicSource>>()
     val outlinedFiles = HashSet<String>()
+    val imports = mutableListOf<DeepTopicSource>()
     val fileTypeManager = FileTypeManager.getInstance()
     for (file in files) {
         currentCoroutineContext().ensureActive()
         val name = file.path.substringAfterLast('/')
+        val type = fileTypeManager.getFileTypeByFileName(name)
         val outline = readAction {
             try {
-                codeStructure(project, name, fileTypeManager.getFileTypeByFileName(name), file.text)?.outline
+                codeStructure(project, name, type, file.text)?.outline
             } catch (e: Throwable) {
                 if (e is ControlFlowException || e is CancellationException) throw e
                 LOG.warn("Could not parse PSI outline for ${file.path}", e)
                 null
             }
         }
-        val extraction = deepTopicExtraction(file, outline, targetLines, targetName)
+        val fileImports = if (targetLines != null || outline == null) emptyList() else readAction {
+            try {
+                scanDeepTopicImports(project, file, type)
+            } catch (e: Throwable) {
+                if (e is ControlFlowException || e is CancellationException) throw e
+                LOG.warn("Could not read the imports of ${file.path}", e)
+                emptyList()
+            }
+        }
+        val extraction = deepTopicExtraction(file, outline, targetLines, targetName, fileImports)
         units += extraction.units
         fileUnits += extraction.fileUnits
         outlinedFiles += extraction.outlinedFiles
+        imports += extraction.imports
     }
-    DeepTopicExtraction(units, fileUnits, outlinedFiles)
+    DeepTopicExtraction(units, fileUnits, outlinedFiles, imports)
 }
 
 internal const val DEEP_TOPIC_CONCURRENCY = 4
