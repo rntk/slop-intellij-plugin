@@ -156,4 +156,15 @@ class WalkChatTest {
         assertFalse(hunk.sameChangeAs(walk.hunk(WalkedFixture.B)!!))
         assertFalse(hunk.sameChangeAs(hunk.copy(patch = hunk.patch + "\n+extra")))
     }
+
+    @Test fun `chats read each hunk's note in its step`() {
+        val noted = walk.copy(steps = walk.steps.map { if (it.id == "S1") it.copy(notes = mapOf(WalkedFixture.A to "Calls fetchUser with the id.")) else it })
+        val card = walkCardChatPrompt(noted, WalkedFixture.A, "")!!
+        assertTrue(card, card.contains("This hunk's part in the step: Calls fetchUser with the id."))
+        val canvas = walkCanvasChatPrompt(noted, WalkCanvasView(listOf(WalkedFixture.A), emptyList(), focused = null), "")
+        assertTrue(canvas, canvas.contains("note in S1: Calls fetchUser with the id."))
+        val tools = walkChatTools(files, noted).all.single { it.definition.name == WalkChatToolNames.READ_STEPS }
+        val detail = runBlockingWithTimeout { tools.call(json("""{"step_id":"S1"}""")) }
+        assertTrue(detail, detail.contains("note: Calls fetchUser with the id."))
+    }
 }

@@ -12,7 +12,9 @@ In the turn:
    beyond the hunks; project file tools, when available, show code outside the diff.
 3. Record what you found:
    - record_step: the root (the cause; it may be another hunk than the seed), the involved hunks in reading order,
-     and links with a relation and a short concrete reason, such as "calls the renamed fetchUser".
+     links with a relation and a short concrete reason, such as "calls the renamed fetchUser", and notes: one plain
+     sentence per analyzed hunk, the root included, on what that hunk does in the step. The reader sees each note on
+     top of its hunk's card and each reason on its arrow, so together they tell the step card by card.
    - Put mechanical siblings in covered: the same edit applied at many sites, such as the call sites of a rename or
      updated imports. They are shown in the step without separate analysis. Link them from the root with causes or
      same_edit. You need not read each one; a search hit showing the same edit is enough.
@@ -27,8 +29,11 @@ Rules:
 - Relations: causes (from leads to or requires to), same_edit (the same mechanical edit, either direction), tests
   (to tests from), documents (to documents or configures from), related (only when no direction fits). The cause is
   always from.
-- Explanations are short Markdown: what changed, why, and how the chain follows. Cite path:line with the side, such
-  as `src/Foo.kt:42 (after)`. Say when something is inference.
+- Explanations are one to three sentences of Markdown introducing the step: what changed and why. Leave what each
+  hunk does to its note rather than repeating it. Cite path:line with the side, such as `src/Foo.kt:42 (after)`.
+  Say when something is inference.
+- A note names the hunk's own change, not the whole step: "Renames loadUser to fetchUser" on the root, "Passes the
+  user id to fetchUser" on a call site, "Checks fetchUser with an unknown id" on a test. Covered siblings need none.
 - Link or cover other pending hunks you meet on the way; that saves later turns. Do not re-analyze linked hunks
   unless it adds a real link.
 - When a question needs many reads, use ask_subagent with a concrete question instead of reading everything

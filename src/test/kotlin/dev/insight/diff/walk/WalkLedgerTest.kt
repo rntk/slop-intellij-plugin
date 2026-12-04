@@ -104,4 +104,21 @@ class WalkLedgerTest {
         assertTrue(done.complete)
         assertEquals(done, updates.last())
     }
+
+    @Test fun `steps keep one note per hunk, and extend_step adds or replaces them`() = runBlockingWithTimeout<Unit> {
+        val recorded = ledger.recordStep("Rename", "x", root, listOf(a, test), listOf(causes(a)), emptyList(),
+            notes = mapOf(" $root " to "Renames loadUser\n to fetchUser.", a to "Calls fetchUser."))
+        assertEquals(mapOf(root to "Renames loadUser to fetchUser.", a to "Calls fetchUser."), recorded.step.notes)
+        assertThrows(ToolInputException::class.java) {
+            runBlockingWithTimeout { ledger.extendStep("S1", emptyList(), emptyList(), emptyList(), notes = mapOf(b to "Not in the step.")) }
+        }
+        assertThrows(ToolInputException::class.java) {
+            runBlockingWithTimeout { ledger.extendStep("S1", emptyList(), emptyList(), emptyList(), notes = mapOf(a to "  ")) }
+        }
+        val extended = ledger.extendStep("S1", listOf(b), emptyList(), emptyList(), notes = mapOf(a to "Passes the id.", b to "Calls it too."))
+        assertEquals(mapOf(root to "Renames loadUser to fetchUser.", a to "Passes the id.", b to "Calls it too."), extended.step.notes)
+        val notesOnly = ledger.extendStep("S1", emptyList(), emptyList(), emptyList(), notes = mapOf(test to "Checks fetchUser."))
+        assertEquals("Checks fetchUser.", notesOnly.step.noteOf(test))
+        assertEquals("Checks fetchUser.", ledger.snapshot().step("S1")!!.noteOf(test))
+    }
 }

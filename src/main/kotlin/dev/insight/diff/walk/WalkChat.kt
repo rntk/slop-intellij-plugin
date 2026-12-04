@@ -131,7 +131,9 @@ private fun stepDetail(walk: Walkthrough, step: WalkStep, offset: Int, resultCha
         append("Hunks in reading order:")
         var index = offset
         while (index < step.hunks.size) {
-            val line = "\n- " + (walk.hunk(step.hunks[index])?.let { walkHunkLine(it, walk) } ?: step.hunks[index])
+            val id = step.hunks[index]
+            val line = "\n- " + (walk.hunk(id)?.let { walkHunkLine(it, walk) } ?: id) +
+                (step.noteOf(id)?.let { "\n    note: " + it.clipLine(REASON_CHARS) } ?: "")
             if (length + line.length > resultChars - 40 && index > offset) break
             append(line)
             index++
@@ -202,6 +204,7 @@ fun walkCardChatPrompt(walk: Walkthrough, hunkId: String, comparison: String, pi
                 if (note == null) append("[Step note not pinned for size; read_steps with step_id ${step.id} reads it.]\n")
                 else append("Step note (model interpretation, not proof):\n").append(note).append('\n')
             }
+            step.noteOf(hunk.id)?.let { append("This hunk's part in the step: ").append(it.clipLine(REASON_CHARS)).append('\n') }
         }
         append("\nIts rows (old line, new line, marker and text):\n")
         appendRows(hunk, budget, budget.left * 2 / 3)
@@ -252,8 +255,10 @@ fun walkCanvasChatPrompt(walk: Walkthrough, view: WalkCanvasView, comparison: St
             .append(boundedIds(unpinnedNotes)).append(".]\n")
         append("\nCards on the canvas (${hunks.size}):\n")
         if (hunks.isEmpty()) append("(the canvas shows no hunk cards; answer from the steps and read hunks with the tools)\n")
-        val listed = appendLines(hunks.asSequence().map { "- " + walkHunkLine(it, walk) + (if (it.id == view.focused) " (focused)" else "") },
-            budget, pinnedChars / 4)
+        val listed = appendLines(hunks.asSequence().map { hunk ->
+            "- " + walkHunkLine(hunk, walk) + (if (hunk.id == view.focused) " (focused)" else "") +
+                walk.stepsOf(hunk.id).firstNotNullOfOrNull { step -> step.noteOf(hunk.id)?.let { "\n    note in ${step.id}: " + it.clipLine(REASON_CHARS) } }.orEmpty()
+        }, budget, pinnedChars / 4)
         if (listed < hunks.size) append("[${hunks.size - listed} more cards not listed for size: ")
             .append(boundedIds(hunks.drop(listed).map { it.id })).append(".]\n")
         val shown = hunks.mapTo(HashSet()) { it.id }

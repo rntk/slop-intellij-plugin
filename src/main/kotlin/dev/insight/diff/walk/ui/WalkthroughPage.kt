@@ -503,8 +503,9 @@ internal class WalkthroughPage(
         explanationTitle.text = step.title
         explanationTitle.foreground = if (step.kind == WalkStepKind.UNLINKED) WalkCanvas.statusColor(HunkStatus.UNLINKED) else UIUtil.getLabelForeground()
         val pane = explanation
-        if (pane is LinkedTextPane) pane.markdown = step.explanation
-        else pane.text = "<html><body>" + StringUtil.escapeXmlEntities(step.explanation).replace("\n", "<br>") + "</body></html>"
+        val markdown = walkStepMarkdown(content.walkthrough, step)
+        if (pane is LinkedTextPane) pane.markdown = markdown
+        else pane.text = "<html><body>" + StringUtil.escapeXmlEntities(markdown).replace("\n", "<br>") + "</body></html>"
         explanationPanel.revalidate()
     }
 

@@ -13,7 +13,7 @@ import org.junit.Test
 
 class WalkBoardTest {
     private val spacing = WalkSpacing(columnGap = 100, rowGap = 10, noteGap = 5, sectionGap = 50, left = 0, top = 0)
-    private fun board(height: (String) -> Int = { 100 }) = WalkBoard({ WalkSize(300, height(it)) }, { WalkSize(300, 40) }, spacing)
+    private fun board(height: (String) -> Int = { 100 }) = WalkBoard({ WalkSize(300, height(it.hunkId)) }, { WalkSize(300, 40) }, spacing)
 
     private fun group(relation: WalkRelation, direction: LinkDirection, from: String, vararg to: String) = WalkLinkGroup(relation, direction,
         to.map { if (direction == LinkDirection.INCOMING) WalkLink(it, from, relation, "r") else WalkLink(from, it, relation, "r") }, to.toList())
@@ -178,7 +178,7 @@ class WalkBoardTest {
     @Test fun `resizing a card grows it, pushes overlapping cards down, and keeps other columns intact`() {
         var h1 = 100
         var h2 = 100
-        val board = WalkBoard({ WalkSize(300, when (it) { "e1" -> h1; "e2" -> h2; else -> 100 }) }, { WalkSize(300, 40) }, spacing)
+        val board = WalkBoard({ WalkSize(300, when (it.hunkId) { "e1" -> h1; "e2" -> h2; else -> 100 }) }, { WalkSize(300, 40) }, spacing)
         board.openHunk("root")
         board.openGroup("root", group(WalkRelation.CAUSES, LinkDirection.OUTGOING, "root", "e1", "e2", "e3"))
 

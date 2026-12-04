@@ -263,6 +263,7 @@ internal class WalkCanvas(
         updateNoteLinks()
         updateSummaryLinks()
         animatedCards.retainAll(board.cards.mapTo(HashSet()) { it.id })
+        resizeHunkCards() // a run's notes and links can give cards captions
         if (board.cards.size != before) actions.boardChanged()
         actions.summaryChanged()
         accessibleContext.accessibleDescription = "${walkthrough.steps.size} steps and ${walkthrough.hunks.size} changed code blocks of ${files.size} files"
@@ -352,6 +353,8 @@ internal class WalkCanvas(
         resizeCards(openedSummaries.toList())
     }
 
+    private fun resizeHunkCards() = resizeCards(board.cards.filter { it.kind == WalkCard.Kind.HUNK }.map { it.id })
+
     private fun resizeCards(cardIds: Collection<String>) {
         if (cardIds.isEmpty()) return
         val moved = board.resize(cardIds)
@@ -419,6 +422,7 @@ internal class WalkCanvas(
             cardMotion.target(id, CanvasPlacement(card.rect.x, card.rect.y), now, animate = isShowing)
         }
         if (open.added.isNotEmpty()) {
+            resizeHunkCards() // a root joined to its step's note may caption its note in that step
             board.showLinks(walkthrough.links)
             updateNoteLinks()
             updateSummaryLinks()
@@ -831,7 +835,12 @@ internal class WalkCanvas(
                 reasons(from, walkthrough.linksTouching(from).filter { it.other(from) == to })
                     ?: "In the same step as ${StringUtil.escapeXmlEntities(name(from))}"
             }
-            is Hit.Card -> walkthrough.hunk(hit.card)?.let { "${walkHunkTitle(it)} · ${walkHunkPlace(it)} · double-click to open the diff" }
+            is Hit.Card -> walkthrough.hunk(hit.card)?.let { hunk ->
+                val title = StringUtil.escapeXmlEntities("${walkHunkTitle(hunk)} · ${walkHunkPlace(hunk)} · double-click to open the diff")
+                val caption = board.card(hit.card)?.let { captionOf(WalkPlace(it.ref, it.parent, it.step)) }
+                    ?.let { "<br><i>${StringUtil.escapeXmlEntities(it.lead)}</i> ${StringUtil.escapeXmlEntities(it.text)}" }.orEmpty()
+                "<html><body style='width: 420px'>$title$caption</body></html>"
+            }
                 ?: walkthrough.step(hit.card.removePrefix("note:"))?.title
         }
     }
@@ -860,13 +869,30 @@ internal class WalkCanvas(
         return JBUI.scale(6) * 2 + lines * m.ui.height + JBUI.scale(4)
     }
 
-    private fun measureHunk(hunkId: String): WalkSize {
+    private fun measureHunk(place: WalkPlace): WalkSize {
         val m = metrics()
-        val hunk = walkthrough.hunk(hunkId) ?: return WalkSize(m.width, m.pad * 2 + m.title + m.chips)
+        val hunk = walkthrough.hunk(place.hunkId) ?: return WalkSize(m.width, m.pad * 2 + m.title + m.chips)
         val rows = rowsOf(hunk)
         val body = (rows.lines.size + if (rows.hidden > 0) 1 else 0) * m.line
-        return WalkSize(m.width, m.pad + m.title + m.place + summaryBandHeight(hunk) + body + JBUI.scale(6) + m.chips + m.pad)
+        return WalkSize(m.width, m.pad + m.title + m.place + captionBandHeight(captionOf(place)) + summaryBandHeight(hunk) + body +
+            JBUI.scale(6) + m.chips + m.pad)
     }
+
+    /** The caption of a hunk card at [place]: its note in the step it shows, else the reason of the link it was opened through. */
+    private fun captionOf(place: WalkPlace): WalkCaption? {
+        val parent = place.parent?.let(board::card)
+        val parentRef = parent?.takeIf { it.kind == WalkCard.Kind.HUNK }?.ref
+        val step = place.step ?: parent?.takeIf { it.kind == WalkCard.Kind.NOTE }?.ref
+        return walkCardCaption(walkthrough, place.hunkId, parentRef, step)
+    }
+
+    private fun captionLines(caption: WalkCaption): List<String> {
+        val m = metrics()
+        return walkWrap("${caption.lead}  ${caption.text}", m.width - 2 * m.pad - JBUI.scale(12), m.ui::stringWidth, CAPTION_LINES)
+    }
+
+    private fun captionBandHeight(caption: WalkCaption?): Int =
+        if (caption == null) 0 else JBUI.scale(5) * 2 + captionLines(caption).size * metrics().ui.height + JBUI.scale(4)
 
     private fun noteLines(stepId: String, maxLines: Int): List<String> {
         val m = metrics()
@@ -998,6 +1024,7 @@ internal class WalkCanvas(
             val mid = points[SEGMENTS / 2]
             g2.font = smallFont
             val fm = g2.fontMetrics
+            // Only the relation: the reason is in the opened card's caption and the arrow's tooltip.
             val w = fm.stringWidth(label) + JBUI.scale(8)
             val h = fm.height
             val box = Rectangle((mid.x - w / 2).toInt(), (mid.y - h / 2).toInt(), w, h)
@@ -1084,6 +1111,10 @@ internal class WalkCanvas(
             g2.drawString(fit(walkHunkPlace(hunk), m.small, right - left - JBUI.scale(4)), left + JBUI.scale(4), y + m.small.ascent)
         }
         y += m.place
+        captionOf(WalkPlace(card.ref, card.parent, card.step))?.let { caption ->
+            paintCaption(g2, caption, rect, y)
+            y += captionBandHeight(caption)
+        }
         val summaryHeight = summaryBandHeight(hunk)
         if (summaryHeight > 0) {
             paintSummary(g2, hunk, rect, y)
@@ -1142,6 +1173,43 @@ internal class WalkCanvas(
         }
         hits += hit(rect)
         return width + JBUI.scale(8)
+    }
+
+    /**
+     * Paints a hunk card's caption band at [top]: its part of the step's story, or why the card it was opened from links to
+     * it. The lead (step id or relation) is muted; an accent on the left takes the step's or the relation's colour.
+     */
+    private fun paintCaption(g2: Graphics2D, caption: WalkCaption, rect: Rectangle, top: Int) {
+        val m = metrics()
+        val boxHeight = captionBandHeight(caption) - JBUI.scale(4)
+        val accent = caption.relation?.let(::relationColor) ?: STEP_CHIP
+        g2.color = ColorUtil.mix(codeBackground(), accent, 0.08)
+        g2.fillRect(rect.x + JBUI.scale(5), top, rect.width - JBUI.scale(6), boxHeight)
+        g2.color = accent
+        g2.fillRect(rect.x + m.pad, top + JBUI.scale(3), JBUI.scale(2), boxHeight - JBUI.scale(6))
+        val textLeft = rect.x + m.pad + JBUI.scale(8)
+        val textTop = top + JBUI.scale(5)
+        val lines = captionLines(caption)
+        if (uiFont.size2D * zoom < MIN_TEXT_SIZE) {
+            g2.color = SKETCH_TEXT
+            lines.forEachIndexed { index, line ->
+                g2.fillRect(textLeft, textTop + index * m.ui.height + m.ui.height / 3, m.ui.stringWidth(line), maxOf(1, m.ui.height / 3))
+            }
+            return
+        }
+        g2.font = uiFont
+        lines.forEachIndexed { index, line ->
+            val baseline = textTop + index * m.ui.height + m.ui.ascent
+            if (index == 0 && line.startsWith(caption.lead)) {
+                g2.color = UIUtil.getContextHelpForeground()
+                g2.drawString(caption.lead, textLeft, baseline)
+                g2.color = UIUtil.getLabelForeground()
+                g2.drawString(line.substring(caption.lead.length), textLeft + m.ui.stringWidth(caption.lead), baseline)
+            } else {
+                g2.color = UIUtil.getLabelForeground()
+                g2.drawString(line, textLeft, baseline)
+            }
+        }
     }
 
     private fun paintSummary(g2: Graphics2D, hunk: WalkHunk, rect: Rectangle, top: Int) {
@@ -1454,6 +1522,8 @@ internal class WalkCanvas(
         const val SEGMENTS = 24
         const val MIN_TEXT_SIZE = 4.5f
         const val MAX_TOOLTIP_REASONS = 12
+        /** Lines of a card caption before it is cut; the tooltip and chats keep the whole note. */
+        const val CAPTION_LINES = 3
         const val OPEN_ALL = "open all"
         const val SUMMARIZING_TEXT = "Summarizing this file…"
         val CANVAS_BACKGROUND = JBColor(0xF2F3F5, 0x1E1F22)

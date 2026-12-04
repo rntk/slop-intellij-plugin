@@ -60,6 +60,9 @@ internal data class WalkCard(
 
 internal fun walkNoteId(stepId: String) = "note:$stepId"
 
+/** Where a hunk card is (or is about to be) placed: the card it was opened from and the step it was opened for, which pick its caption. */
+internal data class WalkPlace(val hunkId: String, val parent: String? = null, val step: String? = null)
+
 /**
  * An arrow between two cards. [group] preserves the relation and perspective of the chip that opened the arrow, when one
  * was used. Otherwise the canvas derives the label from the walkthrough.
@@ -91,11 +94,11 @@ internal const val WALK_OPEN_BATCH = 6
 
 /**
  * The cards a reader opened on the walkthrough canvas and the arrows between them, without Swing. A hunk is on the canvas at
- * most once: opening it again reveals the card already there. [measure] and [noteSize] give the cards' sizes; they stay
- * fixed for a card's life, so streaming updates of a run never move cards.
+ * most once: opening it again reveals the card already there. [measure] and [noteSize] give the cards' sizes; they change
+ * only through [resize], which pushes cards below a grown one down.
  */
 internal class WalkBoard(
-    private val measure: (hunkId: String) -> WalkSize,
+    private val measure: (WalkPlace) -> WalkSize,
     private val noteSize: (stepId: String) -> WalkSize,
     val spacing: WalkSpacing = WalkSpacing(),
 ) {
@@ -151,7 +154,7 @@ internal class WalkBoard(
     /** Opens hunk [hunkId] on its own, below everything else, or reveals it when it is already on the canvas. */
     fun openHunk(hunkId: String): WalkOpen {
         if (hunkId in byId) return WalkOpen(hunkId)
-        val size = measure(hunkId)
+        val size = measure(WalkPlace(hunkId))
         add(WalkCard(hunkId, WalkCard.Kind.HUNK, hunkId, WalkRect(spacing.left, nextSectionTop(), size.width, size.height)))
         return WalkOpen(hunkId, listOf(hunkId))
     }
@@ -183,7 +186,7 @@ internal class WalkBoard(
             add(WalkCard(noteId, WalkCard.Kind.NOTE, step.id, WalkRect(spacing.left, top, note.width, note.height), step = step.id))
             added += noteId
         }
-        val size = measure(step.rootHunk)
+        val size = measure(WalkPlace(step.rootHunk, noteId.takeIf { it in byId }, step.id))
         val rootTop = if (added.isEmpty()) top else top + note.height + spacing.noteGap
         add(WalkCard(step.rootHunk, WalkCard.Kind.HUNK, step.rootHunk, WalkRect(spacing.left, rootTop, size.width, size.height),
             parent = noteId.takeIf { it in byId }, step = step.id))
@@ -201,7 +204,7 @@ internal class WalkBoard(
         if (card.ref == step.rootHunk) return openStep(step)
         val added = mutableListOf<String>()
         if (step.rootHunk !in byId) {
-            val size = measure(step.rootHunk)
+            val size = measure(WalkPlace(step.rootHunk, step = step.id))
             val note = noteSize(step.id)
             // Room for the note above the root, so the step reads top down.
             val above = note.height + spacing.noteGap
@@ -275,7 +278,7 @@ internal class WalkBoard(
         for (id in cardIds) {
             val card = byId[id] ?: continue
             if (card.kind != WalkCard.Kind.HUNK) continue
-            val next = measure(card.ref)
+            val next = measure(WalkPlace(card.ref, card.parent, card.step))
             if (next.width != card.rect.width || next.height != card.rect.height) {
                 if (next.height > card.rect.height) grew = true
                 byId[id] = card.copy(rect = card.rect.copy(width = next.width, height = next.height))
@@ -316,7 +319,7 @@ internal class WalkBoard(
     private fun placeColumn(parent: WalkCard, hunkIds: List<String>, side: WalkSide, joined: (String) -> Unit): List<String> {
         var y = parent.rect.y
         return hunkIds.map { id ->
-            val size = measure(id)
+            val size = measure(WalkPlace(id, parent.id))
             val x = if (side == WalkSide.LEFT) parent.rect.x - spacing.columnGap - size.width else parent.rect.right + spacing.columnGap
             val rect = freeSpot(x, y, size)
             add(WalkCard(id, WalkCard.Kind.HUNK, id, rect, parent = parent.id))

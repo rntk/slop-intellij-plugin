@@ -137,4 +137,17 @@ class WalkToolsTest {
         assertTrue(globRegex("*Test.kt").matches("src/test/UserTest.kt"))
         assertFalse(globRegex("*.kt").matches("src/a.kts"))
     }
+
+    @Test fun `record_step takes notes per hunk and names linked hunks still without one`() {
+        val recorded = tools.recordStep.run("""{"title":"Rename","explanation":"loadUser became fetchUser.","root":"src/User.kt#1",
+            "hunks":["src/A.kt#1","src/test/UserTest.kt#1"],"notes":[{"id":"src/User.kt#1","note":"Renames loadUser."}]}""")
+        assertEquals("Renames loadUser.", ledger.step("S1")!!.noteOf("src/User.kt#1"))
+        assertTrue(recorded, recorded.contains("Linked hunks without a note in S1: src/A.kt#1, src/test/UserTest.kt#1"))
+        val extended = tools.extendStep.run("""{"step_id":"S1","notes":[{"id":"src/A.kt#1","note":"Calls fetchUser."},
+            {"id":"src/test/UserTest.kt#1","note":"Checks fetchUser."}]}""")
+        assertFalse(extended, extended.contains("without a note"))
+        assertThrows(ToolInputException::class.java) {
+            tools.extendStep.run("""{"step_id":"S1","notes":[{"id":"src/A.kt#1","note":"a"},{"id":"src/A.kt#1","note":"b"}]}""")
+        }
+    }
 }

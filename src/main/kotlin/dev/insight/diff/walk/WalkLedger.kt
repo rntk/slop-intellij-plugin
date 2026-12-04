@@ -46,17 +46,19 @@ class WalkLedger(
 
     /**
      * Records a chain rooted at [root] showing [hunks] in order (the root first, added when missing). [covered] hunks
-     * must be among [hunks] and not the root. Every [links] entry must touch a hunk of the step.
+     * must be among [hunks] and not the root. Every [links] entry must touch a hunk of the step. [notes] give hunks of the
+     * step their own short sentence (see [WalkStep.notes]).
      */
     suspend fun recordStep(title: String, explanation: String, root: String, hunks: List<String>,
-                           links: List<WalkLink>, covered: List<String>): StepChange {
+                           links: List<WalkLink>, covered: List<String>, notes: Map<String, String> = emptyMap()): StepChange {
         checkOpen()
         val ordered = (listOf(root.trim()) + hunks.map { it.trim() }).distinct()
         checkKnown(ordered + covered.map { it.trim() } + links.flatMap { listOf(it.from, it.to) })
         if (ordered.size > MAX_STEP_HUNKS) throw ToolInputException("A step may show at most $MAX_STEP_HUNKS hunks")
         val coveredSet = checkCovered(covered, ordered.toSet(), root.trim())
         val accepted = checkLinks(links, ordered.toSet())
-        val step = WalkStep("S${steps.size + 1}", clipTitle(title), clipExplanation(explanation), root.trim(), ordered)
+        val notesById = checkNotes(notes, ordered.toSet())
+        val step = WalkStep("S${steps.size + 1}", clipTitle(title), clipExplanation(explanation), root.trim(), ordered, notes = notesById)
         steps += step
         val handled = apply(ordered, coveredSet)
         val (added, known) = addLinks(accepted)
@@ -64,9 +66,12 @@ class WalkLedger(
         return StepChange(step, added, known, handled)
     }
 
-    /** Appends [hunks] to step [stepId], marking [covered] ones COVERED; a standalone step becomes a chain. */
+    /**
+     * Appends [hunks] to step [stepId], marking [covered] ones COVERED; a standalone step becomes a chain. [notes] add or
+     * replace the notes of hunks in the step, including hunks added now.
+     */
     suspend fun extendStep(stepId: String, hunks: List<String>, links: List<WalkLink>, covered: List<String>,
-                           explanation: String? = null): StepChange {
+                           explanation: String? = null, notes: Map<String, String> = emptyMap()): StepChange {
         checkOpen()
         val index = steps.indexOfFirst { it.id == stepId.trim() }
         if (index < 0) throw ToolInputException("Unknown step '$stepId'. Steps: ${steps.joinToString { it.id }.ifEmpty { "none yet" }}.")
@@ -77,10 +82,11 @@ class WalkLedger(
         val ordered = (old.hunks + additions).distinct()
         if (ordered.size > MAX_STEP_HUNKS) throw ToolInputException("A step may show at most $MAX_STEP_HUNKS hunks")
         val coveredSet = checkCovered(covered, ordered.toSet(), old.rootHunk)
-        if (additions.isEmpty() && coveredSet.isEmpty() && links.isEmpty() && explanation.isNullOrBlank())
-            throw ToolInputException("Give hunks, covered hunks, links or an explanation to add")
+        if (additions.isEmpty() && coveredSet.isEmpty() && links.isEmpty() && explanation.isNullOrBlank() && notes.isEmpty())
+            throw ToolInputException("Give hunks, covered hunks, links, notes or an explanation to add")
         val accepted = checkLinks(links, ordered.toSet())
-        val step = old.copy(hunks = ordered, kind = WalkStepKind.CHAIN,
+        val notesById = checkNotes(notes, ordered.toSet())
+        val step = old.copy(hunks = ordered, kind = WalkStepKind.CHAIN, notes = old.notes + notesById,
             explanation = explanation?.takeIf { it.isNotBlank() }?.let { clipExplanation(old.explanation + "\n\n" + it.trim()) } ?: old.explanation)
         steps[index] = step
         // Hunks already in the step keep their status unless listed as covered; newly added ones are linked.
@@ -177,6 +183,18 @@ class WalkLedger(
         link.copy(from = from, to = to, reason = link.reason.clipLine(MAX_REASON_CHARS), confidence = null)
     }
 
+    /** [notes] keyed by trimmed hunk id, each cut to one line; every id must be in [inStep] and every note nonempty. */
+    private fun checkNotes(notes: Map<String, String>, inStep: Set<String>): Map<String, String> {
+        val trimmed = LinkedHashMap<String, String>()
+        notes.forEach { (id, note) -> trimmed[id.trim()] = note }
+        checkKnown(trimmed.keys.toList())
+        val outside = trimmed.keys - inStep
+        if (outside.isNotEmpty()) throw ToolInputException("Notes must be on hunks of the step: ${outside.take(10).joinToString()}")
+        return trimmed.mapValues { (id, note) ->
+            note.clipLine(MAX_NOTE_CHARS).ifEmpty { throw ToolInputException("The note on $id must be a nonempty string") }
+        }
+    }
+
     /** Raises the status of [ids], COVERED for [covered] ones and LINKED otherwise; returns how many were pending. */
     private fun apply(ids: List<String>, covered: Set<String>): Int {
         var handled = 0
@@ -219,5 +237,6 @@ class WalkLedger(
         const val MAX_TITLE_CHARS = 120
         const val MAX_EXPLANATION_CHARS = 4_000
         const val MAX_REASON_CHARS = 300
+        const val MAX_NOTE_CHARS = 300
     }
 }

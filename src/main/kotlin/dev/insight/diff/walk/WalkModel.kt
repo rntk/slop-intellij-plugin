@@ -139,7 +139,9 @@ enum class WalkStepKind {
 
 /**
  * One logical story: [rootHunk] first in [hunks], then the hunks it involves in reading order. [explanation] is Markdown
- * and may cite `path:line`. Steps are numbered `S1`, `S2`, ...; the unlinked step is [UNLINKED_STEP_ID].
+ * and may cite `path:line`: a short introduction to the whole step. [notes] split the story by hunk: one short plain
+ * sentence per hunk id of the step on what that hunk does in it, so a card can say its own part; hunks without one, such as
+ * mechanical siblings, have none. Steps are numbered `S1`, `S2`, ...; the unlinked step is [UNLINKED_STEP_ID].
  */
 data class WalkStep(
     val id: String,
@@ -148,7 +150,11 @@ data class WalkStep(
     val rootHunk: String,
     val hunks: List<String>,
     val kind: WalkStepKind = WalkStepKind.CHAIN,
+    val notes: Map<String, String> = emptyMap(),
 ) {
+    /** The note on [hunkId]'s part in this step, or null. */
+    fun noteOf(hunkId: String): String? = notes[hunkId]
+
     companion object {
         const val UNLINKED_STEP_ID = "unlinked"
         const val UNLINKED_TITLE = "Not linked by the assistant"

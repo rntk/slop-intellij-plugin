@@ -2,6 +2,8 @@
 
 The Walkthrough is a Diff Review view that tells a change as a sequence of steps. Each step is a chain of diff hunks: a root change, what caused it, and what it leads to, such as a renamed function, its call sites, and the tests that cover it. Links between hunks carry a relation (causes, same edit, tests, documents, related) and a short reason.
 
+A step's story is split so it can be read card by card: a short introduction for the whole step, a note for each analyzed hunk saying what that hunk does in it, and each link's reason. Mechanical siblings may go without a note.
+
 Every change is shown. Before a run, the page lists every hunk as pending so the diff can still be browsed. A run never hides a hunk: mechanical siblings, such as the many sites of one rename, may be covered by a single step without being analyzed one by one, and anything the assistant did not reach or link ends up explicitly in a final "Not linked by the assistant" step. The coverage bar counts hunks by status, so it is always clear how much was linked, covered, standalone, or left unlinked.
 
 A run first triages hunks cheaply with the Decisions API (falling back to heuristics) to start from likely roots, then works through seed hunks in independent, bounded turns that record steps and links with dedicated tools. A turn can delegate focused questions to a subagent with read-only tools. Afterwards, decisions verify each link and store a confidence; weak links are kept but drawn as such. Limits and failures are reported as warnings, and a stopped run keeps what it reached.
@@ -12,7 +14,7 @@ A walkthrough can also be scoped to one part of the diff. Pick a line, selection
 
 Scheduled runs and runs started from the Walkthrough page or chat appear in IntelliJ's background tasks. The progress bar tracks how many hunks the assistant has handled during seed turns and shows activity during triage and link verification. Cancelling the IDE task stops the same run as the page's Stop button.
 
-The page streams the run's updates in place. Its canvas follows the [canvas session](canvas-session.md) conventions: unbounded pan and zoom, diff cards with their link groups as chips that open linked cards beside them, a step chip on each card that leads back to the step showing it (its root and note open on the left, joined by an arrow), arrows labelled with the relation, a trail from the step's root, and gliding moves.
+The page streams the run's updates in place. Its canvas follows the [canvas session](canvas-session.md) conventions: unbounded pan and zoom, diff cards with their link groups as chips that open linked cards beside them, a step chip on each card that leads back to the step showing it (its root and note open on the left, joined by an arrow), arrows labelled with the relation and the link's reason, a trail from the step's root, and gliding moves. A card's caption above its diff shows the hunk's note in the step it was opened for, or else why the card it was opened from links to it. The step panel lists the notes under the introduction.
 
 Each hunk card can also show its file's summary above its diff via the **summary** chip in the card's title bar (or pressing `S` on the focused card), and the **Summaries** toolbar toggle opens or hides all available summaries across open cards. A file without a summary has one written on request through the ordinary summaries pipeline, saved into the review's Summaries tree so other views reuse it, and card summaries render clickable file, line, and symbol links just as step notes do.
 

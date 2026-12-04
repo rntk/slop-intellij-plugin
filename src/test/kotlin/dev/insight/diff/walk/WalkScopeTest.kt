@@ -111,4 +111,12 @@ class WalkScopeTest {
         assertEquals(HunkStatus.UNLINKED, result.statusOf("src/User.kt#2"))
         assertEquals(listOf(WalkStepKind.UNLINKED), result.steps.map { it.kind })
     }
+
+    @Test fun `a cut keeps the notes of the hunks it keeps`() {
+        val step = WalkStep("S1", "Rename", "x", "src/User.kt#1", listOf("src/User.kt#1", "src/A.kt#1"),
+            notes = mapOf("src/User.kt#1" to "Renames.", "src/A.kt#1" to "Calls it."))
+        val walk = Walkthrough(walkHunks(RenameFixture.files), listOf(step))
+        val cut = walk.scopedTo(WalkScope("A", listOf("src/A.kt#1"), hops = 0))
+        assertEquals(mapOf("src/A.kt#1" to "Calls it."), cut.step("S1")!!.notes)
+    }
 }

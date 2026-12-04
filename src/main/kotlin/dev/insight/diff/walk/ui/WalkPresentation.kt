@@ -7,6 +7,7 @@ import dev.insight.diff.walk.WalkCoverage
 import dev.insight.diff.walk.WalkHunk
 import dev.insight.diff.walk.WalkLink
 import dev.insight.diff.walk.WalkLinkGroup
+import dev.insight.diff.walk.WalkRelation
 import dev.insight.diff.walk.WalkPhase
 import dev.insight.diff.walk.WalkProgress
 import dev.insight.diff.walk.WalkStep
@@ -227,13 +228,58 @@ internal fun walkHunkRows(hunk: WalkHunk, file: ReviewFile?, maxRows: Int = WALK
     return WalkHunkRows(parsed.copy(lines = shown, hiddenLines = rows.size - shown.size, more = emptyList(), loadMore = null), rows.size - shown.size)
 }
 
+/**
+ * What a hunk card says on top of its diff: [lead] in muted text, such as the step id or how the card it was opened from
+ * links to it, then [text]. [relation] is the link's for a link's reason, null for the hunk's own note in a step.
+ */
+internal data class WalkCaption(val lead: String, val text: String, val relation: WalkRelation? = null)
+
+/**
+ * The caption of hunk [hunkId]'s card. [parentRef] is the hunk of the card it was opened from, if any; [stepId] the step it
+ * was opened for, if any. Prefers the hunk's note in that step, then in a step shared with the parent, then in any chain
+ * step; without a note, the reason of the link from the parent. Null when there is neither.
+ */
+internal fun walkCardCaption(walk: Walkthrough, hunkId: String, parentRef: String? = null, stepId: String? = null): WalkCaption? {
+    val chains = walk.stepsOf(hunkId).filter { it.kind == WalkStepKind.CHAIN }
+    val ordered = buildList {
+        stepId?.let { id -> chains.firstOrNull { it.id == id }?.let(::add) }
+        parentRef?.let { parent -> chains.filter { parent in it.hunks }.forEach(::add) }
+        addAll(chains)
+    }.distinct()
+    ordered.firstNotNullOfOrNull { step -> step.noteOf(hunkId)?.let { WalkCaption(step.id, it) } }?.let { return it }
+    if (parentRef == null || parentRef == hunkId) return null
+    val link = walk.linksTouching(hunkId).firstOrNull { it.other(hunkId) == parentRef && it.reason.isNotBlank() } ?: return null
+    return WalkCaption(link.relation.label(walkDirection(link, hunkId)), link.reason.trim(), link.relation)
+}
+
+private fun walkDirection(link: WalkLink, hunkId: String): LinkDirection = when {
+    link.relation.symmetric -> LinkDirection.SYMMETRIC
+    link.from == hunkId -> LinkDirection.OUTGOING
+    else -> LinkDirection.INCOMING
+}
+
+/**
+ * [step]'s explanation as the page shows it: the introduction, then each hunk's note in reading order, named and cited as
+ * `path:line` so the reader can match it to its card. Just the explanation when the step has no notes.
+ */
+internal fun walkStepMarkdown(walk: Walkthrough, step: WalkStep): String {
+    val notes = step.hunks.mapNotNull { id -> step.noteOf(id)?.let { note -> walk.hunk(id)?.let { it to note } } }
+    if (notes.isEmpty()) return step.explanation
+    return buildString {
+        append(step.explanation.trim()).append("\n\n")
+        notes.forEach { (hunk, note) ->
+            val before = hunk.newLines.isEmpty() && !hunk.oldLines.isEmpty()
+            val line = if (before) hunk.oldStart else hunk.newStart
+            append("- **").append(walkHunkName(hunk)).append("**")
+            if (!hunk.wholeFile) append(" (").append(hunk.path).append(':').append(line).append(if (before) " before" else " after").append(')')
+            append(": ").append(note).append('\n')
+        }
+    }.trimEnd()
+}
+
 /** The reasons of [links] seen from [hunkId], one line each, with any weak verification noted. */
 internal fun walkLinkReasons(hunkId: String, links: List<WalkLink>, name: (String) -> String): List<String> = links.map { link ->
-    val direction = when {
-        link.relation.symmetric -> LinkDirection.SYMMETRIC
-        link.from == hunkId -> LinkDirection.OUTGOING
-        else -> LinkDirection.INCOMING
-    }
+    val direction = walkDirection(link, hunkId)
     val confidence = link.confidence?.let { String.format(Locale.US, " (%s%.0f%% sure)", if (link.weak) "weak, " else "", it * 100) }.orEmpty()
     "${link.relation.label(direction)} ${name(link.other(hunkId))}: ${link.reason.trim()}$confidence"
 }

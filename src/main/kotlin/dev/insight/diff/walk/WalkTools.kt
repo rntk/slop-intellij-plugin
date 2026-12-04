@@ -164,32 +164,38 @@ class WalkTools(
         "Record one step of the walkthrough: a chain from a root change to what it leads to. root and hunks become linked " +
             "(analyzed); hunks also listed in covered become covered: shown in this step through the root's analysis, such as " +
             "the call sites of a rename, without separate analysis. hunks are in reading order; the root comes first. links are " +
-            "directed with short concrete reasons and must touch a hunk of the step. Returns the step id and what is still pending.",
+            "directed with short concrete reasons and must touch a hunk of the step. notes split the story by hunk: the reader " +
+            "sees each note on top of its hunk's card. Returns the step id and what is still pending.",
         JsonSchemas.obj(
             "title" to JsonSchemas.string(minLength = 1, maxLength = WalkLedger.MAX_TITLE_CHARS, description = "A short title naming the change, such as \"Rename loadUser to fetchUser\"."),
-            "explanation" to JsonSchemas.string(minLength = 1, description = "Markdown: what changed, why, and how the chain follows; cite path:line (after or before)."),
+            "explanation" to JsonSchemas.string(minLength = 1, description = "Markdown, one to three sentences: what the step changes and why, as an introduction; " +
+                "what each hunk does goes in notes. Cite path:line (after or before)."),
             "root" to JsonSchemas.string(minLength = 1, description = "The hunk id the chain starts from: the cause."),
             "hunks" to idsSchema(WalkLedger.MAX_STEP_HUNKS, "Other hunk ids of the step, in reading order."),
             "links" to linksSchema(MAX_LINKS),
             "covered" to idsSchema(WalkLedger.MAX_STEP_HUNKS, "Hunks of the step covered by this analysis rather than analyzed one by one."),
+            "notes" to notesSchema(),
             required = listOf("title", "explanation", "root"), additionalProperties = false)) { args ->
         val change = ledger.recordStep(args.stringArg("title"), args.stringArg("explanation"), args.stringArg("root"),
-            optionalIds(args, "hunks", WalkLedger.MAX_STEP_HUNKS), optionalLinks(args), optionalIds(args, "covered", WalkLedger.MAX_STEP_HUNKS))
+            optionalIds(args, "hunks", WalkLedger.MAX_STEP_HUNKS), optionalLinks(args), optionalIds(args, "covered", WalkLedger.MAX_STEP_HUNKS),
+            optionalNotes(args))
         changeResult("Recorded", change)
     }
 
     val extendStep: ChatTool = objectTool(WalkToolNames.EXTEND_STEP,
-        "Add hunks, covered hunks, links or more explanation to a recorded step, such as call sites found later. Added hunks " +
-            "become linked unless also listed in covered; a covered hunk must be in the step or added now.",
+        "Add hunks, covered hunks, links, notes or more explanation to a recorded step, such as call sites found later. Added " +
+            "hunks become linked unless also listed in covered; a covered hunk must be in the step or added now. A note replaces " +
+            "the hunk's earlier note in this step.",
         JsonSchemas.obj(
             "step_id" to JsonSchemas.string(minLength = 1, description = "A step id from record_step, such as S3."),
             "hunks" to idsSchema(WalkLedger.MAX_STEP_HUNKS, "Hunk ids to append, in reading order."),
             "links" to linksSchema(MAX_LINKS),
             "covered" to idsSchema(WalkLedger.MAX_STEP_HUNKS, "Hunks of the step covered by its analysis."),
+            "notes" to notesSchema(),
             "explanation" to JsonSchemas.string(minLength = 1, description = "Markdown appended to the step's explanation."),
             required = listOf("step_id"), additionalProperties = false)) { args ->
         val change = ledger.extendStep(args.stringArg("step_id"), optionalIds(args, "hunks", WalkLedger.MAX_STEP_HUNKS), optionalLinks(args),
-            optionalIds(args, "covered", WalkLedger.MAX_STEP_HUNKS), args.optionalStringArg("explanation"))
+            optionalIds(args, "covered", WalkLedger.MAX_STEP_HUNKS), args.optionalStringArg("explanation"), optionalNotes(args))
         changeResult("Extended", change)
     }
 
@@ -334,6 +340,10 @@ class WalkTools(
             append("($linked linked, $covered covered); ${change.newlyHandled} newly handled.")
             if (change.linksAdded + change.linksKnown > 0)
                 append(" Links added: ${change.linksAdded}${if (change.linksKnown > 0) ", already known: ${change.linksKnown}" else ""}.")
+            val unnoted = change.step.hunks.filter { walk.statusOf(it) == HunkStatus.LINKED && change.step.noteOf(it) == null }
+            if (unnoted.isNotEmpty()) append("\nLinked hunks without a note in ${change.step.id}: ")
+                .append(unnoted.take(5).joinToString()).append(if (unnoted.size > 5) " and ${unnoted.size - 5} more" else "")
+                .append(" (give them notes with extend_step).")
             append("\n").append(coverageLine(coverage))
             val next = ledger.pendingIds.sortedBy { rank[it] ?: Int.MAX_VALUE }.take(5)
             if (next.isNotEmpty()) append("\nNext pending: ").append(next.joinToString())
@@ -351,6 +361,26 @@ class WalkTools(
                 "documents: to documents or configures from; related: same change without a clear direction."),
         "reason" to JsonSchemas.string(minLength = 1, maxLength = WalkLedger.MAX_REASON_CHARS, description = "Short and concrete, such as \"calls the renamed fetchUser\"."),
         additionalProperties = false), maxItems = max, description = "Directed links between hunks.")
+
+    private fun notesSchema() = JsonSchemas.array(JsonSchemas.obj(
+        "id" to JsonSchemas.string(minLength = 1, description = "A hunk id of the step."),
+        "note" to JsonSchemas.string(minLength = 1, maxLength = WalkLedger.MAX_NOTE_CHARS, description =
+            "One plain sentence on what this hunk does in the step, such as \"Renames loadUser to fetchUser; callers follow.\" " +
+                "or \"Passes the new timeout to fetchUser.\""),
+        additionalProperties = false), maxItems = WalkLedger.MAX_STEP_HUNKS, description =
+        "One note per analyzed hunk, the root included: its own part of the story, shown on its card. Covered siblings may share " +
+            "the root's note instead of having their own.")
+
+    private fun optionalNotes(args: JsonObject): Map<String, String> {
+        val value = args["notes"]
+        if (value == null || value.isJsonNull || (value.isJsonArray && value.asJsonArray.isEmpty)) return emptyMap()
+        val notes = objectsArg(value, "notes", "note", WalkLedger.MAX_STEP_HUNKS) { note, prefix ->
+            note.stringArg("id", prefix).trim() to note.stringArg("note", prefix)
+        }
+        val repeated = notes.groupBy { it.first }.filterValues { it.size > 1 }.keys
+        if (repeated.isNotEmpty()) throw ToolInputException("Give one note per hunk: ${repeated.take(10).joinToString()} repeat")
+        return notes.toMap()
+    }
 
     private fun optionalIds(args: JsonObject, name: String, max: Int): List<String> =
         if (args.has(name) && !args[name].isJsonNull) idsArg(args[name], name, 0, max) else emptyList()

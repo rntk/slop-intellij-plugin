@@ -188,4 +188,23 @@ class WalkPresentationTest {
         assertEquals(WalkListFilter.UNLINKED, WalkListFilter.of(HunkStatus.UNLINKED))
         assertEquals("not linked", walkStatusLabel(HunkStatus.UNLINKED))
     }
+
+    @Test fun `a card caption tells the hunk's part in its step, else why its parent links to it`() {
+        val noted = w.copy(steps = listOf(WalkedFixture.steps[0].copy(notes = mapOf(WalkedFixture.A to "Calls fetchUser with the id."))) +
+            WalkedFixture.steps.drop(1))
+        assertEquals(WalkCaption("S1", "Calls fetchUser with the id."), walkCardCaption(noted, WalkedFixture.A, WalkedFixture.DECL))
+        assertEquals(WalkCaption("S1", "Calls fetchUser with the id."), walkCardCaption(noted, WalkedFixture.A))
+        assertEquals(WalkCaption("caused by", "calls the renamed function", WalkRelation.CAUSES),
+            walkCardCaption(noted, WalkedFixture.B, WalkedFixture.DECL))
+        assertEquals(WalkCaption("same edit as", "same rename", WalkRelation.SAME_EDIT), walkCardCaption(noted, WalkedFixture.B, WalkedFixture.A))
+        assertNull(walkCardCaption(noted, WalkedFixture.B))
+        assertNull("A standalone step's note is its own card", walkCardCaption(noted, WalkedFixture.TTL, stepId = "S2"))
+    }
+
+    @Test fun `the step panel lists each hunk's note after the introduction`() {
+        val step = WalkedFixture.steps[0].copy(explanation = "Rename.", notes = mapOf(WalkedFixture.A to "Calls it.", WalkedFixture.DECL to "Renames."))
+        assertEquals("Rename.\n\n- **User.kt #1** (src/User.kt:1 after): Renames.\n- **A.kt #1** (src/A.kt:5 after): Calls it.",
+            walkStepMarkdown(w, step))
+        assertEquals("A new TTL constant.", walkStepMarkdown(w, WalkedFixture.steps[1]))
+    }
 }

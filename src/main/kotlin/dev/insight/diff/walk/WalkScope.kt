@@ -83,8 +83,8 @@ fun Walkthrough.scopedTo(scope: WalkScope, maxHops: Int? = scope.hops): Walkthro
         val shown = step.hunks.filter { it in kept }
         when {
             shown.isEmpty() -> null
-            step.rootHunk in kept -> step.copy(hunks = shown)
-            else -> step.copy(rootHunk = shown.first(), hunks = shown)
+            step.rootHunk in kept -> step.copy(hunks = shown, notes = step.notes.filterKeys { it in kept })
+            else -> step.copy(rootHunk = shown.first(), hunks = shown, notes = step.notes.filterKeys { it in kept })
         }
     }
     return copy(
