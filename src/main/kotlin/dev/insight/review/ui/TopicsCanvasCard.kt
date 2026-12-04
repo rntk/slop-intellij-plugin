@@ -10,6 +10,7 @@ import com.intellij.ui.JBColor
 import com.intellij.ui.SearchTextField
 import com.intellij.ui.components.JBTextField
 import dev.insight.review.ReviewSummarySnapshot
+import dev.insight.codereview.DeepTopicSource
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBFont
@@ -25,6 +26,7 @@ import dev.insight.ui.zoomed
 import java.awt.BorderLayout
 import java.awt.Dimension
 import java.awt.FlowLayout
+import java.awt.Point
 import javax.swing.*
 import javax.swing.event.DocumentEvent
 
@@ -64,7 +66,12 @@ internal class TopicsCanvasCard(
     private val stickHeadersToBodyViewport: Boolean = false,
 ) : Disposable {
     val view = ChangeTopicsViewState(vocabulary.foldLargeTopics, reviewed)
-    var scroll = 0
+    private var scrollPosition = Point()
+    var scroll: Int
+        get() = scrollPosition.y
+        set(value) { scrollPosition = Point(scrollPosition.x, value) }
+
+    fun rememberScroll(position: Point) { scrollPosition = Point(position) }
     private var content: TopicsCard? = null
     private var hierarchyPreview: HierarchyPreviewPanel? = null
     private var showHierarchyDiffs = false
@@ -105,7 +112,7 @@ internal class TopicsCanvasCard(
             hierarchyPreview = null
             disposeTree()
             hierarchyPreviewPaths = emptyList()
-            scroll = 0
+            scrollPosition = Point()
             currentCard = null
             review.stop()
             trace.stop()
@@ -130,6 +137,7 @@ internal class TopicsCanvasCard(
         generationRunning: Boolean, status: String?, entryMenu: ((String) -> JPopupMenu)?,
         installWheelZoom: (JScrollPane) -> Unit,
     ): JPanel {
+        currentCard = null
         hierarchyPreview?.let(com.intellij.openapi.util.Disposer::dispose)
         hierarchyPreview = null
         disposeTree()
@@ -201,7 +209,7 @@ internal class TopicsCanvasCard(
                             "and a ${labels.entry} for its ${if (vocabulary == ReviewVocabulary.CODE) "source" else "diff"}"
                         ChangeTopicsMode.RADAR -> "How many ${vocabulary.radarLines} the ${labels.plural} at the picked level hold"
                     } }) {
-                    view.mode = it; scroll = 0; canvasActions.refresh()
+                    view.mode = it; scrollPosition = Point(); canvasActions.refresh()
                 })
             }
             val actions = buildList<JComponent> {
@@ -241,6 +249,8 @@ internal class TopicsCanvasCard(
                 review = review.presentation(content.reading, canvasActions.toggleReviewed),
                 entryMenu = entryMenu)
             if (hierarchy) ChangeTopicHierarchyPanel(content, view, inner, viewZoom, panelActions, vocabulary)
+            // Deep topics classify declarations, so their document shows each file whole with cards beside the declarations.
+            else if (topics.files.isNotEmpty() && topics.files.all { it is DeepTopicSource }) DeepTopicsDocumentPanel(content, view, shown, viewZoom, panelActions, project)
             else ChangeTopicsPanel(content, view, inner, viewZoom, panelActions, vocabulary, project)
         }
         val body = linkTree ?: JPanel(BorderLayout()).apply {
@@ -297,11 +307,36 @@ internal class TopicsCanvasCard(
                 })
             }, scaledFont(JBFont.small())).apply { border = JBUI.Borders.empty(4, 12) }, BorderLayout.SOUTH)
         }, BorderLayout.NORTH)
-        val bodyScroll = JBScrollPane(body).apply {
+        val bodyScroll = object : JBScrollPane(body) {
+            // A replacement can be built while its tab is hidden. Wait for its first usable layout.
+            private var pendingPosition: Point? = scrollPosition
+
+            override fun doLayout() {
+                super.doLayout()
+                val position = pendingPosition ?: return
+                val extent = viewport.extentSize
+                if (extent.width <= 0 || extent.height <= 0) return
+                viewport.doLayout()
+                val size = viewport.viewSize
+                viewport.viewPosition = Point(
+                    position.x.coerceIn(0, (size.width - extent.width).coerceAtLeast(0)),
+                    position.y.coerceIn(0, (size.height - extent.height).coerceAtLeast(0)),
+                )
+                pendingPosition = null
+                if (currentCard === card) rememberScroll(viewport.viewPosition)
+            }
+
+            init {
+                viewport.addChangeListener {
+                    if (currentCard === card && pendingPosition == null) rememberScroll(viewport.viewPosition)
+                }
+            }
+        }.apply {
             border = null; isOpaque = false; viewport.isOpaque = false
             // A deep hierarchy may scroll sideways; leave room for that scroll bar.
-            val sideways = if (body.preferredSize.width > width) horizontalScrollBar.preferredSize.height else 0
-            preferredSize = Dimension(width, minOf(body.preferredSize.height + sideways, scaled(MAX_TOPICS_HEIGHT)))
+            val bodyWidth = if (columns is DeepTopicsDocumentPanel) body.preferredSize.width else width
+            val sideways = if (body.preferredSize.width > bodyWidth) horizontalScrollBar.preferredSize.height else 0
+            preferredSize = Dimension(bodyWidth, minOf(body.preferredSize.height + sideways, scaled(MAX_TOPICS_HEIGHT)))
             verticalScrollBar.unitIncrement = scaled(16)
             horizontalScrollBar.unitIncrement = scaled(16)
             if (document) installWheelZoom(this)
@@ -313,15 +348,12 @@ internal class TopicsCanvasCard(
                     when (columns) {
                         is HierarchyColumnsPanel -> columns.updateStickyHeaders(top)
                         is DocumentColumnsPanel -> columns.updateStickyHeaders(top)
+                        is DeepTopicsDocumentPanel -> columns.updateStickyHeaders(top)
                     }
                 }
             }
-            // The viewport has no size yet; restore the reading position after layout.
-            val restore = scroll
-            verticalScrollBar.addAdjustmentListener { if (currentCard === card) scroll = it.value }
             SwingUtilities.invokeLater {
                 if (currentCard !== card) return@invokeLater
-                verticalScrollBar.value = restore
                 // A traced match scrolls into view once the rebuilt card is laid out; a newer rebuild owns the reveal.
                 val target = view.reveal ?: return@invokeLater
                 view.reveal = null

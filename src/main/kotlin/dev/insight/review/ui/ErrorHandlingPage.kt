@@ -6,8 +6,10 @@ import com.intellij.diff.tools.util.base.DiffViewerListener
 import com.intellij.diff.util.Side
 import com.intellij.icons.AllIcons
 import com.intellij.ide.util.PropertiesComponent
+import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.EDT
+import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.LineNumberConverter
@@ -20,7 +22,10 @@ import com.intellij.openapi.editor.markup.HighlighterLayer
 import com.intellij.openapi.editor.markup.HighlighterTargetArea
 import com.intellij.openapi.editor.markup.RangeHighlighter
 import com.intellij.openapi.editor.markup.TextAttributes
+import com.intellij.openapi.fileChooser.FileChooserFactory
+import com.intellij.openapi.fileChooser.FileSaverDescriptor
 import com.intellij.openapi.fileTypes.FileTypeManager
+import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.popup.IconButton
@@ -57,19 +62,28 @@ import dev.insight.agent.projectContextTools
 import dev.insight.codereview.CodeExclusions
 import dev.insight.context.ContextSummaryActions
 import dev.insight.context.ReviewDestination
+import dev.insight.core.describeFailure
+import dev.insight.core.runCatchingReported
 import dev.insight.decisions.DecisionFn
 import dev.insight.decisions.configuredDecisions
 import dev.insight.llm.CompletionFn
 import dev.insight.settings.ChatSettings
 import dev.insight.settings.configuredChatBudget
+import dev.insight.review.errors.ErrorExportContext
+import dev.insight.review.errors.ErrorExportEntry
+import dev.insight.review.errors.ErrorHandlingExportFormat
 import dev.insight.review.errors.ErrorHandlingRanker
 import dev.insight.review.errors.ErrorRankingCache
 import dev.insight.review.errors.RankCase
 import dev.insight.review.errors.buildRankCase
+import dev.insight.review.errors.formatErrorExport
 import dev.insight.review.errors.normalizeRankQuestion
 import dev.insight.review.errors.rankCaseId
+import dev.insight.review.errors.suggestedExportFileName
+import dev.insight.ui.notifyWorkbench
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
@@ -111,11 +125,14 @@ import java.awt.Color
 import java.awt.Cursor
 import java.awt.Dimension
 import java.awt.FlowLayout
+import java.awt.datatransfer.StringSelection
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
+import java.nio.file.Files
 import javax.swing.DefaultComboBoxModel
 import javax.swing.JButton
 import javax.swing.JComponent
+import javax.swing.JMenu
 import javax.swing.JMenuItem
 import javax.swing.JPanel
 import javax.swing.JPopupMenu
@@ -200,6 +217,7 @@ internal class ErrorHandlingPage(
     private var userChosenMode: ErrorViewMode? = null
     private var activeIgnore: ErrorHandlingIgnore = ErrorHandlingIgnore.NONE
     private var syncingIgnoreText = false
+    private var disposed = false
 
     private val summaryLabel = JBLabel("Errors handling").apply {
         name = "error-handling-summary"
@@ -281,6 +299,13 @@ internal class ErrorHandlingPage(
             card.repaint()
             if (isSelected) ignorePatternsArea.requestFocusInWindow()
         }
+    }
+
+    internal val exportButton = JButton("Export", AllIcons.ToolbarDecorator.Export).apply {
+        name = "error-handling-export"
+        toolTipText = "Copy or save the current filtered list of files and line ranges"
+        isEnabled = false
+        addActionListener { exportMenu().show(this, 0, height) }
     }
 
     private val closeButton = InplaceButton(
@@ -530,7 +555,10 @@ internal class ErrorHandlingPage(
         }
         mainTabs.addTab("Occurrences", splitter)
         mainTabs.addTab("Topics", topicsTab.component)
-        mainTabs.addChangeListener { syncTopics() }
+        mainTabs.addChangeListener {
+            syncTopics()
+            updateExportEnabled()
+        }
         add(mainTabs, BorderLayout.CENTER)
     }
 
@@ -564,6 +592,7 @@ internal class ErrorHandlingPage(
                 add(changedOnlyCheckBox)
                 add(kindFilterCombo)
                 add(ignoreToggleButton)
+                add(exportButton)
                 add(closeButton)
             }
             add(controls, BorderLayout.EAST)
@@ -1081,6 +1110,7 @@ internal class ErrorHandlingPage(
             populate(rootNode, buildErrorHandlingTree(filtered.files))
         }
         flatItems = items
+        updateExportEnabled()
         updateRankingStatus()
 
         syncingSelection = true
@@ -1120,6 +1150,7 @@ internal class ErrorHandlingPage(
     private fun clearTree(emptyMessage: String) {
         flatItems = emptyList()
         filteredReport = null
+        updateExportEnabled()
         syncingSelection = true
         try {
             tree.emptyText.text = emptyMessage
@@ -1506,7 +1537,53 @@ internal class ErrorHandlingPage(
         }
     }
 
+    internal fun currentExport(): Pair<List<ErrorExportEntry>, ErrorExportContext> {
+        val cardContent = content
+        val selectedKind = (kindFilterCombo.selectedItem as? KindFilterOption)?.kind
+        val isDiff = cardContent?.isDiff == true
+        val changedOnly = isDiff && changedOnlyCheckBox.isSelected
+        if (isTopicsActive()) {
+            val report = baseFilteredReport()
+            val entries = report?.files.orEmpty()
+                .sortedBy { it.path }
+                .flatMap { file -> file.ranges.map { ErrorExportEntry(file, it) } }
+            return entries to ErrorExportContext(
+                kind = selectedKind,
+                changedOnly = changedOnly,
+                isDiff = isDiff,
+                ignorePatterns = activeIgnore.patterns,
+            )
+        }
+        val entries = flatItems.map { ErrorExportEntry(it.file, it.range, it.score) }
+        val question = askedQuestion?.takeIf { isAskActive() }
+        return entries to ErrorExportContext(
+            kind = selectedKind,
+            changedOnly = changedOnly,
+            isDiff = isDiff,
+            ignorePatterns = activeIgnore.patterns,
+            question = question,
+            thresholdPercent = if (question != null) thresholdSlider.value else null,
+            rankedByScore = question != null && sortByScoreCheckBox.isSelected,
+        )
+    }
+
+    private fun updateExportEnabled() {
+        exportButton.isEnabled = currentExport().first.isNotEmpty()
+    }
+
+    internal fun exportMenu(): JPopupMenu = JPopupMenu().apply {
+        populateErrorExportMenu(
+            addItem = ::add,
+            addSeparator = ::addSeparator,
+            project = project,
+            scope = { rankingScope.value },
+            isDisposed = { disposed },
+            entriesProvider = ::currentExport,
+        )
+    }
+
     override fun dispose() {
+        disposed = true
         chatPanels.values.forEach(Disposer::dispose)
         chatPanels.clear()
         if (chats.isInitialized()) chats.value?.let(Disposer::dispose)
@@ -1593,5 +1670,98 @@ internal class ErrorHandlingPage(
             ErrorHandlingKind.RESULT_OPTION -> AllIcons.Nodes.Type
             ErrorHandlingKind.ASSERTION -> AllIcons.General.InspectionsOK
         }
+    }
+}
+
+private val EXPORT_LOG = logger<ErrorHandlingPage>()
+
+internal fun populateErrorExportMenu(
+    menu: JMenu,
+    project: Project?,
+    scope: () -> CoroutineScope,
+    isDisposed: () -> Boolean,
+    entriesProvider: () -> Pair<List<ErrorExportEntry>, ErrorExportContext>,
+) = populateErrorExportMenu(
+    addItem = menu::add,
+    addSeparator = menu::addSeparator,
+    project = project,
+    scope = scope,
+    isDisposed = isDisposed,
+    entriesProvider = entriesProvider,
+)
+
+internal fun populateErrorExportMenu(
+    addItem: (JMenuItem) -> JMenuItem,
+    addSeparator: () -> Unit,
+    project: Project?,
+    scope: () -> CoroutineScope,
+    isDisposed: () -> Boolean,
+    entriesProvider: () -> Pair<List<ErrorExportEntry>, ErrorExportContext>,
+) {
+    for (format in ErrorHandlingExportFormat.entries) {
+        addItem(JMenuItem("Copy as ${format.label}", AllIcons.Actions.Copy).apply {
+            addActionListener {
+                val (entries, context) = entriesProvider()
+                val text = formatErrorExport(entries, format, context)
+                CopyPasteManager.getInstance().setContents(StringSelection(text))
+                if (project != null) {
+                    val count = entries.size
+                    val fileCount = entries.map { it.file.path }.distinct().size
+                    notifyWorkbench(
+                        project,
+                        "Errors handling export",
+                        "Copied $count ${if (count == 1) "occurrence" else "occurrences"} in " +
+                            "$fileCount ${if (fileCount == 1) "file" else "files"} as ${format.label}.",
+                    )
+                }
+            }
+        })
+    }
+    addSeparator()
+    for (format in ErrorHandlingExportFormat.entries) {
+        addItem(JMenuItem("Save as ${format.label}…", AllIcons.Actions.MenuSaveall).apply {
+            addActionListener {
+                val (entries, context) = entriesProvider()
+                val descriptor = FileSaverDescriptor(
+                    "Export Error-Handling Locations",
+                    "Save as ${format.label}",
+                    format.extension,
+                )
+                val target = FileChooserFactory.getInstance().createSaveFileDialog(descriptor, project)
+                    .save(suggestedExportFileName(format, context.topicLabel)) ?: return@addActionListener
+                val text = formatErrorExport(entries, format, context)
+                val count = entries.size
+                val fileCount = entries.map { it.file.path }.distinct().size
+                scope().launch(Dispatchers.EDT) {
+                    runCatchingReported(EXPORT_LOG, "Could not export error-handling locations") {
+                        if (project == null) {
+                            withContext(Dispatchers.IO) { Files.writeString(target.file.toPath(), text) }
+                        } else {
+                            withBackgroundProgress(project, "Exporting error-handling locations", cancellable = false) {
+                                withContext(Dispatchers.IO) { Files.writeString(target.file.toPath(), text) }
+                            }
+                        }
+                    }.onSuccess {
+                        if (!isDisposed() && project != null) {
+                            notifyWorkbench(
+                                project,
+                                "Errors handling export",
+                                "Saved $count ${if (count == 1) "occurrence" else "occurrences"} in " +
+                                    "$fileCount ${if (fileCount == 1) "file" else "files"} to ${target.file.name}.",
+                            )
+                        }
+                    }.onFailure {
+                        if (!isDisposed() && project != null) {
+                            notifyWorkbench(
+                                project,
+                                "Errors handling export",
+                                "Could not export locations: ${describeFailure(it)}",
+                                NotificationType.ERROR,
+                            )
+                        }
+                    }
+                }
+            }
+        })
     }
 }

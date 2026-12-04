@@ -4,6 +4,7 @@ import java.awt.Dimension
 import javax.swing.JTextArea
 import javax.swing.event.DocumentEvent
 import javax.swing.event.DocumentListener
+import javax.swing.text.DefaultCaret
 import javax.swing.text.Document
 import javax.swing.text.JTextComponent
 import javax.swing.text.View
@@ -61,12 +62,15 @@ internal class WrappedTextMeasurement(private val component: JTextComponent, pri
  * Measures its height at a fixed wrap width. A plain wrapping text area measures at its current width, which nested
  * layouts can briefly make tiny, wrapping every character onto its own line.
  */
-internal class WrappedText(value: String, private val wrapWidth: Int) : JTextArea(value) {
+internal class WrappedText(value: String, private val wrapWidth: Int) : JTextArea() {
     private var measurement: WrappedTextMeasurement? = null
     init {
         // These read-only labels measure the full content width. BasicTextUI otherwise reserves a pixel for the caret
         // during painting, making the wrapped view alternate widths and request another layout on every repaint.
         putClientProperty("caretWidth", 0)
+        // Setting text must never scroll an enclosing viewport to bring an off-screen note into view.
+        (caret as? DefaultCaret)?.updatePolicy = DefaultCaret.NEVER_UPDATE
+        text = value
     }
 
     override fun getPreferredSize(): Dimension {

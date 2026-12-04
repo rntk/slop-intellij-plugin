@@ -44,6 +44,16 @@ internal class SourceTextView(
     val lineCount: Int get() = lineStarts.size
     var highlightedLines: Set<Int> = emptySet()
         set(value) { if (field != value) { field = value; repaint() } }
+    /** Line ranges filled behind the text, such as the declarations of a hovered topic. */
+    var bands: List<LineBand> = emptyList()
+        set(value) { if (field != value) { field = value; repaint() } }
+    /** Line ranges marked by a bar in the left padding, such as each classified declaration's extent. */
+    var marks: List<LineBand> = emptyList()
+        set(value) { if (field != value) { field = value; repaint() } }
+
+    /** The top of [line]'s row, in this view's pixels; rows are [rowHeight] tall. */
+    fun lineTop(line: Int): Int = pad + (line - firstLine) * lineHeight
+    val rowHeight: Int get() = lineHeight
 
     init {
         val source = text.orEmpty()
@@ -149,6 +159,20 @@ internal class SourceTextView(
                 g2.color = UIUtil.getContextHelpForeground()
                 g2.drawString(if (text == null) "Source text unavailable" else "Empty file", pad, pad + metrics.ascent)
             }
+            val visible = (firstLine + from)..(firstLine + to - 1)
+            for (band in bands) {
+                val lines = maxOf(band.lines.first, visible.first)..minOf(band.lines.last, visible.last)
+                if (lines.isEmpty()) continue
+                g2.color = band.color
+                g2.fillRect(0, lineTop(lines.first), width, lines.count() * lineHeight)
+            }
+            val bar = (pad - 1).coerceAtLeast(1)
+            for (mark in marks) {
+                if (mark.lines.last < visible.first || mark.lines.first > visible.last) continue
+                g2.color = mark.color
+                // A pixel of space at both ends keeps neighboring declarations apart.
+                g2.fillRect(0, lineTop(mark.lines.first) + 1, bar, mark.lines.count() * lineHeight - 2)
+            }
             for (index in from until to) {
                 if (firstLine + index in highlightedLines) {
                     g2.color = UIUtil.getListSelectionBackground(false)
@@ -163,6 +187,9 @@ internal class SourceTextView(
             }
         } finally { g2.dispose() }
     }
+
+    /** Lines [lines] of a [SourceTextView] painted in [color]. */
+    data class LineBand(val lines: IntRange, val color: java.awt.Color)
 
     companion object {
         /** Lines measured for the view's width; a longer file measures only its longest lines. */

@@ -23,6 +23,7 @@ import dev.insight.review.ReviewTopics
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ReviewedFiles
 import dev.insight.review.SummaryNode
+import dev.insight.review.ui.DeepTopicsDocumentNavigation
 import dev.insight.review.ui.ReviewTileStat
 import dev.insight.review.ui.SourceCanvasActions
 import dev.insight.review.ui.SummaryCanvasActions
@@ -157,6 +158,9 @@ internal class DeepTopicsView(
         ),
         stickHeadersToBodyViewport = true,
     )
+
+    /** Zoom, keyboard scrolling and the jump in/out memory of the Document view. */
+    internal val navigation = DeepTopicsDocumentNavigation(component, rebuild = ::render, rememberScroll = topicsCard::rememberScroll)
 
     fun setLoading(message: String) {
         placeholderMessage = message
@@ -310,6 +314,7 @@ internal class DeepTopicsView(
         topics = restored
         reasons.keys.retainAll(restored.labels.keys)
         reviewed.restore(units)
+        navigation.reset()
         placeholderMessage = null
         card = null
         render()
@@ -367,12 +372,12 @@ internal class DeepTopicsView(
             component.add(
                 topicsCard.card(
                     content,
-                    documentZoom = 1.0,
-                    controls = JPanel().apply { isOpaque = false },
+                    documentZoom = navigation.zoom,
+                    controls = navigation.controls(),
                     generationRunning = running,
                     status = shownStatus,
                     entryMenu = entryMenu(content),
-                    installWheelZoom = {},
+                    installWheelZoom = navigation::attach,
                 ),
                 BorderLayout.CENTER,
             )
@@ -600,6 +605,7 @@ internal class DeepTopicsView(
         extractJob = null
         stopClassification()
         if (scope.isInitialized()) scope.value.cancel()
+        navigation.dispose()
         topicsCard.dispose()
     }
 }

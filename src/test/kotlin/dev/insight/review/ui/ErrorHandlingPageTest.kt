@@ -8,6 +8,7 @@ import com.intellij.diff.tools.util.base.DiffViewerBase
 import com.intellij.diff.util.Side
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
@@ -53,9 +54,11 @@ import dev.insight.testing.runBlockingWithTimeout
 import java.awt.Component
 import java.awt.Container
 import java.awt.Point
+import java.awt.datatransfer.DataFlavor
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.JComponent
 import javax.swing.JLabel
+import javax.swing.JMenu
 import javax.swing.JMenuItem
 import javax.swing.JPopupMenu
 import javax.swing.JScrollPane
@@ -808,6 +811,199 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
             assertTrue("Expected assistant reply referencing Helper.kt and IOException", replyFound)
             assertTrue(seenSystemPrompts.first().contains("src/demo/Main.kt"))
             assertTrue(seenSystemPrompts.first().contains("try {"))
+        } finally {
+            ApplicationManager.getApplication().invokeAndWait { Disposer.dispose(page) }
+        }
+    }
+
+    fun `test exportButton lifecycle and exportMenu copies filtered and Ask-ranked locations`() {
+        val alphaSource = """
+            package demo
+            fun alpha(x: String?) {
+                try {
+                    step()
+                } catch (e: Exception) {
+                    throw RuntimeException(e)
+                }
+                requireNotNull(x)
+            }
+        """.trimIndent() + "\n"
+        val betaSource = """
+            package demo
+            fun beta() {
+                throw IllegalStateException("bad")
+            }
+        """.trimIndent() + "\n"
+        val files = listOf(
+            codeFile("src/demo/Alpha.kt", alphaSource),
+            codeFile("src/demo/Beta.kt", betaSource),
+        )
+        val report = runBlockingWithTimeout { ErrorHandlingAnalyzer(project).analyze(files) }
+        assertEquals(4, report.totalRanges)
+
+        val page = ErrorHandlingPage(
+            project = project,
+            onClose = {},
+            onOpenInEditor = { _, _ -> },
+            decisions = {
+                { request: DecisionRequest ->
+                    val answers = request.questions.entries.associate { (id, q) ->
+                        val construct = q.instructions.asJsonObject.getAsJsonObject("site")["construct"].asString
+                        val prob = if (construct.startsWith(ErrorHandlingKind.TRY_CATCH.label)) 0.90 else 0.40
+                        id to DecisionAnswer.Noul(prob)
+                    }
+                    DecisionResponse("test", answers, DecisionUsage(1, 1))
+                }
+            },
+        )
+        try {
+            ApplicationManager.getApplication().invokeAndWait {
+                assertFalse(page.exportButton.isEnabled)
+
+                page.show(ErrorHandlingCard(files, ErrorHandlingResult.Loading, isDiff = false, revision = 1))
+                assertFalse(page.exportButton.isEnabled)
+
+                page.show(ErrorHandlingCard(files, ErrorHandlingResult.Failed("boom"), isDiff = false, revision = 2))
+                assertFalse(page.exportButton.isEnabled)
+
+                page.show(ErrorHandlingCard(files, ErrorHandlingResult.Ready(ErrorHandlingReport(emptyList(), 2, 0)), isDiff = false, revision = 3))
+                assertFalse(page.exportButton.isEnabled)
+
+                page.show(ErrorHandlingCard(files, ErrorHandlingResult.Ready(report), isDiff = false, revision = 4))
+                assertTrue(page.exportButton.isEnabled)
+
+                // Empty Ask tab disables export until a question matches; switching to Topics re-enables it.
+                page.leftTabs.selectedIndex = 1
+                assertFalse(page.exportButton.isEnabled)
+                page.mainTabs.selectedComponent = page.topicsTab.component
+                assertTrue(page.exportButton.isEnabled)
+                page.mainTabs.selectedIndex = 0
+                page.leftTabs.selectedIndex = 0
+                assertTrue(page.exportButton.isEnabled)
+
+                // Filter by kind + ignore pattern and copy Paths & lines, Markdown, and JSON.
+                page.setKindFilter(ErrorHandlingKind.THROW_RAISE)
+                page.setIgnorePatterns("*Beta.kt")
+                assertEquals(1, page.itemCount())
+                assertTrue(page.exportButton.isEnabled)
+
+                fun clickExport(text: String) {
+                    val item = page.exportMenu().components.filterIsInstance<JMenuItem>().single { it.text == text }
+                    item.doClick()
+                }
+                fun clipboard(): String = CopyPasteManager.getInstance().getContents<String>(DataFlavor.stringFlavor) ?: ""
+
+                clickExport("Copy as Paths & lines")
+                assertEquals("src/demo/Alpha.kt:6", clipboard())
+
+                clickExport("Copy as Markdown")
+                val md = clipboard()
+                assertTrue(md, md.contains("# Error-handling locations (1 occurrence in 1 file)"))
+                assertTrue(md, md.contains("- Kind: Throw / Raise"))
+                assertTrue(md, md.contains("- Ignored: `*Beta.kt`"))
+                assertTrue(md, md.contains("`src/demo/Alpha.kt:6`"))
+
+                clickExport("Copy as JSON")
+                val json = JsonParser.parseString(clipboard()).asJsonObject
+                assertEquals(1, json["totalOccurrences"].asInt)
+                assertEquals(1, json["totalFiles"].asInt)
+                assertEquals("THROW_RAISE", json["filters"].asJsonObject["kind"].asString)
+                assertEquals("src/demo/Alpha.kt:6", json["occurrences"].asJsonArray[0].asJsonObject["location"].asString)
+
+                // Reset filters, then ask a question so only TRY_CATCH >= 70% remains.
+                page.setKindFilter(null)
+                page.setIgnorePatterns("")
+                page.ask("Is this a try/catch?")
+            }
+
+            PlatformTestUtil.waitWithEventsDispatching("Ask ranking for export should finish", {
+                page.itemCount() == 1 && page.currentItem()?.score != null
+            }, 10)
+
+            ApplicationManager.getApplication().invokeAndWait {
+                assertTrue(page.exportButton.isEnabled)
+                val mdItem = page.exportMenu().components.filterIsInstance<JMenuItem>().single { it.text == "Copy as Markdown" }
+                mdItem.doClick()
+                val md = CopyPasteManager.getInstance().getContents<String>(DataFlavor.stringFlavor) ?: ""
+                assertTrue(md, md.contains("- Question: \"Is this a try/catch?\" (threshold ≥ 70%, ranked by score)"))
+                assertTrue(md, md.contains("1. `src/demo/Alpha.kt:3-7` (90%) [try / catch]"))
+
+                // Raising threshold above 90% leaves 0 matches and disables export.
+                page.thresholdSlider.value = 95
+                assertEquals(0, page.itemCount())
+                assertFalse(page.exportButton.isEnabled)
+            }
+        } finally {
+            PropertiesComponent.getInstance(project).unsetValue(PreferenceKeys.ERROR_HANDLING_IGNORE_PATTERNS)
+            ApplicationManager.getApplication().invokeAndWait { Disposer.dispose(page) }
+        }
+    }
+
+    fun `test ErrorTopicsTab Export submenu copies only the selected topic sites with topic heading`() {
+        val alphaSource = """
+            package demo
+            fun alpha() {
+                try {
+                    step()
+                } catch (e: Exception) {
+                    println(e)
+                }
+            }
+        """.trimIndent() + "\n"
+        val betaSource = """
+            package demo
+            fun beta(x: String?) {
+                requireNotNull(x)
+            }
+        """.trimIndent() + "\n"
+        val files = listOf(codeFile("src/demo/Alpha.kt", alphaSource), codeFile("src/demo/Beta.kt", betaSource))
+        val report = runBlockingWithTimeout { ErrorHandlingAnalyzer(project).analyze(files) }
+        assertEquals(2, report.totalRanges)
+
+        val page = ErrorHandlingPage(
+            project = project,
+            onClose = {},
+            onOpenInEditor = { _, _ -> },
+            completion = {
+                { request ->
+                    val topic = if (request.messages.any { it.content.contains("Alpha.kt") }) "Swallowed > I/O" else "Guarded > Precondition"
+                    Completion("""{"topic":"$topic","reason":"r"}""")
+                }
+            },
+        )
+        try {
+            ApplicationManager.getApplication().invokeAndWait {
+                page.show(ErrorHandlingCard(files, ErrorHandlingResult.Ready(report), isDiff = false, revision = 1))
+                page.mainTabs.selectedComponent = page.topicsTab.component
+                page.topicsTab.classifyOrStop()
+            }
+            PlatformTestUtil.waitWithEventsDispatching("Topics classification for export should finish", {
+                !page.topicsTab.isRunning()
+            }, 20)
+            ApplicationManager.getApplication().invokeAndWait {
+                val tab = page.topicsTab.component
+                val topicPanels = descendants(tab).filterIsInstance<JComponent>().filter { it.name?.startsWith("topic:0:") == true }
+                assertTrue(topicPanels.isNotEmpty())
+                val swallowedPanel = topicPanels.first { it.name == "topic:0:swallowed" }
+                val popup = swallowedPanel.componentPopupMenu as? JPopupMenu
+                assertNotNull(popup)
+                if (popup!!.componentCount == 0) {
+                    popup.popupMenuListeners.forEach {
+                        it.popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent(popup))
+                    }
+                }
+                val exportSubmenu = popup.components.filterIsInstance<JMenu>().single { it.name == "error-topics-export" }
+                val copyPaths = exportSubmenu.menuComponents.filterIsInstance<JMenuItem>().single { it.text == "Copy as Paths & lines" }
+                copyPaths.doClick()
+                assertEquals("src/demo/Alpha.kt:3-7", CopyPasteManager.getInstance().getContents<String>(DataFlavor.stringFlavor))
+
+                val copyMd = exportSubmenu.menuComponents.filterIsInstance<JMenuItem>().single { it.text == "Copy as Markdown" }
+                copyMd.doClick()
+                val md = CopyPasteManager.getInstance().getContents<String>(DataFlavor.stringFlavor) ?: ""
+                assertTrue(md, md.startsWith("# Error-handling locations — Swallowed (1 occurrence in 1 file)"))
+                assertTrue(md, md.contains("src/demo/Alpha.kt:3-7"))
+                assertFalse(md, md.contains("Beta.kt"))
+            }
         } finally {
             ApplicationManager.getApplication().invokeAndWait { Disposer.dispose(page) }
         }

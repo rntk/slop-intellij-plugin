@@ -867,7 +867,7 @@ internal abstract class DocumentColumnsPanel(
 
         private fun scaledBy(zoom: Double, n: Int) = zoomScaled(n, zoom)
         /** Card geometry and typography must grow together, including during zoom out. */
-        private fun cardScale(zoom: Double) = maxOf(zoom, 1.25 - 0.25 * zoom)
+        internal fun cardScale(zoom: Double) = maxOf(zoom, 1.25 - 0.25 * zoom)
         private fun cardScaledBy(zoom: Double, n: Int) = scaledBy(cardScale(zoom), n)
         fun defaultWidth(depth: Int, zoom: Double): Int {
             val levels = maxOf(depth, 1)

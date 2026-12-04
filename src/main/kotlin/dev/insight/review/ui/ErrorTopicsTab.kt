@@ -16,11 +16,14 @@ import dev.insight.agent.projectContextTools
 import dev.insight.context.ContextSummaryActions
 import dev.insight.context.ReviewDestination
 import dev.insight.llm.CompletionFn
+import dev.insight.review.PatchSource
 import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewTopics
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ReviewedFiles
 import dev.insight.review.SummaryNode
+import dev.insight.review.errors.ErrorExportContext
+import dev.insight.review.errors.ErrorExportEntry
 import dev.insight.review.errors.ErrorHandlingRange
 import dev.insight.review.errors.ErrorHandlingReport
 import dev.insight.review.errors.ErrorSiteSource
@@ -39,6 +42,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
+import javax.swing.JMenu
 import javax.swing.JPanel
 import javax.swing.JPopupMenu
 import javax.swing.SwingConstants
@@ -65,6 +69,7 @@ internal class ErrorTopicsTab(
     val component = JPanel(BorderLayout())
 
     private val scope = lazy { uiCoroutineScope(project) }
+    private var disposed = false
     private val reviewed = ReviewedFiles()
     private var job: Job? = null
     private var run = 0
@@ -188,6 +193,25 @@ internal class ErrorTopicsTab(
                         addActionListener { onChatOccurrence.invoke(single.file, single.range) }
                     })
                 }
+                if (sites.isNotEmpty()) {
+                    add(JMenu("Export").apply {
+                        icon = AllIcons.ToolbarDecorator.Export
+                        name = "error-topics-export"
+                        val isDiff = sourcesByPath.values.any { it is PatchSource }
+                        populateErrorExportMenu(
+                            menu = this,
+                            project = ownerProject,
+                            scope = { scope.value },
+                            isDisposed = { disposed },
+                            entriesProvider = {
+                                sites.map { ErrorExportEntry(it.file, it.range) } to ErrorExportContext(
+                                    isDiff = isDiff,
+                                    topicLabel = node.label,
+                                )
+                            },
+                        )
+                    })
+                }
             }
         }
     }
@@ -303,6 +327,7 @@ internal class ErrorTopicsTab(
     }
 
     override fun dispose() {
+        disposed = true
         stop()
         if (scope.isInitialized()) scope.value.cancel()
         topicsCard.dispose()
