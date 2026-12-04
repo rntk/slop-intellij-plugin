@@ -32,31 +32,22 @@ internal object DeepTopicsZoom {
     const val MIN = 0.25
     const val MAX = 3.0
     const val STEP = 1.2
-    /** Jumping into a topic never magnifies beyond this, so short declarations stay readable rather than huge. */
-    const val FOCUS_MAX = 2.0
-    /** The share of the viewport height a focused topic fills. */
-    const val FOCUS_FILL = 0.8
+    /** Jumping into a topic or code block always uses 100% zoom so text stays at a consistent, readable size. */
+    const val FOCUS = 1.0
 
     fun clamp(zoom: Double): Double = zoom.coerceIn(MIN, MAX)
 
-    /** The zoom at which a topic [height] pixels tall at [zoom] fills [FOCUS_FILL] of a [viewportHeight] viewport. */
-    fun focusZoom(height: Int, zoom: Double, viewportHeight: Int): Double {
-        if (height <= 0 || viewportHeight <= 0) return zoom
-        val unscaled = height / zoom
-        return (viewportHeight * FOCUS_FILL / unscaled).coerceIn(MIN, FOCUS_MAX)
-    }
-
     /**
-     * The scroll offset that centers the rows [top] until [bottom] vertically (their top first when they do not fit) and shows
-     * the columns [left] until [right], their left edge first when they do not fit, within a [contentWidth] by
-     * [contentHeight] view.
+     * The scroll offset that shows the beginning of rows starting at [top] (leaving [topInset] above for sticky headers)
+     * and shows the columns [left] until [right], centering horizontally when they fit or aligning [left] first when they
+     * do not, within a [contentWidth] by [contentHeight] view.
      */
     fun focusScroll(
-        left: Int, top: Int, right: Int, bottom: Int,
+        left: Int, top: Int, right: Int,
         viewportWidth: Int, viewportHeight: Int, contentWidth: Int, contentHeight: Int,
+        topInset: Int = 0,
     ): Pair<Int, Int> {
-        val height = bottom - top
-        val y = if (height >= viewportHeight) top else top - (viewportHeight - height) / 2
+        val y = top - topInset
         val width = right - left
         val x = if (width >= viewportWidth) left else right - viewportWidth + (viewportWidth - width) / 2
         return x.coerceIn(0, (contentWidth - viewportWidth).coerceAtLeast(0)) to

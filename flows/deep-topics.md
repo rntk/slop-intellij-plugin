@@ -6,7 +6,7 @@ The flow extracts code units, uses a model to classify them with supporting cont
 
 Sections with little meaning of their own, such as imports, are not sent to the model. Each import line is labeled by the path it imports; neighbouring imports with similar paths share their common prefix, such as `com.google.gson.*`, while dissimilar ones keep their full names. Their reasons name the topics of the project code they import and are recomputed whenever those topics change rather than saved.
 
-The Document view shows each file whole and unchanged, with topic cards on a side rail aligned to the declarations they classify; hovering a card or a declaration highlights its counterpart. The view zooms and scrolls from the mouse and keyboard; zooming plays on snapshots of the view and keeps the code under the pointer in place, rebuilding the real layout only when needed. Clicking a topic zooms onto it, and Back swaps that view with the previous one so readers can jump in and out while exploring.
+The Document view shows each file whole and unchanged, with topic cards on a side rail aligned to the declarations they classify; hovering a card or a declaration highlights its counterpart. The view zooms and scrolls from the mouse and keyboard; zooming plays on snapshots of the view and keeps the code under the pointer in place, rebuilding the real layout only when needed. Clicking a topic card or a code block zooms to a fixed reading scale at the start of the block, and Back swaps that view with the previous one so readers can jump in and out while exploring.
 
 Entry points for further exploration:
 

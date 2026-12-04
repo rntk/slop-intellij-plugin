@@ -22,23 +22,21 @@ class DeepTopicsZoomTest {
     }
 
     @Test
-    fun focusZoomFillsMostOfTheViewportWithinLimits() {
-        // 100 px at 1.0 into an 800 px viewport fills 80% at 6.4, capped at the focus maximum.
-        assertEquals(DeepTopicsZoom.FOCUS_MAX, DeepTopicsZoom.focusZoom(100, 1.0, 800), 1e-9)
-        // 400 px at 2.0 is 200 px unscaled, so 640 px takes 3.2, capped; 1000 px unscaled takes 0.64.
-        assertEquals(0.64, DeepTopicsZoom.focusZoom(1000, 1.0, 800), 1e-9)
-        assertEquals(DeepTopicsZoom.MIN, DeepTopicsZoom.focusZoom(100_000, 1.0, 800), 1e-9)
-        assertEquals(1.5, DeepTopicsZoom.focusZoom(0, 1.5, 800), 1e-9)
+    fun focusZoomIsFixedWithinLimits() {
+        assertEquals(1.0, DeepTopicsZoom.FOCUS, 1e-9)
+        assertTrue(DeepTopicsZoom.FOCUS in DeepTopicsZoom.MIN..DeepTopicsZoom.MAX)
     }
 
     @Test
-    fun focusScrollCentersWhatFitsAndShowsTheStartOfWhatDoesNot() {
-        // Fits: centered.
-        assertEquals(100 to 450, DeepTopicsZoom.focusScroll(200, 500, 400, 600, 400, 200, 2000, 3000))
-        // Too tall and too wide: top-left first.
-        assertEquals(200 to 500, DeepTopicsZoom.focusScroll(200, 500, 900, 1500, 400, 200, 2000, 3000))
+    fun focusScrollShowsTheStartOfTheBlockRegardlessOfHeight() {
+        // Short block: vertically aligned to its start (minus topInset), horizontally centered when it fits.
+        assertEquals(100 to 500, DeepTopicsZoom.focusScroll(200, 500, 400, 400, 200, 2000, 3000))
+        assertEquals(100 to 460, DeepTopicsZoom.focusScroll(200, 500, 400, 400, 200, 2000, 3000, topInset = 40))
+        // Tall and wide block: top-left first.
+        assertEquals(200 to 500, DeepTopicsZoom.focusScroll(200, 500, 900, 400, 200, 2000, 3000))
+        assertEquals(200 to 460, DeepTopicsZoom.focusScroll(200, 500, 900, 400, 200, 2000, 3000, topInset = 40))
         // Clamped to the content.
-        assertEquals(0 to 0, DeepTopicsZoom.focusScroll(0, 0, 10, 10, 400, 200, 300, 100))
+        assertEquals(0 to 0, DeepTopicsZoom.focusScroll(0, 0, 10, 400, 200, 300, 100, topInset = 40))
     }
 
     @Test

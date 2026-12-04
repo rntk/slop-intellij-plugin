@@ -9,6 +9,7 @@ import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.codereview.DeepTopicSource
 import dev.insight.codereview.DeepTopicSpan
 import dev.insight.codereview.DeepTopicsKey
 import dev.insight.codereview.DeepTopicsViewPoint
@@ -21,6 +22,7 @@ import java.awt.Dimension
 import java.awt.FlowLayout
 import java.awt.KeyboardFocusManager
 import java.awt.Point
+import java.awt.Rectangle
 import java.awt.event.ActionEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
@@ -43,9 +45,9 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
- * Zoom, keyboard scrolling and a jump in/out memory for the Deep topics Document view. Clicking a topic card zooms the view
- * onto that topic; Back (or Esc/Backspace) swaps the saved view with the current one, so the same control toggles between
- * the overview and the topic.
+ * Zoom, keyboard scrolling and a jump in/out memory for the Deep topics Document view. Clicking a topic card or a code block
+ * zooms the view to a fixed reading scale at the start of that block; Back (or Esc/Backspace) swaps the saved view with the
+ * current one, so the same control toggles between the overview and the focused block.
  *
  * Rebuilding the document at a new zoom is too slow for every frame, so zooming plays on bitmaps in a
  * [DocumentZoomOverlay]: Ctrl/⌘+wheel scales a snapshot around the pointer at once, and the document is rebuilt only when the
@@ -153,6 +155,7 @@ internal class DeepTopicsDocumentNavigation(
         val panel = descendants(scroll.viewport).filterIsInstance<DeepTopicsDocumentPanel>().firstOrNull()
         this.panel = panel
         panel?.focusTopic = ::focusTopic
+        panel?.focusCode = ::focusCode
         installWheel(scroll)
         installKeys(scroll)
         if (panel != null) {
@@ -190,17 +193,22 @@ internal class DeepTopicsDocumentNavigation(
         transition(target.zoom, null, Point(target.x, target.y)) { place(target.x, target.y) }
     }
 
-    /** Zooms so [span]'s code and card fill most of the viewport and moves it into the middle, remembering the way back. */
-    fun focusTopic(span: DeepTopicSpan) {
+    /** Zooms to [DeepTopicsZoom.FOCUS] and scrolls to the beginning of [span]'s code and card, remembering the way back. */
+    fun focusTopic(span: DeepTopicSpan) = focus(span.file) { it.topicBounds(span.key) }
+
+    /** Zooms to [DeepTopicsZoom.FOCUS] and scrolls to the beginning of [atom]'s code block in [file], remembering the way back. */
+    fun focusCode(file: Int, atom: DeepTopicSource) = focus(file) { it.codeBounds(file, atom.path) }
+
+    private fun focus(file: Int, boundsOf: (DeepTopicsDocumentPanel) -> Rectangle?) {
         finishWheel()
         val scroll = scroll ?: return
         val panel = panel ?: return
-        val bounds = panel.topicBounds(span.key) ?: return
+        boundsOf(panel) ?: return
         viewReturn.capture(current() ?: return)
         backButton?.isEnabled = true
-        val next = DeepTopicsZoom.focusZoom(bounds.height, zoom, scroll.viewport.extentSize.height)
-        if (abs(next - zoom) < FOCUS_EPSILON) { focusTarget(span.key)?.let { animateTo(it.x, it.y) }; return }
-        transition(next, null, scroll.viewport.viewPosition) { focusTarget(span.key)?.let { place(it.x, it.y) } }
+        val next = DeepTopicsZoom.FOCUS
+        if (abs(next - zoom) < FOCUS_EPSILON) { focusTarget(file, boundsOf)?.let { animateTo(it.x, it.y) }; return }
+        transition(next, null, scroll.viewport.viewPosition) { focusTarget(file, boundsOf)?.let { place(it.x, it.y) } }
     }
 
     /**
@@ -279,14 +287,17 @@ internal class DeepTopicsDocumentNavigation(
         place((x - anchor.viewportPoint.x).roundToInt(), (y - anchor.viewportPoint.y).roundToInt())
     }
 
-    /** The scroll offset that centers the topic with [key] in the current view. */
-    private fun focusTarget(key: String): Point? {
+    /** The scroll offset that shows the beginning of [boundsOf]'s block in [file] in the current view. */
+    private fun focusTarget(file: Int, boundsOf: (DeepTopicsDocumentPanel) -> Rectangle?): Point? {
         val viewport = scroll?.viewport ?: return null
         val panel = panel ?: return null
         val view = viewport.view ?: return null
-        val rect = SwingUtilities.convertRectangle(panel, panel.topicBounds(key) ?: return null, view)
-        val (x, y) = DeepTopicsZoom.focusScroll(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height,
-            viewport.extentSize.width, viewport.extentSize.height, view.width, view.height)
+        val rect = SwingUtilities.convertRectangle(panel, boundsOf(panel) ?: return null, view)
+        val (x, y) = DeepTopicsZoom.focusScroll(
+            rect.x, rect.y, rect.x + rect.width,
+            viewport.extentSize.width, viewport.extentSize.height, view.width, view.height,
+            topInset = panel.focusTopInset(file),
+        )
         return Point(x, y)
     }
 

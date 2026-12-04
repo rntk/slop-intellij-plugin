@@ -83,6 +83,8 @@ internal class DeepTopicsDocumentPanel(
 
     /** Called when a click selects a topic card, so the host can zoom the view onto it. */
     var focusTopic: ((DeepTopicSpan) -> Unit)? = null
+    /** Called when a click selects a declaration in source code, so the host can zoom the view onto it. */
+    var focusCode: ((Int, DeepTopicSource) -> Unit)? = null
 
     fun updateStickyHeaders(top: Int) = stickyHeaders.update(top)
 
@@ -127,6 +129,21 @@ internal class DeepTopicsDocumentPanel(
         val (top, bottom) = spanBounds(span)
         return Rectangle(docX, top, card.x + card.width - docX, bottom - top)
     }
+
+    /** The code block of [path] in [file], spanning the file section's width and the declaration's lines. */
+    fun codeBounds(file: Int, path: String): Rectangle? {
+        val docFile = document.files.getOrNull(file) ?: return null
+        val atom = docFile.atoms.firstOrNull { it.path == path } ?: return null
+        val view = views.getOrNull(file) ?: return null
+        val section = sections.getOrNull(file) ?: return null
+        val top = codeTops[file] + view.lineTop(atom.lines.first)
+        val bottom = codeTops[file] + view.lineTop(atom.lines.last) + view.rowHeight
+        return Rectangle(docX, top, section.width, bottom - top)
+    }
+
+    /** Space to leave above a focused block in [file] so the sticky file header stays clear of its first line. */
+    fun focusTopInset(file: Int): Int =
+        (sections.getOrNull(file)?.getClientProperty(HEADER_HEIGHT) as? Int ?: 0) + (views.getOrNull(file)?.lineTop(1) ?: 0)
 
     /**
      * The content at [x], [y] in this panel's pixels as its file row (header or source line) and its column (margin, code
@@ -193,6 +210,14 @@ internal class DeepTopicsDocumentPanel(
             name = "deep-source:${file.absolutePath}"
             enableNavigation(project, file.filePath, file.text, file.absolutePath, SourceSide.CURRENT, null)
             marks = file.atoms.map { atom -> SourceTextView.LineBand(atom.lines, family(atom)?.let(DocumentColumnsPanel::accent) ?: JBColor.border()) }
+            addMouseListener(object : MouseAdapter() {
+                override fun mouseClicked(e: MouseEvent) {
+                    if (!SwingUtilities.isLeftMouseButton(e) || e.modifiersEx != 0 || e.isConsumed) return
+                    val atom = lineAt(e.y)?.let { file.atomAt(it) } ?: return
+                    if (e.clickCount == 2) actions.openFile(atom.path)
+                    else if (e.clickCount == 1) focusCode?.invoke(index, atom)
+                }
+            })
         }
         syntaxHighlights?.attach(file.filePath, file.text, view)
         views += view
@@ -291,6 +316,7 @@ internal class DeepTopicsDocumentPanel(
 
     private fun hoverLine(file: Int, line: Int?) {
         val atom = line?.let { document.files[file].atomAt(it) }?.let { file to it }
+        views[file].cursor = if (atom != null) Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) else Cursor.getDefaultCursor()
         if (atom?.second?.path == hoveredAtom?.second?.path && atom?.first == hoveredAtom?.first) return
         hoveredAtom = atom
         applyActive()

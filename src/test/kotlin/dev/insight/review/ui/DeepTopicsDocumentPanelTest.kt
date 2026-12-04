@@ -1,6 +1,7 @@
 package dev.insight.review.ui
 
 import dev.insight.codereview.DeepTopicSource
+import dev.insight.codereview.DeepTopicsZoom
 import dev.insight.codereview.deepTopicReasons
 import dev.insight.review.RadarSymbolKind
 import dev.insight.review.ReviewTopics
@@ -233,14 +234,15 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
             assertTrue(press("HOME"))
             assertEquals(Point(), scroll.viewport.viewPosition)
 
-            val overview = Point(right, down)
-            scroll.viewport.viewPosition = overview
+            navigation.zoomTo(0.5)
+            scroll.viewport.viewPosition = Point(right, down)
+            val overview = scroll.viewport.viewPosition
             val rail = cards(document).first { it.name!!.startsWith("deep-topic:1:ui > render") }
             rail.dispatchEvent(MouseEvent(rail, MouseEvent.MOUSE_CLICKED, 0, 0, 1, 1, 1, false, MouseEvent.BUTTON1))
             val focusedZoom = navigation.zoom
-            assertTrue(focusedZoom > 1.0)
+            assertEquals(DeepTopicsZoom.FOCUS, focusedZoom, 0.0)
             assertTrue(press("ESCAPE"))
-            assertEquals(1.0, navigation.zoom, 0.0)
+            assertEquals(0.5, navigation.zoom, 0.0)
             assertEquals(overview, scroll.viewport.viewPosition)
             assertTrue(press("ESCAPE"))
             assertEquals(focusedZoom, navigation.zoom, 0.0)
@@ -405,6 +407,103 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
             assertEquals(spans, source(second).syntaxSpans)
         } finally {
             Disposer.dispose(highlights)
+        }
+    }
+
+    fun testClickingACodeBlockAsksToFocusItAndDoubleClickingOpensIt() {
+        val opened = mutableListOf<String>()
+        val focused = mutableListOf<Pair<Int, DeepTopicSource>>()
+        val card = content()
+        val state = ChangeTopicsViewState(mode = ChangeTopicsMode.DOCUMENT)
+        val panel = DeepTopicsDocumentPanel(card, state, state.outline(card), 1.0, ChangeTopicActions({ opened += it }, {}))
+        panel.focusCode = { file, atom -> focused += file to atom }
+        panel.setSize(panel.preferredSize)
+        layoutZoomContent(panel)
+        val view = source(panel)
+        val section = view.parent
+
+        // Single click on a declaration line focuses that code block.
+        view.dispatchEvent(MouseEvent(view, MouseEvent.MOUSE_CLICKED, 0, 0, 10, view.lineTop(b.lines.first) + 1, 1, false, MouseEvent.BUTTON1))
+        assertEquals(listOf(0 to b), focused)
+        val bounds = panel.codeBounds(0, b.path)!!
+        assertEquals(section.x, bounds.x)
+        assertEquals(section.width, bounds.width)
+        assertEquals(section.y + view.y + view.lineTop(b.lines.first), bounds.y)
+        assertEquals(section.y + view.y + view.lineTop(b.lines.last) + view.rowHeight, bounds.y + bounds.height)
+
+        // Clicking lines outside any declaration does nothing.
+        view.dispatchEvent(MouseEvent(view, MouseEvent.MOUSE_CLICKED, 0, 0, 10, view.lineTop(1) + 1, 1, false, MouseEvent.BUTTON1))
+        view.dispatchEvent(MouseEvent(view, MouseEvent.MOUSE_CLICKED, 0, 0, 10, view.lineTop(6) + 1, 1, false, MouseEvent.BUTTON1))
+        assertEquals(1, focused.size)
+
+        // Double click opens the declaration's file.
+        view.dispatchEvent(MouseEvent(view, MouseEvent.MOUSE_CLICKED, 0, 0, 10, view.lineTop(a.lines.first) + 1, 2, false, MouseEvent.BUTTON1))
+        assertEquals(listOf(a.path), opened)
+        assertEquals(1, focused.size)
+    }
+
+    fun testClickingCodeBlocksAndTopicsAlwaysUsesFixedZoomAndScrollsToStart() {
+        val longText = (1..130).joinToString("\n") { "line $it" }
+        val tiny = atom("tiny", 2..3, source = longText)
+        val huge = atom("huge", 10..120, source = longText)
+        val units = listOf(tiny, huge)
+        val topics = ReviewTopics(units)
+            .assign(tiny.path, "Core > Tiny")
+            .assign(huge.path, "Core > Huge")
+        val cardContent = TopicsCard(topics, deepTopicReasons(units, emptyMap()), canRun = false)
+        val state = ChangeTopicsViewState(mode = ChangeTopicsMode.DOCUMENT)
+
+        val host = JPanel(BorderLayout()).apply { setSize(500, 220) }
+        lateinit var navigation: DeepTopicsDocumentNavigation
+        lateinit var document: DeepTopicsDocumentPanel
+        lateinit var scroll: JScrollPane
+        fun rebuild() {
+            document = DeepTopicsDocumentPanel(cardContent, state, state.outline(cardContent), navigation.zoom, ChangeTopicActions({}, {}))
+            scroll = JScrollPane(document)
+            host.removeAll()
+            host.add(scroll)
+            navigation.attach(scroll)
+            layoutZoomContent(host)
+        }
+        navigation = DeepTopicsDocumentNavigation(host, ::rebuild, {}).apply { animated = false }
+        try {
+            rebuild()
+
+            // Clicking a tiny code block from zoomed-out view lands at fixed FOCUS zoom and scrolls to its start.
+            navigation.zoomTo(0.4)
+            val tinyView = source(document)
+            tinyView.dispatchEvent(MouseEvent(tinyView, MouseEvent.MOUSE_CLICKED, 0, 0, 10, tinyView.lineTop(tiny.lines.first) + 1, 1, false, MouseEvent.BUTTON1))
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+            assertEquals(DeepTopicsZoom.FOCUS, navigation.zoom, 0.0)
+            val tinyBounds = document.codeBounds(0, tiny.path)!!
+            val maxYAfterTiny = (scroll.viewport.view.height - scroll.viewport.extentSize.height).coerceAtLeast(0)
+            assertEquals((tinyBounds.y - document.focusTopInset(0)).coerceIn(0, maxYAfterTiny), scroll.viewport.viewPosition.y)
+            navigation.back()
+            assertEquals(0.4, navigation.zoom, 0.0)
+
+            // Clicking a very tall code block from zoomed-in view lands at the exact same FOCUS zoom and scrolls to its start.
+            navigation.zoomTo(2.0)
+            val hugeView = source(document)
+            hugeView.dispatchEvent(MouseEvent(hugeView, MouseEvent.MOUSE_CLICKED, 0, 0, 10, hugeView.lineTop(huge.lines.first) + 1, 1, false, MouseEvent.BUTTON1))
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+            assertEquals(DeepTopicsZoom.FOCUS, navigation.zoom, 0.0)
+            val hugeBounds = document.codeBounds(0, huge.path)!!
+            val maxYAfterHuge = (scroll.viewport.view.height - scroll.viewport.extentSize.height).coerceAtLeast(0)
+            assertEquals((hugeBounds.y - document.focusTopInset(0)).coerceIn(0, maxYAfterHuge), scroll.viewport.viewPosition.y)
+            navigation.back()
+            assertEquals(2.0, navigation.zoom, 0.0)
+
+            // Clicking the rail card for the tall block also lands at FOCUS zoom and scrolls to its start.
+            navigation.zoomTo(0.4)
+            val hugeCard = cards(document).first { it.name!!.startsWith("deep-topic:1:core > huge") }
+            hugeCard.dispatchEvent(MouseEvent(hugeCard, MouseEvent.MOUSE_CLICKED, 0, 0, 1, 1, 1, false, MouseEvent.BUTTON1))
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+            assertEquals(DeepTopicsZoom.FOCUS, navigation.zoom, 0.0)
+            val hugeTopicBounds = document.topicBounds(document.document.spans.first { it.level == 1 && huge in it.atoms }.key)!!
+            val maxYAfterCard = (scroll.viewport.view.height - scroll.viewport.extentSize.height).coerceAtLeast(0)
+            assertEquals((hugeTopicBounds.y - document.focusTopInset(0)).coerceIn(0, maxYAfterCard), scroll.viewport.viewPosition.y)
+        } finally {
+            navigation.dispose()
         }
     }
 
