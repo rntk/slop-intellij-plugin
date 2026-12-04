@@ -1,11 +1,12 @@
 package dev.insight.knowledge
 
 import com.google.gson.JsonObject
+import com.intellij.openapi.diagnostic.logger
+import dev.insight.core.runCatchingReported
 import dev.insight.decisions.DecisionAnswer
 import dev.insight.decisions.DecisionFn
 import dev.insight.decisions.DecisionQuestion
 import dev.insight.decisions.DecisionRequest
-import kotlinx.coroutines.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -46,6 +47,8 @@ class ClaimClassifier(
 ) {
     init { require(batchSize > 0) { "batchSize must be positive" } }
 
+    internal val usesDecisions: Boolean get() = decide != null
+
     suspend fun classify(claims: List<Claim>): Map<String, ClaimClass> {
         val result = LinkedHashMap<String, ClaimClass>()
         val pending = ArrayList<Claim>()
@@ -56,13 +59,9 @@ class ClaimClassifier(
         }
         val fn = decide ?: return result
         for (batch in pending.distinctBy { it.id }.chunked(batchSize)) {
-            val answers = try {
+            val answers = runCatchingReported(LOG, "Could not classify a batch of ${batch.size} claims with Decisions") {
                 fn(request(batch)).answers
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                continue
-            }
+            }.getOrNull() ?: continue
             for (claim in batch) {
                 val decided = fromAnswers(claim, answers) ?: continue
                 result[claim.id] = decided
@@ -114,6 +113,7 @@ class ClaimClassifier(
     private fun key(kind: String, claim: Claim) = "$kind:${claim.id}"
 
     companion object {
+        private val LOG = logger<ClaimClassifier>()
         private const val DETAIL = "detail"
         private const val VOLATILE = "volatile"
         private const val STABILITY = "stability"

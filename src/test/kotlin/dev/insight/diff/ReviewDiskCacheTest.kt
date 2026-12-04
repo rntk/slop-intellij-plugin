@@ -26,9 +26,11 @@ import dev.insight.review.SummaryKind
 import dev.insight.review.buildSummaryTree
 import dev.insight.review.chatFocus
 import dev.insight.review.current
+import dev.insight.review.reviewFingerprint
 import dev.insight.review.reviewJson
 import dev.insight.review.topicReadingSummaries
 import java.nio.file.Files
+import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
@@ -337,6 +339,63 @@ class ReviewDiskCacheTest {
         ReviewDiskCache(directory, null, marks).clear()
         assertFalse(Files.exists(directory))
         assertEquals(setOf("mark-unopened"), marks.keys("unopened"))
+    }
+
+    @Test fun `damaged legacy results are skipped so saves and clearing still work`() {
+        writeLegacyMarks("healthy", "damaged", "foreign")
+        val dir = directory.resolve(reviewFingerprint("results"))
+        val damaged = dir.resolve("${reviewFingerprint("damaged")}.json")
+        Files.writeString(damaged, "{")
+        Files.write(dir.resolve("${reviewFingerprint("foreign")}.json"), byteArrayOf(0xC3.toByte(), 0x28))
+
+        val disk = ReviewDiskCache(directory, null, marks)
+        disk.results("damaged", save = true) { it.getValue(ReviewDiskCache.SUMMARIES)["new"] = "New summary" }
+        assertTrue(marks.isLegacyImported)
+        assertEquals(setOf("mark-healthy"), marks.keys("healthy"))
+        assertEquals(emptySet<String>(), marks.keys("damaged"))
+        assertTrue(Files.readString(damaged).contains("New summary"))
+        disk.clear()
+        assertFalse(Files.exists(directory))
+    }
+
+    @Test fun `unreadable legacy results protect saved marks until migration can be retried`() {
+        writeLegacyMarks("healthy", "unreadable")
+        val dir = directory.resolve(reviewFingerprint("results"))
+        val healthy = dir.resolve("${reviewFingerprint("healthy")}.json")
+        val unreadable = dir.resolve("${reviewFingerprint("unreadable")}.json")
+        val originalHealthy = Files.readString(healthy)
+        val originalUnreadable = Files.readString(unreadable)
+        val permissions = Files.getPosixFilePermissions(unreadable)
+        Files.setPosixFilePermissions(unreadable, emptySet())
+        // A privileged user reads the file anyway, so there is no I/O failure to retry.
+        org.junit.Assume.assumeFalse(Files.isReadable(unreadable))
+
+        val disk = ReviewDiskCache(directory, null, marks)
+        disk.results("healthy", save = true) { it.getValue(ReviewDiskCache.SUMMARIES)["new"] = "New summary" }
+        disk.results("unreadable", save = true) { it.getValue(ReviewDiskCache.SUMMARIES)["new"] = "New summary" }
+        assertFalse(marks.isLegacyImported)
+        assertEquals(originalHealthy, Files.readString(healthy))
+        assertThrows(IOException::class.java) { disk.clear() }
+
+        Files.setPosixFilePermissions(unreadable, permissions)
+        assertEquals(originalUnreadable, Files.readString(unreadable))
+        disk.results("healthy", save = true) { }
+        assertTrue(marks.isLegacyImported)
+        assertEquals(setOf("mark-healthy"), marks.keys("healthy"))
+        assertEquals(setOf("mark-unreadable"), marks.keys("unreadable"))
+        assertTrue(Files.readString(healthy).contains("New summary"))
+        val recovered = cache().read("results", "unreadable", "unreadable")!!.asJsonObject
+        assertEquals("true", recovered.getAsJsonObject("reviewed").get("mark-unreadable").asString)
+    }
+
+    @Test fun `marks edited while import is pending merge with untouched legacy marks after restart`() {
+        marks.set("scope", listOf("add"), true, mergeLegacy = true)
+        marks.set("scope", listOf("remove"), false, mergeLegacy = true)
+        val reopened = marks.reloaded()
+        val legacy = setOf("keep", "remove")
+        assertEquals(setOf("add", "keep"), reopened.keys("scope", legacy))
+        reopened.importLegacyMarks(mapOf(reviewFingerprint("scope") to legacy))
+        assertEquals(setOf("add", "keep"), reopened.keys("scope"))
     }
 
     @Test fun `legacy import keeps newer marks of scopes the store already has and runs once`() {

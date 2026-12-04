@@ -124,12 +124,37 @@ data class KnowledgeState(val claims: Map<String, Claim> = emptyMap()) {
         val EMPTY = KnowledgeState()
 
         /**
-         * Rebuilds the state from [entries] in seq order, applying accepted entries only. An accepted entry that no longer
-         * applies (a hand-edited ledger) is skipped, so the result is the same for the same entries.
+         * Rebuilds the state from [entries] in seq order, applying accepted entries only. An accepted entry that cannot
+         * apply makes the ledger invalid and throws [KnowledgeStoreException].
          */
-        fun replay(entries: List<LedgerEntry>): KnowledgeState = entries.sortedBy { it.seq }
-            .filter { it.verdict.accepted }
-            .fold(EMPTY) { state, entry -> try { state.apply(entry.op) } catch (_: KnowledgeOpException) { state } }
+        fun replay(entries: List<LedgerEntry>): KnowledgeState = replay(entries) { entry, e ->
+            throw KnowledgeStoreException(invalidEntryMessage(entry, e), e)
+        }
+
+        /**
+         * Like [replay] but skips accepted entries that cannot apply, such as those of a hand-edited or merged ledger, so
+         * the rest stays readable. Returns the state and a description of the first skipped entry, if any.
+         */
+        internal fun replayLeniently(entries: List<LedgerEntry>): Pair<KnowledgeState, String?> {
+            var problem: String? = null
+            val state = replay(entries) { entry, e -> if (problem == null) problem = invalidEntryMessage(entry, e) }
+            return state to problem
+        }
+
+        private inline fun replay(entries: List<LedgerEntry>, onInvalid: (LedgerEntry, KnowledgeOpException) -> Unit) =
+            entries.sortedBy { it.seq }
+                .filter { it.verdict.accepted }
+                .fold(EMPTY) { state, entry ->
+                    try {
+                        state.apply(entry.op)
+                    } catch (e: KnowledgeOpException) {
+                        onInvalid(entry, e)
+                        state
+                    }
+                }
+
+        private fun invalidEntryMessage(entry: LedgerEntry, e: KnowledgeOpException) =
+            "Invalid accepted knowledge ledger operation at sequence ${entry.seq}: ${e.message}"
     }
 }
 

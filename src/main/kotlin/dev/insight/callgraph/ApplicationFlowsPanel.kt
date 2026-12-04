@@ -398,7 +398,7 @@ internal class ApplicationFlowsPanel(
         )
         status.text = "${result.flows.size} flows from ${result.flows.distinctBy { it.entry }.size} entrypoints" +
             (if (result.unmatched.isNotEmpty()) " · ${result.unmatched.size} entrypoints not in the graph" else "") +
-            (if (result.failures > 0) " · ${result.failures} model batches unavailable; structural branches used" else "") +
+            (if (result.failures > 0) " · ${result.failures} incomplete or unavailable model batches" else "") +
             (if (stale.isNotEmpty()) " · out of date: ${stale.joinToString(" and ")}; click Split flows to update" else "")
     }
 

@@ -27,6 +27,7 @@ import java.awt.Cursor
 import java.awt.Dimension
 import java.awt.Font
 import java.awt.Rectangle
+import java.awt.Toolkit
 import java.awt.event.MouseAdapter
 import java.awt.geom.Point2D
 import java.awt.event.MouseEvent
@@ -36,6 +37,7 @@ import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.SwingUtilities
+import javax.swing.Timer
 import javax.swing.border.Border
 import javax.swing.border.MatteBorder
 
@@ -85,6 +87,8 @@ internal class DeepTopicsDocumentPanel(
     var focusTopic: ((DeepTopicSpan) -> Unit)? = null
     /** Called when a click selects a declaration in source code, so the host can zoom the view onto it. */
     var focusCode: ((Int, DeepTopicSource) -> Unit)? = null
+    /** How long a single click on code waits for a second one before [focusCode] runs, in milliseconds. */
+    internal var codeClickDelay: Int = (Toolkit.getDefaultToolkit().getDesktopProperty("awt.multiClickInterval") as? Int) ?: 500
 
     fun updateStickyHeaders(top: Int) = stickyHeaders.update(top)
 
@@ -211,11 +215,20 @@ internal class DeepTopicsDocumentPanel(
             enableNavigation(project, file.filePath, file.text, file.absolutePath, SourceSide.CURRENT, null)
             marks = file.atoms.map { atom -> SourceTextView.LineBand(atom.lines, family(atom)?.let(DocumentColumnsPanel::accent) ?: JBColor.border()) }
             addMouseListener(object : MouseAdapter() {
+                // Focusing moves the code, so a single click waits out the double-click interval: otherwise the second
+                // click of a double click would land on whatever the focus scrolled under the pointer.
+                private var pending: Timer? = null
+
                 override fun mouseClicked(e: MouseEvent) {
                     if (!SwingUtilities.isLeftMouseButton(e) || e.modifiersEx != 0 || e.isConsumed) return
+                    pending?.stop()
+                    pending = null
                     val atom = lineAt(e.y)?.let { file.atomAt(it) } ?: return
                     if (e.clickCount == 2) actions.openFile(atom.path)
-                    else if (e.clickCount == 1) focusCode?.invoke(index, atom)
+                    else if (e.clickCount == 1) pending = Timer(codeClickDelay) {
+                        pending = null
+                        focusCode?.invoke(index, atom)
+                    }.apply { isRepeats = false; start() }
                 }
             })
         }

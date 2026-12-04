@@ -1,6 +1,7 @@
 package dev.insight.agent
 
 import com.google.gson.JsonObject
+import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
 import dev.insight.llm.Completion
 import dev.insight.llm.CompletionFn
@@ -187,6 +188,7 @@ class ToolChatRunner(
         } catch (e: ToolInputException) {
             "Error: ${e.message}" to true
         } catch (e: Exception) {
+            if (e is ControlFlowException) throw e
             LOG.warn("Chat tool '$name' failed", e)
             "Error: the tool failed (${e.message ?: e.javaClass.simpleName})." to true
         }

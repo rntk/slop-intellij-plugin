@@ -4,10 +4,12 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.google.gson.JsonSyntaxException
 import dev.insight.storage.InsightPaths
 import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 
@@ -24,7 +26,8 @@ interface KnowledgeStore {
 
     /**
      * Like [load] but never modifies the storage: for observers that must not disturb another writer, such as a reload
-     * after an external change. An unreadable trailing line may belong to a write in progress, so it is left alone.
+     * after an external change. An unreadable trailing line may belong to a write in progress, so fail the read and
+     * let the observer keep its last complete view.
      */
     fun loadReadOnly(): List<LedgerEntry> = load()
     fun append(entry: LedgerEntry)
@@ -44,14 +47,13 @@ class InMemoryKnowledgeStore(initial: List<LedgerEntry> = emptyList()) : Knowled
     @Synchronized override fun append(entry: LedgerEntry) { entries += entry }
 }
 
-/** A stored line cannot be read and is not the last one, so the ledger is damaged. */
+/** The stored ledger cannot be decoded or replayed. */
 class KnowledgeStoreException(message: String, cause: Throwable? = null) : IOException(message, cause)
 
 /**
- * Stores entries in `<dir>/ledger.jsonl`, one JSON object per line (see [KnowledgeJson]). A trailing line that cannot be
- * read, such as one cut short by a crash, is dropped and truncated away on [load]; an unreadable earlier line throws
- * [KnowledgeStoreException] rather than silently losing knowledge. [loadReadOnly] drops such a line from the result
- * without truncating, so only the write path repairs the file.
+ * Stores entries in `<dir>/ledger.jsonl`, one JSON object per line (see [KnowledgeJson]). [load] truncates an
+ * unterminated final line with invalid JSON syntax, as left by an interrupted append. Other unreadable entries
+ * throw [KnowledgeStoreException]. [loadReadOnly] never repairs a file or returns a partial ledger.
  */
 class FileKnowledgeStore(dir: Path) : KnowledgeStore {
     val file: Path = dir.resolve(LEDGER_FILE)
@@ -70,8 +72,11 @@ class FileKnowledgeStore(dir: Path) : KnowledgeStore {
     }
 
     private fun loadEntries(repair: Boolean): List<LedgerEntry> {
-        if (!Files.exists(file)) return emptyList()
-        val bytes = Files.readAllBytes(file)
+        val bytes = try {
+            Files.readAllBytes(file)
+        } catch (_: NoSuchFileException) {
+            return emptyList()
+        }
         val entries = mutableListOf<LedgerEntry>()
         var start = 0
         var line = 0
@@ -84,8 +89,10 @@ class FileKnowledgeStore(dir: Path) : KnowledgeStore {
                 try {
                     entries += KnowledgeJson.decodeEntry(text)
                 } catch (e: Exception) {
-                    if (bytes.indexOfNonBlank(end) >= 0) throw KnowledgeStoreException("$file line $line is unreadable: ${e.message}", e)
-                    if (repair) truncate(start.toLong())
+                    if (!repair || newline >= 0 || e !is JsonSyntaxException) {
+                        throw KnowledgeStoreException("$file line $line is unreadable: ${e.message}", e)
+                    }
+                    truncate(start.toLong())
                     break
                 }
             }
@@ -110,8 +117,6 @@ class FileKnowledgeStore(dir: Path) : KnowledgeStore {
     private fun truncate(size: Long) = FileChannel.open(file, StandardOpenOption.WRITE).use { it.truncate(size) }
 
     private fun ByteArray.indexOf(byte: Byte, from: Int): Int = (from until size).firstOrNull { this[it] == byte } ?: -1
-    private fun ByteArray.indexOfNonBlank(from: Int): Int =
-        (from until size).firstOrNull { !Char(this[it].toInt() and 0xff).isWhitespace() } ?: -1
 
     companion object {
         const val LEDGER_FILE = "ledger.jsonl"

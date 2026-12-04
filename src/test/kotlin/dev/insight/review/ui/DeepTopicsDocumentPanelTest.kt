@@ -417,13 +417,15 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
         val state = ChangeTopicsViewState(mode = ChangeTopicsMode.DOCUMENT)
         val panel = DeepTopicsDocumentPanel(card, state, state.outline(card), 1.0, ChangeTopicActions({ opened += it }, {}))
         panel.focusCode = { file, atom -> focused += file to atom }
+        panel.codeClickDelay = 0
         panel.setSize(panel.preferredSize)
         layoutZoomContent(panel)
         val view = source(panel)
         val section = view.parent
 
-        // Single click on a declaration line focuses that code block.
+        // Single click on a declaration line focuses that code block once no second click follows.
         view.dispatchEvent(MouseEvent(view, MouseEvent.MOUSE_CLICKED, 0, 0, 10, view.lineTop(b.lines.first) + 1, 1, false, MouseEvent.BUTTON1))
+        awaitPendingClicks { focused.isNotEmpty() }
         assertEquals(listOf(0 to b), focused)
         val bounds = panel.codeBounds(0, b.path)!!
         assertEquals(section.x, bounds.x)
@@ -436,10 +438,22 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
         view.dispatchEvent(MouseEvent(view, MouseEvent.MOUSE_CLICKED, 0, 0, 10, view.lineTop(6) + 1, 1, false, MouseEvent.BUTTON1))
         assertEquals(1, focused.size)
 
-        // Double click opens the declaration's file.
-        view.dispatchEvent(MouseEvent(view, MouseEvent.MOUSE_CLICKED, 0, 0, 10, view.lineTop(a.lines.first) + 1, 2, false, MouseEvent.BUTTON1))
+        // A double click, whose first click arrives on its own, opens the declaration's file without focusing it.
+        val y = view.lineTop(a.lines.first) + 1
+        view.dispatchEvent(MouseEvent(view, MouseEvent.MOUSE_CLICKED, 0, 0, 10, y, 1, false, MouseEvent.BUTTON1))
+        view.dispatchEvent(MouseEvent(view, MouseEvent.MOUSE_CLICKED, 0, 0, 10, y, 2, false, MouseEvent.BUTTON1))
         assertEquals(listOf(a.path), opened)
+        awaitPendingClicks { false }
         assertEquals(1, focused.size)
+    }
+
+    /** Pumps the event queue until [done] or a short while has passed, so zero-delay click timers fire. */
+    private fun awaitPendingClicks(done: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + if (done()) 0 else 300
+        do {
+            Thread.sleep(10)
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+        } while (!done() && System.currentTimeMillis() < deadline)
     }
 
     fun testClickingCodeBlocksAndTopicsAlwaysUsesFixedZoomAndScrollsToStart() {
@@ -459,6 +473,7 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
         lateinit var scroll: JScrollPane
         fun rebuild() {
             document = DeepTopicsDocumentPanel(cardContent, state, state.outline(cardContent), navigation.zoom, ChangeTopicActions({}, {}))
+            document.codeClickDelay = 0
             scroll = JScrollPane(document)
             host.removeAll()
             host.add(scroll)
@@ -473,6 +488,7 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
             navigation.zoomTo(0.4)
             val tinyView = source(document)
             tinyView.dispatchEvent(MouseEvent(tinyView, MouseEvent.MOUSE_CLICKED, 0, 0, 10, tinyView.lineTop(tiny.lines.first) + 1, 1, false, MouseEvent.BUTTON1))
+            awaitPendingClicks { navigation.zoom == DeepTopicsZoom.FOCUS }
             PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
             assertEquals(DeepTopicsZoom.FOCUS, navigation.zoom, 0.0)
             val tinyBounds = document.codeBounds(0, tiny.path)!!
@@ -485,6 +501,7 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
             navigation.zoomTo(2.0)
             val hugeView = source(document)
             hugeView.dispatchEvent(MouseEvent(hugeView, MouseEvent.MOUSE_CLICKED, 0, 0, 10, hugeView.lineTop(huge.lines.first) + 1, 1, false, MouseEvent.BUTTON1))
+            awaitPendingClicks { navigation.zoom == DeepTopicsZoom.FOCUS }
             PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
             assertEquals(DeepTopicsZoom.FOCUS, navigation.zoom, 0.0)
             val hugeBounds = document.codeBounds(0, huge.path)!!

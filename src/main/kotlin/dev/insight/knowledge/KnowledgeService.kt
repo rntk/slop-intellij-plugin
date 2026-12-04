@@ -9,12 +9,12 @@ import com.intellij.openapi.vfs.newvfs.BulkFileListener
 import com.intellij.openapi.vfs.newvfs.events.VFileEvent
 import com.intellij.openapi.vfs.newvfs.events.VFileMoveEvent
 import com.intellij.openapi.vfs.newvfs.events.VFilePropertyChangeEvent
+import dev.insight.core.runCatchingReported
 import dev.insight.decisions.DecisionFn
 import dev.insight.decisions.DecisionRequest
 import dev.insight.decisions.DecisionResponse
 import dev.insight.decisions.configuredDecisions
 import dev.insight.knowledge.ide.VfsSyncedKnowledgeStore
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -72,13 +72,7 @@ class KnowledgeService(private val project: Project, private val scope: Coroutin
             } finally {
                 reloadPending.set(false)
             }
-            try {
-                base?.reload()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                LOG.warn("Could not reload the knowledge ledger", e)
-            }
+            runCatchingReported(LOG, "Could not reload the knowledge ledger") { base?.reload() }
         }
     }
 

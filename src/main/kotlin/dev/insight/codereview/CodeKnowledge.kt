@@ -163,7 +163,7 @@ internal class CodeKnowledge(
             running = service.busy, progress = progress, fraction = fraction, status = status, warnings = warnings,
             activity = synchronized(activity) { activity.toList() }, reports = reports, selectedReport = selectedReport, reportSerial = reportSerial,
             docs = if (docSelection.isEmpty()) "flows/*.md" else "${docSelection.size} chosen ${if (docSelection.size == 1) "doc" else "docs"}",
-            location = service.directory()?.toString(), error = loadError, canDistill = scopeFiles().isNotEmpty(),
+            location = service.directory()?.toString(), error = base?.reloadError ?: loadError, canDistill = scopeFiles().isNotEmpty(),
         )
     }
 
@@ -419,6 +419,7 @@ internal class CodeKnowledge(
         unsubscribe = base.addListener(object : KnowledgeListener {
             override fun onEntry(entry: LedgerEntry, state: KnowledgeState) { scope.launch { queueRefresh() } }
             override fun onReload(state: KnowledgeState) { scope.launch { queueRefresh() } }
+            override fun onReloadFailed() { scope.launch { queueRefresh() } }
         })
     }
 

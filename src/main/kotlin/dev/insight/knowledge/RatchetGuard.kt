@@ -2,6 +2,7 @@ package dev.insight.knowledge
 
 import com.google.gson.JsonObject
 import com.google.gson.JsonPrimitive
+import com.intellij.openapi.diagnostic.ControlFlowException
 import dev.insight.decisions.DecisionAnswer
 import dev.insight.decisions.DecisionFn
 import dev.insight.decisions.DecisionQuestion
@@ -61,6 +62,7 @@ class RatchetGuard(private val decide: DecisionFn?, private val thresholds: Guar
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (e is ControlFlowException) throw e
             return Verdict.Rejected("Cannot verify that the ${opName(op)} preserves meaning: ${e.message ?: e.javaClass.simpleName}")
         }
         val notes = mutableListOf<String>()

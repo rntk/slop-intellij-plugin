@@ -1,5 +1,6 @@
 package dev.insight.knowledge
 
+import com.intellij.openapi.diagnostic.ControlFlowException
 import com.google.gson.JsonObject
 import com.google.gson.JsonPrimitive
 import dev.insight.decisions.DecisionAnswer
@@ -66,6 +67,7 @@ internal class DistillJudge(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (e is ControlFlowException) throw e
                 warn("Decisions failed for ${kind.key} checks: ${e.message ?: e.javaClass.simpleName}")
                 return@forEach
             }

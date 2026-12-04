@@ -4,6 +4,7 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.intellij.openapi.diagnostic.ControlFlowException
 import dev.insight.llm.CompletionFn
 import dev.insight.llm.CompletionRequest
 import dev.insight.llm.LlmMessage
@@ -66,6 +67,10 @@ class KnowledgeDocRenderer(
         val scoped = state.active().filter { claim -> target.areas.any { inArea(claim.area, it) } }
         val candidates = scoped.filter { it.status == ClaimStatus.Live }
         val classes = classifier.classify(candidates)
+        val heuristicCount = classes.values.count { !it.decided }
+        if (classifier.usesDecisions && heuristicCount > 0) {
+            warnings += "Decisions did not classify $heuristicCount of ${candidates.size} claims. Used heuristic classifications for those claims."
+        }
         val excluded = scoped.filter { it.status is ClaimStatus.Suspect }
             .mapTo(mutableListOf()) { ExcludedClaim(it.id, ExclusionReason.SUSPECT) }
         val usable = ArrayList<Claim>()
@@ -101,6 +106,7 @@ class KnowledgeDocRenderer(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (e is ControlFlowException) throw e
                 warnings += "Model call failed (${e.message ?: e::class.simpleName}); used deterministic rendering"
             }
         }

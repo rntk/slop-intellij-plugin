@@ -1,6 +1,8 @@
 package dev.insight.enrichment
 
-import com.intellij.openapi.diagnostic.logger
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
+import com.google.gson.JsonPrimitive
 import dev.insight.entrypoints.EntryPoint
 import dev.insight.entrypoints.EntryPointLens
 import dev.insight.graph.CallGraph
@@ -94,6 +96,9 @@ class ApplicationFlowSplitter(
 ) {
     init { require(maxNodes >= 2 && maxDepth >= 1) }
 
+    private data class Group(val title: String, val description: String, val seeds: List<Int>, val inferred: Boolean)
+    private data class BatchGroups(val groups: List<Group>, val used: Set<Int>, val complete: Boolean)
+
     suspend fun split(graph: CallGraph, entries: List<EntryPoint>, projectPath: String?,
         facts: Map<Int, SymbolFacts> = emptyMap(), snapshot: EnrichmentSnapshot? = null,
         progress: (String) -> Unit = {}): ApplicationFlowResult =
@@ -127,7 +132,6 @@ class ApplicationFlowSplitter(
                     graph.nodes[it.callee].inProject
             } else calls[root].orEmpty().filter(follows)
             val branches = seedEdges.map { it.callee }.distinct()
-            data class Group(val title: String, val description: String, val seeds: List<Int>, val inferred: Boolean)
             val groups = mutableListOf<Group>()
             // Batches keep prompts bounded. Every unassigned branch receives a structural fallback.
             for (batch in branches.chunked(16)) {
@@ -139,24 +143,12 @@ class ApplicationFlowSplitter(
                         calls[id].orEmpty().take(8).forEach { append("  calls ${graph.nodes[it.callee].name}\n") }
                     }
                 }
-                val answer = cachedJson(cache, "application-flows-v1", complete, SYSTEM, user, SCHEMA, 2500) {}
-                if (answer == null) failures++
-                val used = hashSetOf<Int>()
-                answer?.get("flows")?.takeIf { it.isJsonArray }?.asJsonArray?.forEach { element ->
-                    val group = runCatching {
-                        val obj = element.asJsonObject
-                        val title = obj.jsonText("title")?.clipLine(80) ?: error("Missing title")
-                        val members = obj.getAsJsonArray("branches").map { value ->
-                            value.toString().takeIf { it.matches(Regex("[0-9]+")) }?.toIntOrNull() ?: error("Invalid branch")
-                        }
-                        require(members.isNotEmpty() && members.distinct().size == members.size && members.all { it in batch && it !in used })
-                        Group(title, obj.jsonText("description")?.clipLine(300).orEmpty(), members, true)
-                    }.onFailure {
-                        if (it is com.intellij.openapi.diagnostic.ControlFlowException || it is java.util.concurrent.CancellationException) throw it
-                        LOG.debug("Ignoring malformed flow group from the model", it)
-                    }.getOrNull()
-                    if (group != null) { groups += group; used += group.seeds }
-                }
+                val answer = cachedJson(cache, "application-flows-v1", complete, SYSTEM, user, SCHEMA, 2500,
+                    cacheable = { parseGroups(it, batch)?.complete == true }) {}
+                val parsed = answer?.let { parseGroups(it, batch) }
+                if (parsed?.complete != true) failures++
+                groups += parsed?.groups.orEmpty()
+                val used = parsed?.used.orEmpty()
                 for (id in batch.filterNot(used::contains)) groups += Group(graph.nodes[id].name, "Call branch from ${entry.title}", listOf(id), false)
             }
             if (groups.isEmpty()) groups += Group(entry.title, entry.description, emptyList(), false)
@@ -193,6 +185,25 @@ class ApplicationFlowSplitter(
         return ApplicationFlowResult(flows, starts.filterValues { it.isEmpty() }.keys.toList(), failures)
     }
 
+    private fun parseGroups(answer: JsonObject, batch: List<Int>): BatchGroups? {
+        val flows = answer.get("flows") as? JsonArray ?: return null
+        val used = hashSetOf<Int>()
+        val groups = flows.mapNotNull { element ->
+            val obj = element as? JsonObject ?: return@mapNotNull null
+            val title = (obj.get("title") as? JsonPrimitive)?.takeIf { it.isString }?.asString?.clipLine(80)
+                ?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val branches = obj.get("branches") as? JsonArray ?: return@mapNotNull null
+            val members = branches.mapNotNull { value ->
+                (value as? JsonPrimitive)?.takeIf { it.isNumber }?.asString?.toIntOrNull()
+            }
+            if (members.isEmpty() || members.size != branches.size() || members.distinct().size != members.size ||
+                members.any { it !in batch || it in used }) return@mapNotNull null
+            used += members
+            Group(title, obj.jsonText("description")?.clipLine(300).orEmpty(), members, true)
+        }
+        return BatchGroups(groups, used, used.size == batch.size && groups.size == flows.size())
+    }
+
     private fun evidence(graph: CallGraph, id: Int, facts: Map<Int, SymbolFacts>): String {
         val node = graph.nodes[id]
         val fact = facts[id]
@@ -201,7 +212,6 @@ class ApplicationFlowSplitter(
     }
 
     private companion object {
-        val LOG = logger<ApplicationFlowSplitter>()
         val SYSTEM = """
             $CODE_AS_DATA
             Group the supplied immediate branches of an entrypoint into separate logical functionalities or pipelines.

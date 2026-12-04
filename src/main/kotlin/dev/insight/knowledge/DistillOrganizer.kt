@@ -1,5 +1,6 @@
 package dev.insight.knowledge
 
+import com.intellij.openapi.diagnostic.ControlFlowException
 import dev.insight.llm.CompletionFn
 import dev.insight.llm.CompletionRequest
 import dev.insight.llm.LlmMessage
@@ -275,6 +276,7 @@ internal class DistillOrganizer(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (e is ControlFlowException) throw e
             warn("Lifting for '${parent.ifEmpty { "(root)" }}' failed: ${e.message ?: e.javaClass.simpleName}")
             return null
         }
@@ -290,6 +292,7 @@ internal class DistillOrganizer(
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
+        if (e is ControlFlowException) throw e
         null
     }
 
@@ -299,6 +302,7 @@ internal class DistillOrganizer(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (e is ControlFlowException) throw e
             warn("Could not read evidence for ${anchors.joinToString { it.ref }}: ${e.message ?: e.javaClass.simpleName}")
             emptyList()
         }

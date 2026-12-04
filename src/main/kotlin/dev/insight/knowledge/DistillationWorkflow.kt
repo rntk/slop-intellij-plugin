@@ -1,11 +1,13 @@
 package dev.insight.knowledge
 
+import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
 import dev.insight.agent.CallAllowance
 import dev.insight.agent.ChatTool
 import dev.insight.agent.LimitedTool
 import dev.insight.agent.ToolChatRunner
 import dev.insight.agent.ToolRegistry
+import dev.insight.core.runCatchingReported
 import dev.insight.decisions.DecisionFn
 import dev.insight.llm.CompletionFn
 import dev.insight.llm.LlmMessage
@@ -18,7 +20,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -66,9 +68,11 @@ class DistillationWorkflow(
     suspend fun run(scope: List<String>, progress: KnowledgeProgress, onUpdate: (DistillEvent) -> Unit = {}): DistillResult {
         val lock = Any()
         val warnings = mutableListOf<String>()
-        fun emit(event: DistillEvent) = synchronized(lock) {
-            if (event is DistillEvent.Warning) warnings += event.message
-            try { onUpdate(event) } catch (e: CancellationException) { throw e } catch (e: Exception) { LOG.warn("Distillation listener failed", e) }
+        fun emit(event: DistillEvent) {
+            synchronized(lock) {
+                if (event is DistillEvent.Warning) warnings += event.message
+                runCatchingReported(LOG, "Distillation listener failed") { onUpdate(event) }
+            }
         }
         fun warn(message: String) = emit(DistillEvent.Warning(message))
         fun report(phase: String, done: Int, total: Int) = synchronized(lock) { progress.report(phase, done, total) }
@@ -113,7 +117,7 @@ class DistillationWorkflow(
             report(PHASE_DISTILL, 0, total)
             coroutineScope {
                 val inbox = Channel<OrganizerTask>(Channel.UNLIMITED)
-                val organizing = launch {
+                val organizing = async {
                     for (task in inbox) when (task) {
                         is OrganizerTask.Area -> organizer.organize(task.area, task.proposals)
                         is OrganizerTask.Lift -> {
@@ -150,10 +154,14 @@ class DistillationWorkflow(
                     val parents = minChildDepth.filterValues { it == level }.keys.sortedByDescending(::depth)
                     val done = CompletableDeferred<Unit>()
                     inbox.send(OrganizerTask.Lift(parents, done))
-                    done.await()
+                    // An organizer canceled on its own cannot acknowledge the level. Observe its failure too.
+                    select<Unit> {
+                        done.onAwait { }
+                        organizing.onAwait { }
+                    }
                 }
                 inbox.close()
-                organizing.join()
+                organizing.await()
             }
         } catch (e: CancellationException) {
             withContext(NonCancellable) {
@@ -219,6 +227,7 @@ class DistillationWorkflow(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (e is ControlFlowException) throw e
             warn("Could not read evidence for '$area': ${e.message ?: e.javaClass.simpleName}")
             emptyList()
         }
@@ -235,6 +244,7 @@ class DistillationWorkflow(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (e is ControlFlowException) throw e
             LOG.warn("Distillation worker for '$area' failed", e)
             error = e.message ?: e.javaClass.simpleName
             warn("The worker for '${area.ifEmpty { "(root)" }}' failed ($error); its ${recording.proposals.size} proposals are still organized.")

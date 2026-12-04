@@ -1,5 +1,6 @@
 package dev.insight.knowledge
 
+import com.intellij.openapi.diagnostic.ControlFlowException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -32,6 +33,7 @@ internal suspend fun planDistillRefresh(claims: List<Claim>, resolver: AnchorRes
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    if (e is ControlFlowException) throw e
                     claim to null
                 }
             }

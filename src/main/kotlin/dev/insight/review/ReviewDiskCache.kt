@@ -20,12 +20,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.io.UncheckedIOException
+import java.nio.charset.CharacterCodingException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.ConcurrentHashMap
 
 private val LOG = logger<ReviewDiskCache>()
@@ -58,7 +60,7 @@ class ReviewDiskCache internal constructor(
                 try {
                     for (request in writeRequested) {
                         delay(WRITE_BATCH_MS)
-                        flushResults()
+                        flushResults(retryMigration = true)
                     }
                 } finally {
                     // Project disposal can cancel the worker during the batching delay.
@@ -140,7 +142,9 @@ class ReviewDiskCache internal constructor(
     }
 
     /** One writer takes a fresh copy of each dirty slot, then serializes it after releasing the memory lock. */
-    private fun flushResults() = synchronized(ioLock) {
+    private fun flushResults(retryMigration: Boolean = false) = synchronized(ioLock) {
+        if (pendingWrites.isEmpty() && !retryMigration) return@synchronized
+        if (marks?.let { !importLegacyMarksSafely(it) } == true) return@synchronized
         for (slot in pendingWrites.toList()) {
             // An edit concurrent with the copy can queue the slot again, but cannot be lost.
             pendingWrites.remove(slot)
@@ -164,39 +168,67 @@ class ReviewDiskCache internal constructor(
 
     /**
      * Imports the review marks older versions kept in the results files into [store], once per store and by scope
-     * fingerprint. Throws [IOException] if the results cannot be listed; the import is then retried by the next call.
+     * fingerprint. Files whose content cannot be parsed are skipped. Throws [IOException] if a candidate cannot be read;
+     * the import is then retried by the next call.
      */
     @Throws(IOException::class)
     internal fun importLegacyMarks(store: ReviewedMarkStore) {
         if (store.isLegacyImported) return
         try {
-            synchronized(ioLock) { if (!store.isLegacyImported) store.importLegacyMarks(readLegacyMarks()) }
+            synchronized(ioLock) {
+                if (store.isLegacyImported) return
+                val legacy = readLegacyMarks()
+                store.importLegacyMarks(legacy)
+                // A slot loaded before a failed import may have missed the legacy section on disk.
+                for ((slot, entries) in results) {
+                    val keys = legacy[reviewFingerprint(slot)] ?: continue
+                    synchronized(entries) { keys.forEach { entries.getValue(LEGACY_REVIEWED)[it] = LEGACY_MARKED_TEXT } }
+                }
+            }
         } catch (e: UncheckedIOException) {
             throw e.cause ?: e
         }
     }
 
-    internal fun importLegacyMarksSafely(store: ReviewedMarkStore) {
-        try {
-            importLegacyMarks(store)
-        } catch (e: IOException) {
-            LOG.warn("Could not import legacy review marks from $directory", e)
-        }
+    private fun importLegacyMarksSafely(store: ReviewedMarkStore): Boolean = try {
+        importLegacyMarks(store)
+        true
+    } catch (e: IOException) {
+        LOG.warn("Could not import legacy review marks from $directory", e)
+        false
+    }
+
+    internal fun requestLegacyImport(store: ReviewedMarkStore) {
+        if (store.isLegacyImported) return
+        if (writeRequested != null && marks === store) writeRequested.trySend(Unit)
+        else importLegacyMarksSafely(store)
     }
 
     private fun readLegacyMarks(): Map<String, Set<String>> {
         val resultsDirectory = directory.resolve(reviewFingerprint(RESULTS))
-        if (!Files.isDirectory(resultsDirectory, NOFOLLOW_LINKS)) return emptyMap()
+        val attributes = try {
+            Files.readAttributes(resultsDirectory, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+        } catch (_: NoSuchFileException) {
+            return emptyMap()
+        }
+        if (attributes.isSymbolicLink) return emptyMap()
+        if (!attributes.isDirectory) throw IOException("Expected a review results directory at $resultsDirectory")
         val files = Files.list(resultsDirectory).use { paths ->
-            paths.filter { Files.isRegularFile(it, NOFOLLOW_LINKS) && it.fileName.toString().endsWith(".json") }.toList()
+            paths.filter { it.fileName.toString().endsWith(".json") }.toList()
         }
         return files.mapNotNull { file ->
+            if (!Files.readAttributes(file, BasicFileAttributes::class.java, NOFOLLOW_LINKS).isRegularFile) return@mapNotNull null
+            // Damaged content will not heal on a retry and only the regenerable cache can overwrite it, so skip it rather
+            // than block every save and clear. I/O failures still propagate and the import is retried.
             val root = try {
                 readJsonObject(file)
-            } catch (e: IOException) {
-                LOG.warn("Could not read legacy review marks in $file", e)
-                null
-            } ?: return@mapNotNull null
+            } catch (e: CharacterCodingException) {
+                LOG.warn("Skipping undecodable legacy review results at $file", e)
+                return@mapNotNull null
+            } ?: run {
+                LOG.warn("Skipping unparseable legacy review results at $file")
+                return@mapNotNull null
+            }
             if (root["version"] != JsonPrimitive(VERSION)) return@mapNotNull null
             val slot = (root["fingerprint"] as? JsonPrimitive)?.takeIf { it.isString }?.asString ?: return@mapNotNull null
             val reviewed = (root["value"] as? JsonObject)?.get(LEGACY_REVIEWED) as? JsonObject ?: return@mapNotNull null
@@ -233,8 +265,11 @@ class ReviewDiskCache internal constructor(
          * Where older versions kept review marks. Saves keep the section until [clear], so the marks survive until the
          * IDE has saved the workspace state they were imported into.
          */
-        private const val LEGACY_REVIEWED = "reviewed"
-        private val LEGACY_MARKED = JsonPrimitive("true")
+        internal const val LEGACY_REVIEWED = "reviewed"
+        private const val LEGACY_MARKED_TEXT = "true"
+        private val LEGACY_MARKED = JsonPrimitive(LEGACY_MARKED_TEXT)
+
+        internal fun legacyKeys(entries: Map<String, String>): Set<String> = entries.filterValues { it == LEGACY_MARKED_TEXT }.keys
         private val RESULT_KINDS = listOf(SUMMARIES, TOPICS, FILLED, GROUPING, GROUPING_FILLED, LEGACY_REVIEWED)
         fun forProject(project: Project): ReviewDiskCache = project.service<ProjectReviewDiskCache>().cache
 
@@ -331,14 +366,16 @@ internal class ReviewCacheSession(private val disk: ReviewDiskCache?, private va
     }
 
     fun restoreReviewed(current: ReviewedFiles, sources: List<ReviewSource>, marks: ReviewedMarkStore?) {
-        // Usually a no-op: the first slot load imports legacy marks off the EDT.
-        if (marks != null) disk?.importLegacyMarksSafely(marks)
-        current.restore(sources, marks?.keys(slot) ?: current.keys)
+        if (marks != null) disk?.requestLegacyImport(marks)
+        val legacy = if (marks != null && !marks.isLegacyImported) {
+            ReviewDiskCache.legacyKeys(saved(ReviewDiskCache.LEGACY_REVIEWED).orEmpty())
+        } else emptySet()
+        current.restore(sources, marks?.keys(slot, legacy) ?: current.keys)
     }
 
     /** Apply only this operation so stale tabs cannot discard or resurrect unrelated marks. */
     fun saveReviewed(keys: List<String>, reviewed: Boolean, marks: ReviewedMarkStore?) {
-        if (slot.isNotEmpty()) marks?.set(slot, keys, reviewed)
+        if (slot.isNotEmpty()) marks?.set(slot, keys, reviewed, mergeLegacy = disk != null)
     }
 
     fun restoreTopics(current: ReviewTopics, name: String = ReviewDiskCache.TOPICS): ReviewTopics {
