@@ -14,16 +14,6 @@ import java.awt.Graphics2D
 import javax.swing.JComponent
 import kotlin.math.roundToInt
 
-/**
- * Matched and net counts of changed word occurrences. Matching counts can suggest moved code but do not establish it.
- */
-internal data class WordBalance(val removed: Int, val matched: Int, val added: Int) {
-    val total get() = removed + matched + added
-
-    /** The share of all removed and added words that are matched on the other side. */
-    val matchedShare get() = if (total == 0) 0.0 else 2.0 * matched / (total + matched)
-}
-
 /** A stacked bar of net removed, matched and net added words, in proportion to their counts. */
 internal class WordBalanceChart(internal val balance: WordBalance, private val chartWidth: Int) : AccessibleCanvas() {
     init {

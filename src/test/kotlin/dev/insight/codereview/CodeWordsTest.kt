@@ -49,6 +49,5 @@ class CodeWordsTest {
         press("insight.item.next")
         press("insight.item.activate")
         assertEquals("stops at the end", opened[opened.size - 2], opened.last())
-        cloud.paint(BufferedImage(cloud.width, cloud.height, BufferedImage.TYPE_INT_ARGB).createGraphics())
     }
 }

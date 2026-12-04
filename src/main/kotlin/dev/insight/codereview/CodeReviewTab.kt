@@ -160,23 +160,9 @@ internal class CodeReviewTab(
         onDeepTopicsChanged = ::scheduleTileRefresh,
         deepTopicsCompletion = complete?.let { c -> { c } },
         openDeepTopicsNode = { node -> showSourceBlock(node.path, node.lines) })
-    /** The words shown, and the words of every file, kept so choosing every file again needs no count. */
-    private var wordCount: WordCount? = null
-    private var allWords: WordCount? = null
-    /** The file or directory the cloud counts; kept while the snapshot still has files in it. */
-    private var wordScope = WordScope("", true, 0, ALL_FILES)
-    /** Listing the scopes sorts every directory, so they are listed again only when the files change. */
-    private var wordScopes = listOf(wordScope)
-    private var wordScopesOf: List<CodeFile>? = null
+    private val wordsModel = CodeWordsModel(ALL_FILES)
     private var wordsJob: Job? = null
-    private var wordsTarget: Pair<List<CodeFile>, WordScope>? = null
-    /** The words page shows the words or the constructs; constructs are counted like words, with their own job and results. */
     private var wordView = CodeWordView.WORDS
-    private var constructCount: WordCount? = null
-    private var allConstructs: WordCount? = null
-    private var constructsJob: Job? = null
-    private var constructsTarget: Pair<List<CodeFile>, WordScope>? = null
-    private var constructsError: String? = null
 
     private fun createSummarizer(complete: CompletionFn, evidence: CodeSummaryEvidence) =
         ReviewSummarizer(complete, null, CODE_SUMMARY_OPTIONS, evidence, maxContextChars = configuredContextChars())
@@ -273,7 +259,7 @@ internal class CodeReviewTab(
         ReviewViewOption(CanvasTabKey.Words, "Words",
             "Chart the most frequent words of the source in scope: larger words occur more often") {
             // Only a count that matches the current files and scope; counting is left to the Words page.
-            wordCount?.takeIf { it.counts(state.snapshot.files, wordScope) }?.words
+            wordsModel.countedWords(state.snapshot.files, wordsModel.scope)
                 ?.let { listOf(countStat(it.distinctWords, "distinct word"), countStat(it.totalWords, "word")) }.orEmpty()
         },
         ReviewViewOption(CanvasTabKey.ReportViewer, "Report viewer",
@@ -485,43 +471,47 @@ internal class CodeReviewTab(
 
     /** Counts the words of one file or directory of the scope, or of every file again. */
     internal fun chooseWordScope(scope: WordScope) {
-        if (scope == wordScope) return
-        wordScope = scope
+        wordsModel.updateFiles(state.snapshot.files)
+        if (!wordsModel.selectScope(scope)) return
         countWords()
         renderCanvas()
     }
 
     /**
-     * Counts the words of [wordScope] in the current files in the background, unless they are already counted or being
+     * Counts the words of the selected scope in the current files in the background, unless they are already counted or being
      * counted. A scope whose files are gone falls back to every file.
      */
     private fun countWords() {
         val files = state.snapshot.files
-        listWordScopes(files)
-        if (wordView == CodeWordView.CONSTRUCTS) { countConstructs(files); return }
-        val counting = wordScope
-        if (wordCount?.counts(files, counting) == true) return
-        allWords?.takeIf { it.counts(files, counting) }?.let { wordCount = it; return }
-        if (wordsJob?.isActive == true && wordsTarget?.let { it.first === files && it.second == counting } == true) return
-        wordsJob?.cancel()
-        wordsTarget = files to counting
+        wordsModel.updateFiles(files)
+        val previous = wordsModel.pending
+        val request = wordsModel.begin(files, wordsModel.scope, wordView)
+        if (previous !== wordsModel.pending) wordsJob?.cancel()
+        if (request == null) return
         wordsJob = scope.launch {
-            val counted = withContext(Dispatchers.Default) {
-                val job = currentCoroutineContext().job
-                codeWords(files.filter { counting.contains(it.path) }) { job.ensureActive() }
+            try {
+                val words = withContext(Dispatchers.Default) {
+                    val job = currentCoroutineContext().job
+                    val scopedFiles = files.filter { request.scope.contains(it.path) }
+                    when (request.view) {
+                        CodeWordView.WORDS -> codeWords(scopedFiles) { job.ensureActive() }
+                        CodeWordView.CONSTRUCTS -> countCodeConstructs(project, scopedFiles) { job.ensureActive() }
+                    }
+                }
+                if (disposed || files !== state.snapshot.files) return@launch
+                wordsModel.complete(request, words)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                if (e is com.intellij.openapi.diagnostic.ControlFlowException || e is VirtualMachineError) throw e
+                LOG.warn("${request.view.label} count failed", e)
+                if (disposed || files !== state.snapshot.files) return@launch
+                wordsModel.fail(request, e.message ?: e.javaClass.simpleName)
+            } finally {
+                wordsModel.abandon(request)
             }
-            if (disposed || state.snapshot.files !== files || wordScope != counting) return@launch
-            wordCount = WordCount(files, counting, counted).also { if (counting.path.isEmpty()) allWords = it }
             if (state.wordsVisible) renderCanvas()
         }
-    }
-
-    /** Lists the scopes of [files] again when the files changed; a scope whose files are gone falls back to every file. */
-    private fun listWordScopes(files: List<CodeFile>) {
-        if (wordScopesOf === files) return
-        wordScopesOf = files
-        wordScopes = pathWordScopes(files.map { it.path }, ALL_FILES)
-        wordScope = wordScopes.firstOrNull { it.path == wordScope.path && it.directory == wordScope.directory } ?: wordScopes.first()
     }
 
     /** Switches the Words page between the words and the constructs of the scope. */
@@ -530,36 +520,6 @@ internal class CodeReviewTab(
         wordView = view
         countWords()
         renderCanvas()
-    }
-
-    /** Counts the constructs of [wordScope] like [countWords] counts words; the parsing is done in the background. */
-    private fun countConstructs(files: List<CodeFile>) {
-        val counting = wordScope
-        if (constructCount?.counts(files, counting) == true) return
-        allConstructs?.takeIf { it.counts(files, counting) }?.let { constructCount = it; return }
-        if (constructsJob?.isActive == true && constructsTarget?.let { it.first === files && it.second == counting } == true) return
-        constructsJob?.cancel()
-        constructsTarget = files to counting
-        constructsError = null
-        constructsJob = scope.launch {
-            val counted = try {
-                val job = currentCoroutineContext().job
-                withContext(Dispatchers.Default) { countCodeConstructs(project, files.filter { counting.contains(it.path) }) { job.ensureActive() } }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                if (e is com.intellij.openapi.diagnostic.ControlFlowException || e is VirtualMachineError) throw e
-                LOG.warn("Construct count failed", e)
-                if (!disposed && state.snapshot.files === files && wordScope == counting) {
-                    constructsError = e.message ?: e.javaClass.simpleName
-                    if (state.wordsVisible) renderCanvas()
-                }
-                return@launch
-            }
-            if (disposed || state.snapshot.files !== files || wordScope != counting) return@launch
-            constructCount = WordCount(files, counting, counted).also { if (counting.path.isEmpty()) allConstructs = it }
-            if (state.wordsVisible) renderCanvas()
-        }
     }
 
     /** A pipeline run starts holding snapshot updates (EDT). */
@@ -733,11 +693,7 @@ internal class CodeReviewTab(
 
     override fun renderCanvas() {
         val snapshot = summarySnapshot()
-        codeCards.words = if (!state.wordsVisible) null else if (wordView == CodeWordView.CONSTRUCTS)
-            CodeWordsPage(constructCount?.words, wordScope, wordScopes, updating = constructCount?.counts(state.snapshot.files, wordScope) != true,
-                view = wordView, failed = constructsError.takeIf { constructCount?.counts(state.snapshot.files, wordScope) != true })
-        else CodeWordsPage(wordCount?.words, wordScope, wordScopes,
-            updating = wordCount?.counts(state.snapshot.files, wordScope) != true)
+        codeCards.words = if (state.wordsVisible) CodeWordsPage(wordsModel.count, wordsModel.scope, wordsModel.scopes, wordView) else null
         codeCards.wall = state.wallScope?.let { CodeWallContent(it, state.wallFiles, snapshot.files) }
         codeCards.deepTopicsFiles = if (state.deepTopicsVisible) state.snapshot.files else null
         canvas.showNotes(CanvasState(state.notes, state.sources, summaries = summariesCard(snapshot), topics = topicsCard(), fileView = fileViewCard(),
@@ -828,15 +784,9 @@ internal class CodeReviewTab(
 
     override fun dispose() {
         wordsJob?.cancel()
-        constructsJob?.cancel()
         holding = false
         pendingSnapshot = null
         super.dispose()
-    }
-
-    /** The words of the files of [scope] in [files], a snapshot's files compared by identity. */
-    private class WordCount(val files: List<CodeFile>, val scope: WordScope, val words: CodeWords) {
-        fun counts(files: List<CodeFile>, scope: WordScope) = this.files === files && this.scope == scope
     }
 
     internal companion object {

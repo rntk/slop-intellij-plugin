@@ -1,10 +1,6 @@
 package dev.insight.diff
 
-import com.intellij.openapi.util.Disposer
-import java.awt.Container
-import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
-import dev.insight.review.ui.NoteCanvas
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -30,24 +26,17 @@ class WordChangeChartTest {
     }
 
     @Test
-    fun testCanvasShowsChartInItsOwnTabAndPlacesWordsWithoutOverlap() {
+    fun testPlacesWordsBySideWithoutOverlap() {
         val files = listOf(file("a.kt", "@@ -1,2 +1,2 @@\n" + (1..80).joinToString("") { "-removed$it common\n+added$it common\n" }))
-        val cards = DiffCanvasCards({})
-        val canvas = NoteCanvas({}, {}, extension = cards).apply { setSize(1200, 800) }
-        try {
-            canvas.showNotes(cards, DiffCanvasContent(words = wordChanges(files), wordFiles = files))
-            assertEquals("Words", canvas.tabs.getTitleAt(0))
-            val chart = descendants(canvas).filterIsInstance<WordChangeChart>().single()
-            chart.setSize(chart.preferredSize)
-            chart.paint(BufferedImage(chart.width, chart.height, BufferedImage.TYPE_INT_ARGB).createGraphics())
-            val placed = chart.placedWords()
-            assertTrue("placed ${placed.size} of 161, chart ${chart.width}x${chart.height}", placed.size > 100)
-            placed.values.forEachIndexed { i, a -> placed.values.drop(i + 1).forEach { b -> assertFalse(a.intersects(b)) } }
-            val middle = chart.width / 2
-            assertTrue(placed.getValue("removed1").centerX < middle)
-            assertTrue(placed.getValue("added1").centerX > middle)
-            assertTrue(placed.getValue("common").let { it.x < middle && it.x + it.width > middle })
-        } finally { Disposer.dispose(canvas) }
+        val chart = WordChangeChart(wordChanges(files), 1200, 800) {}.apply { setSize(preferredSize) }
+        chart.paint(BufferedImage(chart.width, chart.height, BufferedImage.TYPE_INT_ARGB).createGraphics())
+        val placed = chart.placedWords()
+        assertTrue("placed ${placed.size} of 161, chart ${chart.width}x${chart.height}", placed.size > 100)
+        placed.values.forEachIndexed { i, a -> placed.values.drop(i + 1).forEach { b -> assertFalse(a.intersects(b)) } }
+        val middle = chart.width / 2
+        assertTrue(placed.getValue("removed1").centerX < middle)
+        assertTrue(placed.getValue("added1").centerX > middle)
+        assertTrue(placed.getValue("common").let { it.x < middle && it.x + it.width > middle })
     }
 
     @Test
@@ -63,32 +52,6 @@ class WordChangeChartTest {
         val placed = chart.placedWords()
         assertTrue(placed.isNotEmpty())
         placed.forEach { (word, bounds) -> assertTrue("$word at $bounds", bounds.x >= chart.width / 2) }
-    }
-
-    @Test
-    fun testScopesListEveryFileAndDirectoryAndLimitTheChart() {
-        val files = listOf(
-            file("src/a/One.kt", "@@ -1 +1 @@\n-oldOne\n+newOne\n"),
-            file("src/b/Two.kt", "@@ -1 +1 @@\n+newTwo\n"),
-            file("README.md", "@@ -1 +1 @@\n+readme\n"),
-        )
-        val scopes = wordScopes(files)
-        assertEquals(listOf("", "README.md", "src", "src/a", "src/a/One.kt", "src/b", "src/b/Two.kt"), scopes.map { it.path })
-        assertEquals(2, scopes.single { it.path == "src" }.files)
-        val cards = DiffCanvasCards({})
-        val canvas = NoteCanvas({}, {}, extension = cards).apply { setSize(1200, 800) }
-        try {
-            canvas.showNotes(cards, DiffCanvasContent(words = wordChanges(files), wordFiles = files))
-            fun chartWords() = descendants(canvas).filterIsInstance<WordChangeChart>().single().changes.words.map { it.word }.toSet()
-            assertEquals(setOf("oldOne", "newOne", "newTwo", "readme"), chartWords())
-            cards.chooseWordScope(scopes.single { it.path == "src/b" })
-            assertEquals(setOf("newTwo"), chartWords())
-            assertEquals(ChangedLineCounts(0, 1),
-                descendants(canvas).filterIsInstance<WordChangeChart>().single().changes.lines)
-            assertEquals("src/b/ · 1", descendants(canvas).filterIsInstance<javax.swing.JButton>().single { it.name == "word-scope" }.text)
-            canvas.showNotes(cards, DiffCanvasContent(words = wordChanges(files.take(1)), wordFiles = files.take(1)))
-            assertEquals("a scope without changed files falls back to all files", setOf("oldOne", "newOne"), chartWords())
-        } finally { Disposer.dispose(canvas) }
     }
 
     @Test
@@ -109,27 +72,5 @@ class WordChangeChartTest {
         assertEquals(ChangedLineCounts(), wordChanges(listOf(file("image.png", "Binary files differ"))).lines)
         assertEquals(ChangedLineCounts(0, 2), wordChanges(listOf(file("a.kt", "@@ -0,0 +1,2 @@\n+\n+}\n"))).lines)
         assertEquals(ChangedLineCounts(2, 0), wordChanges(listOf(file("a.kt", "@@ -1,2 +0,0 @@\n-\n-}\n"))).lines)
-    }
-
-    @Test
-    fun testWordClicksAndTooltipsRemainAvailableAroundTheLineChart() {
-        val changes = wordChanges(listOf(file("a.kt", "@@ -1 +1 @@\n-oldWord\n+newWord\n")))
-        val opened = mutableListOf<WordChange>()
-        val chart = DiffOverviewChart(changes, 1000, 600) { opened += it }.apply { setSize(preferredSize) }
-        val word = chart.placedWords().single { it.change.word == "newWord" }.bounds
-        fun event(x: Int, y: Int) = MouseEvent(chart, MouseEvent.MOUSE_CLICKED, 0, 0, x, y, 1, false, MouseEvent.BUTTON1)
-        val click = event(word.centerX.toInt(), word.centerY.toInt())
-        chart.dispatchEvent(click)
-        assertEquals(listOf("newWord"), opened.map { it.word })
-        assertTrue(chart.getToolTipText(click)!!.contains("+1 added"))
-        val center = chart.lineChartBounds
-        val chartClick = event(center.centerX.toInt(), center.centerY.toInt())
-        chart.dispatchEvent(chartClick)
-        assertEquals(1, opened.size)
-        assertEquals("Deleted lines: 1 · Added lines: 1 in this scope", chart.getToolTipText(chartClick))
-    }
-
-    private fun descendants(component: Container): List<java.awt.Component> = component.components.flatMap {
-        listOf(it) + if (it is Container) descendants(it) else emptyList()
     }
 }

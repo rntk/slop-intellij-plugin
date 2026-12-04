@@ -34,8 +34,8 @@ internal data class MetricsCanvasActions(
     val removeWords: () -> Unit = {},
     val removeSemantic: () -> Unit = {},
     val removeMoves: () -> Unit = {},
-    /** Asks for the semantic count the Constructs view of Words needs; the canvas is rebuilt once it is delivered. */
-    val requestConstructs: () -> Unit = {},
+    val chooseWordScope: (WordScope) -> Unit = {},
+    val chooseWordView: (DiffWordView) -> Unit = {},
     val refresh: (CanvasTabKey) -> Unit,
 )
 
@@ -46,28 +46,20 @@ internal class MetricsCanvasCards(private val actions: MetricsCanvasActions, pri
     /** Placing the words is slow, so the chart is kept across rebuilds while its counts are the same. */
     private var wordChart: WordChangeChart? = null
     private var diffOverviewChart: DiffOverviewChart? = null
-    private var wordView = WordView.CHANGES
     /** The selected view and plotted metric of the semantic changes card, kept across rebuilds. */
     private var semanticMode = SemanticMode.METRICS
     private var semanticMetric = Metric.CYCLOMATIC
     private var semanticChart: SemanticComplexityChart? = null
-    /** The semantic count behind the Constructs view of Words; null until that view asks for it. */
-    private var constructs: SemanticResult? = null
-    private var constructChart: ConstructChart? = null
-    /** The file or directory the chart counts; kept while the snapshot still changes files in it. */
-    private var wordScope = WordScope("", true, 0)
-    /** The words of [wordScope], counted again only when the scope or the snapshot's words change. */
-    private var scopedWords: ScopedWords? = null
+    private var constructChart: WordChangeChart? = null
     /** The source file the moved-code chart shows alone, or null for all of them; kept while it still has moves. */
     private var moveFocus: String? = null
     /** The move whose diffs sit beside the chart, and their viewers, kept across rebuilds while the moves are the same. */
     private var moveSelection: MoveSelection? = null
     private var moveDetail: Pair<CodeMoves, CodeMoveDetail>? = null
 
-    fun update(files: List<ReviewFile>, semantic: SemanticResult?, moves: CodeMoves?, constructs: SemanticResult? = null) {
+    fun update(files: List<ReviewFile>, semantic: SemanticResult?, moves: CodeMoves?) {
         wordFiles = files
         this.semantic = semantic
-        this.constructs = constructs
         if (moveDetail?.first !== moves) releaseMoveDetail()
     }
 
@@ -75,24 +67,21 @@ internal class MetricsCanvasCards(private val actions: MetricsCanvasActions, pri
      * Words of the removed and added lines, counted from the snapshot, or the source constructs counted on both sides
      * of the files; a word or construct opens the diffs of its files.
      */
-    fun wordsCard(all: WordChanges): JPanel {
-        if (wordView == WordView.CONSTRUCTS && constructs == null) wordView = WordView.CHANGES
-        val overview = wordView == WordView.OVERVIEW
-        val constructView = wordView == WordView.CONSTRUCTS
+    fun wordsCard(page: DiffWordsPage): JPanel {
+        val overview = page.view == DiffWordView.OVERVIEW
+        val constructView = page.view == DiffWordView.CONSTRUCTS
         val width = scaled(WORDS_WIDTH)
-        val scopes = wordScopes(wordFiles)
-        wordScope = scopes.firstOrNull { it.path == wordScope.path && it.directory == wordScope.directory } ?: scopes.first()
-        val words = if (wordScope.path.isEmpty()) all
-            else scopedWords?.takeIf { it.all === all && it.scope == wordScope }?.words
-                ?: wordChanges(wordFiles.filter { wordScope.contains(it.path) }).also { scopedWords = ScopedWords(all, wordScope, it) }
-        val shown = if (constructView) (constructs as? SemanticResult.Ready)?.let { constructChart(it.changes, width - scaled(2 * PADDING + 4)) } else null
+        val chartWidth = width - scaled(2 * PADDING + 4)
+        val words = page.words
+        val constructWords = page.constructWords
         val header = JPanel(BorderLayout()).apply {
             isOpaque = false
             border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(JBColor.border()), JBUI.Borders.empty(8, 12, 8, 8))
             add(JLabel(when {
-                constructView -> "Constructs · ${shown?.changes?.words?.size ?: 0} source constructs added or removed"
-                overview -> "Diff overview · Deleted and added lines, and word balance"
-                else -> "Word changes · ${words.words.size} most frequent words of the changed lines"
+                constructView -> "Constructs · ${constructWords?.words?.size ?: 0} source constructs added or removed"
+                overview -> "Diff overview · Deleted and added lines, and word balance" + if (page.updating) " · updating…" else ""
+                words == null -> "Word changes · Counting…"
+                else -> "Word changes · ${words.words.size} most frequent words of the changed lines" + if (page.updating) " · updating…" else ""
             }).apply {
                 font = scaledFont(JBFont.small()); foreground = UIUtil.getContextHelpForeground()
                 toolTipText = if (constructView) "Source constructs (if, loop, return, literals, TODOs…) counted on both sides of the changed files. " +
@@ -103,13 +92,9 @@ internal class MetricsCanvasCards(private val actions: MetricsCanvasActions, pri
                     "Click a word to open its files' diffs."
             }, BorderLayout.CENTER)
             add(pillToolbarRow(
-                listOf(wordScopeButton(scopes)),
-                listOf(viewSelector("words-view", WordView.entries, wordView, 0, scaledFont(JBFont.small()),
-                    WordView::label, WordView::hint) {
-                    wordView = it
-                    if (it == WordView.CONSTRUCTS && constructs == null) actions.requestConstructs()
-                    else actions.refresh(CanvasTabKey.Words)
-                }),
+                listOf(wordScopeButton(page.scope, page.scopes)),
+                listOf(viewSelector("words-view", DiffWordView.entries, page.view, 0, scaledFont(JBFont.small()),
+                    DiffWordView::label, DiffWordView::hint, actions.chooseWordView)),
                 listOf(InplaceButton(IconButton("Remove words", AllIcons.Actions.Close, AllIcons.Actions.CloseHovered)) { actions.removeWords() }
                     .apply { cursor = Cursor.getDefaultCursor() }),
             ), BorderLayout.WEST)
@@ -117,16 +102,19 @@ internal class MetricsCanvasCards(private val actions: MetricsCanvasActions, pri
         val body = JPanel(BorderLayout()).apply {
             isOpaque = false
             border = JBUI.Borders.empty(10, PADDING, 12, PADDING)
-            add(if (constructView) constructBody(this@MetricsCanvasCards.constructs, shown)
-                else if (words.words.isEmpty() && !overview) JLabel("No words in the changed lines.").apply { foreground = UIUtil.getContextHelpForeground() }
-                else if (overview) diffOverviewChart?.takeIf { it.changes === words }
-                    ?: DiffOverviewChart(words, width - scaled(2 * PADDING + 4), scaled(WORDS_HEIGHT), ::openWordDiff).also { diffOverviewChart = it }
-                else wordChart?.takeIf { it.changes === words }
-                    ?: WordChangeChart(words, width - scaled(2 * PADDING + 4), scaled(WORDS_HEIGHT), ::openWordDiff).also { wordChart = it }, BorderLayout.CENTER)
-            if (overview && words.balance.total > 0) {
+            add(when {
+                constructView -> constructBody(page.constructs, constructWords, chartWidth)
+                words == null -> note("Counting…").apply { name = "words-counting" }
+                words.words.isEmpty() && !overview -> JLabel("No words in the changed lines.").apply { foreground = UIUtil.getContextHelpForeground() }
+                overview -> diffOverviewChart?.takeIf { it.changes === words }
+                    ?: DiffOverviewChart(words, chartWidth, scaled(WORDS_HEIGHT), ::openWordDiff).also { diffOverviewChart = it }
+                else -> wordChart?.takeIf { it.changes === words }
+                    ?: WordChangeChart(words, chartWidth, scaled(WORDS_HEIGHT), ::openWordDiff).also { wordChart = it }
+            }, BorderLayout.CENTER)
+            if (overview && words != null && words.balance.total > 0) {
                 add(JPanel(BorderLayout()).apply {
                     isOpaque = false; border = JBUI.Borders.emptyTop(8)
-                    add(WordBalanceChart(words.balance, width - scaled(2 * PADDING + 4)), BorderLayout.CENTER)
+                    add(WordBalanceChart(words.balance, chartWidth), BorderLayout.CENTER)
                 }, BorderLayout.SOUTH)
             }
         }
@@ -139,21 +127,15 @@ internal class MetricsCanvasCards(private val actions: MetricsCanvasActions, pri
 
     private fun note(text: String) = JLabel(text).apply { foreground = UIUtil.getContextHelpForeground() }
 
-    private fun constructBody(result: SemanticResult?, chart: ConstructChart?): JComponent = when (result) {
+    private fun constructBody(result: SemanticResult?, constructWords: WordChanges?, width: Int): JComponent = when (result) {
         null, SemanticResult.Counting -> note("Counting…").apply { name = "semantic-counting" }
         is SemanticResult.Failed -> note("Could not count constructs: ${result.message}").apply {
             name = "semantic-error"; foreground = JBColor.RED
         }
-        is SemanticResult.Ready -> chart?.chart ?: note("No construct was added or removed.")
+        is SemanticResult.Ready -> if (constructWords == null || constructWords.words.isEmpty()) note("No construct was added or removed.")
+            else constructChart?.takeIf { it.changes === constructWords }
+                ?: WordChangeChart(constructWords, width, scaled(WORDS_HEIGHT), ::openWordDiff).also { constructChart = it }
     }
-
-    /** The construct chart of [changes] limited to [wordScope], rebuilt only when either changes. */
-    private fun constructChart(changes: SemanticChanges, width: Int): ConstructChart =
-        constructChart?.takeIf { it.source === changes && it.scope == wordScope } ?: run {
-            val scoped = if (wordScope.path.isEmpty()) changes else SemanticChanges(changes.files.filter { wordScope.contains(it.path) })
-            val words = constructChanges(scoped)
-            ConstructChart(changes, wordScope, words, if (words.words.isEmpty()) null else WordChangeChart(words, width, scaled(WORDS_HEIGHT), ::openWordDiff))
-        }.also { constructChart = it }
 
     /**
      * Semantic metrics counted from both sides of the changed files, as a delta table or a scatter of function complexity.
@@ -347,8 +329,8 @@ internal class MetricsCanvasCards(private val actions: MetricsCanvasActions, pri
     private fun escapeHtml(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
     /** Limits the chart to one changed file or directory, chosen from a list that typing filters. */
-    private fun wordScopeButton(scopes: List<WordScope>): JButton = PillButton(
-        wordScope.toString(), "word-scope", "Count the words of one changed file or directory · type in the list to filter it",
+    private fun wordScopeButton(scope: WordScope, scopes: List<WordScope>): JButton = PillButton(
+        scope.toString(), "word-scope", "Count the words of one changed file or directory · type in the list to filter it",
         AllIcons.General.ArrowDown,
     ).apply {
         font = scaledFont(JBFont.small())
@@ -357,21 +339,13 @@ internal class MetricsCanvasCards(private val actions: MetricsCanvasActions, pri
             JBPopupFactory.getInstance().createPopupChooserBuilder(scopes)
                 .setTitle("Word Changes Scope")
                 .setNamerForFiltering { it.filterName }
-                .setSelectedValue(wordScope, true)
+                .setSelectedValue(scope, true)
                 .setMovable(true)
                 .setResizable(true)
-                .setItemChosenCallback(::chooseWordScope)
+                .setItemChosenCallback(actions.chooseWordScope)
                 .createPopup().showUnderneathOf(this)
         }
     }
-
-    fun chooseWordScope(scope: WordScope) {
-        if (scope == wordScope) return
-        wordScope = scope
-        actions.refresh(CanvasTabKey.Words)
-    }
-
-    fun selectWordOverview() { wordView = WordView.OVERVIEW }
 
     private fun scrollBody(body: JComponent, width: Int, maxHeight: Int) = JBScrollPane(body).apply {
         border = null; isOpaque = false; viewport.isOpaque = false
@@ -386,18 +360,6 @@ internal class MetricsCanvasCards(private val actions: MetricsCanvasActions, pri
     private fun files(count: Int) = if (count == 1) "1 file" else "$count files"
     private fun scaled(value: Int) = zoomScaled(value, 1.0)
     private fun scaledFont(font: java.awt.Font) = font.zoomed(1.0)
-
-    /** The word changes of [scope], memoized while the unscoped changes stay [all]. */
-    private data class ScopedWords(val all: WordChanges, val scope: WordScope, val words: WordChanges)
-
-    /** The constructs of [source] within [scope] and their chart; the chart is null when none changed. */
-    private class ConstructChart(val source: SemanticChanges, val scope: WordScope, val changes: WordChanges, val chart: WordChangeChart?)
-
-    private enum class WordView(val label: String, val hint: String) {
-        CHANGES("Word changes", "Compare how often words occur in added and removed lines"),
-        OVERVIEW("Diff overview", "Compare line counts and see how vocabulary shifted"),
-        CONSTRUCTS("Constructs", "Source constructs removed on the left and added on the right"),
-    }
 
     private companion object {
         const val PADDING = 12

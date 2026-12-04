@@ -43,6 +43,7 @@ import dev.insight.review.ReviewCodeNavigation
 import dev.insight.review.ReviewNote
 import dev.insight.review.CapturedReviewContext
 import dev.insight.review.ReviewVocabulary
+import dev.insight.review.WordScope
 import dev.insight.review.SummaryKind
 import dev.insight.review.GROUPING_SUMMARIES_MISSING
 import dev.insight.review.TOPIC_SUMMARIES_MISSING
@@ -152,7 +153,8 @@ internal class DiffReviewTab(
         metricActions = MetricCardActions(
             removeWords = { state.hideWords(); renderCanvas() },
             removeSemantic = { state.hideSemantic(); renderCanvas() },
-            requestConstructs = { state.requestConstructs(); renderCanvas() },
+            chooseWordScope = ::chooseWordScope,
+            chooseWordView = ::chooseWordView,
             removeMoves = { state.hideMoves(); renderCanvas() },
         ),
         openWallDiff = { file, line -> openWallDiff(project, file, line, ::diffSession) },
@@ -546,12 +548,22 @@ internal class DiffReviewTab(
         showCanvas { canvas.focusWords() }
     }
 
+    internal fun chooseWordScope(scope: WordScope) {
+        if (!state.selectWordScope(scope)) return
+        renderCanvas()
+    }
+
+    internal fun chooseWordView(view: DiffWordView) {
+        if (!state.selectWordView(view)) return
+        renderCanvas()
+    }
+
     override fun reviewDestinations(): Map<ReviewDestination, () -> Unit> {
         val destinations = super.reviewDestinations()
         if (ReviewDestination.WORDS !in destinations) return destinations
         return destinations + (ReviewDestination.DIFF_OVERVIEW to {
             if (!disposed && !state.refreshing) {
-                diffCards.selectWordOverview()
+                state.selectWordView(DiffWordView.OVERVIEW)
                 openWords()
             }
         })
@@ -735,6 +747,32 @@ internal class DiffReviewTab(
         return data
     }
 
+    private var wordsJob: Job? = null
+    private var wordsTarget: WordCountRequest? = null
+
+    private fun countWords() {
+        val target = if (state.wordsVisible) state.wordsModel.pendingWordCount() else null
+        if (target == null) {
+            wordsJob?.cancel()
+            wordsJob = null
+            wordsTarget = null
+            return
+        }
+        if (wordsJob?.isActive == true && wordsTarget?.let { it.files === target.files && it.scope == target.scope } == true) return
+        wordsJob?.cancel()
+        wordsTarget = target
+        wordsJob = scope.launch {
+            val counted = withContext(Dispatchers.Default) {
+                val job = currentCoroutineContext().job
+                val scoped = if (target.scope.path.isEmpty()) target.files else target.files.filter { target.scope.contains(it.path) }
+                wordChanges(scoped) { job.ensureActive() }
+            }
+            if (wordsTarget?.let { it.files === target.files && it.scope == target.scope } == true) wordsTarget = null
+            val matched = state.wordsModel.setWordCount(target.files, target.scope, counted)
+            if (!disposed && state.wordsVisible && (matched || target.scope.path.isEmpty())) renderCanvas()
+        }
+    }
+
     private var semanticJob: Job? = null
     private var semanticCounting: List<ReviewFile>? = null
 
@@ -786,14 +824,16 @@ internal class DiffReviewTab(
 
     override fun renderCanvas() {
         val snapshot = summarySnapshot()
-        diffCards.content = DiffCanvasContent(state.diffs, words = if (state.wordsVisible) state.words else null,
+        diffCards.content = DiffCanvasContent(state.diffs,
+            words = if (state.wordsVisible) state.wordsModel.page(state.semantic) else null,
             wordFiles = state.snapshot.files,
             semantic = if (state.semanticVisible) state.semantic else null,
-            constructs = if (state.wordsVisible && state.constructsRequested) state.semantic else null, moves = if (state.movesVisible) state.moves else null,
+            moves = if (state.movesVisible) state.moves else null,
             wall = state.wallScope?.let { DiffsWallContent(it, state.wallFiles, snapshot.files) },
             walkthrough = walkthroughContent())
         canvas.showNotes(CanvasState(state.notes, state.sources, summariesCard(snapshot), topicsCard(), explanation = explanations.result, grouping = groupingCard(),
             charts = chartsCard(snapshot), reportViewer = reportViewerCard(), errorHandling = errorHandlingCard()))
+        countWords()
         countSemantic()
         canvas.highlight(selectedPaths().toSet())
         scheduleTileRefresh()

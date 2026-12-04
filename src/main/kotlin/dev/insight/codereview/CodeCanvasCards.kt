@@ -43,19 +43,6 @@ import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.SwingConstants
 
-/**
- * The Words page while it is shown: the [view] of [scope], one of [scopes]. [words] is null until the first count is done, and
- * stays the last count while [updating]; [failed] explains why constructs could not be counted.
- */
-internal data class CodeWordsPage(
-    val words: CodeWords?,
-    val scope: WordScope,
-    val scopes: List<WordScope>,
-    val updating: Boolean = false,
-    val view: CodeWordView = CodeWordView.WORDS,
-    val failed: String? = null,
-)
-
 /** Optional context-aware wall link dependencies passed to [CodeCanvasCards]. */
 internal data class CodeWallLinks(
     val scope: CoroutineScope? = null,
@@ -155,7 +142,7 @@ internal class CodeCanvasCards(
     }
 
     override fun update() {
-        if (cloud?.words !== words?.words) cloud = null
+        if (cloud?.words !== words?.count?.words) cloud = null
     }
 
     override fun leadingCards(): Map<CanvasTabKey, JPanel> = listOfNotNull(
@@ -205,19 +192,21 @@ internal class CodeCanvasCards(
     /** The most frequent words of the source in scope; a word opens its file, or a list of its files. */
     private fun wordsCard(page: CodeWordsPage): JPanel {
         val width = scaled(WORDS_WIDTH)
-        val words = page.words
+        val count = page.count
+        val words = count.words
         val constructs = page.view == CodeWordView.CONSTRUCTS
+        val item = if (constructs) "constructs" else "words"
+        val title = page.view.label
+        val headerText = when {
+            count is CodeWordCountState.Failed -> "$title · Count failed"
+            words == null -> "$title · Counting the $item in scope…"
+            constructs -> "$title · ${words.words.size} source constructs, ${words.totalWords} occurrences"
+            else -> "$title · ${words.words.size} most frequent of ${words.distinctWords} words"
+        }
         val header = JPanel(BorderLayout()).apply {
             isOpaque = false
             border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(JBColor.border()), JBUI.Borders.empty(8, 12, 8, 8))
-            add(JLabel(when {
-                constructs && words == null -> "Constructs · Counting the constructs in scope…"
-                words == null -> "Words · Counting the words in scope…"
-                constructs -> "Constructs · ${words.words.size} source constructs, ${words.totalWords} occurrences" +
-                    if (page.updating) " · updating…" else ""
-                else -> "Words · ${words.words.size} most frequent of ${words.distinctWords} words" +
-                    if (page.updating) " · updating…" else ""
-            }).apply {
+            add(JLabel(headerText + if (count is CodeWordCountState.Refreshing) " · updating…" else "").apply {
                 font = scaledFont(JBFont.small()); foreground = UIUtil.getContextHelpForeground()
                 val counted = if (page.scope.path.isEmpty()) "the source files in scope" else page.scope.path
                 toolTipText = if (constructs) "Source constructs (if, loop, return, literals, TODOs…) counted in $counted. " +
@@ -237,10 +226,11 @@ internal class CodeCanvasCards(
         val body = JPanel(BorderLayout()).apply {
             isOpaque = false
             border = JBUI.Borders.empty(10, PADDING, 12, PADDING)
+            fun status(message: String) = JLabel(message).apply { foreground = UIUtil.getContextHelpForeground() }
             add(when {
-                page.failed != null -> JLabel("Could not count constructs: ${page.failed}").apply { foreground = UIUtil.getContextHelpForeground() }
-                words == null -> JLabel("Counting…").apply { foreground = UIUtil.getContextHelpForeground() }
-                words.words.isEmpty() -> JLabel(if (constructs) "No constructs in the files in scope." else "No words in the files in scope.").apply { foreground = UIUtil.getContextHelpForeground() }
+                count is CodeWordCountState.Failed -> status("Could not count $item: ${count.message}")
+                words == null -> status("Counting…")
+                words.words.isEmpty() -> status("No $item in the files in scope.")
                 else -> cloud?.takeIf { it.words === words }
                     ?: CodeWordCloud(words, width - scaled(2 * PADDING + 4), scaled(WORDS_HEIGHT), ::openWord).also { cloud = it }
             }, BorderLayout.CENTER)

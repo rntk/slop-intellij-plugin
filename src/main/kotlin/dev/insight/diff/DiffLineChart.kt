@@ -10,9 +10,6 @@ import java.awt.geom.Arc2D
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-/** Exact totals from the changed lines of the snapshot patches, independent of the displayed words. */
-internal data class ChangedLineCounts(val deleted: Int = 0, val added: Int = 0)
-
 /** Radii of two half-circles whose areas compare the counts; the larger count gets [maxRadius]. */
 internal fun halfCircleRadii(counts: ChangedLineCounts, maxRadius: Double): Pair<Double, Double> {
     val max = maxOf(counts.deleted, counts.added)

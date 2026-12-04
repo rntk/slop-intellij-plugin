@@ -96,25 +96,40 @@ class SemanticChangesViewTest {
         val requested = mutableListOf<Unit>()
         val opened = mutableListOf<String>()
         val files = listOf(file("a.kt"), file("b.kt"))
+        val model = DiffWordsModel().apply { updateFiles(files) }
         val words = WordChanges(listOf(WordChange("x", 1, 1, setOf("a.kt"))), 1, 1)
-        val cards = DiffCanvasCards({ opened += it }, metricActions = MetricCardActions(requestConstructs = { requested += Unit }))
-        val canvas = NoteCanvas({ opened += it }, {}, extension = cards).apply { setSize(1200, 800) }
+        model.setWordCount(files, model.scope, words)
+        var semantic: SemanticResult? = null
+        lateinit var canvas: NoteCanvas
+        lateinit var cards: DiffCanvasCards
+        cards = DiffCanvasCards({ opened += it }, metricActions = MetricCardActions(
+            chooseWordView = {
+                if (model.selectView(it)) {
+                    if (it == DiffWordView.CONSTRUCTS && semantic == null) requested += Unit
+                    canvas.showNotes(cards, DiffCanvasContent(words = model.page(semantic), wordFiles = files))
+                }
+            },
+        ))
+        canvas = NoteCanvas({ opened += it }, {}, extension = cards).apply { setSize(1200, 800) }
         try {
-            canvas.showNotes(cards, DiffCanvasContent(words = words, wordFiles = files))
+            canvas.showNotes(cards, DiffCanvasContent(words = model.page(semantic), wordFiles = files))
             val views = { descendants(canvas).filterIsInstance<JComboBox<*>>().single { it.name == "words-view" } }
             assertEquals(3, views().itemCount)
             views().selectedIndex = 2
             assertEquals("choosing Constructs asks for the count", 1, requested.size)
 
-            canvas.showNotes(cards, DiffCanvasContent(words = words, wordFiles = files, constructs = SemanticResult.Counting))
+            semantic = SemanticResult.Counting
+            canvas.showNotes(cards, DiffCanvasContent(words = model.page(semantic), wordFiles = files))
             assertEquals("Counting…", descendants(canvas).filterIsInstance<JLabel>().single { it.name == "semantic-counting" }.text)
 
-            canvas.showNotes(cards, DiffCanvasContent(words = words, wordFiles = files, constructs = SemanticResult.Ready(changes)))
+            semantic = SemanticResult.Ready(changes)
+            canvas.showNotes(cards, DiffCanvasContent(words = model.page(semantic), wordFiles = files))
             assertEquals(listOf("if", "TODO", "loop"), descendants(canvas).filterIsInstance<WordChangeChart>().single().changes.words.map { it.word })
-            canvas.showNotes(cards, DiffCanvasContent(words = words, wordFiles = files, constructs = SemanticResult.Ready(changes)))
+            canvas.showNotes(cards, DiffCanvasContent(words = model.page(semantic), wordFiles = files))
             assertEquals("the view survives a rebuild", 1, descendants(canvas).filterIsInstance<WordChangeChart>().size)
 
-            canvas.showNotes(cards, DiffCanvasContent(words = words, wordFiles = files, constructs = SemanticResult.Failed("boom")))
+            semantic = SemanticResult.Failed("boom")
+            canvas.showNotes(cards, DiffCanvasContent(words = model.page(semantic), wordFiles = files))
             assertEquals("Could not count constructs: boom", descendants(canvas).filterIsInstance<JLabel>().single { it.name == "semantic-error" }.text)
         } finally { Disposer.dispose(canvas) }
     }

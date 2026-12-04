@@ -67,15 +67,20 @@ class DiffReviewState(paths: Set<String>? = null, cache: ReviewDiskCache? = null
     /** Whether Words is on the canvas; its views share counts from the current snapshot. */
     var wordsVisible = false
         private set
-    private var wordsOf: List<ReviewFile>? = null
-    private var counted: WordChanges? = null
-    internal val words: WordChanges get() = counted?.takeIf { wordsOf === snapshot.files } ?: wordChanges(snapshot.files).also {
-        counted = it; wordsOf = snapshot.files
+    internal val wordsModel = DiffWordsModel()
+    /** All-files words when already counted for the current snapshot, else null; it never counts, so a hub tile may read it. */
+    internal val countedWords: WordChanges? get() = wordsModel.countedAllWords
+    fun showWords() {
+        if (wordsModel.needsConstructs && semantic is SemanticResult.Failed) semanticCounted = null
+        wordsVisible = true
     }
-    /** [words] when already counted for the current snapshot, else null; it never counts, so a hub tile may read it. */
-    internal val countedWords: WordChanges? get() = counted?.takeIf { wordsOf === snapshot.files }
-    fun showWords() { wordsVisible = true }
     fun hideWords() { wordsVisible = false }
+    internal fun selectWordView(view: DiffWordView): Boolean {
+        if (!wordsModel.selectView(view)) return false
+        if (view == DiffWordView.CONSTRUCTS && semantic is SemanticResult.Failed) semanticCounted = null
+        return true
+    }
+    internal fun selectWordScope(scope: dev.insight.review.WordScope): Boolean = wordsModel.selectScope(scope)
     /** Whether the semantic changes card is on the canvas; counting needs PSI, so the tab delivers it with [setSemantic]. */
     var semanticVisible = false
         private set
@@ -97,15 +102,8 @@ class DiffReviewState(paths: Set<String>? = null, cache: ReviewDiskCache? = null
         semanticVisible = true
     }
     fun hideSemantic() { semanticVisible = false }
-    /** Whether the Constructs view of Words asked for the semantic count; it shares the count of the Metrics card. */
-    var constructsRequested = false
-        private set
-    fun requestConstructs() {
-        if (semantic is SemanticResult.Failed) semanticCounted = null
-        constructsRequested = true
-    }
     /** Whether the semantic count is wanted by a visible card. */
-    internal val semanticWanted: Boolean get() = semanticVisible || (wordsVisible && constructsRequested)
+    internal val semanticWanted: Boolean get() = semanticVisible || (wordsVisible && wordsModel.needsConstructs)
     /** Whether the moved-code chart is on the canvas; found from the current snapshot's patches when first needed. */
     var movesVisible = false
         private set
@@ -167,6 +165,7 @@ class DiffReviewState(paths: Set<String>? = null, cache: ReviewDiskCache? = null
             applyRevision(next.files, next.comparison.request, reset = requestChanged, ::changed)
         }
         snapshot = next
+        wordsModel.updateFiles(next.files)
         refreshing = false
     }
 
@@ -180,7 +179,8 @@ class DiffReviewState(paths: Set<String>? = null, cache: ReviewDiskCache? = null
     override fun clearNotes() {
         super.clearNotes()
         diffCards.clear()
-        wordsVisible = false; semanticVisible = false; constructsRequested = false; movesVisible = false
+        wordsVisible = false; semanticVisible = false; movesVisible = false
+        wordsModel.reset()
         walkthroughVisible = false
         wallScope = null
     }

@@ -3,6 +3,7 @@ package dev.insight.diff
 import com.intellij.openapi.util.Disposer
 import javax.swing.JComboBox
 import java.awt.Container
+import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
 import dev.insight.review.ui.NoteCanvas
 import org.junit.Assert.*
@@ -52,11 +53,24 @@ class DiffOverviewChartTest {
     @Test
     fun testBothViewsShareOneTabAndFollowScopeChanges() {
         val files = listOf(file("a.kt", "@@ -1 +1 @@\n-oldOne\n+newOne\n"), file("b.kt", "@@ -0,0 +1 @@\n+newTwo\n"))
-        val counts = wordChanges(files)
-        val cards = DiffCanvasCards({})
-        val canvas = NoteCanvas({}, {}, extension = cards)
+        val model = DiffWordsModel().apply { updateFiles(files) }
+        fun syncWords() {
+            model.pendingWordCount()?.let { req ->
+                val scoped = if (req.scope.path.isEmpty()) req.files else req.files.filter { req.scope.contains(it.path) }
+                model.setWordCount(req.files, req.scope, wordChanges(scoped))
+            }
+        }
+        syncWords()
+        val counts = model.page(null).words!!
+        lateinit var canvas: NoteCanvas
+        lateinit var cards: DiffCanvasCards
+        cards = DiffCanvasCards({}, metricActions = MetricCardActions(
+            chooseWordView = { if (model.selectView(it)) { syncWords(); canvas.showNotes(cards, DiffCanvasContent(words = model.page(null), wordFiles = files)) } },
+            chooseWordScope = { if (model.selectScope(it)) { syncWords(); canvas.showNotes(cards, DiffCanvasContent(words = model.page(null), wordFiles = files)) } },
+        ))
+        canvas = NoteCanvas({}, {}, extension = cards)
         try {
-            canvas.showNotes(cards, DiffCanvasContent(words = counts, wordFiles = files))
+            canvas.showNotes(cards, DiffCanvasContent(words = model.page(null), wordFiles = files))
             canvas.focusWords()
             assertEquals(1, canvas.tabs.tabCount)
             assertEquals("Words", canvas.tabs.getTitleAt(0))
@@ -73,7 +87,9 @@ class DiffOverviewChartTest {
             assertSame(chart, descendants(canvas).filterIsInstance<WordChangeChart>().single())
             chooseView(canvas, 1)
             assertSame(overview, descendants(canvas).filterIsInstance<DiffOverviewChart>().single())
-            cards.chooseWordScope(wordScopes(files).single { it.path == "b.kt" })
+            model.selectScope(model.scopes.single { it.path == "b.kt" })
+            syncWords()
+            canvas.showNotes(cards, DiffCanvasContent(words = model.page(null), wordFiles = files))
             val scoped = descendants(canvas).filterIsInstance<DiffOverviewChart>().single().changes
             assertEquals(setOf("newTwo"), scoped.words.map { it.word }.toSet())
             assertEquals(ChangedLineCounts(0, 1), scoped.lines)
@@ -84,6 +100,24 @@ class DiffOverviewChartTest {
     }
 
     @Test
+    fun testWordClicksAndTooltipsRemainAvailableAroundTheLineChart() {
+        val changes = wordChanges(listOf(file("a.kt", "@@ -1 +1 @@\n-oldWord\n+newWord\n")))
+        val opened = mutableListOf<WordChange>()
+        val chart = DiffOverviewChart(changes, 1000, 600) { opened += it }.apply { setSize(preferredSize) }
+        val word = chart.placedWords().single { it.change.word == "newWord" }.bounds
+        fun event(x: Int, y: Int) = MouseEvent(chart, MouseEvent.MOUSE_CLICKED, 0, 0, x, y, 1, false, MouseEvent.BUTTON1)
+        val click = event(word.centerX.toInt(), word.centerY.toInt())
+        chart.dispatchEvent(click)
+        assertEquals(listOf("newWord"), opened.map { it.word })
+        assertTrue(chart.getToolTipText(click)!!.contains("+1 added"))
+        val center = chart.lineChartBounds
+        val chartClick = event(center.centerX.toInt(), center.centerY.toInt())
+        chart.dispatchEvent(chartClick)
+        assertEquals(1, opened.size)
+        assertEquals("Deleted lines: 1 · Added lines: 1 in this scope", chart.getToolTipText(chartClick))
+    }
+
+    @Test
     fun testChangesWithoutWordsStillShowTheLineChart() {
         val files = listOf(file("a.kt", "@@ -1 +1,2 @@\n-\n+\n+}\n"))
         val counts = wordChanges(files)
@@ -91,8 +125,7 @@ class DiffOverviewChartTest {
         val cards = DiffCanvasCards({})
         val canvas = NoteCanvas({}, {}, extension = cards)
         try {
-            canvas.showNotes(cards, DiffCanvasContent(words = counts, wordFiles = files))
-            chooseView(canvas, 1)
+            canvas.showNotes(cards, DiffCanvasContent(words = DiffWordsPage(view = DiffWordView.OVERVIEW, words = counts), wordFiles = files))
             val chart = descendants(canvas).filterIsInstance<DiffOverviewChart>().single()
             assertEquals(ChangedLineCounts(1, 2), chart.changes.lines)
             chart.setSize(chart.preferredSize)

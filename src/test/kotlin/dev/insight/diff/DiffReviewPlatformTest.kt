@@ -128,6 +128,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             assertTrue(tileStats(tab, "chat").isEmpty())
 
             chooseView(tab, "Words")
+            PlatformTestUtil.waitWithEventsDispatching("Words should be counted", { tab.state.countedWords != null }, 20)
             assertEquals(listOf("+1 added", "−1 deleted"), tileStats(tab, "view-words"))
             assertTrue(tab.state.wordsVisible)
             assertEquals(dev.insight.review.CanvasTabKey.Words, tab.canvas.selectedKey)
@@ -179,7 +180,8 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
         try {
             tab.update(ReviewSnapshot(listOf(file("a.kt").copy(patch = "@@ -1 +1 @@\n-oldWord\n+newWord\n")), emptyList()))
             chooseView(tab, "Words")
-            assertEquals(1, descendants(tab.canvas).filterIsInstance<WordChangeChart>().size)
+            PlatformTestUtil.waitWithEventsDispatching("Word chart should appear",
+                { descendants(tab.canvas).filterIsInstance<WordChangeChart>().size == 1 }, 20)
             val wordsFile = manager.openFiles.filterIsInstance<ReviewCanvasFile>().single { it.name.endsWith("Words") }
             tab.reviewDestinations().getValue(dev.insight.context.ReviewDestination.DIFF_OVERVIEW)()
             assertEquals(dev.insight.review.CanvasTabKey.Words, tab.canvas.selectedKey)
@@ -187,7 +189,8 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             assertEquals(wordsFile, manager.selectedFiles.single())
             assertEquals(1, descendants(tab.canvas).filterIsInstance<DiffOverviewChart>().size)
             tab.update(ReviewSnapshot(listOf(file("a.kt").copy(patch = "@@ -1 +1 @@\n-oldWord\n+updatedWord\n", fingerprint = "updated")), emptyList()))
-            assertTrue(descendants(tab.canvas).filterIsInstance<DiffOverviewChart>().single().changes.words.any { it.word == "updatedWord" })
+            PlatformTestUtil.waitWithEventsDispatching("Overview chart should update",
+                { descendants(tab.canvas).filterIsInstance<DiffOverviewChart>().singleOrNull()?.changes?.words?.any { it.word == "updatedWord" } == true }, 20)
             descendants(tab.canvas).filterIsInstance<InplaceButton>().single { it.toolTipText == "Remove words" }.doClick()
             assertFalse(tab.state.wordsVisible)
             assertTrue(descendants(tab.canvas).none { it is DiffOverviewChart || it is WordChangeChart })
@@ -195,6 +198,31 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             chooseView(tab, "Words")
             descendants(tab).filterIsInstance<JButton>().single { it.text == "Clear tabs" }.doClick()
             assertFalse(tab.state.wordsVisible)
+        } finally { Disposer.dispose(tab) }
+    }
+
+    fun testWordsScopesAndConstructsDoNotCountWordsWhenConstructsIsSelected() {
+        val tab = DiffReviewTab(project, null, { emptyList() }, {})
+        try {
+            val files = listOf(
+                file("src/a.kt").copy(patch = "@@ -1 +1 @@\n-oldOne\n+newOne\n", before = "fun a() = 1\n", after = "fun a(x: Int) = if (x > 0) 1 else 0\n"),
+                file("src/b.kt").copy(patch = "@@ -1 +1 @@\n-oldTwo\n+newTwo\n", before = "fun b() {}\n", after = "fun b() {}\n"),
+            )
+            tab.update(ReviewSnapshot(files, emptyList()))
+            tab.chooseWordView(DiffWordView.CONSTRUCTS)
+            tab.openWords()
+            PlatformTestUtil.waitWithEventsDispatching("Constructs should be counted",
+                { descendants(tab.canvas).filterIsInstance<WordChangeChart>().size == 1 }, 20)
+            assertNull("Constructs should not count patch words", tab.state.countedWords)
+            assertEquals(listOf("if"), descendants(tab.canvas).filterIsInstance<WordChangeChart>().single().changes.words.map { it.word })
+
+            tab.chooseWordScope(tab.state.wordsModel.scopes.single { it.path == "src/b.kt" })
+            assertNull("Scoping in Constructs should not count patch words", tab.state.countedWords)
+            assertEquals(emptyList<String>(), descendants(tab.canvas).filterIsInstance<WordChangeChart>().flatMap { it.changes.words.map { w -> w.word } })
+
+            tab.chooseWordView(DiffWordView.CHANGES)
+            PlatformTestUtil.waitWithEventsDispatching("Scoped words should be counted",
+                { descendants(tab.canvas).filterIsInstance<WordChangeChart>().singleOrNull()?.changes?.words?.any { it.word == "newTwo" } == true }, 20)
         } finally { Disposer.dispose(tab) }
     }
 

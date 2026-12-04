@@ -35,29 +35,6 @@ internal enum class SemanticMode(val label: String) { METRICS("Metrics"), COMPLE
 /** The metrics the complexity scatter can plot per function. */
 internal val COMPLEXITY_METRICS = listOf(Metric.CYCLOMATIC, Metric.COGNITIVE, Metric.MAX_NESTING, Metric.CODE_LINES, Metric.PARAMETERS, Metric.FAN_OUT)
 
-/**
- * Construct metrics as words for the Constructs view of Words: a construct is removed as often as declarations lost it and added as
- * often as declarations gained it. Files without declarations count by their own change. Constructs that did not change are omitted.
- */
-internal fun constructChanges(changes: SemanticChanges): WordChanges {
-    val words = Metric.entries.filter { it.construct }.mapNotNull { metric ->
-        var removed = 0
-        var added = 0
-        val paths = linkedSetOf<String>()
-        fun count(path: String, delta: Int) {
-            if (delta == 0) return
-            if (delta > 0) added += delta else removed -= delta
-            paths += path
-        }
-        changes.files.filter { it.skipped == null }.forEach { file ->
-            if (file.declarations.isEmpty()) count(file.path, file.delta(metric))
-            else file.declarations.forEach { count(it.path, it.delta(metric)) }
-        }
-        WordChange(metric.label, removed, added, paths).takeIf { it.total > 0 }
-    }.sortedWith(compareByDescending<WordChange> { it.total }.thenBy { it.word })
-    return WordChanges(words, words.sumOf { it.removed }, words.sumOf { it.added })
-}
-
 /** A signed number with a real minus sign; zero has none. */
 internal fun signed(value: Int): String = when {
     value > 0 -> "+$value"

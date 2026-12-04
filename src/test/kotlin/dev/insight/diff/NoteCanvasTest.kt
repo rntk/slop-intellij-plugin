@@ -73,12 +73,14 @@ class NoteCanvasTest : BasePlatformTestCase() {
         val summaryCard = SummariesCard(summaries, running = false, canRun = false)
         val topicCard = TopicsCard(topics, summaries, canRun = false)
         val fileCard = FileViewCard(files.first(), null, null, topics, summaries, canRun = false)
+        val model = DiffWordsModel().apply { updateFiles(files) }
         val words = wordChanges(files)
+        model.setWordCount(files, model.scope, words)
         val explanation = ExplainResult("/explain", "An explanation.", running = false)
         val cards = DiffCanvasCards({})
         val canvas = NoteCanvas({}, {}, extension = cards).apply { setSize(1200, 800) }
         try {
-            canvas.showNotes(cards, DiffCanvasContent(words = words, wordFiles = files, semantic = SemanticResult.Counting),
+            canvas.showNotes(cards, DiffCanvasContent(words = model.page(null), wordFiles = files, semantic = SemanticResult.Counting),
                 CanvasState(notes = listOf(note), explanation = explanation))
             canvas.focusWords()
             val chart = descendants(canvas).filterIsInstance<WordChangeChart>().single()
@@ -110,8 +112,11 @@ class NoteCanvasTest : BasePlatformTestCase() {
             assertRetained()
 
             // The charts' backing files must survive too, so scope selection still counts the intended file.
-            cards.chooseWordScope(wordScopes(files).single { it.path == files.first().path })
             val scoped = wordChanges(files.take(1))
+            model.selectScope(model.scopes.single { it.path == files.first().path })
+            model.setWordCount(files, model.scope, scoped)
+            canvas.showNotes(cards, DiffCanvasContent(words = model.page(null), wordFiles = files, semantic = SemanticResult.Counting),
+                CanvasState(notes = listOf(note), explanation = explanation))
             assertEquals(scoped, descendants(canvas).filterIsInstance<WordChangeChart>().single().changes)
             canvas.updateSummaries(summaryCard)
             assertEquals(scoped, descendants(canvas).filterIsInstance<WordChangeChart>().single().changes)
@@ -122,17 +127,19 @@ class NoteCanvasTest : BasePlatformTestCase() {
     }
 
     fun testOpeningAndClosingSummarySearchTabsPreservesMetricCards() {
-        val file = ReviewFile("src/a.kt", "/repo/src/a.kt", null, "modified", "@@ -1 +1 @@\n-oldWord\n+newWord\n", "1")
-        val tree = buildSummaryTree(listOf(file))
+        val files = listOf(ReviewFile("src/a.kt", "/repo/src/a.kt", null, "modified", "@@ -1 +1 @@\n-oldWord\n+newWord\n", "1"))
+        val tree = buildSummaryTree(files)
         val summaries = ReviewSummaries(tree).summarize(tree.nodes.associate { it.id to "Updates important behavior." })
-        val words = wordChanges(listOf(file))
+        val model = DiffWordsModel().apply { updateFiles(files) }
+        val words = wordChanges(files)
+        model.setWordCount(files, model.scope, words)
         val cards = DiffCanvasCards({})
         val canvas = NoteCanvas({}, {}, summaryActions = SummaryCanvasActions(), extension = cards).apply {
             setSize(1600, 900)
             summariesView.mode = ReviewSummariesMode.OUTLINE
         }
         try {
-            canvas.showNotes(cards, DiffCanvasContent(words = words, wordFiles = listOf(file), semantic = SemanticResult.Counting),
+            canvas.showNotes(cards, DiffCanvasContent(words = model.page(null), wordFiles = files, semantic = SemanticResult.Counting),
                 CanvasState(summaries = SummariesCard(summaries, false, true)))
             canvas.focusSummaries()
             layoutTree(canvas)
@@ -149,7 +156,6 @@ class NoteCanvasTest : BasePlatformTestCase() {
             assertEquals(3, canvas.tabs.tabCount)
             assertSame(chart, descendants(canvas).filterIsInstance<WordChangeChart>().single())
             assertTrue(descendants(canvas).any { it.name == "semantic-counting" })
-            cards.chooseWordScope(wordScopes(listOf(file)).single { it.path == file.path })
             assertEquals(words, descendants(canvas).filterIsInstance<WordChangeChart>().single().changes)
         } finally { Disposer.dispose(canvas) }
     }

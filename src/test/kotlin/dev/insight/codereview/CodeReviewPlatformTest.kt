@@ -19,6 +19,7 @@ import dev.insight.review.ReviewCanvasFile
 import dev.insight.review.ReviewNote
 import dev.insight.review.ReviewSourceRange
 import dev.insight.review.SummaryKind
+import dev.insight.review.WordScope
 import dev.insight.review.summarize
 import dev.insight.review.ui.LineChartPanel
 import dev.insight.review.ui.chooseView
@@ -255,7 +256,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
         } finally { Disposer.dispose(tab) }
     }
 
-    fun `test words open a cloud of the scope that follows the snapshot`() {
+    fun `test words open a cloud counted in the background`() {
         val tab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
         try {
             tab.update(codeSnapshot(codeFile("src/a.kt", "fun alpha() = alpha\n")))
@@ -266,29 +267,28 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             PlatformTestUtil.waitWithEventsDispatching("The words should be counted", { cloudWords() != null }, 20)
             assertEquals("2 distinct words", tileStats(tab, "view-words").first())
             assertEquals(setOf("fun", "alpha"), cloudWords())
-            tab.update(codeSnapshot(codeFile("src/a.kt", "val beta = 1\n")))
-            PlatformTestUtil.waitWithEventsDispatching("The words should be counted again", { cloudWords() == setOf("val", "beta") }, 20)
-
-            tab.update(codeSnapshot(codeFile("src/a.kt", "val beta = 1\n"), codeFile("src/sub/b.kt", "fun gamma() = delta\n"),
-                codeFile("src/sub/c.kt", "val epsilon = 2\n")))
-            fun scopeButton() = descendants(tab.canvas).filterIsInstance<JButton>().single { it.name == "word-scope" }
-            PlatformTestUtil.waitWithEventsDispatching("Every file should be counted", { cloudWords()?.contains("gamma") == true }, 20)
-            assertEquals("All files in scope · 3", scopeButton().text)
-            val directory = tab.state.snapshot.files.map { it.path }.let { dev.insight.review.pathWordScopes(it, "All files in scope") }
-                .single { it.path == "src/sub" }
-            tab.chooseWordScope(directory)
-            PlatformTestUtil.waitWithEventsDispatching("The directory should be counted",
-                { cloudWords() == setOf("fun", "gamma", "delta", "val", "epsilon") }, 20)
-            assertEquals("src/sub/ · 2", scopeButton().text)
-            tab.chooseWordScope(directory.copy(path = "src/sub/c.kt", directory = false, files = 1))
-            PlatformTestUtil.waitWithEventsDispatching("The file should be counted", { cloudWords() == setOf("val", "epsilon") }, 20)
-            tab.update(codeSnapshot(codeFile("src/a.kt", "val beta = 1\n")))
-            PlatformTestUtil.waitWithEventsDispatching("A scope without files falls back to every file", { cloudWords() == setOf("val", "beta") }, 20)
-            assertEquals("All files in scope · 1", scopeButton().text)
             descendants(tab).filterIsInstance<JButton>().single { it.text == "Clear tabs" }.doClick()
             assertFalse(tab.state.wordsVisible)
             assertFalse(dev.insight.review.CanvasTabKey.Words in tab.canvas.pageKeys)
         } finally { Disposer.dispose(tab) }
+    }
+
+    fun `test an initial construct count failure is shown in the header and body`() {
+        val cards = CodeCanvasCards(open = {})
+        try {
+            val scope = WordScope("", true, 1, CodeReviewTab.ALL_FILES)
+            cards.words = CodeWordsPage(
+                scope = scope,
+                scopes = listOf(scope),
+                view = CodeWordView.CONSTRUCTS,
+                count = CodeWordCountState.Failed("Test error"),
+            )
+            val card = cards.leadingCards().getValue(dev.insight.review.CanvasTabKey.Words)
+            val labels = descendants(card).filterIsInstance<JLabel>().mapNotNull { it.text }
+            assertTrue(labels.contains("Constructs · Count failed"))
+            assertTrue(labels.contains("Could not count constructs: Test error"))
+            assertFalse(labels.any { "Counting" in it })
+        } finally { Disposer.dispose(cards) }
     }
 
     fun `test panel loads a folder scope lists its files and opens a tab from a selected folder`() {
