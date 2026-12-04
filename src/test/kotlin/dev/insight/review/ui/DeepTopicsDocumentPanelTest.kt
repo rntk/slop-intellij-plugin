@@ -28,6 +28,8 @@ import com.intellij.testFramework.TestActionEvent
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.openapi.actionSystem.KeyboardShortcut
 import com.intellij.openapi.actionSystem.ex.ActionUtil
+import com.intellij.openapi.util.Disposer
+import java.awt.image.BufferedImage
 
 class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
     private val text = (1..30).joinToString("\n") { "line $it" }
@@ -371,6 +373,65 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
             assertEquals(initialSize, docPanel.preferredSize)
         } finally {
             builder.dispose()
+        }
+    }
+
+    fun testSyntaxHighlightingPopulatesAndCachesAcrossZoomRebuilds() {
+        val javaText = "class A {\n\t/* note */\n    int x = 1;\n}\n"
+        val unit = atom("A", 1..4, file = "src/A.java", source = javaText)
+        val topics = ReviewTopics(listOf(unit)).assign(unit.path, "Model > Class")
+        val cardContent = TopicsCard(topics, deepTopicReasons(listOf(unit), emptyMap()), canRun = false)
+        val state = ChangeTopicsViewState(mode = ChangeTopicsMode.DOCUMENT)
+        val outline = state.outline(cardContent)
+        val highlights = SourceSyntaxHighlights(project)
+        try {
+            val first = DeepTopicsDocumentPanel(cardContent, state, outline, 1.0, ChangeTopicActions({}, {}), project, highlights)
+            val view = source(first)
+            PlatformTestUtil.waitWithEventsDispatching("Syntax highlights should arrive", { view.syntaxSpans != null }, 5)
+            val spans = view.syntaxSpans!!
+            assertTrue("keyword styled", spans[0].any { it.from == 0 && it.to == 5 })
+            assertTrue("comment styled", spans[1].any { it.from == 4 && it.to == 14 })
+
+            view.setSize(view.preferredSize)
+            val image = BufferedImage(view.width.coerceAtLeast(1), view.height.coerceAtLeast(1), BufferedImage.TYPE_INT_ARGB)
+            val graphics = image.createGraphics()
+            try {
+                view.paint(graphics)
+            } finally {
+                graphics.dispose()
+            }
+
+            val second = DeepTopicsDocumentPanel(cardContent, state, outline, 1.5, ChangeTopicActions({}, {}), project, highlights)
+            assertEquals(spans, source(second).syntaxSpans)
+        } finally {
+            Disposer.dispose(highlights)
+        }
+    }
+
+    fun testPlainTextFileLeavesSyntaxSpansNull() {
+        val plainUnit = atom("note", 1..2, file = "notes.txt", source = "class A\nnote\n")
+        val plainCard = TopicsCard(
+            ReviewTopics(listOf(plainUnit)).assign(plainUnit.path, "Docs > Notes"),
+            deepTopicReasons(listOf(plainUnit), emptyMap()),
+            canRun = false,
+        )
+        val javaUnit = atom("A", 1..2, file = "src/A.java", source = "class A {}\n")
+        val javaCard = TopicsCard(
+            ReviewTopics(listOf(javaUnit)).assign(javaUnit.path, "Model > Class"),
+            deepTopicReasons(listOf(javaUnit), emptyMap()),
+            canRun = false,
+        )
+        val state = ChangeTopicsViewState(mode = ChangeTopicsMode.DOCUMENT)
+        val highlights = SourceSyntaxHighlights(project)
+        try {
+            val plainPanel = DeepTopicsDocumentPanel(plainCard, state, state.outline(plainCard), 1.0, ChangeTopicActions({}, {}), project, highlights)
+            val javaPanel = DeepTopicsDocumentPanel(javaCard, state, state.outline(javaCard), 1.0, ChangeTopicActions({}, {}), project, highlights)
+            val plainView = source(plainPanel)
+            val javaView = source(javaPanel)
+            PlatformTestUtil.waitWithEventsDispatching("Queued Java file should finish lexing", { javaView.syntaxSpans != null }, 5)
+            assertNull(plainView.syntaxSpans)
+        } finally {
+            Disposer.dispose(highlights)
         }
     }
 }

@@ -84,6 +84,7 @@ internal class TopicsCanvasCard(
     private val review = SummaryReviewSession(reviewed)
     private val trace = SummaryTraceSession(view, { content?.reading }, canvasActions.openLines,
         update = { currentCard?.let { updateCanvasTracePresentation(it, view) } }, refresh = canvasActions.refresh)
+    private val syntaxHighlights = SourceSyntaxHighlights(project)
 
     /** Search fields stay alive across rebuilds so typing keeps its focus and caret. */
     private val topicSearchField = searchField("topics-topic-search", "Filter ${labels.plural}",
@@ -116,6 +117,7 @@ internal class TopicsCanvasCard(
             currentCard = null
             review.stop()
             trace.stop()
+            syntaxHighlights.clear()
         } else trace.retain(content.reading)
     }
 
@@ -250,7 +252,7 @@ internal class TopicsCanvasCard(
                 entryMenu = entryMenu)
             if (hierarchy) ChangeTopicHierarchyPanel(content, view, inner, viewZoom, panelActions, vocabulary)
             // Deep topics classify declarations, so their document shows each file whole with cards beside the declarations.
-            else if (topics.files.isNotEmpty() && topics.files.all { it is DeepTopicSource }) DeepTopicsDocumentPanel(content, view, shown, viewZoom, panelActions, project)
+            else if (topics.files.isNotEmpty() && topics.files.all { it is DeepTopicSource }) DeepTopicsDocumentPanel(content, view, shown, viewZoom, panelActions, project, syntaxHighlights)
             else ChangeTopicsPanel(content, view, inner, viewZoom, panelActions, vocabulary, project)
         }
         val body = linkTree ?: JPanel(BorderLayout()).apply {
@@ -418,6 +420,7 @@ internal class TopicsCanvasCard(
     private fun scaledFont(font: java.awt.Font) = font.zoomed(1.0)
 
     override fun dispose() {
+        com.intellij.openapi.util.Disposer.dispose(syntaxHighlights)
         hierarchyPreview?.let(com.intellij.openapi.util.Disposer::dispose)
         hierarchyPreview = null
         disposeTree()

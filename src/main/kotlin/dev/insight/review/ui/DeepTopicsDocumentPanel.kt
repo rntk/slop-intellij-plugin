@@ -55,6 +55,7 @@ internal class DeepTopicsDocumentPanel(
     private val zoom: Double,
     private val actions: ChangeTopicActions,
     private val project: Project? = null,
+    private val syntaxHighlights: SourceSyntaxHighlights? = null,
 ) : JPanel(null) {
     private val depth = maxOf(state.railDepth(outline), if (outline.pending != null) 1 else 0)
     internal val document: DeepTopicDocument = deepTopicDocument(outline.files, card.topics.labels, depth)
@@ -193,6 +194,7 @@ internal class DeepTopicsDocumentPanel(
             enableNavigation(project, file.filePath, file.text, file.absolutePath, SourceSide.CURRENT, null)
             marks = file.atoms.map { atom -> SourceTextView.LineBand(atom.lines, family(atom)?.let(DocumentColumnsPanel::accent) ?: JBColor.border()) }
         }
+        syntaxHighlights?.attach(file.filePath, file.text, view)
         views += view
         add(view, BorderLayout.CENTER)
         putClientProperty(HEADER_HEIGHT, heading.preferredSize.height)

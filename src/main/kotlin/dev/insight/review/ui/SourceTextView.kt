@@ -9,6 +9,8 @@ import dev.insight.diff.ReviewFile
 import dev.insight.review.ReviewCodeLocation
 import dev.insight.review.ReviewCodeNavigation
 import dev.insight.review.ReviewSource
+import dev.insight.review.wall.WallSpan
+import dev.insight.review.wall.wallSegments
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import java.awt.Dimension
@@ -41,7 +43,11 @@ internal class SourceTextView(
     private var pad = 0
     private val lineStarts: IntArray
     private var numberWidth = 0
+    private var styledFonts: Pair<Font, MutableMap<Int, Font>>? = null
     val lineCount: Int get() = lineStarts.size
+    /** Syntax-highlighted spans per 0-based row (4-space tab-expanded columns), or null for plain text. */
+    var syntaxSpans: List<List<WallSpan>>? = null
+        set(value) { if (field !== value) { field = value; repaint() } }
     var highlightedLines: Set<Int> = emptySet()
         set(value) { if (field != value) { field = value; repaint() } }
     /** Line ranges filled behind the text, such as the declarations of a hovered topic. */
@@ -182,10 +188,32 @@ internal class SourceTextView(
                 val number = (firstLine + index).toString()
                 g2.color = UIUtil.getContextHelpForeground()
                 g2.drawString(number, pad + numberWidth - metrics.stringWidth(number), baseline)
-                g2.color = scheme.defaultForeground
-                g2.drawString(line(index).replace("\t", "    "), numberWidth + 3 * pad, baseline)
+                val painted = line(index).replace("\t", "    ")
+                val lineSpans = syntaxSpans?.getOrNull(index)
+                val textX = numberWidth + 3 * pad
+                if (lineSpans.isNullOrEmpty()) {
+                    g2.color = scheme.defaultForeground
+                    g2.drawString(painted, textX, baseline)
+                } else {
+                    drawHighlightedLine(g2, painted, textX.toFloat(), baseline.toFloat(), lineSpans)
+                }
             }
         } finally { g2.dispose() }
+    }
+
+    private fun drawHighlightedLine(g2: Graphics2D, text: String, x: Float, baseline: Float, spans: List<WallSpan>) {
+        val base = g2.font
+        val plainColor = scheme.defaultForeground
+        val fonts = styledFonts?.takeIf { it.first == base }?.second ?: mutableMapOf<Int, Font>().also { styledFonts = base to it }
+        val context = g2.fontRenderContext
+        var at = x
+        for ((piece, style) in wallSegments(text, spans)) {
+            g2.font = style?.fontStyle?.takeIf { it != Font.PLAIN }?.let { fonts.getOrPut(it) { base.deriveFont(it) } } ?: base
+            g2.color = style?.color ?: plainColor
+            g2.drawString(piece, at, baseline)
+            at += base.getStringBounds(piece, context).width.toFloat()
+        }
+        g2.font = base
     }
 
     /** Lines [lines] of a [SourceTextView] painted in [color]. */
