@@ -4,7 +4,7 @@ Deep topics groups code by what it does, giving readers a way to explore a revie
 
 The flow extracts code units, uses a model to classify them with supporting context, and presents the results for exploration. Saved results can be reused as the code and scope change.
 
-The Document view shows each file whole and unchanged, with topic cards on a side rail aligned to the declarations they classify; hovering a card or a declaration highlights its counterpart. The view zooms and scrolls from the mouse and keyboard; clicking a topic zooms onto it, and Back swaps that view with the previous one so readers can jump in and out while exploring.
+The Document view shows each file whole and unchanged, with topic cards on a side rail aligned to the declarations they classify; hovering a card or a declaration highlights its counterpart. The view zooms and scrolls from the mouse and keyboard; zooming plays on snapshots of the view and keeps the code under the pointer in place, rebuilding the real layout only when needed. Clicking a topic zooms onto it, and Back swaps that view with the previous one so readers can jump in and out while exploring.
 
 Entry points for further exploration:
 

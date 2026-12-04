@@ -4,20 +4,30 @@ import dev.insight.codereview.DeepTopicSource
 import dev.insight.codereview.deepTopicReasons
 import dev.insight.review.RadarSymbolKind
 import dev.insight.review.ReviewTopics
+import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ReviewedFiles
+import dev.insight.review.Summary
+import dev.insight.review.SummarySegment
 import dev.insight.ui.layoutZoomContent
+import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Container
 import java.awt.Point
 import java.awt.event.MouseEvent
 import javax.swing.JComponent
 import javax.swing.JLabel
+import javax.swing.JPanel
 import javax.swing.JScrollPane
+import javax.swing.JTextArea
+import javax.swing.KeyStroke
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import com.intellij.testFramework.PlatformTestUtil
+import com.intellij.testFramework.TestActionEvent
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.openapi.actionSystem.KeyboardShortcut
+import com.intellij.openapi.actionSystem.ex.ActionUtil
 
 class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
     private val text = (1..30).joinToString("\n") { "line $it" }
@@ -70,6 +80,28 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
         }
     }
 
+    fun testZoomAnchorFindsTheSameLineAndColumnAtAnotherZoom() {
+        fun laidOut(zoom: Double) = panel(zoom).apply {
+            setSize(preferredSize); doLayout(); components.forEach { it.doLayout() }
+        }
+        val before = laidOut(1.0)
+        val view = source(before)
+        val section = view.parent
+        // A quarter into line 17, a third into the code column.
+        val y = section.y + view.y + view.lineTop(17) + view.rowHeight / 4.0
+        val x = section.x + section.width / 3.0
+        val anchor = before.zoomAnchor(x, y)!!
+        for (zoom in listOf(0.37, 1.73, 2.9)) {
+            val after = laidOut(zoom)
+            val afterView = source(after)
+            val afterSection = afterView.parent
+            val point = after.resolveZoomAnchor(anchor, 0.0)!!
+            val expectedY = afterSection.y + afterView.y + afterView.lineTop(17) + afterView.rowHeight / 4.0
+            assertEquals("zoom $zoom", expectedY, point.y, afterView.rowHeight * 0.05)
+            assertEquals("zoom $zoom", afterSection.x + afterSection.width / 3.0, point.x, afterSection.width * 0.02)
+        }
+    }
+
     fun testClickingACardSelectsItAndAsksToFocusItsCodeAndCard() {
         val panel = panel()
         val focused = mutableListOf<String>()
@@ -117,6 +149,101 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
         assertTrue(title(cards(overview).first()).font.size2D > title(cards(normal).first()).font.size2D)
         for (card in cards(distant).map { it as JComponent }) {
             assertTrue(title(card).preferredSize.height <= card.height - card.insets.top - card.insets.bottom)
+        }
+    }
+
+    fun testSummaryTextAndCardScaleTogetherEvenWhenTheFileIsShort() {
+        val unit = atom("read", 2..5, source = text.lineSequence().take(5).joinToString("\n"))
+        val topics = ReviewTopics(listOf(unit)).assign(unit.path, "Storage > Read")
+        val card = TopicsCard(topics, deepTopicReasons(listOf(unit), emptyMap()), canRun = false)
+        val tree = card.topicSummaries.tree
+        val topic = tree.nodes.single { it.identity == "topic:storage > read" }
+        val summary = "Loads rows from storage and converts their fields to display values. ".repeat(5).trim()
+        val content = card.copy(topicSummaries = ReviewSummaries(tree, mapOf(topic.id to Summary(listOf(SummarySegment(summary))))))
+
+        fun shownAt(zoom: Double): JComponent {
+            val panel = panel(zoom, content)
+            val rail = cards(panel).single { it.name!!.startsWith("deep-topic:1:storage > read") }
+            rail.dispatchEvent(MouseEvent(rail, MouseEvent.MOUSE_ENTERED, 0, 0, 1, 1, 0, false))
+            panel.setSize(panel.preferredSize)
+            layoutZoomContent(panel)
+            val note = panel.components.single { it.name == "deep-note" } as JComponent
+            assertTrue(note.y + note.height <= panel.height)
+            for (line in note.components.filterIsInstance<JTextArea>()) {
+                assertTrue(line.y + line.preferredSize.height <= note.height - note.insets.bottom)
+            }
+            return note
+        }
+
+        val normal = shownAt(1.0)
+        val overview = shownAt(0.25)
+        val close = shownAt(2.0)
+        assertTrue(overview.width > normal.width)
+        assertTrue(close.width > normal.width)
+        for ((base, scaled) in normal.components.zip(overview.components)) {
+            assertTrue(scaled.font.size2D > base.font.size2D)
+        }
+        assertEquals(summary, overview.components.filterIsInstance<JTextArea>().last().text)
+    }
+
+    fun testEditorHostShortcutsScrollAndEscapeReturnsAfterATopicJump() {
+        val host = JPanel(BorderLayout()).apply { setSize(380, 195) }
+        lateinit var navigation: DeepTopicsDocumentNavigation
+        lateinit var document: DeepTopicsDocumentPanel
+        lateinit var scroll: JScrollPane
+        fun rebuild() {
+            document = panel(navigation.zoom)
+            scroll = JScrollPane(document)
+            host.removeAll()
+            host.add(scroll)
+            navigation.attach(scroll)
+            layoutZoomContent(host)
+        }
+        navigation = DeepTopicsDocumentNavigation(host, ::rebuild, {}).apply { animated = false }
+        fun press(key: String): Boolean {
+            val shortcut = KeyboardShortcut(KeyStroke.getKeyStroke(key), null)
+            val action = ActionUtil.getActions(host).single { shortcut in it.shortcutSet.shortcuts }
+            val event = TestActionEvent.createTestEvent(action)
+            action.update(event)
+            if (event.presentation.isEnabled) action.actionPerformed(event)
+            return event.presentation.isEnabled
+        }
+        try {
+            rebuild()
+            assertTrue(host.isFocusable)
+            assertFalse(press("ESCAPE"))
+            assertTrue(press("DOWN"))
+            val down = scroll.viewport.viewPosition.y
+            assertTrue(down > 0)
+            assertTrue(press("RIGHT"))
+            val right = scroll.viewport.viewPosition.x
+            assertTrue(right > 0)
+            assertTrue(press("PAGE_DOWN"))
+            assertTrue(scroll.viewport.viewPosition.y > down)
+            assertTrue(press("PAGE_UP"))
+            assertEquals(down, scroll.viewport.viewPosition.y)
+            assertTrue(press("UP"))
+            assertEquals(0, scroll.viewport.viewPosition.y)
+            assertTrue(press("LEFT"))
+            assertEquals(0, scroll.viewport.viewPosition.x)
+            assertTrue(press("END"))
+            assertEquals(scroll.viewport.viewSize.height - scroll.viewport.extentSize.height, scroll.viewport.viewPosition.y)
+            assertTrue(press("HOME"))
+            assertEquals(Point(), scroll.viewport.viewPosition)
+
+            val overview = Point(right, down)
+            scroll.viewport.viewPosition = overview
+            val rail = cards(document).first { it.name!!.startsWith("deep-topic:1:ui > render") }
+            rail.dispatchEvent(MouseEvent(rail, MouseEvent.MOUSE_CLICKED, 0, 0, 1, 1, 1, false, MouseEvent.BUTTON1))
+            val focusedZoom = navigation.zoom
+            assertTrue(focusedZoom > 1.0)
+            assertTrue(press("ESCAPE"))
+            assertEquals(1.0, navigation.zoom, 0.0)
+            assertEquals(overview, scroll.viewport.viewPosition)
+            assertTrue(press("ESCAPE"))
+            assertEquals(focusedZoom, navigation.zoom, 0.0)
+        } finally {
+            navigation.dispose()
         }
     }
 

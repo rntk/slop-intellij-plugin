@@ -28,6 +28,7 @@ import java.awt.Dimension
 import java.awt.Font
 import java.awt.Rectangle
 import java.awt.event.MouseAdapter
+import java.awt.geom.Point2D
 import java.awt.event.MouseEvent
 import javax.swing.Box
 import javax.swing.BoxLayout
@@ -37,6 +38,9 @@ import javax.swing.JPanel
 import javax.swing.SwingUtilities
 import javax.swing.border.Border
 import javax.swing.border.MatteBorder
+
+/** A spot in the Document view by file row and column, which survives re-layout at another zoom. */
+internal data class DeepTopicsZoomAnchor(val row: DocumentBandAnchor, val column: DocumentBandAnchor?)
 
 /**
  * Deep topics read as their source: every file whole and in its own order down the middle, and the topic rail on the right
@@ -62,8 +66,13 @@ internal class DeepTopicsDocumentPanel(
     private val stickyHeaders = StickyCardHeaders()
     private val views = mutableListOf<SourceTextView>()
     private val codeTops = mutableListOf<Int>()
+    private val sections = mutableListOf<JComponent>()
+    private var railStarts = IntArray(0)
+    private var cardWidth = 0
+    private var railStep = 0
     private val cards = mutableListOf<Pair<DeepTopicSpan, JComponent>>()
-    private var marginWidth = 0
+    private val cardZoom = DocumentColumnsPanel.cardScale(zoom)
+    private val marginWidth = noteScaled(DocumentColumnsPanel.SUMMARY_WIDTH)
     private var documentHeight = 0
     private var hoveredSpan: DeepTopicSpan? = null
     private var hoveredAtom: Pair<Int, DeepTopicSource>? = null
@@ -79,12 +88,11 @@ internal class DeepTopicsDocumentPanel(
     init {
         isOpaque = false
         val gap = scaled(DocumentColumnsPanel.COLUMN_GAP)
-        val cardWidth = zoomScaled(DocumentColumnsPanel.RAIL_CARD_WIDTH, maxOf(zoom, 1.0))
+        cardWidth = zoomScaled(DocumentColumnsPanel.RAIL_CARD_WIDTH, maxOf(zoom, 1.0))
         val railGap = scaled(DocumentColumnsPanel.RAIL_GAP)
         val railWidth = if (depth <= 0) 0 else depth * cardWidth + (depth - 1) * railGap
-        marginWidth = scaled(DocumentColumnsPanel.SUMMARY_WIDTH)
         docX = marginWidth + gap
-        val railStarts = IntArray(document.files.size)
+        railStarts = IntArray(document.files.size)
         var right = 0
         var y = 0
         for ((index, file) in document.files.withIndex()) {
@@ -92,6 +100,7 @@ internal class DeepTopicsDocumentPanel(
             val size = section.preferredSize
             section.setBounds(docX, y, size.width, size.height)
             add(section)
+            sections += section
             railStarts[index] = docX + size.width + gap
             right = maxOf(right, railStarts[index] + railWidth)
             codeTops += y + section.insets.top + (section.getClientProperty(HEADER_HEIGHT) as Int)
@@ -99,6 +108,7 @@ internal class DeepTopicsDocumentPanel(
         }
         documentHeight = (y - scaled(DocumentColumnsPanel.SECTION_GAP)).coerceAtLeast(0)
         val step = cardWidth + railGap
+        railStep = step
         for (span in document.spans) {
             val (top, bottom) = spanBounds(span)
             val component = railCard(span, bottom - top)
@@ -115,6 +125,52 @@ internal class DeepTopicsDocumentPanel(
         val (span, card) = cards.firstOrNull { it.first.key == key } ?: return null
         val (top, bottom) = spanBounds(span)
         return Rectangle(docX, top, card.x + card.width - docX, bottom - top)
+    }
+
+    /**
+     * The content at [x], [y] in this panel's pixels as its file row (header or source line) and its column (margin, code
+     * or a rail level), so it can be found again after a rebuild at another zoom, whose layout does not scale uniformly.
+     */
+    fun zoomAnchor(x: Double, y: Double): DeepTopicsZoomAnchor? {
+        val (rows, files) = zoomRows()
+        if (rows.isEmpty()) return null
+        val row = documentBandAnchor(rows, y.coerceIn(rows.first().first.toDouble(), rows.last().second.toDouble())) ?: return null
+        return DeepTopicsZoomAnchor(row, documentBandAnchor(zoomColumns(files[row.band]), x))
+    }
+
+    /** Where [anchor] lies in this panel's pixels; without a column, x stays [fallbackX]. */
+    fun resolveZoomAnchor(anchor: DeepTopicsZoomAnchor, fallbackX: Double): Point2D.Double? {
+        val (rows, files) = zoomRows()
+        val y = resolveDocumentBandAnchor(anchor.row, rows) ?: return null
+        val x = anchor.column?.let { resolveDocumentBandAnchor(it, zoomColumns(files[anchor.row.band])) } ?: fallbackX
+        return Point2D.Double(x, y)
+    }
+
+    /** Each file's header, then each of its source lines, top to bottom; the second list names each row's file. */
+    private fun zoomRows(): Pair<List<Pair<Int, Int>>, List<Int>> {
+        val rows = ArrayList<Pair<Int, Int>>()
+        val files = ArrayList<Int>()
+        for ((index, section) in sections.withIndex()) {
+            val view = views[index]
+            val code = codeTops[index]
+            rows += section.y to code + view.lineTop(1); files += index
+            for (line in 1..view.lineCount) {
+                val top = code + view.lineTop(line)
+                rows += top to top + view.rowHeight; files += index
+            }
+        }
+        return rows to files
+    }
+
+    /** The margin, [file]'s code and each rail level, left to right. */
+    private fun zoomColumns(file: Int): List<Pair<Int, Int>> = buildList {
+        add(0 to marginWidth)
+        val section = sections[file]
+        add(section.x to section.x + section.width)
+        for (level in 0 until depth) {
+            val left = railStarts[file] + level * railStep
+            add(left to left + cardWidth)
+        }
     }
 
     /** The pixel rows of [span]'s lines, inset by a pixel so neighboring cards stay apart. */
@@ -176,7 +232,7 @@ internal class DeepTopicsDocumentPanel(
         val short = height < scaled(36)
         val base = if (short) JBFont.small() else JBFont.label()
         val styled = if (pending) base.deriveFont(Font.ITALIC) else base.deriveFont(Font.BOLD)
-        val titleFont = (if (short || pending) styled else styled.forReviewName()).zoomed(DocumentColumnsPanel.cardScale(zoom))
+        val titleFont = (if (short || pending) styled else styled.forReviewName()).zoomed(cardZoom)
         val availableHeight = height - insets.top - insets.bottom
         val metaFont = font(JBFont.small())
         val heading = JPanel(VerticalLayout(0)).apply {
@@ -303,24 +359,26 @@ internal class DeepTopicsDocumentPanel(
         val noteHeight = component.preferredSize.height
         val clampedTop = top.coerceAtMost((documentHeight - noteHeight).coerceAtLeast(0))
         component.setBounds(0, clampedTop, marginWidth, noteHeight)
+        // A readable note can be taller than a short file at overview zoom. Keep that space until the next rebuild.
+        if (noteHeight > preferredSize.height) preferredSize = Dimension(preferredSize.width, noteHeight)
         add(component, 0)
         component.validate()
         note = component
     }
 
     private fun marginNote(title: String, facts: String, text: String?, missing: String): JComponent =
-        JPanel(VerticalLayout(scaled(4))).apply {
+        JPanel(VerticalLayout(noteScaled(4))).apply {
             name = "deep-note"
             background = UIUtil.getListBackground()
             border = JBUI.Borders.compound(
-                MatteBorder(0, scaled(2), 0, 0, JBUI.CurrentTheme.Focus.focusColor()),
-                pixelBorder(scaled(2), scaled(DocumentColumnsPanel.NOTE_INSET), scaled(2), 0),
+                MatteBorder(0, noteScaled(2), 0, 0, JBUI.CurrentTheme.Focus.focusColor()),
+                pixelBorder(noteScaled(2), noteScaled(DocumentColumnsPanel.NOTE_INSET), noteScaled(2), 0),
             )
-            val inner = marginWidth - scaled(DocumentColumnsPanel.NOTE_INSET) - scaled(2)
-            add(wrapped(title, inner, font(JBFont.label().asBold()).forReviewName(), null))
-            add(wrapped(facts, inner, font(JBFont.small()), UIUtil.getContextHelpForeground()))
-            add(if (text != null) wrapped(text, inner, font(JBFont.label().asPlain()), null)
-                else wrapped(missing, inner, font(JBFont.small()).deriveFont(Font.ITALIC), UIUtil.getContextHelpForeground()))
+            val inner = marginWidth - insets.left - insets.right
+            add(wrapped(title, inner, JBFont.label().asBold().forReviewName().zoomed(cardZoom), null))
+            add(wrapped(facts, inner, JBFont.small().zoomed(cardZoom), UIUtil.getContextHelpForeground()))
+            add(if (text != null) wrapped(text, inner, JBFont.label().asPlain().zoomed(cardZoom), null)
+                else wrapped(missing, inner, JBFont.small().deriveFont(Font.ITALIC).zoomed(cardZoom), UIUtil.getContextHelpForeground()))
             toolTipText = "LLM interpretation"
             preferredSize = Dimension(marginWidth, preferredSize.height)
         }
@@ -348,6 +406,7 @@ internal class DeepTopicsDocumentPanel(
 
     private fun count(value: Int, unit: String) = if (value == 1) "1 $unit" else "$value ${unit}s"
     private fun scaled(value: Int) = zoomScaled(value, zoom)
+    private fun noteScaled(value: Int) = zoomScaled(value, cardZoom)
     private fun font(base: Font) = base.zoomed(zoom)
 
     private companion object {
