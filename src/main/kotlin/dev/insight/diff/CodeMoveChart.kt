@@ -50,7 +50,8 @@ internal class CodeMoveChart(
                              val color: Color, val tooltip: String)
 
     private var initialized = false
-    private lateinit var chartFont: Font
+    internal lateinit var chartFont: Font
+        private set
     private lateinit var metrics: FontMetrics
     private var row = 0
     private var top = 0
@@ -102,7 +103,8 @@ internal class CodeMoveChart(
     }
 
     private fun rebuildLayout() {
-        chartFont = JBFont.small()
+        val base = JBFont.small()
+        chartFont = base.deriveFont(base.size2D * FONT_SCALE)
         metrics = getFontMetrics(chartFont)
         row = metrics.height + JBUI.scale(8)
         top = metrics.height + JBUI.scale(16)
@@ -280,6 +282,7 @@ internal class CodeMoveChart(
     }
 
     private companion object {
+        const val FONT_SCALE = 1.2f
         val PALETTE = listOf(0x3A2BD9, 0x9B4DE0, 0xE8517A, 0xF28C1F, 0xD9A400, 0x1E8C93).map { JBColor(Color(it), Color(it).brighter()) }
         val STAYED = JBColor(Color(0x7F8C8D), Color(0x9AA5A6))
         val REMOVED = JBColor(Color(0xC0392B), Color(0xE8836E))

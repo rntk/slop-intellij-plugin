@@ -1,5 +1,6 @@
 package dev.insight.diff
 
+import com.intellij.util.ui.JBFont
 import dev.insight.callgraph.LineChange
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -165,6 +166,7 @@ class CodeMovesTest {
         val selected = mutableListOf<MoveSelection>()
         val focused = mutableListOf<String>()
         val all = CodeMoveChart(moves, null, 900, { selected += it }, { focused += it }).apply { setSize(preferredSize) }
+        assertEquals(JBFont.small().size2D * 1.2f, all.chartFont.size2D, 0.01f)
         assertEquals(1, all.nodes.count { it.left })
         assertEquals(2, all.links.size)
         val mapper = MoveSelection("src/OrderService.kt", "src/OrderMapper.kt")

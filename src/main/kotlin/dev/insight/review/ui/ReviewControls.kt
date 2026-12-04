@@ -374,6 +374,23 @@ internal class PillComboBoxUI : BasicComboBoxUI() {
             }
         }
 
+        override fun configureList() {
+            super.configureList()
+            list.background = UIUtil.getListBackground()
+        }
+
+        override fun configureScroller() {
+            super.configureScroller()
+            val bg = UIUtil.getListBackground()
+            scroller.background = bg
+            scroller.viewport.background = bg
+        }
+
+        override fun configurePopup() {
+            super.configurePopup()
+            background = UIUtil.getListBackground()
+        }
+
         override fun getPopupHeightForRowCount(maxRowCount: Int): Int {
             val listHeight = list.preferredSize.height.takeIf { it > 0 } ?: comboBox.height
             val scrollInsets = scroller.insets

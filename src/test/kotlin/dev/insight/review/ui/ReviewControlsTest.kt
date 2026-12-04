@@ -1,6 +1,7 @@
 package dev.insight.review.ui
 
 import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.UIUtil
 import java.awt.image.BufferedImage
 import java.awt.event.ItemEvent
 import javax.swing.JButton
@@ -8,6 +9,8 @@ import javax.swing.JCheckBox
 import javax.swing.JComboBox
 import javax.swing.JComponent
 import javax.swing.JLabel
+import javax.swing.JScrollPane
+import javax.swing.plaf.basic.BasicComboPopup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -99,6 +102,18 @@ class ReviewControlsTest {
 
         val unprefixed = PillComboBox(listOf("a", "b", "c"))
         assertTrue(unprefixed.preferredSize.width < PillComboBox(listOf("a", "b", "c"), prefix = "View").preferredSize.width)
+    }
+
+    @Test
+    fun `pill combo box popup uses list background across popup scroller and list`() {
+        val combo = PillComboBox(listOf("All files", "src/Main.kt"), name = "move-focus", prefix = "Source")
+        val popup = (combo.ui as PillComboBoxUI).getAccessibleChild(combo, 0) as BasicComboPopup
+        val expected = UIUtil.getListBackground()
+        val scroller = popup.components.filterIsInstance<JScrollPane>().single()
+        assertEquals(expected, popup.background)
+        assertEquals(expected, popup.list.background)
+        assertEquals(expected, scroller.background)
+        assertEquals(expected, scroller.viewport.background)
     }
 
     @Test
