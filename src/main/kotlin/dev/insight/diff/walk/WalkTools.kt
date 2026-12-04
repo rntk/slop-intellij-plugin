@@ -247,8 +247,8 @@ class WalkTools(
         }.trimEnd()
     }
 
-    /** A compact text status: counts, recent steps within [stepChars], and a page of pending hunks from [offset]. */
-    fun status(offset: Int, stepChars: Int = resultChars / 3): String {
+    /** A compact text status: counts, recent steps within [stepChars], and a page of pending hunks from [offset] unless not [pending]. */
+    fun status(offset: Int, stepChars: Int = resultChars / 3, pending: Boolean = true): String {
         val walk = ledger.snapshot()
         val coverage = walk.coverage()
         return buildString {
@@ -261,8 +261,9 @@ class WalkTools(
                 recent.insert(0, line)
             }
             append(recent)
-            val pending = hunks.filter { walk.statusOf(it.id) == HunkStatus.PENDING }.sortedBy { rank[it.id] ?: Int.MAX_VALUE }
-            append(page("Pending hunks, best seeds first", pending, offset, STATUS_PAGE) { hunkLine(it, walk) })
+            if (!pending) return@buildString
+            val left = hunks.filter { walk.statusOf(it.id) == HunkStatus.PENDING }.sortedBy { rank[it.id] ?: Int.MAX_VALUE }
+            append(page("Pending hunks, best seeds first", left, offset, STATUS_PAGE) { hunkLine(it, walk) })
         }
     }
 

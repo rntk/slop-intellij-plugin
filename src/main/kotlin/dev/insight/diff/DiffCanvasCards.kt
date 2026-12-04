@@ -130,7 +130,9 @@ internal class DiffCanvasCards(
                         toggleReviewed?.invoke(paths, value) ?: r.set(paths, value)
                     },
                 )
-            }).also { Disposer.register(this, it) }
+            },
+            walkScope = diffSession?.let { session -> { file, context -> session().walkScope?.invoke(file, context) } },
+        ).also { Disposer.register(this, it) }
     }
     private val wall by wallView
     /** What the Walkthrough page asks of the review; set by the tab before the page is shown. */
@@ -139,6 +141,7 @@ internal class DiffCanvasCards(
     private val walkView = lazy {
         WalkthroughPage(project, wallLinks?.scope, WalkthroughActions(
             run = { walkthroughActions.run(it) }, stop = { walkthroughActions.stop() },
+            selectRun = { walkthroughActions.selectRun(it) }, removeRun = { walkthroughActions.removeRun(it) },
             openDiff = { file, line -> walkthroughActions.openDiff(file, line) },
             showContext = project?.let { ::showWalkthroughContext }, chats = walkthroughActions.chats))
     }

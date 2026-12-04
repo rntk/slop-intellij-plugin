@@ -188,7 +188,8 @@ data class WalkCoverage(val total: Int, val counts: Map<HunkStatus, Int>) {
  * An immutable walkthrough of a diff: its [hunks], the [steps] telling their stories, [links] between hunks, and each hunk's
  * [status]. [triage] holds the cheap per-hunk classification when one ran. [complete] is true once a run finished normally;
  * a cancelled run's final snapshot is finalized (every hunk shown) but not complete. [warnings] say what limited the run,
- * such as a request budget or a failed triage, in user-facing words.
+ * such as a request budget or a failed triage, in user-facing words. A scoped walkthrough has a [scope] and holds only the
+ * hunks its pick reaches; see [scopedTo].
  */
 data class Walkthrough(
     val hunks: List<WalkHunk>,
@@ -198,6 +199,7 @@ data class Walkthrough(
     val triage: Map<String, HunkTriage>? = null,
     val complete: Boolean = false,
     val warnings: List<String> = emptyList(),
+    val scope: WalkScope? = null,
 ) {
     private val byId by lazy { hunks.associateBy { it.id } }
     private val stepIndex by lazy {

@@ -16,6 +16,7 @@ import dev.insight.diff.walk.WalkCanvasView
 import dev.insight.diff.walk.WalkRelation
 import dev.insight.diff.walk.Walkthrough
 import dev.insight.diff.walk.reviewFile
+import dev.insight.diff.walk.scopedTo
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ui.NoteCanvas
 import dev.insight.agent.ChatBackend
@@ -47,6 +48,36 @@ class WalkthroughPageTest : BasePlatformTestCase() {
         val image = BufferedImage(canvas.width, canvas.height, BufferedImage.TYPE_INT_ARGB)
         val g = image.createGraphics()
         try { canvas.paint(g) } finally { g.dispose() }
+    }
+
+    fun testAScopedWalkthroughOpensOnItsPickAndTheSelectorSwitchesBack() {
+        val selected = mutableListOf<String?>()
+        val page = WalkthroughPage(null, null, WalkthroughActions(selectRun = { selected += it }))
+        try {
+            page.card.setSize(1400, 900)
+            page.show(WalkthroughContent(WalkedFixture.finished, files, built = true, runs = listOf(WalkRunChoice.WHOLE_CHANGE)))
+            assertFalse(page.runSelector.isVisible)
+            page.activate(page.listRows().first())
+            assertTrue(page.canvas.board.cards.isNotEmpty())
+
+            val scope = dev.insight.diff.walk.WalkScope("Call in a", listOf(WalkedFixture.A))
+            val scoped = WalkedFixture.finished.scopedTo(scope)
+            val runs = listOf(WalkRunChoice.WHOLE_CHANGE, WalkRunChoice(scope.key, scope.label))
+            page.show(WalkthroughContent(scoped, files, built = true, runs = runs))
+            assertTrue(page.runSelector.isVisible)
+            assertEquals(scope.key, (page.runSelector.selectedItem as WalkRunChoice).key)
+            assertTrue("Filling the selector is not a choice", selected.isEmpty())
+            val board = page.canvas.board
+            assertTrue(WalkedFixture.A in board)
+            assertTrue("The pick's linked changes open beside it", scoped.neighbors(WalkedFixture.A).all { it in board })
+            assertEquals(WalkedFixture.A, board.focused)
+            assertTrue(scoped.hunks.size < WalkedFixture.finished.hunks.size)
+
+            page.runSelector.selectedItem = WalkRunChoice.WHOLE_CHANGE
+            assertEquals(listOf<String?>(null), selected)
+        } finally {
+            Disposer.dispose(page)
+        }
     }
 
     fun testThePageListsEveryHunkBeforeARunAndFollowsARunInPlace() {

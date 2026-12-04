@@ -28,6 +28,8 @@ import dev.insight.chat.*
 import dev.insight.context.ContextData
 import dev.insight.context.ContextKeys
 import dev.insight.context.ReviewDestination
+import dev.insight.context.CodeContext
+import dev.insight.context.ContextScopeKind
 import dev.insight.core.withCountProgress
 import dev.insight.llm.CompletionFn
 import dev.insight.review.CanvasTabKey
@@ -90,6 +92,12 @@ import dev.insight.review.wall.WallScope
 import dev.insight.review.ui.viewTileId
 import dev.insight.decisions.configuredDecisions
 import dev.insight.diff.walk.WalkOptions
+import dev.insight.diff.walk.WalkScope
+import dev.insight.diff.walk.WalkStepKind
+import dev.insight.diff.walk.scopedTo
+import dev.insight.diff.walk.walkHunks
+import dev.insight.diff.walk.walkScopeHunks
+import dev.insight.diff.walk.ui.WalkRunChoice
 import dev.insight.diff.walk.WalkCanvasView
 import dev.insight.diff.walk.WalkPhase
 import dev.insight.diff.walk.Walkthrough
@@ -461,7 +469,7 @@ internal class DiffReviewTab(
             // Only immutable state is captured on the EDT; the prompt is formatted off it, as a hunk may be huge.
             val captured = withContext(Dispatchers.EDT) {
                 val view = if (key == WALL_CANVAS_CHAT) diffCards.walkthroughCanvasView() ?: WalkCanvasView(emptyList(), emptyList()) else null
-                WalkChatCapture(state.snapshot.files, state.walkthroughOrPending, state.snapshot.comparison.summary, view)
+                WalkChatCapture(state.snapshot.files, state.shownWalkthrough, state.snapshot.comparison.summary, view)
             }
             val (files, walk, comparison, view) = captured
             val prompt = withContext(Dispatchers.Default) {
@@ -482,7 +490,9 @@ internal class DiffReviewTab(
         minimumSize = JBUI.size(300, 200)
         chat.input.emptyText.text = "/summaries, /topics, /grouping, /walkthrough, /explain or ask about this tab's changes…"
         add(tileArea(scopeLabel) { state.clearNotes(); renderCanvas() }, BorderLayout.CENTER)
-        diffCards.walkthroughActions = WalkthroughActions(run = { startWalkthrough(it) }, stop = { walkJob?.cancel() },
+        diffCards.walkthroughActions = WalkthroughActions(run = { startWalkthrough(it, shownScope()) }, stop = { walkJob?.cancel() },
+            selectRun = ::selectWalkthrough,
+            removeRun = { key -> state.removeScopedWalkthrough(key); selectWalkthrough(null) },
             openDiff = { file, line -> openWallDiff(project, file, line, ::diffSession) }, chats = walkChats)
         Disposer.register(this, chat)
         Disposer.register(this, canvas)
@@ -584,8 +594,60 @@ internal class DiffReviewTab(
     }
 
     private var walkJob: Job? = null
+    /** The scope key of the run in progress or that set [walkMessage]; null for the whole change. */
+    private var walkRunKey: String? = null
     private var walkProgress: String? = null
     private var walkMessage: String? = null
+
+    /** The scope of the walkthrough the page shows, or null for the whole change. */
+    private fun shownScope(): WalkScope? = state.walkSelection?.let(state.scopedWalkthroughs::get)?.scope
+
+    /** Shows the walkthrough of the whole change for a null [key], else the scoped one stored under it. */
+    private fun selectWalkthrough(key: String?) {
+        if (disposed) return
+        state.walkSelection = key
+        walkthroughChanged()
+    }
+
+    /**
+     * Shows the walkthrough scoped to [context], a picked part of [file]: what caused the changes it touches and what they lead
+     * to. A pick walked before shows again; else a complete walkthrough of the whole change gives a first answer without the
+     * model, and otherwise a scoped run starts.
+     */
+    internal fun walkthroughOf(file: ReviewFile, context: CodeContext) {
+        if (disposed) return
+        val title = "Walkthrough of this part"
+        if (state.refreshing) return notifyWorkbench(project, title, "The diff is refreshing. Retry after refresh completes.")
+        val current = state.snapshot.files.firstOrNull { it.path == file.path && it.fingerprint == file.fingerprint }
+            ?: return notifyWorkbench(project, title, "${file.path} is no longer part of this review's diff.")
+        val before = context.side == SourceSide.BEFORE
+        val hunks = walkScopeHunks(walkHunks(current), current.path, context.lines, before)
+        if (hunks.isEmpty()) return notifyWorkbench(project, title,
+            "${context.label} has no changed lines. Pick a changed line, a hunk or the file's diff.")
+        val name = current.path.substringAfterLast('/')
+        val label = if (context.kind == ContextScopeKind.FILE_DIFF) context.label else "${context.label} · $name"
+        val hint = context.lines.takeIf { context.kind in setOf(ContextScopeKind.SELECTION, ContextScopeKind.LINE, ContextScopeKind.SYMBOL) }
+        val scope = WalkScope(label, hunks.map { it.id }, path = current.path, lines = hint, before = before && hint != null)
+        val known = state.scopedWalkthroughs[scope.key] != null
+        var derived = false
+        if (!known) {
+            val fromWhole = state.walkthrough?.takeIf { it.complete }?.scopedTo(scope)
+                ?.takeIf { walk -> walk.steps.any { it.kind != WalkStepKind.UNLINKED } }
+                ?.copy(warnings = listOf("Taken from the walkthrough of the whole change, up to ${scope.hops} links from the pick. " +
+                    "Rebuild for this part to trace it on its own."))
+            derived = fromWhole != null
+            state.setScopedWalkthrough(state.revision, fromWhole ?: Walkthrough.pending(walkHunks(state.snapshot.files)).scopedTo(scope))
+        }
+        state.walkSelection = scope.key
+        if (walkRunKey == scope.key && walkJob?.isActive != true) walkMessage = null
+        openWalkthrough()
+        if (known || derived) return
+        if (walkJob?.isActive == true) {
+            notifyWorkbench(project, title, "Another walkthrough is running. Walk this part from the Walkthrough page once it ends.")
+            return
+        }
+        startWalkthrough(null, scope)
+    }
 
     /** Shows the Walkthrough page: the latest walkthrough, or every hunk pending so the diffs can be browsed before a run. */
     fun openWalkthrough() {
@@ -597,10 +659,19 @@ internal class DiffReviewTab(
 
     private fun walkthroughContent(): WalkthroughContent? {
         if (!state.walkthroughVisible) return null
-        val built = state.walkthrough
-        return WalkthroughContent(built ?: state.walkthroughOrPending, state.snapshot.files, running = walkJob?.isActive == true,
-            progress = walkProgress, message = walkMessage, canRun = !state.refreshing && state.snapshot.files.isNotEmpty(),
-            built = built != null && walkMessage == null)
+        val key = state.walkSelection
+        val active = walkJob?.isActive == true
+        val here = walkRunKey == key
+        val shown = state.shownWalkthrough
+        val message = walkMessage?.takeIf { here }
+        val built = if (key == null) state.walkthrough != null else shown.complete || shown.steps.isNotEmpty()
+        val runs = listOf(WalkRunChoice.WHOLE_CHANGE) + state.scopedWalkthroughs.values.mapNotNull { walk ->
+            walk.scope?.let { WalkRunChoice(it.key, it.label) }
+        }
+        return WalkthroughContent(shown, state.snapshot.files, running = active && here,
+            progress = walkProgress?.takeIf { here }, message = message,
+            canRun = !state.refreshing && state.snapshot.files.isNotEmpty() && !(active && !here),
+            built = built && message == null, runs = runs)
     }
 
     /** Updates the page and tile after a run's update, without rebuilding the canvas. */
@@ -613,14 +684,18 @@ internal class DiffReviewTab(
     /**
      * Builds the walkthrough of the current snapshot with an optional reviewer [focus], or returns the run in progress. The
      * workflow runs off the EDT; its snapshots land on the page as they come, unless the diff changed meanwhile. Without a
-     * configured model every hunk is listed as not linked.
+     * configured model every hunk is listed as not linked. With a [walkScope] the run is scoped to that pick and its result
+     * kept under the scope's key.
      */
-    internal fun startWalkthrough(focus: String? = null): Job? {
+    internal fun startWalkthrough(focus: String? = null, walkScope: WalkScope? = null): Job? {
         walkJob?.takeIf { it.isActive }?.let { return it }
         if (disposed || state.refreshing || state.snapshot.files.isEmpty()) return null
         val snapshot = state.snapshot
         val files = snapshot.files
         val revision = state.revision
+        fun keep(walk: Walkthrough) = if (walkScope == null) state.setWalkthrough(revision, walk) else state.setScopedWalkthrough(revision, walk)
+        walkRunKey = walkScope?.key
+        state.walkSelection = walkScope?.key
         walkMessage = null
         walkProgress = "Starting…"
         val job = scope.launch(start = CoroutineStart.LAZY) {
@@ -638,20 +713,22 @@ internal class DiffReviewTab(
                     if (current()) {
                         walkMessage = "No assistant is configured (${e.message}). Every change is listed as not linked; " +
                             "set up a model in Settings, then build the walkthrough."
-                        state.setWalkthrough(revision, Walkthrough.unlinked(files))
+                        keep(Walkthrough.unlinked(files).let { walk -> walkScope?.let(walk::scopedTo) ?: walk })
                     }
                     return@launch
                 }
                 val decide = if (complete == null) configuredDecisions() else null
                 val traced = tracedFileCompletion(files.map { TraceFile(it.path, patch = it.patch, before = it.before, after = it.after) }, raw)
-                val options = if (complete == null) WalkOptions(contextChars = configuredContextChars(WalkOptions().contextChars)) else WalkOptions()
+                val options = (if (complete == null) WalkOptions(contextChars = configuredContextChars(WalkOptions().contextChars)) else WalkOptions())
+                    .let { if (walkScope == null) it else it.scoped() }
                 val workflow = WalkthroughWorkflow(traced, decide, projectContextTools(project), options)
-                withBackgroundProgress(project, "Building diff walkthrough", cancellable = true) {
+                val task = walkScope?.let { "Walking through ${it.label}" } ?: "Building diff walkthrough"
+                withBackgroundProgress(project, task, cancellable = true) {
                     withFractionProgress { report ->
                         withContext(Dispatchers.Default) {
-                            workflow.run(snapshot, focus,
+                            workflow.run(snapshot, focus, walkScope,
                                 onUpdate = { walkthrough -> withContext(Dispatchers.EDT) {
-                                    if (current() && state.setWalkthrough(revision, walkthrough)) walkthroughChanged()
+                                    if (current() && keep(walkthrough)) walkthroughChanged()
                                 } },
                                 onProgress = { progress ->
                                     val text = walkProgressText(progress)
@@ -732,6 +809,7 @@ internal class DiffReviewTab(
         revealOnWall = { file, context ->
             if (!disposed && !state.refreshing) diffCards.revealWallContext(file, context)
         },
+        walkScope = ::walkthroughOf,
     )
 
     override fun embeddedReviewContext(location: ReviewCodeLocation): ContextData {

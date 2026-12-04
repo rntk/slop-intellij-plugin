@@ -253,6 +253,7 @@ internal class DiffReviewPanel(
                         data.put(REVIEW_CONTEXT_SESSION) { tab.diffSession() }
                         data.put(ContextKeys.REVIEW_DESTINATIONS, tab.reviewDestinations())
                         data.put(ContextKeys.SUMMARY_GENERATION, tab.contextSummaryActions)
+                        if (file != null) data.put(ContextKeys.WALK_SCOPE) { context -> tab.walkthroughOf(file, context) }
                         data.put(ContextKeys.OPEN_ON_DIFFS_WALL) { context ->
                             val paths = context.files.toSet()
                             val files = snapshot.files.filter { it.path in paths }

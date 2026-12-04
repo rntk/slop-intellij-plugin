@@ -146,6 +146,22 @@ internal class OpenDiffsWallContextAction : ContextAction {
     override fun perform(request: ContextRequest) { request.data[ContextKeys.OPEN_ON_DIFFS_WALL]?.invoke(request.context) }
 }
 
+/** A walkthrough scoped to the picked part of a review's diff: what caused it and what it leads to. */
+internal class WalkthroughScopeContextAction : ContextAction {
+    override val id = "explore.walkthroughScope"
+    override val title get() = InsightBundle.message("context.action.walkthrough.scope")
+    override val group = "Explore"
+    override val order = 13
+    override fun isAvailable(request: ContextRequest) = ContextKeys.WALK_SCOPE in request.data && request.context.path != null &&
+        request.context.kind in WALKABLE_SCOPES
+    override fun perform(request: ContextRequest) { request.data[ContextKeys.WALK_SCOPE]?.invoke(request.context) }
+
+    private companion object {
+        val WALKABLE_SCOPES = setOf(ContextScopeKind.SELECTION, ContextScopeKind.LINE, ContextScopeKind.SYMBOL,
+            ContextScopeKind.HUNK, ContextScopeKind.FILE_DIFF)
+    }
+}
+
 internal class OpenCodeWallContextAction : ContextAction {
     override val id = "explore.codeWall"
     override val title get() = InsightBundle.message("context.action.code.wall")

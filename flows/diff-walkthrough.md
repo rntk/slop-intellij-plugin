@@ -8,6 +8,8 @@ A run first triages hunks cheaply with the Decisions API (falling back to heuris
 
 On the Diff setup tab, select **Walkthrough** and click **Start review and generate** to queue it for the selected files. It runs after the other selected pipelines and skips a walkthrough already completed for the current diff revision.
 
+A walkthrough can also be scoped to one part of the diff. Pick a line, selection, symbol, hunk or file diff in any diff view of the review, open the [context picker](context-picker.md), and choose **Walkthrough of this part**. The run starts from the hunks the pick touches and follows what caused them and what they lead to, a couple of links away, with tighter limits. It lists only what the pick reaches, so leftover hunks elsewhere in the diff are left out instead of being shown as not linked. When a complete walkthrough of the whole change exists, the pick is first cut from it without asking the model, and can be rebuilt on its own. Scoped walkthroughs are kept for the current diff revision, and a selector on the page switches between them and the whole change.
+
 Scheduled runs and runs started from the Walkthrough page or chat appear in IntelliJ's background tasks. The progress bar tracks how many hunks the assistant has handled during seed turns and shows activity during triage and link verification. Cancelling the IDE task stops the same run as the page's Stop button.
 
 The page streams the run's updates in place. Its canvas follows the [canvas session](canvas-session.md) conventions: unbounded pan and zoom, diff cards with their link groups as chips that open linked cards beside them, a step chip on each card that leads back to the step showing it (its root and note open on the left, joined by an arrow), arrows labelled with the relation, a trail from the step's root, and gliding moves.
@@ -22,6 +24,7 @@ Entry points for further exploration:
 
 - [WalkModel.kt](../src/main/kotlin/dev/insight/diff/walk/WalkModel.kt) — hunks, links, steps, statuses, and the coverage guarantee
 - [WalkthroughWorkflow.kt](../src/main/kotlin/dev/insight/diff/walk/WalkthroughWorkflow.kt) — triage, seed turns, limits, and link verification
+- [WalkScope.kt](../src/main/kotlin/dev/insight/diff/walk/WalkScope.kt) — what a scoped walkthrough starts from and keeps
 - [WalkTools.kt](../src/main/kotlin/dev/insight/diff/walk/WalkTools.kt) — the tools the model reads and records with
 - [WalkChat.kt](../src/main/kotlin/dev/insight/diff/walk/WalkChat.kt) — what the chats know and the tools they read with
 - [WalkBoard.kt](../src/main/kotlin/dev/insight/diff/walk/ui/WalkBoard.kt) — where opened cards go on the canvas

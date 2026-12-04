@@ -71,6 +71,8 @@ internal class DiffsWallView(
     loadChunk: Int = WALL_LOAD_CHUNK,
     /** Optional viewed/unviewed file tracking and filtering support. */
     review: WallReviewSupport?,
+    /** Walks through a picked part of a file's diff; null leaves the context picker without it. */
+    private val walkScope: ((ReviewFile, CodeContext) -> Unit)? = null,
 ) : Disposable {
     internal constructor(
         openDiff: (ReviewFile, WallLine?) -> Unit,
@@ -154,6 +156,7 @@ internal class DiffsWallView(
                 if (selected.isNotEmpty()) open(selected, context.label)
             } }
             openOnCanvas?.let { open -> data.put(ContextKeys.OPEN_ON_CANVAS) { context -> context.path?.let { open(it, context.lines?.first ?: number) } } }
+            walkScope?.let { walk -> data.put(ContextKeys.WALK_SCOPE) { context -> walk(file, context) } }
             prepareContextPicker(project, point.component, point) {
                 reviewDiffPick(project, ContextOrigin.DIFFS_WALL, file, number, side, contextFiles, data)
             }

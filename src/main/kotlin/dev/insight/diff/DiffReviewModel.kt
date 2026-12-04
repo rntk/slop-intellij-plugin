@@ -138,6 +138,26 @@ class DiffReviewState(paths: Set<String>? = null, cache: ReviewDiskCache? = null
         walked = result; walkedRevision = revision
         return true
     }
+
+    private val scoped = LinkedHashMap<String, Walkthrough>()
+    private var scopedRevision = -1
+    /** The key of the scoped walkthrough the page shows, or null for the walkthrough of the whole change. */
+    internal var walkSelection: String? = null
+        get() = field?.takeIf { it in scopedWalkthroughs }
+    /** The scoped walkthroughs of the current snapshot by [WalkScope.key], in the order they were picked; reset when the diff changes. */
+    internal val scopedWalkthroughs: Map<String, Walkthrough> get() = if (scopedRevision == revision) scoped else emptyMap()
+    /** Keeps the scoped [result], under its scope's key, unless the diff changed since the run captured [revision]. */
+    internal fun setScopedWalkthrough(revision: Int, result: Walkthrough): Boolean {
+        val key = result.scope?.key ?: return false
+        if (revision != this.revision) return false
+        if (scopedRevision != revision) { scoped.clear(); scopedRevision = revision }
+        scoped[key] = result
+        return true
+    }
+    internal fun removeScopedWalkthrough(key: String) { if (scopedRevision == revision) scoped.remove(key) }
+    /** The walkthrough the page shows: the selected scoped one, else [walkthroughOrPending]. */
+    internal val shownWalkthrough: Walkthrough get() = walkSelection?.let(scopedWalkthroughs::get) ?: walkthroughOrPending
+
     fun showWalkthrough() { walkthroughVisible = true }
     fun hideWalkthrough() { walkthroughVisible = false }
 

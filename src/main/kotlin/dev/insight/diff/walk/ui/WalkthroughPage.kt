@@ -68,13 +68,28 @@ internal data class WalkthroughContent(
     val message: String? = null,
     val canRun: Boolean = true,
     val built: Boolean = false,
+    /** The walkthroughs the reader can switch between: the whole change first, then scoped picks. One choice hides the selector. */
+    val runs: List<WalkRunChoice> = emptyList(),
 )
+
+/** A walkthrough the page can show: the whole change when [key] is null, else the scoped pick with that [WalkScope] key. */
+internal data class WalkRunChoice(val key: String?, val label: String) {
+    override fun toString() = label
+
+    companion object {
+        val WHOLE_CHANGE = WalkRunChoice(null, "Whole change")
+    }
+}
 
 /** What the page asks its review to do. */
 internal class WalkthroughActions(
-    /** Starts a run with an optional reviewer focus. */
+    /** Starts a run of the shown walkthrough (the whole change or its scoped pick) with an optional reviewer focus. */
     val run: (focus: String?) -> Unit = {},
     val stop: () -> Unit = {},
+    /** Shows another walkthrough: the whole change for null, else a scoped one by key. */
+    val selectRun: (key: String?) -> Unit = {},
+    /** Forgets a scoped walkthrough by key. */
+    val removeRun: (key: String) -> Unit = {},
     /** Opens the native diff of a file, at a double-clicked row when there is one. */
     val openDiff: (ReviewFile, WallLine?) -> Unit = { _, _ -> },
     val showContext: ((ReviewFile, WalkHunk, WallLine?, RelativePoint) -> Unit)? = null,
@@ -142,6 +157,17 @@ internal class WalkthroughPage(
         toolTipText = "Stop the run; what it reached stays, the rest is listed as not linked"
         addActionListener { actions.stop() }
     }
+    /** Set while [show] fills [runSelector], so its own updates are not taken as the reader's choice. */
+    private var fillingRuns = false
+    internal val runSelector = ComboBox<WalkRunChoice>().apply {
+        name = "walkthrough-run"
+        toolTipText = "Show the walkthrough of the whole change or of one picked part (Walkthrough in the context picker)"
+        isVisible = false
+        addActionListener { if (!fillingRuns) (selectedItem as? WalkRunChoice)?.let { actions.selectRun(it.key) } }
+    }
+    private val removeRun = smallButton("Close", "Forget this scoped walkthrough and show the whole change") {
+        content.walkthrough.scope?.let { actions.removeRun(it.key) }
+    }.apply { name = "walkthrough-run-close"; isVisible = false }
     private val focusField = JBTextField(18).apply {
         name = "walkthrough-focus"
         emptyText.text = "Optional focus, e.g. error handling"
@@ -205,7 +231,7 @@ internal class WalkthroughPage(
         layout = BoxLayout(this, BoxLayout.Y_AXIS)
         border = JBUI.Borders.empty(6, 8, 4, 8)
         add(JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
-            add(build); add(focusField); add(stop); add(progressLabel)
+            add(runSelector); add(removeRun); add(build); add(focusField); add(stop); add(progressLabel)
             alignmentX = 0f
         })
         add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
@@ -321,11 +347,44 @@ internal class WalkthroughPage(
         val previous = this.content
         this.content = content
         files = content.files.associateBy { it.path }
-        if (previous.walkthrough !== content.walkthrough || previous.files !== content.files) canvas.show(content.walkthrough, content.files)
         val walkthrough = content.walkthrough
+        val scope = walkthrough.scope
+        val switched = previous.walkthrough.scope?.key != scope?.key
+        if (switched) {
+            canvas.clear()
+            expanded.clear()
+            selectedStep = null
+        }
+        if (previous.walkthrough !== walkthrough || previous.files !== content.files) canvas.show(walkthrough, content.files)
+        // A scoped walkthrough opens on its pick, and shows what it is linked to once a run has linked it.
+        if (scope != null && (switched || (walkthrough.complete && !previous.walkthrough.complete))) {
+            scope.hunks.filter { walkthrough.hunk(it) != null }.forEach { canvas.openHunk(it); canvas.openAllLinked(it) }
+            scope.hunks.firstOrNull { walkthrough.hunk(it) != null }?.let { canvas.reveal(it) }
+        }
+        fillingRuns = true
+        try {
+            val choices = content.runs
+            if ((0 until runSelector.itemCount).map(runSelector::getItemAt) != choices) {
+                runSelector.removeAllItems()
+                choices.forEach(runSelector::addItem)
+            }
+            runSelector.selectedItem = choices.firstOrNull { it.key == scope?.key }
+            runSelector.isVisible = choices.size > 1
+            runSelector.isEnabled = !content.running
+        } finally {
+            fillingRuns = false
+        }
+        removeRun.isVisible = scope != null && !content.running
         expanded.retainAll(walkthrough.steps.mapTo(HashSet()) { it.id } + WALK_PENDING_GROUP)
         if (selectedStep != null && walkthrough.step(selectedStep!!) == null) selectedStep = null
-        build.text = if (content.built) "Rebuild walkthrough" else "Build walkthrough"
+        build.text = when {
+            scope != null && content.built -> "Rebuild for this part"
+            scope != null -> "Walk this part"
+            content.built -> "Rebuild walkthrough"
+            else -> "Build walkthrough"
+        }
+        build.toolTipText = if (scope != null) "Ask the assistant what caused ${scope.label} and what it leads to, up to ${scope.hops} links away"
+            else "Ask the assistant to walk the change: what caused each change and what it leads to"
         build.isEnabled = content.canRun && !content.running && walkthrough.hunks.isNotEmpty()
         stop.isVisible = content.running
         focusField.isEnabled = !content.running
@@ -337,7 +396,8 @@ internal class WalkthroughPage(
         val notes = buildList {
             content.message?.takeIf { it.isNotBlank() }?.let(::add)
             if (!content.built && !content.running && content.message == null && walkthrough.hunks.isNotEmpty())
-                add("Not built yet: every change is listed as pending, so you can still browse them. Build the walkthrough to link them.")
+                add(if (scope != null) "Not walked yet: only the picked changes are listed. Walk this part to find what caused them and what they lead to."
+                    else "Not built yet: every change is listed as pending, so you can still browse them. Build the walkthrough to link them.")
             addAll(walkthrough.warnings)
         }
         messageLabel.isVisible = notes.isNotEmpty()

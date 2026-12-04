@@ -126,4 +126,6 @@ object ContextKeys {
      * Review diff actions offer the canvas only when a host provides this.
      */
     val OPEN_ON_CANVAS = ContextKey<(CodeContext) -> Unit>("openOnCanvas")
+    /** Walks through the picked part of a review's diff: what caused it and what it leads to. Diff review hosts provide it. */
+    val WALK_SCOPE = ContextKey<(CodeContext) -> Unit>("walkScope")
 }

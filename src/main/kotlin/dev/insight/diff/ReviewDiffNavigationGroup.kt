@@ -45,6 +45,8 @@ internal class ReviewDiffSession(
     private val summaryActions: ContextSummaryActions? = null,
     private val openCanvas: ((ReviewFile, Int?) -> Unit)? = null,
     private val revealOnWall: ((ReviewFile, CodeContext) -> Unit)? = null,
+    /** Starts or shows a walkthrough scoped to a picked context of a file; null leaves the picker without it. */
+    val walkScope: ((ReviewFile, CodeContext) -> Unit)? = null,
 ) {
     fun contains(file: ReviewFile): Boolean = files.any { it.path == file.path && it.fingerprint == file.fingerprint }
 
@@ -55,6 +57,7 @@ internal class ReviewDiffSession(
         if (destinations.isNotEmpty()) data.put(ContextKeys.REVIEW_DESTINATIONS, destinations)
         if (ContextKeys.SUMMARY_GENERATION !in data) summaryActionsFor(file)?.let { data.put(ContextKeys.SUMMARY_GENERATION, it) }
         data.put(ContextKeys.OPEN_ON_DIFFS_WALL) { context -> openContext(file, context) }
+        walkScope?.let { walk -> data.put(ContextKeys.WALK_SCOPE) { context -> walk(file, context) } }
         if (openCanvas != null && file.status != "deleted" && file.after != null) {
             data.put(ContextKeys.OPEN_ON_CANVAS) { context ->
                 val anchor = context.lines?.first ?: line

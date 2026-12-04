@@ -418,7 +418,8 @@ class ProgressiveSchematicTest : LightJavaCodeInsightFixtureTestCase() {
         """.trimIndent())
         myFixture.addFileToProject("Client.java", """
             class Client {
-                Runnable callback = new Child()::work;
+                interface Callback { void invoke(); }
+                Callback callback = new Child()::work;
                 void run(Child child, GrandChild grandChild) {
                     child.work();
                     grandChild.work();

@@ -38,13 +38,15 @@ internal fun findSchematicUsages(project: Project, initial: CallGraphResult, id:
             val path = site.containingFile?.virtualFile?.path
             if (path != null && parents.none { it is PsiComment }) {
                 val referenceRange = reference.rangeInElement.shiftRight(site.textRange.startOffset)
+                // A language's reference search can also return calls resolved to an override.
+                val referenceSources by lazy { resolveTargets(reference).map(ProjectGraphAnalyzer::source) }
                 val call = parents.asSequence().takeWhile { it !== site.containingFile }
                     .mapNotNull { element -> CallGraphLanguageSupport.EP_NAME.extensionList.firstNotNullOfOrNull { it.callSite(element) } }
                     .firstOrNull { resolution ->
                         resolution.callee.textRange.contains(referenceRange) &&
                             resolution.targets.any { resolved ->
                                 val source = ProjectGraphAnalyzer.source(resolved)
-                                source == currentSource || source == targetSource
+                                source == currentSource || source == targetSource || source in referenceSources
                             }
                     }
                 val kind = if (call?.operation == CallOperation.INVOKE) RelationKind.CALL else RelationKind.REFERENCE

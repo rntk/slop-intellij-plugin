@@ -63,6 +63,19 @@ data class WalkOptions(
     /** Failed turns in a row (such as an unreachable server) after which the run stops. */
     val maxConsecutiveFailures: Int = 3,
 ) {
+    /** Tighter limits for a scoped run, which walks only what one pick reaches. */
+    fun scoped(): WalkOptions = copy(
+        maxSeedTurns = minOf(maxSeedTurns, SCOPED_SEED_TURNS),
+        maxRequests = minOf(maxRequests, SCOPED_REQUESTS),
+        maxVerifyRequests = minOf(maxVerifyRequests, SCOPED_VERIFY_REQUESTS),
+    )
+
+    private companion object {
+        const val SCOPED_SEED_TURNS = 16
+        const val SCOPED_REQUESTS = 240
+        const val SCOPED_VERIFY_REQUESTS = 8
+    }
+
     init {
         require(maxSeedTurns >= 0 && maxToolRoundsPerTurn >= 1 && maxRequests >= 0 && maxFollowUps >= 0)
         require(seedBatchSize >= 1 && smallHunkLines >= 0 && contextChars > 0 && toolResultChars >= 1_000)
@@ -113,41 +126,56 @@ class WalkthroughWorkflow(
     suspend fun run(
         snapshot: ReviewSnapshot,
         focus: String? = null,
+        scope: WalkScope? = null,
         onUpdate: suspend (Walkthrough) -> Unit = {},
         onProgress: suspend (WalkProgress) -> Unit = {},
         onToolCall: suspend (ToolCallEvent) -> Unit = {},
-    ): Walkthrough = run(snapshot.files, snapshot.comparison.summary, focus, onUpdate, onProgress, onToolCall)
+    ): Walkthrough = run(snapshot.files, snapshot.comparison.summary, focus, scope, onUpdate, onProgress, onToolCall)
 
     /**
      * Walks [files], compared as [comparison] describes (shown to the model), with an optional reviewer [focus].
      * [onUpdate] receives a snapshot after every change; the last one, also returned, is finalized and complete.
      * On cancellation a finalized snapshot with `complete = false` is sent to [onUpdate] before the exception propagates.
      * [onToolCall] reports every tool call, subagent ones named `ask_subagent/<tool>`.
+     *
+     * With a [scope] the run is scoped: triage uses heuristics only, seeds are the picked hunks and then the hunks linked to
+     * them, up to [WalkScope.hops] links away, and every snapshot holds only what the pick reaches (see [scopedTo]); hunks it
+     * never reaches are left out rather than shown as not linked.
      */
     suspend fun run(
         files: List<ReviewFile>,
         comparison: String,
         focus: String? = null,
+        scope: WalkScope? = null,
         onUpdate: suspend (Walkthrough) -> Unit = {},
         onProgress: suspend (WalkProgress) -> Unit = {},
         onToolCall: suspend (ToolCallEvent) -> Unit = {},
     ): Walkthrough {
         val hunks = walkHunks(files)
-        val pending = Walkthrough.pending(hunks)
+        val known = hunks.mapTo(HashSet()) { it.id }
+        val picked = scope?.let { s -> s.hunks.filter { it in known }.takeIf { it.isNotEmpty() }?.let { s.copy(hunks = it) } }
+        require(scope == null || picked != null) { "None of the picked hunks is in the diff" }
+        // A scoped run shows what the pick reaches at any distance, so links recorded beyond the hops stay visible.
+        fun view(walk: Walkthrough) = if (picked == null) walk else walk.scopedTo(picked, maxHops = null)
+        val pending = view(Walkthrough.pending(hunks))
         val cancelled = "The walkthrough was cancelled; changes it did not reach are shown as not linked."
         val triaged = try {
             onUpdate(pending)
-            onProgress(WalkProgress(WalkPhase.TRIAGE, 0, hunks.size, 0, message = "Classifying ${hunks.size} hunks…"))
-            WalkTriage(decide.takeIf { options.triage }, options.triageBatchSize, maxRequests = options.maxTriageRequests).classify(hunks)
+            onProgress(WalkProgress(WalkPhase.TRIAGE, 0, pending.hunks.size, 0, message = "Classifying ${pending.hunks.size} hunks…"))
+            val decisions = decide.takeIf { options.triage && picked == null }
+            WalkTriage(decisions, options.triageBatchSize, maxRequests = options.maxTriageRequests).classify(hunks)
         } catch (e: CancellationException) {
             withContext(NonCancellable) {
                 onUpdate(pending.ensureEveryHunkShown().copy(warnings = listOf(cancelled)))
             }
             throw e
         }
-        val ledger = WalkLedger(hunks, triaged.triage, onUpdate)
+        val ledger = WalkLedger(hunks, triaged.triage) { onUpdate(view(it)) }
         triaged.warnings.forEach(ledger::warn)
-        val order = seedOrder(hunks, triaged.triage)
+        val order = seedOrder(hunks, triaged.triage).let { ordered ->
+            if (picked == null) ordered else ordered.sortedBy { if (it.id in picked.hunks) 0 else 1 }
+        }
+        fun left() = if (picked == null) ledger.pendingCount else view(ledger.snapshot()).coverage().pending
         val budget = RequestBudget(complete, options.maxRequests)
         val tools = WalkTools(files, ledger, order.map { it.id }, options.toolResultChars)
         val registry = ToolRegistry().register("reading the before or after source of changed files", tools.readSnapshotSource)
@@ -162,18 +190,22 @@ class WalkthroughWorkflow(
         var failedInRow = 0
         var stoppedByFailures = false
         val attempted = HashSet<String>()
-        suspend fun progress(phase: WalkPhase, seed: List<String>, message: String) = onProgress(WalkProgress(phase,
-            ledger.snapshot().coverage().handled, hunks.size, ledger.stepCount, seed, turn, options.maxSeedTurns, budget.used, failed, message))
+        suspend fun progress(phase: WalkPhase, seed: List<String>, message: String) {
+            val coverage = view(ledger.snapshot()).coverage()
+            onProgress(WalkProgress(phase, coverage.handled, coverage.total, ledger.stepCount, seed, turn, options.maxSeedTurns,
+                budget.used, failed, message))
+        }
         try {
             ledger.emit()
             while (true) {
-                val seed = nextSeed(order, ledger, attempted) ?: break
+                val seed = (if (picked == null) nextSeed(order, ledger, attempted) else nextScopedSeed(picked, order, ledger, attempted))
+                    ?: break
                 if (turn >= options.maxSeedTurns) {
-                    ledger.warn("Stopped after ${options.maxSeedTurns} seed turns; ${ledger.pendingCount} hunks were not analyzed.")
+                    ledger.warn("Stopped after ${options.maxSeedTurns} seed turns; ${left()} hunks were not analyzed.")
                     break
                 }
                 if (budget.used >= options.maxRequests) {
-                    ledger.warn("Stopped at the budget of ${options.maxRequests} requests; ${ledger.pendingCount} hunks were not analyzed.")
+                    ledger.warn("Stopped at the budget of ${options.maxRequests} requests; ${left()} hunks were not analyzed.")
                     break
                 }
                 turn++
@@ -186,12 +218,14 @@ class WalkthroughWorkflow(
                     maxToolResultChars = options.toolResultChars, maxContextChars = options.contextChars, maxHistoryChars = 0,
                     evictionTarget = 0.85, followUp = { followUp(seed, ledger) }, maxFollowUps = options.maxFollowUps, registry = registry)
                 try {
-                    runner.run(listOf(LlmMessage.system(SYSTEM), LlmMessage.user(turnMessage(seed, tools, comparison, focus))), onToolCall)
+                    val message = if (picked == null) turnMessage(seed, tools, comparison, focus)
+                        else scopedTurnMessage(seed, picked, ledger, tools, comparison, focus)
+                    runner.run(listOf(LlmMessage.system(SYSTEM), LlmMessage.user(message)), onToolCall)
                     failedInRow = 0
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: WalkBudgetExhausted) {
-                    ledger.warn("Stopped at the budget of ${options.maxRequests} requests; ${ledger.pendingCount} hunks were not analyzed.")
+                    ledger.warn("Stopped at the budget of ${options.maxRequests} requests; ${left()} hunks were not analyzed.")
                     break
                 } catch (e: Exception) {
                     failed++
@@ -208,7 +242,7 @@ class WalkthroughWorkflow(
                 ledger.warn("$failed turn${if (failed == 1) "" else "s"} failed; their seeds may be shown as not linked.")
             ledger.finalize()
             ledger.emit()
-            val links = ledger.snapshot().links
+            val links = view(ledger.snapshot()).links
             if (options.verifyLinks && decide != null && links.isNotEmpty()) {
                 progress(WalkPhase.VERIFYING, emptyList(), "Checking ${links.size} links…")
                 val verified = WalkLinkVerifier(decide, options.verifyBatchSize, maxRequests = options.maxVerifyRequests)
@@ -224,7 +258,7 @@ class WalkthroughWorkflow(
             }
             throw e
         }
-        val result = ledger.markComplete()
+        val result = view(ledger.markComplete())
         progress(WalkPhase.DONE, emptyList(), coverageLine(result.coverage()))
         return result
     }
@@ -238,6 +272,52 @@ class WalkthroughWorkflow(
         val siblings = ledger.hunks.filter { it.path == first.path && it.id != first.id && open(it) && small(it) }
             .take(options.seedBatchSize - 1)
         return listOf(first.id) + siblings.map { it.id }
+    }
+
+    /**
+     * The next seeds of a scoped run: unattempted hunks less than [WalkScope.hops] links from the pick, nearest first, that are
+     * pending or linked (covered and standalone hunks lead nowhere new), with small open hunks of the same file, distance and status.
+     */
+    private fun nextScopedSeed(scope: WalkScope, order: List<WalkHunk>, ledger: WalkLedger, attempted: Set<String>): List<String>? {
+        val distance = ledger.snapshot().distancesFrom(scope.hunks)
+        fun open(hunk: WalkHunk): Boolean {
+            val d = distance[hunk.id] ?: return false
+            val status = ledger.status(hunk.id)
+            return d < scope.hops && hunk.id !in attempted && (status == HunkStatus.PENDING || status == HunkStatus.LINKED)
+        }
+        val candidates = order.filter(::open).sortedBy { distance.getValue(it.id) }
+        val first = candidates.firstOrNull() ?: return null
+        fun small(hunk: WalkHunk) = hunk.added + hunk.removed <= options.smallHunkLines
+        if (options.seedBatchSize == 1 || !small(first)) return listOf(first.id)
+        val siblings = candidates.filter {
+            it.path == first.path && it.id != first.id && small(it) &&
+                distance[it.id] == distance[first.id] && ledger.status(it.id) == ledger.status(first.id)
+        }
+        return listOf(first.id) + siblings.take(options.seedBatchSize - 1).map { it.id }
+    }
+
+    private fun scopedTurnMessage(seed: List<String>, scope: WalkScope, ledger: WalkLedger, tools: WalkTools, comparison: String,
+                                  focus: String?): String = buildString {
+        if (comparison.isNotBlank()) append("Comparison: ").append(comparison).append('\n')
+        focus?.takeIf { it.isNotBlank() }?.let { append("Reviewer focus (user preference): ").append(it.trim()).append('\n') }
+        append("\nScoped walkthrough. The reviewer picked ").append(scope.label).append(": hunk")
+        append(if (scope.hunks.size == 1) " " else "s ").append(scope.hunks.joinToString())
+        scope.linesText?.let { append(", lines ").append(it) }
+        append(".\nOnly changes connected to the pick matter: what caused it and what it leads to, up to ${scope.hops} links away. ")
+        append("Leave unrelated pending hunks alone; they are out of scope on purpose.\n")
+        append("\nWalkthrough status:\n")
+        val status = tools.status(0, options.summaryChars / 2, pending = false)
+        append(if (status.length <= options.summaryChars) status else status.take(options.summaryChars).substringBeforeLast('\n') +
+            "\n[Status cut; call walk_status for more.]")
+        append("\n\nSeed hunk${if (seed.size == 1) "" else "s"} for this turn: ").append(seed.joinToString()).append('\n')
+        append(tools.renderHunks(seed, 0, options.seedPatchChars)).append('\n')
+        if (seed.none { ledger.status(it) == HunkStatus.PENDING }) {
+            append("\nThese hunks are already in steps. Find what else they connect to across the diff (their own causes, effects, ")
+            append("tests or docs) and record only new links with extend_step or add_links. If there is nothing new, answer at once.")
+        } else {
+            append("\nFind what caused ").append(if (seed.size == 1) "this change" else "these changes")
+            append(" and what it leads to across the diff, record it, and answer with one short sentence.")
+        }
     }
 
     private fun followUp(seed: List<String>, ledger: WalkLedger): String? {
