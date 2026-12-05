@@ -40,6 +40,7 @@ import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.InplaceButton
 import com.intellij.ui.JBColor
 import com.intellij.ui.JBSplitter
+import com.intellij.ui.SearchTextField
 import com.intellij.ui.SimpleTextAttributes
 import com.intellij.ui.awt.RelativePoint
 import com.intellij.ui.components.JBCheckBox
@@ -106,6 +107,8 @@ import dev.insight.review.errors.ErrorChatTarget
 import dev.insight.review.errors.ErrorDirectoryNode
 import dev.insight.review.errors.ErrorFileNode
 import dev.insight.review.errors.ErrorHandlingKind
+import dev.insight.review.errors.ConstructSearch
+import dev.insight.review.errors.ConstructSearchField
 import dev.insight.review.errors.ErrorHandlingIgnore
 import dev.insight.review.errors.ErrorHandlingRange
 import dev.insight.review.errors.ErrorHandlingReport
@@ -139,6 +142,8 @@ import javax.swing.JMenu
 import javax.swing.JMenuItem
 import javax.swing.JPanel
 import javax.swing.JPopupMenu
+import javax.swing.JCheckBoxMenuItem
+import javax.swing.Timer
 import javax.swing.JToggleButton
 import javax.swing.JTree
 import javax.swing.SwingConstants
@@ -217,6 +222,8 @@ internal class ErrorHandlingPage(
     private var selectionChangedByPress = false
     private var userChosenMode: ErrorViewMode? = null
     private var activeIgnore: ErrorHandlingIgnore = ErrorHandlingIgnore.NONE
+    private var activeSearch: ConstructSearch = ConstructSearch.NONE
+    private var syncingSearchText = false
     private var syncingIgnoreText = false
     private var disposed = false
 
@@ -285,6 +292,49 @@ internal class ErrorHandlingPage(
         }, BorderLayout.NORTH)
         add(JBScrollPane(ignorePatternsArea), BorderLayout.CENTER)
         add(ignoreErrorLabel, BorderLayout.SOUTH)
+    }
+
+    /** Debounces typing in [searchField] so source searches don't run on every keystroke. */
+    private val searchDebounce = Timer(SEARCH_DEBOUNCE_MS) { applySearch() }.apply { isRepeats = false }
+
+    internal val searchField = SearchTextField(false).apply {
+        name = "error-handling-search"
+        textEditor.emptyText.text = "Search occurrences (fuzzy; -word excludes)"
+        textEditor.toolTipText = "<html>Every word must match the fields chosen on the right, as a substring, " +
+            "as letters of one word in order (<code>ioex</code> for <code>IOException</code>), or with one typo.<br>" +
+            "A word starting with <code>-</code> hides occurrences containing it.<br>" +
+            "Hidden occurrences are skipped by Ask, Chats, Topics, and Export.</html>"
+        addDocumentListener(object : DocumentAdapter() {
+            override fun textChanged(e: DocumentEvent) {
+                if (!syncingSearchText) searchDebounce.restart()
+            }
+        })
+    }
+
+    internal val searchFieldsButton = JButton(searchFieldsText(ConstructSearchField.DEFAULT), AllIcons.General.ArrowDown).apply {
+        name = "error-handling-search-fields"
+        toolTipText = "Choose where the search looks: construct, code line, source, or path"
+        horizontalTextPosition = SwingConstants.LEADING
+        addActionListener { searchFieldsMenu().show(this, 0, height) }
+    }
+
+    internal fun searchFieldsMenu(): JPopupMenu = JPopupMenu().apply {
+        for (field in ConstructSearchField.entries) {
+            add(JCheckBoxMenuItem(field.label, field in activeSearch.fields).apply {
+                toolTipText = field.description
+                addActionListener {
+                    val fields = if (isSelected) activeSearch.fields + field else activeSearch.fields - field
+                    setSearch(searchField.text, fields)
+                }
+            })
+        }
+    }
+
+    private val searchRow: JPanel = JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
+        name = "error-handling-search-row"
+        isOpaque = false
+        add(searchField, BorderLayout.CENTER)
+        add(searchFieldsButton, BorderLayout.EAST)
     }
 
     internal val ignoreToggleButton = JToggleButton("Ignore", AllIcons.General.Filter).apply {
@@ -628,7 +678,11 @@ internal class ErrorHandlingPage(
             add(controls, BorderLayout.EAST)
         }
         add(topBar, BorderLayout.NORTH)
-        add(ignorePanel, BorderLayout.CENTER)
+        add(JPanel(BorderLayout(0, JBUI.scale(4))).apply {
+            isOpaque = false
+            add(searchRow, BorderLayout.NORTH)
+            add(ignorePanel, BorderLayout.CENTER)
+        }, BorderLayout.CENTER)
     }
 
     init {
@@ -964,7 +1018,7 @@ internal class ErrorHandlingPage(
                 clearSelection()
             }
             is ErrorHandlingResult.Ready -> {
-                updateKindFilter(result.report.filtered(ignore = activeIgnore))
+                updateKindFilter(unkindedReport(result.report))
                 rebuildTreeAndSelection()
             }
         }
@@ -1048,9 +1102,43 @@ internal class ErrorHandlingPage(
         activeIgnore = parsed
         ignoreToggleButton.text = if (parsed.isEmpty) "Ignore" else "Ignore (${parsed.size})"
         val ready = content?.result as? ErrorHandlingResult.Ready ?: return
-        updateKindFilter(ready.report.filtered(ignore = activeIgnore))
+        updateKindFilter(unkindedReport(ready.report))
         rebuildTreeAndSelection()
     }
+
+    /** Sets the search box to [query] over [fields] and applies it at once, skipping the typing debounce. */
+    internal fun setSearch(query: String, fields: Set<ConstructSearchField> = activeSearch.fields) {
+        if (searchField.text != query) {
+            syncingSearchText = true
+            try {
+                searchField.text = query
+            } finally {
+                syncingSearchText = false
+            }
+        }
+        applySearch(fields)
+    }
+
+    private fun applySearch(fields: Set<ConstructSearchField> = activeSearch.fields) {
+        searchDebounce.stop()
+        val next = ConstructSearch(searchField.text, fields)
+        searchFieldsButton.text = searchFieldsText(fields)
+        if (next == activeSearch) return
+        val visibleBefore = activeSearch.takeUnless { it.isEmpty }
+        activeSearch = next
+        // Changing only the fields of an empty search hides nothing, so there is nothing to rebuild.
+        if (visibleBefore == null && next.isEmpty) return
+        val ready = content?.result as? ErrorHandlingResult.Ready ?: return
+        updateKindFilter(unkindedReport(ready.report))
+        rebuildTreeAndSelection()
+    }
+
+    /** [report] narrowed by the ignore list and the search, before the kind and changed-lines filters. */
+    private fun unkindedReport(report: ErrorHandlingReport): ErrorHandlingReport =
+        report.filtered(ignore = activeIgnore, search = activeSearch, sourceText = ::searchSourceText)
+
+    private fun searchSourceText(path: String, side: ErrorHandlingSide): String? =
+        sourceText(content?.files?.firstOrNull { it.path == path }, side)
 
     private fun appendIgnorePattern(pattern: String) {
         val current = ignorePatternsArea.text.trimEnd()
@@ -1127,13 +1215,13 @@ internal class ErrorHandlingPage(
         return menu.takeIf { it.componentCount > 0 }
     }
 
-    /** The scan result narrowed by the ignore list, kind, and changed-lines filters, or null before the scan is ready. */
+    /** The scan result narrowed by the ignore list, search, kind, and changed-lines filters, or null before the scan is ready. */
     private fun baseFilteredReport(): ErrorHandlingReport? {
         val cardContent = content ?: return null
         val ready = cardContent.result as? ErrorHandlingResult.Ready ?: return null
         val selectedKinds = kindChooser.selection
         val changedOnly = cardContent.isDiff && changedOnlyCheckBox.isSelected
-        return ready.report.filtered(selectedKinds, changedOnly, activeIgnore)
+        return ready.report.filtered(selectedKinds, changedOnly, activeIgnore, activeSearch, ::searchSourceText)
     }
 
     /** Scores of [report]'s cases for the asked question, by file path and range; unranked cases are absent. */
@@ -1185,12 +1273,13 @@ internal class ErrorHandlingPage(
         val ignoredNote = if (ignoredFiles > 0) {
             " · $ignoredFiles ${if (ignoredFiles == 1) "file" else "files"} ignored"
         } else ""
+        val searchNote = if (activeSearch.isEmpty) "" else " · search on"
         val unsupportedNote = if (ready.report.unsupportedFiles > 0) {
             " · ${ready.report.unsupportedFiles} unsupported"
         } else ""
         summaryLabel.text = "Constructs · $total ${if (total == 1) "occurrence" else "occurrences"} in " +
             "$fileCount ${if (fileCount == 1) "file" else "files"}" +
-            (if (question != null) " match the question" else "") + ignoredNote + unsupportedNote
+            (if (question != null) " match the question" else "") + ignoredNote + searchNote + unsupportedNote
 
         val prevSelected = currentItem()
         val items = mutableListOf<RangeItem>()
@@ -1239,6 +1328,8 @@ internal class ErrorHandlingPage(
                 ready.report.totalRanges == 0 -> "No constructs found in scope"
                 !activeIgnore.isEmpty && ready.report.filtered(ignore = activeIgnore).totalRanges == 0 ->
                     "All construct occurrences are hidden by the ignore list"
+                !activeSearch.isEmpty && unkindedReport(ready.report).totalRanges == 0 ->
+                    "No occurrences match the search"
                 kindChooser.selection.isEmpty() -> "No constructs selected; choose some with the constructs button"
                 asking && question == null -> "Ask a question above to filter occurrences"
                 asking && rankingProgress != null -> "Ranking occurrences…"
@@ -1678,6 +1769,7 @@ internal class ErrorHandlingPage(
                 changedOnly = changedOnly,
                 isDiff = isDiff,
                 ignorePatterns = activeIgnore.patterns,
+                search = activeSearch.takeUnless { it.isEmpty },
             )
         }
         val question = askedQuestion?.takeIf { isAskActive() }
@@ -1687,6 +1779,7 @@ internal class ErrorHandlingPage(
             changedOnly = changedOnly,
             isDiff = isDiff,
             ignorePatterns = activeIgnore.patterns,
+            search = activeSearch.takeUnless { it.isEmpty },
             question = question,
             thresholdPercent = if (question != null) thresholdSlider.value else null,
             rankedByScore = question != null && sortByScoreCheckBox.isSelected,
@@ -1710,6 +1803,7 @@ internal class ErrorHandlingPage(
 
     override fun dispose() {
         disposed = true
+        searchDebounce.stop()
         kindChooser.dispose()
         chatPanels.values.forEach(Disposer::dispose)
         chatPanels.clear()
@@ -1772,6 +1866,11 @@ internal class ErrorHandlingPage(
 
     companion object {
         private const val SNIPPET_CONTEXT_LINES = 5
+        private const val SEARCH_DEBOUNCE_MS = 200
+
+        /** Label of the search-fields button, e.g. `In: Construct, Code line, Path`. */
+        private fun searchFieldsText(fields: Set<ConstructSearchField>): String =
+            if (fields.isEmpty()) "In: nothing" else "In: " + fields.sortedBy { it.ordinal }.joinToString(", ") { it.label }
         /** Starting Noul threshold: above 0.7 reads as yes. */
         private const val DEFAULT_THRESHOLD = 70
 

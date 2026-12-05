@@ -84,20 +84,27 @@ data class ErrorHandlingReport(
 
     /**
      * Returns a pruned report containing only matching ranges and files that still have at least one range.
-     * A null [kinds] keeps every kind; an empty set keeps none.
+     * A null [kinds] keeps every kind; an empty set keeps none. [sourceText] gives a file side's text for a
+     * [search] that looks in the source.
      */
     fun filtered(
         kinds: Set<ErrorHandlingKind>? = null,
         changedOnly: Boolean = false,
         ignore: ErrorHandlingIgnore = ErrorHandlingIgnore.NONE,
+        search: ConstructSearch = ConstructSearch.NONE,
+        sourceText: (path: String, side: ErrorHandlingSide) -> String? = { _, _ -> null },
     ): ErrorHandlingReport {
-        if (kinds == null && !changedOnly && ignore.isEmpty) {
+        if (kinds == null && !changedOnly && ignore.isEmpty && search.isEmpty) {
             return ErrorHandlingReport(filesWithErrors, totalFilesScanned, unsupportedFiles)
         }
         val filteredFiles = files.mapNotNull { file ->
             if (ignore.isIgnored(file.path)) return@mapNotNull null
+            val lines = HashMap<ErrorHandlingSide, List<String>?>()
+            fun sourceLines(side: ErrorHandlingSide) =
+                if (search.needsSource) lines.getOrPut(side) { searchSourceLines(sourceText(file.path, side)) } else null
             val matching = file.ranges.filter { range ->
-                (kinds == null || range.kind in kinds) && (!changedOnly || range.inDiff)
+                (kinds == null || range.kind in kinds) && (!changedOnly || range.inDiff) &&
+                    search.matches(file, range, sourceLines(range.side))
             }
             if (matching.isEmpty()) null else file.copy(ranges = matching)
         }

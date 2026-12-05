@@ -46,6 +46,7 @@ import dev.insight.review.errors.CategoryCheckState
 import dev.insight.review.errors.ConstructCategory
 import dev.insight.review.errors.ErrorHandlingAnalyzer
 import dev.insight.review.errors.categoryCheckState
+import dev.insight.review.errors.ConstructSearchField
 import dev.insight.review.errors.ErrorHandlingKind
 import dev.insight.review.errors.ErrorHandlingRange
 import dev.insight.review.errors.ErrorHandlingReport
@@ -61,6 +62,7 @@ import java.awt.Point
 import java.awt.datatransfer.DataFlavor
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
+import javax.swing.JCheckBoxMenuItem
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JMenu
@@ -156,6 +158,30 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                 // Switch to Snippet mode
                 page.setViewMode(ErrorViewMode.SNIPPET)
                 assertEquals(ErrorViewMode.SNIPPET, page.viewModeCombo.selectedItem)
+
+                // Search narrows the list; the fields menu chooses where it looks
+                assertEquals("In: Construct, Code line, Path", page.searchFieldsButton.text)
+                page.setSearch("runtimeex")
+                assertEquals(1, page.itemCount())
+                assertEquals(ErrorHandlingKind.THROW_RAISE, page.currentItem()?.range?.kind)
+                assertEquals("runtimeex", page.currentExport().second.search?.query)
+                page.setSearch("step", setOf(ConstructSearchField.CODE))
+                assertEquals(0, page.itemCount())
+                assertEquals("No occurrences match the search", page.tree.emptyText.text)
+                page.setSearch("step", setOf(ConstructSearchField.SOURCE))
+                assertEquals(1, page.itemCount())
+                assertEquals(ErrorHandlingKind.TRY_CATCH, page.currentItem()?.range?.kind)
+                assertEquals("In: Source", page.searchFieldsButton.text)
+                assertEquals(
+                    listOf(false, false, true, false),
+                    page.searchFieldsMenu().components.filterIsInstance<JCheckBoxMenuItem>().map { it.isSelected },
+                )
+                page.setSearch("-alpha", ConstructSearchField.DEFAULT)
+                assertEquals(1, page.itemCount())
+                assertEquals("src/demo/Beta.kt", page.currentItem()?.file?.path)
+                page.setSearch("")
+                assertEquals(3, page.itemCount())
+                assertNull(page.currentExport().second.search)
 
                 // Filter by kind
                 page.setKindSelection(setOf(ErrorHandlingKind.THROW_RAISE))

@@ -29,6 +29,8 @@ data class ErrorExportContext(
     val changedOnly: Boolean = false,
     val isDiff: Boolean = false,
     val ignorePatterns: List<String> = emptyList(),
+    /** Active search box filter; null when the search is empty. */
+    val search: ConstructSearch? = null,
     val question: String? = null,
     val thresholdPercent: Int? = null,
     val rankedByScore: Boolean = false,
@@ -83,6 +85,7 @@ private fun formatMarkdown(entries: List<ErrorExportEntry>, context: ErrorExport
     if (context.ignorePatterns.isNotEmpty()) {
         metadata += "- Ignored: ${context.ignorePatterns.joinToString(", ") { "`$it`" }}"
     }
+    context.search?.let { metadata += "- Search: \"${it.query.trim()}\" in ${it.fields.sortedBy(ConstructSearchField::ordinal).joinToString(", ") { f -> f.label }}" }
     context.question?.let { q ->
         val suffix = buildString {
             context.thresholdPercent?.let { threshold ->
@@ -154,6 +157,14 @@ private fun formatJson(entries: List<ErrorExportEntry>, context: ErrorExportCont
         val ignoredArray = JsonArray()
         context.ignorePatterns.forEach(ignoredArray::add)
         filters.add("ignorePatterns", ignoredArray)
+    }
+    context.search?.let { search ->
+        val searchObject = JsonObject()
+        searchObject.addProperty("query", search.query.trim())
+        val fieldArray = JsonArray()
+        search.fields.sortedBy(ConstructSearchField::ordinal).forEach { fieldArray.add(it.name) }
+        searchObject.add("fields", fieldArray)
+        filters.add("search", searchObject)
     }
     context.question?.let { q ->
         filters.addProperty("question", q)
