@@ -29,6 +29,7 @@ import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.popup.IconButton
+import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.Pair as JBPair
 import com.intellij.platform.ide.progress.withBackgroundProgress
@@ -85,6 +86,7 @@ import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
@@ -125,6 +127,7 @@ import java.awt.Color
 import java.awt.Cursor
 import java.awt.Dimension
 import java.awt.FlowLayout
+import java.awt.Point
 import java.awt.datatransfer.StringSelection
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
@@ -140,6 +143,7 @@ import javax.swing.JToggleButton
 import javax.swing.JTree
 import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
+import javax.swing.ToolTipManager
 import javax.swing.event.DocumentEvent
 import javax.swing.tree.DefaultMutableTreeNode
 import javax.swing.tree.DefaultTreeModel
@@ -312,6 +316,7 @@ internal class ErrorHandlingPage(
     private val treeModel = DefaultTreeModel(rootNode)
     internal val tree = Tree(treeModel).apply {
         name = "error-handling-tree"
+        ToolTipManager.sharedInstance().registerComponent(this)
         isRootVisible = false
         showsRootHandles = true
         selectionModel.selectionMode = TreeSelectionModel.SINGLE_TREE_SELECTION
@@ -404,6 +409,19 @@ internal class ErrorHandlingPage(
         }
     }
 
+    internal val askOccurrenceButton = JButton("Ask", AllIcons.General.ArrowDown).apply {
+        name = "error-handling-ask-occurrence"
+        toolTipText = "Score the selected occurrence with a yes/no question, or ask the LLM about it in Chats"
+        horizontalTextPosition = SwingConstants.LEFT
+        isEnabled = false
+        addActionListener {
+            val item = currentItem() ?: return@addActionListener
+            val menu = JPopupMenu()
+            addAskOccurrenceItems(menu, item, RelativePoint(this, Point(0, height)))
+            menu.show(this, 0, height)
+        }
+    }
+
     private val viewerHost = JPanel(BorderLayout()).apply {
         name = "error-handling-viewer-host"
     }
@@ -456,6 +474,9 @@ internal class ErrorHandlingPage(
     private val rankingFailures = LinkedHashMap<String, String>()
     private var rankingNotice: String? = null
     private var rankingRun = 0
+    /** Occurrences scored one at a time for the asked question: those in flight, and failures with their reason. */
+    private val scoringItems = HashSet<Pair<String, ErrorHandlingRange>>()
+    private val scoringFailures = HashMap<Pair<String, ErrorHandlingRange>, String>()
 
     private data class AskStats(val ranked: Int, val matching: Int, val unranked: Int)
     /** Counts for the asked question within the current kind and diff filter. */
@@ -525,6 +546,9 @@ internal class ErrorHandlingPage(
         } else null,
     )
 
+    // Chats tab: asks the LLM separately about each filtered site and lets readers continue per-item chats.
+    internal val chatsTab = ErrorChatsTab(project, onOpenInEditor, ::revealSite, completion, chatTools)
+
     internal val mainTabs = JBTabbedPane().apply { name = "error-handling-main-tabs" }
 
     val card: JPanel = Card().apply {
@@ -548,8 +572,11 @@ internal class ErrorHandlingPage(
         }
         mainTabs.addTab("Occurrences", splitter)
         mainTabs.addTab("Topics", topicsTab.component)
+        mainTabs.addTab("Chats", chatsTab.component)
+        chatsTab.onVisibleCasesChanged = { if (isChatsActive()) updateExportEnabled() }
         mainTabs.addChangeListener {
             syncTopics()
+            syncChats()
             updateExportEnabled()
         }
         add(mainTabs, BorderLayout.CENTER)
@@ -557,11 +584,21 @@ internal class ErrorHandlingPage(
 
     internal fun isTopicsActive(): Boolean = mainTabs.selectedComponent === topicsTab.component
 
+    internal fun isChatsActive(): Boolean = mainTabs.selectedComponent === chatsTab.component
+
     /** Passes the scan and the current filters to the Topics tab while it is shown. */
     private fun syncTopics() {
         if (!isTopicsActive()) return
         val ready = content?.result as? ErrorHandlingResult.Ready
         topicsTab.update(ready?.report?.filtered(ignore = activeIgnore), baseFilteredReport(), content?.files.orEmpty())
+    }
+
+    /** Passes the current filtered scan and sources to the Chats tab while it is shown. */
+    private fun syncChats() {
+        if (!isChatsActive()) return
+        val cardContent = content
+        val ready = cardContent?.result as? ErrorHandlingResult.Ready
+        chatsTab.update(baseFilteredReport(), cardContent?.files.orEmpty(), cardContent?.isDiff == true, ready?.report)
     }
 
     /** Shows the occurrence at [path] and [range] in the Occurrences tab, when the current filters list it. */
@@ -620,6 +657,7 @@ internal class ErrorHandlingPage(
             add(prevButton)
             add(nextButton)
             add(viewModeCombo)
+            add(askOccurrenceButton)
             add(chatOccurrenceButton)
             add(chatFileButton)
             add(openEditorButton)
@@ -690,6 +728,7 @@ internal class ErrorHandlingPage(
         rankingJob?.cancel()
         askedQuestion = normalized
         rankingFailures.clear()
+        scoringFailures.clear()
         rankingNotice = null
         if (!isAskActive()) leftTabs.selectedComponent = askTab
         val cardContent = content
@@ -792,6 +831,112 @@ internal class ErrorHandlingPage(
         rankingStatusLabel.text = parts.joinToString(" · ")
     }
 
+    /** The Ask question in the field, or the last one asked when the field is empty. */
+    private fun currentAskQuestion(): String = normalizeRankQuestion(questionField.text).ifEmpty { askedQuestion.orEmpty() }
+
+    /**
+     * Scores only [range] in [file] against [question] and shows the score on its row in either tab. Asking a new
+     * question this way makes it the Ask tab's question; scores cached for other occurrences are kept.
+     */
+    internal fun rankOccurrence(question: String, file: FileErrorHandling, range: ErrorHandlingRange) {
+        val normalized = normalizeRankQuestion(question)
+        if (normalized.isEmpty()) return
+        val key = file.path to range
+        if (normalized != askedQuestion) {
+            rankingJob?.cancel()
+            askedQuestion = normalized
+            rankingFailures.clear()
+            scoringFailures.clear()
+            rankingNotice = null
+        }
+        if (questionField.text != normalized) questionField.text = normalized
+        scoringFailures.remove(key)
+        val text = sourceText(content?.files?.firstOrNull { it.path == file.path }, range.side)
+        val case = buildRankCase(file, range, text)
+        val batchWillRank = rankingJob?.isActive == true
+        if (case.id in rankingCache.scores(normalized) || batchWillRank || key in scoringItems) {
+            rebuildTreeAndSelection()
+            return
+        }
+        scoringItems += key
+        rebuildTreeAndSelection()
+        rankingScope.value.launch {
+            try {
+                val decide = decisions()
+                if (decide == null) {
+                    scoringFailures[key] = "The Decisions API is not configured. Set it up in Insight Chat settings."
+                    return@launch
+                }
+                ErrorHandlingRanker(decide).rank(normalized, listOf(case)) { result ->
+                    rankingCache.record(normalized, result.scores)
+                    result.failures[case.id]?.let { scoringFailures[key] = it }
+                }
+            } finally {
+                scoringItems -= key
+                // Skip the refresh when the page was disposed and cancelled this scope.
+                if (isActive) rebuildTreeAndSelection()
+            }
+        }
+    }
+
+    /** Asks [question] about only [item] in the Chats tab, which it opens on the answer's card. */
+    internal fun askChatsAboutOccurrence(question: String, item: RangeItem) {
+        mainTabs.selectedComponent = chatsTab.component
+        chatsTab.askOccurrence(question, item.file.path, item.range)
+    }
+
+    /** Adds the per-occurrence Ask (yes/no score) and Chats (LLM answer) actions, each prompting for a question. */
+    private fun addAskOccurrenceItems(menu: JPopupMenu, item: RangeItem, at: RelativePoint?) {
+        menu.add(JMenuItem("Ask: score this occurrence…", AllIcons.Actions.Find).apply {
+            name = "error-handling-score-occurrence"
+            toolTipText = "Estimate how likely a yes/no question holds for this occurrence only"
+            addActionListener {
+                promptQuestion("Score This Occurrence", "Yes/no question, e.g. Is the caught exception ignored?", currentAskQuestion(), at) {
+                    rankOccurrence(it, item.file, item.range)
+                }
+            }
+        })
+        menu.add(JMenuItem("Chats: ask the LLM about this occurrence…", AllIcons.Toolwindows.ToolWindowMessages).apply {
+            name = "error-handling-ask-chats-occurrence"
+            toolTipText = "Send one LLM request about this occurrence and show the answer in the Chats tab"
+            addActionListener {
+                promptQuestion("Ask the LLM About This Occurrence", "Question, e.g. Could this swallow an error?", chatsTab.currentQuestion(), at) {
+                    askChatsAboutOccurrence(it, item)
+                }
+            }
+        })
+    }
+
+    /** Shows a one-line question popup prefilled with [initial]; Enter submits a non-blank question. */
+    private fun promptQuestion(title: String, hint: String, initial: String, at: RelativePoint?, onSubmit: (String) -> Unit) {
+        val field = JBTextField(initial, 42).apply {
+            emptyText.text = hint
+            selectAll()
+        }
+        val panel = JPanel(BorderLayout(0, JBUI.scale(4))).apply {
+            border = JBUI.Borders.empty(8)
+            add(field, BorderLayout.CENTER)
+            add(JBLabel("Enter to ask · Esc to cancel").apply {
+                foreground = UIUtil.getContextHelpForeground()
+                font = JBUI.Fonts.smallFont()
+            }, BorderLayout.SOUTH)
+        }
+        val popup = JBPopupFactory.getInstance().createComponentPopupBuilder(panel, field)
+            .setTitle(title)
+            .setRequestFocus(true)
+            .setFocusable(true)
+            .setMovable(true)
+            .setCancelOnClickOutside(true)
+            .createPopup()
+        field.addActionListener {
+            val question = normalizeRankQuestion(field.text)
+            if (question.isEmpty()) return@addActionListener
+            popup.closeOk(null)
+            onSubmit(question)
+        }
+        if (at != null) popup.show(at) else popup.showInCenterOf(card)
+    }
+
     fun show(next: ErrorHandlingCard) {
         val previous = content
         if (previous == next) return
@@ -824,6 +969,7 @@ internal class ErrorHandlingPage(
             }
         }
         syncTopics()
+        syncChats()
     }
 
     internal fun currentItem(): RangeItem? = flatItems.getOrNull(selectedIndex)
@@ -973,6 +1119,8 @@ internal class ErrorHandlingPage(
                         }
                     })
                 }
+                if (menu.componentCount > 0) menu.addSeparator()
+                addAskOccurrenceItems(menu, obj, at)
             }
             else -> return null
         }
@@ -1006,13 +1154,15 @@ internal class ErrorHandlingPage(
 
     private fun rebuildTreeAndSelection() {
         syncTopics()
+        syncChats()
         val cardContent = content ?: return updateRankingStatus()
         val ready = cardContent.result as? ErrorHandlingResult.Ready ?: return updateRankingStatus()
         val changedOnly = cardContent.isDiff && changedOnlyCheckBox.isSelected
         val base = baseFilteredReport() ?: return
         val question = askedQuestion?.takeIf { isAskActive() }
         val asking = isAskActive()
-        val scores = question?.let { askScores(base, it) }.orEmpty()
+        // The All tab also shows cached scores, so occurrences scored one at a time stay visible with their score.
+        val scores = askedQuestion?.let { askScores(base, it) }.orEmpty()
         val threshold = threshold()
         val filtered = when {
             !asking -> base
@@ -1153,6 +1303,7 @@ internal class ErrorHandlingPage(
         nextButton.isEnabled = flatItems.size > 1
         chatOccurrenceButton.isEnabled = project != null
         chatFileButton.isEnabled = project != null
+        askOccurrenceButton.isEnabled = true
         openEditorButton.isEnabled = true
         selectionLabel.text = "${item.file.path} · Range ${index + 1} / ${flatItems.size} · " +
             "${formatLineSpan(item.range)} · ${item.range.label}"
@@ -1206,6 +1357,7 @@ internal class ErrorHandlingPage(
         nextButton.isEnabled = false
         chatOccurrenceButton.isEnabled = false
         chatFileButton.isEnabled = false
+        askOccurrenceButton.isEnabled = false
         openEditorButton.isEnabled = false
         selectionLabel.text = "No selection"
         releaseViewer()
@@ -1513,11 +1665,14 @@ internal class ErrorHandlingPage(
         val selectedKinds = kindChooser.selection
         val isDiff = cardContent?.isDiff == true
         val changedOnly = isDiff && changedOnlyCheckBox.isSelected
-        if (isTopicsActive()) {
-            val report = baseFilteredReport()
-            val entries = report?.files.orEmpty()
-                .sortedBy { it.path }
-                .flatMap { file -> file.ranges.map { ErrorExportEntry(file, it) } }
+        if (isTopicsActive() || isChatsActive()) {
+            val entries = if (isChatsActive()) {
+                chatsTab.visibleCases().map { ErrorExportEntry(it.file, it.range) }
+            } else {
+                baseFilteredReport()?.files.orEmpty()
+                    .sortedBy { it.path }
+                    .flatMap { file -> file.ranges.map { ErrorExportEntry(file, it) } }
+            }
             return entries to ErrorExportContext(
                 kinds = selectedKinds,
                 changedOnly = changedOnly,
@@ -1525,8 +1680,8 @@ internal class ErrorHandlingPage(
                 ignorePatterns = activeIgnore.patterns,
             )
         }
-        val entries = flatItems.map { ErrorExportEntry(it.file, it.range, it.score) }
         val question = askedQuestion?.takeIf { isAskActive() }
+        val entries = flatItems.map { ErrorExportEntry(it.file, it.range, it.score?.takeIf { question != null }) }
         return entries to ErrorExportContext(
             kinds = selectedKinds,
             changedOnly = changedOnly,
@@ -1539,7 +1694,7 @@ internal class ErrorHandlingPage(
     }
 
     private fun updateExportEnabled() {
-        exportButton.isEnabled = currentExport().first.isNotEmpty()
+        exportButton.isEnabled = if (isChatsActive()) chatsTab.cardCount() > 0 else currentExport().first.isNotEmpty()
     }
 
     internal fun exportMenu(): JPopupMenu = JPopupMenu().apply {
@@ -1561,6 +1716,7 @@ internal class ErrorHandlingPage(
         if (chats.isInitialized()) chats.value?.let(Disposer::dispose)
         if (chatScope.isInitialized()) chatScope.value.cancel()
         Disposer.dispose(topicsTab)
+        Disposer.dispose(chatsTab)
         rankingRun++
         if (rankingScope.isInitialized()) rankingScope.value.cancel()
         releaseViewer()
@@ -1590,7 +1746,16 @@ internal class ErrorHandlingPage(
                 }
                 is RangeItem -> {
                     icon = iconForKind(obj.range.kind)
-                    obj.score?.let { append("${(it * 100).toInt()}%  ", SCORE_ATTRIBUTES) }
+                    val key = obj.file.path to obj.range
+                    val scoreFailure = scoringFailures[key]
+                    when {
+                        obj.score != null -> append("${(obj.score * 100).toInt()}%  ", SCORE_ATTRIBUTES)
+                        key in scoringItems -> append("scoring…  ", SimpleTextAttributes.GRAYED_ITALIC_ATTRIBUTES)
+                        scoreFailure != null -> {
+                            append("score failed  ", SimpleTextAttributes.ERROR_ATTRIBUTES)
+                            toolTipText = scoreFailure
+                        }
+                    }
                     if (obj.showPath) append("${obj.file.path.substringAfterLast('/')}:", SimpleTextAttributes.REGULAR_ATTRIBUTES)
                     append(formatLineSpan(obj.range), SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES)
                     append(" [${obj.range.label}]", SimpleTextAttributes.REGULAR_ATTRIBUTES)

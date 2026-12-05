@@ -69,6 +69,7 @@ internal class WallChats(
     private class Thread(val sessions: MutableList<ChatSession>, var active: Int)
     private val threads = mutableMapOf<String, Thread>()
     private val subscriptions = IdentityHashMap<ChatSession, Disposable>()
+    private val seedQuestions = IdentityHashMap<ChatSession, List<ChatMessage>>()
     private val listeners = CopyOnWriteArrayList<(String) -> Unit>()
     private var disposed = false
 
@@ -87,6 +88,12 @@ internal class WallChats(
     /** Whether a reply about [path] is running. */
     fun busy(path: String): Boolean = threads[path]?.sessions?.any { it.busy } == true
 
+    /** Questions sent by the user across all conversations about [path], excluding any restored seed. */
+    fun followUpCount(path: String): Int = threads[path]?.sessions?.sumOf { session ->
+        val seeds = seedQuestions[session].orEmpty()
+        session.messages.count { message -> message.role == ChatRole.USER && seeds.none { it === message } }
+    } ?: 0
+
     /** Starts and shows a new conversation about [path]; an unused shown one is kept rather than piling up empty chats. */
     fun newChat(path: String): ChatSession {
         val thread = thread(path)
@@ -96,6 +103,22 @@ internal class WallChats(
         thread.active = thread.sessions.lastIndex
         changed(path)
         return thread.sessions[thread.active]
+    }
+
+    /**
+     * Ensures [path]'s active conversation starts with [initialMessages] when it has not started yet,
+     * keeping an existing active conversation untouched once the user has sent messages or a reply is running.
+     */
+    fun ensureSeeded(path: String, initialMessages: List<ChatMessage>): ChatSession {
+        val thread = thread(path)
+        val shown = thread.sessions[thread.active]
+        if (initialMessages.isEmpty() || shown.busy || shown.messages.any { it.role == ChatRole.USER }) return shown
+        release(thread.sessions.removeAt(thread.active))
+        val seeded = create(path, restored = initialMessages)
+        seedQuestions[seeded] = initialMessages.filter { it.role == ChatRole.USER }
+        thread.sessions.add(thread.active, seeded)
+        changed(path)
+        return seeded
     }
 
     fun select(path: String, index: Int) {
@@ -142,9 +165,15 @@ internal class WallChats(
         return threads.getOrPut(path) { Thread(mutableListOf(create(path)), 0) }
     }
 
-    private fun create(path: String): ChatSession {
+    private fun create(path: String, restored: List<ChatMessage> = emptyList()): ChatSession {
         val name = subject(path)
-        val session = object : ChatSession(project, scope, backendFactory = ChatBackendFactory { _ -> backend(path) }, welcome = welcome(path)) {
+        val session = object : ChatSession(
+            project,
+            scope,
+            backendFactory = ChatBackendFactory { _ -> backend(path) },
+            welcome = welcome(path),
+            restored = restored,
+        ) {
             override fun replyProgressTitle(text: String) = "Answering about $name"
         }
         subscriptions[session] = session.subscribe { changed(path) }
@@ -153,6 +182,7 @@ internal class WallChats(
 
     private fun release(session: ChatSession) {
         subscriptions.remove(session)?.dispose()
+        seedQuestions.remove(session)
         session.discard()
     }
 

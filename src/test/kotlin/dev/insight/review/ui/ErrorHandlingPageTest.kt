@@ -59,6 +59,7 @@ import java.awt.Component
 import java.awt.Container
 import java.awt.Point
 import java.awt.datatransfer.DataFlavor
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.JComponent
 import javax.swing.JLabel
@@ -120,7 +121,13 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                     page.treeContextMenu(path)?.components?.filterIsInstance<JMenuItem>()?.map { it.text }
                 assertEquals(listOf("Context…", "Chat about file", "Ignore file \"Alpha.java\""), actions(fileRow))
                 assertEquals(listOf("Ignore folder \"src/demo\""), actions(folderRow))
-                assertEquals(listOf("Context…", "Chat about occurrence", "Chat about file"), actions(occurrence))
+                assertEquals(
+                    listOf(
+                        "Context…", "Chat about occurrence", "Chat about file",
+                        "Ask: score this occurrence…", "Chats: ask the LLM about this occurrence…",
+                    ),
+                    actions(occurrence),
+                )
                 val range = page.currentItem()!!.range
                 val lines = range.startLine..range.endLine
                 val source = files.first()
@@ -1014,6 +1021,59 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
         }
     }
 
+    fun `test Chats export follows card filters and kind selection preserves answer context`() {
+        val path = "src/Mixed.kt"
+        val files = listOf(codeFile(path, "fun run(value: String?) {\n    requireNotNull(value)\n    return\n}"))
+        val answered = ErrorHandlingRange(2, 2, ErrorHandlingKind.ASSERTION, "assertion", "")
+        val failed = ErrorHandlingRange(3, 3, ErrorHandlingKind.RETURN, "return", "")
+        val report = ErrorHandlingReport(listOf(FileErrorHandling(path, "/p/$path", listOf(answered, failed))), 1, 0)
+        val page = ErrorHandlingPage(
+            project = null,
+            onClose = {},
+            onOpenInEditor = { _, _ -> },
+            completion = {
+                { request ->
+                    val prompt = request.messages.first { it.role == LlmRole.SYSTEM }.content
+                    if ("lines: 3-3\n" in prompt) throw IOException("Request failed")
+                    Completion("Neighbor count: ${if ("total_occurrences_in_file: 2\n" in prompt) 2 else 1}")
+                }
+            },
+        )
+        try {
+            ApplicationManager.getApplication().invokeAndWait {
+                page.show(ErrorHandlingCard(files, ErrorHandlingResult.Ready(report), isDiff = false, revision = 1))
+                page.setKindSelection(setOf(answered.kind, failed.kind))
+                page.mainTabs.selectedComponent = page.chatsTab.component
+                assertFalse(page.exportButton.isEnabled)
+                page.chatsTab.stateFilterCombo.selectedItem = ErrorChatsTab.StateFilter.FAILED
+                page.chatsTab.ask("What are the neighboring constructs?")
+                assertFalse(page.exportButton.isEnabled)
+            }
+            PlatformTestUtil.waitWithEventsDispatching("Batch chat requests should finish", {
+                !page.chatsTab.isRunning()
+            }, 20)
+
+            ApplicationManager.getApplication().invokeAndWait {
+                assertTrue(page.exportButton.isEnabled)
+                assertEquals(listOf(failed), page.currentExport().first.map { it.range })
+
+                page.chatsTab.filterField.text = "Neighbor count: 2"
+                assertFalse(page.exportButton.isEnabled)
+                assertTrue(page.currentExport().first.isEmpty())
+                page.chatsTab.stateFilterCombo.selectedItem = ErrorChatsTab.StateFilter.ALL
+                assertTrue(page.exportButton.isEnabled)
+                assertEquals(listOf(answered), page.currentExport().first.map { it.range })
+
+                page.setKindSelection(setOf(answered.kind))
+                page.chatsTab.ask("What are the neighboring constructs?")
+                assertFalse(page.chatsTab.isRunning())
+                assertEquals(listOf(answered), page.currentExport().first.map { it.range })
+            }
+        } finally {
+            ApplicationManager.getApplication().invokeAndWait { Disposer.dispose(page) }
+        }
+    }
+
     fun `test construct chooser defaults to error handling and filters by categories and kinds`() {
         val path = "src/Mixed.kt"
         val text = (1..40).joinToString("\n") { "// line $it" }
@@ -1081,6 +1141,95 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                 page.setKindSelection(ErrorHandlingKind.entries.toSet())
                 assertEquals("All constructs", page.kindFilterButton.text)
                 assertEquals(5, page.itemCount())
+            }
+        } finally {
+            ApplicationManager.getApplication().invokeAndWait { Disposer.dispose(page) }
+        }
+    }
+
+    fun `test single occurrence can be scored or asked in Chats without sending the others`() {
+        val path = "src/Mixed.kt"
+        val files = listOf(codeFile(path, "fun run(value: String?) {\n    requireNotNull(value)\n    return\n}"))
+        val first = ErrorHandlingRange(2, 2, ErrorHandlingKind.ASSERTION, "assertion", "")
+        val second = ErrorHandlingRange(3, 3, ErrorHandlingKind.RETURN, "return", "")
+        val report = ErrorHandlingReport(listOf(FileErrorHandling(path, "/p/$path", listOf(first, second))), 1, 0)
+        val scoredConstructs = mutableListOf<String>()
+        val chatPrompts = mutableListOf<String>()
+        val page = ErrorHandlingPage(
+            project = null,
+            onClose = {},
+            onOpenInEditor = { _, _ -> },
+            decisions = {
+                { request: DecisionRequest ->
+                    for (question in request.questions.values) {
+                        val site = question.instructions.asJsonObject.getAsJsonObject("site")
+                        synchronized(scoredConstructs) { scoredConstructs += site["construct"].asString }
+                    }
+                    DecisionResponse("test", request.questions.keys.associateWith { DecisionAnswer.Noul(0.2) }, DecisionUsage(1, 1))
+                }
+            },
+            completion = {
+                { request ->
+                    val prompt = request.messages.first { it.role == LlmRole.SYSTEM }.content
+                    synchronized(chatPrompts) { chatPrompts += prompt }
+                    Completion("Answer for ${if ("lines: 2-2\n" in prompt) "assertion" else "return"}")
+                }
+            },
+        )
+        try {
+            ApplicationManager.getApplication().invokeAndWait {
+                page.show(ErrorHandlingCard(files, ErrorHandlingResult.Ready(report), isDiff = false, revision = 1))
+                page.setKindSelection(setOf(first.kind, second.kind))
+                assertEquals(2, page.itemCount())
+                page.step(1)
+                assertEquals(second, page.currentItem()?.range)
+                assertTrue(page.askOccurrenceButton.isEnabled)
+                page.rankOccurrence("Is it   ignored?", page.currentItem()!!.file, second)
+            }
+            PlatformTestUtil.waitWithEventsDispatching("Single score should finish", {
+                page.currentItem()?.score != null
+            }, 10)
+
+            ApplicationManager.getApplication().invokeAndWait {
+                assertEquals(listOf("${second.kind.label}: return"), scoredConstructs)
+                // The All tab keeps every occurrence and shows the score only on the scored one, below the threshold.
+                assertFalse(page.isAskActive())
+                assertEquals(2, page.itemCount())
+                assertEquals(second, page.currentItem()?.range)
+                assertEquals(0.2, page.currentItem()?.score!!, 1e-9)
+                assertEquals("Is it ignored?", page.questionField.text)
+                page.step(-1)
+                assertNull(page.currentItem()?.score)
+                // The All tab export does not carry scores.
+                assertTrue(page.currentExport().first.all { it.score == null })
+
+                page.askChatsAboutOccurrence("What does it guard?", page.currentItem()!!)
+                assertTrue(page.isChatsActive())
+            }
+            PlatformTestUtil.waitWithEventsDispatching("Single chat should finish", {
+                !page.chatsTab.isRunning() && chatPrompts.isNotEmpty()
+            }, 20)
+
+            ApplicationManager.getApplication().invokeAndWait {
+                assertEquals(1, chatPrompts.size)
+                assertTrue("lines: 2-2\n" in chatPrompts.single())
+                assertEquals("What does it guard?", page.chatsTab.questionField.text)
+                val cases = page.chatsTab.visibleCases()
+                assertEquals(2, cases.size)
+                val firstCase = cases.single { it.range == first }
+                val secondCase = cases.single { it.range == second }
+                assertEquals("Answer for assertion", page.chatsTab.cardAnswerText(firstCase.id))
+                assertNull(page.chatsTab.cardAnswerText(secondCase.id))
+
+                // Asking about all then sends only the occurrence that has no answer yet.
+                page.chatsTab.ask("What does it guard?")
+            }
+            PlatformTestUtil.waitWithEventsDispatching("Batch chat should finish", {
+                !page.chatsTab.isRunning() && chatPrompts.size >= 2
+            }, 20)
+            ApplicationManager.getApplication().invokeAndWait {
+                assertEquals(2, chatPrompts.size)
+                assertTrue("lines: 3-3\n" in chatPrompts.last())
             }
         } finally {
             ApplicationManager.getApplication().invokeAndWait { Disposer.dispose(page) }
