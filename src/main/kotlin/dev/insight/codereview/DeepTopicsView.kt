@@ -600,8 +600,7 @@ internal class DeepTopicsView(
                     )
                 }
                 if (isCurrent()) {
-                    status = "${result.topics.labels.size} of ${result.topics.files.size} symbols classified · " +
-                        "${result.requests} requests" + (result.error?.let { " · Last failure: ${it.take(300)}" } ?: "")
+                    status = result.error?.let { "Last failure: ${it.take(300)}" }
                 }
             }
             try {
