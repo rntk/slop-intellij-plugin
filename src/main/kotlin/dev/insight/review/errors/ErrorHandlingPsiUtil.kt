@@ -45,7 +45,14 @@ fun errorRange(
     textRange: TextRange = element.textRange,
 ): ErrorHandlingRange {
     val (startLine, endLine) = lines.rangeLines(textRange)
-    val firstLine = element.text.lineSequence()
+    val elementStart = element.textRange.startOffset
+    val text = element.text
+    val shown = if (textRange == element.textRange) text
+    else text.substring(
+        (textRange.startOffset - elementStart).coerceIn(0, text.length),
+        (textRange.endOffset - elementStart).coerceIn(0, text.length),
+    )
+    val firstLine = shown.lineSequence()
         .map { it.trim() }
         .firstOrNull { it.isNotEmpty() }
         .orEmpty()

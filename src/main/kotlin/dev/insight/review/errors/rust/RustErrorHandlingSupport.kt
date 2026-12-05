@@ -1,6 +1,7 @@
 package dev.insight.review.errors.rust
 
 import com.intellij.openapi.progress.ProgressManager
+import com.intellij.openapi.util.TextRange
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiRecursiveElementWalkingVisitor
@@ -10,16 +11,30 @@ import dev.insight.review.errors.ErrorHandlingLanguageSupport
 import dev.insight.review.errors.ErrorHandlingRange
 import dev.insight.review.errors.LineMapper
 import dev.insight.review.errors.errorRange
+import org.rust.lang.core.psi.RsBlockExpr
+import org.rust.lang.core.psi.RsBreakExpr
 import org.rust.lang.core.psi.RsCallExpr
+import org.rust.lang.core.psi.RsCondition
+import org.rust.lang.core.psi.RsContExpr
+import org.rust.lang.core.psi.RsElseBranch
+import org.rust.lang.core.psi.RsFieldLookupExpr
 import org.rust.lang.core.psi.RsFile
+import org.rust.lang.core.psi.RsForExpr
+import org.rust.lang.core.psi.RsFunction
 import org.rust.lang.core.psi.RsIfExpr
 import org.rust.lang.core.psi.RsLetDecl
 import org.rust.lang.core.psi.RsLetExpr
+import org.rust.lang.core.psi.RsLoopExpr
 import org.rust.lang.core.psi.RsMacroCall
 import org.rust.lang.core.psi.RsMatchExpr
 import org.rust.lang.core.psi.RsMethodCall
 import org.rust.lang.core.psi.RsPathExpr
+import org.rust.lang.core.psi.RsRetExpr
 import org.rust.lang.core.psi.RsTryExpr
+import org.rust.lang.core.psi.RsWhileExpr
+import org.rust.lang.core.psi.ext.block
+import org.rust.lang.core.psi.ext.firstKeyword
+import org.rust.lang.core.psi.ext.isAsync
 
 /** Loaded only with the JetBrains Rust plugin (see META-INF/dev.insight.workbench-call-graph-rust.xml). */
 class RustErrorHandlingSupport : ErrorHandlingLanguageSupport {
@@ -39,8 +54,27 @@ class RustErrorHandlingSupport : ErrorHandlingLanguageSupport {
                     is RsMacroCall -> inspectMacro(element, lines, found)
                     is RsMethodCall -> inspectMethodCall(element, lines, found)
                     is RsCallExpr -> inspectCall(element, lines, found)
-                    is RsMatchExpr -> inspectMatch(element, lines, found)
-                    is RsIfExpr -> inspectIf(element, lines, found)
+                    is RsMatchExpr -> {
+                        found += errorRange(element, lines, ErrorHandlingKind.SWITCH, "match")
+                        inspectMatch(element, lines, found)
+                    }
+                    is RsIfExpr -> {
+                        inspectIf(element, lines, found)
+                        inspectCondition(element, lines, found)
+                    }
+                    is RsLoopExpr -> found += errorRange(element, lines, ErrorHandlingKind.LOOP, "loop")
+                    is RsWhileExpr -> inspectWhile(element, lines, found)
+                    is RsForExpr -> found += errorRange(element, lines, ErrorHandlingKind.LOOP, "for")
+                    is RsRetExpr -> found += errorRange(element, lines, ErrorHandlingKind.RETURN, "return")
+                    is RsBreakExpr -> found += errorRange(element, lines, ErrorHandlingKind.JUMP, "break")
+                    is RsContExpr -> found += errorRange(element, lines, ErrorHandlingKind.JUMP, "continue")
+                    is RsFunction -> inspectFunction(element, lines, found)
+                    is RsBlockExpr -> if (element.isAsync) {
+                        found += errorRange(element, lines, ErrorHandlingKind.ASYNC_AWAIT, "async block")
+                    }
+                    is RsFieldLookupExpr -> if (element.fieldLookup.isAsync) {
+                        found += errorRange(element, lines, ErrorHandlingKind.ASYNC_AWAIT, ".await")
+                    }
                     is RsLetDecl -> {
                         if (element.letElseBranch != null) {
                             found += errorRange(element, lines, ErrorHandlingKind.RESULT_OPTION, "let ... else")
@@ -64,13 +98,16 @@ class RustErrorHandlingSupport : ErrorHandlingLanguageSupport {
 
     private fun inspectMethodCall(call: RsMethodCall, lines: LineMapper, out: MutableList<ErrorHandlingRange>) {
         val name = call.referenceName
+        if (name == "lock") out += errorRange(call, lines, ErrorHandlingKind.SPAWN_LOCK, ".lock()")
         if (name in RESULT_METHODS) {
             out += errorRange(call, lines, ErrorHandlingKind.RESULT_OPTION, ".$name()")
         }
     }
 
     private fun inspectCall(call: RsCallExpr, lines: LineMapper, out: MutableList<ErrorHandlingRange>) {
-        val pathText = (call.expr as? RsPathExpr)?.path?.text ?: return
+        val path = (call.expr as? RsPathExpr)?.path ?: return
+        if (path.referenceName == "spawn") out += errorRange(call, lines, ErrorHandlingKind.SPAWN_LOCK, "spawn")
+        val pathText = path.text
         when (pathText) {
             "Err", "Result::Err" -> out += errorRange(call, lines, ErrorHandlingKind.RESULT_OPTION, "Err(...)")
             "catch_unwind", "panic::catch_unwind", "std::panic::catch_unwind" ->
@@ -83,6 +120,36 @@ class RustErrorHandlingSupport : ErrorHandlingLanguageSupport {
         if (arms.any { arm -> isResultOrOptionPattern(arm.pat.text) }) {
             out += errorRange(matchExpr, lines, ErrorHandlingKind.RESULT_OPTION, "match Result/Option")
         }
+    }
+
+    /** Reports an `if` as a condition, except an `else if`, which belongs to the outermost `if` of its chain. */
+    private fun inspectCondition(ifExpr: RsIfExpr, lines: LineMapper, out: MutableList<ErrorHandlingRange>) {
+        if (ifExpr.parent is RsElseBranch) return
+        val label = when {
+            isIfLet(ifExpr) -> "if let"
+            ifExpr.elseBranch != null -> "if / else"
+            else -> "if"
+        }
+        out += errorRange(ifExpr, lines, ErrorHandlingKind.CONDITION, label)
+    }
+
+    private fun isIfLet(ifExpr: RsIfExpr): Boolean = hasLetCondition(ifExpr.condition)
+
+    private fun hasLetCondition(cond: RsCondition?): Boolean =
+        cond != null && PsiTreeUtil.findChildOfType(cond, RsLetExpr::class.java, false) != null
+
+    private fun inspectWhile(whileExpr: RsWhileExpr, lines: LineMapper, out: MutableList<ErrorHandlingRange>) {
+        val label = if (hasLetCondition(whileExpr.condition)) "while let" else "while"
+        out += errorRange(whileExpr, lines, ErrorHandlingKind.LOOP, label)
+    }
+
+    /** Reports an `async fn` by its signature only, from the first keyword (after attributes) up to the body. */
+    private fun inspectFunction(function: RsFunction, lines: LineMapper, out: MutableList<ErrorHandlingRange>) {
+        if (!function.isAsync) return
+        val start = (function.vis ?: function.firstKeyword)?.textRange?.startOffset ?: function.textRange.startOffset
+        val end = function.block?.textRange?.startOffset ?: function.textRange.endOffset
+        val signature = TextRange(start, maxOf(start, end))
+        out += errorRange(function, lines, ErrorHandlingKind.ASYNC_AWAIT, "async fn", signature)
     }
 
     private fun inspectIf(ifExpr: RsIfExpr, lines: LineMapper, out: MutableList<ErrorHandlingRange>) {

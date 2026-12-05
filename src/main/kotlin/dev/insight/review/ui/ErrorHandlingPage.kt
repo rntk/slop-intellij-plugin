@@ -164,7 +164,7 @@ internal enum class ErrorViewMode(val label: String) {
 }
 
 /**
- * Two-column Errors handling view:
+ * Two-column Constructs view:
  * - Left: compacted directory/file/range tree with kind and diff filters.
  * - Right: syntax-highlighted source/snippet/diff viewer scrolled and highlighted at the active range,
  *   with Prev/Next stepping across occurrences.
@@ -195,9 +195,6 @@ internal class ErrorHandlingPage(
         val showPath: Boolean = false,
     )
 
-    internal data class KindFilterOption(val kind: ErrorHandlingKind?, val label: String) {
-        override fun toString(): String = label
-    }
 
     private data class ViewerKey(
         val path: String,
@@ -219,23 +216,19 @@ internal class ErrorHandlingPage(
     private var syncingIgnoreText = false
     private var disposed = false
 
-    private val summaryLabel = JBLabel("Errors handling").apply {
+    private val summaryLabel = JBLabel("Constructs").apply {
         name = "error-handling-summary"
         font = JBFont.label().asBold()
     }
 
-    private val kindModel = DefaultComboBoxModel<KindFilterOption>()
-    internal val kindFilterCombo = ComboBox(kindModel).apply {
-        name = "error-handling-kind-filter"
-        toolTipText = "Filter occurrences by error-handling category"
-        addActionListener {
-            if (!syncingSelection) rebuildTreeAndSelection()
-        }
-    }
+    /** Multi-select chooser of construct categories and kinds; starts with the error-handling kinds. */
+    internal val kindChooser = ConstructKindChooser { rebuildTreeAndSelection() }
+
+    internal val kindFilterButton: JButton get() = kindChooser.button
 
     internal val changedOnlyCheckBox = JBCheckBox("Changed lines only").apply {
         name = "error-handling-changed-only"
-        toolTipText = "Show only error-handling occurrences touching added or modified diff lines"
+        toolTipText = "Show only construct occurrences touching added or modified diff lines"
         isVisible = false
         addActionListener {
             if (!syncingSelection) rebuildTreeAndSelection()
@@ -309,7 +302,7 @@ internal class ErrorHandlingPage(
     }
 
     private val closeButton = InplaceButton(
-        IconButton("Remove Errors handling", AllIcons.Actions.Close, AllIcons.Actions.CloseHovered),
+        IconButton("Remove Constructs", AllIcons.Actions.Close, AllIcons.Actions.CloseHovered),
     ) { onClose() }.apply {
         name = "error-handling-close"
         cursor = Cursor.getDefaultCursor()
@@ -322,7 +315,7 @@ internal class ErrorHandlingPage(
         isRootVisible = false
         showsRootHandles = true
         selectionModel.selectionMode = TreeSelectionModel.SINGLE_TREE_SELECTION
-        emptyText.text = "No error-handling occurrences found"
+        emptyText.text = "No construct occurrences found"
         cellRenderer = TreeRenderer()
         addTreeSelectionListener {
             if (syncingSelection) return@addTreeSelectionListener
@@ -356,7 +349,7 @@ internal class ErrorHandlingPage(
 
     internal val prevButton = JButton(AllIcons.Actions.PreviousOccurence).apply {
         name = "error-handling-prev"
-        toolTipText = "Previous error-handling occurrence"
+        toolTipText = "Previous occurrence"
         accessibleContext.accessibleName = toolTipText
         isEnabled = false
         addActionListener { step(-1) }
@@ -364,7 +357,7 @@ internal class ErrorHandlingPage(
 
     internal val nextButton = JButton(AllIcons.Actions.NextOccurence).apply {
         name = "error-handling-next"
-        toolTipText = "Next error-handling occurrence"
+        toolTipText = "Next occurrence"
         accessibleContext.accessibleName = toolTipText
         isEnabled = false
         addActionListener { step(1) }
@@ -393,7 +386,7 @@ internal class ErrorHandlingPage(
 
     internal val chatOccurrenceButton = JButton("Chat", AllIcons.Toolwindows.ToolWindowMessages).apply {
         name = "error-handling-chat-occurrence"
-        toolTipText = "Chat with the LLM about the selected error-handling occurrence"
+        toolTipText = "Chat with the LLM about the selected construct occurrence"
         isVisible = project != null
         isEnabled = false
         addActionListener {
@@ -403,7 +396,7 @@ internal class ErrorHandlingPage(
 
     internal val chatFileButton = JButton("Chat file", AllIcons.Toolwindows.ToolWindowMessages).apply {
         name = "error-handling-chat-file"
-        toolTipText = "Chat with the LLM about error handling in the selected file"
+        toolTipText = "Chat with the LLM about the selected constructs in this file"
         isVisible = project != null
         isEnabled = false
         addActionListener {
@@ -424,7 +417,7 @@ internal class ErrorHandlingPage(
                 project = p,
                 scope = chatScope.value,
                 backend = ::chatBackend,
-                welcome = { key -> chatScopes[key]?.let(::errorChatWelcome) ?: "Ask about error handling." },
+                welcome = { key -> chatScopes[key]?.let(::errorChatWelcome) ?: "Ask about these constructs." },
                 subject = { key -> chatScopes[key]?.subject ?: key },
             )
         }
@@ -449,7 +442,7 @@ internal class ErrorHandlingPage(
     private var activeEditor: EditorEx? = null
     private var activeDiffEditor: DiffFileEditor? = null
     private val activeHighlighters = mutableListOf<RangeHighlighter>()
-    private val emptyViewerLabel = JBLabel("Select an error-handling occurrence on the left to inspect its source.", SwingConstants.CENTER).apply {
+    private val emptyViewerLabel = JBLabel("Select an occurrence on the left to inspect its source.", SwingConstants.CENTER).apply {
         foreground = UIUtil.getContextHelpForeground()
     }
 
@@ -590,7 +583,7 @@ internal class ErrorHandlingPage(
             val controls = JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(6), 0)).apply {
                 isOpaque = false
                 add(changedOnlyCheckBox)
-                add(kindFilterCombo)
+                add(kindChooser.button)
                 add(ignoreToggleButton)
                 add(exportButton)
                 add(closeButton)
@@ -755,7 +748,7 @@ internal class ErrorHandlingPage(
                 if (project == null) {
                     rankPending(null)
                 } else {
-                    withBackgroundProgress(project, "Ranking error-handling occurrences", cancellable = true) {
+                    withBackgroundProgress(project, "Ranking construct occurrences", cancellable = true) {
                         reportRawProgress { rankPending(it) }
                     }
                 }
@@ -814,13 +807,13 @@ internal class ErrorHandlingPage(
 
         when (val result = next.result) {
             ErrorHandlingResult.Loading -> {
-                summaryLabel.text = "Errors handling · Scanning files…"
+                summaryLabel.text = "Constructs · Scanning files…"
                 updateKindFilter(null)
-                clearTree("Scanning files for error-handling constructs…")
+                clearTree("Scanning files for constructs…")
                 clearSelection()
             }
             is ErrorHandlingResult.Failed -> {
-                summaryLabel.text = "Errors handling · Scan failed"
+                summaryLabel.text = "Constructs · Scan failed"
                 updateKindFilter(null)
                 clearTree("Scan failed: ${result.message}")
                 clearSelection()
@@ -844,14 +837,12 @@ internal class ErrorHandlingPage(
         selectFlatIndex(next, syncTree = true)
     }
 
-    internal fun setKindFilter(kind: ErrorHandlingKind?) {
-        for (i in 0 until kindModel.size) {
-            if (kindModel.getElementAt(i).kind == kind) {
-                kindFilterCombo.selectedIndex = i
-                return
-            }
-        }
-    }
+    /** Shows only occurrences whose kind is in [kinds]. */
+    internal fun setKindSelection(kinds: Set<ErrorHandlingKind>) = kindChooser.setSelection(kinds)
+
+    /** Shows only [kind], or every kind when null. */
+    internal fun setKindFilter(kind: ErrorHandlingKind?) =
+        setKindSelection(kind?.let(::setOf) ?: ErrorHandlingKind.entries.toSet())
 
     internal fun setViewMode(mode: ErrorViewMode) {
         for (i in 0 until viewModeModel.size) {
@@ -879,28 +870,7 @@ internal class ErrorHandlingPage(
     }
 
     private fun updateKindFilter(report: ErrorHandlingReport?) {
-        val prevKind = (kindFilterCombo.selectedItem as? KindFilterOption)?.kind
-        syncingSelection = true
-        try {
-            kindModel.removeAllElements()
-            if (report == null) {
-                kindModel.addElement(KindFilterOption(null, "All kinds"))
-                kindFilterCombo.selectedIndex = 0
-                return
-            }
-            val counts = report.countsByKind
-            kindModel.addElement(KindFilterOption(null, "All kinds (${report.totalRanges})"))
-            for (kind in ErrorHandlingKind.entries) {
-                val count = counts[kind] ?: 0
-                if (count > 0) {
-                    kindModel.addElement(KindFilterOption(kind, "${kind.label} ($count)"))
-                }
-            }
-            val matchIndex = (0 until kindModel.size).firstOrNull { kindModel.getElementAt(it).kind == prevKind } ?: 0
-            kindFilterCombo.selectedIndex = matchIndex
-        } finally {
-            syncingSelection = false
-        }
+        kindChooser.updateCounts(report?.countsByKind)
     }
 
     internal fun setIgnorePatterns(text: String) {
@@ -1013,9 +983,9 @@ internal class ErrorHandlingPage(
     private fun baseFilteredReport(): ErrorHandlingReport? {
         val cardContent = content ?: return null
         val ready = cardContent.result as? ErrorHandlingResult.Ready ?: return null
-        val selectedKind = (kindFilterCombo.selectedItem as? KindFilterOption)?.kind
+        val selectedKinds = kindChooser.selection
         val changedOnly = cardContent.isDiff && changedOnlyCheckBox.isSelected
-        return ready.report.filtered(selectedKind, changedOnly, activeIgnore)
+        return ready.report.filtered(selectedKinds, changedOnly, activeIgnore)
     }
 
     /** Scores of [report]'s cases for the asked question, by file path and range; unranked cases are absent. */
@@ -1068,7 +1038,7 @@ internal class ErrorHandlingPage(
         val unsupportedNote = if (ready.report.unsupportedFiles > 0) {
             " · ${ready.report.unsupportedFiles} unsupported"
         } else ""
-        summaryLabel.text = "Errors handling · $total ${if (total == 1) "occurrence" else "occurrences"} in " +
+        summaryLabel.text = "Constructs · $total ${if (total == 1) "occurrence" else "occurrences"} in " +
             "$fileCount ${if (fileCount == 1) "file" else "files"}" +
             (if (question != null) " match the question" else "") + ignoredNote + unsupportedNote
 
@@ -1116,14 +1086,15 @@ internal class ErrorHandlingPage(
         syncingSelection = true
         try {
             tree.emptyText.text = when {
-                ready.report.totalRanges == 0 -> "No error-handling occurrences found in scope"
+                ready.report.totalRanges == 0 -> "No constructs found in scope"
                 !activeIgnore.isEmpty && ready.report.filtered(ignore = activeIgnore).totalRanges == 0 ->
-                    "All error-handling occurrences are hidden by the ignore list"
+                    "All construct occurrences are hidden by the ignore list"
+                kindChooser.selection.isEmpty() -> "No constructs selected; choose some with the constructs button"
                 asking && question == null -> "Ask a question above to filter occurrences"
                 asking && rankingProgress != null -> "Ranking occurrences…"
                 asking -> "No ranked occurrences at or above ${thresholdSlider.value}%"
-                changedOnly -> "No error-handling occurrences on changed lines"
-                else -> "No matching error-handling occurrences"
+                changedOnly -> "No selected constructs on changed lines"
+                else -> "No occurrences of the selected constructs"
             }
             treeModel.reload()
             expandDirectories(rootNode)
@@ -1529,7 +1500,7 @@ internal class ErrorHandlingPage(
                 val cardContent = content
                 val source = cardContent?.files?.firstOrNull { it.path == scope.file.path }
                 ErrorChatTarget(scope, source, cardContent?.isDiff == true)
-            } ?: return "The selected error-handling context is no longer available."
+            } ?: return "The selected construct context is no longer available."
             val complete = completion()
                 ?: return "No LLM model is configured. Set one up in Insight Chat settings."
             val budget = configuredChatBudget(ChatProfile.FOCUSED)
@@ -1539,7 +1510,7 @@ internal class ErrorHandlingPage(
 
     internal fun currentExport(): Pair<List<ErrorExportEntry>, ErrorExportContext> {
         val cardContent = content
-        val selectedKind = (kindFilterCombo.selectedItem as? KindFilterOption)?.kind
+        val selectedKinds = kindChooser.selection
         val isDiff = cardContent?.isDiff == true
         val changedOnly = isDiff && changedOnlyCheckBox.isSelected
         if (isTopicsActive()) {
@@ -1548,7 +1519,7 @@ internal class ErrorHandlingPage(
                 .sortedBy { it.path }
                 .flatMap { file -> file.ranges.map { ErrorExportEntry(file, it) } }
             return entries to ErrorExportContext(
-                kind = selectedKind,
+                kinds = selectedKinds,
                 changedOnly = changedOnly,
                 isDiff = isDiff,
                 ignorePatterns = activeIgnore.patterns,
@@ -1557,7 +1528,7 @@ internal class ErrorHandlingPage(
         val entries = flatItems.map { ErrorExportEntry(it.file, it.range, it.score) }
         val question = askedQuestion?.takeIf { isAskActive() }
         return entries to ErrorExportContext(
-            kind = selectedKind,
+            kinds = selectedKinds,
             changedOnly = changedOnly,
             isDiff = isDiff,
             ignorePatterns = activeIgnore.patterns,
@@ -1584,6 +1555,7 @@ internal class ErrorHandlingPage(
 
     override fun dispose() {
         disposed = true
+        kindChooser.dispose()
         chatPanels.values.forEach(Disposer::dispose)
         chatPanels.clear()
         if (chats.isInitialized()) chats.value?.let(Disposer::dispose)
@@ -1662,14 +1634,6 @@ internal class ErrorHandlingPage(
         private fun formatLineSpan(range: ErrorHandlingRange): String =
             if (range.startLine == range.endLine) "L${range.startLine}" else "L${range.startLine}–${range.endLine}"
 
-        private fun iconForKind(kind: ErrorHandlingKind) = when (kind) {
-            ErrorHandlingKind.TRY_CATCH -> AllIcons.Nodes.ExceptionClass
-            ErrorHandlingKind.THROW_RAISE -> AllIcons.General.Warning
-            ErrorHandlingKind.PANIC_RECOVER -> AllIcons.General.Error
-            ErrorHandlingKind.ERROR_CHECK -> AllIcons.Actions.Checked
-            ErrorHandlingKind.RESULT_OPTION -> AllIcons.Nodes.Type
-            ErrorHandlingKind.ASSERTION -> AllIcons.General.InspectionsOK
-        }
     }
 }
 
@@ -1709,7 +1673,7 @@ internal fun populateErrorExportMenu(
                     val fileCount = entries.map { it.file.path }.distinct().size
                     notifyWorkbench(
                         project,
-                        "Errors handling export",
+                        "Constructs export",
                         "Copied $count ${if (count == 1) "occurrence" else "occurrences"} in " +
                             "$fileCount ${if (fileCount == 1) "file" else "files"} as ${format.label}.",
                     )
@@ -1723,7 +1687,7 @@ internal fun populateErrorExportMenu(
             addActionListener {
                 val (entries, context) = entriesProvider()
                 val descriptor = FileSaverDescriptor(
-                    "Export Error-Handling Locations",
+                    "Export Construct Locations",
                     "Save as ${format.label}",
                     format.extension,
                 )
@@ -1733,11 +1697,11 @@ internal fun populateErrorExportMenu(
                 val count = entries.size
                 val fileCount = entries.map { it.file.path }.distinct().size
                 scope().launch(Dispatchers.EDT) {
-                    runCatchingReported(EXPORT_LOG, "Could not export error-handling locations") {
+                    runCatchingReported(EXPORT_LOG, "Could not export construct locations") {
                         if (project == null) {
                             withContext(Dispatchers.IO) { Files.writeString(target.file.toPath(), text) }
                         } else {
-                            withBackgroundProgress(project, "Exporting error-handling locations", cancellable = false) {
+                            withBackgroundProgress(project, "Exporting construct locations", cancellable = false) {
                                 withContext(Dispatchers.IO) { Files.writeString(target.file.toPath(), text) }
                             }
                         }
@@ -1745,7 +1709,7 @@ internal fun populateErrorExportMenu(
                         if (!isDisposed() && project != null) {
                             notifyWorkbench(
                                 project,
-                                "Errors handling export",
+                                "Constructs export",
                                 "Saved $count ${if (count == 1) "occurrence" else "occurrences"} in " +
                                     "$fileCount ${if (fileCount == 1) "file" else "files"} to ${target.file.name}.",
                             )
@@ -1754,7 +1718,7 @@ internal fun populateErrorExportMenu(
                         if (!isDisposed() && project != null) {
                             notifyWorkbench(
                                 project,
-                                "Errors handling export",
+                                "Constructs export",
                                 "Could not export locations: ${describeFailure(it)}",
                                 NotificationType.ERROR,
                             )

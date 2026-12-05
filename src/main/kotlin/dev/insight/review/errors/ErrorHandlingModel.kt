@@ -2,14 +2,45 @@ package dev.insight.review.errors
 
 import dev.insight.codereview.CodeExclusions
 
-/** Categories of error-handling constructs surfaced in the Errors handling view. */
-enum class ErrorHandlingKind(val label: String) {
-    TRY_CATCH("Try / Catch"),
-    THROW_RAISE("Throw / Raise"),
-    PANIC_RECOVER("Panic / Recover"),
-    ERROR_CHECK("Error check"),
-    RESULT_OPTION("Result / Option"),
-    ASSERTION("Assertion / Guard"),
+/** Top-level groups of [ErrorHandlingKind]s; the view lets users pick whole groups or single kinds. */
+enum class ConstructCategory(val label: String) {
+    ERROR_HANDLING("Error handling"),
+    CONTROL_FLOW("Control flow"),
+    RESOURCES("Resources"),
+    CONCURRENCY("Concurrency"),
+    ;
+
+    val kinds: List<ErrorHandlingKind> get() = ErrorHandlingKind.entries.filter { it.category == this }
+}
+
+/**
+ * Syntax constructs surfaced in the Constructs view, each in one [ConstructCategory]. Detection is PSI-only and
+ * language-specific; a language may support only some kinds.
+ */
+enum class ErrorHandlingKind(val label: String, val category: ConstructCategory) {
+    TRY_CATCH("Try / Catch", ConstructCategory.ERROR_HANDLING),
+    THROW_RAISE("Throw / Raise", ConstructCategory.ERROR_HANDLING),
+    PANIC_RECOVER("Panic / Recover", ConstructCategory.ERROR_HANDLING),
+    ERROR_CHECK("Error check", ConstructCategory.ERROR_HANDLING),
+    RESULT_OPTION("Result / Option", ConstructCategory.ERROR_HANDLING),
+    ASSERTION("Assertion / Guard", ConstructCategory.ERROR_HANDLING),
+
+    CONDITION("Condition", ConstructCategory.CONTROL_FLOW),
+    SWITCH("Switch / Match", ConstructCategory.CONTROL_FLOW),
+    LOOP("Loop", ConstructCategory.CONTROL_FLOW),
+    RETURN("Return", ConstructCategory.CONTROL_FLOW),
+    JUMP("Break / Continue", ConstructCategory.CONTROL_FLOW),
+
+    RESOURCE_SCOPE("Resource scope", ConstructCategory.RESOURCES),
+
+    ASYNC_AWAIT("Async / Await", ConstructCategory.CONCURRENCY),
+    SPAWN_LOCK("Spawn / Lock", ConstructCategory.CONCURRENCY),
+    ;
+
+    companion object {
+        /** Kinds selected by default: the original error-handling focus of the view. */
+        val DEFAULT_SELECTION: Set<ErrorHandlingKind> = ConstructCategory.ERROR_HANDLING.kinds.toSet()
+    }
 }
 
 /** Which side of a file or diff a detected range lives on. */
@@ -51,19 +82,22 @@ data class ErrorHandlingReport(
     val countsByKind: Map<ErrorHandlingKind, Int>
         get() = files.flatMap { it.ranges }.groupingBy { it.kind }.eachCount()
 
-    /** Returns a pruned report containing only matching ranges and files that still have at least one range. */
+    /**
+     * Returns a pruned report containing only matching ranges and files that still have at least one range.
+     * A null [kinds] keeps every kind; an empty set keeps none.
+     */
     fun filtered(
-        kind: ErrorHandlingKind? = null,
+        kinds: Set<ErrorHandlingKind>? = null,
         changedOnly: Boolean = false,
         ignore: ErrorHandlingIgnore = ErrorHandlingIgnore.NONE,
     ): ErrorHandlingReport {
-        if (kind == null && !changedOnly && ignore.isEmpty) {
+        if (kinds == null && !changedOnly && ignore.isEmpty) {
             return ErrorHandlingReport(filesWithErrors, totalFilesScanned, unsupportedFiles)
         }
         val filteredFiles = files.mapNotNull { file ->
             if (ignore.isIgnored(file.path)) return@mapNotNull null
             val matching = file.ranges.filter { range ->
-                (kind == null || range.kind == kind) && (!changedOnly || range.inDiff)
+                (kinds == null || range.kind in kinds) && (!changedOnly || range.inDiff)
             }
             if (matching.isEmpty()) null else file.copy(ranges = matching)
         }

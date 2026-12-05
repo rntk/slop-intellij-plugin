@@ -146,9 +146,9 @@ internal class NoteCanvas(
     private val errorHandling: ErrorHandlingCard? get() = state.errorHandling
     /** What the Report viewer's close button does: take the page off the canvas. */
     internal var onRemoveReportViewer: () -> Unit = {}
-    /** What the Errors handling close button does: take the page off the canvas. */
+    /** What the Constructs close button does: take the page off the canvas. */
     internal var onRemoveErrorHandling: () -> Unit = {}
-    /** Opens a file at a 1-based line from the Errors handling page. */
+    /** Opens a file at a 1-based line from the Constructs page. */
     internal var onOpenErrorHandlingFile: (String, Int) -> Unit = { _, _ -> }
     /** Called when a report finishes rendering or clears, so tile stats can refresh. */
     internal var onReportViewerChanged: () -> Unit = {}
@@ -411,7 +411,7 @@ internal class NoteCanvas(
         CanvasTabKey.Grouping -> "Grouping"
         is CanvasTabKey.SummaryPage, is CanvasTabKey.SummarySearch -> summariesCardBuilder.title(key)
         CanvasTabKey.Charts -> "Charts"
-        CanvasTabKey.ErrorHandling -> "Errors handling"
+        CanvasTabKey.ErrorHandling -> "Constructs"
         CanvasTabKey.ReportViewer -> "Report viewer"
         CanvasTabKey.FileView -> "File · ${fileView?.file?.path?.substringAfterLast('/').orEmpty()}"
         CanvasTabKey.Words, CanvasTabKey.Semantic, CanvasTabKey.Moves -> key.toString()
@@ -1046,7 +1046,7 @@ internal class NoteCanvas(
     private fun errorHandlingCard(content: ErrorHandlingCard): JPanel =
         errorHandlingPage.card.also { errorHandlingPage.show(content) }
 
-    /** Follows the latest error-handling scan results without rebuilding the other canvas pages. */
+    /** Follows the latest construct scan results without rebuilding the other canvas pages. */
     fun updateErrorHandling(content: ErrorHandlingCard?) {
         if ((content == null) != (errorHandling == null) || (content != null && cards[CanvasTabKey.ErrorHandling] == null)) {
             showNotes(state.copy(errorHandling = content))

@@ -41,7 +41,11 @@ import dev.insight.review.ReviewTopics
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.SummaryNode
 import dev.insight.review.buildSummaryTree
+import com.intellij.ui.CheckedTreeNode
+import dev.insight.review.errors.CategoryCheckState
+import dev.insight.review.errors.ConstructCategory
 import dev.insight.review.errors.ErrorHandlingAnalyzer
+import dev.insight.review.errors.categoryCheckState
 import dev.insight.review.errors.ErrorHandlingKind
 import dev.insight.review.errors.ErrorHandlingRange
 import dev.insight.review.errors.ErrorHandlingReport
@@ -102,8 +106,8 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
         )
         try {
             ApplicationManager.getApplication().invokeAndWait {
-                assertEquals("Previous error-handling occurrence", page.prevButton.accessibleContext.accessibleName)
-                assertEquals("Next error-handling occurrence", page.nextButton.accessibleContext.accessibleName)
+                assertEquals("Previous occurrence", page.prevButton.accessibleContext.accessibleName)
+                assertEquals("Next occurrence", page.nextButton.accessibleContext.accessibleName)
                 page.show(ErrorHandlingCard(files, ErrorHandlingResult.Ready(report), isDiff = false, revision = 1))
                 assertEquals(3, page.itemCount())
                 assertEquals("src/demo/Alpha.java", page.currentItem()?.file?.path)
@@ -147,7 +151,7 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                 assertEquals(ErrorViewMode.SNIPPET, page.viewModeCombo.selectedItem)
 
                 // Filter by kind
-                page.setKindFilter(ErrorHandlingKind.THROW_RAISE)
+                page.setKindSelection(setOf(ErrorHandlingKind.THROW_RAISE))
                 assertEquals(1, page.itemCount())
                 assertEquals(ErrorHandlingKind.THROW_RAISE, page.currentItem()?.range?.kind)
             }
@@ -276,19 +280,19 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
         }
     }
 
-    fun `test Errors handling tile is present and opens card in CodeReviewTab and DiffReviewTab`() {
+    fun `test Constructs tile is present and opens card in CodeReviewTab and DiffReviewTab`() {
         val ktSource = "fun boom() { throw IllegalStateException(\"x\") }\n"
         val codeTab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
         try {
             ApplicationManager.getApplication().invokeAndWait {
                 codeTab.update(codeSnapshot(codeFile("src/Boom.kt", ktSource)))
                 assertTrue("view-error-handling" in codeTab.tileGrid.tiles.map { it.id })
-                assertTrue("Errors handling" in viewLabels(codeTab))
+                assertTrue("Constructs" in viewLabels(codeTab))
 
-                chooseView(codeTab, "Errors handling")
+                chooseView(codeTab, "Constructs")
                 assertEquals(CanvasTabKey.ErrorHandling, codeTab.canvas.selectedKey)
                 assertTrue(codeTab.state.errorHandlingVisible)
-                assertEquals("Errors handling", shownView(codeTab))
+                assertEquals("Constructs", shownView(codeTab))
             }
             PlatformTestUtil.waitWithEventsDispatching("CodeReviewTab error handling scan should finish", {
                 tileStats(codeTab, "view-error-handling") == listOf("1 occurrence", "1 file")
@@ -303,12 +307,12 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                 val rf = ReviewFile("src/Boom.kt", "/p/src/Boom.kt", null, "added", "@@ -0,0 +1 @@\n+$ktSource", "fp", "", ktSource)
                 diffTab.update(ReviewSnapshot(listOf(rf), emptyList()))
                 assertTrue("view-error-handling" in diffTab.tileGrid.tiles.map { it.id })
-                assertTrue("Errors handling" in viewLabels(diffTab))
+                assertTrue("Constructs" in viewLabels(diffTab))
 
-                chooseView(diffTab, "Errors handling")
+                chooseView(diffTab, "Constructs")
                 assertEquals(CanvasTabKey.ErrorHandling, diffTab.canvas.selectedKey)
                 assertTrue(diffTab.state.errorHandlingVisible)
-                assertEquals("Errors handling", shownView(diffTab))
+                assertEquals("Constructs", shownView(diffTab))
             }
             PlatformTestUtil.waitWithEventsDispatching("DiffReviewTab error handling scan should finish", {
                 tileStats(diffTab, "view-error-handling") == listOf("1 occurrence", "1 file")
@@ -383,8 +387,9 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                 assertFalse(page.ignoreErrorLabel.isVisible)
                 assertEquals(1, page.itemCount())
                 assertEquals("app/src/main/Prod.kt", page.currentItem()?.file?.path)
-                // Kind filter counts reflect only non-ignored files (1 Throw / Raise + "All kinds (1)")
-                assertEquals(2, page.kindFilterCombo.itemCount)
+                // Kind chooser counts reflect only non-ignored files (1 Throw / Raise)
+                assertEquals(1, page.kindChooser.counts?.get(ErrorHandlingKind.THROW_RAISE))
+                assertEquals(1, ErrorHandlingKind.DEFAULT_SELECTION.sumOf { page.kindChooser.counts?.get(it) ?: 0 })
 
                 // Invalid pattern shows error and preserves prior valid ignore filter
                 page.setIgnorePatterns("src/[broken")
@@ -882,7 +887,7 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                 assertTrue(page.exportButton.isEnabled)
 
                 // Filter by kind + ignore pattern and copy Paths & lines, Markdown, and JSON.
-                page.setKindFilter(ErrorHandlingKind.THROW_RAISE)
+                page.setKindSelection(setOf(ErrorHandlingKind.THROW_RAISE))
                 page.setIgnorePatterns("*Beta.kt")
                 assertEquals(1, page.itemCount())
                 assertTrue(page.exportButton.isEnabled)
@@ -898,8 +903,8 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
 
                 clickExport("Copy as Markdown")
                 val md = clipboard()
-                assertTrue(md, md.contains("# Error-handling locations (1 occurrence in 1 file)"))
-                assertTrue(md, md.contains("- Kind: Throw / Raise"))
+                assertTrue(md, md.contains("# Construct locations (1 occurrence in 1 file)"))
+                assertTrue(md, md.contains("- Kinds: Throw / Raise"))
                 assertTrue(md, md.contains("- Ignored: `*Beta.kt`"))
                 assertTrue(md, md.contains("`src/demo/Alpha.kt:6`"))
 
@@ -907,11 +912,11 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                 val json = JsonParser.parseString(clipboard()).asJsonObject
                 assertEquals(1, json["totalOccurrences"].asInt)
                 assertEquals(1, json["totalFiles"].asInt)
-                assertEquals("THROW_RAISE", json["filters"].asJsonObject["kind"].asString)
+                assertEquals(listOf("THROW_RAISE"), json["filters"].asJsonObject["kinds"].asJsonArray.map { it.asString })
                 assertEquals("src/demo/Alpha.kt:6", json["occurrences"].asJsonArray[0].asJsonObject["location"].asString)
 
                 // Reset filters, then ask a question so only TRY_CATCH >= 70% remains.
-                page.setKindFilter(null)
+                page.setKindSelection(ErrorHandlingKind.DEFAULT_SELECTION)
                 page.setIgnorePatterns("")
                 page.ask("Is this a try/catch?")
             }
@@ -1000,9 +1005,82 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                 val copyMd = exportSubmenu.menuComponents.filterIsInstance<JMenuItem>().single { it.text == "Copy as Markdown" }
                 copyMd.doClick()
                 val md = CopyPasteManager.getInstance().getContents<String>(DataFlavor.stringFlavor) ?: ""
-                assertTrue(md, md.startsWith("# Error-handling locations — Swallowed (1 occurrence in 1 file)"))
+                assertTrue(md, md.startsWith("# Construct locations — Swallowed (1 occurrence in 1 file)"))
                 assertTrue(md, md.contains("src/demo/Alpha.kt:3-7"))
                 assertFalse(md, md.contains("Beta.kt"))
+            }
+        } finally {
+            ApplicationManager.getApplication().invokeAndWait { Disposer.dispose(page) }
+        }
+    }
+
+    fun `test construct chooser defaults to error handling and filters by categories and kinds`() {
+        val path = "src/Mixed.kt"
+        val text = (1..40).joinToString("\n") { "// line $it" }
+        val ranges = listOf(
+            ErrorHandlingRange(2, 4, ErrorHandlingKind.TRY_CATCH, "try", ""),
+            ErrorHandlingRange(6, 9, ErrorHandlingKind.LOOP, "for", ""),
+            ErrorHandlingRange(11, 11, ErrorHandlingKind.RETURN, "return", ""),
+            ErrorHandlingRange(13, 15, ErrorHandlingKind.CONDITION, "if", ""),
+            ErrorHandlingRange(17, 17, ErrorHandlingKind.ASYNC_AWAIT, "await", ""),
+        )
+        val report = ErrorHandlingReport(listOf(FileErrorHandling(path, "/p/$path", ranges)), 1, 0)
+        val page = ErrorHandlingPage(project = null, onClose = {}, onOpenInEditor = { _, _ -> })
+        try {
+            ApplicationManager.getApplication().invokeAndWait {
+                page.show(ErrorHandlingCard(listOf(codeFile(path, text)), ErrorHandlingResult.Ready(report), isDiff = false, revision = 1))
+                assertEquals(ErrorHandlingKind.DEFAULT_SELECTION, page.kindChooser.selection)
+                assertEquals("Error handling", page.kindFilterButton.text)
+                assertEquals(1, page.itemCount())
+
+                // Checking the Control flow category selects all its kinds, including ones with no occurrences.
+                val tree = page.kindChooser.createTree()
+                val root = tree.model.root as CheckedTreeNode
+                val categoryNodes = (0 until root.childCount).map { root.getChildAt(it) as CheckedTreeNode }
+                val controlFlow = categoryNodes.single { it.userObject == ConstructCategory.CONTROL_FLOW }
+                assertTrue(categoryNodes.single { it.userObject == ConstructCategory.ERROR_HANDLING }.isChecked)
+                assertFalse(controlFlow.isChecked)
+                tree.setNodeState(controlFlow, true)
+                assertTrue(page.kindChooser.selection.containsAll(ConstructCategory.CONTROL_FLOW.kinds))
+                assertEquals("Error handling, Control flow", page.kindFilterButton.text)
+                assertEquals(4, page.itemCount())
+                val loopNode = (0 until controlFlow.childCount).map { controlFlow.getChildAt(it) as CheckedTreeNode }
+                    .single { it.userObject == ErrorHandlingKind.LOOP }
+                assertTrue(loopNode.isChecked)
+
+                // Unchecking one kind leaves the category partial; unchecking the category clears its kinds.
+                tree.setNodeState(loopNode, false)
+                assertEquals(3, page.itemCount())
+                assertEquals(CategoryCheckState.PARTIAL, categoryCheckState(ConstructCategory.CONTROL_FLOW, page.kindChooser.selection))
+                assertFalse(controlFlow.isChecked)
+                tree.setNodeState(controlFlow, true)
+                tree.setNodeState(controlFlow, false)
+                assertEquals(ErrorHandlingKind.DEFAULT_SELECTION, page.kindChooser.selection)
+                assertEquals(1, page.itemCount())
+
+                // Mixed kinds across categories, and the selection survives a rescan.
+                page.setKindSelection(setOf(ErrorHandlingKind.LOOP, ErrorHandlingKind.RETURN, ErrorHandlingKind.ASYNC_AWAIT))
+                assertEquals("3 kinds", page.kindFilterButton.text)
+                assertEquals(
+                    listOf(ErrorHandlingKind.LOOP, ErrorHandlingKind.RETURN, ErrorHandlingKind.ASYNC_AWAIT),
+                    (0 until page.itemCount()).map { page.step(1); page.currentItem()!!.range.kind }.sortedBy { it.ordinal },
+                )
+                assertEquals(1, page.kindChooser.counts?.get(ErrorHandlingKind.LOOP))
+                assertEquals(0, page.kindChooser.counts?.get(ErrorHandlingKind.SWITCH) ?: 0)
+                page.show(ErrorHandlingCard(listOf(codeFile(path, text)), ErrorHandlingResult.Loading, isDiff = false, revision = 2))
+                page.show(ErrorHandlingCard(listOf(codeFile(path, text)), ErrorHandlingResult.Ready(report), isDiff = false, revision = 3))
+                assertEquals(3, page.itemCount())
+
+                val (entries, context) = page.currentExport()
+                assertEquals(3, entries.size)
+                assertEquals(setOf(ErrorHandlingKind.LOOP, ErrorHandlingKind.RETURN, ErrorHandlingKind.ASYNC_AWAIT), context.kinds)
+
+                page.setKindSelection(emptySet())
+                assertEquals("No constructs", page.kindFilterButton.text)
+                assertEquals(0, page.itemCount())
+                page.setKindSelection(ErrorHandlingKind.entries.toSet())
+                assertEquals("All constructs", page.kindFilterButton.text)
+                assertEquals(5, page.itemCount())
             }
         } finally {
             ApplicationManager.getApplication().invokeAndWait { Disposer.dispose(page) }

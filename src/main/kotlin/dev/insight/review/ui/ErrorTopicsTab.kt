@@ -50,7 +50,7 @@ import javax.swing.SwingConstants
 private val LOG = logger<ErrorTopicsTab>()
 
 /**
- * The Topics tab of the Errors handling page: each error-handling site in the current filter is classified by the model
+ * The Topics tab of the Constructs page: each construct site in the current filter is classified by the model
  * into a hierarchical topic with the shared topic pipeline, and shown with the shared topics card. Topics are kept per
  * site while its file text is unchanged, so filters and rescans keep what was classified.
  */
@@ -102,8 +102,8 @@ internal class ErrorTopicsTab(
             refresh = ::render,
         ),
         project = project,
-        labels = TopicsCardLabels("Error topics", "Error-handling sites grouped by how they handle which failure",
-            command = "Classify", closeText = "Remove error topics", entry = "site", entries = "sites"),
+        labels = TopicsCardLabels("Construct topics", "Construct sites grouped by their role and what they act on",
+            command = "Classify", closeText = "Remove construct topics", entry = "site", entries = "sites"),
         stickHeadersToBodyViewport = true,
     )
 
@@ -306,7 +306,7 @@ internal class ErrorTopicsTab(
             }
             try {
                 if (project == null) classify(null)
-                else withBackgroundProgress(project, "Classifying error-handling sites", cancellable = true) {
+                else withBackgroundProgress(project, "Classifying construct sites", cancellable = true) {
                     reportRawProgress { classify(it) }
                 }
             } catch (e: CancellationException) {

@@ -1,10 +1,22 @@
 package dev.insight.review.errors.go
 
+import com.goide.psi.GoBreakStatement
 import com.goide.psi.GoCallExpr
 import com.goide.psi.GoConditionalExpr
+import com.goide.psi.GoContinueStatement
+import com.goide.psi.GoDeferStatement
+import com.goide.psi.GoElseStatement
+import com.goide.psi.GoExprSwitchStatement
+import com.goide.psi.GoFallthroughStatement
 import com.goide.psi.GoFile
+import com.goide.psi.GoForStatement
+import com.goide.psi.GoGoStatement
+import com.goide.psi.GoGotoStatement
 import com.goide.psi.GoIfStatement
 import com.goide.psi.GoReferenceExpression
+import com.goide.psi.GoReturnStatement
+import com.goide.psi.GoSelectStatement
+import com.goide.psi.GoTypeSwitchStatement
 import com.goide.psi.GoVarDefinition
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.psi.PsiElement
@@ -32,13 +44,43 @@ class GoErrorHandlingSupport : ErrorHandlingLanguageSupport {
             override fun visitElement(element: PsiElement) {
                 ProgressManager.checkCanceled()
                 when (element) {
-                    is GoIfStatement -> inspectIf(element, lines, found, matchedConditionCalls)
+                    is GoIfStatement -> {
+                        inspectIf(element, lines, found, matchedConditionCalls)
+                        inspectCondition(element, lines, found)
+                    }
                     is GoCallExpr -> if (element !in matchedConditionCalls) inspectCall(element, lines, found)
+                    else -> inspectConstruct(element, lines, found)
                 }
                 super.visitElement(element)
             }
         })
         return found
+    }
+
+    /** Reports an `if` as a condition, except an `else if`, which belongs to the outermost `if` of its chain. */
+    private fun inspectCondition(ifStmt: GoIfStatement, lines: LineMapper, out: MutableList<ErrorHandlingRange>) {
+        if (ifStmt.parent is GoElseStatement) return
+        val label = if (ifStmt.elseStatement != null) "if / else" else "if"
+        out += errorRange(ifStmt, lines, ErrorHandlingKind.CONDITION, label)
+    }
+
+    /** Reports statements that map one-to-one onto a control-flow, resource, or concurrency construct. */
+    private fun inspectConstruct(element: PsiElement, lines: LineMapper, out: MutableList<ErrorHandlingRange>) {
+        val (kind, label) = when (element) {
+            is GoExprSwitchStatement -> ErrorHandlingKind.SWITCH to "switch"
+            is GoTypeSwitchStatement -> ErrorHandlingKind.SWITCH to "type switch"
+            is GoForStatement -> ErrorHandlingKind.LOOP to "for"
+            is GoReturnStatement -> ErrorHandlingKind.RETURN to "return"
+            is GoBreakStatement -> ErrorHandlingKind.JUMP to "break"
+            is GoContinueStatement -> ErrorHandlingKind.JUMP to "continue"
+            is GoGotoStatement -> ErrorHandlingKind.JUMP to "goto"
+            is GoFallthroughStatement -> ErrorHandlingKind.JUMP to "fallthrough"
+            is GoDeferStatement -> ErrorHandlingKind.RESOURCE_SCOPE to "defer"
+            is GoGoStatement -> ErrorHandlingKind.SPAWN_LOCK to "go"
+            is GoSelectStatement -> ErrorHandlingKind.SPAWN_LOCK to "select"
+            else -> return
+        }
+        out += errorRange(element, lines, kind, label)
     }
 
     private fun inspectIf(

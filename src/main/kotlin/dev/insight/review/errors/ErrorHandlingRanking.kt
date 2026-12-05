@@ -14,7 +14,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 
-/** One error-handling site as the Decisions API sees it; [id] is stable while the site and its file text are unchanged. */
+/** One construct site as the Decisions API sees it; [id] is stable while the site and its file text are unchanged. */
 data class RankCase(
     val id: String,
     val path: String,
@@ -61,7 +61,7 @@ fun buildRankCase(
 data class RankBatchResult(val scores: Map<String, Double>, val failures: Map<String, String>)
 
 /**
- * Ranks error-handling sites against a user question with one Noul per site. Each site goes into its own question's
+ * Ranks construct sites against a user question with one Noul per site. Each site goes into its own question's
  * instructions, [batchSize] sites per request, at most [parallelism] requests at a time. A failed request is reported
  * per case through [rank]'s callback, never as a "no".
  */
@@ -113,9 +113,11 @@ class ErrorHandlingRanker(
         private val STATE = JsonObject().apply {
             addProperty(
                 "about",
-                "Error-handling sites that static analysis found in the source files of a code review. Each question " +
-                    "shows one site: its file, the kind of construct, and its code with line numbers. Lines marked " +
-                    "with `>` are the site itself; the other lines are surrounding context.",
+                "Code construct sites (error handling, control flow, resources, concurrency) that static analysis " +
+                    "found in the source files of a code review. Each question shows one site: its file, the " +
+                    "construct kind and label (e.g. `Try / Catch: catch`, `Loop: for`), and its code with line " +
+                    "numbers. Judge the question against that construct and its context. Lines marked with `>` are " +
+                    "the site itself; the other lines are surrounding context.",
             )
         }
 

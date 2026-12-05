@@ -54,8 +54,8 @@ internal object PreferenceKeys {
         listOf(ReviewVocabulary.DIFF, ReviewVocabulary.CODE).map {
             KnownPreference(startPipelines(it.canvasTitle), "${it.canvasTitle} start pipelines",
                 "Remembered pipeline checkboxes on the ${it.canvasTitle} Start page")
-        } + KnownPreference(ERROR_HANDLING_IGNORE_PATTERNS, "Errors handling ignore patterns",
-            "Gitignore-style path ignore rules for the Errors handling view") +
+        } + KnownPreference(ERROR_HANDLING_IGNORE_PATTERNS, "Constructs ignore patterns",
+            "Gitignore-style path ignore rules for the Constructs view") +
             CONTROLS_SECTIONS.map {
                 KnownPreference(controlsKey(it.controls, it.id), it.label, "Whether the ${it.panel} is expanded")
             }

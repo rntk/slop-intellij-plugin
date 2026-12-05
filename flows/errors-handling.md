@@ -1,9 +1,10 @@
-# Errors handling flow
+# Constructs flow
 
-Errors handling helps readers explore error-related constructs found in a code or diff review. Occurrences can be filtered, grouped into topics, inspected in context, exported, or discussed in a focused chat.
+The Constructs view helps readers explore syntax constructs found in a code or diff review: error handling, control flow, resources, and concurrency. Readers choose which categories and kinds to focus on (error handling by default), then filter, group into topics, inspect in context, export, or discuss occurrences in a focused chat. Language support detects the kinds it can; other kinds stay empty.
 
 Entry points for further exploration:
 
-- [ErrorHandlingPage.kt](../src/main/kotlin/dev/insight/review/ui/ErrorHandlingPage.kt) — browsing and review actions
+- [ErrorHandlingPage.kt](../src/main/kotlin/dev/insight/review/ui/ErrorHandlingPage.kt) — browsing, kind selection, and review actions
+- [ErrorHandlingModel.kt](../src/main/kotlin/dev/insight/review/errors/ErrorHandlingModel.kt) — construct categories, kinds, and filtering
 - [ErrorHandlingAnalyzer.kt](../src/main/kotlin/dev/insight/review/errors/ErrorHandlingAnalyzer.kt) — finding occurrences
 - [ErrorHandlingTopics.kt](../src/main/kotlin/dev/insight/review/errors/ErrorHandlingTopics.kt) — grouping occurrences

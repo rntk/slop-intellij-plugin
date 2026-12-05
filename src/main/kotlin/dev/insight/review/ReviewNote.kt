@@ -30,7 +30,7 @@ internal sealed interface CanvasTabKey {
     data object Charts : CanvasTabKey
     /** Markdown and text report viewer with smart clickable project paths and context picker support. */
     data object ReportViewer : CanvasTabKey
-    /** Deterministic PSI scan of error-handling constructs across files in scope. */
+    /** Deterministic PSI scan of code constructs (error handling, control flow, resources, concurrency) across files in scope. */
     data object ErrorHandling : CanvasTabKey
     data object FileView : CanvasTabKey
     data object SymbolFlow : CanvasTabKey

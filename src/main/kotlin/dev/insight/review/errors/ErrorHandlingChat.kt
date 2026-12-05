@@ -22,7 +22,7 @@ private const val ERROR_CHAT_MAX_FILE_OCCURRENCES = 60
 internal fun formatErrorLineSpan(range: ErrorHandlingRange): String =
     if (range.startLine == range.endLine) "L${range.startLine}" else "L${range.startLine}–${range.endLine}"
 
-/** Target scope for an Errors handling chat: either a whole file or one error-handling occurrence. */
+/** Target scope for a Constructs chat: either a whole file or one construct occurrence. */
 internal sealed interface ErrorChatScope {
     val file: FileErrorHandling
     val key: String
@@ -39,7 +39,7 @@ internal sealed interface ErrorChatScope {
     }
 }
 
-/** Snapshot context captured for one Errors handling chat turn. */
+/** Snapshot context captured for one Constructs chat turn. */
 internal data class ErrorChatTarget(
     val scope: ErrorChatScope,
     val source: ReviewSource?,
@@ -47,7 +47,7 @@ internal data class ErrorChatTarget(
 )
 
 /**
- * Builds the system prompt for an Errors handling chat turn, pinning file metadata, detected error-handling
+ * Builds the system prompt for a Constructs chat turn, pinning file metadata, detected construct
  * occurrence(s), and bounded numbered source lines with hints to use `read_file` for additional context.
  */
 internal fun errorHandlingChatPrompt(
@@ -72,7 +72,7 @@ private fun StringBuilder.appendOccurrencePrompt(
     val normalized = errorSourceText(source, range.side)?.normalizeLineEndings()
     val allLines = normalized?.splitLines()
 
-    append("scope: error-handling occurrence\n")
+    append("scope: construct occurrence\n")
     append("path: ").append(file.path).append('\n')
     append("review_mode: ").append(if (isDiff) "diff" else "code review").append('\n')
     append("construct: ").append(range.kind.label).append(": ").append(range.label).append('\n')
@@ -164,7 +164,7 @@ private fun StringBuilder.appendFilePrompt(
     append("path: ").append(file.path).append('\n')
     append("review_mode: ").append(if (isDiff) "diff" else "code review").append('\n')
     if (allLines != null) append("file_lines: ").append(allLines.size).append('\n')
-    append("error_handling_occurrences (").append(file.ranges.size).append("):\n")
+    append("construct_occurrences (").append(file.ranges.size).append("):\n")
     file.ranges.take(ERROR_CHAT_MAX_FILE_OCCURRENCES).forEach { r ->
         append("- ").append(formatOccurrenceEntry(r, isDiff)).append('\n')
     }
@@ -250,13 +250,13 @@ private fun String.splitLines(): List<String> {
     return if (endsWith('\n') && raw.lastOrNull()?.isEmpty() == true) raw.dropLast(1) else raw
 }
 
-/** Opening notice shown in a new Errors handling chat for [scope]. */
+/** Opening notice shown in a new Constructs chat for [scope]. */
 internal fun errorChatWelcome(scope: ErrorChatScope): String = when (scope) {
     is ErrorChatScope.Occurrence ->
         "Ask about ${scope.range.kind.label} (${scope.range.label}) at ${scope.file.path}:${formatErrorLineSpan(scope.range)}. " +
             "Its snippet and file metadata are in context, and project files are read when needed."
     is ErrorChatScope.File ->
-        "Ask about error handling in ${scope.file.path}. " +
+        "Ask about the detected constructs in ${scope.file.path}. " +
             "Its source and detected occurrences are in context, and other project files are read when needed."
 }
 
@@ -265,20 +265,20 @@ internal fun errorChatText(scope: ErrorChatScope): WallChatText = when (scope) {
     is ErrorChatScope.Occurrence -> WallChatText(
         title = "Chat · ${scope.subject}",
         titleTooltip = "Ask about ${scope.range.kind.label} at ${scope.file.path}:${formatErrorLineSpan(scope.range)}; project files are read when needed",
-        placeholder = "Ask about this error-handling block… (Enter sends)",
+        placeholder = "Ask about this ${scope.range.kind.label} occurrence… (Enter sends)",
         historyTooltip = "Earlier chats about this occurrence",
         newChatTooltip = "Start an independent chat about this occurrence; earlier chats stay in the list",
     )
     is ErrorChatScope.File -> WallChatText(
         title = "Chat · ${scope.subject}",
-        titleTooltip = "Ask about error handling in ${scope.file.path}; project files are read when needed",
-        placeholder = "Ask about error handling in this file… (Enter sends)",
+        titleTooltip = "Ask about the detected constructs in ${scope.file.path}; project files are read when needed",
+        placeholder = "Ask about the constructs in this file… (Enter sends)",
         historyTooltip = "Earlier chats about this file",
         newChatTooltip = "Start an independent chat about this file; earlier chats stay in the list",
     )
 }
 
-/** Creates the [ChatBackend] for one turn of an Errors handling chat. */
+/** Creates the [ChatBackend] for one turn of a Constructs chat. */
 internal fun errorHandlingChatBackend(
     target: ErrorChatTarget,
     complete: CompletionFn,

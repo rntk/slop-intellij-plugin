@@ -73,7 +73,7 @@ abstract class ReviewTabState<S : ReviewSource> internal constructor(
     /** Whether the Report viewer page is on the canvas. */
     var reportViewerVisible = false
         private set
-    /** Whether the Errors handling page is on the canvas. */
+    /** Whether the Constructs page is on the canvas. */
     var errorHandlingVisible = false
         private set
     var topics = ReviewTopics(emptyList())

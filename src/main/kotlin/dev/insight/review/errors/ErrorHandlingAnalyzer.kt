@@ -15,7 +15,7 @@ import dev.insight.review.ui.LineSide
 import dev.insight.review.ui.patchLines
 
 /**
- * Deterministic PSI-based scanner for error-handling constructs across Code Review and Diff Review files.
+ * Deterministic PSI-based scanner for code constructs (error handling, control flow, resources, concurrency) across Code Review and Diff Review files.
  * Each file is parsed/read inside its own `smartReadAction` so write actions never stall.
  */
 internal class ErrorHandlingAnalyzer(private val project: Project) {
@@ -134,6 +134,6 @@ internal class ErrorHandlingAnalyzer(private val project: Project) {
 
     companion object {
         const val MAX_TEXT = 1_000_000
-        const val UNSUPPORTED_LANGUAGE_REASON = "No error-handling analysis for this language"
+        const val UNSUPPORTED_LANGUAGE_REASON = "No construct analysis for this language"
     }
 }

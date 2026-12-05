@@ -107,7 +107,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
         val tab = DiffReviewTab(project, null, { emptyList() }, {})
         val manager = FileEditorManager.getInstance(project)
         try {
-            assertEquals(listOf("Diff", "Summaries", "Hierarchy", "Document", "Topics", "Grouping", "Charts", "Errors handling", "Diffs wall", "Words", "Metrics", "Moves", "Walkthrough", "Report viewer",
+            assertEquals(listOf("Diff", "Summaries", "Hierarchy", "Document", "Topics", "Grouping", "Charts", "Constructs", "Diffs wall", "Words", "Metrics", "Moves", "Walkthrough", "Report viewer",
                 "Open chat"), tab.tileGrid.tiles.map { it.title })
             assertFalse("No files, nothing to open", viewsEnabled(tab))
             assertTrue("The Report viewer needs no files", reportViewerEnabled(tab))
@@ -1081,7 +1081,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             assertEquals("All changes", tabs.selectedInfo!!.text)
             assertVisibleHeader(hub, tabs, tabs.selectedInfo!!)
             val first = tabs.selectedInfo!!.component as DiffReviewTab
-            assertEquals(listOf("Summaries", "Hierarchy", "Document", "Topics", "Grouping", "Charts", "Errors handling", "Diffs wall", "Words", "Metrics", "Moves", "Walkthrough", "Report viewer"), viewLabels(first))
+            assertEquals(listOf("Summaries", "Hierarchy", "Document", "Topics", "Grouping", "Charts", "Constructs", "Diffs wall", "Words", "Metrics", "Moves", "Walkthrough", "Report viewer"), viewLabels(first))
             assertTrue(descendants(first).any { it === first.tileGrid })
             assertTrue(descendants(first).none { it is JComboBox<*> })
             assertTrue(descendants(first).none { it is JButton && it.text in viewLabels(first) })

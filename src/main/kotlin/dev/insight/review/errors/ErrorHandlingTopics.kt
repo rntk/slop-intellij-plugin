@@ -17,7 +17,7 @@ import dev.insight.review.TopicEvidence
 import dev.insight.review.buildSummaryTree
 
 /**
- * One error-handling site presented as a review source, so the shared topic pipeline and topic views classify and show
+ * One construct site presented as a review source, so the shared topic pipeline and topic views classify and show
  * sites instead of files. [path] names the file and line span, unique within a report; [text] is the site with a few
  * lines around it.
  */
@@ -130,7 +130,7 @@ internal fun errorTopicReason(answer: JsonObject): String? = answer.get("reason"
 
 /** Summaries for [sites] whose only texts are the reasons the classification gave, keyed by site path. */
 internal fun errorTopicReasons(sites: List<ReviewSource>, reasons: Map<String, String>): ReviewSummaries {
-    val tree = buildSummaryTree(sites, rootLabel = "Error handling")
+    val tree = buildSummaryTree(sites, rootLabel = "Constructs")
     val texts = tree.nodes.filter { it.kind == SummaryKind.FILE }.mapNotNull { node ->
         reasons[node.path]?.let { node.id to Summary(listOf(SummarySegment(it))) }
     }.toMap()

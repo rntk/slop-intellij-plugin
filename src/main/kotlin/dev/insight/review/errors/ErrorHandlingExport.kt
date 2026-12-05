@@ -4,18 +4,18 @@ import com.google.gson.GsonBuilder
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 
-/** Supported formats for exporting the currently filtered list of error-handling locations. */
+/** Supported formats for exporting the currently filtered list of construct locations. */
 enum class ErrorHandlingExportFormat(
     val label: String,
     val extension: String,
     val defaultFileName: String,
 ) {
-    MARKDOWN("Markdown", "md", "error-handling-locations.md"),
-    PATHS_AND_LINES("Paths & lines", "txt", "error-handling-locations.txt"),
-    JSON("JSON", "json", "error-handling-locations.json"),
+    MARKDOWN("Markdown", "md", "construct-locations.md"),
+    PATHS_AND_LINES("Paths & lines", "txt", "construct-locations.txt"),
+    JSON("JSON", "json", "construct-locations.json"),
 }
 
-/** One error-handling occurrence included in an export. */
+/** One construct occurrence included in an export. */
 data class ErrorExportEntry(
     val file: FileErrorHandling,
     val range: ErrorHandlingRange,
@@ -24,7 +24,8 @@ data class ErrorExportEntry(
 
 /** Active filters and view context attached to an export. */
 data class ErrorExportContext(
-    val kind: ErrorHandlingKind? = null,
+    /** Selected construct kinds; null when no kind filter applies. */
+    val kinds: Set<ErrorHandlingKind>? = null,
     val changedOnly: Boolean = false,
     val isDiff: Boolean = false,
     val ignorePatterns: List<String> = emptyList(),
@@ -45,7 +46,7 @@ fun suggestedExportFileName(format: ErrorHandlingExportFormat, topicLabel: Strin
         .replace(Regex("[^a-z0-9._-]+"), "-")
         .trim('-')
         .ifEmpty { "locations" }
-    return "error-handling-$slug.${format.extension}"
+    return "construct-$slug.${format.extension}"
 }
 
 /** Formats [entries] and [context] in [format] for clipboard copy or file export. */
@@ -74,10 +75,10 @@ private fun formatMarkdown(entries: List<ErrorExportEntry>, context: ErrorExport
     val topicPart = if (context.topicLabel != null) " — ${context.topicLabel}" else ""
     val occurrenceWord = if (count == 1) "occurrence" else "occurrences"
     val fileWord = if (fileCount == 1) "file" else "files"
-    lines += "# Error-handling locations$topicPart ($count $occurrenceWord in $fileCount $fileWord)"
+    lines += "# Construct locations$topicPart ($count $occurrenceWord in $fileCount $fileWord)"
 
     val metadata = mutableListOf<String>()
-    context.kind?.let { metadata += "- Kind: ${it.label}" }
+    selectedKindLabels(context.kinds)?.let { metadata += "- Kinds: ${it.joinToString(", ").ifEmpty { "none" }}" }
     if (context.changedOnly) metadata += "- Scope: Changed lines only"
     if (context.ignorePatterns.isNotEmpty()) {
         metadata += "- Ignored: ${context.ignorePatterns.joinToString(", ") { "`$it`" }}"
@@ -143,7 +144,11 @@ private fun formatJson(entries: List<ErrorExportEntry>, context: ErrorExportCont
     context.topicLabel?.let { root.addProperty("topic", it) }
 
     val filters = JsonObject()
-    context.kind?.let { filters.addProperty("kind", it.name) }
+    context.kinds?.takeUnless { it.containsAll(ErrorHandlingKind.entries) }?.let { kinds ->
+        val kindArray = JsonArray()
+        ErrorHandlingKind.entries.filter { it in kinds }.forEach { kindArray.add(it.name) }
+        filters.add("kinds", kindArray)
+    }
     if (context.changedOnly) filters.addProperty("changedOnly", true)
     if (context.ignorePatterns.isNotEmpty()) {
         val ignoredArray = JsonArray()

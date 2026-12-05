@@ -550,7 +550,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
     private var errorHandlingRunningRevision = -1
     private var errorHandlingResult: ErrorHandlingResult? = null
 
-    /** Puts the Errors handling page on the canvas, scans the files in scope with PSI, and focuses it. */
+    /** Puts the Constructs page on the canvas, scans the files in scope with PSI, and focuses it. */
     fun openErrorHandling() {
         state.showErrorHandling()
         analyzeErrorHandling()
@@ -569,7 +569,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         errorHandlingJob = scope.launch {
             val result = try {
                 ErrorHandlingResult.Ready(
-                    withBackgroundProgress(project, "Scanning error handling") {
+                    withBackgroundProgress(project, "Scanning constructs") {
                         withContext(Dispatchers.Default) {
                             val job = currentCoroutineContext().job
                             ErrorHandlingAnalyzer(project).analyze(files) {
@@ -580,10 +580,10 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
                 )
             } catch (e: CancellationException) {
                 currentCoroutineContext().ensureActive()
-                ErrorHandlingResult.Failed("Error-handling scan cancelled.")
+                ErrorHandlingResult.Failed("Construct scan cancelled.")
             } catch (e: Throwable) {
                 if (e is com.intellij.openapi.diagnostic.ControlFlowException || e is VirtualMachineError) throw e
-                logger<ReviewTab<*, *>>().warn("Error-handling analysis failed", e)
+                logger<ReviewTab<*, *>>().warn("Construct analysis failed", e)
                 ErrorHandlingResult.Failed(e.message ?: e.javaClass.simpleName)
             }
             if (disposed) return@launch

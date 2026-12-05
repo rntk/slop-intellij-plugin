@@ -36,16 +36,16 @@ class ErrorHandlingExportTest {
     }
 
     @Test fun `suggestedExportFileName returns default and slugified topic names`() {
-        assertEquals("error-handling-locations.md", suggestedExportFileName(ErrorHandlingExportFormat.MARKDOWN))
-        assertEquals("error-handling-locations.txt", suggestedExportFileName(ErrorHandlingExportFormat.PATHS_AND_LINES))
-        assertEquals("error-handling-locations.json", suggestedExportFileName(ErrorHandlingExportFormat.JSON))
+        assertEquals("construct-locations.md", suggestedExportFileName(ErrorHandlingExportFormat.MARKDOWN))
+        assertEquals("construct-locations.txt", suggestedExportFileName(ErrorHandlingExportFormat.PATHS_AND_LINES))
+        assertEquals("construct-locations.json", suggestedExportFileName(ErrorHandlingExportFormat.JSON))
 
         assertEquals(
-            "error-handling-log-and-continue-i-o.md",
+            "construct-log-and-continue-i-o.md",
             suggestedExportFileName(ErrorHandlingExportFormat.MARKDOWN, "Log and continue > I/O"),
         )
         assertEquals(
-            "error-handling-locations.json",
+            "construct-locations.json",
             suggestedExportFileName(ErrorHandlingExportFormat.JSON, "   ///   "),
         )
     }
@@ -69,7 +69,7 @@ class ErrorHandlingExportTest {
             sampleEntries(),
             ErrorHandlingExportFormat.MARKDOWN,
             ErrorExportContext(
-                kind = ErrorHandlingKind.TRY_CATCH,
+                kinds = setOf(ErrorHandlingKind.TRY_CATCH, ErrorHandlingKind.LOOP),
                 changedOnly = true,
                 isDiff = true,
                 ignorePatterns = listOf("test/", "*Test.kt"),
@@ -77,9 +77,9 @@ class ErrorHandlingExportTest {
             ),
         )
         val expected = """
-            # Error-handling locations — Swallowed > I/O (3 occurrences in 2 files)
+            # Construct locations — Swallowed > I/O (3 occurrences in 2 files)
 
-            - Kind: Try / Catch
+            - Kinds: Try / Catch, Loop
             - Scope: Changed lines only
             - Ignored: `test/`, `*Test.kt`
 
@@ -109,7 +109,7 @@ class ErrorHandlingExportTest {
             ),
         )
         val expected = """
-            # Error-handling locations (2 occurrences in 2 files)
+            # Construct locations (2 occurrences in 2 files)
 
             - Question: "Is the exception ignored?" (threshold ≥ 70%, ranked by score)
 
@@ -121,10 +121,10 @@ class ErrorHandlingExportTest {
         val emptyOut = formatErrorExport(
             emptyList(),
             ErrorHandlingExportFormat.MARKDOWN,
-            ErrorExportContext(kind = ErrorHandlingKind.TRY_CATCH),
+            ErrorExportContext(kinds = setOf(ErrorHandlingKind.TRY_CATCH)),
         )
         assertEquals(
-            "# Error-handling locations (0 occurrences in 0 files)\n\n- Kind: Try / Catch",
+            "# Construct locations (0 occurrences in 0 files)\n\n- Kinds: Try / Catch",
             emptyOut,
         )
     }
@@ -134,7 +134,7 @@ class ErrorHandlingExportTest {
             sampleEntries(),
             ErrorHandlingExportFormat.JSON,
             ErrorExportContext(
-                kind = ErrorHandlingKind.TRY_CATCH,
+                kinds = setOf(ErrorHandlingKind.TRY_CATCH, ErrorHandlingKind.LOOP),
                 changedOnly = true,
                 isDiff = true,
                 ignorePatterns = listOf("test/"),
@@ -150,7 +150,7 @@ class ErrorHandlingExportTest {
         assertEquals("Log > I/O", root["topic"].asString)
 
         val filters = root["filters"].asJsonObject
-        assertEquals("TRY_CATCH", filters["kind"].asString)
+        assertEquals(listOf("TRY_CATCH", "LOOP"), filters["kinds"].asJsonArray.map { it.asString })
         assertTrue(filters["changedOnly"].asBoolean)
         assertEquals(listOf("test/"), filters["ignorePatterns"].asJsonArray.map { it.asString })
         assertEquals("Is it ignored?", filters["question"].asString)

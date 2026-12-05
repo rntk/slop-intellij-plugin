@@ -39,7 +39,7 @@ class ErrorHandlingChatTest {
 
     @Test fun `occurrence prompt includes metadata, file head, marked snippet, other occurrences, and read_file hint`() {
         val prompt = errorHandlingChatPrompt(ErrorChatTarget(ErrorChatScope.Occurrence(file, firstRange), source, isDiff = false))
-        assertTrue(prompt.contains("scope: error-handling occurrence"))
+        assertTrue(prompt.contains("scope: construct occurrence"))
         assertTrue(prompt.contains("path: src/demo/Service.kt"))
         assertTrue(prompt.contains("review_mode: code review"))
         assertTrue(prompt.contains("construct: Try / Catch: catch (IOException)"))
@@ -88,7 +88,7 @@ class ErrorHandlingChatTest {
     @Test fun `file prompt pins full file when within budget and truncates with continuation hint when larger`() {
         val fullPrompt = errorHandlingChatPrompt(ErrorChatTarget(ErrorChatScope.File(file), source, isDiff = false))
         assertTrue(fullPrompt.contains("scope: file"))
-        assertTrue(fullPrompt.contains("error_handling_occurrences (2):"))
+        assertTrue(fullPrompt.contains("construct_occurrences (2):"))
         assertTrue(fullPrompt.contains("Source (lines 1-120 of 120):"))
         assertFalse(fullPrompt.contains("Source continues at line"))
 
