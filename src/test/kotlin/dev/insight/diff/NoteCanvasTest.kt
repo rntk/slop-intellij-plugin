@@ -7,6 +7,8 @@ import dev.insight.review.SummarySegment
 import dev.insight.review.Summary
 import dev.insight.review.summarize
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.util.ui.UIUtil
+import dev.insight.review.CanvasTabKey
 import dev.insight.review.ExplainResult
 import dev.insight.review.ReviewNote
 import dev.insight.review.ReviewSourceBlock
@@ -28,6 +30,7 @@ import java.awt.Point
 import java.awt.event.MouseEvent
 import javax.swing.JComponent
 import javax.swing.JLabel
+import javax.swing.JScrollPane
 import kotlinx.coroutines.Job
 import dev.insight.review.ui.CanvasState
 import dev.insight.review.ui.ChangeFlowDiagram
@@ -62,6 +65,46 @@ import dev.insight.review.ui.selectTopicsMode
 
 class NoteCanvasTest : BasePlatformTestCase() {
     private val note = ReviewNote(listOf("src/a.kt"), "A short explanation.")
+
+    fun testFileViewRestoresHorizontalScrollAfterDeferredRebuilds() {
+        val file = ReviewFile("src/a.kt", "/repo/src/a.kt", null, "modified", "@@ -1 +1 @@\n-old\n+new\n", "1")
+        val files = listOf(file)
+        val summaries = ReviewSummaries(buildSummaryTree(files))
+        val fileView = FileViewCard(file, null, "Wide content ".repeat(200), ReviewTopics(files), summaries, canRun = false)
+        var visible = true
+        val canvas = NoteCanvas({}, {}).apply {
+            setSize(1200, 800)
+            isPageVisible = { it != CanvasTabKey.FileView || visible }
+        }
+        fun fileScroll() = descendants(canvas).filterIsInstance<JScrollPane>().single {
+            (it.viewport.view as? Container)?.components?.any { child -> child.name == "file-view-status" } == true
+        }
+        fun layoutCanvas() {
+            layoutTree(canvas)
+            UIUtil.dispatchAllInvocationEvents()
+        }
+        try {
+            val state = CanvasState(fileView = fileView)
+            canvas.showNotes(state)
+            layoutCanvas()
+            fileScroll().horizontalScrollBar.value = 180
+            assertEquals(180, fileScroll().viewport.viewPosition.x)
+
+            visible = false
+            repeat(2) {
+                canvas.showNotes(state)
+                layoutCanvas()
+                assertTrue(descendants(canvas).none { it.name == "file-view-status" })
+            }
+
+            visible = true
+            canvas.selectPage(CanvasTabKey.FileView)
+            layoutCanvas()
+            assertEquals(180, fileScroll().viewport.viewPosition.x)
+        } finally {
+            canvas.dispose()
+        }
+    }
 
     // Tree renders claim occurrences; its branch and diff interactions are covered by SummaryTreeViewTest.
     fun testPartialCardUpdatesPreserveMetricsAndTheirScopeInputs() {

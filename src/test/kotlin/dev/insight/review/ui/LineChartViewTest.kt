@@ -23,6 +23,8 @@ import dev.insight.context.defaultScopeIndex
 import dev.insight.diff.DiffFileEditor
 import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
+import dev.insight.review.CanvasTabKey
+import dev.insight.review.ChartSearchResult
 import dev.insight.review.ReviewSource
 import dev.insight.review.ChartPathSearch
 import com.intellij.ui.components.JBTextField
@@ -45,6 +47,7 @@ import javax.swing.JMenuItem
 import javax.swing.JToggleButton
 import javax.swing.SwingUtilities
 import javax.swing.text.StyleConstants
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -498,6 +501,39 @@ class LineChartViewTest : BasePlatformTestCase() {
             assertEquals(initialTabCount + 1, tabs().tabCount)
             assertEquals("Search: user interface", tabs().getTitleAt(initialTabCount))
             assertEquals(initialTitle, selectedTitle())
+        } finally {
+            scope.cancel()
+            canvas.dispose()
+        }
+    }
+
+    fun testSearchRejectsAnOldRevisionWhileChartsAreHidden() {
+        val file = CodeFile("src/a.kt", "/repo/src/a.kt", "one\ntwo\n")
+        val charts = ChartsCard(ReviewSummaries(buildSummaryTree(listOf(file))), revision = 1)
+        val response = CompletableDeferred<Completion>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
+        var visible = true
+        val canvas = NoteCanvas({}, {}, vocabulary = ReviewVocabulary.CODE, summaryActions = SummaryCanvasActions(
+            chartSearch = ChartSearchActions(scope) {
+                { ChartPathSearch({ response.await() }, emptyList(), "files in scope") }
+            })).apply { isPageVisible = { visible } }
+        try {
+            canvas.chartsView.searchResult = ChartSearchResult("previous", listOf(file.path), setOf(file.path), charts.revision)
+            canvas.showNotes(CanvasState(charts = charts))
+            val components = descendants(canvas)
+            components.filterIsInstance<JBTextField>().single { it.name == "charts-search-field" }.text = "handlers"
+            components.filterIsInstance<JButton>().single { it.name == "charts-search-send" }.doClick()
+            assertTrue(canvas.chartsView.searchRunning)
+
+            visible = false
+            canvas.showNotes(CanvasState(charts = charts.copy(revision = 2)))
+            response.complete(Completion("""{"paths": ["src/a.kt"]}"""))
+            PlatformTestUtil.waitWithEventsDispatching("Search finishes", { !canvas.chartsView.searchRunning }, 30)
+            assertNull(canvas.chartsView.searchResult)
+
+            visible = true
+            canvas.selectPage(CanvasTabKey.Charts)
+            assertEquals("The review changed during the search. Send again to search the current files.", canvas.chartsView.searchStatus)
         } finally {
             scope.cancel()
             canvas.dispose()

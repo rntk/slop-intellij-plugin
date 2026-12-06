@@ -50,6 +50,7 @@ internal data class SummariesCanvasActions(
     val openLines: (SummaryNode, LineTrace) -> Unit,
     val toggleReviewed: (SummaryNode, Boolean) -> Unit,
     val replace: (CanvasTabKey, JPanel) -> Unit,
+    val refresh: (CanvasTabKey) -> Unit = {},
     val rebuildPages: () -> Unit,
     val focus: (CanvasTabKey) -> Unit,
     val restyleReview: (CanvasTabKey) -> Unit,
@@ -701,7 +702,10 @@ internal class SummariesCanvasCards(
             summarySession.stopVersions()
         } else {
             summarySession.retain(content.summaries.tree)
-            summaryTabs().forEach { it.view.update(content.summaries.tree); it.trace.retain(reading(it)!!) }
+            summaryTabs().forEach {
+                it.view.update(content.summaries.tree)
+                if (it.view.tracing != null) it.trace.retain(reading(it)!!)
+            }
         }
     }
 
@@ -709,9 +713,19 @@ internal class SummariesCanvasCards(
         summaryTabs().map { it.key to summariesCard(it, content) }
     }.orEmpty()
 
+    fun tabKeys(): List<CanvasTabKey> = summaryTabs().map { it.key }
+
     fun card(key: CanvasTabKey): JPanel? = summaryTab(key)?.let { tab -> summaries?.let { summariesCard(tab, it) } }
     fun scrollTo(key: CanvasTabKey, y: Int) { summaryTab(key)?.scroll = y }
     fun refreshAll() { summaryTabs().forEach { refreshSummaries(it) } }
+
+    fun rebuildAndReplace(key: CanvasTabKey) {
+        val tab = summaryTab(key) ?: return
+        val content = summaries ?: return
+        val typing = tab.searchField.textEditor.isFocusOwner
+        actions.replace(tab.key, summariesCard(tab, content))
+        if (typing) tab.searchField.textEditor.requestFocusInWindow()
+    }
 
     fun generationChanged(version: ContextSummaryVersion?) {
         if (version == null) refreshAll()
@@ -745,10 +759,7 @@ internal class SummariesCanvasCards(
     private fun searchPath(tab: SummariesTab): List<String> = tab.view.crumbs.map { it.query }
 
     private fun refreshSummaries(tab: SummariesTab) {
-        val content = summaries ?: return
-        val typing = tab.searchField.textEditor.isFocusOwner
-        actions.replace(tab.key, summariesCard(tab, content))
-        if (typing) tab.searchField.textEditor.requestFocusInWindow()
+        actions.refresh(tab.key)
     }
 
     private fun disposeTab(tab: SummariesTab) {

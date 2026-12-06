@@ -896,8 +896,8 @@ internal class DiffReviewTab(
             (paths?.sorted()?.joinToString("\n") ?: "Follows all files in the selected diff.")
     }
 
-    override fun summariesChanged(snapshot: ReviewSummarySnapshot) {
-        super.summariesChanged(snapshot)
+    override fun summariesChanged(snapshot: ReviewSummarySnapshot, refreshTileStats: Boolean) {
+        super.summariesChanged(snapshot, refreshTileStats)
         diffCards.updateWallSummaries(snapshot.files)
         diffCards.updateWalkthroughSummaries(snapshot.files)
     }

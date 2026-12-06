@@ -8,6 +8,7 @@ import java.awt.Dimension
 import java.awt.Font
 import javax.swing.JTextPane
 import javax.swing.text.AbstractDocument
+import javax.swing.text.DefaultCaret
 import javax.swing.text.LabelView
 import javax.swing.text.SimpleAttributeSet
 import javax.swing.text.StyleConstants
@@ -95,6 +96,8 @@ internal class WrappedSummaryText(
         isOpaque = false
         border = null
         putClientProperty("caretWidth", 0)
+        // Setting text must never scroll an enclosing viewport to bring an off-screen note into view.
+        (caret as? DefaultCaret)?.updatePolicy = DefaultCaret.NEVER_UPDATE
         if (breakLongWords) editorKit = object : StyledEditorKit() {
             override fun getViewFactory(): ViewFactory {
                 val standard = super.getViewFactory()
@@ -116,7 +119,7 @@ internal class WrappedSummaryText(
             StyleConstants.setFontSize(attributes, (baseFont.size2D * scale).roundToInt().coerceAtLeast(1))
             styledDocument.setCharacterAttributes(word.start, word.end - word.start, attributes, false)
         }
-        caretPosition = 0
+        if (caretPosition != 0) caretPosition = 0
     }
 
     override fun getPreferredSize(): Dimension {

@@ -201,8 +201,7 @@ internal class ChartsCanvasCard(
     private val chartsContent = MutableStateFlow<ChartsCard?>(null)
     private var currentTreeBoard: TreeBoardPanel? = null
     fun refreshViewed() { currentTreeBoard?.refreshViewed() }
-    /** The review revision of the last built card; a search of another revision is stale. */
-    private var searchRevision = 0
+    private var renderedRevision = 0
 
     fun update(content: ChartsCard?) {
         chartsContent.value = content
@@ -224,8 +223,8 @@ internal class ChartsCanvasCard(
         preview = null
         activeSymbolKey = null
         val diff = vocabulary == ReviewVocabulary.DIFF
-        if (searchRevision != content.revision) resetTreeSelections()
-        searchRevision = content.revision
+        if (renderedRevision != content.revision) resetTreeSelections()
+        renderedRevision = content.revision
         val (chartType, metrics, metric) = presentation.page(content.tree.files, content.revision)
         val radar = chartType == ChartType.RADAR
         val circles = chartType == ChartType.CIRCLES
@@ -770,7 +769,7 @@ internal class ChartsCanvasCard(
         actions.scope.launch {
             try {
                 val paths = withContext(Dispatchers.IO) { start().find(query) }
-                presentation.searchFinished(query, paths, files, revision, searchRevision)
+                presentation.searchFinished(query, paths, files, revision, chartsContent.value?.revision)
             } catch (e: Exception) {
                 if (e is CancellationException || e is ControlFlowException) throw e
                 LOG.warn("Charts search failed", e)

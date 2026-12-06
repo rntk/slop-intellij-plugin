@@ -118,7 +118,7 @@ internal class TopicsCanvasCard(
             review.stop()
             trace.stop()
             syntaxHighlights.clear()
-        } else trace.retain(content.reading)
+        } else if (view.tracing != null) trace.retain(content.reading)
     }
 
     fun syncReview() { content?.reading?.let(review::sync) }

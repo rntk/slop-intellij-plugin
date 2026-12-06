@@ -1,6 +1,7 @@
 package dev.insight.review.ui
 
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.ui.JBColor
@@ -36,6 +37,7 @@ import java.awt.Container
 import java.awt.Dimension
 import java.awt.FlowLayout
 import java.awt.Point
+import java.awt.event.HierarchyEvent
 import java.awt.geom.Point2D
 import java.awt.Rectangle
 import javax.swing.*
@@ -75,13 +77,26 @@ internal class NoteCanvas(
     internal fun editorPage(key: CanvasTabKey): JPanel = editorPages.getOrPut(key) {
         JPanel(BorderLayout()).also { page ->
             ReviewCodeNavigation.useContext(page) { embeddedReviewContext(it) }
+            page.addHierarchyListener { event ->
+                if ((event.changeFlags and HierarchyEvent.SHOWING_CHANGED.toLong()) != 0L && page.isShowing) {
+                    flushDirtyCard(key)
+                }
+            }
         }
     }
     internal fun pageTitle(key: CanvasTabKey) = tabTitle(key)
-    internal fun selectPage(key: CanvasTabKey) { pages[key]?.let { tabs.selectedComponent = it } }
+    internal fun selectPage(key: CanvasTabKey) {
+        pages[key]?.let { tabs.selectedComponent = it }
+        flushDirtyCard(key)
+    }
     private val pages = mutableMapOf<CanvasTabKey, JScrollPane>()
     private val cards = mutableMapOf<CanvasTabKey, JPanel>()
     private val stickyTargets = mutableMapOf<CanvasTabKey, JComponent>()
+    private val dirtyCards = mutableSetOf<CanvasTabKey>()
+    private val pendingBodyScrolls = mutableMapOf<CanvasTabKey, Point>()
+    internal var isPageVisible: (CanvasTabKey) -> Boolean = { key ->
+        project == null || ApplicationManager.getApplication()?.isUnitTestMode == true || editorPages[key]?.isShowing == true
+    }
 
     private var state = CanvasState()
     private val notes: List<ReviewNote> get() = state.notes
@@ -127,7 +142,7 @@ internal class NoteCanvas(
     private val summariesCardBuilder: SummariesCanvasCards = SummariesCanvasCards(vocabulary, reviewed, sourceActions, summaryActions,
         summarySession, SummariesCanvasActions(
             open = open, openNode = openSummaryNode, showNode = showSummaryNode, openLines = openSummaryLines,
-            toggleReviewed = ::toggleReviewed, replace = ::replaceSummaryCard, rebuildPages = { showNotes(state) },
+            toggleReviewed = ::toggleReviewed, replace = ::replaceSummaryCard, refresh = ::refreshCard, rebuildPages = { showNotes(state) },
             focus = ::focusCard, restyleReview = ::restyleReview, refreshTopics = { refreshTopics(); refreshGrouping() },
             documentZoom = { documentZoom }, zoomControls = ::documentZoomControls, installWheelZoom = ::installDocumentWheelZoom,
             requestInstructions = { node, recursive, destination -> requestResummaryInstructions(node, recursive, destination) },
@@ -210,6 +225,7 @@ internal class NoteCanvas(
     }
 
     private fun restyleReview(key: CanvasTabKey) {
+        if (key in dirtyCards) return
         val card = cards[key] ?: return
         descendantsOf(card).forEach { (it as? JComponent)?.let(::updateReviewPresentation) }
     }
@@ -274,6 +290,8 @@ internal class NoteCanvas(
         stopDocumentMotion()
         if (state.topics == null) summarySession.stopTopics(CanvasTabKey.Topics)
         if (state.grouping == null) summarySession.stopTopics(CanvasTabKey.Grouping)
+        val sameFile = state.fileView?.file?.path == fileView?.file?.path
+        if (!sameFile) pendingBodyScrolls.remove(CanvasTabKey.FileView)
         fileViewCardBuilder.update(state.fileView)
         this.state = state
         extension?.update()
@@ -285,28 +303,37 @@ internal class NoteCanvas(
         reportViewerCardBuilder.update(reportViewer)
         snapshotCards.update(sources)
         val selected = pages.entries.firstOrNull { it.value === tabs.selectedComponent }?.key
-        val bodyScrolls = cards.mapValues { bodyScroll(it.value)?.viewport?.viewPosition?.let(::Point) }
+        val bodyScrolls = cards.mapValues { (key, card) ->
+            if (key == CanvasTabKey.FileView && !sameFile) null
+            else bodyScroll(card)?.viewport?.viewPosition?.let(::Point)
+        }
         val scrolls = pages.mapValues { Point(it.value.viewport.viewPosition) }
-        tabs.removeAll(); cards.clear(); pages.clear(); stickyTargets.clear()
+        tabs.removeAll(); cards.clear(); pages.clear(); stickyTargets.clear(); dirtyCards.clear()
         val flow = changeFlow(notes).takeIf { it.rows.isNotEmpty() }
-        val summaryCards = summariesCardBuilder.buildCards()
+        val summaryCards = if (summaries != null) {
+            summariesCardBuilder.tabKeys().map { key ->
+                deferredOrBuild(key) { summariesCardBuilder.card(key) ?: JPanel(BorderLayout()) }
+            }
+        } else emptyList()
         val built = listOfNotNull(
             explanation?.let { CanvasTabKey.Explanation to explanationCard(it) },
-            topics?.let { CanvasTabKey.Topics to topicsCard(it) },
-            grouping?.let { CanvasTabKey.Grouping to groupingCard(it) },
+            topics?.let { deferredOrBuild(CanvasTabKey.Topics) { topicsCard(it) } },
+            grouping?.let { deferredOrBuild(CanvasTabKey.Grouping) { groupingCard(it) } },
         ).toMap() +
             extension?.leadingCards().orEmpty() +
             summaryCards +
             listOfNotNull(
-                charts?.let { CanvasTabKey.Charts to chartsCardBuilder.card(it) },
+                charts?.let { deferredOrBuild(CanvasTabKey.Charts) { chartsCardBuilder.card(it) } },
                 errorHandling?.let { CanvasTabKey.ErrorHandling to errorHandlingCard(it) },
                 reportViewer?.let { CanvasTabKey.ReportViewer to reportViewerCardBuilder.card(it) },
             ).toMap() +
-            listOfNotNull(fileView?.let { CanvasTabKey.FileView to fileViewCard(it) }, flow?.let { CanvasTabKey.SymbolFlow to snapshotCards.flowCard(it) }).toMap() +
+            listOfNotNull(fileView?.let { deferredOrBuild(CanvasTabKey.FileView) { fileViewCard(it) } }, flow?.let { CanvasTabKey.SymbolFlow to snapshotCards.flowCard(it) }).toMap() +
             notes.associate { it.key to snapshotCards.noteCard(it) } +
             sources.associate { it.key to snapshotCards.sourceCard(it) } +
             extension?.trailingCards(snapshotCards).orEmpty()
+        pendingBodyScrolls.keys.retainAll(built.keys)
         built.forEach { (key, card) ->
+            if (key in dirtyCards) bodyScrolls[key]?.let { pendingBodyScrolls.putIfAbsent(key, it) }
             cards[key] = card
             val page = page(card)
             pages[key] = page
@@ -327,9 +354,11 @@ internal class NoteCanvas(
             installReportViewerNavigation(key, page, host, card)
             tabs.addTab(tabTitle(key), page, host)
             tabs.setToolTipTextAt(tabs.tabCount - 1, tabTooltip(key))
-            bodyScrolls[key]?.let { position -> SwingUtilities.invokeLater {
-                if (cards[key] === card) bodyScroll(card)?.viewport?.viewPosition = position
-            } }
+            if (!restoreBodyScroll(key, card) && key !in dirtyCards) {
+                bodyScrolls[key]?.let { position -> SwingUtilities.invokeLater {
+                    if (cards[key] === card) bodyScroll(card)?.viewport?.viewPosition = position
+                } }
+            }
             scrolls[key]?.let { position -> SwingUtilities.invokeLater {
                 if (pages[key] === page) page.viewport.viewPosition = position
             } }
@@ -399,6 +428,7 @@ internal class NoteCanvas(
     private fun focusCard(key: CanvasTabKey) {
         val page = pages[key] ?: return
         tabs.selectedComponent = page
+        flushDirtyCard(key)
         focused = key
         highlight(highlighted)
         onPageFocused(key)
@@ -452,6 +482,18 @@ internal class NoteCanvas(
         return body as? JScrollPane ?: (body as? Container)?.let { container ->
             descendantsOf(container).filterIsInstance<JScrollPane>().firstOrNull()
         }
+    }
+
+    /** Keep the saved position through placeholders and rebuilds until the replacement viewport is laid out. */
+    private fun restoreBodyScroll(key: CanvasTabKey, card: JPanel): Boolean {
+        if (key !in pendingBodyScrolls) return false
+        val viewport = bodyScroll(card)?.viewport ?: return false
+        SwingUtilities.invokeLater {
+            if (cards[key] === card) {
+                pendingBodyScrolls.remove(key)?.let { viewport.viewPosition = it }
+            }
+        }
+        return true
     }
 
     /** Zoom the document around a point in its viewport, keeping that content under the pointer. */
@@ -881,9 +923,11 @@ internal class NoteCanvas(
         }
         highlight(highlighted)
         container.revalidate(); container.repaint()
-        horizontal?.let { value -> SwingUtilities.invokeLater {
-            if (cards[key] === card) bodyScroll(card)?.horizontalScrollBar?.value = value
-        } }
+        if (!restoreBodyScroll(key, card)) {
+            horizontal?.let { value -> SwingUtilities.invokeLater {
+                if (cards[key] === card) bodyScroll(card)?.horizontalScrollBar?.value = value
+            } }
+        }
     }
 
     /** Follows topic assignments, summaries and chat state without rebuilding the other cards while the card stays on the canvas. */
@@ -1025,7 +1069,7 @@ internal class NoteCanvas(
         if (content == previous) return
         chartsCardBuilder.update(content)
         state = state.copy(charts = content)
-        if (content?.tree != previous?.tree || chartsView.followsContent) {
+        if (content?.revision != previous?.revision || content?.tree != previous?.tree || chartsView.followsContent) {
             refreshCard(CanvasTabKey.Charts)
         }
     }
@@ -1080,6 +1124,7 @@ internal class NoteCanvas(
             return
         }
         if (content == fileView) return
+        if (content?.file?.path != fileView?.file?.path) pendingBodyScrolls.remove(CanvasTabKey.FileView)
         fileViewCardBuilder.update(content)
         state = state.copy(fileView = content)
         refreshCard(CanvasTabKey.FileView)
@@ -1088,15 +1133,39 @@ internal class NoteCanvas(
     private fun descendantsOf(component: Container): List<Component> =
         component.components.flatMap { listOf(it) + ((it as? Container)?.let(::descendantsOf) ?: emptyList()) }
 
+    private fun deferredOrBuild(key: CanvasTabKey, build: () -> JPanel): Pair<CanvasTabKey, JPanel> =
+        if (isPageVisible(key)) key to build()
+        else {
+            dirtyCards += key
+            key to JPanel(BorderLayout())
+        }
+
+    private fun flushDirtyCard(key: CanvasTabKey) {
+        if (!dirtyCards.remove(key) || key !in cards) return
+        rebuildCard(key)
+    }
+
     private fun refreshCard(key: CanvasTabKey) {
         if (key !in cards) return
+        if (!isPageVisible(key)) {
+            dirtyCards += key
+            return
+        }
+        dirtyCards -= key
+        rebuildCard(key)
+    }
+
+    private fun rebuildCard(key: CanvasTabKey) {
+        if (key is CanvasTabKey.SummaryPage || key is CanvasTabKey.SummarySearch) {
+            summariesCardBuilder.rebuildAndReplace(key)
+            return
+        }
         val card = when (key) {
             CanvasTabKey.DeepTopics, CanvasTabKey.Words, CanvasTabKey.Semantic, CanvasTabKey.Moves, CanvasTabKey.Wall, CanvasTabKey.Walkthrough ->
                 extension?.card(key, snapshotCards)
             CanvasTabKey.Topics -> topics?.let(::topicsCard)
             CanvasTabKey.Grouping -> grouping?.let(::groupingCard)
-            is CanvasTabKey.SummaryPage, is CanvasTabKey.SummarySearch ->
-                summariesCardBuilder.card(key)
+            is CanvasTabKey.SummaryPage, is CanvasTabKey.SummarySearch -> null
             CanvasTabKey.Charts -> charts?.let(chartsCardBuilder::card)
             CanvasTabKey.ErrorHandling -> errorHandling?.let(::errorHandlingCard)
             CanvasTabKey.ReportViewer -> reportViewer?.let(reportViewerCardBuilder::card)
@@ -1126,6 +1195,8 @@ internal class NoteCanvas(
     private fun scaledFont(font: java.awt.Font) = font.zoomed(zoom)
     override fun dispose() {
         stopDocumentMotion()
+        dirtyCards.clear()
+        pendingBodyScrolls.clear()
         summarySession.dispose()
         summariesCardBuilder.dispose()
         topicsCardBuilder.dispose()

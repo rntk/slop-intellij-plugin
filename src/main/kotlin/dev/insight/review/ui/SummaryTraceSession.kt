@@ -103,8 +103,8 @@ internal abstract class SummaryTraceState(private val traceRoot: Boolean = true)
 
     /** A trace stays only while the traced summary is unchanged; matches whose node is gone are dropped. */
     fun retain(summaries: ReviewSummaries) {
-        val nodes = summaries.tree.nodes.associateBy { it.identity }
         val current = tracing ?: return
+        val nodes = summaries.tree.nodes.associateBy { it.identity }
         val node = nodes[current.identity]
         tracing = if (node == null || summaries.text(node.id) != current.summary) null
             else current.copy(trace = current.trace?.let { trace -> trace.copy(matches = trace.matches.filter { it.identity in nodes }) })

@@ -87,8 +87,8 @@ class ChartsPresentationTest {
         val presentation = ChartsPresentation(view, diff = false, searchable = true)
         presentation.searchFinished("handlers", listOf("src/a.kt"), withLens, searchRevision = 3, currentRevision = 4)
         assertNull(view.searchResult)
-        assertEquals("The review changed during the search. Send again to search the current files.", view.searchStatus)
         assertFalse(LineChartMetric.FOUND in presentation.page(withLens, 4).metrics)
+        assertEquals("The review changed during the search. Send again to search the current files.", view.searchStatus)
     }
 
     @Test fun `a new revision drops the previous search`() {

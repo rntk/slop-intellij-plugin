@@ -1,5 +1,7 @@
 package dev.insight.diff
 
+import com.intellij.testFramework.ApplicationRule
+import com.intellij.testFramework.runInEdtAndWait
 import dev.insight.review.Summary
 import dev.insight.review.SummaryNode
 import dev.insight.review.SummarySegment
@@ -33,9 +35,16 @@ import dev.insight.review.ui.TopicCanvasActions
 import dev.insight.review.ui.TopicsCard
 import dev.insight.review.ui.selectionMenu
 import org.junit.Assert.*
+import org.junit.ClassRule
 import org.junit.Test
 
 class ContextSummariesTest {
+    companion object {
+        @ClassRule
+        @JvmField
+        val application = ApplicationRule()
+    }
+
     private val files = listOf("app/a.kt", "app/b.kt", "docs/c.kt", "docs/d.kt").map {
         ReviewFile(it, "/repo/$it", null, "modified", "-old\n+new\n", "1")
     }
@@ -96,7 +105,7 @@ class ContextSummariesTest {
 
     // Tree renders claim occurrences; its branch and diff interactions are covered by SummaryTreeViewTest.
     @Test
-    fun testEntryActionsSelectScopeAndPassInstructionsInEveryLayout() {
+    fun testEntryActionsSelectScopeAndPassInstructionsInEveryLayout() = runInEdtAndWait {
         for (mode in ReviewSummariesMode.entries.filter { it != ReviewSummariesMode.DIFF && it != ReviewSummariesMode.TREE }) {
             val launcher = ContextLauncher()
             val canvas = canvas(launcher)

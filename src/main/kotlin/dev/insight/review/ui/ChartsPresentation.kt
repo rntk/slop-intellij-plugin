@@ -85,8 +85,9 @@ internal class ChartsPresentation(
      * Records a finished search for [query] that ran against [searchRevision] and named [paths]. When the review moved on
      * to [currentRevision] meanwhile, the result is rejected; a search without matches keeps the previous result.
      */
-    fun searchFinished(query: String, paths: List<String>, files: List<ReviewSource>, searchRevision: Int, currentRevision: Int) {
+    fun searchFinished(query: String, paths: List<String>, files: List<ReviewSource>, searchRevision: Int, currentRevision: Int?) {
         if (searchRevision != currentRevision) {
+            view.searchResult = view.searchResult?.takeIf { it.revision == currentRevision }
             view.searchStatus = "The review changed during the search. Send again to search the current files."
             return
         }

@@ -274,7 +274,10 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
     }
 
     /** Coalesces canvas updates while a run saves summaries or topics; the timer renders the last save too. */
-    private val canvasTimer = Timer(CANVAS_REFRESH_MS) { if (!disposed) summariesChanged() }.apply { isRepeats = false }
+    private val canvasTimer = Timer(CANVAS_REFRESH_MS) {
+        // scheduleCanvasRefresh already queued the tile stats for these changes.
+        if (!disposed) summariesChanged(refreshTileStats = false)
+    }.apply { isRepeats = false }
 
     /** Coalesces the tile stats updates of a burst of changes, such as a run saving summaries. */
     private val tileTimer = Timer(TILE_REFRESH_MS) { refreshTiles() }.apply { isRepeats = false }
@@ -759,13 +762,17 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
     }
 
     /** Redraws the cards soon, once for a burst of saves or session updates. */
-    protected open fun scheduleCanvasRefresh() { if (!disposed && !canvasTimer.isRunning) canvasTimer.start() }
+    protected open fun scheduleCanvasRefresh() {
+        if (disposed) return
+        if (!canvasTimer.isRunning) canvasTimer.start()
+        scheduleTileRefresh()
+    }
 
     /** Cancels any pending throttled canvas refresh (e.g. when a pipeline ends). */
     protected fun stopCanvasRefresh() { canvasTimer.stop() }
 
     /** The topics and grouping cards show the file summaries too, so they follow every summary and chat update. */
-    protected open fun summariesChanged(snapshot: ReviewSummarySnapshot = summarySnapshot()) {
+    protected open fun summariesChanged(snapshot: ReviewSummarySnapshot = summarySnapshot(), refreshTileStats: Boolean = true) {
         canvasTimer.stop()
         canvas.updateSummaries(summariesCard(snapshot))
         canvas.updateCharts(chartsCard(snapshot))
@@ -774,7 +781,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         canvas.updateTopics(topicsCard())
         canvas.updateGrouping(groupingCard())
         runScheduled()
-        scheduleTileRefresh()
+        if (refreshTileStats) scheduleTileRefresh()
     }
 
     /** The focus of a To Chat on the files and folders [entries] of this tab's scope; null when they reach no file. */
@@ -815,7 +822,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
     }
 
     internal companion object {
-        const val CANVAS_REFRESH_MS = 250
+        const val CANVAS_REFRESH_MS = 1000
     }
 }
 

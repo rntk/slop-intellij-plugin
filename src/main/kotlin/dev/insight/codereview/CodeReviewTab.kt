@@ -591,8 +591,8 @@ internal class CodeReviewTab(
         return true
     }
 
-    override fun summariesChanged(snapshot: ReviewSummarySnapshot) {
-        super.summariesChanged(snapshot)
+    override fun summariesChanged(snapshot: ReviewSummarySnapshot, refreshTileStats: Boolean) {
+        super.summariesChanged(snapshot, refreshTileStats)
         canvas.updateFileView(fileViewCard())
         codeCards.updateWallSummaries(snapshot.files)
     }
