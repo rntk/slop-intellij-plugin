@@ -4,6 +4,8 @@ The context picker connects code and review views to related actions. Readers ch
 
 The picker can also resolve links in selected text, making it possible to explore referenced project files together.
 
+When Git is available, whole-file scopes can be staged or committed from the picker. A multi-file scope, such as a topic or group, acts on all of its files at once.
+
 Entry points for further exploration:
 
 - [context](../src/main/kotlin/dev/insight/context/) — scopes, picker, and action registry
