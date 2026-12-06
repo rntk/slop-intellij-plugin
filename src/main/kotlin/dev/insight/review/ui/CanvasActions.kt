@@ -8,6 +8,7 @@ import dev.insight.review.PatchSource
 import dev.insight.review.ContextSummaryLauncher
 import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSummaries
+import dev.insight.review.ScopedSummarySave
 import dev.insight.review.ReviewSymbol
 import dev.insight.review.SummaryNode
 import dev.insight.review.TreeBriefer
@@ -69,8 +70,8 @@ internal data class TopicCanvasActions(
     val generateTopics: () -> Unit = {},
     val fillTopicSummaries: () -> Unit = {},
     val removeTopics: () -> Unit = {},
-    /** Persist topic fills and resummarizations as they arrive; null hides those entry actions. */
-    val saveTopicSummaries: ((ReviewSummaries, Set<Int>) -> Unit)? = null,
+    /** Captures the save callback at the start of a topic fill or resummarization; null hides those actions. */
+    val beginTopicSummarySave: (() -> ScopedSummarySave)? = null,
 )
 
 /**

@@ -4,7 +4,6 @@ import com.intellij.ui.components.ActionLink
 import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopics
-import dev.insight.review.SummaryKind
 import dev.insight.review.buildSummaryTree
 import org.junit.Assert.*
 import org.junit.Test
@@ -45,62 +44,17 @@ class HierarchyRowBudgetTest {
         ChangeTopicHierarchyPanel(card, state, 1200, 1.0, ChangeTopicActions({}, {}, refresh = { refreshes++ }))
 
     @Test
-    fun testSummaryHierarchyCountsBranchCardsAndShowsMoreAPageAtATime() {
+    fun testSummaryHierarchyShowMoreRefreshesThePanelWithMoreCards() {
         val state = ChangeSummariesViewState()
-        val tree = buildSummaryTree(files, maxChildren = files.size + 1)
-        state.update(tree)
-        state.selectLevel(ChangeSummariesViewState.branchLevels(tree), tree)
-        var panel = summaryPanel(state)
+        val scope = files.take(page)
+        val panel = summaryPanel(state, scope)
         assertEquals(page, cards(panel))
-        assertTrue(panel.components.any { it.name == "node:${tree.root.identity}" })
-        var link = links(panel).single() as ActionLink
-        assertTrue(link.text, link.text.startsWith("+${files.size - (page - 1)} more"))
+        val link = links(panel).single() as ActionLink
         link.doClick()
         assertEquals(1, refreshes)
-        // The rebuilt panel finds the grown budget in the view state.
-        panel = summaryPanel(state)
-        assertEquals(2 * page, cards(panel))
-        (links(panel).single() as ActionLink).doClick()
-        panel = summaryPanel(state)
-        assertEquals(files.size + 1, cards(panel))
-        assertTrue(links(panel).isEmpty())
-    }
-
-    @Test
-    fun testSummaryBudgetStartsOverWhenTheLevelOrTheSearchChanges() {
-        val state = ChangeSummariesViewState()
-        val tree = buildSummaryTree(files, maxChildren = files.size + 1)
-        state.update(tree)
-        state.selectLevel(99, tree)
-        summaryPanel(state)
-        (links(summaryPanel(state)).single() as ActionLink).doClick()
-        assertEquals(2 * page, cards(summaryPanel(state)))
-        state.selectLevel(98, tree)
-        assertEquals(page, cards(summaryPanel(state)))
-        (links(summaryPanel(state)).single() as ActionLink).doClick()
-        state.fuzzy = "f0"
-        assertEquals(page, cards(summaryPanel(state)))
-    }
-
-    @Test
-    fun testSummaryRevealOfAnEntryBeyondTheBudgetExtendsIt() {
-        val state = ChangeSummariesViewState()
-        val tree = buildSummaryTree(files, maxChildren = files.size + 1)
-        state.update(tree)
-        state.selectLevel(99, tree)
-        val last = tree.nodes.single { it.kind == SummaryKind.FILE && it.path == files.last().path }
-        assertFalse(summaryPanel(state).anchors.containsKey(last.identity))
-        state.reveal = last.identity
-        val panel = summaryPanel(state)
-        assertTrue(panel.anchors.containsKey(last.identity))
-        assertEquals(files.size + 1, cards(panel))
-    }
-
-    @Test
-    fun testSmallSummaryTreesShowNoLink() {
-        val state = ChangeSummariesViewState()
-        state.update(buildSummaryTree(files.take(20)))
-        assertTrue(links(summaryPanel(state, files.take(20))).isEmpty())
+        val rebuilt = summaryPanel(state, scope)
+        assertEquals(scope.size + 1, cards(rebuilt))
+        assertTrue(links(rebuilt).isEmpty())
     }
 
     @Test

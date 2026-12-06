@@ -151,6 +151,32 @@ class ContextSummariesTest {
     }
 
     @Test
+    fun testResummarizeIgnoresSummariesReplacedWhileDialogIsOpen() {
+        val launcher = ContextLauncher()
+        val canvas = canvas(launcher)
+        try {
+            val refreshedTree = buildSummaryTree(listOf(ReviewFile("aaa/z.kt", "/repo/aaa/z.kt", null, "modified", "-old\n+new\n", "1")) + files)
+            val refreshed = ReviewSummaries(refreshedTree).summarize(
+                refreshedTree.nodes.associate { it.id to "Refreshed ${it.location}" }, reuseSingleChildren = false)
+            val refreshedApp = refreshedTree.byIdentity(app.identity)!!
+            assertNotEquals(app.id, refreshedApp.id)
+            fun resummarize() = (named(canvas, 0, "summary:${app.identity}") as javax.swing.JComponent).componentPopupMenu
+                .components.filterIsInstance<JMenuItem>().single { it.text == "Resummarize" }.doClick()
+            canvas.requestResummaryInstructions = { _, _, _ ->
+                canvas.updateSummaries(SummariesCard(refreshed, running = false, canRun = true))
+                ""
+            }
+            resummarize()
+            assertFalse(hasVersions(canvas, 0))
+
+            canvas.requestResummaryInstructions = { _, _, _ -> "" }
+            resummarize()
+            assertEquals(setOf(refreshedApp.id), launcher.request.nodeIds)
+            assertSame(refreshedTree, launcher.start.tree)
+        } finally { canvas.dispose() }
+    }
+
+    @Test
     fun testTopicFileChatKeepsItsDisplayedAncestry() {
         val topics = ReviewTopics(files, files.associate { it.path to "Storage > Wallet" })
         val topicTree = buildTopicSummaryTree(topics)
@@ -186,7 +212,7 @@ class ContextSummariesTest {
         val wallet = topicTree.nodes.single { it.identity == "topic:storage > wallet" }
         val launcher = ContextLauncher()
         val saved = mutableListOf<Pair<ReviewSummaries, Set<Int>>>()
-        val canvas = NoteCanvas({}, {}, summaryActions = SummaryCanvasActions(contextSummaries = launcher), topicActions = TopicCanvasActions(saveTopicSummaries = { summaries, ids -> saved += summaries to ids }))
+        val canvas = NoteCanvas({}, {}, summaryActions = SummaryCanvasActions(contextSummaries = launcher), topicActions = TopicCanvasActions(beginTopicSummarySave = { { summaries, ids -> saved += summaries to ids } }))
         try {
             canvas.summariesView.mode = ReviewSummariesMode.SPLIT
             canvas.topicsView.mode = ChangeTopicsMode.HIERARCHY
@@ -229,7 +255,7 @@ class ContextSummariesTest {
     @Test
     fun testTopicAndVersionRunsExcludeEachOtherIncludingStaleMenus() {
         val launcher = ContextLauncher()
-        val canvas = NoteCanvas({}, {}, summaryActions = SummaryCanvasActions(contextSummaries = launcher), topicActions = TopicCanvasActions(saveTopicSummaries = { _, _ -> }))
+        val canvas = NoteCanvas({}, {}, summaryActions = SummaryCanvasActions(contextSummaries = launcher), topicActions = TopicCanvasActions(beginTopicSummarySave = { { _, _ -> } }))
         val topics = ReviewTopics(files, files.associate { it.path to "Storage" })
         try {
             canvas.summariesView.mode = ReviewSummariesMode.SPLIT

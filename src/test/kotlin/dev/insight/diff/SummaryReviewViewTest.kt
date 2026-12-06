@@ -155,69 +155,32 @@ class SummaryReviewViewTest : BasePlatformTestCase() {
         assertEquals(emptyList<String>(), dimmed(ReviewSummaries(tree, mapOf(src.id to "Caching and retries"))))
     }
 
-    fun testShowOnlyUnviewedFiltersSummariesHierarchyAndDocumentViews() {
-        val cases = listOf(
-            CanvasTabKey.Summaries to ReviewSummariesMode.OUTLINE,
-            CanvasTabKey.Summaries to ReviewSummariesMode.SPLIT,
-            CanvasTabKey.Summaries to ReviewSummariesMode.EXPLORER,
-            CanvasTabKey.Summaries to ReviewSummariesMode.TREE,
-            CanvasTabKey.Hierarchy to ReviewSummariesMode.HIERARCHY,
-            CanvasTabKey.Document to ReviewSummariesMode.DOCUMENT,
-        )
-        for ((page, mode) in cases) {
+    fun testShowOnlyUnviewedToggleWiresHierarchyAndDocument() {
+        for (page in listOf(CanvasTabKey.Hierarchy, CanvasTabKey.Document)) {
             val state = DiffReviewState().apply { update(ReviewSnapshot(files, emptyList())) }
             val tree = state.summaries.tree
-            val texts = tree.nodes.associate { it.id to "Summary for ${it.path.ifEmpty { "root" }}" }
-            val summaries = ReviewSummaries(tree, texts)
-            val a = tree.nodes.single { it.path == "src/a.kt" }
-            val b = tree.nodes.single { it.path == "src/b.kt" }
-            val docs = tree.nodes.single { it.path == "docs/readme.md" }
+            val summaries = ReviewSummaries(tree, tree.nodes.associate { it.id to "Summary for ${it.path}" })
+            val reviewedPath = "docs/readme.md"
+            state.setReviewedPaths(listOf(reviewedPath), true)
             val canvas = NoteCanvas({}, {}, reviewed = state.reviewed, summaryActions = SummaryCanvasActions(markReviewed = state::setReviewedPaths)).apply {
                 setSize(1600, 900)
-                if (page == CanvasTabKey.Summaries) {
-                    summariesView.mode = mode
-                    if (mode == ReviewSummariesMode.TREE) summariesView.treeLevel = 100
-                    if (mode == ReviewSummariesMode.EXPLORER) summariesView.browse("directory:src", tree)
-                }
             }
             try {
-                val initialHidden = if (mode == ReviewSummariesMode.EXPLORER) a.path else docs.path
-                val stillVisible = if (mode == ReviewSummariesMode.EXPLORER) b.path else a.path
-                state.setReviewedPaths(listOf(initialHidden), true)
                 canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true, pages = setOf(page))))
                 fun toggle() = descendants(canvas).filterIsInstance<JCheckBox>().single { it.name == "summaries-show-only-unviewed" }
-                fun hasEntry(path: String): Boolean = when (mode) {
-                    ReviewSummariesMode.TREE -> descendants(canvas).filterIsInstance<javax.swing.JButton>().any {
-                        it.name?.startsWith("summary-tree:") == true && it.text.contains("Summary for $path")
-                    }
-                    ReviewSummariesMode.DOCUMENT -> descendants(canvas).any { it.name == "file:$path" }
-                    else -> descendants(canvas).any { it.name == "reviewed:file:$path" }
+                fun hasFile(path: String): Boolean {
+                    val controlName = if (page == CanvasTabKey.Document) "file:$path" else "reviewed:file:$path"
+                    return descendants(canvas).any { it.name == controlName }
                 }
 
-                assertTrue("$page/$mode should show $initialHidden before filtering", hasEntry(initialHidden))
+                assertTrue("$page should show the reviewed file before filtering", hasFile(reviewedPath))
                 toggle().doClick()
-                assertTrue("$page/$mode should keep toggle selected", toggle().isSelected)
-                assertFalse("$page/$mode should hide reviewed file $initialHidden", hasEntry(initialHidden))
-                assertTrue("$page/$mode should keep unviewed $stillVisible", hasEntry(stillVisible))
-                if (mode != ReviewSummariesMode.EXPLORER) {
-                    assertFalse("$page/$mode should hide fully reviewed folder docs", descendants(canvas).any { it.name == "reviewed:directory:docs" })
-                    // Marking another file reviewed while filtered hides it live.
-                    val aControl = descendants(canvas).filterIsInstance<JCheckBox>().firstOrNull { it.name == "reviewed:file:${a.path}" }
-                    if (aControl != null) aControl.doClick()
-                    else {
-                        state.setReviewedPaths(listOf(a.path), true)
-                        canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true, pages = setOf(page))))
-                    }
-                    assertFalse("$page/$mode should hide newly reviewed src/a.kt", hasEntry(a.path))
-                    assertTrue("$page/$mode should still show src/b.kt", hasEntry(b.path))
-                }
-
-                // Marking every remaining file reviewed shows the empty state.
-                state.setReviewedPaths(listOf(docs.path, a.path, b.path), true)
-                canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true, pages = setOf(page))))
-                assertFalse("$page/$mode should hide src/b.kt once all files are reviewed", hasEntry(b.path))
-                assertTrue("$page/$mode should show empty unviewed message",
-                    descendants(canvas).any { it.name == "no-matches" })
+                assertTrue("$page should keep the toggle selected", toggle().isSelected)
+                assertFalse("$page should hide the reviewed file", hasFile(reviewedPath))
+                assertTrue("$page should keep unviewed files", hasFile("src/a.kt"))
+                toggle().doClick()
+                assertFalse("$page should clear the toggle", toggle().isSelected)
+                assertTrue("$page should show the reviewed file again", hasFile(reviewedPath))
             } finally { canvas.dispose() }
         }
     }

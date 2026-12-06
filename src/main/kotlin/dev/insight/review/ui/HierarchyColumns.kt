@@ -121,7 +121,8 @@ internal abstract class HierarchyColumnsPanel(
         preferredSize = Dimension(maxOf(availableWidth, right), (bottom - scaled(ROW_GAP)).coerceAtLeast(0))
     }
 
-    protected open fun summaryFont(): Font = font(JBFont.label().asPlain())
+    /** Summaries are read at length, so they are set larger than the labels around them. */
+    protected open fun summaryFont(): Font = font(JBFont.label().asPlain()).let { it.deriveFont(it.size2D * SUMMARY_FONT_SCALE) }
 
     /**
      * Text beside a leaf or folded card; it starts one column to the right and takes the rest of the width. A traced match is
@@ -361,10 +362,12 @@ internal abstract class HierarchyColumnsPanel(
 
     companion object {
         const val MIN_CARD_WIDTH = 140
-        const val MAX_CARD_WIDTH = 240
-        const val CARD_WIDTH = 180
-        const val SUMMARY_WIDTH = 420
-        const val MIN_SUMMARY_WIDTH = 240
+        /** Wide enough for most file names; a longer one is clipped (its full path is in the tooltip) rather than widening every column. */
+        const val MAX_CARD_WIDTH = 380
+        const val CARD_WIDTH = 240
+        const val SUMMARY_WIDTH = 546
+        const val MIN_SUMMARY_WIDTH = 312
+        const val SUMMARY_FONT_SCALE = 1.15f
         const val COLUMN_GAP = 8
         const val ROW_GAP = 6
         const val RAIL_ACCENT = 4
@@ -375,7 +378,7 @@ internal abstract class HierarchyColumnsPanel(
         const val NOTE_INSET = 4
         const val FOLDED_NAMES = 3
         /** Most rows a hierarchy places; only a huge tree reaches it. */
-        const val MAX_ROWS = 2000
+        const val MAX_ROWS = HIERARCHY_PAGE_ROWS
 
         /** Unscaled width that fits [depth] branch columns, the leaf column and a readable summary. */
         fun defaultWidth(depth: Int): Int {

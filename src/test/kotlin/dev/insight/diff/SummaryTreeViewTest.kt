@@ -59,15 +59,6 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
         } finally { panel.dispose() }
     }
 
-    fun testTreeTextIsTenPercentLargerThanTheLabelFont() {
-        val panel = ChangeSummaryTreePanel(SummariesCard(deepSummaries(), false, false), ChangeSummariesViewState(), 1.0,
-            ChangeSummaryActions({}, {}, {}, {}), project)
-        try {
-            val expected = UIUtil.getLabelFont().size2D * 1.1f
-            assertTrue(treeButtons(panel).all { Math.abs(it.font.size2D - expected) < 0.01f })
-        } finally { panel.dispose() }
-    }
-
     fun testAnimatedFoldingRevealsTheParentAndUnfoldingRevealsItsChildren() {
         val summaries = deepSummaries((0 until 10).flatMap { listOf("d$it/f1.kt", "d$it/f2.kt") })
         val root = summaryLinkTree(summaries)

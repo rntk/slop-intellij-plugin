@@ -117,8 +117,10 @@ internal class NoteCanvas(
     /** Cancels targeted topic/grouping fills and context resummarizations, so a stale run cannot keep the controls disabled. */
     internal fun stopSummaryRuns() {
         summarySession.stopVersions()
-        summarySession.stopTopics()
+        stopTopicSummaryRun()
     }
+
+    internal fun stopTopicSummaryRun() = summarySession.stopTopics()
     private val summaryGenerationRunning: Boolean get() = summarySession.running
     private val summaries: SummariesCard? get() = state.summaries
     internal val summariesView get() = summariesCardBuilder.summariesView
@@ -935,7 +937,7 @@ internal class NoteCanvas(
         actions: TopicCanvasActions = topicActions,
         currentContent: () -> TopicsCard? = { topics },
     ): ((String) -> JPopupMenu)? {
-        val canSummarize = summaryActions.contextSummaries != null && actions.saveTopicSummaries != null
+        val canSummarize = summaryActions.contextSummaries != null && actions.beginTopicSummarySave != null
         if (project == null && !canSummarize && summaryActions.chatNode == null && summaryActions.openOnWall == null) return null
         val seeded by lazy { seedTopicSummaries(content.topicSummaries, content.summaries) }
         val nodes by lazy { seeded.tree.nodes.associateBy { it.identity } }
@@ -986,7 +988,7 @@ internal class NoteCanvas(
         currentContent: () -> TopicsCard? = { topics },
     ) {
         if (summaryActions.contextSummaries == null) return
-        val save = actions.saveTopicSummaries ?: return
+        val beginSave = actions.beginTopicSummarySave ?: return
         val content = currentContent() ?: return
         if (!content.canRun || summaryGenerationRunning) return
         val seeded = seedTopicSummaries(content.topicSummaries, content.summaries)
@@ -998,7 +1000,7 @@ internal class NoteCanvas(
         // The dialog is modal; the topics may have changed or another run started meanwhile.
         if (request.nodeIds.isEmpty() || currentContent() !== content || summaryGenerationRunning) return
         val start = if (request.regenerate) seeded.without(request.nodeIds) else seeded
-        summarySession.startTopics(start, request, if (actions === groupingActions) CanvasTabKey.Grouping else CanvasTabKey.Topics, save)
+        summarySession.startTopics(start, request, if (actions === groupingActions) CanvasTabKey.Grouping else CanvasTabKey.Topics, beginSave())
     }
 
     /** Follows every summary and chat update without rebuilding the other cards while the cards stay on the canvas. */

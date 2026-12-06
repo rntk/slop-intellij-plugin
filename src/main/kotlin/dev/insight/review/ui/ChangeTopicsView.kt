@@ -141,7 +141,7 @@ internal class ChangeTopicsViewState(
     private var full: TopicOutline? = null
     private var shown: TopicOutline? = null
     /** Files the document builds, a page at a time; survives rebuilds and starts again at one page when a search changes. */
-    var documentFiles = DocumentColumnsPanel.DOCUMENT_PAGE_FILES
+    var documentFiles = DOCUMENT_PAGE_FILES
 
     /** Every file of [card] in topic order. Like [outline], it updates this state. */
     fun fullOutline(card: TopicsCard): TopicOutline = outlines(card).first
@@ -162,7 +162,7 @@ internal class ChangeTopicsViewState(
             filterFor = OutlineFilter(card, topicQuery, summaryQuery, onlyUnviewed, reviewedRevision)
             if (previous != null && (previous.topicQuery != topicQuery || previous.summaryQuery != summaryQuery ||
                     previous.showOnlyUnviewed != onlyUnviewed))
-                documentFiles = DocumentColumnsPanel.DOCUMENT_PAGE_FILES
+                documentFiles = DOCUMENT_PAGE_FILES
             val outline = full.takeIf { previous?.card?.topics === card.topics } ?: topicOutline(card.topics)
             full = outline
             shown = if (topicQuery.isEmpty() && summaryQuery.isEmpty() && !onlyUnviewed) outline else {
@@ -858,13 +858,6 @@ internal abstract class DocumentColumnsPanel(
         const val RAIL_GAP = 6
         const val RAIL_ACCENT = 4
         const val NOTE_INSET = 10
-        /** Files a document builds at a time; each is a diff or source pane, so far more would stall the UI thread. */
-        const val DOCUMENT_PAGE_FILES = 200
-
-        /** The pages that cover [requested] files and, when given, the file at [index], so a revealed file is built. */
-        fun documentPage(requested: Int, index: Int?): Int =
-            maxOf(requested, DOCUMENT_PAGE_FILES, index?.let { (it / DOCUMENT_PAGE_FILES + 1) * DOCUMENT_PAGE_FILES } ?: 0)
-
         private fun scaledBy(zoom: Double, n: Int) = zoomScaled(n, zoom)
         /** Card geometry and typography must grow together, including during zoom out. */
         internal fun cardScale(zoom: Double) = maxOf(zoom, 1.25 - 0.25 * zoom)

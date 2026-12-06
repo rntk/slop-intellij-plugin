@@ -7,6 +7,7 @@ import dev.insight.review.ContextSummaryRequest
 import dev.insight.review.ContextSummaryVersion
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummaryTree
+import dev.insight.review.ScopedSummarySave
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 
@@ -119,7 +120,7 @@ internal class CanvasSummarySession(
         }
     }
 
-    fun startTopics(start: ReviewSummaries, request: ContextSummaryRequest, owner: Any? = null, save: (ReviewSummaries, Set<Int>) -> Unit) {
+    fun startTopics(start: ReviewSummaries, request: ContextSummaryRequest, owner: Any? = null, save: ScopedSummarySave) {
         val launcher = launcher ?: return
         if (disposed || running || request.nodeIds.isEmpty()) return
         val run = TopicRun(start)

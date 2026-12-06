@@ -1,7 +1,6 @@
 package dev.insight.diff
 
 import dev.insight.review.SummarySource.Rows
-import dev.insight.review.SummarySource.Claim
 import dev.insight.review.summarize
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -15,7 +14,6 @@ import dev.insight.llm.LlmRole
 import dev.insight.llm.LlmTool
 import dev.insight.llm.LlmToolCall
 import dev.insight.review.ReviewSummaries
-import dev.insight.review.ReviewSummarizer
 import dev.insight.review.ReviewSummaryOptions
 import dev.insight.review.ReviewSummaryTree
 import dev.insight.review.SummaryKind
@@ -118,17 +116,17 @@ class ChangeSummaryTest {
         var summaries = ReviewSummaries(tree)
         assertEquals(7, summaries.total)
         assertEquals(listOf(a, b, c, d), summaries.ready())
-        rejected { summaries.summarize(mapOf(app to "Adds the app.")) }
-        rejected { summaries.summarize(mapOf(a to "Adds a.", 99 to "Unknown.")) }
-        rejected { summaries.summarize(mapOf(a to " ")) }
-        rejected { summaries.summarize(emptyMap()) }
+        rejectedArgument { summaries.summarize(mapOf(app to "Adds the app.")) }
+        rejectedArgument { summaries.summarize(mapOf(a to "Adds a.", 99 to "Unknown.")) }
+        rejectedArgument { summaries.summarize(mapOf(a to " ")) }
+        rejectedArgument { summaries.summarize(emptyMap()) }
         assertEquals(0, summaries.count)
 
         // Children in the same batch count, so a whole subtree can be written at once.
         summaries = summaries.summarize(mapOf(a to " Adds a. ", b to "Adds b.", app to "Adds the app."))
         assertEquals("Adds a.", summaries.text(a))
         assertEquals(listOf(c, d), summaries.ready())
-        rejected { summaries.summarize(mapOf(tree.root.id to "Everything.")) }
+        rejectedArgument { summaries.summarize(mapOf(tree.root.id to "Everything.")) }
         summaries = summaries.summarize(mapOf(c to "Documents c.", d to "Documents d."))
         assertEquals(listOf(docs), summaries.ready())
         summaries = summaries.summarize(mapOf(docs to "Documents the app."))
@@ -140,7 +138,7 @@ class ChangeSummaryTest {
         val empty = ReviewSummaries(buildSummaryTree(emptyList()))
         assertEquals(0, empty.total)
         assertTrue(empty.complete)
-        rejected { empty.summarize(mapOf(0 to "Nothing.")) }
+        rejectedArgument { empty.summarize(mapOf(0 to "Nothing.")) }
     }
 
     @Test fun `deepest ready folders come first after files`() {
@@ -503,36 +501,6 @@ class ChangeSummaryTest {
         assertTrue(focusedSystem.endsWith("\n\nThe user asked to focus on: security"))
     }
 
-    @Test fun `decoding keeps valid citations and rejects unknown duplicate empty and uncited entries with reasons`() {
-        val answer = JsonParser.parseString("""{"summaries":[
-            {"id":1,"segments":[{"text":"Adds retries","from":["3"]},{"text":"and","from":[]},{"text":"logs.","from":["2-3"]}]},
-            {"id":2,"segments":[{"text":"a","from":["1"]}]},{"id":2,"segments":[{"text":"b","from":["1"]}]},
-            {"id":3,"segments":[{"text":" ","from":["1"]}]},
-            {"id":4,"segments":[{"text":"Cites nothing it may.","from":["99"]}]},
-            {"id":5,"segments":[{"text":"Condenses","from":["C1.S2","C2","[C1.S1]"]}]},
-            {"id":6,"segments":[{"text":"Adds retries","from":["1"]},{"text":", while it also caches every response.","from":[]}]},
-            {"id":7,"segments":[{"text":" and ","from":[]},{"text":" so that ","from":[]}]}]}""").asJsonObject
-        val lines = ReviewSummarizer.Citations.Lines(1..4)
-        val children = ReviewSummarizer.Citations.Children(listOf(listOf(0, 1), listOf(0), emptyList()))
-        val decoded = ReviewSummarizer.decode(answer, listOf(lines, lines, lines, lines, children, lines, lines))
-        assertEquals(setOf(1, 5), decoded.summaries.keys)
-        // Words of adjacent segments are kept apart and citations retain their evidence rows.
-        val one = decoded.summaries.getValue(1)
-        assertEquals("Adds retries and logs.", one.text)
-        assertEquals(listOf(listOf(Rows(3, 3)), emptyList(), listOf(Rows(2, 3))), one.segments.map { it.sources })
-        assertEquals(listOf(Claim(0, 1), Claim(1, 0), Claim(0, 0)), decoded.summaries.getValue(5).segments.single().sources)
-        // One valid citation does not admit another, uncited claim; each rejection says what to fix.
-        assertEquals(setOf(2, 4, 6, 7), decoded.problems.keys)
-        assertTrue(decoded.problems.getValue(2).contains("more than once"))
-        assertTrue(decoded.problems.getValue(4).contains("\"Cites nothing it may.\" cites 99, which are not lines of this node's evidence"))
-        assertTrue(decoded.problems.getValue(6).contains("\", while it also caches every response.\" cites nothing"))
-        assertTrue(decoded.problems.getValue(7).contains("no segment cites anything"))
-        // A leaf without evidence lines may cite nothing.
-        val empty = ReviewSummarizer.decode(JsonParser.parseString("""{"summaries":[{"id":1,"segments":[{"text":"Binary.","from":[]}]}]}""").asJsonObject,
-            listOf(ReviewSummarizer.Citations.Lines(IntRange.EMPTY)))
-        assertEquals("Binary.", empty.summaries.getValue(1).text)
-    }
-
     @Test fun `a rejected answer is retried with the reason it failed`() {
         val tree = buildSummaryTree(listOf(file("a.kt")))
         val leaf = tree.nodes.single { it.kind == SummaryKind.FILE }
@@ -549,11 +517,8 @@ class ChangeSummaryTest {
             retry["previous_answer_rejected"].asString)
     }
 
-    @Test fun `connectors are a few words that end no sentence`() {
-        listOf(" and ", ", while ", "; it also ", " so that ").forEach { assertTrue(it, ReviewSummarizer.connector(it)) }
-        listOf("Removes dead code.", "Deletes stored data", "Adds retries", " caches every response on disk", "Done!").forEach {
-            assertFalse(it, ReviewSummarizer.connector(it))
-        }
+    private fun rejectedArgument(block: () -> Unit) {
+        try { block(); fail("Expected a rejected change") } catch (e: IllegalArgumentException) { assertFalse(e is ToolInputException) }
     }
 
     private fun rejected(block: () -> Unit) {

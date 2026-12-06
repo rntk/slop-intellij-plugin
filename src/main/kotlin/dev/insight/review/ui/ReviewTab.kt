@@ -44,6 +44,7 @@ import dev.insight.review.ReviewPipeline
 import dev.insight.review.ReviewPipelineQueue
 import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSummarySnapshot
+import dev.insight.review.ReviewSummaryTarget
 import dev.insight.review.ReviewTabState
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ScopedSummaryFill
@@ -409,10 +410,13 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
 
     protected val scopedSummaryFill by lazy {
         ScopedSummaryFill(summaryLauncher, { state.summaries }, { summariesAvailable },
-            save = { updated, ids -> state.fillSummaries(updated, ids) },
+            beginSave = { state.scopedSummarySave(ReviewSummaryTarget.ORDINARY, isClosed = { disposed }) },
             changed = { if (!disposed) summariesChanged() },
             failed = ::showScopedSummaryFailure)
     }
+
+    protected fun beginTopicSummarySave(target: ReviewSummaryTarget) =
+        state.scopedSummarySave(target, isClosed = { disposed }, onSaved = { summariesChanged() })
 
     private fun showScopedSummaryFailure(failure: ScopedSummaryFill.Failure) {
         if (disposed || project.isDisposed) return

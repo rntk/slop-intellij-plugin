@@ -33,7 +33,7 @@ internal abstract class SummaryTraceState(private val traceRoot: Boolean = true)
     /** A node to scroll into view once the card is laid out again. */
     var reveal: String? = null
 
-    private var rowBudget = HierarchyColumnsPanel.MAX_ROWS
+    private var rowBudget = HIERARCHY_PAGE_ROWS
     private var budgetScope: Any? = null
 
     /**
@@ -41,15 +41,15 @@ internal abstract class SummaryTraceState(private val traceRoot: Boolean = true)
      * with [showMoreRows] and starts over when [scope] (the level, searches and the like) changes.
      */
     fun rowBudget(scope: Any?): Int {
-        if (scope != budgetScope) { budgetScope = scope; rowBudget = HierarchyColumnsPanel.MAX_ROWS }
+        if (scope != budgetScope) { budgetScope = scope; rowBudget = HIERARCHY_PAGE_ROWS }
         return rowBudget
     }
 
-    fun showMoreRows() { rowBudget += HierarchyColumnsPanel.MAX_ROWS }
+    fun showMoreRows() { rowBudget += HIERARCHY_PAGE_ROWS }
 
     /** Grows the budget, in whole pages, to hold [rows] cards, so a traced entry beyond it is placed. */
     fun ensureRows(rows: Int) {
-        val page = HierarchyColumnsPanel.MAX_ROWS
+        val page = HIERARCHY_PAGE_ROWS
         if (rows > rowBudget) rowBudget = (rows + page - 1) / page * page
     }
 

@@ -127,7 +127,7 @@ class ReviewSummaryFoundationTest {
             launcher = ContextSummaryLauncher { _, _, _, done -> onDone = done; job },
             summaries = { current },
             canRun = { true },
-            save = { updated, _ -> current = updated },
+            beginSave = { { updated, _ -> current = updated } },
             changed = {},
         )
         val actions = ContextSummaryActions(

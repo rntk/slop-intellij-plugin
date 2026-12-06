@@ -6,7 +6,6 @@ import com.intellij.openapi.diagnostic.logger
 import dev.insight.agent.ChatTool
 import dev.insight.agent.ToolCallEvent
 import dev.insight.agent.ToolChatRunner
-import dev.insight.llm.JsonSchemas
 import dev.insight.llm.clipLine
 import dev.insight.llm.completeJson
 import dev.insight.llm.forEachConcurrently
@@ -17,6 +16,7 @@ import dev.insight.llm.LlmContextLimitException
 import dev.insight.llm.LlmMessage
 import dev.insight.llm.LlmTruncatedException
 import dev.insight.prompts.PromptTemplates
+import dev.insight.review.ReviewSummaryCodec.Citations
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -24,6 +24,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 private val LOG = logger<ReviewSummarizer>()
+private const val JSON_ONLY = "Answer with only the JSON object, no other text."
 
 data class ReviewSummaryOptions(
     /** Evidence characters per page; diff pages are all summarized before reducing the whole file. */
@@ -78,9 +79,6 @@ internal data class SummaryEvidencePage(val evidence: JsonObject, val rows: IntR
 /** Shared writing policy for source and diff summaries at every level of the tree. */
 internal val SUMMARY_WRITING_GUIDANCE = PromptTemplates.load("review-summary-writing.md")
 
-/** The answer shape of every summary request, for the instructions; [ReviewSummarizer.SCHEMA] enforces it where supported. */
-internal const val SUMMARY_JSON_SHAPE = """{"summaries":[{"id":1,"segments":[{"text":"…","from":["…"]}]}]}"""
-
 /** How a summary is split into segments, shared by every request. */
 internal val SUMMARY_SEGMENT_GUIDANCE = PromptTemplates.load("review-summary-segments.md")
 
@@ -103,10 +101,18 @@ internal fun summaryFocusLine(focus: String): String = if (focus.isEmpty()) "" e
 class ReviewSummarizer internal constructor(
     private val complete: CompletionFn,
     private val readTool: ChatTool?,
-    private val options: ReviewSummaryOptions = ReviewSummaryOptions(),
+    private val options: ReviewSummaryOptions,
     internal val evidence: SummaryEvidence,
-    private val maxContextChars: Int = 64_000,
+    private val maxContextChars: Int,
+    private val pageReducer: ReviewSummaryPageReducer,
 ) {
+    internal constructor(
+        complete: CompletionFn,
+        readTool: ChatTool?,
+        options: ReviewSummaryOptions = ReviewSummaryOptions(),
+        evidence: SummaryEvidence,
+        maxContextChars: Int = 64_000,
+    ) : this(complete, readTool, options, evidence, maxContextChars, ReviewSummaryPageReducer(options))
     /**
      * [save] stores a batch and returns the current summaries; it throws when the snapshot changed, which ends the run.
      * [onProgress] reports saved nodes initially and after each batch, serialized across concurrent requests.
@@ -146,16 +152,7 @@ class ReviewSummarizer internal constructor(
         while (true) {
             val ready = current.ready().filter { (nodeIds == null || it in nodeIds) && (tries[it] ?: 0) < options.attempts }.sorted()
             if (ready.isEmpty()) break
-            val local = ready.mapNotNull { id ->
-                val node = current.tree[id]
-                if (node.children.isEmpty()) return@mapNotNull evidence.localSummary(node)?.let { id to it }
-                if (!reuseSingleChildren) return@mapNotNull null
-                val children = node.children.map { current.summary(it)!! }
-                val first = children.first()
-                // Identical prose with identical segment boundaries can cite every child without another rewrite.
-                if (children.all { child -> child.segments.map { it.text } == first.segments.map { it.text } && child.claims == first.claims })
-                    id to first.relay(children.size) else null
-            }.toMap()
+            val local = planLocalSummaries(current, ready, evidence::localSummary, reuseSingleChildren)
             if (local.isNotEmpty()) {
                 mutex.withLock {
                     local.entries.chunked(ReviewSummaries.MAX_PER_CALL).forEach { batch ->
@@ -167,11 +164,14 @@ class ReviewSummarizer internal constructor(
             }
             val asked = ready.map { current.tree[it] }
             asked.forEach { tries.merge(it.id, 1, Int::plus) }
-            val (leaves, branches) = asked.partition { it.children.isEmpty() }
-            val (topics, otherBranches) = branches.partition { it.isTopicBranch }
-            val batches = leafBatches(leaves).map { it to leafSystem } +
-                otherBranches.chunked(options.foldersPerRequest).map { it to branchSystem } +
-                topics.chunked(options.foldersPerRequest).map { it to topicSystem }
+            val batches = planSummaryWaveBatches(asked, options, evidence::size).map { batch ->
+                val system = when (batch.kind) {
+                    SummaryBatchKind.LEAF -> leafSystem
+                    SummaryBatchKind.BRANCH -> branchSystem
+                    SummaryBatchKind.TOPIC_BRANCH -> topicSystem
+                }
+                batch.nodes to system
+            }
             suspend fun processBatch(batch: List<SummaryNode>, system: String) {
                 val texts = try {
                     request(system, branchSystem, batch, current, requests, feedback, onToolCall)
@@ -213,89 +213,6 @@ class ReviewSummarizer internal constructor(
 
     private fun cut(node: SummaryNode): Boolean = evidence.size(node) > options.patchChars
 
-    /** Read every page before reducing its claims; intermediate citations resolve back to original evidence rows. */
-    private suspend fun summarizePages(
-        system: String,
-        branchSystem: String,
-        node: SummaryNode,
-        pages: List<SummaryEvidencePage>,
-        complete: CompletionFn,
-    ): Summary {
-        suspend fun ask(prompt: String, item: JsonObject, allowed: Citations): Summary {
-            var problem = "No usable summary returned."
-            repeat(options.attempts) {
-                val input = JsonObject().apply {
-                    add("required_output_ids", JsonArray().apply { add(1) })
-                    add("nodes", JsonArray().apply { add(item) })
-                }
-                val answer = completeJson(complete, prompt, input.toString(), schema(1), maxTokens = 4864)
-                val decoded = decode(answer, listOf(allowed))
-                decoded.summaries[1]?.let { return it }
-                problem = decoded.problems[1] ?: "Missing summary for id 1."
-                item.addProperty("previous_answer_rejected", problem)
-            }
-            error(problem)
-        }
-        var summaries = pages.mapIndexed { index, page ->
-            val item = page.evidence.deepCopy().apply {
-                addProperty("id", 1)
-                addProperty("kind", "chunk")
-                addProperty("location", node.location)
-                addProperty("part", "${index + 1} of ${pages.size}")
-            }
-            ask(system, item, Citations.Lines(page.rows, page.changedRows))
-        }
-        // Bound reduction requests too: a very large patch must not produce an unbounded final prompt.
-        while (summaries.size > 1) {
-            summaries = summaries.chunked(options.foldersPerRequest.coerceAtLeast(2)).map { children ->
-                if (children.size == 1) children.single() else {
-                    val item = JsonObject().apply {
-                        addProperty("id", 1)
-                        addProperty("kind", "file")
-                        addProperty("location", node.location)
-                        evidence.evidenceKind(node)?.let { addProperty("evidence_kind", it) }
-                        add("children", JsonArray().apply {
-                            children.forEachIndexed { index, summary -> add(JsonObject().apply {
-                                addProperty("child", "C${index + 1}")
-                                evidence.evidenceKind(node)?.let { addProperty("evidence_kind", it) }
-                                add("claims", summary.claimsJson(index, labeled = true))
-                            }) }
-                        })
-                    }
-                    val combined = ask(branchSystem, item, Citations.Children(children.map { it.claims }))
-                    Summary(combined.segments.map { segment ->
-                        segment.copy(sources = segment.sources.flatMap { source ->
-                            val claim = source as SummarySource.Claim
-                            children[claim.child].segments[claim.segment].sources
-                        }.distinct())
-                    })
-                }
-            }
-        }
-        return summaries.single()
-    }
-
-    /**
-     * Leaves in tree order, so siblings share a request. Large leaves are handled separately at the end,
-     * using adapter pages when available and otherwise the read tool.
-     */
-    private fun leafBatches(leaves: List<SummaryNode>): List<List<SummaryNode>> {
-        val batches = mutableListOf<List<SummaryNode>>()
-        val cut = mutableListOf<List<SummaryNode>>()
-        var batch = mutableListOf<SummaryNode>()
-        var chars = 0
-        for (node in leaves) {
-            val size = evidence.size(node)
-            if (size > options.patchChars) { cut += listOf(node); continue }
-            if (batch.isNotEmpty() && (batch.size >= options.filesPerRequest || chars + size > options.batchChars)) {
-                batches += batch; batch = mutableListOf(); chars = 0
-            }
-            batch += node; chars += size
-        }
-        if (batch.isNotEmpty()) batches += batch
-        return batches + cut
-    }
-
     /**
      * Answers by node id; nodes the model skipped, answered twice or with an uncited claim are left for the next wave, and
      * [feedback] records why for their next request.
@@ -313,20 +230,19 @@ class ReviewSummarizer internal constructor(
         if (batch.size == 1 && batch.single().children.isEmpty()) {
             val node = batch.single()
             evidence.pages(node, options.patchChars)?.let { pages ->
-                return mapOf(node.id to summarizePages(system, branchSystem, node, pages, counted))
+                return mapOf(node.id to pageReducer.summarize(system, branchSystem, node.location, evidence.evidenceKind(node), pages, counted))
             }
         }
-        val user = JsonObject().apply {
-            add("required_output_ids", JsonArray().apply { batch.indices.forEach { add(it + 1) } })
-            add("nodes", JsonArray().apply { batch.forEachIndexed { index, node -> add(item(index + 1, node, summaries, feedback[node.id])) } })
-        }.toString()
+        val user = ReviewSummaryCodec.encode(batch.mapIndexed { index, node ->
+            item(index + 1, node, summaries, feedback[node.id])
+        })
         val answer = if (batch.any(::cut) && readTool != null) {
             val reply = ToolChatRunner(counted, listOf(readTool), maxToolRounds = options.maxToolRounds, maxContextChars = maxContextChars)
                 .run(listOf(LlmMessage.system(system), LlmMessage.user("$user\n\n$JSON_ONLY")), onToolCall).reply
             parseJsonObjectLeniently(reply) ?: throw IllegalStateException("The summary answer is not a JSON object: ${reply.take(200)}")
-        } else completeJson(counted, system, user, schema(batch.size), maxTokens = 4096 + 768 * batch.size,
+        } else completeJson(counted, system, user, ReviewSummaryCodec.schema(batch.size), maxTokens = 4096 + 768 * batch.size,
             retryTruncated = batch.size == 1)
-        val decoded = decode(answer, batch.map { node -> citations(node, summaries) })
+        val decoded = ReviewSummaryCodec.decode(answer, batch.map { node -> citations(node, summaries) })
         batch.forEachIndexed { index, node ->
             when (val problem = decoded.problems[index + 1]) {
                 null -> if (index + 1 in decoded.summaries) feedback.remove(node.id)
@@ -368,138 +284,6 @@ class ReviewSummarizer internal constructor(
                 }
             })
         }
-    }
-
-    /** What one node's "from" entries may refer to. */
-    internal sealed interface Citations {
-        /** Evidence lines numbered [rows]; empty when the leaf has nothing to cite. */
-        data class Lines(val rows: IntRange, val changedRows: Set<Int>? = null) : Citations
-        /** The claim segments of each child, by position. */
-        data class Children(val claims: List<List<Int>>) : Citations
-
-        val citable: Boolean get() = when (this) {
-            is Lines -> !rows.isEmpty()
-            is Children -> claims.any { it.isNotEmpty() }
-        }
-
-        /** The sources one "from" entry names; nothing for an entry outside the evidence or the children's claims. */
-        fun parse(entry: String): List<SummarySource> {
-            val value = entry.trim().removePrefix("[").removeSuffix("]").trim()
-            return when (this) {
-                is Lines -> {
-                    val match = LINES.matchEntire(value) ?: return emptyList()
-                    val first = match.groupValues[1].toIntOrNull() ?: return emptyList()
-                    val last = if (match.groupValues[2].isEmpty()) first else match.groupValues[2].toIntOrNull() ?: return emptyList()
-                    if (first in rows && last in rows && first <= last) listOf(SummarySource.Rows(first, last)) else emptyList()
-                }
-                is Children -> {
-                    val match = CLAIM.matchEntire(value) ?: return emptyList()
-                    val child = (match.groupValues[1].toIntOrNull() ?: return emptyList()) - 1
-                    val claims = claims.getOrNull(child) ?: return emptyList()
-                    val segment = if (match.groupValues[2].isEmpty()) null else
-                        (match.groupValues[2].toIntOrNull() ?: return emptyList()) - 1
-                    if (segment == null) claims.map { SummarySource.Claim(child, it) }
-                    else if (segment in claims) listOf(SummarySource.Claim(child, segment)) else emptyList()
-                }
-            }
-        }
-
-        private companion object {
-            val LINES = Regex("""(\d+)(?:\s*[-–]\s*(\d+))?""")
-            val CLAIM = Regex("""C?(\d+)(?:\.S?(\d+))?""")
-        }
-    }
-
-    companion object {
-        private const val JSON_ONLY = "Answer with only the JSON object, no other text."
-
-        internal val SCHEMA = JsonSchemas.obj("summaries" to JsonSchemas.array(JsonSchemas.obj(
-            "id" to JsonSchemas.integer(),
-            "segments" to JsonSchemas.array(JsonSchemas.obj(
-                "text" to JsonSchemas.string(),
-                "from" to JsonSchemas.array(JsonSchemas.string()),
-            )),
-        )))
-
-        internal fun schema(count: Int): JsonObject = SCHEMA.deepCopy().apply {
-            val summaries = getAsJsonObject("properties").getAsJsonObject("summaries")
-            summaries.addProperty("minItems", count)
-            summaries.addProperty("maxItems", count)
-            summaries.getAsJsonObject("items").getAsJsonObject("properties").getAsJsonObject("id")
-                .add("enum", JsonArray().apply { (1..count).forEach { add(it) } })
-        }
-
-        /** Accepted summaries and, for rejected answers, what was wrong; both by 1-based position. */
-        internal data class Decoded(val summaries: Map<Int, Summary>, val problems: Map<Int, String>)
-
-        /**
-         * Summaries by 1-based position. Unexpected output ids reject the batch; duplicate ids, invalid citations and
-         * uncited claims reject the affected nodes. Only punctuation and connectors may go uncited.
-         */
-        internal fun decode(answer: JsonObject, citations: List<Citations>): Decoded {
-            val entries = answer.get("summaries")?.takeIf { it.isJsonArray }?.asJsonArray
-                ?: return Decoded(emptyMap(), citations.indices.associate { (it + 1) to
-                    "Missing summaries array; return the complete envelope: $SUMMARY_JSON_SHAPE." })
-            val unexpected = entries.any { element ->
-                val id = element.takeIf { it.isJsonObject }?.asJsonObject?.get("id")
-                val number = id?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asDouble
-                number == null || number % 1.0 != 0.0 || number < 1 || number > citations.size
-            }
-            if (unexpected) return Decoded(emptyMap(), citations.indices.associate { (it + 1) to
-                "Unexpected output id. Return only required_output_ids ${(1..citations.size).toList()}; children are evidence, not output nodes." })
-            val result = HashMap<Int, Summary>()
-            val problems = HashMap<Int, String>()
-            val duplicates = hashSetOf<Int>()
-            for (element in entries) {
-                val entry = element.takeIf { it.isJsonObject }?.asJsonObject ?: continue
-                val id = entry.get("id")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asDouble
-                    ?.takeIf { it % 1.0 == 0.0 && it >= 1 && it <= citations.size }?.toInt() ?: continue
-                val allowed = citations[id - 1]
-                val uncited = mutableListOf<String>()
-                val segments = entry.get("segments")?.takeIf { it.isJsonArray }?.asJsonArray?.mapNotNull { item ->
-                    val segment = item.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
-                    val text = segment.get("text")?.takeIf { it.isJsonPrimitive }?.asString ?: return@mapNotNull null
-                    val from = segment.get("from")?.takeIf { it.isJsonArray }?.asJsonArray
-                        ?.mapNotNull { it.takeIf { it.isJsonPrimitive }?.asString }.orEmpty()
-                    val invalid = from.filter { allowed.parse(it).isEmpty() }
-                    if (invalid.isNotEmpty()) uncited += "Invalid citations: " + invalid.joinToString() +
-                        ". Use only supplied source labels or ascending line ranges entirely within this page."
-                    val sources = from.flatMap(allowed::parse).distinct()
-                    if (allowed is Citations.Lines && !allowed.changedRows.isNullOrEmpty() && sources.isNotEmpty() && !connector(text) &&
-                        sources.none { source -> source is SummarySource.Rows && allowed.changedRows.any { it in source.first..source.last } })
-                        uncited += "\"${text.trim().clipLine(80)}\" cites only unchanged context; cite an added or removed patch row establishing the change"
-                    if (allowed.citable && sources.isEmpty() && !connector(text)) uncited += if (from.isEmpty())
-                        "\"${text.trim().clipLine(80)}\" cites nothing" else "\"${text.trim().clipLine(80)}\" cites ${from.joinToString()}, " +
-                            "which ${if (allowed is Citations.Lines) "are not lines of this node's evidence" else "are not claims of this node's children"}"
-                    SummarySegment(text, sources)
-                } ?: continue
-                val summary = Summary.of(segments) ?: continue
-                if (uncited.isEmpty() && allowed.citable && summary.segments.all { it.sources.isEmpty() }) uncited += "no segment cites anything"
-                if (uncited.isNotEmpty()) {
-                    problems[id] = "Every claim must cite this node's own ${if (allowed is Citations.Lines) "evidence lines" else "child claims"}, " +
-                        "but ${uncited.joinToString("; ")}."
-                    continue
-                }
-                if (result.put(id, summary) != null) duplicates += id
-            }
-            // Two answers for one node cannot both describe it; neither is trusted.
-            duplicates.forEach { result.remove(it); problems[it] = "The node was answered more than once; answer it exactly once." }
-            return Decoded(result, problems)
-        }
-
-        /** Punctuation alone, or a few connecting words such as " and " or ", while " that end no sentence. */
-        internal fun connector(text: String): Boolean {
-            val words = WORD.findAll(text).map { it.value.lowercase() }.toList()
-            if (words.isEmpty()) return true
-            return words.size <= 3 && words.all { it in CONNECTOR_WORDS } && text.trimEnd().lastOrNull()?.let { it in ".!?" } != true
-        }
-
-        private val WORD = Regex("""[\p{L}\p{N}]+""")
-        private val CONNECTOR_WORDS = setOf(
-            "a", "an", "the", "and", "or", "but", "nor", "of", "to", "in", "on", "at", "by", "for", "with", "from", "into", "onto",
-            "as", "is", "are", "was", "were", "be", "been", "it", "its", "this", "that", "these", "those", "so", "than", "then",
-            "via", "per", "also", "both", "each", "all", "any", "which", "who", "what", "when", "where", "while", "yet", "not",
-        )
     }
 }
 

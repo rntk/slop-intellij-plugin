@@ -77,6 +77,8 @@ internal fun relatedSummaryNodes(tree: ReviewSummaryTree, identities: List<Strin
     return related
 }
 
+internal typealias ScopedSummarySave = (updated: ReviewSummaries, ids: Set<Int>) -> Unit
+
 /** Publishes immutable summary snapshots and completion on the EDT. */
 internal fun interface ContextSummaryLauncher {
     fun launch(start: ReviewSummaries, request: ContextSummaryRequest,

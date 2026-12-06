@@ -3,11 +3,7 @@ package dev.insight.codereview
 import dev.insight.agent.SourceSide
 import dev.insight.review.ChatFocus
 import dev.insight.review.ReviewSourceRange
-import dev.insight.review.ReviewSummaries
-import dev.insight.review.ReviewSummarizer
-import dev.insight.review.ReviewSummaryOptions
 import dev.insight.review.ReviewTopics
-import dev.insight.review.SummaryNode
 import dev.insight.review.chatFocusPrompt
 
 /** The pinned focus for a turn on [snapshot], numbered like read_code; empty without a focus. */
@@ -23,41 +19,6 @@ internal fun codePromptScope(scope: CodeScope, paths: Set<String>?): String {
     val name = if (scope.entry) "the entry file ${scope.path} and the project files it depends on (imports, calls and references, " +
         "transitively)" else scope.path.ifEmpty { "the project root" }
     return paths?.let { "${it.size} selected paths of $name" } ?: name
-}
-
-/**
- * About how many model requests a summary run of [summaries] sends: missing leaves batched like [ReviewSummarizer] (by
- * count, by [size] and alone when cut), then the missing branches wave by wave in batches of [ReviewSummaryOptions.foldersPerRequest].
- * A branch with a single child reuses its summary without a request. A complete tree starts over when [restartComplete].
- */
-internal fun estimateSummaryRequests(
-    summaries: ReviewSummaries,
-    options: ReviewSummaryOptions,
-    size: (SummaryNode) -> Int,
-    restartComplete: Boolean = true,
-): Int {
-    val start = if (restartComplete && summaries.complete) ReviewSummaries(summaries.tree) else summaries
-    val tree = start.tree
-    val missing = start.missing().toHashSet()
-    if (missing.isEmpty()) return 0
-    var requests = 0
-    var batch = 0
-    var chars = 0
-    // Wave of a missing node: 0 when its children are all written, else one after its latest missing child.
-    val wave = HashMap<Int, Int>()
-    for (node in tree.nodes.asReversed()) {
-        if (node.id !in missing) continue
-        wave[node.id] = node.children.filter { it in missing }.maxOfOrNull { wave.getValue(it) + 1 } ?: 0
-        if (node.children.isNotEmpty()) continue
-        val chars1 = size(node)
-        if (chars1 > options.patchChars) { requests++; continue }
-        if (batch > 0 && (batch >= options.filesPerRequest || chars + chars1 > options.batchChars)) { requests++; batch = 0; chars = 0 }
-        batch++; chars += chars1
-    }
-    if (batch > 0) requests++
-    val branches = tree.nodes.filter { it.id in missing && it.children.size > 1 }.groupingBy { wave.getValue(it.id) }.eachCount()
-    branches.values.forEach { requests += (it + options.foldersPerRequest - 1) / options.foldersPerRequest }
-    return requests
 }
 
 /** One request per file that a /topics run classifies: the missing files, or every file when the topics are complete. */

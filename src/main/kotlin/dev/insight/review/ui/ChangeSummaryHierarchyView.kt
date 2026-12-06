@@ -29,6 +29,7 @@ internal class ChangeSummaryHierarchyPanel(
     private val summaries = card.summaries
     private val wordWeights = SummaryWordWeights(summaries)
     private val tree = summaries.tree
+    private val projection = SummaryReadingProjection(summaries, state)
     /** The selected node is outlined with every file or part beneath it. */
     private val active: Set<String> = tree.byIdentity(state.selected)?.let { selected ->
         val ids = hashSetOf<String>()
@@ -37,8 +38,7 @@ internal class ChangeSummaryHierarchyPanel(
         ids
     }.orEmpty()
     private val sources = tree.nodes.mapNotNull { it.file }.associateBy { it.path }
-    private val visibleSources = tree.fileNodes.filter { it.file != null && state.shows(it, summaries) }
-        .associate { it.path to requireNotNull(it.file) }
+    private val visibleSources = projection.fileNodes.associate { it.path to requireNotNull(it.file) }
     private fun previewNode(component: JComponent, node: SummaryNode) {
         val shown = node.files.mapNotNull(visibleSources::get)
         val files = shown.ifEmpty { node.files.filter(state::isUnviewed).mapNotNull(sources::get) }
@@ -54,44 +54,25 @@ internal class ChangeSummaryHierarchyPanel(
     override fun summaryFont() = super.summaryFont().forSummaryText()
 
     init {
-        state.update(tree)
-        // A page grows by show more, and starts over with the level or the searches; a jump to a traced entry extends it.
-        val scope = listOf(tree.root.identity, state.selectedLevel, state.fuzzy.trim(), state.showOnlyUnviewed, state.crumbs.lastOrNull()?.let { it.identity to it.query })
-        state.rowBudget(scope)
-        state.reveal?.let { target -> cardsBefore(target)?.let { state.ensureRows(it + 1) } }
-        rowLimit = state.rowBudget(scope)
+        val root = projection.hierarchy().root
         cardWidth = measureCardWidth(tree.nodes.map(::title))
         when {
             summaries.total == 0 -> showEmpty(vocabulary.noFiles)
-            !state.shows(tree.root, summaries) -> showEmpty(state.emptyFilterMessage(), name = "no-matches")
-            else -> finish(place(tree.root, 0, 0, null) + scaled(ROW_GAP))
+            root == null -> showEmpty(state.emptyFilterMessage(), name = "no-matches")
+            else -> finish(place(root, 0, 0, null) + scaled(ROW_GAP))
         }
     }
 
-    /** The cards placed before [target] in reading order, or null when it is hidden by a fold or the search. */
-    private fun cardsBefore(target: String): Int? {
-        var count = 0
-        fun walk(node: SummaryNode): Boolean {
-            if (node.identity == target) return true
-            count++
-            if (!isFolderBranch(node) || !state.isOpen(node, summaries)) return false
-            return tree.shownChildren(node).any { state.shows(it, summaries) && walk(it) }
-        }
-        return if (walk(tree.root)) count else null
-    }
+    /** Lays out [entry] with its top-left at column [column] and row [y], and returns its height. */
+    private fun place(entry: SummaryHierarchyEntry, column: Int, y: Int, family: String?): Int =
+        if (!isFolderBranch(entry.node)) fileRow(entry.node, column, y, family) else branch(entry, column, y, family)
 
-    /** Lays out [node] with its top-left at column [column] and row [y], and returns its height. */
-    private fun place(node: SummaryNode, column: Int, y: Int, family: String?): Int =
-        if (!isFolderBranch(node)) fileRow(node, column, y, family) else branch(node, column, y, family)
-
-    private fun branch(node: SummaryNode, column: Int, y: Int, family: String?): Int {
-        // A branch whose entries are all hidden by a search reads as folded, with its own summary beside it.
-        val children = tree.shownChildren(node).filter { state.shows(it, summaries) }
-        val collapsed = !state.isOpen(node, summaries) || children.isEmpty()
+    private fun branch(entry: SummaryHierarchyEntry, column: Int, y: Int, family: String?): Int {
+        val node = entry.node
+        val collapsed = entry.folded
         val toggle = toggle("toggle:${node.identity}", collapsed, "Show subfolders and files", "Fold subfolders and files") {
             actions.toggle(node.identity)
         }
-        rowsPlaced++
         val mark = marks[node.identity]
         val component = branchCard("node:${node.identity}", title(node), family, column, node.files.size,
             node.identity == state.selected, node.location, toggle, icon(node), mark = mark, badge = badge(node),
@@ -117,13 +98,11 @@ internal class ChangeSummaryHierarchyPanel(
             val gap = scaled(ROW_GAP)
             var childY = y
             // Each top-level folder keeps one hue down its columns; the root stays neutral.
-            for ((index, child) in children.withIndex()) {
-                if (rowsLeft <= 0) {
-                    childY += moreLink(children.size - index, column + 1, childY, ::showMore) + gap
-                    break
-                }
-                childY += place(child, column + 1, childY, family ?: child.identity) + gap
+            for (child in entry.children) {
+                childY += place(child, column + 1, childY, family ?: child.node.identity) + gap
             }
+            if (entry.remainingChildren > 0)
+                childY += moreLink(entry.remainingChildren, column + 1, childY, ::showMore) + gap
             maxOf(childY - gap - y, component.preferredSize.height)
         }
         add(component.apply { setBounds(column * step, y, cardWidth, height) })
@@ -133,7 +112,6 @@ internal class ChangeSummaryHierarchyPanel(
 
     private fun fileRow(node: SummaryNode, column: Int, y: Int, family: String?): Int {
         val file = node.file ?: return 0
-        rowsPlaced++
         val summary = summaries.text(node.id)
         val mark = marks[node.identity]
         val leaf = fileCard(file, node.label, family, column, node.identity in active,
@@ -196,82 +174,44 @@ internal class ChangeSummaryDocumentPanel(
     private val summaries = card.summaries
     private val wordWeights = SummaryWordWeights(summaries)
     private val tree = summaries.tree
+    private val projection = SummaryReadingProjection(summaries, state)
+    private val page = projection.document()
     private val nodesByIdentity = tree.nodes.associateBy { it.identity }
-    private val fileNodes = tree.fileNodes.filter { it.file != null && state.shows(it, summaries) }
-    val files: List<ReviewSource> = fileNodes.map { requireNotNull(it.file) }
-    private val nodesByPath = fileNodes.associateBy { it.path }
-    private val indexByPath = files.withIndex().associate { (index, file) -> file.path to index }
-    private val branches = tree.nodes.filter(::isFolderBranch).mapTo(hashSetOf()) { it.identity }
+    val files: List<ReviewSource> = projection.fileNodes.map { requireNotNull(it.file) }
+    private val nodesByPath = projection.fileNodes.associateBy { it.path }
 
     init {
-        state.update(tree)
-        // A traced match beyond the files built so far extends the document down to its first file.
-        val revealed = state.reveal?.let(nodesByIdentity::get)?.let { node ->
-            node.files.mapNotNull(indexByPath::get).minOrNull() ?: indexByPath[node.path]
-        }
-        state.documentFiles = documentPage(state.documentFiles, revealed)
-        val loaded = state.documentFiles
         val missing = if (card.running) "Summarizing…" else "No summary yet"
-        val folderDepth = state.railDepth(tree)
-        val depth = railDepth(tree, state)
-        val items = mutableListOf<RailItem>()
-        fun collect(node: SummaryNode, level: Int, family: String?) {
-            if (!isFolderBranch(node) || level >= folderDepth || !state.shows(node, summaries)) return
-            // A search may hide some of a folder's files; its card spans the ones left.
-            val shown = node.files.mapNotNull(indexByPath::get)
-            val first = shown.minOrNull()
-            val last = shown.maxOrNull()
-            if (first != null && last != null) {
-                items += RailItem(
-                    key = node.identity,
-                    name = "node:${node.identity}",
-                    title = summaryNodeTitle(node, tree),
-                    family = family,
-                    level = level,
-                    levelLabel = "Level ${tree.shownDepth(node.id) + 1}",
-                    first = first,
-                    last = last,
-                    tooltip = node.location,
-                    icon = summaryNodeIcon(node),
-                    summary = summaries.text(node.id),
-                    missingSummary = missing,
-                    summaryLabel = when (node.kind) {
-                        SummaryKind.ROOT -> if (files.firstOrNull() is PatchSource) "Change summary" else "Scope summary"
-                        else -> "Folder summary"
-                    },
-                )
-            }
-            // Each top-level folder keeps one hue down its columns; the root stays neutral.
-            for (child in tree.shownChildren(node)) collect(child, level + 1, family ?: child.identity)
-        }
-        if (files.isNotEmpty()) collect(tree.root, 0, null)
-        // Source reviews give every complete file a path card, including files summarized in parts.
-        if (depth > folderDepth) fileNodes.take(loaded).forEachIndexed { index, node ->
-            items += RailItem(
+        val items = page.rail.map { entry ->
+            val node = entry.node
+            RailItem(
                 key = node.identity,
                 name = "node:${node.identity}",
-                title = node.path,
-                family = generateSequence(node) { tree.shownParent(it)?.takeUnless { parent -> parent.kind == SummaryKind.ROOT } }
-                    .last().identity,
-                level = folderDepth,
+                title = if (node.kind == SummaryKind.FILE) node.path else summaryNodeTitle(node, tree),
+                family = entry.family,
+                level = entry.level,
                 levelLabel = "Level ${tree.shownDepth(node.id) + 1}",
-                first = index,
-                last = index,
-                tooltip = node.path,
+                first = entry.files.first,
+                last = entry.files.last,
+                tooltip = node.location,
                 icon = summaryNodeIcon(node),
                 summary = summaries.text(node.id),
                 missingSummary = missing,
-                summaryLabel = "File summary",
+                summaryLabel = when (node.kind) {
+                    SummaryKind.ROOT -> if (files.firstOrNull() is PatchSource) "Change summary" else "Scope summary"
+                    SummaryKind.FILE -> "File summary"
+                    else -> "Folder summary"
+                },
             )
         }
         layoutDocumentWithEmpty(
             files,
             summaries.fileTexts,
             items,
-            depth,
+            page.depth,
             width,
             missing,
-            loaded,
+            page.loaded,
             emptyMessage = if (summaries.total == 0) vocabulary.noFiles else state.emptyFilterMessage(),
         ) { next ->
             state.documentFiles = next
@@ -324,7 +264,7 @@ internal class ChangeSummaryDocumentPanel(
                 ?: super.summaryBody(identity, null, missingSummary, width)).also { area ->
             if (summary != null) nodesByIdentity[identity]?.let { actions.installTextLinks(area as JTextComponent, it, summary) }
             if (summary != null) installWordTracing(area as JTextComponent, identity, summary, state, actions.trace, actions.searchSelection,
-                actions.searchTab.takeIf { identity in branches }, actions.follow)
+                actions.searchTab.takeIf { nodesByIdentity[identity]?.let(::isFolderBranch) == true }, actions.follow)
         }.let { actions.review?.body(identity, it) ?: it }
 
     private fun summaryText(identity: String, summary: String, width: Int) =
@@ -338,11 +278,11 @@ internal class ChangeSummaryDocumentPanel(
     override fun select(item: RailItem) { state.select(item.key) }
 
     override fun selectedFiles(): IntRange? =
-        state.selected?.takeIf { it.startsWith("file:") }?.let { indexByPath[it.removePrefix("file:")] }?.let { it..it }
+        state.selected?.takeIf { it.startsWith("file:") }?.let { page.indexByPath[it.removePrefix("file:")] }?.let { it..it }
 
     companion object {
-        fun railDepth(tree: ReviewSummaryTree, state: ChangeSummariesViewState): Int = state.railDepth(tree) +
-            if (tree.nodes.any { it.kind == SummaryKind.FILE && it.file !is PatchSource }) 1 else 0
+        fun railDepth(tree: ReviewSummaryTree, state: ChangeSummariesViewState): Int =
+            documentRailDepth(tree, state.railDepth(tree))
     }
 }
 

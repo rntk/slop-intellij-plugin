@@ -9,7 +9,7 @@ internal class ScopedSummaryFill(
     private val launcher: ContextSummaryLauncher,
     private val summaries: () -> ReviewSummaries,
     private val canRun: () -> Boolean,
-    private val save: (updated: ReviewSummaries, ids: Set<Int>) -> Unit,
+    private val beginSave: () -> ScopedSummarySave,
     private val changed: () -> Unit,
     private val failed: (Failure) -> Unit = {},
 ) {
@@ -130,6 +130,7 @@ internal class ScopedSummaryFill(
         val nodes = requests.map { missingNodes.getValue(it) }
         val targets = requests.mapTo(linkedSetOf()) { it.target }
         val ids = nodes.flatMapTo(linkedSetOf()) { fillSummaryRequest(start, it).nodeIds }
+        val save = beginSave()
         val run = ++runs
         running = requests
         runningFiles = nodes.flatMapTo(linkedSetOf()) { missingFiles(start, it) }

@@ -51,6 +51,7 @@ import dev.insight.review.WordScope
 import dev.insight.review.chatFocus
 import dev.insight.agent.findSourceFile
 import dev.insight.review.current
+import dev.insight.review.estimateSummaryRequests
 import dev.insight.review.pathWordScopes
 import dev.insight.review.seedTopicSummaries
 import dev.insight.review.summariesFocus
@@ -74,6 +75,7 @@ import dev.insight.review.ui.FileViewCard
 import dev.insight.review.ui.NOTES_CHANGED
 import dev.insight.review.ui.NoteCanvas
 import dev.insight.review.ReviewSummarySnapshot
+import dev.insight.review.ReviewSummaryTarget
 import dev.insight.review.ui.ReviewContextSummaryLauncher
 import dev.insight.review.ui.ReviewTab
 import dev.insight.review.ui.ReviewTileStat
@@ -224,7 +226,7 @@ internal class CodeReviewTab(
             generateTopics = { if (canSummarize) session.send("/topics") },
             fillTopicSummaries = { if (canSummarize) session.send("/topic-summaries") },
             removeTopics = { state.hideTopics(); renderCanvas() },
-            saveTopicSummaries = { updated, ids -> state.replaceTopicSummaries(updated, ids); summariesChanged() },
+            beginTopicSummarySave = { beginTopicSummarySave(ReviewSummaryTarget.TOPICS) },
         ),
         extension = codeCards,
     )
@@ -322,8 +324,8 @@ internal class CodeReviewTab(
                 val evidence = CodeSummaryEvidence(context.snapshot)
                 val requests = withContext(Dispatchers.EDT) {
                     if (topicSummaries) estimateSummaryRequests(seedTopicSummaries(state.topicSummaries, state.summaries),
-                        CODE_SUMMARY_OPTIONS, evidence::size, restartComplete = false)
-                    else estimateSummaryRequests(state.summaries, CODE_SUMMARY_OPTIONS, evidence::size)
+                        CODE_SUMMARY_OPTIONS, evidence, restartComplete = false)
+                    else estimateSummaryRequests(state.summaries, CODE_SUMMARY_OPTIONS, evidence)
                 }
                 if (!confirm(requests, if (topicSummaries) "topic summaries" else "summaries")) return cancelledReply(requests)
                 // Code walks the tree and batches the requests; the model only writes text, without a chat history or tool loop.
@@ -423,6 +425,7 @@ internal class CodeReviewTab(
         } else if (holding) return
         state.refreshing = true
         scopedSummaryFill.cancel()
+        if (stop) canvas.stopTopicSummaryRun()
         updateControls()
         summariesChanged()
     }
@@ -441,6 +444,7 @@ internal class CodeReviewTab(
         state.update(snapshot)
         if (state.revision != previousRevision) {
             scopedSummaryFill.cancel()
+            canvas.stopTopicSummaryRun()
             requeueRunningPipeline(); session.stop(); wallChats.stop(); sourcePoints.clear()
         }
         if (state.wordsVisible) countWords()

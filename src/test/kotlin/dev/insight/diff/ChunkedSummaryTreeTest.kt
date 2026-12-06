@@ -2,7 +2,6 @@ package dev.insight.diff
 
 import dev.insight.review.Summary
 import dev.insight.review.summarize
-import dev.insight.agent.ToolInputException
 import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummaryTree
@@ -39,7 +38,7 @@ class ChunkedSummaryTreeTest {
     }
 
     private fun rejected(block: () -> Unit) {
-        try { block(); fail("Expected the batch to be rejected") } catch (_: ToolInputException) {}
+        try { block(); fail("Expected the batch to be rejected") } catch (_: IllegalArgumentException) {}
     }
 
     @Test fun `tree without chunks keeps its labels, keys and the default root label`() {
@@ -164,7 +163,7 @@ class ChunkedSummaryTreeTest {
         val written = summaries.summarize((group.children + group.id).associateWith { Summary.plain("Part.") })
         assertEquals("Part.", written.text(group.id))
         assertEquals(0, ReviewSummaries(buildSummaryTree(emptyList())).total)
-        val message = try { ReviewSummaries(buildSummaryTree(emptyList())).summarize(mapOf(0 to "x")); null } catch (e: ToolInputException) { e.message }
+        val message = try { ReviewSummaries(buildSummaryTree(emptyList())).summarize(mapOf(0 to "x")); null } catch (e: IllegalArgumentException) { e.message }
         assertEquals("There are no files to summarize.", message)
     }
 

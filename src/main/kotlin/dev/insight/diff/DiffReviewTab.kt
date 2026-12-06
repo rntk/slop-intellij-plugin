@@ -69,6 +69,7 @@ import dev.insight.review.ui.ChartSearchActions
 import dev.insight.review.ChartPathSearch
 import dev.insight.review.TreeBriefer
 import dev.insight.review.ReviewSummarySnapshot
+import dev.insight.review.ReviewSummaryTarget
 import dev.insight.review.ui.ReviewContextSummaryLauncher
 import dev.insight.review.ui.ReviewTab
 import dev.insight.review.ui.ReviewTileStat
@@ -251,13 +252,13 @@ internal class DiffReviewTab(
             fillTopicSummaries = { if (canSummarize) session.send("/topic-summaries") },
             generateTopics = { if (canSummarize) session.send("/topics") },
             removeTopics = { state.hideTopics(); renderCanvas() },
-            saveTopicSummaries = { updated, ids -> state.replaceTopicSummaries(updated, ids); summariesChanged() },
+            beginTopicSummarySave = { beginTopicSummarySave(ReviewSummaryTarget.TOPICS) },
         ),
         groupingActions = TopicCanvasActions(
             fillTopicSummaries = { if (canSummarize) session.send("/grouping-summaries") },
             generateTopics = { if (canSummarize) session.send("/grouping") },
             removeTopics = { state.hideGrouping(); renderCanvas() },
-            saveTopicSummaries = { updated, ids -> state.replaceGroupingSummaries(updated, ids); summariesChanged() },
+            beginTopicSummarySave = { beginTopicSummarySave(ReviewSummaryTarget.GROUPING) },
         ),
         extension = diffCards,
     )

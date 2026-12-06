@@ -14,6 +14,8 @@ internal class ReviewStateMessages(
     val unknownFile: (String) -> String,
 )
 
+internal enum class ReviewSummaryTarget { ORDINARY, TOPICS, GROUPING }
+
 /**
  * EDT-owned state shared by the review tabs: canvas notes and source blocks, summaries, topics and their summaries, the
  * reviewed marks and generated result cache. Every tool is checked against the same [revision] as its evidence;
@@ -181,20 +183,8 @@ abstract class ReviewTabState<S : ReviewSource> internal constructor(
         return summaries
     }
 
-    fun summarize(expected: Int, entries: Map<Int, Summary>): ReviewSummaries {
-        check(expected)
-        return summaries.summarize(entries).also { summaries = it; persist() }
-    }
-
-    /** Saves the ordinary tree entries a scoped fill has written so far, preserving summaries outside the requested scope. */
-    fun fillSummaries(updated: ReviewSummaries, ids: Set<Int>): ReviewSummaries {
-        if (!refreshing) {
-            val entries = targetedEntries(summaries, updated, ids)
-            for (batch in entries) summaries = summaries.summarize(batch, reuseSingleChildren = false)
-            if (entries.isNotEmpty()) persist()
-        }
-        return summaries
-    }
+    fun summarize(expected: Int, entries: Map<Int, Summary>): ReviewSummaries =
+        commitSummaries(expected, ReviewSummaryTarget.ORDINARY, listOf(entries), reuseSingleChildren = true)
 
     fun clearSummaries() { summaries =ReviewSummaries(summaries.tree); disk.forget(ReviewDiskCache.SUMMARIES); persist() }
     internal fun showSummaries(page: CanvasTabKey.SummaryPage = CanvasTabKey.Summaries) { summaryPages.add(page) }
@@ -239,19 +229,8 @@ abstract class ReviewTabState<S : ReviewSource> internal constructor(
     }
 
     /** Saves topic summaries and shares the file and part summaries among them with the ordinary Summaries tree. */
-    fun summarizeTopics(expected: Int, entries: Map<Int, Summary>, reuseSingleChildren: Boolean = true): ReviewSummaries {
-        check(expected)
-        topicSummaries = topicSummaries.summarize(entries, reuseSingleChildren)
-        shareTopicFilesIntoSummaries(topicSummaries)
-        persist()
-        return topicSummaries
-    }
-
-    /** Saves what a targeted topic fill or resummarization has written so far; ignored once the topics or the snapshot changed. */
-    fun replaceTopicSummaries(updated: ReviewSummaries, ids: Set<Int>, reuseSingleChildren: Boolean = false): ReviewSummaries {
-        if (!refreshing) targetedEntries(topicSummaries, updated, ids).forEach { summarizeTopics(revision, it, reuseSingleChildren) }
-        return topicSummaries
-    }
+    fun summarizeTopics(expected: Int, entries: Map<Int, Summary>): ReviewSummaries =
+        commitSummaries(expected, ReviewSummaryTarget.TOPICS, listOf(entries), reuseSingleChildren = true)
 
     /** Starts /grouping: an incomplete result is continued, a complete one is generated again. */
     fun startGrouping(): ReviewTopics {
@@ -286,18 +265,50 @@ abstract class ReviewTabState<S : ReviewSource> internal constructor(
     }
 
     /** Saves grouping summaries and shares the file and part summaries among them with the ordinary Summaries tree. */
-    fun summarizeGrouping(expected: Int, entries: Map<Int, Summary>, reuseSingleChildren: Boolean = true): ReviewSummaries {
-        check(expected)
-        groupingSummaries = groupingSummaries.summarize(entries, reuseSingleChildren)
-        shareTopicFilesIntoSummaries(groupingSummaries)
-        persist()
-        return groupingSummaries
+    fun summarizeGrouping(expected: Int, entries: Map<Int, Summary>): ReviewSummaries =
+        commitSummaries(expected, ReviewSummaryTarget.GROUPING, listOf(entries), reuseSingleChildren = true)
+
+    /** Binds a targeted run's saves to the active review at launch. Called on the EDT, along with its callbacks. */
+    internal fun scopedSummarySave(
+        target: ReviewSummaryTarget,
+        isClosed: () -> Boolean = { false },
+        onSaved: () -> Unit = {},
+    ): ScopedSummarySave {
+        val expected = revision
+        return save@{ updated, ids ->
+            if (isClosed() || refreshing || expected != revision) return@save
+            val batches = targetedEntries(summariesFor(target), updated, ids)
+            if (batches.isNotEmpty()) {
+                commitSummaries(expected, target, batches, reuseSingleChildren = false)
+            }
+            onSaved()
+        }
     }
 
-    /** Saves what a targeted grouping fill or resummarization has written so far; ignored once the grouping or the snapshot changed. */
-    fun replaceGroupingSummaries(updated: ReviewSummaries, ids: Set<Int>, reuseSingleChildren: Boolean = false): ReviewSummaries {
-        if (!refreshing) targetedEntries(groupingSummaries, updated, ids).forEach { summarizeGrouping(revision, it, reuseSingleChildren) }
-        return groupingSummaries
+    private fun summariesFor(target: ReviewSummaryTarget): ReviewSummaries = when (target) {
+        ReviewSummaryTarget.ORDINARY -> summaries
+        ReviewSummaryTarget.TOPICS -> topicSummaries
+        ReviewSummaryTarget.GROUPING -> groupingSummaries
+    }
+
+    private fun commitSummaries(
+        expected: Int,
+        target: ReviewSummaryTarget,
+        batches: List<Map<Int, Summary>>,
+        reuseSingleChildren: Boolean,
+    ): ReviewSummaries {
+        check(expected)
+        val updated = batches.fold(summariesFor(target)) { current, entries ->
+            current.summarize(entries, reuseSingleChildren)
+        }
+        when (target) {
+            ReviewSummaryTarget.ORDINARY -> summaries = updated
+            ReviewSummaryTarget.TOPICS -> topicSummaries = updated
+            ReviewSummaryTarget.GROUPING -> groupingSummaries = updated
+        }
+        if (target != ReviewSummaryTarget.ORDINARY) shareTopicFilesIntoSummaries(updated)
+        persist()
+        return updated
     }
 
     private fun shareTopicFilesIntoSummaries(sourceSummaries: ReviewSummaries) {

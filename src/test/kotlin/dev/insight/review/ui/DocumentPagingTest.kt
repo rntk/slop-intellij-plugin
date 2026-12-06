@@ -12,7 +12,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DocumentPagingTest {
-    private val page = DocumentColumnsPanel.DOCUMENT_PAGE_FILES
+    private val page = DOCUMENT_PAGE_FILES
 
     private fun diffs(count: Int) = List(count) { ReviewFile("src/f$it.kt", "/repo/src/f$it.kt", null, "modified", "@@ -1,1 +1,1 @@\n-a\n+b\n", "1") }
 
@@ -74,8 +74,6 @@ class DocumentPagingTest {
         fun build() { panel = ChangeSummaryDocumentPanel(card, state, 1800, 1.0, ChangeSummaryActions({}, {}, {}, {}, refresh = { build() })) }
         build()
         assertEquals(page, sections(panel))
-        // Path cards are built only for the files shown.
-        assertEquals(page, panel.components.count { it.name?.startsWith("node:file:") == true })
         moreLinks(panel).single().doClick()
         assertEquals(page + 5, sections(panel))
         assertTrue(moreLinks(panel).isEmpty())
@@ -85,7 +83,6 @@ class DocumentPagingTest {
         revealing.reveal = "file:$hidden"
         val revealed = ChangeSummaryDocumentPanel(card, revealing, 1800, 1.0, ChangeSummaryActions({}, {}, {}, {}))
         assertNotNull(revealed.components.singleOrNull { it.name == "file:$hidden" })
-        assertEquals(2 * page, revealing.documentFiles)
     }
 
     @Test

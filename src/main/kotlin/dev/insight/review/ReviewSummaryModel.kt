@@ -1,7 +1,5 @@
 package dev.insight.review
 
-import dev.insight.agent.ToolInputException
-
 enum class SummaryKind(val id: String) { ROOT("root"), DIRECTORY("directory"), GROUP("group"), FILE("file"), CHUNK("chunk") }
 
 /** Maps an empty directory path to [SummaryKind.ROOT], leaving all other kinds unchanged. */
@@ -376,19 +374,20 @@ class ReviewSummaries private constructor(
     internal fun share(entries: Map<Int, Summary>, cached: Set<Int>): ReviewSummaries = write(entries, true, cached)
 
     private fun write(entries: Map<Int, Summary>, reuseSingleChildren: Boolean, cached: Set<Int>): ReviewSummaries {
-        if (tree.summarizable.isEmpty()) throw ToolInputException("There are no files to summarize.")
-        if (entries.isEmpty()) throw ToolInputException("Add at least one summary.")
-        if (entries.size > MAX_PER_CALL) throw ToolInputException("Add at most $MAX_PER_CALL summaries per call.")
+        require(tree.summarizable.isNotEmpty()) { "There are no files to summarize." }
+        require(entries.isNotEmpty()) { "Add at least one summary." }
+        require(entries.size <= MAX_PER_CALL) { "Add at most $MAX_PER_CALL summaries per call." }
         val next = texts.toMutableMap()
         val nextCached = (cachedIds - entries.keys + cached).toMutableSet()
         for ((id, summary) in entries) {
-            if (id !in tree.nodes.indices) throw ToolInputException("Node $id is not in the summary tree.")
-            next[id] = Summary.of(summary.segments) ?: throw ToolInputException("Node $id: provide a nonempty summary.")
+            require(id in tree.nodes.indices) { "Node $id is not in the summary tree." }
+            next[id] = requireNotNull(Summary.of(summary.segments)) { "Node $id: provide a nonempty summary." }
         }
         for (id in entries.keys) {
             val waiting = tree[id].children.filter { it !in next }
-            if (waiting.isNotEmpty()) throw ToolInputException("Node $id: summarize its children first (ids ${waiting.joinToString()}), " +
-                "then write its summary from theirs. Nothing was saved.")
+            require(waiting.isEmpty()) {
+                "Node $id: summarize its children first (ids ${waiting.joinToString()}), then write its summary from theirs. Nothing was saved."
+            }
         }
         updateParents(next, entries.keys, reuseSingleChildren, nextCached)
         return ReviewSummaries(tree, next, nextCached)

@@ -534,25 +534,37 @@ internal class SummariesCanvasCards(
             }, BorderLayout.CENTER)
         }
 
+    private val canStartVersion get() =
+        summaryActions.contextSummaries != null && summaries?.canRun == true && !summaryGenerationRunning
+
     private fun resummarize(tab: SummariesTab, node: SummaryNode, recursive: Boolean) {
-        if (summaryActions.contextSummaries == null || summaries?.canRun != true || summaryGenerationRunning) return
+        if (!canStartVersion) return
         val current = storedSummaries(tab) ?: return
-        val instructions = actions.requestInstructions(node, recursive, ResummaryDestination.VERSION) ?: return
-        startContextSummaries(tab, resummaryRequest(current, node, recursive, instructions))
+        val selected = tab.version
+        // Resolve the clicked entry in the tree the request is built from, not the tree that rendered the card.
+        val target = current.tree.byIdentity(node.identity) ?: return
+        val instructions = actions.requestInstructions(target, recursive, ResummaryDestination.VERSION) ?: return
+        // The dialog is modal; a refresh, version switch or another run may have replaced the summaries meanwhile.
+        if (tab.version != selected || storedSummaries(tab) !== current || !canStartVersion) return
+        startVersion(tab, current, resummaryRequest(current, target, recursive, instructions))
     }
 
     private fun fillEntry(card: SummariesCard, node: SummaryNode, actions: ContextSummaryActions): SummaryEntryFill? =
         summaryEntryFill(card.summarySnapshot, node, actions)
 
-    private fun startContextSummaries(tab: SummariesTab, explicit: ContextSummaryRequest? = null) {
+    private fun startContextSummaries(tab: SummariesTab) {
         val current = storedSummaries(tab) ?: return
-        val request = explicit ?: contextSummaryRequest(tab) ?: return
+        val request = contextSummaryRequest(tab) ?: return
         if (summaries?.canRun != true) return
+        startVersion(tab, current, request)
+    }
+
+    /** Launches [request] from [current], the snapshot its node IDs were derived from. */
+    private fun startVersion(tab: SummariesTab, current: ReviewSummaries, request: ContextSummaryRequest) =
         summarySession.startVersion(current, request) { version ->
             tab.trace.stop()
             tab.version = version.id
         }
-    }
 
     private fun contextSummaryRequest(tab: SummariesTab): ContextSummaryRequest? =
         reading(tab)?.let(tab.view::resummaryRequest) ?: version(tab)?.request?.takeIf { it.nodeIds.isNotEmpty() }

@@ -8,6 +8,7 @@ import dev.insight.llm.Completion
 import dev.insight.review.ContextSummaryRequest
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummaryOptions
+import dev.insight.review.ReviewSummaryTarget
 import dev.insight.review.ReviewSummaryTree
 import dev.insight.review.ReviewTopics
 import dev.insight.review.SummaryKind
@@ -107,10 +108,11 @@ class ChangeTopicSummariesTest {
             Completion("{\"summaries\":[${nodes.joinToString { "{\"id\":${it.asJsonObject["id"]},\"segments\":[{\"text\":\"Generated ${systems.size}\",\"from\":[\"1\"]}]}" }}]}")
         }, null)
         suspend fun run(start: ReviewSummaries, request: ContextSummaryRequest) {
+            val save = state.scopedSummarySave(ReviewSummaryTarget.TOPICS)
             var current = start
             summarizer.run(start, "", save = { entries ->
                 current = current.summarize(entries, reuseSingleChildren = false)
-                state.replaceTopicSummaries(current, request.nodeIds)
+                save(current, request.nodeIds)
                 current
             }, nodeIds = request.nodeIds, instructions = request.instructions, reuseSingleChildren = !request.regenerate)
         }
@@ -150,9 +152,10 @@ class ChangeTopicSummariesTest {
 
         // A run that finishes after the topics changed saves nothing.
         val stale = state.topicSummaries
+        val saveStale = state.scopedSummarySave(ReviewSummaryTarget.TOPICS)
         state.assignTopic(state.revision, "d.kt", "Storage > Wallet")
         val reclassified = state.topicSummaries
-        state.replaceTopicSummaries(ReviewSummaries(stale.tree, mapOf(0 to "Late")), setOf(0))
+        saveStale(ReviewSummaries(stale.tree, mapOf(0 to "Late")), setOf(0))
         assertSame(reclassified, state.topicSummaries)
     }
 
@@ -285,7 +288,7 @@ class ChangeTopicSummariesTest {
             ledgerIdentity: String,
             startSeeded: () -> ReviewSummaries,
             initialSummarize: (Map<Int, dev.insight.review.Summary>) -> ReviewSummaries,
-            replace: (ReviewSummaries, Set<Int>) -> ReviewSummaries,
+            summaryTarget: ReviewSummaryTarget,
         ) {
             // Seed and complete initial summaries so single-child subtopics start with relayed file summaries.
             summarizer.run(startSeeded(), "", initialSummarize)
@@ -301,6 +304,7 @@ class ChangeTopicSummariesTest {
             assertEquals("File B summary.", seeded.text(ledger.id))
 
             suspend fun regenerate(target: dev.insight.review.SummaryNode, recursive: Boolean): ReviewSummaries {
+                val replace = state.scopedSummarySave(summaryTarget)
                 val latest = startSeeded()
                 val request = resummaryRequest(latest, target, recursive, "Focus on invariants") { it.isTopicBranch }
                 var working = latest.without(request.nodeIds)
@@ -338,7 +342,7 @@ class ChangeTopicSummariesTest {
             ledgerIdentity = "topic:storage > ledger",
             startSeeded = { state.startTopicSummaries(state.revision) },
             initialSummarize = { state.summarizeTopics(state.revision, it) },
-            replace = { updated, ids -> state.replaceTopicSummaries(updated, ids) },
+            summaryTarget = ReviewSummaryTarget.TOPICS,
         )
         verifyHierarchy(
             parentIdentity = "topic:errors",
@@ -346,7 +350,7 @@ class ChangeTopicSummariesTest {
             ledgerIdentity = "topic:errors > ledger",
             startSeeded = { state.startGroupingSummaries(state.revision) },
             initialSummarize = { state.summarizeGrouping(state.revision, it) },
-            replace = { updated, ids -> state.replaceGroupingSummaries(updated, ids) },
+            summaryTarget = ReviewSummaryTarget.GROUPING,
         )
     }
 }
