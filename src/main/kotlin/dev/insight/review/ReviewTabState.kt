@@ -239,17 +239,17 @@ abstract class ReviewTabState<S : ReviewSource> internal constructor(
     }
 
     /** Saves topic summaries and shares the file and part summaries among them with the ordinary Summaries tree. */
-    fun summarizeTopics(expected: Int, entries: Map<Int, Summary>): ReviewSummaries {
+    fun summarizeTopics(expected: Int, entries: Map<Int, Summary>, reuseSingleChildren: Boolean = true): ReviewSummaries {
         check(expected)
-        topicSummaries = topicSummaries.summarize(entries)
+        topicSummaries = topicSummaries.summarize(entries, reuseSingleChildren)
         shareTopicFilesIntoSummaries(topicSummaries)
         persist()
         return topicSummaries
     }
 
     /** Saves what a targeted topic fill or resummarization has written so far; ignored once the topics or the snapshot changed. */
-    fun replaceTopicSummaries(updated: ReviewSummaries, ids: Set<Int>): ReviewSummaries {
-        if (!refreshing) targetedEntries(topicSummaries, updated, ids).forEach { summarizeTopics(revision, it) }
+    fun replaceTopicSummaries(updated: ReviewSummaries, ids: Set<Int>, reuseSingleChildren: Boolean = false): ReviewSummaries {
+        if (!refreshing) targetedEntries(topicSummaries, updated, ids).forEach { summarizeTopics(revision, it, reuseSingleChildren) }
         return topicSummaries
     }
 
@@ -286,17 +286,17 @@ abstract class ReviewTabState<S : ReviewSource> internal constructor(
     }
 
     /** Saves grouping summaries and shares the file and part summaries among them with the ordinary Summaries tree. */
-    fun summarizeGrouping(expected: Int, entries: Map<Int, Summary>): ReviewSummaries {
+    fun summarizeGrouping(expected: Int, entries: Map<Int, Summary>, reuseSingleChildren: Boolean = true): ReviewSummaries {
         check(expected)
-        groupingSummaries = groupingSummaries.summarize(entries)
+        groupingSummaries = groupingSummaries.summarize(entries, reuseSingleChildren)
         shareTopicFilesIntoSummaries(groupingSummaries)
         persist()
         return groupingSummaries
     }
 
     /** Saves what a targeted grouping fill or resummarization has written so far; ignored once the grouping or the snapshot changed. */
-    fun replaceGroupingSummaries(updated: ReviewSummaries, ids: Set<Int>): ReviewSummaries {
-        if (!refreshing) targetedEntries(groupingSummaries, updated, ids).forEach { summarizeGrouping(revision, it) }
+    fun replaceGroupingSummaries(updated: ReviewSummaries, ids: Set<Int>, reuseSingleChildren: Boolean = false): ReviewSummaries {
+        if (!refreshing) targetedEntries(groupingSummaries, updated, ids).forEach { summarizeGrouping(revision, it, reuseSingleChildren) }
         return groupingSummaries
     }
 

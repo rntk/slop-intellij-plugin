@@ -144,6 +144,8 @@ class ChangeTopicSummariesTest {
         assertTrue(systems.drop(before).all { it.contains("Focus on balances") })
         assertEquals("Generated ${systems.size}", state.topicSummaries.text(storage.id))
         assertNotEquals(filled.text(wallet.id), state.topicSummaries.text(wallet.id))
+        assertNotEquals(filled.text(ledger.id), state.topicSummaries.text(ledger.id))
+        assertNotEquals(files[node("file:c.kt").id], state.topicSummaries.text(ledger.id))
         files.forEach { (id, text) -> assertEquals(text, state.topicSummaries.text(id)) }
 
         // A run that finishes after the topics changed saves nothing.
@@ -255,5 +257,96 @@ class ChangeTopicSummariesTest {
         assertTrue(state.summaries.tree.nodes.filter { it.kind == SummaryKind.FILE }.all { state.summaries.text(it.id) != null })
         val seededTopics = state.startTopicSummaries(state.revision)
         assertTrue(seededTopics.tree.nodes.filter { it.kind == SummaryKind.FILE }.all { seededTopics.text(it.id) != null })
+    }
+
+    @Test fun `topic and grouping regeneration keeps single-child custom prose across batches`() = runBlockingWithTimeout {
+        val state = DiffReviewState()
+        state.update(ReviewSnapshot(listOf(file("a.kt"), file("b.kt")), emptyList()))
+        state.assignTopic(state.revision, "a.kt", "Storage > Wallet")
+        state.assignTopic(state.revision, "b.kt", "Storage > Ledger")
+        state.assignGrouping(state.revision, "a.kt", "Errors > Wallet")
+        state.assignGrouping(state.revision, "b.kt", "Errors > Ledger")
+        val fileA = state.summaries.tree.nodes.single { it.path == "a.kt" && it.kind == SummaryKind.FILE }
+        val fileB = state.summaries.tree.nodes.single { it.path == "b.kt" && it.kind == SummaryKind.FILE }
+        state.summarize(state.revision, mapOf(fileA.id to "File A summary.", fileB.id to "File B summary."))
+
+        var counter = 0
+        val summarizer = diffSummarizer({ request ->
+            val nodes = JsonParser.parseString(request.messages.last().content).asJsonObject.getAsJsonArray("nodes")
+            Completion("{\"summaries\":[${nodes.joinToString {
+                val id = it.asJsonObject["id"].asInt
+                "{\"id\":$id,\"segments\":[{\"text\":\"Custom prose ${++counter} for $id.\",\"from\":[\"1\"]}]}"
+            }}]}")
+        }, null, ReviewSummaryOptions(foldersPerRequest = 1, concurrency = 1))
+
+        suspend fun verifyHierarchy(
+            parentIdentity: String,
+            walletIdentity: String,
+            ledgerIdentity: String,
+            startSeeded: () -> ReviewSummaries,
+            initialSummarize: (Map<Int, dev.insight.review.Summary>) -> ReviewSummaries,
+            replace: (ReviewSummaries, Set<Int>) -> ReviewSummaries,
+        ) {
+            // Seed and complete initial summaries so single-child subtopics start with relayed file summaries.
+            summarizer.run(startSeeded(), "", initialSummarize)
+            val seeded = startSeeded()
+            val tree = seeded.tree
+            fun node(identity: String) = tree.nodes.single { it.identity == identity }
+            val parent = node(parentIdentity)
+            val wallet = node(walletIdentity)
+            val ledger = node(ledgerIdentity)
+            val fileANode = node("file:a.kt")
+            val fileBNode = node("file:b.kt")
+            assertEquals("File A summary.", seeded.text(wallet.id))
+            assertEquals("File B summary.", seeded.text(ledger.id))
+
+            suspend fun regenerate(target: dev.insight.review.SummaryNode, recursive: Boolean): ReviewSummaries {
+                val latest = startSeeded()
+                val request = resummaryRequest(latest, target, recursive, "Focus on invariants") { it.isTopicBranch }
+                var working = latest.without(request.nodeIds)
+                replace(working, request.nodeIds)
+                summarizer.run(working, "", save = { entries ->
+                    working = working.summarize(entries, reuseSingleChildren = false)
+                    replace(working, request.nodeIds)
+                    working
+                }, nodeIds = request.nodeIds, instructions = request.instructions, reuseSingleChildren = !request.regenerate)
+                return working
+            }
+
+            // Recursive regeneration saves Wallet, Ledger, and Parent in separate batches.
+            val expectedRecursive = regenerate(parent, recursive = true)
+            val afterRecursive = startSeeded()
+            assertEquals(expectedRecursive.text(wallet.id), afterRecursive.text(wallet.id))
+            assertEquals(expectedRecursive.text(ledger.id), afterRecursive.text(ledger.id))
+            assertEquals(expectedRecursive.text(parent.id), afterRecursive.text(parent.id))
+            assertNotEquals("File A summary.", afterRecursive.text(wallet.id))
+            assertNotEquals("File B summary.", afterRecursive.text(ledger.id))
+            assertEquals("File A summary.", afterRecursive.text(fileANode.id))
+            assertEquals("File B summary.", afterRecursive.text(fileBNode.id))
+
+            // A follow-up single-node regeneration of Ledger must not overwrite Wallet's custom prose.
+            val walletBeforeFollowUp = afterRecursive.text(wallet.id)
+            val expectedFollowUp = regenerate(ledger, recursive = false)
+            val afterFollowUp = startSeeded()
+            assertEquals(walletBeforeFollowUp, afterFollowUp.text(wallet.id))
+            assertEquals(expectedFollowUp.text(ledger.id), afterFollowUp.text(ledger.id))
+        }
+
+        verifyHierarchy(
+            parentIdentity = "topic:storage",
+            walletIdentity = "topic:storage > wallet",
+            ledgerIdentity = "topic:storage > ledger",
+            startSeeded = { state.startTopicSummaries(state.revision) },
+            initialSummarize = { state.summarizeTopics(state.revision, it) },
+            replace = { updated, ids -> state.replaceTopicSummaries(updated, ids) },
+        )
+        verifyHierarchy(
+            parentIdentity = "topic:errors",
+            walletIdentity = "topic:errors > wallet",
+            ledgerIdentity = "topic:errors > ledger",
+            startSeeded = { state.startGroupingSummaries(state.revision) },
+            initialSummarize = { state.summarizeGrouping(state.revision, it) },
+            replace = { updated, ids -> state.replaceGroupingSummaries(updated, ids) },
+        )
     }
 }
