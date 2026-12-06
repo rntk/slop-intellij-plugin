@@ -7,17 +7,29 @@ import dev.insight.review.ReviewTopics
 import dev.insight.review.chatFocusPrompt
 
 /** The pinned focus for a turn on [snapshot], numbered like read_code; empty without a focus. */
-internal fun codeFocusPrompt(snapshot: CodeSnapshot, focus: ChatFocus?): String {
+internal fun codeFocusPrompt(
+    snapshot: CodeSnapshot,
+    focus: ChatFocus?,
+): String {
     focus ?: return ""
-    return "\n\n" + chatFocusPrompt(focus, "code", READ_CODE_TOOL) { path, lines ->
-        snapshot.byPath[path]?.let { file -> numberedLines(file, lines ?: 1..file.lineCount) }
-    }
+    return "\n\n" +
+        chatFocusPrompt(focus, "code", READ_CODE_TOOL) { path, lines ->
+            snapshot.byPath[path]?.let { file -> numberedLines(file, lines ?: 1..file.lineCount) }
+        }
 }
 
 /** Describes the captured review scope in a model prompt. */
-internal fun codePromptScope(scope: CodeScope, paths: Set<String>?): String {
-    val name = if (scope.entry) "the entry file ${scope.path} and the project files it depends on (imports, calls and references, " +
-        "transitively)" else scope.path.ifEmpty { "the project root" }
+internal fun codePromptScope(
+    scope: CodeScope,
+    paths: Set<String>?,
+): String {
+    val name =
+        if (scope.entry) {
+            "the entry file ${scope.path} and the project files it depends on (imports, calls and references, " +
+                "transitively)"
+        } else {
+            scope.path.ifEmpty { "the project root" }
+        }
     return paths?.let { "${it.size} selected paths of $name" } ?: name
 }
 
@@ -29,7 +41,10 @@ internal fun estimateTopicRequests(topics: ReviewTopics): Int =
  * The lines a source block shows for [lines] (a part) or a whole file: from its first line, at most [CODE_SOURCE_LINES]
  * lines and [CODE_SOURCE_CHARS] characters. Null when the file is empty or its first line alone is too long.
  */
-internal fun sourceBlockRange(file: CodeFile, lines: IntRange?): ReviewSourceRange? {
+internal fun sourceBlockRange(
+    file: CodeFile,
+    lines: IntRange?,
+): ReviewSourceRange? {
     if (file.lineCount == 0) return null
     val start = (lines?.first ?: 1).coerceIn(1, file.lineCount)
     var end = minOf(lines?.last ?: file.lineCount, start + CODE_SOURCE_LINES - 1, file.lineCount).coerceAtLeast(start)
@@ -48,9 +63,15 @@ internal fun sourceBlockRange(file: CodeFile, lines: IntRange?): ReviewSourceRan
 }
 
 /** The 1-based [range] of [file], each line prefixed with its number so the model can cite path:line. */
-internal fun numberedLines(file: CodeFile, range: IntRange): String {
+internal fun numberedLines(
+    file: CodeFile,
+    range: IntRange,
+): String {
     if (file.lineCount == 0) return ""
     val first = range.first.coerceIn(1, file.lineCount)
-    return file.lines(first..range.last.coerceIn(first, file.lineCount)).lineSequence()
-        .withIndex().joinToString("\n") { (i, line) -> "${first + i}: $line" }
+    return file
+        .lines(first..range.last.coerceIn(first, file.lineCount))
+        .lineSequence()
+        .withIndex()
+        .joinToString("\n") { (i, line) -> "${first + i}: $line" }
 }

@@ -7,33 +7,42 @@ import dev.insight.agent.ToolCallEvent
 import dev.insight.agent.ToolChatRunner
 import dev.insight.agent.ToolInputException
 import dev.insight.agent.ToolRegistry
-import dev.insight.llm.JsonSchemas
-import dev.insight.llm.completeJson
-import dev.insight.llm.forEachConcurrently
-import dev.insight.llm.parseJsonObjectLeniently
 import dev.insight.llm.CompletionFn
+import dev.insight.llm.JsonSchemas
 import dev.insight.llm.LlmApiException
 import dev.insight.llm.LlmContextLimitException
 import dev.insight.llm.LlmMessage
 import dev.insight.llm.LlmTruncatedException
+import dev.insight.llm.completeJson
+import dev.insight.llm.forEachConcurrently
+import dev.insight.llm.parseJsonObjectLeniently
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
-import kotlinx.coroutines.currentCoroutineContext
 
 private val LOG = logger<ReviewTopics>()
 
 /** One hierarchical subject per reviewed file. File boundaries and coverage belong to code. */
-data class ReviewTopics(val files: List<ReviewSource>, val labels: Map<String, String> = emptyMap()) {
+data class ReviewTopics(
+    val files: List<ReviewSource>,
+    val labels: Map<String, String> = emptyMap(),
+) {
     val complete: Boolean get() = files.all { it.path in labels }
+
     // Computed once per value; delegated properties are not part of the data class's equality.
     val groups: Map<String, List<String>> by lazy {
-        files.sortedBy { it.path }.filter { it.path in labels }.groupBy({ labels.getValue(it.path) }, { it.path }).toSortedMap()
+        files
+            .sortedBy { it.path }
+            .filter { it.path in labels }
+            .groupBy({ labels.getValue(it.path) }, { it.path })
+            .toSortedMap()
     }
+
     /** Built on first use and handed to the next value by [assign], which keeps the same files. */
     @Volatile private var knownPaths: Set<String>? = null
     private val paths: Set<String> get() = knownPaths ?: files.mapTo(HashSet()) { it.path }.also { knownPaths = it }
@@ -42,9 +51,13 @@ data class ReviewTopics(val files: List<ReviewSource>, val labels: Map<String, S
         knownPaths = paths
     }
 
-    fun assign(path: String, label: String): ReviewTopics {
+    fun assign(
+        path: String,
+        label: String,
+    ): ReviewTopics {
         if (path !in paths) throw ToolInputException("$path is not included in this review")
-        val normalized = normalizeTopic(label) ?: throw ToolInputException("A topic needs 2–5 nonempty levels of at most 60 characters each")
+        val normalized =
+            normalizeTopic(label) ?: throw ToolInputException("A topic needs 2–5 nonempty levels of at most 60 characters each")
         val canonical = labels.values.firstOrNull { it.equals(normalized, ignoreCase = true) } ?: normalized
         return ReviewTopics(files, labels + (path to canonical), paths)
     }
@@ -57,9 +70,15 @@ data class ReviewTopics(val files: List<ReviewSource>, val labels: Map<String, S
 }
 
 /** A rail card: files [first]..[last] of the outline share the topic's first `level + 1` levels. */
-data class TopicNode(val level: Int, val path: List<String>, val first: Int, val last: Int) {
+data class TopicNode(
+    val level: Int,
+    val path: List<String>,
+    val first: Int,
+    val last: Int,
+) {
     val name: String get() = path.last()
     val fullPath: String get() = path.joinToString(" > ")
+
     /** Case-insensitive, like topic reuse; keeps selection across renders. */
     val identity: String get() = fullPath.lowercase()
     val size: Int get() = last - first + 1
@@ -69,7 +88,11 @@ data class TopicNode(val level: Int, val path: List<String>, val first: Int, val
  * The review as one document: files grouped by topic, broad to specific, then by path, so every topic level covers a
  * contiguous run of files and its card can span exactly their diffs, or their rows in the hierarchy. Files still awaiting a topic come last.
  */
-class TopicOutline(val files: List<ReviewSource>, val nodes: List<TopicNode>, val labeled: Int) {
+class TopicOutline(
+    val files: List<ReviewSource>,
+    val nodes: List<TopicNode>,
+    val labeled: Int,
+) {
     val depth: Int get() = (nodes.maxOfOrNull { it.level } ?: -1) + 1
     val pending: IntRange? get() = (labeled until files.size).takeUnless { it.isEmpty() }
     private val starts by lazy { nodes.associateBy { it.level to it.first } }
@@ -85,39 +108,61 @@ class TopicOutline(val files: List<ReviewSource>, val nodes: List<TopicNode>, va
         var index = range.first
         while (index <= range.last) {
             val child = starts[level to index]
-            if (child != null) { entries += TopicEntry.Topic(child); index = child.last + 1 }
-            else entries += TopicEntry.File(index++)
+            if (child != null) {
+                entries += TopicEntry.Topic(child)
+                index = child.last + 1
+            } else {
+                entries += TopicEntry.File(index++)
+            }
         }
         return entries
     }
 }
 
 sealed interface TopicEntry {
-    data class Topic(val node: TopicNode) : TopicEntry
+    data class Topic(
+        val node: TopicNode,
+    ) : TopicEntry
+
     /** An index into [TopicOutline.files]. */
-    data class File(val index: Int) : TopicEntry
+    data class File(
+        val index: Int,
+    ) : TopicEntry
 }
 
 internal fun topicOutline(topics: ReviewTopics): TopicOutline {
     val files = topics.files.distinctBy { it.path }
     val parts = topics.labels.mapValues { (_, label) -> label.split(" > ") }
-    fun key(path: String, levels: Int) = parts.getValue(path).take(levels).map { it.lowercase() }
+
+    fun key(
+        path: String,
+        levels: Int,
+    ) = parts.getValue(path).take(levels).map { it.lowercase() }
     // Element-wise order keeps every shared prefix contiguous, whatever characters the levels contain.
-    val byLevels = Comparator<ReviewSource> { a, b ->
-        val x = key(a.path, Int.MAX_VALUE)
-        val y = key(b.path, Int.MAX_VALUE)
-        x.zip(y).firstNotNullOfOrNull { (p, q) -> p.compareTo(q).takeIf { it != 0 } } ?: x.size.compareTo(y.size)
-    }
+    val byLevels =
+        Comparator<ReviewSource> { a, b ->
+            val x = key(a.path, Int.MAX_VALUE)
+            val y = key(b.path, Int.MAX_VALUE)
+            x.zip(y).firstNotNullOfOrNull { (p, q) -> p.compareTo(q).takeIf { it != 0 } } ?: x.size.compareTo(y.size)
+        }
     val labeled = files.filter { it.path in parts }.sortedWith(byLevels.thenBy { it.path })
     val nodes = mutableListOf<TopicNode>()
     for (level in 0 until (parts.values.maxOfOrNull { it.size } ?: 0)) {
         var start = 0
         while (start < labeled.size) {
             val path = parts.getValue(labeled[start].path)
-            if (path.size <= level) { start++; continue }
+            if (path.size <= level) {
+                start++
+                continue
+            }
             val prefix = key(labeled[start].path, level + 1)
             var end = start
-            while (end + 1 < labeled.size && parts.getValue(labeled[end + 1].path).size > level && key(labeled[end + 1].path, level + 1) == prefix) end++
+            while (end + 1 < labeled.size &&
+                parts.getValue(labeled[end + 1].path).size > level &&
+                key(labeled[end + 1].path, level + 1) == prefix
+            ) {
+                end++
+            }
             nodes += TopicNode(level, path.take(level + 1), start, end)
             start = end + 1
         }
@@ -132,15 +177,23 @@ internal fun normalizeTopic(value: String): String? {
 }
 
 internal fun isTopicsRequest(text: String): Boolean = ReviewCommand.parse(text) == ReviewCommand.TOPICS
+
 internal fun isGroupingRequest(text: String): Boolean = ReviewCommand.parse(text) == ReviewCommand.GROUPING
 
-data class ReviewTopicsRun(val topics: ReviewTopics, val requests: Int, val error: String?)
+data class ReviewTopicsRun(
+    val topics: ReviewTopics,
+    val requests: Int,
+    val error: String?,
+)
 
 /**
  * What a topic request shows of one file: [fields] follow the shared focus and vocabulary in the request JSON.
  * [cut] means the evidence is incomplete, so the request gets the read tool when there is one.
  */
-internal data class TopicEvidence(val fields: Map<String, Any?>, val cut: Boolean)
+internal data class TopicEvidence(
+    val fields: Map<String, Any?>,
+    val cut: Boolean,
+)
 
 /**
  * Deterministic file order, bounded retries, incremental saves and a shared vocabulary of already assigned paths.
@@ -166,7 +219,9 @@ class ReviewTopicGenerator internal constructor(
     private val tools = listOfNotNull(readTool) + extraTools
     private val offersTools = tools.isNotEmpty() || registry?.tools?.isNotEmpty() == true
 
-    init { require(patchChars > 0 && attempts > 0 && concurrency > 0 && maxToolRounds >= 0) }
+    init {
+        require(patchChars > 0 && attempts > 0 && concurrency > 0 && maxToolRounds >= 0)
+    }
 
     suspend fun run(
         start: ReviewTopics,
@@ -181,8 +236,12 @@ class ReviewTopicGenerator internal constructor(
         val requests = AtomicInteger()
         val error = AtomicReference<String?>()
         val mutex = Mutex()
-        val counted: CompletionFn = { requests.incrementAndGet(); complete(it) }
+        val counted: CompletionFn = {
+            requests.incrementAndGet()
+            complete(it)
+        }
         onProgress(current.labels.size, current.files.size)
+
         suspend fun visit(file: ReviewSource) {
             // The topics saved so far, including the vocabulary this file's requests offer.
             val seen = mutex.withLock { current }
@@ -214,41 +273,59 @@ class ReviewTopicGenerator internal constructor(
         var outputBudget = dev.insight.llm.DEFAULT_OUTPUT_TOKENS
         repeat(attempts) {
             currentCoroutineContext().ensureActive()
-            val topic = try {
-                val shown = evidence(file, seen)
-                val user = reviewJson.toJson(mapOf(
-                    "focus" to focus.take(300),
-                    "existing_topics" to topicVocabulary(seen),
-                ) + shown.fields)
-                val budgeted: CompletionFn = { request ->
-                    counted(request.copy(maxTokens = outputBudget))
+            val topic =
+                try {
+                    val shown = evidence(file, seen)
+                    val user =
+                        reviewJson.toJson(
+                            mapOf(
+                                "focus" to focus.take(300),
+                                "existing_topics" to topicVocabulary(seen),
+                            ) + shown.fields,
+                        )
+                    val budgeted: CompletionFn = { request ->
+                        counted(request.copy(maxTokens = outputBudget))
+                    }
+                    val answer =
+                        if (shown.cut && offersTools) {
+                            val reply =
+                                ToolChatRunner(
+                                    budgeted,
+                                    tools,
+                                    maxToolRounds = maxToolRounds,
+                                    maxContextChars = contextCharsForOutput(outputBudget),
+                                    evictionTarget = 0.75,
+                                    registry = registry,
+                                ).run(listOf(LlmMessage.system(system), LlmMessage.user(user)), onToolCall)
+                            parseJsonObjectLeniently(reply.reply) ?: throw
+                                if (reply.finishReason ==
+                                    dev.insight.llm.FinishReason.TRUNCATED
+                                ) {
+                                    LlmTruncatedException("Topic answer was truncated")
+                                } else {
+                                    IOException("Topic answer is not JSON")
+                                }
+                        } else {
+                            completeJson(budgeted, system, user, SCHEMA, maxTokens = outputBudget, attempts = 1, retryTruncated = false)
+                        }
+                    (decode(answer) ?: throw IllegalStateException("Topic answer needs a valid 2–5 level path")) to answer
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: LlmContextLimitException) {
+                    // A local configuration limit cannot be fixed by repeating this attempt.
+                    throw e
+                } catch (e: LlmApiException) {
+                    throw e
+                } catch (e: IOException) {
+                    LOG.warn("Topic request failed", e)
+                    error.set(e.message ?: e.javaClass.simpleName)
+                    if (e is LlmTruncatedException) outputBudget = (outputBudget * 2).coerceAtMost(32768)
+                    null
+                } catch (e: Exception) {
+                    LOG.warn("Topic request failed", e)
+                    error.set(e.message ?: e.javaClass.simpleName)
+                    null
                 }
-                val answer = if (shown.cut && offersTools) {
-                    val reply = ToolChatRunner(budgeted, tools, maxToolRounds = maxToolRounds,
-                        maxContextChars = contextCharsForOutput(outputBudget), evictionTarget = 0.75, registry = registry)
-                        .run(listOf(LlmMessage.system(system), LlmMessage.user(user)), onToolCall)
-                    parseJsonObjectLeniently(reply.reply) ?: throw
-                        if (reply.finishReason == dev.insight.llm.FinishReason.TRUNCATED) LlmTruncatedException("Topic answer was truncated")
-                        else IOException("Topic answer is not JSON")
-                } else completeJson(budgeted, system, user, SCHEMA, maxTokens = outputBudget, attempts = 1, retryTruncated = false)
-                (decode(answer) ?: throw IllegalStateException("Topic answer needs a valid 2–5 level path")) to answer
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: LlmContextLimitException) {
-                // A local configuration limit cannot be fixed by repeating this attempt.
-                throw e
-            } catch (e: LlmApiException) {
-                throw e
-            } catch (e: IOException) {
-                LOG.warn("Topic request failed", e)
-                error.set(e.message ?: e.javaClass.simpleName)
-                if (e is LlmTruncatedException) outputBudget = (outputBudget * 2).coerceAtMost(32768)
-                null
-            } catch (e: Exception) {
-                LOG.warn("Topic request failed", e)
-                error.set(e.message ?: e.javaClass.simpleName)
-                null
-            }
             if (topic != null) return topic
         }
         return null
@@ -269,22 +346,42 @@ class ReviewTopicGenerator internal constructor(
         }
 
         internal val SCHEMA = JsonSchemas.obj("topic" to JsonSchemas.string())
-        internal fun decode(answer: JsonObject): String? = answer.get("topic")
-            ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString?.let(::normalizeTopic)
 
+        internal fun decode(answer: JsonObject): String? =
+            answer
+                .get("topic")
+                ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
+                ?.asString
+                ?.let(::normalizeTopic)
     }
 }
 
-internal fun topicsReply(run: ReviewTopicsRun, empty: String = "There are no changed files to classify."): String {
+internal fun topicsReply(
+    run: ReviewTopicsRun,
+    empty: String = "There are no changed files to classify.",
+): String {
     if (run.topics.files.isEmpty()) return empty
-    return "${run.topics.groups.size} topics on the canvas · ${run.topics.labels.size} of ${run.topics.files.size} files · ${run.requests} requests." +
-        if (run.topics.complete) "" else "\n\nSome files still need topics. Run /topics to continue." +
-            (run.error?.let { " Last failure: ${it.take(300)}" } ?: "")
+    return "${run.topics.groups.size} topics on the canvas · ${run.topics.labels.size} of ${run.topics.files.size} " +
+        "files · ${run.requests} requests." +
+        if (run.topics.complete) {
+            ""
+        } else {
+            "\n\nSome files still need topics. Run /topics to continue." +
+                (run.error?.let { " Last failure: ${it.take(300)}" } ?: "")
+        }
 }
 
-internal fun groupingReply(run: ReviewTopicsRun, empty: String = "There are no changed files to group."): String {
+internal fun groupingReply(
+    run: ReviewTopicsRun,
+    empty: String = "There are no changed files to group.",
+): String {
     if (run.topics.files.isEmpty()) return empty
-    return "${run.topics.groups.size} groups on the canvas · ${run.topics.labels.size} of ${run.topics.files.size} files · ${run.requests} requests." +
-        if (run.topics.complete) "" else "\n\nSome files still need grouping. Run /grouping to continue." +
-            (run.error?.let { " Last failure: ${it.take(300)}" } ?: "")
+    return "${run.topics.groups.size} groups on the canvas · ${run.topics.labels.size} of ${run.topics.files.size} " +
+        "files · ${run.requests} requests." +
+        if (run.topics.complete) {
+            ""
+        } else {
+            "\n\nSome files still need grouping. Run /grouping to continue." +
+                (run.error?.let { " Last failure: ${it.take(300)}" } ?: "")
+        }
 }

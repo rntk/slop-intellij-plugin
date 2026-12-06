@@ -1,8 +1,6 @@
 package dev.insight.review.wall
 
-import dev.insight.review.FileSummaries
 import com.intellij.openapi.application.EDT
-import com.intellij.openapi.editor.colors.EditorColorsManager
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
@@ -22,7 +20,7 @@ import dev.insight.diff.ReviewFile
 import dev.insight.diff.ReviewSnapshot
 import dev.insight.links.SymbolCandidate
 import dev.insight.llm.Completion
-import dev.insight.review.ReportLink
+import dev.insight.review.FileSummaries
 import dev.insight.review.ReportTargetKind
 import dev.insight.review.SummaryKind
 import dev.insight.review.summarize
@@ -45,6 +43,7 @@ import javax.swing.JMenuItem
 import javax.swing.JScrollPane
 import javax.swing.KeyStroke
 
+@Suppress("ktlint:standard:function-naming")
 class WallTextLinksPlatformTest : BasePlatformTestCase() {
     override fun tearDown() {
         try {
@@ -56,10 +55,16 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
         }
     }
 
-    private fun descendants(container: Container): List<Component> = (if (container is NoteCanvas)
-        container.pageKeys.map(container::editorPage) else container.components.toList()).flatMap {
-        listOf(it) + if (it is Container) descendants(it) else emptyList()
-    }
+    private fun descendants(container: Container): List<Component> =
+        (
+            if (container is NoteCanvas) {
+                container.pageKeys.map(container::editorPage)
+            } else {
+                container.components.toList()
+            }
+        ).flatMap {
+            listOf(it) + if (it is Container) descendants(it) else emptyList()
+        }
 
     private fun layoutTree(component: Container) {
         component.doLayout()
@@ -70,15 +75,22 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
 
     private fun surfaceOf(canvas: NoteCanvas) = descendants(canvas).filterIsInstance<WallView.Surface>().single()
 
-    private fun waitForLinks(pane: LinkedTextPane, predicate: (LinkedTextPane) -> Boolean = { it.renderedLinks.isNotEmpty() }) {
+    private fun waitForLinks(
+        pane: LinkedTextPane,
+        predicate: (LinkedTextPane) -> Boolean = { it.renderedLinks.isNotEmpty() },
+    ) {
         if (!pane.isDisplayable) pane.addNotify()
         PlatformTestUtil.waitWithEventsDispatching("LinkedTextPane should resolve links", {
             predicate(pane)
         }, 10)
     }
 
-    private fun pressKey(surface: JComponent, stroke: String) {
-        surface.getActionForKeyStroke(KeyStroke.getKeyStroke(stroke))!!
+    private fun pressKey(
+        surface: JComponent,
+        stroke: String,
+    ) {
+        surface
+            .getActionForKeyStroke(KeyStroke.getKeyStroke(stroke))!!
             .actionPerformed(ActionEvent(surface, 0, null))
     }
 
@@ -95,38 +107,69 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
 
     private fun clickSummaryToggle(block: WallView.BlockView) {
         val toggle = block.summaryToggle!!
-        block.dispatchEvent(MouseEvent(block, MouseEvent.MOUSE_PRESSED, 0L, InputEvent.BUTTON1_DOWN_MASK,
-            toggle.centerX.toInt(), toggle.centerY.toInt(), 1, false, MouseEvent.BUTTON1))
+        block.dispatchEvent(
+            MouseEvent(
+                block,
+                MouseEvent.MOUSE_PRESSED,
+                0L,
+                InputEvent.BUTTON1_DOWN_MASK,
+                toggle.centerX.toInt(),
+                toggle.centerY.toInt(),
+                1,
+                false,
+                MouseEvent.BUTTON1,
+            ),
+        )
     }
 
     fun `test diffs wall summary links scroll to existing card, add non-diff card, and navigate via symbols`() {
-        val extraText = (1..20).joinToString("\n") { n ->
-            when (n) {
-                7 -> "fun computeHelper(x: Int) = x + 1"
-                else -> "// helper line $n"
-            }
-        } + "\n"
+        val extraText =
+            (1..20).joinToString("\n") { n ->
+                when (n) {
+                    7 -> "fun computeHelper(x: Int) = x + 1"
+                    else -> "// helper line $n"
+                }
+            } + "\n"
         val aText = "fun alpha() = computeHelper(1)\nfun secondLine() = 2\n"
         val bText = "fun beta() = 42\n"
         val aVf = myFixture.addFileToProject("src/A.kt", aText).virtualFile
         val bVf = myFixture.addFileToProject("src/B.kt", bText).virtualFile
         myFixture.addFileToProject("src/Helper.kt", extraText)
 
-        val diffA = ReviewFile("src/A.kt", aVf.path, null, "modified",
-            "@@ -1,2 +1,2 @@\n-fun alpha() = 0\n+fun alpha() = computeHelper(1)\n fun secondLine() = 2\n", "a",
-            before = "fun alpha() = 0\nfun secondLine() = 2\n", after = aText)
-        val diffB = ReviewFile("src/B.kt", bVf.path, null, "modified",
-            "@@ -1 +1 @@\n-fun beta() = 1\n+fun beta() = 42\n", "b",
-            before = "fun beta() = 1\n", after = bText)
+        val diffA =
+            ReviewFile(
+                "src/A.kt",
+                aVf.path,
+                null,
+                "modified",
+                "@@ -1,2 +1,2 @@\n-fun alpha() = 0\n+fun alpha() = computeHelper(1)\n fun secondLine() = 2\n",
+                "a",
+                before = "fun alpha() = 0\nfun secondLine() = 2\n",
+                after = aText,
+            )
+        val diffB =
+            ReviewFile(
+                "src/B.kt",
+                bVf.path,
+                null,
+                "modified",
+                "@@ -1 +1 @@\n-fun beta() = 1\n+fun beta() = 42\n",
+                "b",
+                before = "fun beta() = 1\n",
+                after = bText,
+            )
 
         val tab = DiffReviewTab(project, null, { emptyList() }, {})
         try {
             tab.update(ReviewSnapshot(listOf(diffA, diffB), emptyList()))
             val tree = tab.state.summaries.tree
             val aId = tree.nodes.single { it.kind == SummaryKind.FILE && it.path == "src/A.kt" }.id
-            tab.state.summarize(tab.state.revision, mapOf(
-                aId to "See `L2`, then call `computeHelper` in `src/Helper.kt:L7` and update `src/B.kt:L1` near `L2`.",
-            ))
+            tab.state.summarize(
+                tab.state.revision,
+                mapOf(
+                    aId to "See `L2`, then call `computeHelper` in `src/Helper.kt:L7` and update `src/B.kt:L1` near `L2`.",
+                ),
+            )
             tab.update(ReviewSnapshot(listOf(diffA, diffB), emptyList()))
             chooseView(tab, "Diffs wall")
 
@@ -192,7 +235,13 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
             // Link to an unchanged file not in the diff adds a source card and scrolls to line 7 without moving existing cards.
             val linkToHelper = summaryPane.renderedLinks.first { it.primaryPath == "src/Helper.kt" && it.lines == 7..7 }
             summaryPane.activateLink(linkToHelper)
-            PlatformTestUtil.waitWithEventsDispatching("Helper.kt card should be added", { blocks(tab.canvas).any { it.block.path == "src/Helper.kt" && it.active } }, 10)
+            PlatformTestUtil.waitWithEventsDispatching("Helper.kt card should be added", {
+                blocks(tab.canvas).any {
+                    it.block.path ==
+                        "src/Helper.kt" &&
+                        it.active
+                }
+            }, 10)
             val helperBlock = blocks(tab.canvas).singleOrNull { it.block.path == "src/Helper.kt" }
             assertNotNull("Missing project file should be added as a card", helperBlock)
             assertTrue("Added card should carry 'not in diff' stats", helperBlock!!.block.stats.contains("not in diff"))
@@ -204,7 +253,12 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
             assertEquals("Existing block B keeps its position", startB, blocks(tab.canvas).single { it.block.path == "src/B.kt" }.location)
 
             // Removing the added card via its menu removes it from the wall, then symbol link adds it back.
-            val removeItem = helperBlock.buildMenu().components.filterIsInstance<JMenuItem>().single { it.text == "Remove from Wall" }
+            val removeItem =
+                helperBlock
+                    .buildMenu()
+                    .components
+                    .filterIsInstance<JMenuItem>()
+                    .single { it.text == "Remove from Wall" }
             removeItem.doClick()
             assertEquals(setOf("src/A.kt", "src/B.kt"), blocks(tab.canvas).map { it.block.path }.toSet())
 
@@ -222,23 +276,36 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
     }
 
     fun `test symbol declared several times in one file opens one card listing its declarations`() {
-        val helperText = (1..30).joinToString("\n") { n ->
-            when (n) {
-                5 -> "fun process(x: Int) = x"
-                25 -> "fun process(s: String) = s"
-                else -> "// helper line $n"
-            }
-        } + "\n"
+        val helperText =
+            (1..30).joinToString("\n") { n ->
+                when (n) {
+                    5 -> "fun process(x: Int) = x"
+                    25 -> "fun process(s: String) = s"
+                    else -> "// helper line $n"
+                }
+            } + "\n"
         val aText = "fun alpha() = process(1)\n"
         val aVf = myFixture.addFileToProject("src/A.kt", aText).virtualFile
         myFixture.addFileToProject("src/Helper.kt", helperText)
-        val diffA = ReviewFile("src/A.kt", aVf.path, null, "modified", "@@ -1 +1 @@\n-fun alpha() = 0\n+$aText", "a",
-            before = "fun alpha() = 0\n", after = aText)
+        val diffA =
+            ReviewFile(
+                "src/A.kt",
+                aVf.path,
+                null,
+                "modified",
+                "@@ -1 +1 @@\n-fun alpha() = 0\n+$aText",
+                "a",
+                before = "fun alpha() = 0\n",
+                after = aText,
+            )
 
         val tab = DiffReviewTab(project, null, { emptyList() }, {})
         try {
             tab.update(ReviewSnapshot(listOf(diffA), emptyList()))
-            val aId = tab.state.summaries.tree.nodes.single { it.kind == SummaryKind.FILE && it.path == "src/A.kt" }.id
+            val aId =
+                tab.state.summaries.tree.nodes
+                    .single { it.kind == SummaryKind.FILE && it.path == "src/A.kt" }
+                    .id
             tab.state.summarize(tab.state.revision, mapOf(aId to "Calls `process()` for each item."))
             tab.update(ReviewSnapshot(listOf(diffA), emptyList()))
             chooseView(tab, "Diffs wall")
@@ -275,22 +342,39 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
             assertEquals(25, panel.sites.current)
             assertSame(surface, panel.parent)
             assertTrue(panel.isVisible)
-            assertTrue("Clicking an entry keeps the list in front of its card",
-                surface.getComponentZOrder(panel) < surface.getComponentZOrder(helper))
+            assertTrue(
+                "Clicking an entry keeps the list in front of its card",
+                surface.getComponentZOrder(panel) < surface.getComponentZOrder(helper),
+            )
 
             descendants(panel).filterIsInstance<ActionLink>().single { it.name == "diffs-wall-link-site" && "Line 5" in it.text }.doClick()
             assertEquals(setOf(4), blocks(tab.canvas).single { it.block.path == panel.sites.path }.highlightedRows())
             assertEquals(5, panel.sites.current)
             assertTrue(panel.isVisible)
-            assertTrue("Repeated clicks keep the list in front of its card",
-                surface.getComponentZOrder(panel) < surface.getComponentZOrder(helper))
+            assertTrue(
+                "Repeated clicks keep the list in front of its card",
+                surface.getComponentZOrder(panel) < surface.getComponentZOrder(helper),
+            )
 
             // Clicking the card itself keeps the list visible in front of it.
-            helper.dispatchEvent(MouseEvent(helper, MouseEvent.MOUSE_PRESSED, 0L, InputEvent.BUTTON1_DOWN_MASK,
-                helper.width / 2, helper.height / 2, 1, false, MouseEvent.BUTTON1))
+            helper.dispatchEvent(
+                MouseEvent(
+                    helper,
+                    MouseEvent.MOUSE_PRESSED,
+                    0L,
+                    InputEvent.BUTTON1_DOWN_MASK,
+                    helper.width / 2,
+                    helper.height / 2,
+                    1,
+                    false,
+                    MouseEvent.BUTTON1,
+                ),
+            )
             assertTrue(panel.isVisible)
-            assertTrue("Clicking the card keeps the list in front of it",
-                surface.getComponentZOrder(panel) < surface.getComponentZOrder(helper))
+            assertTrue(
+                "Clicking the card keeps the list in front of it",
+                surface.getComponentZOrder(panel) < surface.getComponentZOrder(helper),
+            )
 
             // Switching to skim mode preserves the list over the rebuilt card.
             pressKey(surface, "M")
@@ -298,8 +382,10 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
             val skimHelper = blocks(tab.canvas).single { it.block.path == panel.sites.path }
             assertSame(surface, panel.parent)
             assertTrue(panel.isVisible)
-            assertTrue("Switching to skim mode keeps the list in front of its card",
-                surface.getComponentZOrder(panel) < surface.getComponentZOrder(skimHelper))
+            assertTrue(
+                "Switching to skim mode keeps the list in front of its card",
+                surface.getComponentZOrder(panel) < surface.getComponentZOrder(skimHelper),
+            )
 
             descendants(panel).filterIsInstance<ActionLink>().single { it.name == "diffs-wall-link-sites-hide" }.doClick()
             assertTrue(descendants(tab.canvas).filterIsInstance<WallLinkSitesPanel>().isEmpty())
@@ -311,14 +397,33 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
     fun `test subset diffs wall adds another changed file as a diff card and canvas chat links work`() {
         val aVf = myFixture.addFileToProject("src/A.kt", "fun a() = 1\n").virtualFile
         val bVf = myFixture.addFileToProject("src/B.kt", "fun b() = 2\n").virtualFile
-        val diffA = ReviewFile("src/A.kt", aVf.path, null, "modified", "@@ -1 +1 @@\n-old\n+fun a() = 1\n", "a",
-            before = "old\n", after = "fun a() = 1\n")
-        val diffB = ReviewFile("src/B.kt", bVf.path, null, "modified", "@@ -1 +1 @@\n-old\n+fun b() = 2\n", "b",
-            before = "old\n", after = "fun b() = 2\n")
+        val diffA =
+            ReviewFile(
+                "src/A.kt",
+                aVf.path,
+                null,
+                "modified",
+                "@@ -1 +1 @@\n-old\n+fun a() = 1\n",
+                "a",
+                before = "old\n",
+                after = "fun a() = 1\n",
+            )
+        val diffB =
+            ReviewFile(
+                "src/B.kt",
+                bVf.path,
+                null,
+                "modified",
+                "@@ -1 +1 @@\n-old\n+fun b() = 2\n",
+                "b",
+                before = "old\n",
+                after = "fun b() = 2\n",
+            )
 
-        val tab = DiffReviewTab(project, null, { emptyList() }, {}, complete = {
-            Completion("See `src/B.kt:L1` for the matching change.")
-        })
+        val tab =
+            DiffReviewTab(project, null, { emptyList() }, {}, complete = {
+                Completion("See `src/B.kt:L1` for the matching change.")
+            })
         try {
             tab.update(ReviewSnapshot(listOf(diffA, diffB), emptyList()))
             tab.openDiffsWall(listOf(diffA), "Subset")
@@ -386,7 +491,12 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
             assertNotNull(blocks(tab.canvas).singleOrNull { it.block.path == "src/B.kt" })
 
             summaryPane.activateLink(summaryPane.renderedLinks.first { it.primaryPath == "lib/C.kt" })
-            PlatformTestUtil.waitWithEventsDispatching("C.kt card should be added", { blocks(tab.canvas).any { it.block.path == "lib/C.kt" && it.active } }, 10)
+            PlatformTestUtil.waitWithEventsDispatching("C.kt card should be added", {
+                blocks(tab.canvas).any {
+                    it.block.path == "lib/C.kt" &&
+                        it.active
+                }
+            }, 10)
             val blockC = blocks(tab.canvas).singleOrNull { it.block.path == "lib/C.kt" }
             assertNotNull(blockC)
             assertTrue("Outside-scope card should be marked", blockC!!.block.stats.contains("outside scope"))
@@ -442,48 +552,72 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
 
     fun `test preferred visible overload on diff card still lists hidden sibling overload`() {
         val totalLines = WALL_MAX_LINES + 25
-        val bBeforeLines = (1..totalLines).map { n ->
-            when (n) {
-                2 -> "fun overloadFn(x: Int) = 0"
-                totalLines - 5 -> "fun overloadFn(s: String) = \"0\""
-                else -> "// line $n"
+        val bBeforeLines =
+            (1..totalLines).map { n ->
+                when (n) {
+                    2 -> "fun overloadFn(x: Int) = 0"
+                    totalLines - 5 -> "fun overloadFn(s: String) = \"0\""
+                    else -> "// line $n"
+                }
             }
-        }
-        val bAfterLines = bBeforeLines.mapIndexed { idx, line ->
-            when (idx + 1) {
-                2 -> "fun overloadFn(x: Int) = x"
-                totalLines - 5 -> "fun overloadFn(s: String) = s"
-                else -> line
+        val bAfterLines =
+            bBeforeLines.mapIndexed { idx, line ->
+                when (idx + 1) {
+                    2 -> "fun overloadFn(x: Int) = x"
+                    totalLines - 5 -> "fun overloadFn(s: String) = s"
+                    else -> line
+                }
             }
-        }
         val bBefore = bBeforeLines.joinToString("\n") + "\n"
         val bAfter = bAfterLines.joinToString("\n") + "\n"
         val hiddenLine = totalLines - 5
-        val patchB = buildString {
-            val firstHunkCount = WALL_MAX_LINES + 5
-            append("@@ -1,$firstHunkCount +1,$firstHunkCount @@\n")
-            append(" // line 1\n")
-            append("-fun overloadFn(x: Int) = 0\n")
-            append("+fun overloadFn(x: Int) = x\n")
-            for (n in 3..firstHunkCount) append(" // line $n\n")
-            append("@@ -${hiddenLine - 1},3 +${hiddenLine - 1},3 @@\n")
-            append(" // line ${hiddenLine - 1}\n")
-            append("-fun overloadFn(s: String) = \"0\"\n")
-            append("+fun overloadFn(s: String) = s\n")
-            append(" // line ${hiddenLine + 1}\n")
-        }
+        val patchB =
+            buildString {
+                val firstHunkCount = WALL_MAX_LINES + 5
+                append("@@ -1,$firstHunkCount +1,$firstHunkCount @@\n")
+                append(" // line 1\n")
+                append("-fun overloadFn(x: Int) = 0\n")
+                append("+fun overloadFn(x: Int) = x\n")
+                for (n in 3..firstHunkCount) append(" // line $n\n")
+                append("@@ -${hiddenLine - 1},3 +${hiddenLine - 1},3 @@\n")
+                append(" // line ${hiddenLine - 1}\n")
+                append("-fun overloadFn(s: String) = \"0\"\n")
+                append("+fun overloadFn(s: String) = s\n")
+                append(" // line ${hiddenLine + 1}\n")
+            }
         val aText = "fun alpha() = overloadFn(1)\n"
         val aVf = myFixture.addFileToProject("src/A.kt", aText).virtualFile
         val bVf = myFixture.addFileToProject("src/B.kt", bAfter).virtualFile
-        val diffA = ReviewFile("src/A.kt", aVf.path, null, "modified", "@@ -1 +1 @@\n-fun alpha() = 0\n+$aText", "a",
-            before = "fun alpha() = 0\n", after = aText)
-        val diffB = ReviewFile("src/B.kt", bVf.path, null, "modified", patchB, "b",
-            before = bBefore, after = bAfter)
+        val diffA =
+            ReviewFile(
+                "src/A.kt",
+                aVf.path,
+                null,
+                "modified",
+                "@@ -1 +1 @@\n-fun alpha() = 0\n+$aText",
+                "a",
+                before = "fun alpha() = 0\n",
+                after = aText,
+            )
+        val diffB =
+            ReviewFile(
+                "src/B.kt",
+                bVf.path,
+                null,
+                "modified",
+                patchB,
+                "b",
+                before = bBefore,
+                after = bAfter,
+            )
 
         val tab = DiffReviewTab(project, null, { emptyList() }, {})
         try {
             tab.update(ReviewSnapshot(listOf(diffA, diffB), emptyList()))
-            val aId = tab.state.summaries.tree.nodes.single { it.kind == SummaryKind.FILE && it.path == "src/A.kt" }.id
+            val aId =
+                tab.state.summaries.tree.nodes
+                    .single { it.kind == SummaryKind.FILE && it.path == "src/A.kt" }
+                    .id
             tab.state.summarize(tab.state.revision, mapOf(aId to "Calls `overloadFn()`."))
             tab.update(ReviewSnapshot(listOf(diffA, diffB), emptyList()))
             chooseView(tab, "Diffs wall")
@@ -509,7 +643,9 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
             assertEquals(2, panel.sites.current)
 
             // Clicking the hidden overload expands the diff card to include hiddenLine.
-            descendants(panel).filterIsInstance<ActionLink>().single { it.name == "diffs-wall-link-site" && "Line $hiddenLine" in it.text }.doClick()
+            descendants(
+                panel,
+            ).filterIsInstance<ActionLink>().single { it.name == "diffs-wall-link-site" && "Line $hiddenLine" in it.text }.doClick()
             val updatedB = blocks(tab.canvas).single { it.block.path == "src/B.kt" }
             assertEquals(hiddenLine, panel.sites.current)
             assertTrue("Hidden overload line should now be highlighted", updatedB.highlightedRows().isNotEmpty())
@@ -520,22 +656,33 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
     }
 
     fun `test canvas chat in skim mode does not cover declaration list`() {
-        val helperText = (1..30).joinToString("\n") { n ->
-            when (n) {
-                5 -> "fun skimProc(x: Int) = x"
-                25 -> "fun skimProc(s: String) = s"
-                else -> "// helper line $n"
-            }
-        } + "\n"
+        val helperText =
+            (1..30).joinToString("\n") { n ->
+                when (n) {
+                    5 -> "fun skimProc(x: Int) = x"
+                    25 -> "fun skimProc(s: String) = s"
+                    else -> "// helper line $n"
+                }
+            } + "\n"
         val aText = "fun alpha() = skimProc(1)\n"
         val aVf = myFixture.addFileToProject("src/A.kt", aText).virtualFile
         myFixture.addFileToProject("src/Helper.kt", helperText)
-        val diffA = ReviewFile("src/A.kt", aVf.path, null, "modified", "@@ -1 +1 @@\n-fun alpha() = 0\n+$aText", "a",
-            before = "fun alpha() = 0\n", after = aText)
+        val diffA =
+            ReviewFile(
+                "src/A.kt",
+                aVf.path,
+                null,
+                "modified",
+                "@@ -1 +1 @@\n-fun alpha() = 0\n+$aText",
+                "a",
+                before = "fun alpha() = 0\n",
+                after = aText,
+            )
 
-        val tab = DiffReviewTab(project, null, { emptyList() }, {}, complete = {
-            Completion("Uses `skimProc()` from helper.")
-        })
+        val tab =
+            DiffReviewTab(project, null, { emptyList() }, {}, complete = {
+                Completion("Uses `skimProc()` from helper.")
+            })
         try {
             tab.update(ReviewSnapshot(listOf(diffA), emptyList()))
             chooseView(tab, "Diffs wall")
@@ -573,35 +720,52 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
     }
 
     fun `test hidden inline link sites falls back to popup and card menu`() {
-        val helperText = (1..30).joinToString("\n") { n ->
-            when (n) {
-                5 -> "fun tightFn(x: Int) = x"
-                25 -> "fun tightFn(s: String) = s"
-                else -> "// helper line $n"
-            }
-        } + "\n"
+        val helperText =
+            (1..30).joinToString("\n") { n ->
+                when (n) {
+                    5 -> "fun tightFn(x: Int) = x"
+                    25 -> "fun tightFn(s: String) = s"
+                    else -> "// helper line $n"
+                }
+            } + "\n"
         val aText = "fun alpha() = tightFn(1)\n"
         val aVf = myFixture.addFileToProject("src/A.kt", aText).virtualFile
         myFixture.addFileToProject("src/Helper.kt", helperText)
-        val diffA = ReviewFile("src/A.kt", aVf.path, null, "modified", "@@ -1 +1 @@\n-fun alpha() = 0\n+$aText", "a",
-            before = "fun alpha() = 0\n", after = aText)
+        val diffA =
+            ReviewFile(
+                "src/A.kt",
+                aVf.path,
+                null,
+                "modified",
+                "@@ -1 +1 @@\n-fun alpha() = 0\n+$aText",
+                "a",
+                before = "fun alpha() = 0\n",
+                after = aText,
+            )
 
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
-        val chats = WallChats(project, scope, backend = {
-            object : ChatBackend {
-                override suspend fun reply(messages: List<ChatMessage>, onToolCall: suspend (ToolCallEvent) -> Unit) = ""
-            }
-        }, welcome = { "" })
-        val wall = DiffsWallView(
-            openDiff = { _, _ -> },
-            showAllChanges = {},
-            chats = chats,
-            project = project,
-            scope = scope,
-            allFiles = { listOf(diffA) },
-        )
+        val chats =
+            WallChats(project, scope, backend = {
+                object : ChatBackend {
+                    override suspend fun reply(
+                        messages: List<ChatMessage>,
+                        onToolCall: suspend (ToolCallEvent) -> Unit,
+                    ) = ""
+                }
+            }, welcome = { "" })
+        val wall =
+            DiffsWallView(
+                openDiff = { _, _ -> },
+                showAllChanges = {},
+                chats = chats,
+                project = project,
+                scope = scope,
+                allFiles = { listOf(diffA) },
+            )
         try {
-            wall.show(DiffsWallContent(WallScope(null, "All changes"), listOf(diffA), FileSummaries(mapOf("src/A.kt" to "Calls `tightFn()`."))))
+            wall.show(
+                DiffsWallContent(WallScope(null, "All changes"), listOf(diffA), FileSummaries(mapOf("src/A.kt" to "Calls `tightFn()`."))),
+            )
             val scrollPane = JScrollPane(wall.card)
             scrollPane.setSize(500, 400)
             layoutTree(scrollPane)
@@ -640,7 +804,15 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
 
             // Card "..." menu keeps the declarations reachable as well.
             popped = null
-            helperBlock.buildMenu().components.filterIsInstance<JMenuItem>().single { it.text.startsWith("Declarations of tightFn") }.doClick()
+            helperBlock
+                .buildMenu()
+                .components
+                .filterIsInstance<JMenuItem>()
+                .single {
+                    it.text.startsWith(
+                        "Declarations of tightFn",
+                    )
+                }.doClick()
             assertNotNull(popped)
             assertEquals(25, popped!!.current)
         } finally {
@@ -651,44 +823,64 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
     }
 
     fun `test editor fallback opens declaration chooser when file cannot host a wall card`() {
-        val bigText = (1..20).joinToString("\n") { n ->
-            when (n) {
-                3 -> "fun hugeFn(x: Int) = x"
-                10 -> "fun hugeFn(s: String) = s"
-                else -> "// line $n"
-            }
-        } + "\n"
+        val bigText =
+            (1..20).joinToString("\n") { n ->
+                when (n) {
+                    3 -> "fun hugeFn(x: Int) = x"
+                    10 -> "fun hugeFn(s: String) = s"
+                    else -> "// line $n"
+                }
+            } + "\n"
         myFixture.addFileToProject("src/Big.kt", bigText)
 
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
-        val decliningHost = object : WallLinkHost {
-            override val isDiffWall: Boolean = true
-            override fun scopePaths(): List<String> = listOf("src/A.kt")
-            override fun wallPathFor(path: String, absolutePath: String?): String = normalizeWallPath(path)
-            override fun ensureCard(path: String, absolutePath: String?, lines: IntRange?): String? = null
-            override fun ensureLineLoaded(path: String, targetLine: Int): Boolean = false
-            override fun isAddedCard(path: String): Boolean = false
-        }
-        val wall = WallView(
-            DIFFS_WALL_LABELS,
-            openLine = { _, _ -> },
-            showAll = {},
-            chats = null,
-            highlighter = null,
-            openOnCanvas = null,
-            onContext = null,
-            summarize = null,
-            cardWidthScale = 1.0,
-            links = WallLinkSupport(project = project, coroutineScope = scope, linkHost = decliningHost),
-        )
+        val decliningHost =
+            object : WallLinkHost {
+                override val isDiffWall: Boolean = true
+
+                override fun scopePaths(): List<String> = listOf("src/A.kt")
+
+                override fun wallPathFor(
+                    path: String,
+                    absolutePath: String?,
+                ): String = normalizeWallPath(path)
+
+                override fun ensureCard(
+                    path: String,
+                    absolutePath: String?,
+                    lines: IntRange?,
+                ): String? = null
+
+                override fun ensureLineLoaded(
+                    path: String,
+                    targetLine: Int,
+                ): Boolean = false
+
+                override fun isAddedCard(path: String): Boolean = false
+            }
+        val wall =
+            WallView(
+                DIFFS_WALL_LABELS,
+                openLine = { _, _ -> },
+                showAll = {},
+                chats = null,
+                highlighter = null,
+                openOnCanvas = null,
+                onContext = null,
+                summarize = null,
+                cardWidthScale = 1.0,
+                links = WallLinkSupport(project = project, coroutineScope = scope, linkHost = decliningHost),
+            )
         try {
             val editorManager = FileEditorManager.getInstance(project)
             editorManager.openFiles.forEach(editorManager::closeFile)
-            wall.show(WallContent(
-                WallScope(null, "All"),
-                listOf(WallBlock("src/A.kt", "src/A.kt", "", listOf(WallLine.source(1, "fun a() = hugeFn(1)")), 0)),
-                FileSummaries(mapOf("src/A.kt" to "Calls `hugeFn()`.")),
-            ))
+            wall.show(
+                WallContent(
+                    WallScope(null, "All"),
+                    listOf(WallBlock("src/A.kt", "src/A.kt", "", listOf(WallLine.source(1, "fun a() = hugeFn(1)")), 0)),
+                    FileSummaries(mapOf("src/A.kt" to "Calls `hugeFn()`.")),
+                ),
+            )
             val scrollPane = JScrollPane(wall.card)
             scrollPane.setSize(1200, 800)
             layoutTree(scrollPane)
@@ -722,7 +914,14 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
             }, 10)
             val editor = FileEditorManager.getInstance(project).selectedTextEditor
             assertNotNull("Chosen declaration should open in editor", editor)
-            assertEquals("Big.kt", FileEditorManager.getInstance(project).selectedFiles.single().name)
+            assertEquals(
+                "Big.kt",
+                FileEditorManager
+                    .getInstance(project)
+                    .selectedFiles
+                    .single()
+                    .name,
+            )
             assertEquals(9, editor!!.caretModel.logicalPosition.line)
         } finally {
             FileEditorManager.getInstance(project).let { mgr -> mgr.openFiles.forEach(mgr::closeFile) }
@@ -734,9 +933,17 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
     fun `test rich summary layout and paint does not re-invalidate scroll pane`() {
         val aText = "fun alpha() = 1\nfun secondLine() = 2\n"
         val aVf = myFixture.addFileToProject("src/A.kt", aText).virtualFile
-        val diffA = ReviewFile("src/A.kt", aVf.path, null, "modified",
-            "@@ -1,2 +1,2 @@\n-fun alpha() = 0\n+fun alpha() = 1\n fun secondLine() = 2\n", "a",
-            before = "fun alpha() = 0\nfun secondLine() = 2\n", after = aText)
+        val diffA =
+            ReviewFile(
+                "src/A.kt",
+                aVf.path,
+                null,
+                "modified",
+                "@@ -1,2 +1,2 @@\n-fun alpha() = 0\n+fun alpha() = 1\n fun secondLine() = 2\n",
+                "a",
+                before = "fun alpha() = 0\nfun secondLine() = 2\n",
+                after = aText,
+            )
 
         val tab = DiffReviewTab(project, null, { emptyList() }, {})
         try {
@@ -789,9 +996,10 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
             }
 
             val initialHeight = blockA.summaryHeight
-            val longerSummary = List(6) { idx ->
-                "Paragraph ${idx + 1}: see `L1` and `L2` for extended explanation that wraps across multiple lines inside the summary band."
-            }.joinToString("\n\n")
+            val longerSummary =
+                List(6) { idx ->
+                    "Paragraph ${idx + 1}: see `L1` and `L2` for extended explanation that wraps across multiple lines inside the summary band."
+                }.joinToString("\n\n")
             tab.state.summarize(tab.state.revision, mapOf(aId to longerSummary))
             tab.update(ReviewSnapshot(listOf(diffA), emptyList()))
             waitForLinks(summaryPane) { pane ->
@@ -804,7 +1012,9 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
     }
 
     private object CodeFileShim {
-        fun withAbs(file: dev.insight.codereview.CodeFile, abs: String) =
-            dev.insight.codereview.CodeFile(file.path, abs, file.text, file.fingerprint, file.chunks)
+        fun withAbs(
+            file: dev.insight.codereview.CodeFile,
+            abs: String,
+        ) = dev.insight.codereview.CodeFile(file.path, abs, file.text, file.fingerprint, file.chunks)
     }
 }

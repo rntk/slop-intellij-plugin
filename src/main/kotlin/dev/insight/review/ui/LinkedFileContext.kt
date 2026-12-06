@@ -24,13 +24,23 @@ internal fun treeConnectionPick(
     openOnWall: ((List<ReviewSource>, String) -> Unit)?,
 ): ContextPick {
     val sources = listOf(from, to)
-    val files = listOf(
-        LinkedFile(from.path, from.absolutePath, site.fromLine?.let { it..it }),
-        LinkedFile(to.path, to.absolutePath, site.toLine?.let { it..it }),
-    )
+    val files =
+        listOf(
+            LinkedFile(from.path, from.absolutePath, site.fromLine?.let { it..it }),
+            LinkedFile(to.path, to.absolutePath, site.toLine?.let { it..it }),
+        )
     val label = files.joinToString(" → ") { formatLinkLocation(it.path, it.lines) }
-    val scope = CodeContext(ContextScopeKind.CHANGE, label, null, null, null, SourceSide.CURRENT,
-        label, files = files.map { it.path })
+    val scope =
+        CodeContext(
+            ContextScopeKind.CHANGE,
+            label,
+            null,
+            null,
+            null,
+            SourceSide.CURRENT,
+            label,
+            files = files.map { it.path },
+        )
     val data = ContextData().put(ContextKeys.LINKED_FILES, files)
     if (destinations.isNotEmpty()) data.put(ContextKeys.REVIEW_DESTINATIONS, destinations)
     if (openOnWall != null) putWallOpeners(data, files, sources, openOnWall)
@@ -45,6 +55,7 @@ internal fun putWallOpeners(
     open: (List<ReviewSource>, String) -> Unit,
 ) {
     val sources = files.mapNotNull { file -> matchingReviewSource(reviewFiles, file.path, file.absolutePath)?.let { file.path to it } }
+
     fun opener(accept: (ReviewSource) -> Boolean): ((CodeContext) -> Unit)? {
         val accepted = sources.filter { accept(it.second) }.takeIf { it.isNotEmpty() } ?: return null
         return { context ->

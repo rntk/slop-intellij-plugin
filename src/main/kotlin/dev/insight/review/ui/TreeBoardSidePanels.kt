@@ -1,11 +1,10 @@
 package dev.insight.review.ui
 
-import dev.insight.ui.keyboardReachable
-import com.intellij.ui.components.JBTextArea
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.project.Project
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBScrollPane
+import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
@@ -84,70 +83,77 @@ internal class TreeBoardSummaryPanel(
             header.repaint()
         }
 
-    private val kindLabel = JLabel("Summary").apply {
-        name = "charts-tree-summary-kind"
-        foreground = UIUtil.getContextHelpForeground()
-        toolTipText = "Drag to move summary card"
-        cursor = Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR)
-    }
+    private val kindLabel =
+        JLabel("Summary").apply {
+            name = "charts-tree-summary-kind"
+            foreground = UIUtil.getContextHelpForeground()
+            toolTipText = "Drag to move summary card"
+            cursor = Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR)
+        }
 
-    private val resetPositionButton = JButton(AllIcons.General.Reset).apply {
-        name = "charts-tree-summary-reset-position"
-        toolTipText = "Reset summary card to default position"
-        accessibleContext.accessibleName = toolTipText
-        isFocusable = false
-        isBorderPainted = false
-        isContentAreaFilled = false
-        isOpaque = false
-        isVisible = false
-        margin = JBUI.emptyInsets()
-        cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-        addActionListener { onResetPosition() }
-    }
+    private val resetPositionButton =
+        JButton(AllIcons.General.Reset).apply {
+            name = "charts-tree-summary-reset-position"
+            toolTipText = "Reset summary card to default position"
+            accessibleContext.accessibleName = toolTipText
+            isFocusable = false
+            isBorderPainted = false
+            isContentAreaFilled = false
+            isOpaque = false
+            isVisible = false
+            margin = JBUI.emptyInsets()
+            cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+            addActionListener { onResetPosition() }
+        }
 
-    private val closeButton = JButton(AllIcons.Actions.Close).apply {
-        name = "charts-tree-summary-close"
-        toolTipText = "Hide summary card"
-        accessibleContext.accessibleName = toolTipText
-        isFocusable = false
-        isBorderPainted = false
-        isContentAreaFilled = false
-        isOpaque = false
-        margin = JBUI.emptyInsets()
-        cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-        addActionListener { onClose() }
-    }
+    private val closeButton =
+        JButton(AllIcons.Actions.Close).apply {
+            name = "charts-tree-summary-close"
+            toolTipText = "Hide summary card"
+            accessibleContext.accessibleName = toolTipText
+            isFocusable = false
+            isBorderPainted = false
+            isContentAreaFilled = false
+            isOpaque = false
+            margin = JBUI.emptyInsets()
+            cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+            addActionListener { onClose() }
+        }
 
-    private val actions = JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(2), 0)).apply {
-        isOpaque = false
-        add(resetPositionButton)
-        add(closeButton)
-    }
+    private val actions =
+        JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(2), 0)).apply {
+            isOpaque = false
+            add(resetPositionButton)
+            add(closeButton)
+        }
 
-    private val header = JPanel(BorderLayout()).apply {
-        name = "charts-tree-summary-header"
-        isOpaque = false
-        toolTipText = "Drag to move summary card"
-        cursor = Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR)
-        add(kindLabel, BorderLayout.CENTER)
-        add(actions, BorderLayout.EAST)
-    }
+    private val header =
+        JPanel(BorderLayout()).apply {
+            name = "charts-tree-summary-header"
+            isOpaque = false
+            toolTipText = "Drag to move summary card"
+            cursor = Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR)
+            add(kindLabel, BorderLayout.CENTER)
+            add(actions, BorderLayout.EAST)
+        }
 
-    private val contentHost = ScrollableWidthPanel(VerticalLayout(JBUI.scale(6))).apply {
-        isOpaque = false
-    }
+    private val contentHost =
+        ScrollableWidthPanel(VerticalLayout(JBUI.scale(6))).apply {
+            isOpaque = false
+        }
 
-    private val scrollPane = JBScrollPane(contentHost).apply {
-        border = null
-        isOpaque = false
-        viewport.isOpaque = false
-        horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
-        verticalScrollBarPolicy = ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED
-        verticalScrollBar.unitIncrement = JBUI.scale(16)
-        // The card scrolls only while its text overflows; otherwise the wheel pans or zooms the canvas.
-        isWheelScrollingEnabled = false
-        addMouseWheelListener { e -> handleWheel(e) }
-    }
+    private val scrollPane =
+        JBScrollPane(contentHost).apply {
+            border = null
+            isOpaque = false
+            viewport.isOpaque = false
+            horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
+            verticalScrollBarPolicy = ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED
+            verticalScrollBar.unitIncrement = JBUI.scale(16)
+            // The card scrolls only while its text overflows; otherwise the wheel pans or zooms the canvas.
+            isWheelScrollingEnabled = false
+            addMouseWheelListener { e -> handleWheel(e) }
+        }
 
     init {
         name = "charts-tree-summary-panel"
@@ -163,34 +169,35 @@ internal class TreeBoardSummaryPanel(
     private fun installHeaderDrag() {
         var dragStartInParent: Point? = null
         var panelStart: Point? = null
-        val drag = object : MouseAdapter() {
-            override fun mousePressed(e: MouseEvent) {
-                if (!SwingUtilities.isLeftMouseButton(e) || e.isPopupTrigger) return
-                val host = this@TreeBoardSummaryPanel.parent ?: return
-                dragStartInParent = SwingUtilities.convertPoint(e.component, e.point, host)
-                panelStart = Point(x, y)
-                e.consume()
-            }
-
-            override fun mouseDragged(e: MouseEvent) {
-                val start = dragStartInParent ?: return
-                val origin = panelStart ?: return
-                val host = this@TreeBoardSummaryPanel.parent ?: return
-                val current = SwingUtilities.convertPoint(e.component, e.point, host)
-                val dx = current.x - start.x
-                val dy = current.y - start.y
-                if (dx != 0 || dy != 0) {
-                    onMove(origin.x + dx, origin.y + dy)
+        val drag =
+            object : MouseAdapter() {
+                override fun mousePressed(e: MouseEvent) {
+                    if (!SwingUtilities.isLeftMouseButton(e) || e.isPopupTrigger) return
+                    val host = this@TreeBoardSummaryPanel.parent ?: return
+                    dragStartInParent = SwingUtilities.convertPoint(e.component, e.point, host)
+                    panelStart = Point(x, y)
+                    e.consume()
                 }
-                e.consume()
-            }
 
-            override fun mouseReleased(e: MouseEvent) {
-                dragStartInParent = null
-                panelStart = null
-                e.consume()
+                override fun mouseDragged(e: MouseEvent) {
+                    val start = dragStartInParent ?: return
+                    val origin = panelStart ?: return
+                    val host = this@TreeBoardSummaryPanel.parent ?: return
+                    val current = SwingUtilities.convertPoint(e.component, e.point, host)
+                    val dx = current.x - start.x
+                    val dy = current.y - start.y
+                    if (dx != 0 || dy != 0) {
+                        onMove(origin.x + dx, origin.y + dy)
+                    }
+                    e.consume()
+                }
+
+                override fun mouseReleased(e: MouseEvent) {
+                    dragStartInParent = null
+                    panelStart = null
+                    e.consume()
+                }
             }
-        }
         header.addMouseListener(drag)
         header.addMouseMotionListener(drag)
         kindLabel.addMouseListener(drag)
@@ -213,15 +220,19 @@ internal class TreeBoardSummaryPanel(
         currentScale = scale
         kindLabel.font = JBFont.small().scaledBy(scale)
         border = JBUI.Borders.customLine(JBColor.border(), (1 * scale).roundToInt().coerceAtLeast(1))
-        header.border = JBUI.Borders.compound(
-            JBUI.Borders.customLineBottom(JBColor.border()),
-            JBUI.Borders.empty((5 * scale).roundToInt(), (10 * scale).roundToInt()),
-        )
+        header.border =
+            JBUI.Borders.compound(
+                JBUI.Borders.customLineBottom(JBColor.border()),
+                JBUI.Borders.empty((5 * scale).roundToInt(), (10 * scale).roundToInt()),
+            )
         contentHost.border = JBUI.Borders.empty((10 * scale).roundToInt())
     }
 
     /** Shows [display] with text scaled by [scale]; rebuilds only when either changes. */
-    fun show(display: TreeSummaryDisplay?, scale: Double = currentScale) {
+    fun show(
+        display: TreeSummaryDisplay?,
+        scale: Double = currentScale,
+    ) {
         val nextScale = (scale * 20).roundToInt() / 20.0
         if (display == currentDisplay && nextScale == currentScale) return
         val scrollTop = if (display == currentDisplay) scrollPane.verticalScrollBar.value else 0
@@ -239,30 +250,41 @@ internal class TreeBoardSummaryPanel(
         scrollPane.verticalScrollBar.value = scrollTop
     }
 
-    private fun bodyCard(display: TreeSummaryDisplay, scale: Double) = JPanel(VerticalLayout(JBUI.scale(5))).apply {
+    private fun bodyCard(
+        display: TreeSummaryDisplay,
+        scale: Double,
+    ) = JPanel(VerticalLayout(JBUI.scale(5))).apply {
         isOpaque = false
-        border = JBUI.Borders.compound(
-            MatteBorder(0, (JBUI.scale(2) * scale).roundToInt(), 0, 0, display.accent ?: JBColor.border()),
-            JBUI.Borders.empty(2, (8 * scale).roundToInt(), 2, 2),
+        border =
+            JBUI.Borders.compound(
+                MatteBorder(0, (JBUI.scale(2) * scale).roundToInt(), 0, 0, display.accent ?: JBColor.border()),
+                JBUI.Borders.empty(2, (8 * scale).roundToInt(), 2, 2),
+            )
+        add(
+            readOnlyText(display.title, JBFont.label().asBold().scaledBy(scale), UIUtil.getLabelForeground()).apply {
+                name = "charts-tree-summary-title"
+            },
         )
-        add(readOnlyText(display.title, JBFont.label().asBold().scaledBy(scale), UIUtil.getLabelForeground()).apply {
-            name = "charts-tree-summary-title"
-        })
         display.subtitle?.takeIf { it.isNotBlank() }?.let { sub ->
-            add(readOnlyText(sub, JBFont.small().scaledBy(scale), UIUtil.getContextHelpForeground()).apply {
-                name = "charts-tree-summary-subtitle"
-            })
+            add(
+                readOnlyText(sub, JBFont.small().scaledBy(scale), UIUtil.getContextHelpForeground()).apply {
+                    name = "charts-tree-summary-subtitle"
+                },
+            )
         }
         display.topicBadge?.takeIf { it.isNotBlank() }?.let { badge ->
-            add(readOnlyText(badge, JBFont.small().scaledBy(scale), UIUtil.getContextHelpForeground()).apply {
-                name = "charts-tree-summary-topic"
-            })
+            add(
+                readOnlyText(badge, JBFont.small().scaledBy(scale), UIUtil.getContextHelpForeground()).apply {
+                    name = "charts-tree-summary-topic"
+                },
+            )
         }
         val summary = display.summary
         if (summary != null) {
-            val area = readOnlyText(summary, JBFont.label().forSummaryText().scaledBy(scale), UIUtil.getLabelForeground()).apply {
-                name = "charts-tree-summary-text"
-            }
+            val area =
+                readOnlyText(summary, JBFont.label().forSummaryText().scaledBy(scale), UIUtil.getLabelForeground()).apply {
+                    name = "charts-tree-summary-text"
+                }
             if (project != null) {
                 linkContext?.invoke(display.linkSourcePath, display.linkEntryFiles)?.let { ctx ->
                     installSummaryTextLinks(area, summary, project, ctx)
@@ -270,9 +292,15 @@ internal class TreeBoardSummaryPanel(
             }
             add(area)
         } else {
-            add(readOnlyText(display.missingText, JBFont.small().deriveFont(Font.ITALIC).scaledBy(scale), UIUtil.getContextHelpForeground()).apply {
-                name = "charts-tree-summary-empty"
-            })
+            add(
+                readOnlyText(
+                    display.missingText,
+                    JBFont.small().deriveFont(Font.ITALIC).scaledBy(scale),
+                    UIUtil.getContextHelpForeground(),
+                ).apply {
+                    name = "charts-tree-summary-empty"
+                },
+            )
         }
     }
 
@@ -290,22 +318,29 @@ internal class TreeBoardSummaryPanel(
         return outer.top + outer.bottom + header.preferredSize.height + contentHost.preferredSize.height
     }
 
-    private fun readOnlyText(value: String, textFont: Font, color: Color): JTextArea = JBTextArea(value).apply {
-        isEditable = false
-        isOpaque = false
-        lineWrap = true
-        wrapStyleWord = true
-        border = null
-        font = textFont
-        foreground = color
-        putClientProperty("caretWidth", 0)
-    }
+    private fun readOnlyText(
+        value: String,
+        textFont: Font,
+        color: Color,
+    ): JTextArea =
+        JBTextArea(value).apply {
+            isEditable = false
+            isOpaque = false
+            lineWrap = true
+            wrapStyleWord = true
+            border = null
+            font = textFont
+            foreground = color
+            putClientProperty("caretWidth", 0)
+        }
 
     companion object {
         /** Width of the card at zoom 1 and below. */
         const val DEFAULT_WIDTH = 300
+
         /** Gap between the card and the tree at zoom 1 and below. */
         const val GAP = 12
+
         /** Distance the card keeps from the canvas's top and bottom edges. */
         const val MARGIN = 12
     }
@@ -349,27 +384,33 @@ internal class TreeBoardRail(
         val count = metricsFor(countFont)
         List(columns) { column ->
             val level = model.visibleDepth - 1 - column
-            val widths = model.cards.filter { it.level == level }.map { card ->
-                val metrics = if (card.placeholder) placeholder else title
-                maxOf(metrics.stringWidth(card.name), count.stringWidth(fileCountText(card.files.size)))
-            }
+            val widths =
+                model.cards.filter { it.level == level }.map { card ->
+                    val metrics = if (card.placeholder) placeholder else title
+                    maxOf(metrics.stringWidth(card.name), count.stringWidth(fileCountText(card.files.size)))
+                }
             treeRailColumnWidth(widths, padLeft + padRight, JBUI.scale(MIN_CARD_WIDTH), JBUI.scale(MAX_CARD_WIDTH))
         }
     }
 
     /** Width of all columns and their gaps at zoom 1. */
     val baseWidth: Int
-        get() = if (model.cards.isEmpty()) {
-            metricsFor(emptyFont).stringWidth(emptyText()) + JBUI.scale(8)
-        } else {
-            baseColumnWidths.sum() + (baseColumnWidths.size - 1) * JBUI.scale(COLUMN_GAP)
-        }
+        get() =
+            if (model.cards.isEmpty()) {
+                metricsFor(emptyFont).stringWidth(emptyText()) + JBUI.scale(8)
+            } else {
+                baseColumnWidths.sum() + (baseColumnWidths.size - 1) * JBUI.scale(COLUMN_GAP)
+            }
 
     fun setPlacements(next: List<TreeRailPlacement>) {
         placements = next
     }
 
-    fun updateHighlights(hovered: String?, selected: String?, matching: Set<String>) {
+    fun updateHighlights(
+        hovered: String?,
+        selected: String?,
+        matching: Set<String>,
+    ) {
         hoveredKey = hovered
         highlightedAncestorKeys = model.ancestorCardKeys(hovered) + model.ancestorCardKeys(selected)
         selectedKey = selected
@@ -380,11 +421,13 @@ internal class TreeBoardRail(
         key == hoveredKey || key == selectedKey || key in matchingKeys || key in highlightedAncestorKeys
 
     /** The first placement of the card [key] in canvas coordinates, or null when it isn't placed. */
-    fun cardScreenBounds(key: String): Rectangle? =
-        allPlacementBounds().firstOrNull { it.first.card.key == key }?.second
+    fun cardScreenBounds(key: String): Rectangle? = allPlacementBounds().firstOrNull { it.first.card.key == key }?.second
 
     /** The placement of the card [key] that anchors its summary: the first one in view, else the first one. */
-    fun anchorBounds(key: String, viewHeight: Int): Rectangle? {
+    fun anchorBounds(
+        key: String,
+        viewHeight: Int,
+    ): Rectangle? {
         val bounds = allPlacementBounds().filter { it.first.card.key == key }.map { it.second }
         return bounds.firstOrNull { it.y + it.height > 0 && it.y < viewHeight } ?: bounds.firstOrNull()
     }
@@ -402,13 +445,11 @@ internal class TreeBoardRail(
         }
     }
 
-    fun hitTest(point: Point): TreeRailPlacement? =
-        allPlacementBounds().firstOrNull { (_, rect) -> rect.contains(point) }?.first
+    fun hitTest(point: Point): TreeRailPlacement? = allPlacementBounds().firstOrNull { (_, rect) -> rect.contains(point) }?.first
 
     fun tooltip(placement: TreeRailPlacement): String = "${placement.card.fullPath} · ${countText(placement)}"
 
-    private fun emptyText(): String =
-        "No ${model.mode.plural} yet (${if (model.mode == TreeRailMode.GROUPING) "/grouping" else "/topics"})"
+    private fun emptyText(): String = "No ${model.mode.plural} yet (${if (model.mode == TreeRailMode.GROUPING) "/grouping" else "/topics"})"
 
     private fun countText(placement: TreeRailPlacement): String {
         val total = placement.card.files.size
@@ -417,7 +458,11 @@ internal class TreeBoardRail(
 
     private fun fileCountText(count: Int) = if (count == 1) "1 file" else "$count files"
 
-    fun paint(g: Graphics2D, viewWidth: Int, viewHeight: Int) {
+    fun paint(
+        g: Graphics2D,
+        viewWidth: Int,
+        viewHeight: Int,
+    ) {
         val s = scale()
         val left = startX()
         if (left > viewWidth) return
@@ -458,11 +503,14 @@ internal class TreeBoardRail(
             val active = isCardHighlighted(card.key)
 
             val shape = RoundRectangle2D.Double(rect.x.toDouble(), rect.y.toDouble(), rect.width - 1.0, rect.height - 1.0, arc, arc)
-            g.color = when {
-                selected -> UIUtil.getListSelectionBackground(false)
-                hovered -> JBUI.CurrentTheme.List.Hover.background(true)
-                else -> UIUtil.getListBackground()
-            }
+            g.color =
+                when {
+                    selected -> UIUtil.getListSelectionBackground(false)
+                    hovered ->
+                        JBUI.CurrentTheme.List.Hover
+                            .background(true)
+                    else -> UIUtil.getListBackground()
+                }
             g.fill(shape)
 
             val oldClip = g.clip
@@ -490,12 +538,19 @@ internal class TreeBoardRail(
                     }
                     g.font = counts
                     g.color = UIUtil.getContextHelpForeground()
-                    g.drawString(ellipsize(countText(placement), countMetrics, textW), textX,
-                        startY + lines.size * metrics.height + titleGap + countMetrics.ascent)
+                    g.drawString(
+                        ellipsize(countText(placement), countMetrics, textW),
+                        textX,
+                        startY + lines.size * metrics.height + titleGap + countMetrics.ascent,
+                    )
                 } else if (rect.height >= 6) {
                     // Short cards keep one title line, shrunk to their height when needed.
-                    val fitFont = if (metrics.height <= rect.height) font
-                    else font.deriveFont((font.size2D * rect.height / metrics.height).coerceAtLeast(6f))
+                    val fitFont =
+                        if (metrics.height <= rect.height) {
+                            font
+                        } else {
+                            font.deriveFont((font.size2D * rect.height / metrics.height).coerceAtLeast(6f))
+                        }
                     val fitMetrics = g.getFontMetrics(fitFont)
                     g.font = fitFont
                     val baseline = (rect.y + (rect.height + fitMetrics.ascent - fitMetrics.descent) / 2.0).roundToInt()
@@ -511,7 +566,11 @@ internal class TreeBoardRail(
         }
     }
 
-    private fun ellipsize(text: String, metrics: FontMetrics, maxWidth: Int): String {
+    private fun ellipsize(
+        text: String,
+        metrics: FontMetrics,
+        maxWidth: Int,
+    ): String {
         if (metrics.stringWidth(text) <= maxWidth) return text
         val ellipsis = "…"
         if (metrics.stringWidth(ellipsis) > maxWidth) return ""
@@ -522,7 +581,12 @@ internal class TreeBoardRail(
         return text.substring(0, end) + ellipsis
     }
 
-    private fun wrapLines(text: String, metrics: FontMetrics, maxWidth: Int, maxLines: Int): List<String> {
+    private fun wrapLines(
+        text: String,
+        metrics: FontMetrics,
+        maxWidth: Int,
+        maxLines: Int,
+    ): List<String> {
         val words = text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
         if (words.isEmpty()) return emptyList()
         val lines = mutableListOf<String>()
@@ -552,7 +616,8 @@ internal class TreeBoardRail(
                     lines += current.toString()
                     current = StringBuilder()
                     if (lines.size == maxLines) {
-                        lines[lines.lastIndex] = ellipsize(lines.last() + " " + words.subList(wordIdx, words.size).joinToString(" "), metrics, maxWidth)
+                        lines[lines.lastIndex] =
+                            ellipsize(lines.last() + " " + words.subList(wordIdx, words.size).joinToString(" "), metrics, maxWidth)
                         return lines
                     }
                 }
@@ -574,6 +639,7 @@ internal class TreeBoardRail(
         const val MIN_CARD_WIDTH = 140
         const val MAX_CARD_WIDTH = 560
         const val COLUMN_GAP = 8
+
         /** Gap between the tree's widest row and the innermost column at zoom 1. */
         const val TREE_GAP = 32
         const val ACCENT_WIDTH = 4
@@ -583,11 +649,25 @@ internal class TreeBoardRail(
 private fun Font.scaledBy(scale: Double): Font = if (scale == 1.0) this else deriveFont((size2D * scale).toFloat())
 
 /** A vertical panel that tracks its scroll viewport width so wrapped text areas wrap cleanly without horizontal scroll. */
-private class ScrollableWidthPanel(layout: LayoutManager) : JPanel(layout), Scrollable {
+private class ScrollableWidthPanel(
+    layout: LayoutManager,
+) : JPanel(layout),
+    Scrollable {
     override fun getPreferredScrollableViewportSize(): Dimension = preferredSize
-    override fun getScrollableUnitIncrement(visibleRect: Rectangle, orientation: Int, direction: Int): Int = JBUI.scale(16)
-    override fun getScrollableBlockIncrement(visibleRect: Rectangle, orientation: Int, direction: Int): Int =
-        visibleRect.height.coerceAtLeast(JBUI.scale(32))
+
+    override fun getScrollableUnitIncrement(
+        visibleRect: Rectangle,
+        orientation: Int,
+        direction: Int,
+    ): Int = JBUI.scale(16)
+
+    override fun getScrollableBlockIncrement(
+        visibleRect: Rectangle,
+        orientation: Int,
+        direction: Int,
+    ): Int = visibleRect.height.coerceAtLeast(JBUI.scale(32))
+
     override fun getScrollableTracksViewportWidth(): Boolean = true
+
     override fun getScrollableTracksViewportHeight(): Boolean = false
 }

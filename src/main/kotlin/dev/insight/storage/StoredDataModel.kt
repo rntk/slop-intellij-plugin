@@ -17,25 +17,34 @@ import java.util.Locale
 
 private val LOG = logger<StoredDataItem>()
 
-internal enum class StorageScope(private val key: String) {
+internal enum class StorageScope(
+    private val key: String,
+) {
     CURRENT_PROJECT("storage.scope.current.project"),
     IDE_WIDE("storage.scope.ide.wide"),
-    OTHER_PROJECT("storage.scope.other.project");
+    OTHER_PROJECT("storage.scope.other.project"),
+    ;
 
     val label: String get() = InsightBundle.message(key)
 }
 
-internal enum class StorageKind(private val key: String) {
+internal enum class StorageKind(
+    private val key: String,
+) {
     /** Regenerable; eligible for "Clean caches". */
     CACHE("storage.kind.cache"),
     LOG("storage.kind.log"),
+
     /** Saved user work: deleting it cannot be undone. */
     SAVED_DATA("storage.kind.saved.data"),
     USER_FILES("storage.kind.user.files"),
+
     /** A remembered UI choice; deleting resets it to its default. */
     PREFERENCE("storage.kind.preference"),
+
     /** Configuration edited in Settings. */
-    SETTINGS("storage.kind.settings");
+    SETTINGS("storage.kind.settings"),
+    ;
 
     val label: String get() = InsightBundle.message(key)
 }
@@ -49,11 +58,17 @@ internal fun interface StorageDelete {
 }
 
 /** Another project an item belongs to, and whether that project was open in this IDE when scanned. */
-internal data class OtherProjectRef(val hash: String, val openName: String?) {
+internal data class OtherProjectRef(
+    val hash: String,
+    val openName: String?,
+) {
     val isOpen: Boolean get() = openName != null
     val label: String get() =
-        if (openName != null) InsightBundle.message("storage.other.project.open", openName, hash)
-        else InsightBundle.message("storage.other.project.closed", hash)
+        if (openName != null) {
+            InsightBundle.message("storage.other.project.open", openName, hash)
+        } else {
+            InsightBundle.message("storage.other.project.closed", hash)
+        }
 }
 
 /**
@@ -69,7 +84,11 @@ internal data class StoragePolicy(
     val deleteLabel: String,
 ) {
     companion object {
-        fun of(kind: StorageKind, deletable: Boolean, otherProject: OtherProjectRef? = null): StoragePolicy {
+        fun of(
+            kind: StorageKind,
+            deletable: Boolean,
+            otherProject: OtherProjectRef? = null,
+        ): StoragePolicy {
             val ownerOpen = otherProject?.isOpen == true
             val savedData = kind == StorageKind.SAVED_DATA || kind == StorageKind.USER_FILES
             // An open project owns its saved data live; it is deleted from that project's own Storage page.
@@ -79,15 +98,16 @@ internal data class StoragePolicy(
                 bulkCleanable = canDelete && kind == StorageKind.CACHE && !ownerOpen,
                 strongConfirm = savedData || kind == StorageKind.SETTINGS || (kind == StorageKind.CACHE && ownerOpen),
                 opensSettings = kind == StorageKind.SETTINGS || kind == StorageKind.LOG,
-                deleteLabel = InsightBundle.message(
-                    when (kind) {
-                        StorageKind.CACHE -> "storage.action.clear.cache"
-                        StorageKind.LOG -> "storage.action.clear.log"
-                        StorageKind.SAVED_DATA, StorageKind.USER_FILES -> "storage.action.delete"
-                        StorageKind.PREFERENCE -> "storage.action.reset"
-                        StorageKind.SETTINGS -> "storage.action.remove"
-                    },
-                ),
+                deleteLabel =
+                    InsightBundle.message(
+                        when (kind) {
+                            StorageKind.CACHE -> "storage.action.clear.cache"
+                            StorageKind.LOG -> "storage.action.clear.log"
+                            StorageKind.SAVED_DATA, StorageKind.USER_FILES -> "storage.action.delete"
+                            StorageKind.PREFERENCE -> "storage.action.reset"
+                            StorageKind.SETTINGS -> "storage.action.remove"
+                        },
+                    ),
             )
         }
     }
@@ -119,6 +139,7 @@ internal data class StoredDataItem(
 
     // Identity is the id: the [delete] lambda has no meaningful equality, and a rescanned item is the same item.
     override fun equals(other: Any?): Boolean = this === other || (other is StoredDataItem && id == other.id)
+
     override fun hashCode(): Int = id.hashCode()
 }
 
@@ -172,27 +193,39 @@ internal fun formatByteSize(bytes: Long): String {
         value /= 1024.0
         unit++
     }
-    return if (unit == 0) "$bytes B"
-    else if (value >= 100.0) String.format(Locale.US, "%.0f %s", value, units[unit])
-    else String.format(Locale.US, "%.1f %s", value, units[unit])
+    return if (unit == 0) {
+        "$bytes B"
+    } else if (value >= 100.0) {
+        String.format(Locale.US, "%.0f %s", value, units[unit])
+    } else {
+        String.format(Locale.US, "%.1f %s", value, units[unit])
+    }
 }
 
 internal fun formatTimestamp(millis: Long?): String =
-    if (millis == null || millis <= 0L) InsightBundle.message("storage.details.unknown")
-    else TIMESTAMP_FORMAT.format(Instant.ofEpochMilli(millis))
+    if (millis == null || millis <= 0L) {
+        InsightBundle.message("storage.details.unknown")
+    } else {
+        TIMESTAMP_FORMAT.format(Instant.ofEpochMilli(millis))
+    }
 
 /**
  * The details text of an item: [lines] first, then the measured size and modification time of [stats], then [path].
  * Every item builds its details here so they read alike.
  */
-internal fun storageDetails(stats: PathStats?, path: Any?, vararg lines: String): String = buildList {
-    addAll(lines)
-    if (stats != null) {
-        add(InsightBundle.message("storage.details.size", formatByteSize(stats.bytes), stats.fileCount))
-        add(InsightBundle.message("storage.details.modified", formatTimestamp(stats.lastModifiedMillis)))
-    }
-    if (path != null) add(InsightBundle.message("storage.details.path", path))
-}.joinToString("\n")
+internal fun storageDetails(
+    stats: PathStats?,
+    path: Any?,
+    vararg lines: String,
+): String =
+    buildList {
+        addAll(lines)
+        if (stats != null) {
+            add(InsightBundle.message("storage.details.size", formatByteSize(stats.bytes), stats.fileCount))
+            add(InsightBundle.message("storage.details.modified", formatTimestamp(stats.lastModifiedMillis)))
+        }
+        if (path != null) add(InsightBundle.message("storage.details.path", path))
+    }.joinToString("\n")
 
 /** An item for the file or directory at [path], measured as [stats]. */
 internal fun pathItem(
@@ -206,27 +239,34 @@ internal fun pathItem(
     delete: StorageDelete?,
     otherProject: OtherProjectRef? = null,
     detailLines: List<String> = emptyList(),
-): StoredDataItem = StoredDataItem(
-    id = id,
-    name = name,
-    scope = scope,
-    kind = kind,
-    sizeBytes = stats.bytes,
-    itemCount = stats.fileCount,
-    lastModifiedMillis = stats.lastModifiedMillis,
-    location = path.toString(),
-    diskPath = path,
-    description = description,
-    details = storageDetails(stats, path, *detailLines.toTypedArray()),
-    delete = delete,
-    otherProject = otherProject,
-)
+): StoredDataItem =
+    StoredDataItem(
+        id = id,
+        name = name,
+        scope = scope,
+        kind = kind,
+        sizeBytes = stats.bytes,
+        itemCount = stats.fileCount,
+        lastModifiedMillis = stats.lastModifiedMillis,
+        location = path.toString(),
+        diskPath = path,
+        description = description,
+        details = storageDetails(stats, path, *detailLines.toTypedArray()),
+        delete = delete,
+        otherProject = otherProject,
+    )
 
 /** Measures regular files under [path] without following symbolic links. Returns null if [path] does not exist. */
 internal fun measurePath(path: Path): PathStats? {
     if (!Files.exists(path)) return null
     if (Files.isRegularFile(path)) {
-        val size = try { Files.size(path) } catch (e: IOException) { LOG.debug("Cannot stat $path", e); 0L }
+        val size =
+            try {
+                Files.size(path)
+            } catch (e: IOException) {
+                LOG.debug("Cannot stat $path", e)
+                0L
+            }
         return PathStats(size, 1, lastModified(path))
     }
     if (!Files.isDirectory(path)) return null
@@ -234,45 +274,61 @@ internal fun measurePath(path: Path): PathStats? {
     var files = 0
     var newest: Long? = null
     try {
-        Files.walkFileTree(path, emptySet(), Int.MAX_VALUE, object : SimpleFileVisitor<Path>() {
-            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
-                if (attrs.isRegularFile) {
-                    bytes += attrs.size()
-                    files++
-                    val mtime = attrs.lastModifiedTime().toMillis()
-                    if (newest == null || mtime > newest!!) newest = mtime
+        Files.walkFileTree(
+            path,
+            emptySet(),
+            Int.MAX_VALUE,
+            object : SimpleFileVisitor<Path>() {
+                override fun visitFile(
+                    file: Path,
+                    attrs: BasicFileAttributes,
+                ): FileVisitResult {
+                    if (attrs.isRegularFile) {
+                        bytes += attrs.size()
+                        files++
+                        val mtime = attrs.lastModifiedTime().toMillis()
+                        if (newest == null || mtime > newest!!) newest = mtime
+                    }
+                    return FileVisitResult.CONTINUE
                 }
-                return FileVisitResult.CONTINUE
-            }
 
-            override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult {
-                LOG.debug("Cannot stat $file", exc)
-                return FileVisitResult.CONTINUE
-            }
-        })
+                override fun visitFileFailed(
+                    file: Path,
+                    exc: IOException,
+                ): FileVisitResult {
+                    LOG.debug("Cannot stat $file", exc)
+                    return FileVisitResult.CONTINUE
+                }
+            },
+        )
     } catch (e: IOException) {
         LOG.debug("Cannot measure $path", e)
     }
     return PathStats(bytes, files, newest ?: lastModified(path))
 }
 
-private fun lastModified(path: Path): Long? = try {
-    Files.getLastModifiedTime(path).toMillis()
-} catch (e: IOException) {
-    LOG.debug("Cannot stat $path", e)
-    null
-}
+private fun lastModified(path: Path): Long? =
+    try {
+        Files.getLastModifiedTime(path).toMillis()
+    } catch (e: IOException) {
+        LOG.debug("Cannot stat $path", e)
+        null
+    }
 
 /** The entries of [directory], or none when it is missing or unreadable. */
-internal fun listDirectory(directory: Path): List<Path> = try {
-    if (Files.isDirectory(directory)) Files.list(directory).use { it.toList() } else emptyList()
-} catch (e: IOException) {
-    LOG.debug("Cannot list $directory", e)
-    emptyList()
-}
+internal fun listDirectory(directory: Path): List<Path> =
+    try {
+        if (Files.isDirectory(directory)) Files.list(directory).use { it.toList() } else emptyList()
+    } catch (e: IOException) {
+        LOG.debug("Cannot list $directory", e)
+        emptyList()
+    }
 
 /** Resolves a strict descendant of the trusted root without crossing any links below that root. */
-internal fun validateStoragePath(root: Path, path: Path): Path {
+internal fun validateStoragePath(
+    root: Path,
+    path: Path,
+): Path {
     val absoluteRoot = root.toAbsolutePath().normalize()
     val absolutePath = path.toAbsolutePath().normalize()
     if (absolutePath == absoluteRoot || !absolutePath.startsWith(absoluteRoot)) {
@@ -282,11 +338,12 @@ internal fun validateStoragePath(root: Path, path: Path): Path {
     var resolved = realRoot
     for (component in absoluteRoot.relativize(absolutePath)) {
         resolved = resolved.resolve(component)
-        val attrs = try {
-            Files.readAttributes(resolved, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
-        } catch (_: NoSuchFileException) {
-            continue
-        }
+        val attrs =
+            try {
+                Files.readAttributes(resolved, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+            } catch (_: NoSuchFileException) {
+                continue
+            }
         if (attrs.isSymbolicLink || !resolved.toRealPath().startsWith(realRoot)) {
             throw IOException("Storage cleanup cannot go through a linked path: $resolved")
         }
@@ -295,7 +352,10 @@ internal fun validateStoragePath(root: Path, path: Path): Path {
 }
 
 /** Deletes [path] (recursively if a directory), then deletes [pruneEmptyParentDir] if it is now empty. */
-internal fun deletePathTree(path: Path, pruneEmptyParentDir: Path? = null) {
+internal fun deletePathTree(
+    path: Path,
+    pruneEmptyParentDir: Path? = null,
+) {
     if (Files.exists(path, NOFOLLOW_LINKS)) {
         if (Files.isDirectory(path, NOFOLLOW_LINKS)) {
             Files.walk(path).use { paths ->

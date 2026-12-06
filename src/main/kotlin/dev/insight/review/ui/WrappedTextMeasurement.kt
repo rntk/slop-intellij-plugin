@@ -14,13 +14,25 @@ import kotlin.math.ceil
  * Measures at the intended wrap width without repeatedly changing the live view's layout during painting. A null wrap width
  * measures the text unwrapped, on as few lines as its own line breaks allow.
  */
-internal class WrappedTextMeasurement(private val component: JTextComponent, private var wrapWidth: Int?) {
+internal class WrappedTextMeasurement(
+    private val component: JTextComponent,
+    private var wrapWidth: Int?,
+) {
     private var measuredSize: Dimension? = null
-    private val listener = object : DocumentListener {
-        override fun insertUpdate(event: DocumentEvent) { measuredSize = null }
-        override fun removeUpdate(event: DocumentEvent) { measuredSize = null }
-        override fun changedUpdate(event: DocumentEvent) { measuredSize = null }
-    }
+    private val listener =
+        object : DocumentListener {
+            override fun insertUpdate(event: DocumentEvent) {
+                measuredSize = null
+            }
+
+            override fun removeUpdate(event: DocumentEvent) {
+                measuredSize = null
+            }
+
+            override fun changedUpdate(event: DocumentEvent) {
+                measuredSize = null
+            }
+        }
 
     init {
         component.document.addDocumentListener(listener)
@@ -32,7 +44,8 @@ internal class WrappedTextMeasurement(private val component: JTextComponent, pri
                     measuredSize = null
                 }
                 "font", "border", "margin", "UI", "graphicsConfiguration", "componentOrientation",
-                "lineWrap", "wrapStyleWord", "tabSize" -> measuredSize = null
+                "lineWrap", "wrapStyleWord", "tabSize",
+                -> measuredSize = null
             }
         }
     }
@@ -62,8 +75,12 @@ internal class WrappedTextMeasurement(private val component: JTextComponent, pri
  * Measures its height at a fixed wrap width. A plain wrapping text area measures at its current width, which nested
  * layouts can briefly make tiny, wrapping every character onto its own line.
  */
-internal class WrappedText(value: String, private val wrapWidth: Int) : JTextArea() {
+internal class WrappedText(
+    value: String,
+    private val wrapWidth: Int,
+) : JTextArea() {
     private var measurement: WrappedTextMeasurement? = null
+
     init {
         // These read-only labels measure the full content width. BasicTextUI otherwise reserves a pixel for the caret
         // during painting, making the wrapped view alternate widths and request another layout on every repaint.
@@ -77,5 +94,6 @@ internal class WrappedText(value: String, private val wrapWidth: Int) : JTextAre
         val measure = measurement ?: WrappedTextMeasurement(this, wrapWidth).also { measurement = it }
         return measure.preferredSize() ?: super.getPreferredSize()
     }
+
     override fun getMinimumSize(): Dimension = Dimension(0, preferredSize.height)
 }

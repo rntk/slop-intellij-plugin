@@ -58,11 +58,13 @@ class ApiTrafficLog(
     private val stateLock = Any()
     private val ioLock = Any()
     private val entries = ArrayList<ApiExchange>()
+
     @Volatile private var snapshot: List<ApiExchange> = emptyList()
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
     private val ids = AtomicLong()
     private var persisted = 0
     private var clearedThroughId = 0L
+
     /** Whether the last write failed, so an unwritable log is reported once rather than on every exchange. */
     private var writeFailed = false
 
@@ -73,19 +75,36 @@ class ApiTrafficLog(
 
     fun entries(): List<ApiExchange> = snapshot
 
-    internal fun beginIfEnabled(request: HttpRequest, body: String, attempt: Int): ApiCall? =
-        if (recordingEnabled()) begin(request, body, attempt) else null
+    internal fun beginIfEnabled(
+        request: HttpRequest,
+        body: String,
+        attempt: Int,
+    ): ApiCall? = if (recordingEnabled()) begin(request, body, attempt) else null
 
     /** Records an in-flight request; complete it with [ApiCall.respond] or [ApiCall.fail]. */
-    fun begin(request: HttpRequest, body: String, attempt: Int): ApiCall {
-        val exchange = synchronized(stateLock) {
-            val exchange = ApiExchange(ids.incrementAndGet(), api, Instant.now(), request.method(), sanitizeUrl(request.uri()),
-                attempt, redact(request.headers()), body)
-            entries += exchange
-            if (entries.size > maxEntries) entries.subList(0, entries.size - maxEntries).clear()
-            snapshot = entries.toList()
-            exchange
-        }
+    fun begin(
+        request: HttpRequest,
+        body: String,
+        attempt: Int,
+    ): ApiCall {
+        val exchange =
+            synchronized(stateLock) {
+                val exchange =
+                    ApiExchange(
+                        ids.incrementAndGet(),
+                        api,
+                        Instant.now(),
+                        request.method(),
+                        sanitizeUrl(request.uri()),
+                        attempt,
+                        redact(request.headers()),
+                        body,
+                    )
+                entries += exchange
+                if (entries.size > maxEntries) entries.subList(0, entries.size - maxEntries).clear()
+                snapshot = entries.toList()
+                exchange
+            }
         notifyListeners()
         return ApiCall(this, exchange)
     }
@@ -125,10 +144,11 @@ class ApiTrafficLog(
         }
         file?.let { path ->
             synchronized(ioLock) {
-                val compactionSnapshot = synchronized(stateLock) {
-                    if (exchange.id <= clearedThroughId) return
-                    if (persisted >= maxEntries * 2) entries.filterNot { it.pending } else null
-                }
+                val compactionSnapshot =
+                    synchronized(stateLock) {
+                        if (exchange.id <= clearedThroughId) return
+                        if (persisted >= maxEntries * 2) entries.filterNot { it.pending } else null
+                    }
                 append(path, exchange, compactionSnapshot)
             }
         }
@@ -137,7 +157,11 @@ class ApiTrafficLog(
 
     private fun notifyListeners() = listeners.forEach { it() }
 
-    private fun append(path: Path, exchange: ApiExchange, compactionSnapshot: List<ApiExchange>?) {
+    private fun append(
+        path: Path,
+        exchange: ApiExchange,
+        compactionSnapshot: List<ApiExchange>?,
+    ) {
         try {
             Files.createDirectories(path.toAbsolutePath().parent)
             // Compact the file once it holds twice the retained history, so it never grows without bound.
@@ -151,28 +175,33 @@ class ApiTrafficLog(
             writeFailed = false
         } catch (e: IOException) {
             // Debug logging must never break an API call.
-            if (writeFailed) LOG.debug("Could not write API traffic log $path", e)
-            else LOG.warn("Could not write API traffic log $path; further failures are logged at debug level", e)
+            if (writeFailed) {
+                LOG.debug("Could not write API traffic log $path", e)
+            } else {
+                LOG.warn("Could not write API traffic log $path; further failures are logged at debug level", e)
+            }
             writeFailed = true
         }
     }
 
     private fun load(path: Path) {
         if (!Files.isRegularFile(path)) return
-        val lines = try {
-            Files.readAllLines(path)
-        } catch (e: IOException) {
-            LOG.warn("Could not read API traffic log $path", e)
-            emptyList()
-        }
-        val loaded = lines.mapNotNull { line ->
+        val lines =
             try {
-                fromJson(JsonParser.parseString(line).asJsonObject)
-            } catch (e: RuntimeException) {
-                LOG.debug("Skipping unreadable API traffic log line in $path", e)
-                null
+                Files.readAllLines(path)
+            } catch (e: IOException) {
+                LOG.warn("Could not read API traffic log $path", e)
+                emptyList()
             }
-        }
+        val loaded =
+            lines.mapNotNull { line ->
+                try {
+                    fromJson(JsonParser.parseString(line).asJsonObject)
+                } catch (e: RuntimeException) {
+                    LOG.debug("Skipping unreadable API traffic log line in $path", e)
+                    null
+                }
+            }
         entries += loaded.sortedBy { it.id }.takeLast(maxEntries)
         snapshot = entries.toList()
         persisted = lines.size
@@ -183,12 +212,24 @@ class ApiTrafficLog(
         private const val DEFAULT_MAX_ENTRIES = 500
         private val LOG = logger<ApiTrafficLog>()
         private val gson = GsonBuilder().disableHtmlEscaping().create()
-        private val prettyGson = GsonBuilder().disableHtmlEscaping().setPrettyPrinting().serializeNulls().create()
+        private val prettyGson =
+            GsonBuilder()
+                .disableHtmlEscaping()
+                .setPrettyPrinting()
+                .serializeNulls()
+                .create()
 
         private val SCHEME_REDACTED_HEADERS = setOf("authorization", "proxy-authorization")
-        private val REDACTED_HEADERS = setOf(
-            "x-api-key", "api-key", "x-goog-api-key", "x-auth-token", "cookie", "set-cookie", "set-cookie2",
-        )
+        private val REDACTED_HEADERS =
+            setOf(
+                "x-api-key",
+                "api-key",
+                "x-goog-api-key",
+                "x-auth-token",
+                "cookie",
+                "set-cookie",
+                "set-cookie2",
+            )
 
         internal fun sanitizeUrl(uri: URI): String {
             if (uri.isOpaque) return uri.toString().substringBefore('?').substringBefore('#')
@@ -197,20 +238,25 @@ class ApiTrafficLog(
                 val port = if (uri.port != -1) ":${uri.port}" else ""
                 return "$scheme//${uri.host}$port${uri.rawPath.orEmpty()}"
             }
-            val authority = uri.rawAuthority?.substringAfter('@')
-                ?: return uri.toString().substringBefore('?').substringBefore('#')
+            val authority =
+                uri.rawAuthority?.substringAfter('@')
+                    ?: return uri.toString().substringBefore('?').substringBefore('#')
             return "$scheme//$authority${uri.rawPath.orEmpty()}"
         }
 
-        internal fun redact(headers: HttpHeaders): Map<String, String> = headers.map().mapValues { (name, values) ->
-            val lower = name.lowercase()
-            // Keep the scheme ("Bearer") for debugging; a value without one is redacted whole.
-            if (lower in SCHEME_REDACTED_HEADERS)
-                values.joinToString(", ") { if (' ' in it.trim()) it.trim().substringBefore(' ') + " <redacted>" else "<redacted>" }
-            // Redact API keys, auth tokens, and cookies in both request and response headers.
-            else if (lower in REDACTED_HEADERS) "<redacted>"
-            else values.joinToString(", ")
-        }
+        internal fun redact(headers: HttpHeaders): Map<String, String> =
+            headers.map().mapValues { (name, values) ->
+                val lower = name.lowercase()
+                // Redact API keys, auth tokens, and cookies in both request and response headers.
+                // Keep the scheme ("Bearer") for debugging; a value without one is redacted whole.
+                if (lower in SCHEME_REDACTED_HEADERS) {
+                    values.joinToString(", ") { if (' ' in it.trim()) it.trim().substringBefore(' ') + " <redacted>" else "<redacted>" }
+                } else if (lower in REDACTED_HEADERS) {
+                    "<redacted>"
+                } else {
+                    values.joinToString(", ")
+                }
+            }
 
         /** Pretty-prints JSON bodies; anything else is returned unchanged. */
         fun pretty(body: String?): String {
@@ -219,59 +265,79 @@ class ApiTrafficLog(
         }
 
         /** A self-contained JSON record of [exchange], with JSON bodies embedded as JSON. */
-        fun toJson(exchange: ApiExchange): JsonObject = JsonObject().apply {
-            addProperty("id", exchange.id)
-            addProperty("api", exchange.api)
-            addProperty("startedAt", exchange.startedAt.toString())
-            exchange.durationMs?.let { addProperty("durationMs", it) }
-            add("request", JsonObject().apply {
-                addProperty("method", exchange.method)
-                addProperty("url", exchange.url)
-                addProperty("attempt", exchange.attempt)
-                add("headers", gson.toJsonTree(exchange.requestHeaders))
-                add("body", bodyJson(exchange.requestBody))
-            })
-            if (exchange.status != null || exchange.responseBody != null) add("response", JsonObject().apply {
-                exchange.status?.let { addProperty("status", it) }
-                add("headers", gson.toJsonTree(exchange.responseHeaders))
-                exchange.responseBody?.let { add("body", bodyJson(it)) }
-            })
-            exchange.error?.let { addProperty("error", it) }
-        }
+        fun toJson(exchange: ApiExchange): JsonObject =
+            JsonObject().apply {
+                addProperty("id", exchange.id)
+                addProperty("api", exchange.api)
+                addProperty("startedAt", exchange.startedAt.toString())
+                exchange.durationMs?.let { addProperty("durationMs", it) }
+                add(
+                    "request",
+                    JsonObject().apply {
+                        addProperty("method", exchange.method)
+                        addProperty("url", exchange.url)
+                        addProperty("attempt", exchange.attempt)
+                        add("headers", gson.toJsonTree(exchange.requestHeaders))
+                        add("body", bodyJson(exchange.requestBody))
+                    },
+                )
+                if (exchange.status != null || exchange.responseBody != null) {
+                    add(
+                        "response",
+                        JsonObject().apply {
+                            exchange.status?.let { addProperty("status", it) }
+                            add("headers", gson.toJsonTree(exchange.responseHeaders))
+                            exchange.responseBody?.let { add("body", bodyJson(it)) }
+                        },
+                    )
+                }
+                exchange.error?.let { addProperty("error", it) }
+            }
 
         fun toPrettyJson(exchanges: List<ApiExchange>): String =
-            prettyGson.toJson(com.google.gson.JsonArray().apply { exchanges.forEach { add(toJson(it)) } })
+            prettyGson.toJson(
+                com.google.gson
+                    .JsonArray()
+                    .apply { exchanges.forEach { add(toJson(it)) } },
+            )
 
         /** A readable request/response transcript, convenient to paste into an issue or a coding agent. */
-        fun toText(exchange: ApiExchange): String = buildString {
-            appendLine("### ${exchange.api} #${exchange.id} — ${exchange.startedAt}" +
-                (exchange.durationMs?.let { " (${it} ms)" } ?: " (pending)"))
-            appendLine()
-            appendLine("REQUEST ${exchange.method} ${exchange.url}" + if (exchange.attempt > 0) " (retry ${exchange.attempt})" else "")
-            exchange.requestHeaders.forEach { (name, value) -> appendLine("$name: $value") }
-            appendLine("```json")
-            appendLine(pretty(exchange.requestBody))
-            appendLine("```")
-            appendLine()
-            appendLine("RESPONSE " + (exchange.status?.toString() ?: "—"))
-            exchange.responseHeaders.forEach { (name, value) -> appendLine("$name: $value") }
-            exchange.responseBody?.let {
+        fun toText(exchange: ApiExchange): String =
+            buildString {
+                appendLine(
+                    "### ${exchange.api} #${exchange.id} — ${exchange.startedAt}" +
+                        (exchange.durationMs?.let { " ($it ms)" } ?: " (pending)"),
+                )
+                appendLine()
+                appendLine("REQUEST ${exchange.method} ${exchange.url}" + if (exchange.attempt > 0) " (retry ${exchange.attempt})" else "")
+                exchange.requestHeaders.forEach { (name, value) -> appendLine("$name: $value") }
                 appendLine("```json")
-                appendLine(pretty(it))
+                appendLine(pretty(exchange.requestBody))
                 appendLine("```")
+                appendLine()
+                appendLine("RESPONSE " + (exchange.status?.toString() ?: "—"))
+                exchange.responseHeaders.forEach { (name, value) -> appendLine("$name: $value") }
+                exchange.responseBody?.let {
+                    appendLine("```json")
+                    appendLine(pretty(it))
+                    appendLine("```")
+                }
+                exchange.error?.let { appendLine("ERROR: $it") }
             }
-            exchange.error?.let { appendLine("ERROR: $it") }
-        }
 
-        private fun bodyJson(body: String) = runCatching { JsonParser.parseString(body) }
-            .getOrNull()?.takeIf { it.isJsonObject || it.isJsonArray } ?: com.google.gson.JsonPrimitive(body)
+        private fun bodyJson(body: String) =
+            runCatching { JsonParser.parseString(body) }
+                .getOrNull()
+                ?.takeIf { it.isJsonObject || it.isJsonArray } ?: com.google.gson.JsonPrimitive(body)
 
         private fun toJsonLine(exchange: ApiExchange) = gson.toJson(toJson(exchange))
 
         private fun fromJson(json: JsonObject): ApiExchange {
             val request = json.getAsJsonObject("request")
             val response = json.getAsJsonObject("response")
+
             fun JsonObject.headers() = getAsJsonObject("headers")?.entrySet()?.associate { it.key to it.value.asString }.orEmpty()
+
             fun JsonObject.body() = get("body")?.let { if (it.isJsonPrimitive) it.asString else gson.toJson(it) }
             return ApiExchange(
                 id = json["id"].asLong,
@@ -293,19 +359,30 @@ class ApiTrafficLog(
 }
 
 /** An in-flight exchange started by [ApiTrafficLog.begin]. */
-class ApiCall internal constructor(private val log: ApiTrafficLog, private val exchange: ApiExchange) {
+class ApiCall internal constructor(
+    private val log: ApiTrafficLog,
+    private val exchange: ApiExchange,
+) {
     /** Records the response; [error] marks a response the client rejected (for example, malformed JSON). */
-    fun respond(response: HttpResponse<String>, error: Throwable? = null) = log.complete(exchange.copy(
-        durationMs = elapsed(),
-        status = response.statusCode(),
-        responseHeaders = ApiTrafficLog.redact(response.headers()),
-        responseBody = response.body(),
-        error = error?.let(::describe),
-    ))
+    fun respond(
+        response: HttpResponse<String>,
+        error: Throwable? = null,
+    ) = log.complete(
+        exchange.copy(
+            durationMs = elapsed(),
+            status = response.statusCode(),
+            responseHeaders = ApiTrafficLog.redact(response.headers()),
+            responseBody = response.body(),
+            error = error?.let(::describe),
+        ),
+    )
 
     fun fail(error: Throwable) = log.complete(exchange.copy(durationMs = elapsed(), error = describe(error)))
 
-    private fun elapsed() = java.time.Duration.between(exchange.startedAt, Instant.now()).toMillis()
+    private fun elapsed() =
+        java.time.Duration
+            .between(exchange.startedAt, Instant.now())
+            .toMillis()
 
     private fun describe(error: Throwable) =
         if (error is CancellationException) "Cancelled" else "${error.javaClass.simpleName}: ${error.message.orEmpty()}"

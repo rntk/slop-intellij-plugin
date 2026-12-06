@@ -5,13 +5,22 @@ import dev.insight.review.ReportProjectIndex
 
 /** A file path as links and hunks compare it: forward slashes, no `./` or surrounding slashes. */
 private fun walkLinkPath(path: String): String =
-    path.trim().replace('\\', '/').replace(Regex("/+"), "/").removePrefix("./").trim('/')
+    path
+        .trim()
+        .replace('\\', '/')
+        .replace(Regex("/+"), "/")
+        .removePrefix("./")
+        .trim('/')
 
 /**
  * The changed file of [files] a link to [path] (at [absolutePath] when known) names: by absolute path first, then by its
  * current or previous path; null when the link leads outside the diff.
  */
-internal fun walkLinkFile(files: List<ReviewFile>, path: String, absolutePath: String?): ReviewFile? {
+internal fun walkLinkFile(
+    files: List<ReviewFile>,
+    path: String,
+    absolutePath: String?,
+): ReviewFile? {
     val abs = absolutePath?.takeIf { it.isNotBlank() }?.let(ReportProjectIndex::normalizeAbsPath)
     if (abs != null) {
         files.firstOrNull { it.absolutePath.isNotBlank() && ReportProjectIndex.normalizeAbsPath(it.absolutePath) == abs }?.let { return it }
@@ -39,10 +48,11 @@ internal fun walkLinkHunk(
     if (lines == null || lines.isEmpty()) return hunks.firstOrNull { it.id in preferred } ?: hunks.first()
     hunks.firstOrNull { it.wholeFile }?.let { return it }
     val old = oldSide || file.status.equals("deleted", ignoreCase = true)
-    val spanning = hunks.filter { hunk ->
-        val span = if (old) hunk.oldLines else hunk.newLines
-        !span.isEmpty() && lines.first <= span.last && lines.last >= span.first
-    }
+    val spanning =
+        hunks.filter { hunk ->
+            val span = if (old) hunk.oldLines else hunk.newLines
+            !span.isEmpty() && lines.first <= span.last && lines.last >= span.first
+        }
     return spanning.firstOrNull { it.id in preferred } ?: spanning.firstOrNull()
 }
 

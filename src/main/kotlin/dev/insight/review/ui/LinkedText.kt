@@ -5,20 +5,20 @@ import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
-import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
-import com.intellij.openapi.project.Project
 import com.intellij.openapi.ide.CopyPasteManager
+import com.intellij.openapi.project.DumbService
+import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.openapi.vfs.newvfs.BulkFileListener
 import com.intellij.openapi.vfs.newvfs.events.VFileContentChangeEvent
 import com.intellij.openapi.vfs.newvfs.events.VFileEvent
-import com.intellij.psi.util.PsiModificationTracker
-import com.intellij.util.messages.MessageBusConnection
 import com.intellij.openapi.wm.StatusBar
+import com.intellij.psi.util.PsiModificationTracker
 import com.intellij.ui.awt.RelativePoint
+import com.intellij.util.messages.MessageBusConnection
 import com.intellij.util.ui.HTMLEditorKitBuilder
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
@@ -33,18 +33,18 @@ import dev.insight.links.SymbolMention
 import dev.insight.links.SymbolNames
 import dev.insight.review.LineLinkMatch
 import dev.insight.review.RenderedReport
-import dev.insight.review.findReportTextLinks
 import dev.insight.review.ReportLink
 import dev.insight.review.ReportProjectIndex
 import dev.insight.review.ReportTargetKind
 import dev.insight.review.ReportThemeColors
+import dev.insight.review.findReportTextLinks
 import dev.insight.review.formatLinkLocation
 import dev.insight.review.linkTooltip
 import dev.insight.review.parseReportLinkHref
 import dev.insight.review.renderMarkdownReport
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -73,10 +73,16 @@ import javax.swing.text.html.HTMLDocument
 private val LOG = logger<LinkedTextLinks>()
 
 /** [rendered] text and the [index] its file links were resolved against. */
-internal data class LinkedText(val rendered: RenderedReport, val index: ReportProjectIndex)
+internal data class LinkedText(
+    val rendered: RenderedReport,
+    val index: ReportProjectIndex,
+)
 
 /** The links of plain text shown as is, as spans of the text, and the [index] they were resolved against. */
-internal data class PlainTextLinks(val matches: List<LineLinkMatch>, val index: ReportProjectIndex) {
+internal data class PlainTextLinks(
+    val matches: List<LineLinkMatch>,
+    val index: ReportProjectIndex,
+) {
     /** The link whose span holds character [offset], if any. */
     fun at(offset: Int): LineLinkMatch? = matches.firstOrNull { offset >= it.start && offset < it.end }
 }
@@ -88,7 +94,10 @@ internal data class PlainTextLinks(val matches: List<LineLinkMatch>, val index: 
  * render again. Rendering runs off the EDT; texts shown again come from a cache.
  */
 @Service(Service.Level.PROJECT)
-internal class LinkedTextLinks(private val project: Project, private val scope: CoroutineScope) : Disposable {
+internal class LinkedTextLinks(
+    private val project: Project,
+    private val scope: CoroutineScope,
+) : Disposable {
     private data class RenderKey(
         val markdown: String,
         val colors: ReportThemeColors,
@@ -102,73 +111,104 @@ internal class LinkedTextLinks(private val project: Project, private val scope: 
     private var checkedAt = 0L
     private var job: Job? = null
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
-    private val cache = object : LinkedHashMap<RenderKey, LinkedText>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<RenderKey, LinkedText>) = size > MAX_CACHED
-    }
+    private val cache =
+        object : LinkedHashMap<RenderKey, LinkedText>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<RenderKey, LinkedText>) = size > MAX_CACHED
+        }
+
     /** Renderings under way, shared by panes showing the same text; all against the current [index] and [symbols]. */
     private val pending = HashMap<RenderKey, Deferred<LinkedText>>()
-    private val plainCache = object : LinkedHashMap<RenderKey, PlainTextLinks>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<RenderKey, PlainTextLinks>) = size > MAX_CACHED_PLAIN
-    }
+    private val plainCache =
+        object : LinkedHashMap<RenderKey, PlainTextLinks>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<RenderKey, PlainTextLinks>) = size > MAX_CACHED_PLAIN
+        }
     private val plainPending = HashMap<RenderKey, Deferred<PlainTextLinks>>()
+
     /** The scope links are followed in, for views without a scope of their own. */
     internal val coroutineScope: CoroutineScope get() = scope
     private var watching: MessageBusConnection? = null
     private var disposed = false
     private val refreshQueued = AtomicBoolean()
+
     @Volatile private var changedAt = 0L
 
     private fun missingExtras(extraFiles: List<String>): List<String> {
         if (extraFiles.isEmpty()) return emptyList()
-        return extraFiles.asSequence()
-            .map { it.trim().replace('\\', '/').removePrefix("./").trim('/') }
-            .filter { it.isNotEmpty() && !index.hasExactFile(it) }
+        return extraFiles
+            .asSequence()
+            .map {
+                it
+                    .trim()
+                    .replace('\\', '/')
+                    .removePrefix("./")
+                    .trim('/')
+            }.filter { it.isNotEmpty() && !index.hasExactFile(it) }
             .distinct()
             .sorted()
             .toList()
     }
 
     /** [markdown] as it links now if it was rendered already, else null; on the EDT. */
-    fun cached(markdown: String, defaultFile: String? = null, extraFiles: List<String> = emptyList()): LinkedText? {
+    fun cached(
+        markdown: String,
+        defaultFile: String? = null,
+        extraFiles: List<String> = emptyList(),
+    ): LinkedText? {
         refresh()
         return cache[RenderKey(markdown, reportThemeColors(), defaultFile, missingExtras(extraFiles))]
     }
 
     /** [markdown] rendered with links; call on the EDT, the rendering itself runs in the background. */
-    suspend fun render(markdown: String, defaultFile: String? = null, extraFiles: List<String> = emptyList()): LinkedText {
+    suspend fun render(
+        markdown: String,
+        defaultFile: String? = null,
+        extraFiles: List<String> = emptyList(),
+    ): LinkedText {
         val key = RenderKey(markdown, reportThemeColors(), defaultFile, missingExtras(extraFiles))
         cache[key]?.let { return it }
         return pending.getOrPut(key) { startRendering(key) }.await()
     }
 
     /** The links of plain [text] if they were found already, else null; on the EDT. */
-    fun cachedPlain(text: String, defaultFile: String? = null, extraFiles: List<String> = emptyList()): PlainTextLinks? {
+    fun cachedPlain(
+        text: String,
+        defaultFile: String? = null,
+        extraFiles: List<String> = emptyList(),
+    ): PlainTextLinks? {
         refresh()
         return plainCache[RenderKey(text, ReportThemeColors.DEFAULT, defaultFile, missingExtras(extraFiles))]
     }
 
     /** The links of plain [text], as spans of it; call on the EDT, the search itself runs in the background. */
-    suspend fun findPlain(text: String, defaultFile: String? = null, extraFiles: List<String> = emptyList()): PlainTextLinks {
+    suspend fun findPlain(
+        text: String,
+        defaultFile: String? = null,
+        extraFiles: List<String> = emptyList(),
+    ): PlainTextLinks {
         while (true) {
             val key = RenderKey(text, ReportThemeColors.DEFAULT, defaultFile, missingExtras(extraFiles))
             plainCache[key]?.let { return it }
             val projectIndex = index
             val names = symbols
-            val resolved = plainPending.getOrPut(key) {
-                val linkedIndex = if (key.missingExtras.isEmpty()) projectIndex else projectIndex.withExtraFiles(key.missingExtras)
-                lateinit var finding: Deferred<PlainTextLinks>
-                finding = scope.async(Dispatchers.EDT, start = CoroutineStart.LAZY) {
-                    try {
-                        val matches = withContext(Dispatchers.Default) {
-                            findReportTextLinks(key.markdown, linkedIndex, names, key.defaultFile)
-                        }
-                        PlainTextLinks(matches, linkedIndex).also { if (plainPending[key] === finding) plainCache[key] = it }
-                    } finally {
-                        if (plainPending[key] === finding) plainPending.remove(key)
-                    }
-                }
-                finding
-            }.await()
+            val resolved =
+                plainPending
+                    .getOrPut(key) {
+                        val linkedIndex = if (key.missingExtras.isEmpty()) projectIndex else projectIndex.withExtraFiles(key.missingExtras)
+                        lateinit var finding: Deferred<PlainTextLinks>
+                        finding =
+                            scope.async(Dispatchers.EDT, start = CoroutineStart.LAZY) {
+                                try {
+                                    val matches =
+                                        withContext(Dispatchers.Default) {
+                                            findReportTextLinks(key.markdown, linkedIndex, names, key.defaultFile)
+                                        }
+                                    PlainTextLinks(matches, linkedIndex).also { if (plainPending[key] === finding) plainCache[key] = it }
+                                } finally {
+                                    if (plainPending[key] === finding) plainPending.remove(key)
+                                }
+                            }
+                        finding
+                    }.await()
             // A refresh can publish after the deferred completes and before this waiter resumes.
             if (projectIndex === index && names === symbols) return resolved
         }
@@ -179,17 +219,26 @@ internal class LinkedTextLinks(private val project: Project, private val scope: 
         val linkedIndex = if (key.missingExtras.isEmpty()) index else index.withExtraFiles(key.missingExtras)
         val names = symbols
         lateinit var rendering: Deferred<LinkedText>
-        rendering = scope.async(Dispatchers.EDT, start = CoroutineStart.LAZY) {
-            try {
-                val html = withContext(Dispatchers.Default) {
-                    renderMarkdownReport(key.markdown, linkedIndex, key.colors, mapSource = false, symbols = names,
-                        embedded = true, defaultFile = key.defaultFile)
+        rendering =
+            scope.async(Dispatchers.EDT, start = CoroutineStart.LAZY) {
+                try {
+                    val html =
+                        withContext(Dispatchers.Default) {
+                            renderMarkdownReport(
+                                key.markdown,
+                                linkedIndex,
+                                key.colors,
+                                mapSource = false,
+                                symbols = names,
+                                embedded = true,
+                                defaultFile = key.defaultFile,
+                            )
+                        }
+                    LinkedText(html, linkedIndex).also { if (pending[key] === rendering) cache[key] = it }
+                } finally {
+                    if (pending[key] === rendering) pending.remove(key)
                 }
-                LinkedText(html, linkedIndex).also { if (pending[key] === rendering) cache[key] = it }
-            } finally {
-                if (pending[key] === rendering) pending.remove(key)
             }
-        }
         return rendering
     }
 
@@ -222,15 +271,21 @@ internal class LinkedTextLinks(private val project: Project, private val scope: 
     private fun watch() {
         val connection = project.messageBus.connect(this)
         watching = connection
-        connection.subscribe(VirtualFileManager.VFS_CHANGES, object : BulkFileListener {
-            override fun after(events: List<VFileEvent>) {
-                if (events.any { it !is VFileContentChangeEvent }) scheduleRefresh()
-            }
-        })
+        connection.subscribe(
+            VirtualFileManager.VFS_CHANGES,
+            object : BulkFileListener {
+                override fun after(events: List<VFileEvent>) {
+                    if (events.any { it !is VFileContentChangeEvent }) scheduleRefresh()
+                }
+            },
+        )
         connection.subscribe(PsiModificationTracker.TOPIC, PsiModificationTracker.Listener { scheduleRefresh() })
-        connection.subscribe(DumbService.DUMB_MODE, object : DumbService.DumbModeListener {
-            override fun exitDumbMode() = scheduleRefresh()
-        })
+        connection.subscribe(
+            DumbService.DUMB_MODE,
+            object : DumbService.DumbModeListener {
+                override fun exitDumbMode() = scheduleRefresh()
+            },
+        )
     }
 
     /** Refreshes once changes have been quiet for a moment, so typing does not collect names on every keystroke. Any thread. */
@@ -257,25 +312,29 @@ internal class LinkedTextLinks(private val project: Project, private val scope: 
         val now = System.currentTimeMillis()
         if (job?.isActive == true || project.isDisposed || (throttle && watching != null && now - checkedAt < REFRESH_INTERVAL_MS)) return
         checkedAt = now
-        job = scope.launch(Dispatchers.EDT) {
-            try {
-                val stamp = VirtualFileManager.VFS_STRUCTURE_MODIFICATIONS.modificationCount
-                if (stamp != indexedAt) {
-                    val loaded = collectProjectReportSnapshot(project, emptyList()).index
-                    indexedAt = stamp
-                    publish(loaded, symbols)
+        job =
+            scope.launch(Dispatchers.EDT) {
+                try {
+                    val stamp = VirtualFileManager.VFS_STRUCTURE_MODIFICATIONS.modificationCount
+                    if (stamp != indexedAt) {
+                        val loaded = collectProjectReportSnapshot(project, emptyList()).index
+                        indexedAt = stamp
+                        publish(loaded, symbols)
+                    }
+                    // Declared names wait for indexing, so files link before names do.
+                    val names = ProjectSymbols.names(project)
+                    if (names !== symbols) publish(index, names)
+                } catch (e: Throwable) {
+                    if (e is CancellationException || e is ControlFlowException) throw e
+                    LOG.warn("Could not collect the project files and names that text links to", e)
                 }
-                // Declared names wait for indexing, so files link before names do.
-                val names = ProjectSymbols.names(project)
-                if (names !== symbols) publish(index, names)
-            } catch (e: Throwable) {
-                if (e is CancellationException || e is ControlFlowException) throw e
-                LOG.warn("Could not collect the project files and names that text links to", e)
             }
-        }
     }
 
-    private fun publish(nextIndex: ReportProjectIndex, nextSymbols: SymbolNames) {
+    private fun publish(
+        nextIndex: ReportProjectIndex,
+        nextSymbols: SymbolNames,
+    ) {
         if (project.isDisposed) return
         index = nextIndex
         symbols = nextSymbols
@@ -291,6 +350,7 @@ internal class LinkedTextLinks(private val project: Project, private val scope: 
 
     private companion object {
         const val MAX_CACHED = 128
+
         /** Plain texts are short and many: every summary of a hierarchy is one. */
         const val MAX_CACHED_PLAIN = 2048
         const val REFRESH_INTERVAL_MS = 3_000L
@@ -310,10 +370,18 @@ internal interface LinkedTextNavigator {
     fun shown(candidates: List<SymbolCandidate>): SymbolCandidate? = null
 
     /** Follows a file link to project-relative [path] (at absolute [absolutePath] when known), at 1-based [lines]. */
-    fun openFile(path: String, absolutePath: String?, lines: IntRange?, column: Int?)
+    fun openFile(
+        path: String,
+        absolutePath: String?,
+        lines: IntRange?,
+        column: Int?,
+    )
 
     /** Follows a symbol link to [declaration], the one [mention] names. */
-    fun openDeclaration(declaration: SymbolCandidate, mention: SymbolMention)
+    fun openDeclaration(
+        declaration: SymbolCandidate,
+        mention: SymbolMention,
+    )
 }
 
 /** Extended navigator adding default file resolution, ambiguous candidate preferences, tooltips, and context picks. */
@@ -331,13 +399,20 @@ internal interface ContextualLinkedTextNavigator : LinkedTextNavigator {
     fun rankFiles(candidates: List<String>): List<String> = candidates
 
     /** The declaration among [candidates] the view already shows, with [hints] from the surrounding text. */
-    fun shown(candidates: List<SymbolCandidate>, hints: SymbolHints): SymbolCandidate? = shown(candidates)
+    fun shown(
+        candidates: List<SymbolCandidate>,
+        hints: SymbolHints,
+    ): SymbolCandidate? = shown(candidates)
 
     /** Custom tooltip for [link] in this view, or null for the default. */
     fun linkTooltip(link: ReportLink): String? = null
 
     /** Captures the link's context inputs on the EDT for a background read action. */
-    fun captureContextPick(link: ReportLink, path: String, absolutePath: String?): (() -> ContextPick?)? = null
+    fun captureContextPick(
+        link: ReportLink,
+        path: String,
+        absolutePath: String?,
+    ): (() -> ContextPick?)? = null
 
     /**
      * Whether a symbol naming several declarations lists one entry per file, handing the chosen file's declarations to
@@ -346,7 +421,11 @@ internal interface ContextualLinkedTextNavigator : LinkedTextNavigator {
     val groupsDeclarationsByFile: Boolean get() = false
 
     /** Follows a symbol link to the declarations [mention] names in one [file], listed together on what opens. */
-    fun openDeclarations(file: SymbolCandidateFile, mention: SymbolMention, at: RelativePoint? = null) = openDeclaration(file.best, mention)
+    fun openDeclarations(
+        file: SymbolCandidateFile,
+        mention: SymbolMention,
+        at: RelativePoint? = null,
+    ) = openDeclaration(file.best, mention)
 }
 
 /**
@@ -357,12 +436,16 @@ internal interface ContextualLinkedTextNavigator : LinkedTextNavigator {
  * width, so it suits wrapping layouts; [onRendered] runs when a text finishes rendering in the background or the project's
  * files or names change how it links while it is shown, as its height may have changed with them.
  */
-internal class LinkedTextPane(private val project: Project, private val scope: CoroutineScope) : JEditorPane() {
+internal class LinkedTextPane(
+    private val project: Project,
+    private val scope: CoroutineScope,
+) : JEditorPane() {
     private val links = project.service<LinkedTextLinks>()
     private var shown: LinkedText? = null
     private var rendering: Job? = null
     private val linksChanged: () -> Unit = { showMarkdown(notify = true) }
     var onRendered: (() -> Unit)? = null
+
     /** Where links lead; null opens them in the editor. */
     var navigator: LinkedTextNavigator? = null
         set(value) {
@@ -385,8 +468,11 @@ internal class LinkedTextPane(private val project: Project, private val scope: C
     internal val renderedLinks: List<ReportLink> get() = shown?.rendered?.links.orEmpty()
 
     /** Triggers [link] activation programmatically (primarily for headless tests). */
-    internal fun activateLink(link: ReportLink, shift: Boolean = false, inEditor: Boolean = false) =
-        activate(link, Point(width / 2, height / 2), shift, inEditor)
+    internal fun activateLink(
+        link: ReportLink,
+        shift: Boolean = false,
+        inEditor: Boolean = false,
+    ) = activate(link, Point(width / 2, height / 2), shift, inEditor)
 
     /** Re-evaluates links against the current navigator context. */
     fun refreshLinks() = showMarkdown(notify = true)
@@ -411,21 +497,29 @@ internal class LinkedTextPane(private val project: Project, private val scope: C
                 HyperlinkEvent.EventType.EXITED -> toolTipText = null
                 HyperlinkEvent.EventType.ACTIVATED -> {
                     mouse?.consume()
-                    activate(link, mouse?.point ?: Point(width / 2, height / 2), mouse?.isShiftDown == true,
-                        inEditor = mouse != null && (mouse.isControlDown || mouse.isMetaDown))
+                    activate(
+                        link,
+                        mouse?.point ?: Point(width / 2, height / 2),
+                        mouse?.isShiftDown == true,
+                        inEditor = mouse != null && (mouse.isControlDown || mouse.isMetaDown),
+                    )
                 }
             }
         }
-        addMouseListener(object : MouseAdapter() {
-            override fun mousePressed(e: MouseEvent) = popup(e)
-            override fun mouseReleased(e: MouseEvent) = popup(e)
-            private fun popup(e: MouseEvent) {
-                if (!e.isPopupTrigger) return
-                val link = linkAt(e.point) ?: return
-                e.consume()
-                showContext(link, e.point)
-            }
-        })
+        addMouseListener(
+            object : MouseAdapter() {
+                override fun mousePressed(e: MouseEvent) = popup(e)
+
+                override fun mouseReleased(e: MouseEvent) = popup(e)
+
+                private fun popup(e: MouseEvent) {
+                    if (!e.isPopupTrigger) return
+                    val link = linkAt(e.point) ?: return
+                    e.consume()
+                    showContext(link, e.point)
+                }
+            },
+        )
     }
 
     override fun addNotify() {
@@ -449,31 +543,41 @@ internal class LinkedTextPane(private val project: Project, private val scope: C
     private fun showMarkdown(notify: Boolean) {
         val defaultFile = contextNavigator?.defaultFile()
         val extraFiles = contextNavigator?.extraFiles().orEmpty()
-        links.cached(markdown, defaultFile, extraFiles)?.let { if (draw(it) && notify) onRendered?.invoke(); return }
-        if (rendering?.isActive == true) return
-        rendering = scope.launch(Dispatchers.EDT) {
-            while (true) {
-                val wanted = markdown
-                val wantedDefault = contextNavigator?.defaultFile()
-                val wantedExtras = contextNavigator?.extraFiles().orEmpty()
-                val next = try {
-                    links.render(wanted, wantedDefault, wantedExtras)
-                } catch (e: CancellationException) {
-                    // A rendering the links outdated was dropped; render again unless this pane stopped.
-                    currentCoroutineContext().ensureActive()
-                    continue
-                } catch (e: Throwable) {
-                    if (e is ControlFlowException) throw e
-                    LOG.warn("Could not render linked text", e)
-                    break
-                }
-                if (draw(next)) onRendered?.invoke()
-                val latestDefault = contextNavigator?.defaultFile()
-                val latestExtras = contextNavigator?.extraFiles().orEmpty()
-                if (wanted == markdown && wantedDefault == latestDefault && wantedExtras == latestExtras &&
-                    links.cached(wanted, wantedDefault, wantedExtras) === next) break
-            }
+        links.cached(markdown, defaultFile, extraFiles)?.let {
+            if (draw(it) && notify) onRendered?.invoke()
+            return
         }
+        if (rendering?.isActive == true) return
+        rendering =
+            scope.launch(Dispatchers.EDT) {
+                while (true) {
+                    val wanted = markdown
+                    val wantedDefault = contextNavigator?.defaultFile()
+                    val wantedExtras = contextNavigator?.extraFiles().orEmpty()
+                    val next =
+                        try {
+                            links.render(wanted, wantedDefault, wantedExtras)
+                        } catch (e: CancellationException) {
+                            // A rendering the links outdated was dropped; render again unless this pane stopped.
+                            currentCoroutineContext().ensureActive()
+                            continue
+                        } catch (e: Throwable) {
+                            if (e is ControlFlowException) throw e
+                            LOG.warn("Could not render linked text", e)
+                            break
+                        }
+                    if (draw(next)) onRendered?.invoke()
+                    val latestDefault = contextNavigator?.defaultFile()
+                    val latestExtras = contextNavigator?.extraFiles().orEmpty()
+                    if (wanted == markdown &&
+                        wantedDefault == latestDefault &&
+                        wantedExtras == latestExtras &&
+                        links.cached(wanted, wantedDefault, wantedExtras) === next
+                    ) {
+                        break
+                    }
+                }
+            }
     }
 
     /** Shows [next] unless it is shown already; returns whether it changed. */
@@ -489,10 +593,17 @@ internal class LinkedTextPane(private val project: Project, private val scope: C
     private val follower = LinkedTextFollower(project, scope, this, { navigator }, { shown?.index })
 
     /** Follows [link] through the [navigator], or in the editor when there is none or [inEditor] asks for it. */
-    private fun activate(link: ReportLink, point: Point, shift: Boolean, inEditor: Boolean = false) =
-        follower.activate(link, point, shift, inEditor)
+    private fun activate(
+        link: ReportLink,
+        point: Point,
+        shift: Boolean,
+        inEditor: Boolean = false,
+    ) = follower.activate(link, point, shift, inEditor)
 
-    private fun showContext(link: ReportLink, point: Point) = follower.showContext(link, point)
+    private fun showContext(
+        link: ReportLink,
+        point: Point,
+    ) = follower.showContext(link, point)
 
     private fun linkAt(point: Point): ReportLink? {
         val offset = viewToModel2D(point).takeIf { it >= 0 } ?: return null
@@ -524,7 +635,12 @@ internal class LinkedTextFollower(
         contextNavigator?.linkTooltip(link) ?: linkTooltip(link, inReviewScope = false, isDiffReview = false)
 
     /** Follows [link] through the navigator, or in the editor when there is none or [inEditor] asks for it. */
-    fun activate(link: ReportLink, point: Point, shift: Boolean, inEditor: Boolean = false) {
+    fun activate(
+        link: ReportLink,
+        point: Point,
+        shift: Boolean,
+        inEditor: Boolean = false,
+    ) {
         val index = index() ?: return
         val navigator = navigator().takeUnless { inEditor }
         when {
@@ -533,12 +649,24 @@ internal class LinkedTextFollower(
             link.kind == ReportTargetKind.SYMBOL -> {
                 val mention = link.symbol
                 val ctx = navigator as? ContextualLinkedTextNavigator
-                val byFile: ((SymbolCandidateFile) -> Unit)? = if (ctx != null && mention != null && ctx.groupsDeclarationsByFile) {
-                    { file -> ctx.openDeclarations(file, mention, RelativePoint(component, point)) }
-                } else null
+                val byFile: ((SymbolCandidateFile) -> Unit)? =
+                    if (ctx != null && mention != null && ctx.groupsDeclarationsByFile) {
+                        { file -> ctx.openDeclarations(file, mention, RelativePoint(component, point)) }
+                    } else {
+                        null
+                    }
                 followSymbol(link, point, navigator, byFile) { declaration ->
-                    if (navigator != null && mention != null) navigator.openDeclaration(declaration, mention)
-                    else openReportFile(project, declaration.path, declaration.line..declaration.line, declaration.column, declaration.absolutePath)
+                    if (navigator != null && mention != null) {
+                        navigator.openDeclaration(declaration, mention)
+                    } else {
+                        openReportFile(
+                            project,
+                            declaration.path,
+                            declaration.line..declaration.line,
+                            declaration.column,
+                            declaration.absolutePath,
+                        )
+                    }
                 }
             }
             else -> {
@@ -546,14 +674,20 @@ internal class LinkedTextFollower(
                 val preferred = if (link.isAmbiguous) ctx?.preferredFile(link.candidates) else null
                 if (preferred != null) {
                     val absolute = index.absolutePathFor(preferred)
-                    if (navigator != null) navigator.openFile(preferred, absolute, link.lines, link.column)
-                    else openReportFile(project, preferred, link.lines, link.column, absolutePath = absolute)
+                    if (navigator != null) {
+                        navigator.openFile(preferred, absolute, link.lines, link.column)
+                    } else {
+                        openReportFile(project, preferred, link.lines, link.column, absolutePath = absolute)
+                    }
                 } else {
                     val candidates = ctx?.rankFiles(link.candidates) ?: link.candidates
                     choosePath(candidates, point, "Open matching file…") { path ->
                         val absolute = index.absolutePathFor(path)
-                        if (navigator != null) navigator.openFile(path, absolute, link.lines, link.column)
-                        else openReportFile(project, path, link.lines, link.column, absolutePath = absolute)
+                        if (navigator != null) {
+                            navigator.openFile(path, absolute, link.lines, link.column)
+                        } else {
+                            openReportFile(project, path, link.lines, link.column, absolutePath = absolute)
+                        }
                     }
                 }
             }
@@ -561,27 +695,55 @@ internal class LinkedTextFollower(
     }
 
     /** Offers the Context picker for what [link] names, choosing among its candidates first. */
-    fun showContext(link: ReportLink, point: Point) {
+    fun showContext(
+        link: ReportLink,
+        point: Point,
+    ) {
         val index = index() ?: return
         when (link.kind) {
             ReportTargetKind.EXTERNAL_URL -> return
             // A symbol's context is the file and line of the declaration it names.
-            ReportTargetKind.SYMBOL -> followSymbol(link, point) { declaration ->
-                showContext(ReportLink(link.id, link.displayText, ReportTargetKind.FILE, listOf(declaration.path),
-                    declaration.line..declaration.line), point)
-            }
+            ReportTargetKind.SYMBOL ->
+                followSymbol(link, point) { declaration ->
+                    showContext(
+                        ReportLink(
+                            link.id,
+                            link.displayText,
+                            ReportTargetKind.FILE,
+                            listOf(declaration.path),
+                            declaration.line..declaration.line,
+                        ),
+                        point,
+                    )
+                }
             ReportTargetKind.FILE, ReportTargetKind.DIRECTORY -> {
                 val title = if (link.kind == ReportTargetKind.DIRECTORY) "Choose matching directory…" else "Choose matching file…"
                 val ctx = contextNavigator
-                val candidates = if (link.kind == ReportTargetKind.FILE) ctx?.rankFiles(link.candidates) ?: link.candidates else link.candidates
+                val candidates =
+                    if (link.kind ==
+                        ReportTargetKind.FILE
+                    ) {
+                        ctx?.rankFiles(link.candidates) ?: link.candidates
+                    } else {
+                        link.candidates
+                    }
                 choosePath(candidates, point, title) { path ->
                     val absolute = if (link.kind == ReportTargetKind.FILE) index.absolutePathFor(path) else index.absoluteDirPathFor(path)
                     val prepare = ctx?.captureContextPick(link, path, absolute)
-                    val prepareDefault = captureReportLinkContextPick(
-                        project, link.kind, path, link.lines, reviewFiles = emptyList(), summaryTree = null,
-                        reviewDestinations = emptyMap(), summaryActions = null, openOnWall = null, openOnCanvas = null,
-                        absolutePath = absolute,
-                    )
+                    val prepareDefault =
+                        captureReportLinkContextPick(
+                            project,
+                            link.kind,
+                            path,
+                            link.lines,
+                            reviewFiles = emptyList(),
+                            summaryTree = null,
+                            reviewDestinations = emptyMap(),
+                            summaryActions = null,
+                            openOnWall = null,
+                            openOnCanvas = null,
+                            absolutePath = absolute,
+                        )
                     prepareContextPicker(project, component, RelativePoint(component, point)) {
                         prepare?.invoke() ?: prepareDefault()
                     }
@@ -594,76 +756,109 @@ internal class LinkedTextFollower(
      * The report viewer's items for [link] at [point] in a context menu: its Context picker, then opening the declaration or
      * file in the editor and copying its name or path. With [hasSelection], the picker is named apart from the selection's.
      */
-    fun addMenuItems(menu: JPopupMenu, link: ReportLink, point: Point, hasSelection: Boolean = false) {
+    fun addMenuItems(
+        menu: JPopupMenu,
+        link: ReportLink,
+        point: Point,
+        hasSelection: Boolean = false,
+    ) {
         if (link.kind == ReportTargetKind.EXTERNAL_URL) {
-            menu.add(JMenuItem("Open link").apply {
-                name = "text-link-action:Browse"
-                addActionListener { link.externalUrl?.let(BrowserUtil::browse) }
-            })
+            menu.add(
+                JMenuItem("Open link").apply {
+                    name = "text-link-action:Browse"
+                    addActionListener { link.externalUrl?.let(BrowserUtil::browse) }
+                },
+            )
             return
         }
-        menu.add(JMenuItem(if (hasSelection) "Link context…" else "Context…").apply {
-            name = "text-link-action:Context"
-            addActionListener { showContext(link, point) }
-        })
+        menu.add(
+            JMenuItem(if (hasSelection) "Link context…" else "Context…").apply {
+                name = "text-link-action:Context"
+                addActionListener { showContext(link, point) }
+            },
+        )
         when (link.kind) {
             ReportTargetKind.SYMBOL -> {
-                menu.add(JMenuItem("Go to declaration").apply {
-                    name = "text-link-action:Declaration"
-                    addActionListener { activate(link, point, shift = false, inEditor = true) }
-                })
-                menu.add(JMenuItem("Copy name").apply {
-                    name = "text-link-action:CopyName"
-                    addActionListener {
-                        val text = link.symbol?.let { (it.qualifier + it.name).joinToString(".") } ?: link.displayText
-                        CopyPasteManager.getInstance().setContents(StringSelection(text))
-                    }
-                })
+                menu.add(
+                    JMenuItem("Go to declaration").apply {
+                        name = "text-link-action:Declaration"
+                        addActionListener { activate(link, point, shift = false, inEditor = true) }
+                    },
+                )
+                menu.add(
+                    JMenuItem("Copy name").apply {
+                        name = "text-link-action:CopyName"
+                        addActionListener {
+                            val text = link.symbol?.let { (it.qualifier + it.name).joinToString(".") } ?: link.displayText
+                            CopyPasteManager.getInstance().setContents(StringSelection(text))
+                        }
+                    },
+                )
                 return
             }
-            ReportTargetKind.FILE -> menu.add(JMenuItem("Open in editor").apply {
-                name = "text-link-action:Open"
-                addActionListener { activate(link, point, shift = false, inEditor = true) }
-            })
+            ReportTargetKind.FILE ->
+                menu.add(
+                    JMenuItem("Open in editor").apply {
+                        name = "text-link-action:Open"
+                        addActionListener { activate(link, point, shift = false, inEditor = true) }
+                    },
+                )
             else -> Unit
         }
-        menu.add(JMenuItem("Copy path").apply {
-            name = "text-link-action:CopyPath"
-            addActionListener {
-                val path = link.primaryPath ?: return@addActionListener
-                val text = if (link.kind == ReportTargetKind.FILE) formatLinkLocation(path, link.lines, link.column) else "$path/"
-                CopyPasteManager.getInstance().setContents(StringSelection(text))
-            }
-        })
+        menu.add(
+            JMenuItem("Copy path").apply {
+                name = "text-link-action:CopyPath"
+                addActionListener {
+                    val path = link.primaryPath ?: return@addActionListener
+                    val text = if (link.kind == ReportTargetKind.FILE) formatLinkLocation(path, link.lines, link.column) else "$path/"
+                    CopyPasteManager.getInstance().setContents(StringSelection(text))
+                }
+            },
+        )
     }
 
     /**
      * Looks up the declarations [link] names, ranked first by the files [navigator] says the text is about, and opens the
      * only one, the one the view already shows, or the one the reader picks; with [openFile], the reader picks a file instead.
      */
-    private fun followSymbol(link: ReportLink, point: Point, navigator: LinkedTextNavigator? = this.navigator(),
-        openFile: ((SymbolCandidateFile) -> Unit)? = null, open: (SymbolCandidate) -> Unit) {
+    private fun followSymbol(
+        link: ReportLink,
+        point: Point,
+        navigator: LinkedTextNavigator? = this.navigator(),
+        openFile: ((SymbolCandidateFile) -> Unit)? = null,
+        open: (SymbolCandidate) -> Unit,
+    ) {
         val mention = link.symbol ?: return
         val index = index()
         val hints = link.symbolHints ?: SymbolHints()
         val effectiveHints = navigator?.let { hints.copy(files = (hints.files + it.contextFiles()).distinct()) } ?: hints
         val ctx = navigator as? ContextualLinkedTextNavigator
-        SymbolLinkNavigator.follow(project, scope, mention,
+        SymbolLinkNavigator.follow(
+            project,
+            scope,
+            mention,
             effectiveHints,
             at = { RelativePoint(component, point) },
             notice = { StatusBar.Info.set(it, project) },
             relativePath = { index?.pathForAbsolute(it.absolutePath) ?: it.path },
             preferred = { ctx?.shown(it, hints) ?: navigator?.shown(it) },
             open = open,
-            openFile = openFile)
+            openFile = openFile,
+        )
     }
 
-    private fun choosePath(candidates: List<String>, point: Point, title: String, onChosen: (String) -> Unit) {
+    private fun choosePath(
+        candidates: List<String>,
+        point: Point,
+        title: String,
+        onChosen: (String) -> Unit,
+    ) {
         if (candidates.size <= 1) {
             candidates.firstOrNull()?.let(onChosen)
             return
         }
-        JBPopupFactory.getInstance()
+        JBPopupFactory
+            .getInstance()
             .createPopupChooserBuilder(candidates)
             .setTitle(title)
             .setItemChosenCallback(onChosen)

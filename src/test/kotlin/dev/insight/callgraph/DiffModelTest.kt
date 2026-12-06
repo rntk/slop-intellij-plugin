@@ -15,13 +15,29 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DiffModelTest {
-    private fun function(id: Int, name: String = "f$id", path: String = "/p/a.kt") =
-        CallGraphNode(id, name, "", "", 0, true, SymbolKind.FUNCTION, path)
+    private fun function(
+        id: Int,
+        name: String = "f$id",
+        path: String = "/p/a.kt",
+    ) = CallGraphNode(id, name, "", "", 0, true, SymbolKind.FUNCTION, path)
 
-    private fun calls(size: Int, vararg edges: Pair<Int, Int>, extra: Set<CallGraphEdge> = emptySet()) =
-        CallGraph(List(size) { function(it) }, edges.mapTo(linkedSetOf()) { CallGraphEdge(it.first, it.second) } + extra, false, projectGraph = true)
+    private fun calls(
+        size: Int,
+        vararg edges: Pair<Int, Int>,
+        extra: Set<CallGraphEdge> = emptySet(),
+    ) = CallGraph(
+        List(size) {
+            function(it)
+        },
+        edges.mapTo(linkedSetOf()) { CallGraphEdge(it.first, it.second) } + extra,
+        false,
+        projectGraph = true,
+    )
 
-    private fun modified(path: String, vararg hunks: IntRange) = FileDiff(path, null, FileDiff.Status.MODIFIED, 1, 1, hunks.toList())
+    private fun modified(
+        path: String,
+        vararg hunks: IntRange,
+    ) = FileDiff(path, null, FileDiff.Status.MODIFIED, 1, 1, hunks.toList())
 
     // --- hunks ---------------------------------------------------------------------------------------------------
 
@@ -69,9 +85,13 @@ class DiffModelTest {
     // --- mapping -------------------------------------------------------------------------------------------------
 
     @Test fun `nodes overlapping a hunk are changed`() {
-        val ranges = mapOf(
-            0 to ("/p/a.kt" to 1..4), 1 to ("/p/a.kt" to 5..9), 2 to ("/p/a.kt" to 10..20), 3 to ("/p/b.kt" to 5..9),
-        )
+        val ranges =
+            mapOf(
+                0 to ("/p/a.kt" to 1..4),
+                1 to ("/p/a.kt" to 5..9),
+                2 to ("/p/a.kt" to 10..20),
+                3 to ("/p/b.kt" to 5..9),
+            )
         assertEquals(setOf(1), mapChangesToNodes(listOf(modified("/p/a.kt", 7..7)), ranges))
         // Inclusive at both ends.
         assertEquals(setOf(0, 1, 2), mapChangesToNodes(listOf(modified("/p/a.kt", 4..10)), ranges))
@@ -143,7 +163,10 @@ class DiffModelTest {
     @Test fun `only call edges are walked by default`() {
         val graph = calls(3, 0 to 1, extra = setOf(CallGraphEdge(1, 2, RelationKind.REFERENCE), CallGraphEdge(2, 1, RelationKind.CONTAINS)))
         assertEquals(setOf(0, 1), pruneToChangedNeighborhood(graph, setOf(1), null, null))
-        assertEquals(setOf(0, 1, 2), pruneToChangedNeighborhood(graph, setOf(1), null, null, setOf(RelationKind.CALL, RelationKind.REFERENCE)))
+        assertEquals(
+            setOf(0, 1, 2),
+            pruneToChangedNeighborhood(graph, setOf(1), null, null, setOf(RelationKind.CALL, RelationKind.REFERENCE)),
+        )
     }
 
     @Test fun `no seeds in the graph keep every node`() {
@@ -156,10 +179,13 @@ class DiffModelTest {
     /** File 0 holds functions 1 (changed), 2 (its caller) and 3 (unrelated). */
     private fun fileGraph(): CallGraph {
         val file = CallGraphNode(0, "a.kt", "", "", 0, true, SymbolKind.FILE, "/p/a.kt")
-        val edges = linkedSetOf(
-            CallGraphEdge(0, 1, RelationKind.CONTAINS), CallGraphEdge(0, 2, RelationKind.CONTAINS), CallGraphEdge(0, 3, RelationKind.CONTAINS),
-            CallGraphEdge(2, 1),
-        )
+        val edges =
+            linkedSetOf(
+                CallGraphEdge(0, 1, RelationKind.CONTAINS),
+                CallGraphEdge(0, 2, RelationKind.CONTAINS),
+                CallGraphEdge(0, 3, RelationKind.CONTAINS),
+                CallGraphEdge(2, 1),
+            )
         return CallGraph(listOf(file, function(1), function(2), function(3)), edges, false, projectGraph = true)
     }
 
@@ -174,7 +200,14 @@ class DiffModelTest {
 
     @Test fun `decorations emphasize changes, keep neighbors and fade the rest`() {
         val tree = fileGraph().hierarchy()
-        val diff = DiffResult("main", listOf(FileDiff("/p/a.kt", null, FileDiff.Status.MODIFIED, 4, 2, listOf(1..1))), setOf(1), setOf(1, 2), tree.graph)
+        val diff =
+            DiffResult(
+                "main",
+                listOf(FileDiff("/p/a.kt", null, FileDiff.Status.MODIFIED, 4, 2, listOf(1..1))),
+                setOf(1),
+                setOf(1, 2),
+                tree.graph,
+            )
         val view = tree.view(tree.expansion(GraphDetail.SYMBOL))
         val base = GraphDecorations(nodes = mapOf(view.shownId(3)!! to NodeDecoration(badges = "N")))
         val decorated = decorateDiff(base, view, diff)

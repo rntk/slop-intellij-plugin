@@ -16,9 +16,15 @@ internal fun findReportTextLinks(
     if (text.isBlank()) return emptyList()
     val collector = ReportLinkCollector(index, ReportLinkContext(defaultFile), symbols)
     val found = mutableListOf<LineLinkMatch>()
-    fun scan(start: Int, end: Int, code: Boolean) {
+
+    fun scan(
+        start: Int,
+        end: Int,
+        code: Boolean,
+    ) {
         if (end <= start) return
-        collector.scanSegment(text.substring(start, end), inBackticks = code, allowContextualLines = true)
+        collector
+            .scanSegment(text.substring(start, end), inBackticks = code, allowContextualLines = true)
             .mapTo(found) { it.copy(start = it.start + start, end = it.end + start) }
     }
     var lineStart = 0
@@ -28,11 +34,17 @@ internal fun findReportTextLinks(
         var plain = lineStart
         var i = lineStart
         while (i < lineEnd) {
-            if (text[i] != '`') { i++; continue }
+            if (text[i] != '`') {
+                i++
+                continue
+            }
             var ticks = 0
             while (i + ticks < lineEnd && text[i + ticks] == '`') ticks++
             val close = closingTicks(text, i + ticks, lineEnd, ticks)
-            if (close == null) { i += ticks; continue }
+            if (close == null) {
+                i += ticks
+                continue
+            }
             scan(plain, i, code = false)
             scan(i + ticks, close, code = true)
             i = close + ticks
@@ -44,10 +56,18 @@ internal fun findReportTextLinks(
     return found
 }
 
-private fun closingTicks(text: String, from: Int, end: Int, count: Int): Int? {
+private fun closingTicks(
+    text: String,
+    from: Int,
+    end: Int,
+    count: Int,
+): Int? {
     var i = from
     while (i < end) {
-        if (text[i] != '`') { i++; continue }
+        if (text[i] != '`') {
+            i++
+            continue
+        }
         var run = 0
         while (i + run < end && text[i + run] == '`') run++
         if (run == count) return i

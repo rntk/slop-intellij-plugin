@@ -22,17 +22,25 @@ import javax.swing.border.Border
  * the component stays focusable, but [JComponent.setRequestFocusEnabled] is off, so a mouse click does not pull focus
  * away from the editor or canvas. Repaints on focus changes so a painted focus ring can follow [paintFocusRing].
  */
-internal fun <T : JComponent> T.keyboardReachable(): T = apply {
-    isFocusable = true
-    isRequestFocusEnabled = false
-    addFocusListener(object : FocusAdapter() {
-        override fun focusGained(e: FocusEvent) = repaint()
-        override fun focusLost(e: FocusEvent) = repaint()
-    })
-}
+internal fun <T : JComponent> T.keyboardReachable(): T =
+    apply {
+        isFocusable = true
+        isRequestFocusEnabled = false
+        addFocusListener(
+            object : FocusAdapter() {
+                override fun focusGained(e: FocusEvent) = repaint()
+
+                override fun focusLost(e: FocusEvent) = repaint()
+            },
+        )
+    }
 
 /** Strokes a rounded focus ring inside [c] when it has keyboard focus; for controls that paint themselves. */
-internal fun paintFocusRing(g: Graphics, c: JComponent, arc: Int = 10) {
+internal fun paintFocusRing(
+    g: Graphics,
+    c: JComponent,
+    arc: Int = 10,
+) {
     if (!c.hasFocus()) return
     val g2 = g.create() as Graphics2D
     try {
@@ -51,8 +59,17 @@ internal fun paintFocusRing(g: Graphics, c: JComponent, arc: Int = 10) {
  * Keeps [delegate]'s insets and painting, and strokes a focus ring over them while the component has focus. It is
  * installed only while focused, so it never changes layout.
  */
-internal class FocusRingBorder(private val delegate: Border?) : Border {
-    override fun paintBorder(c: Component, g: Graphics, x: Int, y: Int, width: Int, height: Int) {
+internal class FocusRingBorder(
+    private val delegate: Border?,
+) : Border {
+    override fun paintBorder(
+        c: Component,
+        g: Graphics,
+        x: Int,
+        y: Int,
+        width: Int,
+        height: Int,
+    ) {
         delegate?.paintBorder(c, g, x, y, width, height)
         if (c !is JComponent) return
         val ringGraphics = g.create(x, y, width, height)
@@ -64,36 +81,44 @@ internal class FocusRingBorder(private val delegate: Border?) : Border {
     }
 
     override fun getBorderInsets(c: Component) = delegate?.getBorderInsets(c) ?: JBUI.emptyInsets()
+
     override fun isBorderOpaque(): Boolean = delegate?.isBorderOpaque ?: false
 }
 
 /** Shows a focus ring on a plain component (such as a clickable label) only while it has keyboard focus. */
-internal fun <T : JComponent> T.showFocusRing(): T = apply {
-    var saved: Border? = null
-    var ringed = false
-    addFocusListener(object : FocusAdapter() {
-        override fun focusGained(e: FocusEvent) {
-            if (ringed) return
-            saved = border
-            ringed = true
-            border = FocusRingBorder(saved)
-        }
+internal fun <T : JComponent> T.showFocusRing(): T =
+    apply {
+        var saved: Border? = null
+        var ringed = false
+        addFocusListener(
+            object : FocusAdapter() {
+                override fun focusGained(e: FocusEvent) {
+                    if (ringed) return
+                    saved = border
+                    ringed = true
+                    border = FocusRingBorder(saved)
+                }
 
-        override fun focusLost(e: FocusEvent) {
-            if (!ringed) return
-            ringed = false
-            border = saved
-            saved = null
-        }
-    })
-}
+                override fun focusLost(e: FocusEvent) {
+                    if (!ringed) return
+                    ringed = false
+                    border = saved
+                    saved = null
+                }
+            },
+        )
+    }
 
 /** Sets the accessible name, and the description when given, that screen readers announce for a custom-painted component. */
-internal fun <T : JComponent> T.accessibleAs(name: String, description: String? = null): T = apply {
-    val context = accessibleContext ?: return@apply
-    context.accessibleName = name
-    if (description != null) context.accessibleDescription = description
-}
+internal fun <T : JComponent> T.accessibleAs(
+    name: String,
+    description: String? = null,
+): T =
+    apply {
+        val context = accessibleContext ?: return@apply
+        context.accessibleName = name
+        if (description != null) context.accessibleDescription = description
+    }
 
 /**
  * A custom-painted [JComponent] that, unlike [javax.swing.JPanel] or [javax.swing.JLabel], has an accessible context of
@@ -102,9 +127,10 @@ internal fun <T : JComponent> T.accessibleAs(name: String, description: String? 
 internal open class AccessibleCanvas : JComponent() {
     override fun getAccessibleContext(): AccessibleContext {
         if (accessibleContext == null) {
-            accessibleContext = object : AccessibleJComponent() {
-                override fun getAccessibleRole(): AccessibleRole = AccessibleRole.CANVAS
-            }
+            accessibleContext =
+                object : AccessibleJComponent() {
+                    override fun getAccessibleRole(): AccessibleRole = AccessibleRole.CANVAS
+                }
         }
         return accessibleContext
     }

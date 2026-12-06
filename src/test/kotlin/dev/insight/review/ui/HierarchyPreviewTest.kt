@@ -3,9 +3,9 @@ package dev.insight.review.ui
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
-import dev.insight.diff.ReviewFile
-import dev.insight.diff.DiffFileEditor
 import dev.insight.codereview.CodeFile
+import dev.insight.diff.DiffFileEditor
+import dev.insight.diff.ReviewFile
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopics
 import dev.insight.review.ReviewVocabulary
@@ -13,26 +13,47 @@ import dev.insight.review.buildSummaryTree
 import java.awt.Component
 import java.awt.Container
 import java.awt.event.MouseEvent
-import javax.swing.JPanel
 import javax.swing.JCheckBox
+import javax.swing.JPanel
 
 class HierarchyPreviewTest : BasePlatformTestCase() {
-    private val files get() = listOf("src/a.kt", "src/b.kt", "docs/readme.md").map {
-        ReviewFile(it, "/repo/$it", null, "modified", "@@ -1 +1 @@\n-old\n+new\n", "1")
-    }
+    private val files get() =
+        listOf("src/a.kt", "src/b.kt", "docs/readme.md").map {
+            ReviewFile(it, "/repo/$it", null, "modified", "@@ -1 +1 @@\n-old\n+new\n", "1")
+        }
 
     fun testHierarchyPreviewsAreOptInAndCanBeHiddenAcrossRefreshes() {
         for (vocabulary in listOf(ReviewVocabulary.DIFF, ReviewVocabulary.CODE)) {
             for (topics in listOf(false, true)) {
-                val files = if (vocabulary == ReviewVocabulary.DIFF) files else
-                    listOf(CodeFile("src/a.kt", "/repo/src/a.kt", "val answer = 42\n"))
+                val files =
+                    if (vocabulary == ReviewVocabulary.DIFF) {
+                        files
+                    } else {
+                        listOf(CodeFile("src/a.kt", "/repo/src/a.kt", "val answer = 42\n"))
+                    }
                 val summaries = ReviewSummaries(buildSummaryTree(files))
-                val state = if (topics) CanvasState(emptyList(), topics = TopicsCard(
-                    ReviewTopics(files).assign(files.first().path, "Product>Storage"), summaries, canRun = true))
-                    else CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true, pages = setOf(dev.insight.review.CanvasTabKey.Hierarchy)))
+                val state =
+                    if (topics) {
+                        CanvasState(
+                            emptyList(),
+                            topics =
+                                TopicsCard(
+                                    ReviewTopics(files).assign(files.first().path, "Product>Storage"),
+                                    summaries,
+                                    canRun = true,
+                                ),
+                        )
+                    } else {
+                        CanvasState(
+                            emptyList(),
+                            summaries = SummariesCard(summaries, false, true, pages = setOf(dev.insight.review.CanvasTabKey.Hierarchy)),
+                        )
+                    }
                 val canvas = NoteCanvas({}, {}, vocabulary = vocabulary).apply { setSize(1600, 900) }
                 val checkboxName = if (topics) "topics-show-diffs" else "summaries-show-diffs"
+
                 fun checkbox() = descendants(canvas).filterIsInstance<JCheckBox>().single { it.name == checkboxName }
+
                 fun previews() = descendants(canvas).filterIsInstance<HierarchyPreviewPanel>()
                 try {
                     canvas.showNotes(state)
@@ -45,9 +66,10 @@ class HierarchyPreviewTest : BasePlatformTestCase() {
                     canvas.showNotes(state)
                     assertTrue(checkbox().isSelected)
                     val preview = previews().single()
-                    val editor = descendants(preview).filterIsInstance<Disposable>().single {
-                        it is DiffFileEditor || it is DiffSourceEditor
-                    }
+                    val editor =
+                        descendants(preview).filterIsInstance<Disposable>().single {
+                            it is DiffFileEditor || it is DiffSourceEditor
+                        }
                     checkbox().doClick()
                     assertTrue(if (editor is DiffFileEditor) editor.isDisposed else (editor as DiffSourceEditor).editor.isDisposed)
                     assertFalse(checkbox().isSelected)
@@ -57,15 +79,23 @@ class HierarchyPreviewTest : BasePlatformTestCase() {
                     checkbox().doClick()
                     assertEquals(1, previews().size)
                     assertEquals(1, descendants(previews().single()).count { it.name == "hierarchy-preview:${files.first().path}" })
-                } finally { canvas.dispose() }
+                } finally {
+                    canvas.dispose()
+                }
             }
         }
     }
 
     fun testNativeDiffAndSourceViewersAreDisposedWhenScopeChanges() {
         val summaries = ReviewSummaries(buildSummaryTree(files))
-        val chart = ChangeSummaryHierarchyPanel(SummariesCard(summaries, false, true), ChangeSummariesViewState(),
-            1000, 1.0, ChangeSummaryActions({}, {}, {}, {}))
+        val chart =
+            ChangeSummaryHierarchyPanel(
+                SummariesCard(summaries, false, true),
+                ChangeSummariesViewState(),
+                1000,
+                1.0,
+                ChangeSummaryActions({}, {}, {}, {}),
+            )
         val preview = HierarchyPreviewPanel(chart, JPanel(), project)
         try {
             preview.showFiles(files.take(1))
@@ -76,20 +106,31 @@ class HierarchyPreviewTest : BasePlatformTestCase() {
             assertEquals("val captured = 1\n", source.editor.document.text)
             preview.showFiles(emptyList())
             assertTrue(source.editor.isDisposed)
-        } finally { Disposer.dispose(preview) }
+        } finally {
+            Disposer.dispose(preview)
+        }
     }
 
     fun testSummaryHoverAndClickFollowScopeAndReleasePreviousViewers() {
         val summaries = ReviewSummaries(buildSummaryTree(files))
-        val chart = ChangeSummaryHierarchyPanel(SummariesCard(summaries, false, true), ChangeSummariesViewState(),
-            1000, 1.0, ChangeSummaryActions({}, {}, {}, {}))
+        val chart =
+            ChangeSummaryHierarchyPanel(
+                SummariesCard(summaries, false, true),
+                ChangeSummariesViewState(),
+                1000,
+                1.0,
+                ChangeSummaryActions({}, {}, {}, {}),
+            )
         exercise(chart, "node:root", "node:directory:src", "summary:file:src/a.kt")
     }
 
     fun testTopicsAndFoldedSummaryUseOnlyTheirDescendantFiles() {
         val files = files
-        val topics = ReviewTopics(files).assign(files[0].path, "Product>Storage")
-            .assign(files[1].path, "Product>Storage").assign(files[2].path, "Docs>Guide")
+        val topics =
+            ReviewTopics(files)
+                .assign(files[0].path, "Product>Storage")
+                .assign(files[1].path, "Product>Storage")
+                .assign(files[2].path, "Docs>Guide")
         val card = TopicsCard(topics, ReviewSummaries(buildSummaryTree(files)), canRun = true)
         val state = ChangeTopicsViewState()
         state.selectLevel(0, state.fullOutline(card))
@@ -97,22 +138,43 @@ class HierarchyPreviewTest : BasePlatformTestCase() {
         exercise(chart, "topic:0:product", "summary:0:product", "topic:0:docs", listOf("docs/readme.md"))
     }
 
-    private fun exercise(chart: HierarchyColumnsPanel, broad: String, narrower: String, leaf: String,
-                         leafPaths: List<String> = listOf("src/a.kt")) {
+    private fun exercise(
+        chart: HierarchyColumnsPanel,
+        broad: String,
+        narrower: String,
+        leaf: String,
+        leafPaths: List<String> = listOf("src/a.kt"),
+    ) {
         var released = 0
         var remembered = emptyList<String>()
-        val preview = HierarchyPreviewPanel(chart, JPanel(), project, remember = { remembered = it }, createViewer = {
-            object : JPanel(), Disposable { override fun dispose() { released++ } }
-        })
-        fun event(name: String, type: Int) {
+        val preview =
+            HierarchyPreviewPanel(chart, JPanel(), project, remember = { remembered = it }, createViewer = {
+                object : JPanel(), Disposable {
+                    override fun dispose() {
+                        released++
+                    }
+                }
+            })
+
+        fun event(
+            name: String,
+            type: Int,
+        ) {
             val component = chart.components.single { it.name == name }
             component.dispatchEvent(MouseEvent(component, type, 0, 0, 2, 2, 1, false, MouseEvent.BUTTON1))
         }
-        fun shown() = descendants(preview).mapNotNull { it.name?.takeIf { name -> name.startsWith("hierarchy-preview:") } }
-            .map { it.removePrefix("hierarchy-preview:") }
+
+        fun shown() =
+            descendants(preview)
+                .mapNotNull { it.name?.takeIf { name -> name.startsWith("hierarchy-preview:") } }
+                .map { it.removePrefix("hierarchy-preview:") }
         try {
             event(broad, MouseEvent.MOUSE_ENTERED)
-            val expectedBroad = chart.previewScopes.entries.single { it.key.name == broad }.value.map { it.path }
+            val expectedBroad =
+                chart.previewScopes.entries
+                    .single { it.key.name == broad }
+                    .value
+                    .map { it.path }
             assertEquals(expectedBroad, shown())
             event(narrower, MouseEvent.MOUSE_CLICKED)
             assertEquals(listOf("src/a.kt", "src/b.kt"), shown())
@@ -122,11 +184,14 @@ class HierarchyPreviewTest : BasePlatformTestCase() {
             val before = released
             event(leaf, MouseEvent.MOUSE_ENTERED)
             assertEquals("Repeated hover keeps viewers", before, released)
-        } finally { Disposer.dispose(preview) }
+        } finally {
+            Disposer.dispose(preview)
+        }
         assertTrue(released > 0)
     }
 
-    private fun descendants(component: Container): List<Component> = component.components.flatMap {
-        listOf(it) + if (it is Container) descendants(it) else emptyList()
-    }
+    private fun descendants(component: Container): List<Component> =
+        component.components.flatMap {
+            listOf(it) + if (it is Container) descendants(it) else emptyList()
+        }
 }

@@ -4,7 +4,6 @@ import dev.insight.review.FileSummaries
 import dev.insight.review.ReviewNote
 import dev.insight.review.ReviewSourceRange
 import dev.insight.review.wall.WALL_MAX_LINES
-import dev.insight.review.wall.WALL_MAX_SKIM_LINES
 import dev.insight.review.wall.WallLine
 import dev.insight.review.wall.WallScope
 import org.junit.Assert.assertEquals
@@ -16,8 +15,11 @@ import org.junit.Test
 
 /** Code wall blocks, chat prompts and tools, without the IDE. */
 class CodeWallTest {
-    private fun file(path: String, lines: Int, width: Int = 10) =
-        CodeFile(path, "/project/$path", (1..lines).joinToString("") { "l$it".padEnd(width, 'x') + "\n" })
+    private fun file(
+        path: String,
+        lines: Int,
+        width: Int = 10,
+    ) = CodeFile(path, "/project/$path", (1..lines).joinToString("") { "l$it".padEnd(width, 'x') + "\n" })
 
     @Test fun `blocks number the source, count its lines and cap long files`() {
         val block = codeWallBlock(CodeFile("src/A.kt", "/p/src/A.kt", "fun a() {\n\treturn\n}\n"))
@@ -59,7 +61,9 @@ class CodeWallTest {
         assertTrue(clipped.contains("3|l3xxxxxxxx"))
         assertFalse(clipped.contains("4|l4"))
         assertFalse(clipped.contains("Generated summary"))
-        assertTrue(clipped.contains("[The source continues at line 4 of 10: call read_code with path src/Long.kt and start_line 4 to read on.]"))
+        assertTrue(
+            clipped.contains("[The source continues at line 4 of 10: call read_code with path src/Long.kt and start_line 4 to read on.]"),
+        )
     }
 
     @Test fun `the wall chat pins files while the budget lasts and lists the rest`() {
@@ -79,18 +83,41 @@ class CodeWallTest {
 
     @Test fun `wall chats read the scope but cannot change the canvas`() {
         val snap = codeSnapshot(file("a.kt", 1))
-        val context = object : CodeReviewContext {
-            override val snapshot = snap
-            override suspend fun overview() = ""
-            override suspend fun listFiles(directory: String, glob: String?, offset: Int) = ""
-            override suspend fun read(ranges: List<CodeRange>) = ""
-            override suspend fun search(query: String, regex: Boolean, directory: String, glob: String?, offset: Int) = ""
-            override suspend fun showSource(range: ReviewSourceRange) = ""
-            override suspend fun addNotes(notes: List<ReviewNote>) = ""
-            override suspend fun summaries(offset: Int, path: String?) = ""
-        }
-        assertEquals(listOf("point_to_code", "list_code_files", "read_code", "search_code", "get_code_summaries"),
-            codeWallChatTools(context).map { it.definition.name })
+        val context =
+            object : CodeReviewContext {
+                override val snapshot = snap
+
+                override suspend fun overview() = ""
+
+                override suspend fun listFiles(
+                    directory: String,
+                    glob: String?,
+                    offset: Int,
+                ) = ""
+
+                override suspend fun read(ranges: List<CodeRange>) = ""
+
+                override suspend fun search(
+                    query: String,
+                    regex: Boolean,
+                    directory: String,
+                    glob: String?,
+                    offset: Int,
+                ) = ""
+
+                override suspend fun showSource(range: ReviewSourceRange) = ""
+
+                override suspend fun addNotes(notes: List<ReviewNote>) = ""
+
+                override suspend fun summaries(
+                    offset: Int,
+                    path: String?,
+                ) = ""
+            }
+        assertEquals(
+            listOf("point_to_code", "list_code_files", "read_code", "search_code", "get_code_summaries"),
+            codeWallChatTools(context).map { it.definition.name },
+        )
     }
 
     @Test fun `codeWallExpandBlock expands within more, past skim cap, and preserves expanded lines in loadMore`() {

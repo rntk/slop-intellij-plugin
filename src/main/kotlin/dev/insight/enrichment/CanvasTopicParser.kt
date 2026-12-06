@@ -5,16 +5,31 @@ import java.util.Locale
 
 /** Repairs missing and overlapping markers deterministically, retaining exactly one topic per line. */
 object CanvasTopicParser {
-    fun parse(response: String, lineCount: Int): List<CanvasTopic> {
+    fun parse(
+        response: String,
+        lineCount: Int,
+    ): List<CanvasTopic> {
         require(lineCount > 0)
-        data class Claim(val path: String, val start: Int, val end: Int, val ordinal: Int)
+
+        data class Claim(
+            val path: String,
+            val start: Int,
+            val end: Int,
+            val ordinal: Int,
+        )
         val canonical = linkedMapOf<String, String>()
         val claims = mutableListOf<Claim>()
         for (raw in response.lineSequence()) {
             val line = raw.trim().removePrefix("- ")
             val separator = line.lastIndexOf(':')
             if (separator < 1) continue
-            val path = line.substring(0, separator).split('>', ':').map { it.trim() }.filter { it.isNotEmpty() }.joinToString(">")
+            val path =
+                line
+                    .substring(0, separator)
+                    .split('>', ':')
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .joinToString(">")
             if (path.isEmpty()) continue
             val key = Normalizer.normalize(path, Normalizer.Form.NFKC).lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
             val label = canonical.getOrPut(key) { path }
@@ -34,8 +49,9 @@ object CanvasTopicParser {
             if (claim.end < next) continue
             var start = maxOf(next, claim.start)
             if (start > next) {
-                if (segments.isEmpty()) start = 0
-                else {
+                if (segments.isEmpty()) {
+                    start = 0
+                } else {
                     val previous = segments.removeLast()
                     segments += previous.first to previous.second.copy(end = start - 1)
                 }
@@ -47,14 +63,19 @@ object CanvasTopicParser {
             val previous = segments.removeLast()
             segments += previous.first to previous.second.copy(end = lineCount - 1)
         }
-        return segments.groupBy({ it.first }, { it.second }).map { (path, ranges) ->
-            val merged = mutableListOf<CanvasRange>()
-            for (range in ranges) {
-                val previous = merged.lastOrNull()
-                if (previous != null && previous.end + 1 == range.start) merged[merged.lastIndex] = previous.copy(end = range.end)
-                else merged += range
-            }
-            CanvasTopic(path, merged, inferred = true)
-        }.sortedBy { it.ranges.first().start }
+        return segments
+            .groupBy({ it.first }, { it.second })
+            .map { (path, ranges) ->
+                val merged = mutableListOf<CanvasRange>()
+                for (range in ranges) {
+                    val previous = merged.lastOrNull()
+                    if (previous != null && previous.end + 1 == range.start) {
+                        merged[merged.lastIndex] = previous.copy(end = range.end)
+                    } else {
+                        merged += range
+                    }
+                }
+                CanvasTopic(path, merged, inferred = true)
+            }.sortedBy { it.ranges.first().start }
     }
 }

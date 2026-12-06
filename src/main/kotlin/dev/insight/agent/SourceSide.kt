@@ -4,8 +4,13 @@ import com.google.gson.JsonObject
 import dev.insight.llm.JsonSchemas
 
 /** The snapshot text a location refers to: a diff's [BEFORE] or [AFTER] side, or a code review's [CURRENT] file. */
-enum class SourceSide(val label: String) {
-    BEFORE("before"), AFTER("after"), CURRENT("current");
+enum class SourceSide(
+    val label: String,
+) {
+    BEFORE("before"),
+    AFTER("after"),
+    CURRENT("current"),
+    ;
 
     companion object {
         val DIFF = listOf(BEFORE, AFTER)

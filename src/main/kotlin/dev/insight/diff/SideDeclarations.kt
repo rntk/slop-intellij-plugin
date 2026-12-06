@@ -27,7 +27,10 @@ data class SideDeclaration(
 )
 
 /** Named functions, classes and properties of one parsed side, in source order. Run in a read action. */
-internal fun sideDeclarations(file: PsiFile, supports: List<CallGraphLanguageSupport> = file.callGraphSupports()): List<Pair<PsiElement, SideDeclaration>> {
+internal fun sideDeclarations(
+    file: PsiFile,
+    supports: List<CallGraphLanguageSupport> = file.callGraphSupports(),
+): List<Pair<PsiElement, SideDeclaration>> {
     val index = LineIndex(file.text)
     val kinds = setOf(SymbolKind.FUNCTION, SymbolKind.CLASS, SymbolKind.PROPERTY)
     return ProjectGraphAnalyzer.declarations(file, supports).mapNotNull { element ->
@@ -36,28 +39,54 @@ internal fun sideDeclarations(file: PsiFile, supports: List<CallGraphLanguageSup
         if (element is PsiFile || element !is PsiNamedElement || element.name == null) return@mapNotNull null
         val start = element.textRange.startOffset
         val nested = nestedDeclarations(element, supports)
-        val comments = PsiTreeUtil.collectElementsOfType(element, PsiComment::class.java)
-            .filter { comment -> nested.none { PsiTreeUtil.isAncestor(it, comment, false) } }.map { it.textRange }
-        element to SideDeclaration(qualifiedName(element, supports), kind, declarationHeader(without(element, nested.map { it.textRange } + comments)),
-            without(element, nested.map { it.textRange }),
-            index.line(start)..index.line((element.textRange.endOffset - 1).coerceAtLeast(start)))
+        val comments =
+            PsiTreeUtil
+                .collectElementsOfType(element, PsiComment::class.java)
+                .filter { comment -> nested.none { PsiTreeUtil.isAncestor(it, comment, false) } }
+                .map { it.textRange }
+        element to
+            SideDeclaration(
+                qualifiedName(element, supports),
+                kind,
+                declarationHeader(
+                    without(
+                        element,
+                        nested.map { it.textRange } + comments,
+                    ),
+                ),
+                without(element, nested.map { it.textRange }),
+                index.line(start)..index.line((element.textRange.endOffset - 1).coerceAtLeast(start)),
+            )
     }
 }
 
 /** Outermost functions and classes inside [element]. */
-private fun nestedDeclarations(element: PsiElement, supports: List<CallGraphLanguageSupport>): List<PsiElement> {
+private fun nestedDeclarations(
+    element: PsiElement,
+    supports: List<CallGraphLanguageSupport>,
+): List<PsiElement> {
     val result = mutableListOf<PsiElement>()
-    element.accept(object : PsiRecursiveElementWalkingVisitor() {
-        override fun visitElement(child: PsiElement) {
-            if (child !== element && ProjectGraphAnalyzer.kind(child, supports).let { it == SymbolKind.FUNCTION || it == SymbolKind.CLASS } &&
-                child.textRange.length > 0) { result += child; return }
-            super.visitElement(child)
-        }
-    })
+    element.accept(
+        object : PsiRecursiveElementWalkingVisitor() {
+            override fun visitElement(child: PsiElement) {
+                if (child !== element &&
+                    ProjectGraphAnalyzer.kind(child, supports).let { it == SymbolKind.FUNCTION || it == SymbolKind.CLASS } &&
+                    child.textRange.length > 0
+                ) {
+                    result += child
+                    return
+                }
+                super.visitElement(child)
+            }
+        },
+    )
     return result
 }
 
-private fun without(element: PsiElement, ranges: List<TextRange>): String {
+private fun without(
+    element: PsiElement,
+    ranges: List<TextRange>,
+): String {
     val text = element.text
     val start = element.textRange.startOffset
     val builder = StringBuilder()
@@ -71,16 +100,30 @@ private fun without(element: PsiElement, ranges: List<TextRange>): String {
 }
 
 /** Owners that are functions or classes, then the name: `Outer.Inner.method`. */
-private fun qualifiedName(element: PsiElement, supports: List<CallGraphLanguageSupport>): String {
-    val owners = generateSequence(element.parent) { it.parent }.takeWhile { it !is PsiFile }
-        .filter { ProjectGraphAnalyzer.kind(it, supports).let { kind -> kind == SymbolKind.CLASS || kind == SymbolKind.FUNCTION } }
-        .mapNotNull { (it as? PsiNamedElement)?.name }.toList().asReversed()
+private fun qualifiedName(
+    element: PsiElement,
+    supports: List<CallGraphLanguageSupport>,
+): String {
+    val owners =
+        generateSequence(element.parent) { it.parent }
+            .takeWhile { it !is PsiFile }
+            .filter { ProjectGraphAnalyzer.kind(it, supports).let { kind -> kind == SymbolKind.CLASS || kind == SymbolKind.FUNCTION } }
+            .mapNotNull { (it as? PsiNamedElement)?.name }
+            .toList()
+            .asReversed()
     return (owners + ((element as? PsiNamedElement)?.name ?: "?")).joinToString(".")
 }
 
 /** One-based line numbers of offsets in a text. */
-internal class LineIndex(text: CharSequence) {
-    private val starts = buildList { add(0); text.forEachIndexed { i, c -> if (c == '\n') add(i + 1) } }
+internal class LineIndex(
+    text: CharSequence,
+) {
+    private val starts =
+        buildList {
+            add(0)
+            text.forEachIndexed { i, c -> if (c == '\n') add(i + 1) }
+        }
+
     fun line(offset: Int): Int {
         val found = starts.binarySearch(offset)
         return (if (found >= 0) found else -found - 2) + 1
@@ -92,16 +135,21 @@ internal class LineIndex(text: CharSequence) {
  * the remaining same-name declarations in source order (a changed signature). Everything else is added or deleted;
  * a rename reads as one of each.
  */
-internal fun matchDeclarations(before: List<SideDeclaration>, after: List<SideDeclaration>): List<Pair<SideDeclaration?, SideDeclaration?>> {
+internal fun matchDeclarations(
+    before: List<SideDeclaration>,
+    after: List<SideDeclaration>,
+): List<Pair<SideDeclaration?, SideDeclaration?>> {
     val pairs = mutableListOf<Pair<SideDeclaration?, SideDeclaration?>>()
     val left = before.toMutableList()
     val right = after.toMutableList()
+
     fun pass(key: (SideDeclaration) -> Any) {
         val pending = left.groupBy(key).mapValues { it.value.toMutableList() }
         for (declaration in right.toList()) {
             val partner = pending[key(declaration)]?.removeFirstOrNull() ?: continue
             pairs += partner to declaration
-            left.remove(partner); right.remove(declaration)
+            left.remove(partner)
+            right.remove(declaration)
         }
     }
     pass { Triple(it.qualifiedName, it.kind, it.header) }
@@ -123,14 +171,32 @@ internal fun declarationHeader(code: String): String {
     for ((i, c) in text.withIndex()) {
         when (c) {
             '(', '[', '<' -> depth++
-            ')', ']', '>' -> { if (depth > 0) depth--; if (depth == 0 && c == ')') closed = true }
+            ')', ']', '>' -> {
+                if (depth > 0) depth--
+                if (depth == 0 && c == ')') closed = true
+            }
             '{' -> if (depth == 0) return clipHeader(text.substring(0, i))
-            '=' -> if (depth == 0 && text.getOrNull(i + 1) != '=' && text.getOrNull(i + 1) != '>' &&
-                text.getOrNull(i - 1)?.let { it in "=!<>+-*/%&|^" } != true) return clipHeader(text.substring(0, i))
+            '=' ->
+                if (depth == 0 &&
+                    text.getOrNull(i + 1) != '=' &&
+                    text.getOrNull(i + 1) != '>' &&
+                    text.getOrNull(i - 1)?.let { it in "=!<>+-*/%&|^" } != true
+                ) {
+                    return clipHeader(text.substring(0, i))
+                }
             '\n' -> if (depth == 0 && closed) return clipHeader(text.substring(0, i))
         }
     }
     return clipHeader(text)
 }
 
-private fun clipHeader(text: String): String = text.replace(Regex("\\s+"), " ").trim().let { if (it.length <= 200) it else it.take(199) + "…" }
+private fun clipHeader(text: String): String =
+    text.replace(Regex("\\s+"), " ").trim().let {
+        if (it.length <=
+            200
+        ) {
+            it
+        } else {
+            it.take(199) + "…"
+        }
+    }

@@ -9,10 +9,10 @@ import com.intellij.testFramework.fixtures.IdeaTestFixtureFactory
 import dev.insight.graph.FlowStep
 import dev.insight.graph.buildFlowChart
 import dev.insight.graph.children
+import dev.insight.testing.runBlockingWithTimeout
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import dev.insight.testing.runBlockingWithTimeout
 
 class DiffFlowChartSessionTest : BasePlatformTestCase() {
     private var addedSourceRoot: VirtualFile? = null
@@ -21,9 +21,10 @@ class DiffFlowChartSessionTest : BasePlatformTestCase() {
 
     override fun setUp() {
         super.setUp()
-        addedSourceRoot = myFixture.tempDirFixture.findOrCreateDir("").also {
-            PsiTestUtil.addSourceRoot(module, it)
-        }
+        addedSourceRoot =
+            myFixture.tempDirFixture.findOrCreateDir("").also {
+                PsiTestUtil.addSourceRoot(module, it)
+            }
     }
 
     override fun tearDown() {
@@ -42,26 +43,43 @@ class DiffFlowChartSessionTest : BasePlatformTestCase() {
         try {
             PlatformTestUtil.waitWithEventsDispatching("Diff flowchart work should finish", { task.isCompleted }, 60)
             return runBlockingWithTimeout { task.await() }.getOrThrow()
-        } finally { task.cancel() }
+        } finally {
+            task.cancel()
+        }
     }
 
-    private fun file(path: String, before: String?, after: String): ReviewFile {
+    private fun file(
+        path: String,
+        before: String?,
+        after: String,
+    ): ReviewFile {
         val psi = myFixture.addFileToProject(path, after)
         return ReviewFile(path, psi.virtualFile.path, null, if (before == null) "added" else "modified", "", path, before, psi.text)
     }
 
     fun testChartsChangedFunctionsAcrossRelatedFilesWithUnchangedCalleesAsContext() {
         myFixture.addFileToProject("Store.java", "class Store { static void save() {} }")
-        val root = file("Root.java",
-            "class Root {\n  static void run() {}\n  static void idle() {}\n}\n",
-            "class Root {\n  static void run() { Helper.help(); }\n  static void idle() {}\n}\n")
-        val helper = file("Helper.java",
-            "class Helper {\n  static void help() {}\n}\n",
-            "class Helper {\n  static void help() { Store.save(); }\n  static void added() {}\n}\n")
+        val root =
+            file(
+                "Root.java",
+                "class Root {\n  static void run() {}\n  static void idle() {}\n}\n",
+                "class Root {\n  static void run() { Helper.help(); }\n  static void idle() {}\n}\n",
+            )
+        val helper =
+            file(
+                "Helper.java",
+                "class Helper {\n  static void help() {}\n}\n",
+                "class Helper {\n  static void help() { Store.save(); }\n  static void added() {}\n}\n",
+            )
         val unrelated = file("Unrelated.java", null, "class Unrelated { void go() {} }")
-        val prepared = background { prepareDiffFlowChart(project, ReviewSnapshot(listOf(root, helper, unrelated), emptyList()), root.path, null) }
+        val prepared =
+            background { prepareDiffFlowChart(project, ReviewSnapshot(listOf(root, helper, unrelated), emptyList()), root.path, null) }
         val chart = prepared.chart
-        fun name(id: Int) = chart.graph.nodes[id].name.substringBefore('(')
+
+        fun name(id: Int) =
+            chart.graph.nodes[id]
+                .name
+                .substringBefore('(')
 
         assertEquals(listOf("run", "help", "added"), chart.changed.map(::name))
         assertEquals(setOf(root.absolutePath, helper.absolutePath), prepared.stamps.keys)
@@ -73,9 +91,21 @@ class DiffFlowChartSessionTest : BasePlatformTestCase() {
         val help = run.items.filterIsInstance<FlowStep>().single()
         assertEquals("help", name(help.node))
         assertEquals(listOf("save"), help.items.filterIsInstance<FlowStep>().map { name(it.node) })
-        assertTrue(chart.changes.getValue(help.node).label.startsWith("Δ +1"))
+        assertTrue(
+            chart.changes
+                .getValue(help.node)
+                .label
+                .startsWith("Δ +1"),
+        )
         assertTrue(chart.changes.getValue(built.lanes[1].root.node).new)
-        assertNull(chart.changes[help.items.filterIsInstance<FlowStep>().single().node])
+        assertNull(
+            chart.changes[
+                help.items
+                    .filterIsInstance<FlowStep>()
+                    .single()
+                    .node,
+            ],
+        )
         assertTrue(built.steps.none { name(it.node) == "idle" || name(it.node) == "go" })
         assertTrue(children(run).isNotEmpty())
 

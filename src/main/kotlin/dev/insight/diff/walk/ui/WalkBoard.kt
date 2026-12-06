@@ -7,20 +7,33 @@ import dev.insight.diff.walk.WalkRelation
 import dev.insight.diff.walk.WalkStep
 
 /** A card's size, in canvas pixels at 100%. */
-internal data class WalkSize(val width: Int, val height: Int)
+internal data class WalkSize(
+    val width: Int,
+    val height: Int,
+)
 
 /** A placed card, in canvas pixels at 100%; the canvas has no edges, so coordinates may be negative. */
-internal data class WalkRect(val x: Int, val y: Int, val width: Int, val height: Int) {
+internal data class WalkRect(
+    val x: Int,
+    val y: Int,
+    val width: Int,
+    val height: Int,
+) {
     val right: Int get() = x + width
     val bottom: Int get() = y + height
     val centerX: Int get() = x + width / 2
     val centerY: Int get() = y + height / 2
 
     /** Whether this and [other], each grown by [margin] on every side, overlap. */
-    fun overlaps(other: WalkRect, margin: Int = 0): Boolean =
-        x - margin < other.right && other.x - margin < right && y - margin < other.bottom && other.y - margin < bottom
+    fun overlaps(
+        other: WalkRect,
+        margin: Int = 0,
+    ): Boolean = x - margin < other.right && other.x - margin < right && y - margin < other.bottom && other.y - margin < bottom
 
-    fun contains(px: Int, py: Int): Boolean = px >= x && px < right && py >= y && py < bottom
+    fun contains(
+        px: Int,
+        py: Int,
+    ): Boolean = px >= x && px < right && py >= y && py < bottom
 
     fun union(other: WalkRect): WalkRect {
         val left = minOf(x, other.x)
@@ -36,7 +49,10 @@ internal enum class WalkSide { LEFT, RIGHT }
 internal fun walkSide(direction: LinkDirection): WalkSide = if (direction == LinkDirection.INCOMING) WalkSide.LEFT else WalkSide.RIGHT
 
 /** Identifies one of a hunk's link groups. */
-internal data class WalkGroupKey(val relation: WalkRelation, val direction: LinkDirection) {
+internal data class WalkGroupKey(
+    val relation: WalkRelation,
+    val direction: LinkDirection,
+) {
     val label: String get() = relation.label(direction)
 }
 
@@ -61,19 +77,32 @@ internal data class WalkCard(
 internal fun walkNoteId(stepId: String) = "note:$stepId"
 
 /** Where a hunk card is (or is about to be) placed: the card it was opened from and the step it was opened for, which pick its caption. */
-internal data class WalkPlace(val hunkId: String, val parent: String? = null, val step: String? = null)
+internal data class WalkPlace(
+    val hunkId: String,
+    val parent: String? = null,
+    val step: String? = null,
+)
 
 /**
  * An arrow between two cards. [group] preserves the relation and perspective of the chip that opened the arrow, when one
  * was used. Otherwise the canvas derives the label from the walkthrough.
  */
-internal data class WalkEdge(val from: String, val to: String, val group: WalkGroupKey?)
+internal data class WalkEdge(
+    val from: String,
+    val to: String,
+    val group: WalkGroupKey?,
+)
 
-private fun edgeEndpoints(from: String, to: String): Pair<String, String> =
-    if (from < to) Pair(from, to) else Pair(to, from)
+private fun edgeEndpoints(
+    from: String,
+    to: String,
+): Pair<String, String> = if (from < to) Pair(from, to) else Pair(to, from)
 
 /** What opening something did: the card to bring into view and the cards added. */
-internal data class WalkOpen(val reveal: String?, val added: List<String> = emptyList())
+internal data class WalkOpen(
+    val reveal: String?,
+    val added: List<String> = emptyList(),
+)
 
 /** Spacing of the walkthrough canvas, in canvas pixels at 100%. */
 internal data class WalkSpacing(
@@ -105,8 +134,10 @@ internal class WalkBoard(
     private val byId = LinkedHashMap<String, WalkCard>()
     private val openedEdges = LinkedHashMap<Pair<String, String>, WalkEdge>()
     private val visibleLinks = LinkedHashMap<Pair<String, String>, WalkEdge>()
+
     /** Link groups opened from a card, so its chips can offer the rest. */
     private val openedGroups = HashMap<String, MutableSet<WalkGroupKey>>()
+
     /** Steps whose hunks were opened from their note. */
     private val openedSteps = HashSet<String>()
 
@@ -116,11 +147,19 @@ internal class WalkBoard(
 
     /** The focused card, which the trail leads to. */
     var focused: String? = null
-        set(value) { field = value?.takeIf { it in byId } }
+        set(value) {
+            field = value?.takeIf { it in byId }
+        }
 
     fun card(id: String): WalkCard? = byId[id]
+
     operator fun contains(id: String): Boolean = id in byId
-    fun opened(cardId: String, group: WalkGroupKey): Boolean = openedGroups[cardId]?.contains(group) == true
+
+    fun opened(
+        cardId: String,
+        group: WalkGroupKey,
+    ): Boolean = openedGroups[cardId]?.contains(group) == true
+
     fun stepOpened(stepId: String): Boolean = stepId in openedSteps
 
     /** Draw the recorded links whose endpoints are both open, including links published by a running walkthrough. */
@@ -137,7 +176,10 @@ internal class WalkBoard(
     fun bounds(): WalkRect? = byId.values.map { it.rect }.reduceOrNull(WalkRect::union)
 
     /** The topmost card under ([x], [y]): the last placed paints on top. */
-    fun cardAt(x: Int, y: Int): WalkCard? = byId.values.lastOrNull { it.rect.contains(x, y) }
+    fun cardAt(
+        x: Int,
+        y: Int,
+    ): WalkCard? = byId.values.lastOrNull { it.rect.contains(x, y) }
 
     /** The cards from the root of [cardId]'s chain to it, following the cards each was opened from. */
     fun trail(cardId: String): List<WalkCard> {
@@ -188,8 +230,16 @@ internal class WalkBoard(
         }
         val size = measure(WalkPlace(step.rootHunk, noteId.takeIf { it in byId }, step.id))
         val rootTop = if (added.isEmpty()) top else top + note.height + spacing.noteGap
-        add(WalkCard(step.rootHunk, WalkCard.Kind.HUNK, step.rootHunk, WalkRect(spacing.left, rootTop, size.width, size.height),
-            parent = noteId.takeIf { it in byId }, step = step.id))
+        add(
+            WalkCard(
+                step.rootHunk,
+                WalkCard.Kind.HUNK,
+                step.rootHunk,
+                WalkRect(spacing.left, rootTop, size.width, size.height),
+                parent = noteId.takeIf { it in byId },
+                step = step.id,
+            ),
+        )
         added += step.rootHunk
         return WalkOpen(step.rootHunk, added)
     }
@@ -199,7 +249,11 @@ internal class WalkBoard(
      * opens in a column left of the card, or is joined to it by an arrow when already on the canvas. [linked] is how the root
      * links to the card, if it does, which labels the arrow. On the step's own root this opens the step's note.
      */
-    fun openStepOf(cardId: String, step: WalkStep, linked: WalkGroupKey? = null): WalkOpen {
+    fun openStepOf(
+        cardId: String,
+        step: WalkStep,
+        linked: WalkGroupKey? = null,
+    ): WalkOpen {
         val card = byId[cardId] ?: return WalkOpen(null)
         if (card.ref == step.rootHunk) return openStep(step)
         val added = mutableListOf<String>()
@@ -208,10 +262,21 @@ internal class WalkBoard(
             val note = noteSize(step.id)
             // Room for the note above the root, so the step reads top down.
             val above = note.height + spacing.noteGap
-            val spot = freeSpot(card.rect.x - spacing.columnGap - maxOf(size.width, note.width), card.rect.y - above,
-                WalkSize(maxOf(size.width, note.width), above + size.height))
-            add(WalkCard(step.rootHunk, WalkCard.Kind.HUNK, step.rootHunk,
-                WalkRect(spot.x, spot.y + above, size.width, size.height), step = step.id))
+            val spot =
+                freeSpot(
+                    card.rect.x - spacing.columnGap - maxOf(size.width, note.width),
+                    card.rect.y - above,
+                    WalkSize(maxOf(size.width, note.width), above + size.height),
+                )
+            add(
+                WalkCard(
+                    step.rootHunk,
+                    WalkCard.Kind.HUNK,
+                    step.rootHunk,
+                    WalkRect(spot.x, spot.y + above, size.width, size.height),
+                    step = step.id,
+                ),
+            )
             added += step.rootHunk
         }
         added += openStep(step).added
@@ -220,15 +285,25 @@ internal class WalkBoard(
     }
 
     /** Whether [step] is shown for card [cardId]: its root joined to the card, or, on the root itself, its note on the canvas. */
-    fun stepShownFor(cardId: String, step: WalkStep): Boolean =
-        if (byId[cardId]?.ref == step.rootHunk) walkNoteId(step.id) in byId
-        else edgeEndpoints(step.rootHunk, cardId).let { it in openedEdges || it in visibleLinks }
+    fun stepShownFor(
+        cardId: String,
+        step: WalkStep,
+    ): Boolean =
+        if (byId[cardId]?.ref == step.rootHunk) {
+            walkNoteId(step.id) in byId
+        } else {
+            edgeEndpoints(step.rootHunk, cardId).let { it in openedEdges || it in visibleLinks }
+        }
 
     /**
      * Opens the hunks of [group], seen from card [cardId], in a column beside it: up to [limit] not yet on the canvas, the
      * rest left for "show more". Hunks already on the canvas are joined by an arrow rather than opened again.
      */
-    fun openGroup(cardId: String, group: WalkLinkGroup, limit: Int = WALK_OPEN_BATCH): WalkOpen {
+    fun openGroup(
+        cardId: String,
+        group: WalkLinkGroup,
+        limit: Int = WALK_OPEN_BATCH,
+    ): WalkOpen {
         val parent = byId[cardId] ?: return WalkOpen(null)
         val key = group.key
         openedGroups.getOrPut(cardId) { HashSet() } += key
@@ -246,7 +321,11 @@ internal class WalkBoard(
      * Opens [step]'s other hunks in a column right of its root, [limit] at a time; [linked] says how a hunk is linked to the
      * root, if it is, which labels its arrow.
      */
-    fun openStepHunks(step: WalkStep, linked: (hunkId: String) -> WalkGroupKey?, limit: Int = WALK_OPEN_BATCH): WalkOpen {
+    fun openStepHunks(
+        step: WalkStep,
+        linked: (hunkId: String) -> WalkGroupKey?,
+        limit: Int = WALK_OPEN_BATCH,
+    ): WalkOpen {
         val root = byId[step.rootHunk] ?: openStep(step).let { byId[step.rootHunk] } ?: return WalkOpen(null)
         openedSteps += step.id
         val fresh = step.hunks.filter { it !in byId }.take(limit.coerceAtLeast(0))
@@ -258,10 +337,27 @@ internal class WalkBoard(
     fun remaining(step: WalkStep): Int = step.hunks.count { it !in byId }
 
     /** Drops cards whose hunk or step is gone, with their arrows; cards opened from them become roots of their own. */
-    fun retain(hunkIds: Set<String>, stepIds: Set<String>) {
-        val gone = byId.values.filter { if (it.kind == WalkCard.Kind.HUNK) it.ref !in hunkIds else it.ref !in stepIds }.map { it.id }.toSet()
+    fun retain(
+        hunkIds: Set<String>,
+        stepIds: Set<String>,
+    ) {
+        val gone =
+            byId.values
+                .filter {
+                    if (it.kind ==
+                        WalkCard.Kind.HUNK
+                    ) {
+                        it.ref !in hunkIds
+                    } else {
+                        it.ref !in stepIds
+                    }
+                }.map { it.id }
+                .toSet()
         if (gone.isEmpty()) return
-        gone.forEach { byId.remove(it); openedGroups.remove(it) }
+        gone.forEach {
+            byId.remove(it)
+            openedGroups.remove(it)
+        }
         byId.replaceAll { _, card -> if (card.parent in gone) card.copy(parent = null) else card }
         openedEdges.values.removeAll { it.from in gone || it.to in gone }
         visibleLinks.values.removeAll { it.from in gone || it.to in gone }
@@ -295,28 +391,47 @@ internal class WalkBoard(
                 val blocking = placed.filter { it.rect.overlaps(rect, margin) }.maxOfOrNull { it.rect.bottom } ?: break
                 rect = rect.copy(y = blocking + spacing.rowGap)
             }
-            val updated = if (rect != card.rect) {
-                moved += card.id
-                card.copy(rect = rect).also { byId[card.id] = it }
-            } else card
+            val updated =
+                if (rect != card.rect) {
+                    moved += card.id
+                    card.copy(rect = rect).also { byId[card.id] = it }
+                } else {
+                    card
+                }
             placed += updated
         }
         return moved
     }
 
     fun clear() {
-        byId.clear(); openedEdges.clear(); visibleLinks.clear(); openedGroups.clear(); openedSteps.clear(); focused = null
+        byId.clear()
+        openedEdges.clear()
+        visibleLinks.clear()
+        openedGroups.clear()
+        openedSteps.clear()
+        focused = null
     }
 
-    private fun add(card: WalkCard) { byId[card.id] = card }
+    private fun add(card: WalkCard) {
+        byId[card.id] = card
+    }
 
-    private fun connect(from: String, to: String, group: WalkGroupKey?) {
+    private fun connect(
+        from: String,
+        to: String,
+        group: WalkGroupKey?,
+    ) {
         if (from == to) return
         openedEdges.putIfAbsent(edgeEndpoints(from, to), WalkEdge(from, to, group))
     }
 
     /** Places [hunkIds] in a column on [side] of [parent], from its top down, each in the first free spot. */
-    private fun placeColumn(parent: WalkCard, hunkIds: List<String>, side: WalkSide, joined: (String) -> Unit): List<String> {
+    private fun placeColumn(
+        parent: WalkCard,
+        hunkIds: List<String>,
+        side: WalkSide,
+        joined: (String) -> Unit,
+    ): List<String> {
         var y = parent.rect.y
         return hunkIds.map { id ->
             val size = measure(WalkPlace(id, parent.id))
@@ -330,7 +445,11 @@ internal class WalkBoard(
     }
 
     /** The first spot at ([x], [y]) or below it where a card of [size] overlaps none. */
-    private fun freeSpot(x: Int, y: Int, size: WalkSize): WalkRect {
+    private fun freeSpot(
+        x: Int,
+        y: Int,
+        size: WalkSize,
+    ): WalkRect {
         var rect = WalkRect(x, y, size.width, size.height)
         while (true) {
             val blocking = byId.values.filter { it.rect.overlaps(rect, spacing.rowGap / 2) }.maxByOrNull { it.rect.bottom } ?: return rect

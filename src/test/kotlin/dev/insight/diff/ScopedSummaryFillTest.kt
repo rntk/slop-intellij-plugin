@@ -21,41 +21,64 @@ import org.junit.rules.TemporaryFolder
 
 class ScopedSummaryFillTest {
     @get:Rule val temp = TemporaryFolder()
-    private val files = listOf("app/a.kt", "app/b.kt", "docs/c.md").map { ReviewFile(it, "/repo/$it", null, "modified", "-old\n+new\n", "1") }
+    private val files =
+        listOf(
+            "app/a.kt",
+            "app/b.kt",
+            "docs/c.md",
+        ).map { ReviewFile(it, "/repo/$it", null, "modified", "-old\n+new\n", "1") }
     private val comparisonSnapshot = ReviewSnapshot(files, emptyList())
     private val state = DiffReviewState().apply { update(comparisonSnapshot) }
     private val summaries: ReviewSummaries get() = state.summaries
-    private fun node(path: String, kind: SummaryKind = SummaryKind.FILE) = summaries.tree.nodes.single { it.kind == kind && it.path == path }
+
+    private fun node(
+        path: String,
+        kind: SummaryKind = SummaryKind.FILE,
+    ) = summaries.tree.nodes.single { it.kind == kind && it.path == path }
 
     private class Launcher : ContextSummaryLauncher {
         val requests = mutableListOf<ContextSummaryRequest>()
         val jobs = mutableListOf<Job>()
         var failOnLaunch = false
         var cancelOnLaunch = false
-        private class Run(var current: ReviewSummaries, val request: ContextSummaryRequest,
-                          val updated: (ReviewSummaries) -> Unit, val done: (Result<ReviewSummaryRun>) -> Unit) {
+
+        private class Run(
+            var current: ReviewSummaries,
+            val request: ContextSummaryRequest,
+            val updated: (ReviewSummaries) -> Unit,
+            val done: (Result<ReviewSummaryRun>) -> Unit,
+        ) {
             fun publish(ids: Set<Int>) {
                 val entries = ids.associateWith { Summary.plain("Generated ${current.tree[it].path}") }
                 current = current.summarize(entries, reuseSingleChildren = false)
                 updated(current)
             }
         }
+
         private val pending = mutableListOf<Run>()
-        override fun launch(start: ReviewSummaries, request: ContextSummaryRequest,
-                            updated: (ReviewSummaries) -> Unit, done: (Result<ReviewSummaryRun>) -> Unit): Job {
+
+        override fun launch(
+            start: ReviewSummaries,
+            request: ContextSummaryRequest,
+            updated: (ReviewSummaries) -> Unit,
+            done: (Result<ReviewSummaryRun>) -> Unit,
+        ): Job {
             if (cancelOnLaunch) throw CancellationException("Cancelled")
             check(!failOnLaunch) { "Could not start the model" }
             requests += request
             pending += Run(start, request, updated, done)
             return Job().also { jobs += it }
         }
+
         /** Writes every requested entry, as the summary pipeline would. */
         fun finish(writeIds: Set<Int>? = null) {
             val run = pending.removeAt(0)
             run.publish(writeIds ?: run.request.nodeIds)
             run.done(Result.success(ReviewSummaryRun(run.current, 1, null)))
         }
+
         fun publish(ids: Set<Int>) = pending.first().publish(ids)
+
         fun fail(message: String) {
             pending.removeAt(0).done(Result.failure(IllegalStateException(message)))
         }
@@ -66,9 +89,18 @@ class ScopedSummaryFillTest {
     private var changes = 0
     private var onChanged: () -> Unit = {}
     private var ready = true
-    private val fill = ScopedSummaryFill(launcher, { summaries }, { ready },
-        beginSave = { state.scopedSummarySave(ReviewSummaryTarget.ORDINARY) },
-        changed = { changes++; onChanged() }, failed = { failures += it })
+    private val fill =
+        ScopedSummaryFill(
+            launcher,
+            { summaries },
+            { ready },
+            beginSave = { state.scopedSummarySave(ReviewSummaryTarget.ORDINARY) },
+            changed = {
+                changes++
+                onChanged()
+            },
+            failed = { failures += it },
+        )
 
     @Test
     fun aRequestedFileIsWrittenIntoTheReviewSummariesThroughTheTargetedPipeline() {
@@ -102,14 +134,21 @@ class ScopedSummaryFillTest {
     @Test
     fun aDirectoryFillsOnlyItsMissingSubtreeAndPersistsTheResult() {
         val cache = temp.newFolder().toPath()
+
         fun open() = DiffReviewState(cache = ReviewDiskCache(cache)).apply { update(comparisonSnapshot) }
         val tab = open()
         val folder = node("app", SummaryKind.DIRECTORY)
         val a = node("app/a.kt")
         val b = node("app/b.kt")
         tab.summarize(tab.revision, mapOf(a.id to Summary.plain("Cached a.")))
-        val directoryFill = ScopedSummaryFill(launcher, { tab.summaries }, { true },
-            beginSave = { tab.scopedSummarySave(ReviewSummaryTarget.ORDINARY) }, changed = {})
+        val directoryFill =
+            ScopedSummaryFill(
+                launcher,
+                { tab.summaries },
+                { true },
+                beginSave = { tab.scopedSummarySave(ReviewSummaryTarget.ORDINARY) },
+                changed = {},
+            )
 
         assertTrue(directoryFill.request("app", SummaryKind.DIRECTORY))
         assertTrue(directoryFill.pending("app", SummaryKind.DIRECTORY))
@@ -141,8 +180,10 @@ class ScopedSummaryFillTest {
         assertEquals(setOf(node("app/b.kt").id, node("docs/c.md").id), launcher.requests[1].nodeIds)
         launcher.finish()
         assertTrue(fill.pendingFiles.isEmpty())
-        assertEquals(listOf("app/a.kt", "app/b.kt", "docs/c.md").map { "Generated $it" },
-            listOf("app/a.kt", "app/b.kt", "docs/c.md").map { summaries.text(node(it).id) })
+        assertEquals(
+            listOf("app/a.kt", "app/b.kt", "docs/c.md").map { "Generated $it" },
+            listOf("app/a.kt", "app/b.kt", "docs/c.md").map { summaries.text(node(it).id) },
+        )
     }
 
     @Test
@@ -196,13 +237,17 @@ class ScopedSummaryFillTest {
         state.assignTopic(state.revision, "app/a.kt", "Application > Storage")
         state.assignGrouping(state.revision, "app/a.kt", "Runtime > Persistence")
         for (target in ReviewSummaryTarget.entries) {
-            fun current() = when (target) {
-                ReviewSummaryTarget.ORDINARY -> state.summaries
-                ReviewSummaryTarget.TOPICS -> state.topicSummaries
-                ReviewSummaryTarget.GROUPING -> state.groupingSummaries
-            }
+            fun current() =
+                when (target) {
+                    ReviewSummaryTarget.ORDINARY -> state.summaries
+                    ReviewSummaryTarget.TOPICS -> state.topicSummaries
+                    ReviewSummaryTarget.GROUPING -> state.groupingSummaries
+                }
             val start = current()
-            val id = start.tree.nodes.single { it.kind == SummaryKind.FILE && it.path == "app/a.kt" }.id
+            val id =
+                start.tree.nodes
+                    .single { it.kind == SummaryKind.FILE && it.path == "app/a.kt" }
+                    .id
             val updated = start.summarize(mapOf(id to Summary.plain("Late")), reuseSingleChildren = false)
             var closed = false
             var published = false
@@ -277,8 +322,10 @@ class ScopedSummaryFillTest {
         cancel()
 
         assertFalse(launcher.jobs.last().isCancelled)
-        assertEquals(setOf(node("app/a.kt").id, node("app/b.kt").id, node("app", SummaryKind.DIRECTORY).id),
-            launcher.requests.last().nodeIds)
+        assertEquals(
+            setOf(node("app/a.kt").id, node("app/b.kt").id, node("app", SummaryKind.DIRECTORY).id),
+            launcher.requests.last().nodeIds,
+        )
         launcher.finish()
         assertEquals("Generated app/b.kt", summaries.text(node("app/b.kt").id))
     }

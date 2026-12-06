@@ -24,7 +24,11 @@ import javax.swing.text.Document
 import javax.swing.text.html.HTML
 import javax.swing.text.html.HTMLDocument
 
-internal data class ReportTextSelection(val start: Int, val end: Int, val text: String) {
+internal data class ReportTextSelection(
+    val start: Int,
+    val end: Int,
+    val text: String,
+) {
     companion object {
         fun capture(pane: JEditorPane): ReportTextSelection? =
             pane.selectedText?.let { ReportTextSelection(pane.selectionStart, pane.selectionEnd, it) }
@@ -32,7 +36,12 @@ internal data class ReportTextSelection(val start: Int, val end: Int, val text: 
 }
 
 /** The rendered [links] whose anchors overlap `[start, end)` of [document], in reading order and each once. */
-internal fun reportLinksIn(document: Document, start: Int, end: Int, links: List<ReportLink>): List<ReportLink> {
+internal fun reportLinksIn(
+    document: Document,
+    start: Int,
+    end: Int,
+    links: List<ReportLink>,
+): List<ReportLink> {
     val html = document as? HTMLDocument ?: return emptyList()
     val found = LinkedHashMap<Int, ReportLink>()
     var pos = start.coerceAtLeast(0)
@@ -48,13 +57,19 @@ internal fun reportLinksIn(document: Document, start: Int, end: Int, links: List
 }
 
 /** The files a selection links to, and the preview listing every link, including those left out. */
-internal class SelectionLinks(val files: List<LinkedFile>, val preview: String)
+internal class SelectionLinks(
+    val files: List<LinkedFile>,
+    val preview: String,
+)
 
 /**
  * The project files [links] name, each once with the lines of its first link. Ambiguous links and directories are listed in the
  * preview but not opened, since opening them needs a choice or would pull in a whole tree. Null when no link names a file.
  */
-internal fun selectionLinks(links: List<ReportLink>, absolutePath: (String) -> String?): SelectionLinks? {
+internal fun selectionLinks(
+    links: List<ReportLink>,
+    absolutePath: (String) -> String?,
+): SelectionLinks? {
     val files = LinkedHashMap<String, LinkedFile>()
     val skipped = mutableListOf<String>()
     for (link in links) {
@@ -74,13 +89,14 @@ internal fun selectionLinks(links: List<ReportLink>, absolutePath: (String) -> S
         }
     }
     if (files.isEmpty()) return null
-    val preview = buildString {
-        files.values.forEach { append(formatLinkLocation(it.path, it.lines)).append('\n') }
-        if (skipped.isNotEmpty()) {
-            append("\nNot included:\n")
-            skipped.forEach { append("  ").append(it).append('\n') }
+    val preview =
+        buildString {
+            files.values.forEach { append(formatLinkLocation(it.path, it.lines)).append('\n') }
+            if (skipped.isNotEmpty()) {
+                append("\nNot included:\n")
+                skipped.forEach { append("  ").append(it).append('\n') }
+            }
         }
-    }
     return SelectionLinks(files.values.toList(), preview)
 }
 
@@ -99,20 +115,39 @@ internal fun reportSelectionContextPick(
     openOnWall: ((List<ReviewSource>, String) -> Unit)? = null,
     label: String = "Selected report text",
 ): ContextPick {
-    val text = CodeContext(ContextScopeKind.SELECTION, label, null, null, null,
-        SourceSide.CURRENT, capContext(selection.text))
+    val text =
+        CodeContext(
+            ContextScopeKind.SELECTION,
+            label,
+            null,
+            null,
+            null,
+            SourceSide.CURRENT,
+            capContext(selection.text),
+        )
     val data = ContextData().put(ContextKeys.REPORT_SELECTION, actions)
     if (destinations.isNotEmpty()) data.put(ContextKeys.REVIEW_DESTINATIONS, destinations)
     val linked = selectionLinks(links, absolutePath) ?: return ContextPick(ContextOrigin.OTHER, listOf(text), data)
     data.put(ContextKeys.LINKED_FILES, linked.files)
-    val scope = CodeContext(ContextScopeKind.CHANGE, "Links in selection", null, null, null, SourceSide.CURRENT,
-        capContext(linked.preview), files = linked.files.map { it.path })
+    val scope =
+        CodeContext(
+            ContextScopeKind.CHANGE,
+            "Links in selection",
+            null,
+            null,
+            null,
+            SourceSide.CURRENT,
+            capContext(linked.preview),
+            files = linked.files.map { it.path },
+        )
     if (openOnWall != null) putWallOpeners(data, linked.files, reviewFiles, openOnWall)
     return ContextPick(ContextOrigin.OTHER, listOf(text, scope), data)
 }
 
 /** Replays display-only removals when the same report text is rendered again. */
-internal class ReportTextEdits(document: Document) {
+internal class ReportTextEdits(
+    document: Document,
+) {
     private val original = document.getText(0, document.length)
     private val removals = mutableListOf<IntRange>()
 
@@ -122,7 +157,10 @@ internal class ReportTextEdits(document: Document) {
         return true
     }
 
-    fun delete(document: Document, selection: ReportTextSelection) {
+    fun delete(
+        document: Document,
+        selection: ReportTextSelection,
+    ) {
         document.remove(selection.start, selection.end - selection.start)
         removals += selection.start until selection.end
     }
@@ -132,13 +170,14 @@ internal class ReportTextEdits(document: Document) {
         var ranges = listOf(selected)
         for (removed in removals.asReversed()) {
             val length = removed.last - removed.first + 1
-            ranges = ranges.flatMap { range ->
-                when {
-                    range.last < removed.first -> listOf(range)
-                    range.first >= removed.first -> listOf(range.first + length..range.last + length)
-                    else -> listOf(range.first until removed.first, removed.last + 1..range.last + length)
+            ranges =
+                ranges.flatMap { range ->
+                    when {
+                        range.last < removed.first -> listOf(range)
+                        range.first >= removed.first -> listOf(range.first + length..range.last + length)
+                        else -> listOf(range.first until removed.first, removed.last + 1..range.last + length)
+                    }
                 }
-            }
         }
         return ranges
     }
@@ -149,8 +188,10 @@ internal fun reportSourceDeletion(
     selection: ReportTextSelection,
     map: ReportSourceMap,
     isPlainText: Boolean,
-): List<IntRange> = reportSourceSelection(document, selection.start until selection.end, map, isPlainText)
-    ?.let(map::deletionRanges).orEmpty()
+): List<IntRange> =
+    reportSourceSelection(document, selection.start until selection.end, map, isPlainText)
+        ?.let(map::deletionRanges)
+        .orEmpty()
 
 internal fun reportSourceCopy(
     originalDocument: HTMLDocument,
@@ -179,14 +220,22 @@ private fun reportSourceSelection(
         val leaf = document.getCharacterElement(position)
         val span = document.reportSpanId(position, "report-source-")?.let(map.spans::getOrNull)
         val leafEnd = minOf(leaf.endOffset, document.length)
-        val range = if (span != null) {
-            val displayed = document.getText(leaf.startOffset, leafEnd - leaf.startOffset)
-            sourceRangeInSpan(span, displayed, position - leaf.startOffset,
-                minOf(end, leafEnd) - leaf.startOffset, isPlainText) ?: return null
-        } else if (isPlainText && document.getText(position, minOf(end, leafEnd) - position) == "\n") {
-            val lineStart = document.getParagraphElement(position).startOffset
-            document.reportSpanId(lineStart, "report-newline-")?.let { it..it }
-        } else null
+        val range =
+            if (span != null) {
+                val displayed = document.getText(leaf.startOffset, leafEnd - leaf.startOffset)
+                sourceRangeInSpan(
+                    span,
+                    displayed,
+                    position - leaf.startOffset,
+                    minOf(end, leafEnd) - leaf.startOffset,
+                    isPlainText,
+                ) ?: return null
+            } else if (isPlainText && document.getText(position, minOf(end, leafEnd) - position) == "\n") {
+                val lineStart = document.getParagraphElement(position).startOffset
+                document.reportSpanId(lineStart, "report-newline-")?.let { it..it }
+            } else {
+                null
+            }
         if (range != null) {
             if (first == null) first = range.first
             last = range.last
@@ -196,7 +245,10 @@ private fun reportSourceSelection(
     return if (first != null && last != null && first <= last) first..last else null
 }
 
-private fun HTMLDocument.reportSpanId(position: Int, prefix: String): Int? {
+private fun HTMLDocument.reportSpanId(
+    position: Int,
+    prefix: String,
+): Int? {
     val attrs = getCharacterElement(position).attributes.getAttribute(HTML.Tag.SPAN) as? AttributeSet
     val id = attrs?.getAttribute(HTML.Attribute.ID) as? String
     return id?.takeIf { it.startsWith(prefix) }?.removePrefix(prefix)?.toIntOrNull()

@@ -1,10 +1,14 @@
 package dev.insight.diff
 
-import dev.insight.callgraph.ExplainChartResult
 import dev.insight.agent.ChatMessage
 import dev.insight.agent.ChatRole
+import dev.insight.callgraph.ExplainChartResult
 import dev.insight.review.ExplainResults
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExplainResultsTest {

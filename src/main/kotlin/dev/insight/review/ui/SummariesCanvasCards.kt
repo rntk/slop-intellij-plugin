@@ -1,13 +1,11 @@
 package dev.insight.review.ui
 
-import dev.insight.review.PatchSource
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.vfs.LocalFileSystem
-import dev.insight.canvas.openCanvasSession
 import com.intellij.openapi.ui.popup.IconButton
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.InplaceButton
 import com.intellij.ui.JBColor
@@ -19,13 +17,15 @@ import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.canvas.openCanvasSession
 import dev.insight.context.ContextSummaryActions
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ContextSummaryRequest
 import dev.insight.review.ContextSummaryVersion
+import dev.insight.review.PatchSource
 import dev.insight.review.ReviewSummaries
-import dev.insight.review.ReviewSummarySnapshot
 import dev.insight.review.ReviewSummariesMode
+import dev.insight.review.ReviewSummarySnapshot
 import dev.insight.review.ReviewSummaryTree
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ReviewedFiles
@@ -39,7 +39,14 @@ import java.awt.BorderLayout
 import java.awt.Cursor
 import java.awt.Dimension
 import java.awt.FlowLayout
-import javax.swing.*
+import javax.swing.JButton
+import javax.swing.JCheckBox
+import javax.swing.JComponent
+import javax.swing.JLabel
+import javax.swing.JPanel
+import javax.swing.JScrollPane
+import javax.swing.ScrollPaneConstants
+import javax.swing.SwingUtilities
 import javax.swing.event.DocumentEvent
 
 /** Page operations and shared presentation supplied by the hosting canvas. */
@@ -89,9 +96,14 @@ internal class SummariesCanvasCards(
      * The summaries tab, or a search tab over the same summaries: its own view and searches, reading position and search
      * field.
      */
-    private inner class SummariesTab(val key: CanvasTabKey, val view: ChangeSummariesViewState, val search: Boolean = false) {
+    private inner class SummariesTab(
+        val key: CanvasTabKey,
+        val view: ChangeSummariesViewState,
+        val search: Boolean = false,
+    ) {
         val review = SummaryReviewSession(reviewed)
         var scroll = 0
+
         /** The sideways reading position of the split view's one-line summaries. */
         var scrollX = 0
         var treeScrollX = 0
@@ -101,39 +113,63 @@ internal class SummariesCanvasCards(
         var diffPanel: com.intellij.openapi.Disposable? = null
         var version: Int? = null
         var navigatePath = ""
+
         /** A path to unfold in the Tree view as soon as its panel is on the canvas; see [showInTree]. */
         var pendingNavigate: String? = null
-        val trace = SummaryTraceSession(view, { reading(this) }, openSummaryLines,
-            update = { currentCards[key]?.let { updateCanvasTracePresentation(it, view) } }, refresh = { refreshSummaries(this) })
+        val trace =
+            SummaryTraceSession(
+                view,
+                { reading(this) },
+                openSummaryLines,
+                update = { currentCards[key]?.let { updateCanvasTracePresentation(it, view) } },
+                refresh = { refreshSummaries(this) },
+            )
+
         /** Kept across rebuilds of the card, so typing never loses focus or caret. */
-        val searchField = SearchTextField(false).apply {
-            name = "summaries-search"
-            textEditor.emptyText.text = "Filter summaries"
-            toolTipText = "Hide summaries whose name, path or text does not match the typed words (fuzzy)"
-            addDocumentListener(object : DocumentAdapter() {
-                override fun textChanged(e: DocumentEvent) {
-                    if (view.fuzzy == text) return
-                    view.fuzzy = text
-                    refreshSummaries(this@SummariesTab)
-                }
-            })
-        }
+        val searchField =
+            SearchTextField(false).apply {
+                name = "summaries-search"
+                textEditor.emptyText.text = "Filter summaries"
+                toolTipText = "Hide summaries whose name, path or text does not match the typed words (fuzzy)"
+                addDocumentListener(
+                    object : DocumentAdapter() {
+                        override fun textChanged(e: DocumentEvent) {
+                            if (view.fuzzy == text) return
+                            view.fuzzy = text
+                            refreshSummaries(this@SummariesTab)
+                        }
+                    },
+                )
+            }
     }
 
     private val mainSummaries = SummariesTab(CanvasTabKey.Summaries, summariesView)
-    private val hierarchySummaries = SummariesTab(CanvasTabKey.Hierarchy, ChangeSummariesViewState(reviewed = reviewed).apply {
-        mode = ReviewSummariesMode.HIERARCHY
-    })
-    private val documentSummaries = SummariesTab(CanvasTabKey.Document, ChangeSummariesViewState(reviewed = reviewed).apply {
-        mode = ReviewSummariesMode.DOCUMENT
-    })
+    private val hierarchySummaries =
+        SummariesTab(
+            CanvasTabKey.Hierarchy,
+            ChangeSummariesViewState(reviewed = reviewed).apply {
+                mode = ReviewSummariesMode.HIERARCHY
+            },
+        )
+    private val documentSummaries =
+        SummariesTab(
+            CanvasTabKey.Document,
+            ChangeSummariesViewState(reviewed = reviewed).apply {
+                mode = ReviewSummariesMode.DOCUMENT
+            },
+        )
     private val fixedTabs = listOf(mainSummaries, hierarchySummaries, documentSummaries)
     private val searchTabs = mutableListOf<SummariesTab>()
     private var searchTabCount = 0
+
     private fun summaryTabs() = fixedTabs.filter { it.key in summaries?.pages.orEmpty() } + searchTabs
+
     private fun summaryTab(key: CanvasTabKey) = summaryTabs().firstOrNull { it.key == key }
+
     private fun version(tab: SummariesTab) = summarySession.versions.firstOrNull { it.id == tab.version }
+
     private fun reading(tab: SummariesTab): ReviewSummaries? = version(tab)?.summaries ?: summaries?.reading
+
     private fun storedSummaries(tab: SummariesTab): ReviewSummaries? = version(tab)?.summaries ?: summaries?.summaries
 
     /**
@@ -141,27 +177,35 @@ internal class SummariesCanvasCards(
      * mode changes, expanding, selecting and new summaries rebuild only this card, in place. A search tab shows the same
      * card with only the summaries its searches found related, and its queries as breadcrumbs.
      */
-    private fun summariesCard(tab: SummariesTab, original: SummariesCard): JPanel {
+    private fun summariesCard(
+        tab: SummariesTab,
+        original: SummariesCard,
+    ): JPanel {
         tab.diffPanel?.let(Disposer::dispose)
         tab.diffPanel = null
         val version = version(tab)
-        val snapshot = if (version == null) original.summarySnapshot.copy(summaries = original.reading)
-            else ReviewSummarySnapshot(version.summaries, running = version.running, canGenerate = false)
+        val snapshot =
+            if (version == null) {
+                original.summarySnapshot.copy(summaries = original.reading)
+            } else {
+                ReviewSummarySnapshot(version.summaries, running = version.running, canGenerate = false)
+            }
         val content = original.copy(summarySnapshot = snapshot)
         val summariesView = tab.view
         val summariesTrace = tab.trace
         val key = tab.key
         val tree = content.summaries.tree
-        val entryActions = summaryActions.contextSummaryActions?.takeIf { version == null }?.let { actions ->
-            fun isCurrent() = version(tab) == null && summaries?.summaries?.tree === tree
-            ContextSummaryActions(
-                { path, kind -> isCurrent() && actions.available(path, kind) },
-                { path, kind -> isCurrent() && actions.generate(path, kind) },
-                matchesDiff = { file -> isCurrent() && actions.matchesDiff(file) },
-                summary = { path, kind -> if (isCurrent()) actions.summary(path, kind) else null },
-                rootSummary = { files -> if (isCurrent()) actions.rootSummary(files) else null },
-            )
-        }
+        val entryActions =
+            summaryActions.contextSummaryActions?.takeIf { version == null }?.let { actions ->
+                fun isCurrent() = version(tab) == null && summaries?.summaries?.tree === tree
+                ContextSummaryActions(
+                    { path, kind -> isCurrent() && actions.available(path, kind) },
+                    { path, kind -> isCurrent() && actions.generate(path, kind) },
+                    matchesDiff = { file -> isCurrent() && actions.matchesDiff(file) },
+                    summary = { path, kind -> if (isCurrent()) actions.summary(path, kind) else null },
+                    rootSummary = { files -> if (isCurrent()) actions.rootSummary(files) else null },
+                )
+            }
         summariesView.update(tree)
         val hierarchy = summariesView.mode == ReviewSummariesMode.HIERARCHY
         val document = summariesView.mode == ReviewSummariesMode.DOCUMENT
@@ -171,175 +215,309 @@ internal class SummariesCanvasCards(
         if (explorer) summariesView.updateExplorer(content.summaries)
         val viewZoom = if (document) documentZoom else zoom
         val branchLevels = ChangeSummariesViewState.branchLevels(tree)
-        val width = when {
-            hierarchy -> cardWidth(HierarchyColumnsPanel.defaultWidth(branchLevels))
-            document -> DocumentColumnsPanel.defaultWidth(ChangeSummaryDocumentPanel.railDepth(tree, summariesView), viewZoom)
-            else -> cardWidth(SUMMARIES_WIDTH)
-        }
+        val width =
+            when {
+                hierarchy -> cardWidth(HierarchyColumnsPanel.defaultWidth(branchLevels))
+                document -> DocumentColumnsPanel.defaultWidth(ChangeSummaryDocumentPanel.railDepth(tree, summariesView), viewZoom)
+                else -> cardWidth(SUMMARIES_WIDTH)
+            }
         val compactControls = document || hierarchy
-        val header = JPanel(BorderLayout(scaled(8), 0)).apply {
-            name = "summaries-controls"
-            isOpaque = false
-            border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(JBColor.border()), JBUI.Borders.empty(6, 12, 6, 8))
-            add(JLabel(when (key) {
-                CanvasTabKey.Hierarchy, CanvasTabKey.Document -> title(key)
-                is CanvasTabKey.SummarySearch -> vocabulary.summariesTitle + " · Search"
-                else -> vocabulary.summariesTitle
-            }).apply {
-                font = scaledFont(JBFont.small()); foreground = UIUtil.getContextHelpForeground()
-                toolTipText = vocabulary.summariesTooltip
-                installReviewStatus(this, project, summariesStatus(content, vocabulary.noFiles))
-            }, BorderLayout.CENTER)
-            val summaries = content.summaries
-            val toggles = mutableListOf<JComponent>()
-            if (document) toggles += actions.zoomControls(key)
-            if (hierarchy) toggles += PillCheckBox(
-                if (vocabulary == ReviewVocabulary.CODE) "Show source" else "Show diffs",
-                "summaries-show-diffs", "Show file previews beside the hierarchy", tab.showHierarchyDiffs,
-            ).apply {
-                font = scaledFont(JBFont.small())
-                addActionListener { tab.showHierarchyDiffs = isSelected; refreshSummaries(tab) }
+        val header =
+            JPanel(BorderLayout(scaled(8), 0)).apply {
+                name = "summaries-controls"
+                isOpaque = false
+                border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(JBColor.border()), JBUI.Borders.empty(6, 12, 6, 8))
+                add(
+                    JLabel(
+                        when (key) {
+                            CanvasTabKey.Hierarchy, CanvasTabKey.Document -> title(key)
+                            is CanvasTabKey.SummarySearch -> vocabulary.summariesTitle + " · Search"
+                            else -> vocabulary.summariesTitle
+                        },
+                    ).apply {
+                        font = scaledFont(JBFont.small())
+                        foreground = UIUtil.getContextHelpForeground()
+                        toolTipText = vocabulary.summariesTooltip
+                        installReviewStatus(this, project, summariesStatus(content, vocabulary.noFiles))
+                    },
+                    BorderLayout.CENTER,
+                )
+                val summaries = content.summaries
+                val toggles = mutableListOf<JComponent>()
+                if (document) toggles += actions.zoomControls(key)
+                if (hierarchy) {
+                    toggles +=
+                        PillCheckBox(
+                            if (vocabulary == ReviewVocabulary.CODE) "Show source" else "Show diffs",
+                            "summaries-show-diffs",
+                            "Show file previews beside the hierarchy",
+                            tab.showHierarchyDiffs,
+                        ).apply {
+                            font = scaledFont(JBFont.small())
+                            addActionListener {
+                                tab.showHierarchyDiffs = isSelected
+                                refreshSummaries(tab)
+                            }
+                        }
+                }
+                if (splitMode) {
+                    toggles +=
+                        PillCheckBox(
+                            "Soft-wrap",
+                            "summaries-soft-wrap",
+                            "Wrap summaries to the available width and expand their tree rows to match",
+                            summariesView.softWrap,
+                        ).apply {
+                            font = scaledFont(JBFont.small())
+                            addActionListener {
+                                summariesView.softWrap = isSelected
+                                refreshSummaries(tab)
+                            }
+                        }
+                }
+                toggles +=
+                    PillCheckBox(
+                        "Tags cloud",
+                        "summaries-tags-cloud",
+                        "Size summary words by their importance in the child summaries or file source",
+                        summariesView.tagsCloud,
+                    ).apply {
+                        font = scaledFont(JBFont.small())
+                        addActionListener {
+                            summariesView.tagsCloud = isSelected
+                            refreshSummaries(tab)
+                        }
+                    }
+                if (compactControls) toggles += unviewedToggle(tab)
+                val views = mutableListOf<JComponent>()
+                if (branchLevels > 0 &&
+                    !explorer &&
+                    summariesView.mode != ReviewSummariesMode.TREE
+                ) {
+                    views += summaryLevels(tab, tree, branchLevels)
+                }
+                if (key == CanvasTabKey.Summaries || tab.search) {
+                    views +=
+                        viewSelector(
+                            "summaries-mode",
+                            summaryModes(tab),
+                            summariesView.mode,
+                            scaled(4),
+                            scaledFont(JBFont.small()),
+                            ::summaryModeLabel,
+                            ::summaryModeTooltip,
+                        ) {
+                            summariesView.mode = it
+                            tab.scroll = 0
+                            refreshSummaries(tab)
+                        }
+                }
+                val buttons = mutableListOf<JComponent>()
+                buttons +=
+                    PillButton(
+                        when {
+                            version != null -> "Regenerate original"
+                            summaries.total == 0 || summaries.count == 0 -> "Summarize"
+                            summaries.complete -> "Regenerate"
+                            else -> "Continue"
+                        },
+                        tooltip = if (summaries.complete) "Write every summary again (/summaries)" else vocabulary.summarizeTooltip,
+                        primary = true,
+                    ).apply {
+                        font = scaledFont(JBFont.small())
+                        isEnabled = content.canRun && summaries.total > 0 && !summaryGenerationRunning
+                        addActionListener { summaryActions.summarize() }
+                    }
+                buttons +=
+                    if (key is CanvasTabKey.SummaryPage) {
+                        InplaceButton(IconButton("Close ${title(key)}", AllIcons.Actions.Close, AllIcons.Actions.CloseHovered)) {
+                            summaryActions.removeSummaries(key)
+                        }.apply { cursor = Cursor.getDefaultCursor() }
+                    } else {
+                        InplaceButton(IconButton("Close search tab", AllIcons.Actions.Close, AllIcons.Actions.CloseHovered)) {
+                            closeSearchTab(tab)
+                        }.apply {
+                            name = "close-search-tab"
+                            cursor = Cursor.getDefaultCursor()
+                        }
+                    }
+                add(pillToolbarRow(toggles, views, buttons), BorderLayout.WEST)
+                if (compactControls) {
+                    add(
+                        summaryVersionRow(tab, original, includeVersions = false, includeUnviewed = false),
+                        BorderLayout.EAST,
+                    )
+                }
             }
-            if (splitMode) toggles += PillCheckBox(
-                "Soft-wrap", "summaries-soft-wrap",
-                "Wrap summaries to the available width and expand their tree rows to match", summariesView.softWrap,
-            ).apply {
-                font = scaledFont(JBFont.small())
-                addActionListener { summariesView.softWrap = isSelected; refreshSummaries(tab) }
-            }
-            toggles += PillCheckBox(
-                "Tags cloud", "summaries-tags-cloud",
-                "Size summary words by their importance in the child summaries or file source", summariesView.tagsCloud,
-            ).apply {
-                font = scaledFont(JBFont.small())
-                addActionListener { summariesView.tagsCloud = isSelected; refreshSummaries(tab) }
-            }
-            if (compactControls) toggles += unviewedToggle(tab)
-            val views = mutableListOf<JComponent>()
-            if (branchLevels > 0 && !explorer && summariesView.mode != ReviewSummariesMode.TREE) views += summaryLevels(tab, tree, branchLevels)
-            if (key == CanvasTabKey.Summaries || tab.search) views += viewSelector(
-                "summaries-mode", summaryModes(tab), summariesView.mode, scaled(4), scaledFont(JBFont.small()),
-                ::summaryModeLabel, ::summaryModeTooltip,
-            ) {
-                summariesView.mode = it; tab.scroll = 0; refreshSummaries(tab)
-            }
-            val buttons = mutableListOf<JComponent>()
-            buttons += PillButton(
-                when {
-                    version != null -> "Regenerate original"
-                    summaries.total == 0 || summaries.count == 0 -> "Summarize"
-                    summaries.complete -> "Regenerate"
-                    else -> "Continue"
+        val panelActions =
+            ChangeSummaryActions(
+                contextProject = project,
+                reviewDestinations = actions.reviewDestinations,
+                contextSources = tree.nodes.mapNotNull { it.file }.distinctBy { it.path },
+                toggle = { identity ->
+                    summariesView.toggle(identity)
+                    refreshSummaries(tab)
                 },
-                tooltip = if (summaries.complete) "Write every summary again (/summaries)" else vocabulary.summarizeTooltip,
-                primary = true,
-            ).apply {
-                font = scaledFont(JBFont.small())
-                isEnabled = content.canRun && summaries.total > 0 && !summaryGenerationRunning
-                addActionListener { summaryActions.summarize() }
-            }
-            buttons += if (key is CanvasTabKey.SummaryPage) {
-                InplaceButton(IconButton("Close ${title(key)}", AllIcons.Actions.Close, AllIcons.Actions.CloseHovered)) {
-                    summaryActions.removeSummaries(key)
-                }.apply { cursor = Cursor.getDefaultCursor() }
-            } else {
-                InplaceButton(IconButton("Close search tab", AllIcons.Actions.Close, AllIcons.Actions.CloseHovered)) {
-                    closeSearchTab(tab)
-                }.apply { name = "close-search-tab"; cursor = Cursor.getDefaultCursor() }
-            }
-            add(pillToolbarRow(toggles, views, buttons), BorderLayout.WEST)
-            if (compactControls) add(summaryVersionRow(tab, original, includeVersions = false, includeUnviewed = false), BorderLayout.EAST)
-        }
-        val panelActions = ChangeSummaryActions(
-            contextProject = project,
-            reviewDestinations = actions.reviewDestinations,
-            contextSources = tree.nodes.mapNotNull { it.file }.distinctBy { it.path },
-            toggle = { identity -> summariesView.toggle(identity); refreshSummaries(tab) },
-            refresh = { refreshSummaries(tab) },
-            select = { identity -> summariesView.select(identity); refreshSummaries(tab) },
-            openFile = open,
-            showDiffCard = sourceActions.showDiffCard,
-            openNode = openSummaryNode,
-            showNode = showSummaryNode,
-            openWholeFile = summaryActions.openWholeFile,
-            openDirectory = summaryActions.openDirectoryDiff?.let { open ->
-                val files = tree.nodes.mapNotNull { (it.file as? PatchSource)?.let { file -> file.path to file } }.toMap()
-                val navigate: (SummaryNode) -> Unit = { node -> open(node.files.mapNotNull(files::get)) }
-                navigate
-            },
-            openOnWall = summaryActions.openOnWall?.let { open ->
-                val files = tree.nodes.mapNotNull { it.file }.associateBy { it.path }
-                val navigate: (SummaryNode) -> Unit = { node -> open(node.files.mapNotNull(files::get), wallTitle(node)) }
-                navigate
-            },
-            openOnWallLabel = vocabulary.openOnWall,
-            openOnWallTooltip = vocabulary.openOnWallTooltip,
-            trace = summariesTrace::trace,
-            searchSelection = summariesTrace::searchSelection,
-            searchTab = { context: SummaryContext -> openSearchTab(tab, context) },
-            follow = summariesTrace::searchContext,
-            explain = summaryActions.explainNode,
-            toChat = summaryActions.chatNode?.let { chat -> { node -> chat(node, content.summaries) } },
-            inspect = project?.let { project ->
-                val sources = tree.nodes.mapNotNull { it.file }.associateBy { it.path }
-                val inspect: (SummaryNode) -> Unit = { node ->
-                    inspectReviewFiles(project, if (node.kind == SummaryKind.ROOT) vocabulary.rootName else node.path, node.files.mapNotNull(sources::get))
-                }
-                inspect
-            },
-            openOnCanvas = summaryActions.openOnCanvas ?: project?.let { project ->
-                val open: (SummaryNode) -> Unit = { node ->
-                    val path = node.file?.absolutePath?.replace('\\', '/')
-                    val file = path?.let { LocalFileSystem.getInstance().findFileByPath(it) }
-                    if (file != null && file.isValid && !file.isDirectory) openCanvasSession(project, file, node.lines?.first)
-                    else notifyWorkbench(project, "Open on canvas", "This file is not in the working tree, so it cannot be opened on a canvas.")
-                }
-                open
-            },
-            resummarize = { node: SummaryNode, recursive: Boolean -> resummarize(tab, node, recursive) }.takeIf { summaryActions.contextSummaries != null },
-            resummaryEnabled = content.canRun && !summaryGenerationRunning,
-            fillEntry = { node -> entryActions?.let { fillEntry(content, node, it) } },
-            contextSummaryActions = entryActions,
-            review = tab.review.presentation(content.summaries, actions.toggleReviewed),
-            summaryTree = tree,
-        )
+                refresh = { refreshSummaries(tab) },
+                select = { identity ->
+                    summariesView.select(identity)
+                    refreshSummaries(tab)
+                },
+                openFile = open,
+                showDiffCard = sourceActions.showDiffCard,
+                openNode = openSummaryNode,
+                showNode = showSummaryNode,
+                openWholeFile = summaryActions.openWholeFile,
+                openDirectory =
+                    summaryActions.openDirectoryDiff?.let { open ->
+                        val files = tree.nodes.mapNotNull { (it.file as? PatchSource)?.let { file -> file.path to file } }.toMap()
+                        val navigate: (SummaryNode) -> Unit = { node -> open(node.files.mapNotNull(files::get)) }
+                        navigate
+                    },
+                openOnWall =
+                    summaryActions.openOnWall?.let { open ->
+                        val files = tree.nodes.mapNotNull { it.file }.associateBy { it.path }
+                        val navigate: (SummaryNode) -> Unit = { node -> open(node.files.mapNotNull(files::get), wallTitle(node)) }
+                        navigate
+                    },
+                openOnWallLabel = vocabulary.openOnWall,
+                openOnWallTooltip = vocabulary.openOnWallTooltip,
+                trace = summariesTrace::trace,
+                searchSelection = summariesTrace::searchSelection,
+                searchTab = { context: SummaryContext -> openSearchTab(tab, context) },
+                follow = summariesTrace::searchContext,
+                explain = summaryActions.explainNode,
+                toChat = summaryActions.chatNode?.let { chat -> { node -> chat(node, content.summaries) } },
+                inspect =
+                    project?.let { project ->
+                        val sources = tree.nodes.mapNotNull { it.file }.associateBy { it.path }
+                        val inspect: (SummaryNode) -> Unit = { node ->
+                            inspectReviewFiles(
+                                project,
+                                if (node.kind ==
+                                    SummaryKind.ROOT
+                                ) {
+                                    vocabulary.rootName
+                                } else {
+                                    node.path
+                                },
+                                node.files.mapNotNull(sources::get),
+                            )
+                        }
+                        inspect
+                    },
+                openOnCanvas =
+                    summaryActions.openOnCanvas ?: project?.let { project ->
+                        val open: (SummaryNode) -> Unit = { node ->
+                            val path = node.file?.absolutePath?.replace('\\', '/')
+                            val file = path?.let { LocalFileSystem.getInstance().findFileByPath(it) }
+                            if (file != null && file.isValid && !file.isDirectory) {
+                                openCanvasSession(project, file, node.lines?.first)
+                            } else {
+                                notifyWorkbench(
+                                    project,
+                                    "Open on canvas",
+                                    "This file is not in the working tree, so it cannot be opened on a canvas.",
+                                )
+                            }
+                        }
+                        open
+                    },
+                resummarize =
+                    { node: SummaryNode, recursive: Boolean -> resummarize(tab, node, recursive) }.takeIf {
+                        summaryActions.contextSummaries !=
+                            null
+                    },
+                resummaryEnabled = content.canRun && !summaryGenerationRunning,
+                fillEntry = { node -> entryActions?.let { fillEntry(content, node, it) } },
+                contextSummaryActions = entryActions,
+                review = tab.review.presentation(content.summaries, actions.toggleReviewed),
+                summaryTree = tree,
+            )
         val inner = width - scaled(2 * PADDING + 4) - scaled(16)
         val split = if (splitMode) ChangeSummarySplitPanel(content, summariesView, zoom, panelActions, vocabulary, project) else null
-        val diff = if (diffMode) extension?.summaryDiffView(content, summariesView, zoom, panelActions)?.also { tab.diffPanel = it } else null
-        val card = JPanel(BorderLayout()).apply { background = UIUtil.getListBackground(); border = cardBorder(false) }
+        val diff =
+            if (diffMode) {
+                extension
+                    ?.summaryDiffView(
+                        content,
+                        summariesView,
+                        zoom,
+                        panelActions,
+                    )?.also { tab.diffPanel = it }
+            } else {
+                null
+            }
+        val card =
+            JPanel(BorderLayout()).apply {
+                background = UIUtil.getListBackground()
+                border = cardBorder(false)
+            }
         currentCards[key] = card
-        card.add(JPanel(BorderLayout()).apply {
-            isOpaque = false
-            add(header, BorderLayout.NORTH)
-            add(JPanel(VerticalLayout(0)).apply {
+        card.add(
+            JPanel(BorderLayout()).apply {
                 isOpaque = false
-                if (!compactControls) add(summaryVersionRow(tab, original))
-                else if (summarySession.versions.isNotEmpty() || version != null) add(pillToolbarRow(versionControls(tab, original)).apply {
-                    border = JBUI.Borders.empty(4, 12)
-                })
-                if (tab.search) add(searchRow(tab))
-                if (explorer) add(summaryExplorerNavigation(tab, tree))
-                if (split != null) add(JLabel(summariesStatus(content, vocabulary.noFiles) +
-                    " · Click a summary to read it. Double-click to ${if (vocabulary == ReviewVocabulary.DIFF) "open the diff" else "open the file"}. Drag the divider to resize.").apply {
-                    font = scaledFont(JBFont.small()); foreground = UIUtil.getContextHelpForeground()
-                    border = JBUI.Borders.empty(6, PADDING)
-                })
-            }, BorderLayout.SOUTH)
-        }, BorderLayout.NORTH)
+                add(header, BorderLayout.NORTH)
+                add(
+                    JPanel(VerticalLayout(0)).apply {
+                        isOpaque = false
+                        if (!compactControls) {
+                            add(summaryVersionRow(tab, original))
+                        } else if (summarySession.versions.isNotEmpty() || version != null) {
+                            add(
+                                pillToolbarRow(versionControls(tab, original)).apply {
+                                    border = JBUI.Borders.empty(4, 12)
+                                },
+                            )
+                        }
+                        if (tab.search) add(searchRow(tab))
+                        if (explorer) add(summaryExplorerNavigation(tab, tree))
+                        if (split != null) {
+                            add(
+                                JLabel(
+                                    summariesStatus(content, vocabulary.noFiles) +
+                                        " · Click a summary to read it. Double-click to ${if (vocabulary == ReviewVocabulary.DIFF) "open the diff" else "open the file"}. Drag the divider to resize.",
+                                ).apply {
+                                    font = scaledFont(JBFont.small())
+                                    foreground = UIUtil.getContextHelpForeground()
+                                    border = JBUI.Borders.empty(6, PADDING)
+                                },
+                            )
+                        }
+                    },
+                    BorderLayout.SOUTH,
+                )
+            },
+            BorderLayout.NORTH,
+        )
         if (diff != null) {
             card.add(diff.withTree(width, scaled(MAX_SUMMARIES_HEIGHT), tab.treeWidth) { tab.treeWidth = it }, BorderLayout.CENTER)
             return card
         }
-        val linkTree = if (summariesView.mode == ReviewSummariesMode.TREE)
-            ChangeSummaryTreePanel(content, summariesView, zoom, panelActions, project, vocabulary).also { tab.diffPanel = it } else null
+        val linkTree =
+            if (summariesView.mode == ReviewSummariesMode.TREE) {
+                ChangeSummaryTreePanel(content, summariesView, zoom, panelActions, project, vocabulary).also { tab.diffPanel = it }
+            } else {
+                null
+            }
         if (linkTree != null) {
             // Share the existing controls row; the path field takes the remaining header width.
             header.remove((header.layout as BorderLayout).getLayoutComponent(BorderLayout.CENTER))
-            header.add(linkTree.navigationControls(JBTextField(tab.navigatePath).apply {
-                this.document.addDocumentListener(object : DocumentAdapter() {
-                    override fun textChanged(e: DocumentEvent) { tab.navigatePath = text }
-                })
-            }, scaledFont(JBFont.small())), BorderLayout.CENTER)
+            header.add(
+                linkTree.navigationControls(
+                    JBTextField(tab.navigatePath).apply {
+                        this.document.addDocumentListener(
+                            object : DocumentAdapter() {
+                                override fun textChanged(e: DocumentEvent) {
+                                    tab.navigatePath = text
+                                }
+                            },
+                        )
+                    },
+                    scaledFont(JBFont.small()),
+                ),
+                BorderLayout.CENTER,
+            )
             tab.pendingNavigate?.let { path ->
                 // The panel needs its parent to scroll; a rebuild before then leaves the request to the next panel.
                 SwingUtilities.invokeLater {
@@ -350,197 +528,320 @@ internal class SummariesCanvasCards(
                 }
             }
         }
-        val body = if (linkTree != null) linkTree else if (split != null) split.summariesColumn else JPanel(BorderLayout()).apply {
-            isOpaque = false
-            border = JBUI.Borders.empty(10, PADDING, 12, PADDING)
-            add(when {
-                hierarchy -> ChangeSummaryHierarchyPanel(content, summariesView, inner, viewZoom, panelActions, vocabulary)
-                document -> ChangeSummaryDocumentPanel(content, summariesView, inner, viewZoom, panelActions, vocabulary, project)
-                else -> ChangeSummariesPanel(content, summariesView, inner, zoom, panelActions, vocabulary,
-                    browse = if (explorer) { identity ->
-                        summariesView.browse(identity, tree)
-                        tab.scroll = 0
-                        refreshSummaries(tab)
-                    } else null)
-            }, BorderLayout.CENTER)
-        }
+        val body =
+            if (linkTree != null) {
+                linkTree
+            } else if (split != null) {
+                split.summariesColumn
+            } else {
+                JPanel(BorderLayout()).apply {
+                    isOpaque = false
+                    border = JBUI.Borders.empty(10, PADDING, 12, PADDING)
+                    add(
+                        when {
+                            hierarchy -> ChangeSummaryHierarchyPanel(content, summariesView, inner, viewZoom, panelActions, vocabulary)
+                            document ->
+                                ChangeSummaryDocumentPanel(
+                                    content,
+                                    summariesView,
+                                    inner,
+                                    viewZoom,
+                                    panelActions,
+                                    vocabulary,
+                                    project,
+                                )
+                            else ->
+                                ChangeSummariesPanel(
+                                    content,
+                                    summariesView,
+                                    inner,
+                                    zoom,
+                                    panelActions,
+                                    vocabulary,
+                                    browse =
+                                        if (explorer) {
+                                            { identity ->
+                                                summariesView.browse(identity, tree)
+                                                tab.scroll = 0
+                                                refreshSummaries(tab)
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                )
+                        },
+                        BorderLayout.CENTER,
+                    )
+                }
+            }
         val maxBody = scaled(if (document) MAX_TOPICS_HEIGHT else MAX_SUMMARIES_HEIGHT)
-        val bodyScroll = object : JBScrollPane(body) {
-            override fun getPreferredSize(): Dimension = if (split != null && summariesView.softWrap)
-                Dimension(width, minOf(body.preferredSize.height + horizontalScrollBar.preferredSize.height, maxBody))
-            else super.getPreferredSize()
-        }.apply {
-            border = null; isOpaque = false; viewport.isOpaque = false
-            if (split != null) {
-                // One-line summaries usually outgrow the viewport; keep the sideways reading position across folding.
-                horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_ALWAYS
-                val restoreX = tab.scrollX
-                horizontalScrollBar.addAdjustmentListener { if (currentCards[key] === card) tab.scrollX = it.value }
-                SwingUtilities.invokeLater { if (currentCards[key] === card) horizontalScrollBar.value = restoreX }
+        val bodyScroll =
+            object : JBScrollPane(body) {
+                override fun getPreferredSize(): Dimension =
+                    if (split != null && summariesView.softWrap) {
+                        Dimension(width, minOf(body.preferredSize.height + horizontalScrollBar.preferredSize.height, maxBody))
+                    } else {
+                        super.getPreferredSize()
+                    }
+            }.apply {
+                border = null
+                isOpaque = false
+                viewport.isOpaque = false
+                if (split != null) {
+                    // One-line summaries usually outgrow the viewport; keep the sideways reading position across folding.
+                    horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_ALWAYS
+                    val restoreX = tab.scrollX
+                    horizontalScrollBar.addAdjustmentListener { if (currentCards[key] === card) tab.scrollX = it.value }
+                    SwingUtilities.invokeLater { if (currentCards[key] === card) horizontalScrollBar.value = restoreX }
+                }
+                // A deep hierarchy or document rail may scroll sideways; leave room for that scroll bar.
+                val sideways =
+                    if (split != null ||
+                        (hierarchy || document) &&
+                        body.preferredSize.width > width
+                    ) {
+                        horizontalScrollBar.preferredSize.height
+                    } else {
+                        0
+                    }
+                if (!hierarchy && !document && split == null) horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED
+                preferredSize = Dimension(width, minOf(body.preferredSize.height + sideways, maxBody))
+                verticalScrollBar.unitIncrement = scaled(16)
+                horizontalScrollBar.unitIncrement = scaled(16)
+                if (document) actions.installWheelZoom(key, this)
+                // The viewport has no size yet; restore the reading position after layout.
+                val restore = tab.scroll
+                verticalScrollBar.addAdjustmentListener { if (currentCards[key] === card) tab.scroll = it.value }
+                SwingUtilities.invokeLater {
+                    if (currentCards[key] !== card) return@invokeLater
+                    verticalScrollBar.value = restore
+                    // A jump to a traced summary scrolls its row into view once the rebuilt card is laid out.
+                    val target = summariesView.reveal ?: return@invokeLater
+                    summariesView.reveal = null
+                    card.validate()
+                    revealCanvasTrace(body, target)
+                }
             }
-            // A deep hierarchy or document rail may scroll sideways; leave room for that scroll bar.
-            val sideways = if (split != null || (hierarchy || document) && body.preferredSize.width > width) horizontalScrollBar.preferredSize.height else 0
-            if (!hierarchy && !document && split == null) horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED
-            preferredSize = Dimension(width, minOf(body.preferredSize.height + sideways, maxBody))
-            verticalScrollBar.unitIncrement = scaled(16)
-            horizontalScrollBar.unitIncrement = scaled(16)
-            if (document) actions.installWheelZoom(key, this)
-            // The viewport has no size yet; restore the reading position after layout.
-            val restore = tab.scroll
-            verticalScrollBar.addAdjustmentListener { if (currentCards[key] === card) tab.scroll = it.value }
-            SwingUtilities.invokeLater {
-                if (currentCards[key] !== card) return@invokeLater
-                verticalScrollBar.value = restore
-                // A jump to a traced summary scrolls its row into view once the rebuilt card is laid out.
-                val target = summariesView.reveal ?: return@invokeLater
-                summariesView.reveal = null
-                card.validate()
-                revealCanvasTrace(body, target)
-            }
-        }
         val hierarchyPanel = if (tab.showHierarchyDiffs) findHierarchyPanel(body) else null
-        val hierarchyReading = hierarchyPanel?.let {
-            HierarchyPreviewPanel(it, bodyScroll, project, tab.hierarchyPreviewPaths, { paths -> tab.hierarchyPreviewPaths = paths })
-                .also { preview -> tab.diffPanel = preview }
-        }
-        val readingArea = hierarchyReading ?: if (split != null) split.withTree(bodyScroll, width, tab.treeWidth, tab.treeScrollX,
-            rememberTreeWidth = { tab.treeWidth = it }, rememberTreeScrollX = { tab.treeScrollX = it }) else bodyScroll
+        val hierarchyReading =
+            hierarchyPanel?.let {
+                HierarchyPreviewPanel(it, bodyScroll, project, tab.hierarchyPreviewPaths, { paths -> tab.hierarchyPreviewPaths = paths })
+                    .also { preview -> tab.diffPanel = preview }
+            }
+        val readingArea =
+            hierarchyReading ?: if (split != null) {
+                split.withTree(
+                    bodyScroll,
+                    width,
+                    tab.treeWidth,
+                    tab.treeScrollX,
+                    rememberTreeWidth = { tab.treeWidth = it },
+                    rememberTreeScrollX = { tab.treeScrollX = it },
+                )
+            } else {
+                bodyScroll
+            }
         card.add(readingArea, BorderLayout.CENTER)
         return card
     }
 
-    private fun unviewedToggle(tab: SummariesTab): JCheckBox = PillCheckBox(
-        "Show only unviewed", "summaries-show-only-unviewed", "Show only unviewed files and their folders", tab.view.showOnlyUnviewed,
-    ).apply {
-        font = scaledFont(JBFont.small())
-        addActionListener { tab.view.showOnlyUnviewed = isSelected; refreshSummaries(tab) }
-    }
+    private fun unviewedToggle(tab: SummariesTab): JCheckBox =
+        PillCheckBox(
+            "Show only unviewed",
+            "summaries-show-only-unviewed",
+            "Show only unviewed files and their folders",
+            tab.view.showOnlyUnviewed,
+        ).apply {
+            font = scaledFont(JBFont.small())
+            addActionListener {
+                tab.view.showOnlyUnviewed = isSelected
+                refreshSummaries(tab)
+            }
+        }
 
-    private fun summaryVersionRow(tab: SummariesTab, content: SummariesCard, includeVersions: Boolean = true, includeUnviewed: Boolean = true): JComponent {
+    private fun summaryVersionRow(
+        tab: SummariesTab,
+        content: SummariesCard,
+        includeVersions: Boolean = true,
+        includeUnviewed: Boolean = true,
+    ): JComponent {
         // Versions are rare; their controls appear only once one exists or this tab reads one.
-        val versions = if (includeVersions && (summarySession.versions.isNotEmpty() || version(tab) != null)) versionControls(tab, content)
-            else emptyList()
+        val versions =
+            if (includeVersions && (summarySession.versions.isNotEmpty() || version(tab) != null)) {
+                versionControls(tab, content)
+            } else {
+                emptyList()
+            }
         val request = contextSummaryRequest(tab)
         val search = mutableListOf<JComponent>()
-        search += tab.searchField.apply {
-            preferredSize = Dimension(scaled(260), preferredSize.height)
-            if (text != tab.view.fuzzy) text = tab.view.fuzzy
-        }
+        search +=
+            tab.searchField.apply {
+                preferredSize = Dimension(scaled(260), preferredSize.height)
+                if (text != tab.view.fuzzy) text = tab.view.fuzzy
+            }
         if (includeUnviewed) search += unviewedToggle(tab)
-        val buttons = listOf<JComponent>(
-            PillButton(
-                "Resummarize with context", "resummarize-with-context",
-                request?.let { "Rewrite only related summaries in the context of “${it.query}”, keeping a separate version" }
-                    ?: "Search related summaries to choose a query and the summaries to rewrite",
-            ).apply {
-                font = scaledFont(JBFont.small())
-                isEnabled = summaryActions.contextSummaries != null && content.canRun && request != null &&
-                    !summaryGenerationRunning
-                addActionListener { startContextSummaries(tab) }
-            },
-            PillButton(
-                "Cancel search", "summaries-cancel-search",
-                "Cancel the current search and clear highlights, selected words and all filters in this tab",
-            ).apply {
-                font = scaledFont(JBFont.small())
-                addActionListener { cancelSearch(tab) }
-            },
-        )
+        val buttons =
+            listOf<JComponent>(
+                PillButton(
+                    "Resummarize with context",
+                    "resummarize-with-context",
+                    request?.let { "Rewrite only related summaries in the context of “${it.query}”, keeping a separate version" }
+                        ?: "Search related summaries to choose a query and the summaries to rewrite",
+                ).apply {
+                    font = scaledFont(JBFont.small())
+                    isEnabled = summaryActions.contextSummaries != null &&
+                        content.canRun &&
+                        request != null &&
+                        !summaryGenerationRunning
+                    addActionListener { startContextSummaries(tab) }
+                },
+                PillButton(
+                    "Cancel search",
+                    "summaries-cancel-search",
+                    "Cancel the current search and clear highlights, selected words and all filters in this tab",
+                ).apply {
+                    font = scaledFont(JBFont.small())
+                    addActionListener { cancelSearch(tab) }
+                },
+            )
         return pillToolbarRow(versions, search, buttons).apply {
             border = if (includeVersions) JBUI.Borders.empty(4, 12) else JBUI.Borders.empty()
         }
     }
 
-    private fun versionControls(tab: SummariesTab, content: SummariesCard): List<JComponent> {
+    private fun versionControls(
+        tab: SummariesTab,
+        content: SummariesCard,
+    ): List<JComponent> {
         val controls = mutableListOf<JComponent>()
-        controls += PillComboBox<Any>(listOf<Any>("Original") + summarySession.versions, name = "summaries-version", prefix = "Version").apply {
-            font = scaledFont(JBFont.small())
-            selectedItem = version(tab) ?: "Original"
-            val selected = version(tab)
-            toolTipText = selected?.request?.query ?: "The ordinary summaries, without query context"
-            preferredSize = Dimension(scaled(250), preferredSize.height)
-            addActionListener {
-                tab.trace.stop()
-                tab.version = (selectedItem as? ContextSummaryVersion)?.id
-                reading(tab)?.let { tab.trace.retain(it) }
-                refreshSummaries(tab)
-            }
-        }
-        controls += PillButton("Delete version", "delete-summary-version").apply {
-            font = scaledFont(JBFont.small())
-            isEnabled = version(tab) != null || summaryActions.deleteOriginalSummaries != null && content.summaries.count > 0
-            addActionListener {
+        controls +=
+            PillComboBox<Any>(listOf<Any>("Original") + summarySession.versions, name = "summaries-version", prefix = "Version").apply {
+                font = scaledFont(JBFont.small())
+                selectedItem = version(tab) ?: "Original"
                 val selected = version(tab)
-                if (selected == null) summaryActions.deleteOriginalSummaries?.invoke()
-                else {
-                    summarySession.delete(selected)
-                    summaryTabs().filter { it.version == selected.id }.forEach {
-                        it.trace.stop()
-                        it.version = null
-                        reading(it)?.let(it.trace::retain)
-                    }
+                toolTipText = selected?.request?.query ?: "The ordinary summaries, without query context"
+                preferredSize = Dimension(scaled(250), preferredSize.height)
+                addActionListener {
+                    tab.trace.stop()
+                    tab.version = (selectedItem as? ContextSummaryVersion)?.id
+                    reading(tab)?.let { tab.trace.retain(it) }
+                    refreshSummaries(tab)
                 }
-                summaryTabs().forEach { refreshSummaries(it) }
-                actions.refreshTopics()
             }
-        }
+        controls +=
+            PillButton("Delete version", "delete-summary-version").apply {
+                font = scaledFont(JBFont.small())
+                isEnabled = version(tab) != null || summaryActions.deleteOriginalSummaries != null && content.summaries.count > 0
+                addActionListener {
+                    val selected = version(tab)
+                    if (selected == null) {
+                        summaryActions.deleteOriginalSummaries?.invoke()
+                    } else {
+                        summarySession.delete(selected)
+                        summaryTabs().filter { it.version == selected.id }.forEach {
+                            it.trace.stop()
+                            it.version = null
+                            reading(it)?.let(it.trace::retain)
+                        }
+                    }
+                    summaryTabs().forEach { refreshSummaries(it) }
+                    actions.refreshTopics()
+                }
+            }
         version(tab)?.let { selected ->
             val count = selected.request.nodeIds.count { selected.summaries.text(it) != null }
-            controls += JLabel(selected.error ?: if (selected.running) "Resummarizing… $count of ${selected.request.nodeIds.size} summaries"
-                else "$count of ${selected.request.nodeIds.size} summaries rewritten").apply {
-                name = "summary-version-status"
-                font = scaledFont(JBFont.small())
-                foreground = UIUtil.getContextHelpForeground()
-                toolTipText = text
-            }
+            controls +=
+                JLabel(
+                    selected.error ?: if (selected.running) {
+                        "Resummarizing… $count of ${selected.request.nodeIds.size} summaries"
+                    } else {
+                        "$count of ${selected.request.nodeIds.size} summaries rewritten"
+                    },
+                ).apply {
+                    name = "summary-version-status"
+                    font = scaledFont(JBFont.small())
+                    foreground = UIUtil.getContextHelpForeground()
+                    toolTipText = text
+                }
         }
         return controls
     }
 
     /** Page navigation stays above the scrolling summaries, independently of search breadcrumbs. */
-    private fun summaryExplorerNavigation(tab: SummariesTab, tree: ReviewSummaryTree): JComponent =
+    private fun summaryExplorerNavigation(
+        tab: SummariesTab,
+        tree: ReviewSummaryTree,
+    ): JComponent =
         JPanel(BorderLayout(scaled(8), 0)).apply {
             name = "summary-explorer-navigation"
             isOpaque = false
             border = JBUI.Borders.empty(6, PADDING)
             val path = tab.view.explorerBreadcrumbs(tree)
-            fun refresh() { tab.scroll = 0; refreshSummaries(tab) }
-            add(JButton("Back", AllIcons.Actions.Back).apply {
-                name = "summary-explorer-back"
-                font = scaledFont(JBFont.small())
-                isEnabled = path.isNotEmpty()
-                addActionListener { tab.view.explorerBack(); refresh() }
-            }, BorderLayout.WEST)
-            val crumbs = JPanel(FlowLayout(FlowLayout.LEFT, scaled(4), 0)).apply {
-                isOpaque = false
-                fun crumb(title: String, identity: String?, current: Boolean) {
-                    add(ActionLink(title) { tab.view.browse(identity, tree); refresh() }.apply {
-                        name = "summary-explorer-crumb:${identity ?: "overview"}"
-                        font = scaledFont(JBFont.small())
-                        isEnabled = !current
-                        toolTipText = identity?.let { id -> path.firstOrNull { it.identity == id }?.location }
-                    })
-                }
-                crumb("Overview", null, path.isEmpty())
-                path.forEachIndexed { index, node ->
-                    add(JLabel("›").apply { foreground = UIUtil.getContextHelpForeground() })
-                    crumb(tree.shownLabel(node), node.identity, index == path.lastIndex)
-                }
+
+            fun refresh() {
+                tab.scroll = 0
+                refreshSummaries(tab)
             }
-            add(JBScrollPane(crumbs).apply {
-                border = null
-                isOpaque = false
-                viewport.isOpaque = false
-                verticalScrollBarPolicy = ScrollPaneConstants.VERTICAL_SCROLLBAR_NEVER
-                horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED
-                preferredSize = Dimension(1, crumbs.preferredSize.height + horizontalScrollBar.preferredSize.height)
-            }, BorderLayout.CENTER)
+            add(
+                JButton("Back", AllIcons.Actions.Back).apply {
+                    name = "summary-explorer-back"
+                    font = scaledFont(JBFont.small())
+                    isEnabled = path.isNotEmpty()
+                    addActionListener {
+                        tab.view.explorerBack()
+                        refresh()
+                    }
+                },
+                BorderLayout.WEST,
+            )
+            val crumbs =
+                JPanel(FlowLayout(FlowLayout.LEFT, scaled(4), 0)).apply {
+                    isOpaque = false
+
+                    fun crumb(
+                        title: String,
+                        identity: String?,
+                        current: Boolean,
+                    ) {
+                        add(
+                            ActionLink(title) {
+                                tab.view.browse(identity, tree)
+                                refresh()
+                            }.apply {
+                                name = "summary-explorer-crumb:${identity ?: "overview"}"
+                                font = scaledFont(JBFont.small())
+                                isEnabled = !current
+                                toolTipText = identity?.let { id -> path.firstOrNull { it.identity == id }?.location }
+                            },
+                        )
+                    }
+                    crumb("Overview", null, path.isEmpty())
+                    path.forEachIndexed { index, node ->
+                        add(JLabel("›").apply { foreground = UIUtil.getContextHelpForeground() })
+                        crumb(tree.shownLabel(node), node.identity, index == path.lastIndex)
+                    }
+                }
+            add(
+                JBScrollPane(crumbs).apply {
+                    border = null
+                    isOpaque = false
+                    viewport.isOpaque = false
+                    verticalScrollBarPolicy = ScrollPaneConstants.VERTICAL_SCROLLBAR_NEVER
+                    horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED
+                    preferredSize = Dimension(1, crumbs.preferredSize.height + horizontalScrollBar.preferredSize.height)
+                },
+                BorderLayout.CENTER,
+            )
         }
 
     private val canStartVersion get() =
         summaryActions.contextSummaries != null && summaries?.canRun == true && !summaryGenerationRunning
 
-    private fun resummarize(tab: SummariesTab, node: SummaryNode, recursive: Boolean) {
+    private fun resummarize(
+        tab: SummariesTab,
+        node: SummaryNode,
+        recursive: Boolean,
+    ) {
         if (!canStartVersion) return
         val current = storedSummaries(tab) ?: return
         val selected = tab.version
@@ -552,8 +853,11 @@ internal class SummariesCanvasCards(
         startVersion(tab, current, resummaryRequest(current, target, recursive, instructions))
     }
 
-    private fun fillEntry(card: SummariesCard, node: SummaryNode, actions: ContextSummaryActions): SummaryEntryFill? =
-        summaryEntryFill(card.summarySnapshot, node, actions)
+    private fun fillEntry(
+        card: SummariesCard,
+        node: SummaryNode,
+        actions: ContextSummaryActions,
+    ): SummaryEntryFill? = summaryEntryFill(card.summarySnapshot, node, actions)
 
     private fun startContextSummaries(tab: SummariesTab) {
         val current = storedSummaries(tab) ?: return
@@ -563,11 +867,14 @@ internal class SummariesCanvasCards(
     }
 
     /** Launches [request] from [current], the snapshot its node IDs were derived from. */
-    private fun startVersion(tab: SummariesTab, current: ReviewSummaries, request: ContextSummaryRequest) =
-        summarySession.startVersion(current, request) { version ->
-            tab.trace.stop()
-            tab.version = version.id
-        }
+    private fun startVersion(
+        tab: SummariesTab,
+        current: ReviewSummaries,
+        request: ContextSummaryRequest,
+    ) = summarySession.startVersion(current, request) { version ->
+        tab.trace.stop()
+        tab.version = version.id
+    }
 
     private fun contextSummaryRequest(tab: SummariesTab): ContextSummaryRequest? =
         reading(tab)?.let(tab.view::resummaryRequest) ?: version(tab)?.request?.takeIf { it.nodeIds.isNotEmpty() }
@@ -576,26 +883,49 @@ internal class SummariesCanvasCards(
      * A search tab's queries as breadcrumbs, each going back to the summaries left after it. The typed filter stays out
      * of the breadcrumbs: the search field itself shows it.
      */
-    private fun searchRow(tab: SummariesTab): JComponent = JPanel(BorderLayout(scaled(8), 0)).apply {
-        isOpaque = false
-        border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(JBColor.border()), JBUI.Borders.empty(4, 12, 4, 8))
-        add(JPanel(FlowLayout(FlowLayout.LEFT, scaled(4), 0)).apply {
-            name = "summaries-breadcrumbs"
+    private fun searchRow(tab: SummariesTab): JComponent =
+        JPanel(BorderLayout(scaled(8), 0)).apply {
             isOpaque = false
-            if (!tab.search) return@apply
-            val crumbs = tab.view.crumbs
-            fun separator() = add(JLabel("›").apply { font = scaledFont(JBFont.small()); foreground = UIUtil.getContextHelpForeground() })
-            fun crumb(text: String, index: Int, current: Boolean, tooltip: String) = add(
-                if (current) JLabel(text).apply { font = scaledFont(JBFont.small().asBold()) }
-                else ActionLink(text) { backTo(tab, index) }.apply { font = scaledFont(JBFont.small()) }
-            ).also { it.name = "summaries-crumb:$index"; (it as JComponent).toolTipText = tooltip }
-            crumb("Summaries", 0, crumbs.isEmpty(), "Every summary")
-            crumbs.forEachIndexed { index, it ->
-                separator()
-                crumb("“${it.query}”", index + 1, index == crumbs.lastIndex, "Summaries related to “${it.query}”")
-            }
-        }, BorderLayout.CENTER)
-    }
+            border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(JBColor.border()), JBUI.Borders.empty(4, 12, 4, 8))
+            add(
+                JPanel(FlowLayout(FlowLayout.LEFT, scaled(4), 0)).apply {
+                    name = "summaries-breadcrumbs"
+                    isOpaque = false
+                    if (!tab.search) return@apply
+                    val crumbs = tab.view.crumbs
+
+                    fun separator() =
+                        add(
+                            JLabel("›").apply {
+                                font = scaledFont(JBFont.small())
+                                foreground = UIUtil.getContextHelpForeground()
+                            },
+                        )
+
+                    fun crumb(
+                        text: String,
+                        index: Int,
+                        current: Boolean,
+                        tooltip: String,
+                    ) = add(
+                        if (current) {
+                            JLabel(text).apply { font = scaledFont(JBFont.small().asBold()) }
+                        } else {
+                            ActionLink(text) { backTo(tab, index) }.apply { font = scaledFont(JBFont.small()) }
+                        },
+                    ).also {
+                        it.name = "summaries-crumb:$index"
+                        (it as JComponent).toolTipText = tooltip
+                    }
+                    crumb("Summaries", 0, crumbs.isEmpty(), "Every summary")
+                    crumbs.forEachIndexed { index, it ->
+                        separator()
+                        crumb("“${it.query}”", index + 1, index == crumbs.lastIndex, "Summaries related to “${it.query}”")
+                    }
+                },
+                BorderLayout.CENTER,
+            )
+        }
 
     private fun cancelSearch(tab: SummariesTab) {
         tab.trace.clear()
@@ -605,7 +935,10 @@ internal class SummariesCanvasCards(
     }
 
     /** Opens a search tab that starts from [from]'s view and searches, and searches [context] there. */
-    private fun openSearchTab(from: SummariesTab, context: SummaryContext) {
+    private fun openSearchTab(
+        from: SummariesTab,
+        context: SummaryContext,
+    ) {
         val content = summaries ?: return
         val tab = SummariesTab(CanvasTabKey.SummarySearch(++searchTabCount), from.view.fork(), search = true)
         tab.version = from.version
@@ -628,7 +961,10 @@ internal class SummariesCanvasCards(
     }
 
     /** Goes back to the summaries left after the first [count] searches of a search tab; zero shows every summary. */
-    private fun backTo(tab: SummariesTab, count: Int) {
+    private fun backTo(
+        tab: SummariesTab,
+        count: Int,
+    ) {
         tab.trace.clear()
         tab.view.backTo(count)
         refreshSummaries(tab)
@@ -650,33 +986,41 @@ internal class SummariesCanvasCards(
         refreshSummaries(mainSummaries)
     }
 
-    private fun summaryModes(tab: SummariesTab) = ReviewSummariesMode.entries.filter { mode ->
-        (tab.search || (mode != ReviewSummariesMode.HIERARCHY && mode != ReviewSummariesMode.DOCUMENT)) &&
-            (mode != ReviewSummariesMode.DIFF || vocabulary == ReviewVocabulary.DIFF)
-    }
+    private fun summaryModes(tab: SummariesTab) =
+        ReviewSummariesMode.entries.filter { mode ->
+            (tab.search || (mode != ReviewSummariesMode.HIERARCHY && mode != ReviewSummariesMode.DOCUMENT)) &&
+                (mode != ReviewSummariesMode.DIFF || vocabulary == ReviewVocabulary.DIFF)
+        }
 
-    private fun summaryModeLabel(mode: ReviewSummariesMode) = when (mode) {
-        ReviewSummariesMode.OUTLINE -> "Outline"
-        ReviewSummariesMode.HIERARCHY -> "Hierarchy"
-        ReviewSummariesMode.DOCUMENT -> "Document"
-        ReviewSummariesMode.EXPLORER -> "Explorer"
-        ReviewSummariesMode.SPLIT -> "Split"
-        ReviewSummariesMode.TREE -> "Tree"
-        ReviewSummariesMode.DIFF -> "Diff"
-    }
+    private fun summaryModeLabel(mode: ReviewSummariesMode) =
+        when (mode) {
+            ReviewSummariesMode.OUTLINE -> "Outline"
+            ReviewSummariesMode.HIERARCHY -> "Hierarchy"
+            ReviewSummariesMode.DOCUMENT -> "Document"
+            ReviewSummariesMode.EXPLORER -> "Explorer"
+            ReviewSummariesMode.SPLIT -> "Split"
+            ReviewSummariesMode.TREE -> "Tree"
+            ReviewSummariesMode.DIFF -> "Diff"
+        }
 
-    private fun summaryModeTooltip(mode: ReviewSummariesMode) = when (mode) {
-        ReviewSummariesMode.OUTLINE -> vocabulary.summariesOutlineTooltip
-        ReviewSummariesMode.HIERARCHY -> "Folders broad to specific, left to right, with each file's summary"
-        ReviewSummariesMode.DOCUMENT -> "Every file in folder order, with its summary and file and folder cards"
-        ReviewSummariesMode.EXPLORER -> "Browse one level of summaries at a time, with Back and breadcrumbs"
-        ReviewSummariesMode.SPLIT -> "The file tree beside aligned summaries; hover a row to match it with its summary"
-        ReviewSummariesMode.TREE -> "Follow linked summary parts from left to right; fold branches and unfold file diffs"
-        ReviewSummariesMode.DIFF -> "The selected file, or every file in the selected folder, in the IDE’s native diff viewer beside a navigable file tree"
-    }
+    private fun summaryModeTooltip(mode: ReviewSummariesMode) =
+        when (mode) {
+            ReviewSummariesMode.OUTLINE -> vocabulary.summariesOutlineTooltip
+            ReviewSummariesMode.HIERARCHY -> "Folders broad to specific, left to right, with each file's summary"
+            ReviewSummariesMode.DOCUMENT -> "Every file in folder order, with its summary and file and folder cards"
+            ReviewSummariesMode.EXPLORER -> "Browse one level of summaries at a time, with Back and breadcrumbs"
+            ReviewSummariesMode.SPLIT -> "The file tree beside aligned summaries; hover a row to match it with its summary"
+            ReviewSummariesMode.TREE -> "Follow linked summary parts from left to right; fold branches and unfold file diffs"
+            ReviewSummariesMode.DIFF ->
+                "The selected file, or every file in the selected folder, in the IDE’s native diff viewer beside a navigable file tree"
+        }
 
     /** Open folders through the picked 1-based level and fold deeper folders. */
-    private fun summaryLevels(tab: SummariesTab, tree: ReviewSummaryTree, levels: Int): JComponent {
+    private fun summaryLevels(
+        tab: SummariesTab,
+        tree: ReviewSummaryTree,
+        levels: Int,
+    ): JComponent {
         val summariesView = tab.view
         return PillComboBox((1..levels).toList(), name = "summary-level-selector", prefix = "Level").apply {
             font = scaledFont(JBFont.small())
@@ -709,15 +1053,26 @@ internal class SummariesCanvasCards(
         }
     }
 
-    fun buildCards(): List<Pair<CanvasTabKey, JPanel>> = summaries?.let { content ->
-        summaryTabs().map { it.key to summariesCard(it, content) }
-    }.orEmpty()
+    fun buildCards(): List<Pair<CanvasTabKey, JPanel>> =
+        summaries
+            ?.let { content ->
+                summaryTabs().map { it.key to summariesCard(it, content) }
+            }.orEmpty()
 
     fun tabKeys(): List<CanvasTabKey> = summaryTabs().map { it.key }
 
     fun card(key: CanvasTabKey): JPanel? = summaryTab(key)?.let { tab -> summaries?.let { summariesCard(tab, it) } }
-    fun scrollTo(key: CanvasTabKey, y: Int) { summaryTab(key)?.scroll = y }
-    fun refreshAll() { summaryTabs().forEach { refreshSummaries(it) } }
+
+    fun scrollTo(
+        key: CanvasTabKey,
+        y: Int,
+    ) {
+        summaryTab(key)?.scroll = y
+    }
+
+    fun refreshAll() {
+        summaryTabs().forEach { refreshSummaries(it) }
+    }
 
     fun rebuildAndReplace(key: CanvasTabKey) {
         val tab = summaryTab(key) ?: return
@@ -728,33 +1083,42 @@ internal class SummariesCanvasCards(
     }
 
     fun generationChanged(version: ContextSummaryVersion?) {
-        if (version == null) refreshAll()
-        else summaryTabs().filter { it.version == version.id }.forEach {
-            it.trace.retain(version.summaries)
-            refreshSummaries(it)
+        if (version == null) {
+            refreshAll()
+        } else {
+            summaryTabs().filter { it.version == version.id }.forEach {
+                it.trace.retain(version.summaries)
+                refreshSummaries(it)
+            }
         }
     }
 
     fun syncReview() {
         summaryTabs().forEach { tab ->
             summaries?.summaries?.let(tab.review::sync)
-            if (tab.view.showOnlyUnviewed) refreshSummaries(tab)
-            else actions.restyleReview(tab.key)
+            if (tab.view.showOnlyUnviewed) {
+                refreshSummaries(tab)
+            } else {
+                actions.restyleReview(tab.key)
+            }
         }
     }
 
-    fun title(key: CanvasTabKey): String = when (key) {
-        CanvasTabKey.Summaries -> "Summaries"
-        CanvasTabKey.Hierarchy -> "Hierarchy"
-        CanvasTabKey.Document -> "Document"
-        else -> summaryTab(key)?.let(::searchPath)?.lastOrNull()?.let {
-            "Search · " + if (it.length > 32) it.take(31) + "…" else it
-        } ?: "Search"
-    }
+    fun title(key: CanvasTabKey): String =
+        when (key) {
+            CanvasTabKey.Summaries -> "Summaries"
+            CanvasTabKey.Hierarchy -> "Hierarchy"
+            CanvasTabKey.Document -> "Document"
+            else ->
+                summaryTab(key)?.let(::searchPath)?.lastOrNull()?.let {
+                    "Search · " + if (it.length > 32) it.take(31) + "…" else it
+                } ?: "Search"
+        }
 
-    fun tooltip(key: CanvasTabKey): String? = summaryTab(key)?.takeIf { it.search }?.let { tab ->
-        (listOf("Summaries") + searchPath(tab).map { "“$it”" }).joinToString(" › ")
-    }
+    fun tooltip(key: CanvasTabKey): String? =
+        summaryTab(key)?.takeIf { it.search }?.let { tab ->
+            (listOf("Summaries") + searchPath(tab).map { "“$it”" }).joinToString(" › ")
+        }
 
     private fun searchPath(tab: SummariesTab): List<String> = tab.view.crumbs.map { it.query }
 
@@ -775,10 +1139,16 @@ internal class SummariesCanvasCards(
     }
 
     private fun cardWidth(default: Int) = scaled(default)
+
     private fun cardBorder(highlighted: Boolean) =
-        if (highlighted) JBUI.Borders.customLine(JBUI.CurrentTheme.Focus.focusColor(), 2)
-        else JBUI.Borders.compound(JBUI.Borders.customLine(JBColor.border(), 1), JBUI.Borders.empty(1))
+        if (highlighted) {
+            JBUI.Borders.customLine(JBUI.CurrentTheme.Focus.focusColor(), 2)
+        } else {
+            JBUI.Borders.compound(JBUI.Borders.customLine(JBColor.border(), 1), JBUI.Borders.empty(1))
+        }
+
     private fun scaled(value: Int) = zoomScaled(value, zoom)
+
     private fun scaledFont(font: java.awt.Font) = font.zoomed(zoom)
 
     private companion object {

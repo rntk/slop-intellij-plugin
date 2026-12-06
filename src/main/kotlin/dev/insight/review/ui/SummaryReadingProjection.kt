@@ -22,33 +22,46 @@ internal class SummaryReadingProjection(
     }
 
     private fun shows(node: SummaryNode) = shown?.contains(node.identity) ?: true
+
     private fun visibleChildren(node: SummaryNode) = tree.shownChildren(node).filter(::shows)
 
     val fileNodes = tree.fileNodes.filter { it.file != null && shows(it) }
 
-    private inner class Branch(val node: SummaryNode) {
+    private inner class Branch(
+        val node: SummaryNode,
+    ) {
         val children: List<Branch> by lazy {
-            if (isFolderBranch(node) && state.isOpen(node, summaries))
+            if (isFolderBranch(node) && state.isOpen(node, summaries)) {
                 visibleChildren(node).map { Branch(it) }
-            else emptyList()
+            } else {
+                emptyList()
+            }
         }
 
-        fun readingOrder(): Sequence<SummaryNode> = sequence {
-            yield(node)
-            for (child in children) yieldAll(child.readingOrder())
-        }
+        fun readingOrder(): Sequence<SummaryNode> =
+            sequence {
+                yield(node)
+                for (child in children) yieldAll(child.readingOrder())
+            }
     }
 
     fun hierarchy(): SummaryHierarchyPage {
-        val scope = listOf(tree.root.identity, state.selectedLevel, state.fuzzy.trim(), state.showOnlyUnviewed,
-            state.crumbs.lastOrNull()?.let { it.identity to it.query })
+        val scope =
+            listOf(
+                tree.root.identity,
+                state.selectedLevel,
+                state.fuzzy.trim(),
+                state.showOnlyUnviewed,
+                state.crumbs.lastOrNull()?.let { it.identity to it.query },
+            )
         var rowsLeft = state.rowBudget(scope)
         if (summaries.total == 0 || !shows(tree.root)) return SummaryHierarchyPage(null, null)
 
         val root = Branch(tree.root)
-        val revealed = state.reveal?.let { target ->
-            root.readingOrder().indexOfFirst { it.identity == target }.takeIf { it >= 0 }
-        }
+        val revealed =
+            state.reveal?.let { target ->
+                root.readingOrder().indexOfFirst { it.identity == target }.takeIf { it >= 0 }
+            }
         if (revealed != null) {
             state.ensureRows(revealed + 1)
             rowsLeft = state.rowBudget(scope)
@@ -68,9 +81,10 @@ internal class SummaryReadingProjection(
 
     fun document(): SummaryDocumentPage {
         val indexByPath = fileNodes.withIndex().associate { (index, node) -> node.path to index }
-        val revealed = tree.byIdentity(state.reveal)?.let { node ->
-            node.files.mapNotNull(indexByPath::get).minOrNull() ?: indexByPath[node.path]
-        }
+        val revealed =
+            tree.byIdentity(state.reveal)?.let { node ->
+                node.files.mapNotNull(indexByPath::get).minOrNull() ?: indexByPath[node.path]
+            }
         val limit = documentPage(state.documentFiles, revealed)
         state.documentFiles = limit
         val loaded = minOf(limit, fileNodes.size)
@@ -78,7 +92,11 @@ internal class SummaryReadingProjection(
         val depth = documentRailDepth(tree, folderDepth)
         val rail = mutableListOf<SummaryRailEntry>()
 
-        fun collect(node: SummaryNode, level: Int, family: String?) {
+        fun collect(
+            node: SummaryNode,
+            level: Int,
+            family: String?,
+        ) {
             if (!isFolderBranch(node) || level >= folderDepth || !shows(node)) return
             val shownFiles = node.files.mapNotNull(indexByPath::get)
             val first = shownFiles.minOrNull() ?: return
@@ -88,17 +106,23 @@ internal class SummaryReadingProjection(
             for (child in visibleChildren(node)) collect(child, level + 1, family ?: child.identity)
         }
         if (loaded > 0) collect(tree.root, 0, null)
-        if (depth > folderDepth) fileNodes.take(loaded).forEachIndexed { index, node ->
-            val family = generateSequence(node) {
-                tree.shownParent(it)?.takeUnless { parent -> parent.kind == SummaryKind.ROOT }
-            }.last().identity
-            rail += SummaryRailEntry(node, family, folderDepth, index..index)
+        if (depth > folderDepth) {
+            fileNodes.take(loaded).forEachIndexed { index, node ->
+                val family =
+                    generateSequence(node) {
+                        tree.shownParent(it)?.takeUnless { parent -> parent.kind == SummaryKind.ROOT }
+                    }.last().identity
+                rail += SummaryRailEntry(node, family, folderDepth, index..index)
+            }
         }
         return SummaryDocumentPage(indexByPath, rail, depth, loaded, revealed)
     }
 }
 
-internal data class SummaryHierarchyPage(val root: SummaryHierarchyEntry?, val revealedIndex: Int?)
+internal data class SummaryHierarchyPage(
+    val root: SummaryHierarchyEntry?,
+    val revealedIndex: Int?,
+)
 
 internal data class SummaryHierarchyEntry(
     val node: SummaryNode,
@@ -116,7 +140,16 @@ internal data class SummaryDocumentPage(
     val revealedIndex: Int?,
 )
 
-internal data class SummaryRailEntry(val node: SummaryNode, val family: String?, val level: Int, val files: IntRange)
+internal data class SummaryRailEntry(
+    val node: SummaryNode,
+    val family: String?,
+    val level: Int,
+    val files: IntRange,
+)
 
-internal fun documentRailDepth(tree: ReviewSummaryTree, folderDepth: Int): Int = folderDepth +
-    if (tree.nodes.any { it.kind == SummaryKind.FILE && it.file !is PatchSource }) 1 else 0
+internal fun documentRailDepth(
+    tree: ReviewSummaryTree,
+    folderDepth: Int,
+): Int =
+    folderDepth +
+        if (tree.nodes.any { it.kind == SummaryKind.FILE && it.file !is PatchSource }) 1 else 0

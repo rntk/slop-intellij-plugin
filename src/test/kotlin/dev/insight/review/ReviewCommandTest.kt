@@ -24,9 +24,19 @@ class ReviewCommandTest {
     }
 
     @Test fun `requires a command boundary and preserves argument restrictions`() {
-        listOf("/topicsExtra", "/groupingExtra", "/summariesExtra", "/explainExtra", "explain", "topics architecture",
-            "grouping error handling", "/topic-summaries extra", "/grouping-summaries extra",
-            "/summaries\nextra", "Please explain this code").forEach {
+        listOf(
+            "/topicsExtra",
+            "/groupingExtra",
+            "/summariesExtra",
+            "/explainExtra",
+            "explain",
+            "topics architecture",
+            "grouping error handling",
+            "/topic-summaries extra",
+            "/grouping-summaries extra",
+            "/summaries\nextra",
+            "Please explain this code",
+        ).forEach {
             assertNull(it, ReviewCommand.parse(it))
         }
         assertFalse(isTopicsRequest("/topicsExtra"))
@@ -56,5 +66,4 @@ class ReviewCommandTest {
         assertEquals(ReviewCommand.TOPICS, ReviewCommand.parse("/topics", ReviewCommand.code))
         assertEquals("Insight code review chat", reviewProgressTitle("/grouping", "code", ReviewCommand.code))
     }
-
 }

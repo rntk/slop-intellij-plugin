@@ -49,44 +49,49 @@ open class FirstSizeSplitter(
     /** The width [firstSize] was set for, so a resize without [keepFirstSize] can keep its proportion; 0 before layout. */
     private var proportionWidth = 0
 
-    private val divider = object : JComponent() {
-        init {
-            cursor = Cursor.getPredefinedCursor(Cursor.E_RESIZE_CURSOR)
-            name = "first-size-splitter-divider"
-        }
+    private val divider =
+        object : JComponent() {
+            init {
+                cursor = Cursor.getPredefinedCursor(Cursor.E_RESIZE_CURSOR)
+                name = "first-size-splitter-divider"
+            }
 
-        override fun paintComponent(g: Graphics) {
-            g.color = JBColor.border()
-            g.fillRect(width / 2, 0, 1, height)
+            override fun paintComponent(g: Graphics) {
+                g.color = JBColor.border()
+                g.fillRect(width / 2, 0, 1, height)
+            }
         }
-    }
 
     init {
         isOpaque = false
         add(firstComponent)
         add(divider)
         add(secondComponent)
-        val drag = object : MouseAdapter() {
-            private var pressX = 0
-            private var pressSize = 0
+        val drag =
+            object : MouseAdapter() {
+                private var pressX = 0
+                private var pressSize = 0
 
-            override fun mousePressed(e: MouseEvent) {
-                pressX = SwingUtilities.convertPoint(divider, e.point, this@FirstSizeSplitter).x
-                pressSize = firstComponent.width
-            }
+                override fun mousePressed(e: MouseEvent) {
+                    pressX = SwingUtilities.convertPoint(divider, e.point, this@FirstSizeSplitter).x
+                    pressSize = firstComponent.width
+                }
 
-            override fun mouseDragged(e: MouseEvent) {
-                val x = SwingUtilities.convertPoint(divider, e.point, this@FirstSizeSplitter).x
-                firstSize = clamp(pressSize + x - pressX, width)
-                proportionWidth = width
+                override fun mouseDragged(e: MouseEvent) {
+                    val x = SwingUtilities.convertPoint(divider, e.point, this@FirstSizeSplitter).x
+                    firstSize = clamp(pressSize + x - pressX, width)
+                    proportionWidth = width
+                }
             }
-        }
         divider.addMouseListener(drag)
         divider.addMouseMotionListener(drag)
     }
 
     /** [size] within the room left by the divider and the second component's minimum width, then the first one's minimum. */
-    private fun clamp(size: Int, total: Int): Int {
+    private fun clamp(
+        size: Int,
+        total: Int,
+    ): Int {
         val available = (total - dividerWidth).coerceAtLeast(0)
         val max = (available - secondComponent.minimumSize.width).coerceAtLeast(0)
         val min = firstComponent.minimumSize.width.coerceAtMost(max)
@@ -115,8 +120,10 @@ open class FirstSizeSplitter(
         val first = firstComponent.preferredSize
         val second = secondComponent.preferredSize
         val insets = insets
-        return Dimension(firstSize + dividerWidth + second.width + insets.left + insets.right,
-            maxOf(first.height, second.height) + insets.top + insets.bottom)
+        return Dimension(
+            firstSize + dividerWidth + second.width + insets.left + insets.right,
+            maxOf(first.height, second.height) + insets.top + insets.bottom,
+        )
     }
 
     override fun getMinimumSize(): Dimension {

@@ -7,11 +7,18 @@ import dev.insight.review.RadarSymbolKind
 import dev.insight.review.RadarSymbols
 import dev.insight.review.ReviewLineChart
 import dev.insight.review.buildSummaryTree
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChartsPresentationTest {
-    private fun file(path: String, counts: RadarSymbols? = null) = CodeFile(path, "/repo/$path", "x\n", symbolCounts = counts)
+    private fun file(
+        path: String,
+        counts: RadarSymbols? = null,
+    ) = CodeFile(path, "/repo/$path", "x\n", symbolCounts = counts)
+
     private val functions = RadarSymbols(mapOf(RadarSymbolKind.FUNCTION to 2))
     private val withLens = listOf(file("src/a.kt", functions), file("src/b.kt"))
     private val withoutLens = listOf(file("src/a.kt"), file("src/b.kt"))

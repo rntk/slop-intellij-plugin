@@ -7,12 +7,14 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import kotlinx.coroutines.CancellationException
 
 class CallResolutionFailureTest : BasePlatformTestCase() {
-    private fun reference(failure: RuntimeException) = object : PsiReferenceBase<PsiElement>(
-        myFixture.configureByText("reference.txt", "missing")
-    ) {
-        override fun resolve(): PsiElement = throw failure
-        override fun getVariants(): Array<Any> = emptyArray()
-    }
+    private fun reference(failure: RuntimeException) =
+        object : PsiReferenceBase<PsiElement>(
+            myFixture.configureByText("reference.txt", "missing"),
+        ) {
+            override fun resolve(): PsiElement = throw failure
+
+            override fun getVariants(): Array<Any> = emptyArray()
+        }
 
     fun testBrokenReferenceRemainsUnresolved() {
         assertTrue(resolveTargets(reference(IllegalStateException("Broken resolver"))).isEmpty())

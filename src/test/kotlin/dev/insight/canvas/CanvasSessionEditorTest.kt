@@ -18,7 +18,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class CanvasSessionEditorTest : FileEditorManagerTestCase() {
-
     fun testOpeningSavedSessionsUsesTheSelectedSessionAndReusesTheFileTab() {
         val source = myFixture.configureByText("Flow.java", "class Flow { void entry() {} }").virtualFile
         val first = CanvasSession.new(relativePath(project, source.path))
@@ -39,18 +38,20 @@ class CanvasSessionEditorTest : FileEditorManagerTestCase() {
     }
 
     fun testOpenAtLineRevealsTargetLineOnRootCardAndReuseTab() {
-        val longCode = buildString {
-            append("class LongFlow {\n")
-            for (i in 1..100) append("    int field$i = $i;\n")
-            append("}\n")
-        }
+        val longCode =
+            buildString {
+                append("class LongFlow {\n")
+                for (i in 1..100) append("    int field$i = $i;\n")
+                append("}\n")
+            }
         val source = myFixture.configureByText("LongFlow.java", longCode).virtualFile
         val manager = FileEditorManager.getInstance(project)
         try {
             openCanvasSession(project, source, line = 65)
             PlatformTestUtil.waitWithEventsDispatching("Canvas tab should open and load", {
-                val tab = manager.openFiles.filterIsInstance<CanvasSessionFile>().firstOrNull { it.source == source }
-                    ?: return@waitWithEventsDispatching false
+                val tab =
+                    manager.openFiles.filterIsInstance<CanvasSessionFile>().firstOrNull { it.source == source }
+                        ?: return@waitWithEventsDispatching false
                 activeCanvasSessionPanel(project, tab)?.ready == true
             }, 30)
             val tab = manager.openFiles.filterIsInstance<CanvasSessionFile>().single { it.source == source }
@@ -66,8 +67,10 @@ class CanvasSessionEditorTest : FileEditorManagerTestCase() {
             assertTrue("Opening at line 65 must scroll the root card viewer", pane.editor.scrollingModel.visibleArea.y > 0)
 
             // Reusing the open tab via explore.canvas (even when FILE scope is chosen alongside LINE candidate) reveals the new line.
-            val lineCtx = CodeContext(ContextScopeKind.LINE, "Line 90", "LongFlow.java", source.path, 90..90, SourceSide.CURRENT, "int field89 = 89;")
-            val fileCtx = CodeContext(ContextScopeKind.FILE, "File LongFlow.java", "LongFlow.java", source.path, null, SourceSide.CURRENT, longCode)
+            val lineCtx =
+                CodeContext(ContextScopeKind.LINE, "Line 90", "LongFlow.java", source.path, 90..90, SourceSide.CURRENT, "int field89 = 89;")
+            val fileCtx =
+                CodeContext(ContextScopeKind.FILE, "File LongFlow.java", "LongFlow.java", source.path, null, SourceSide.CURRENT, longCode)
             val explore = ContextAction.EP_NAME.extensionList.first { it.id == "explore.canvas" }
             explore.perform(ContextRequest(project, fileCtx, listOf(lineCtx, fileCtx), ContextOrigin.OTHER, ContextData(), null))
             PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
@@ -81,37 +84,41 @@ class CanvasSessionEditorTest : FileEditorManagerTestCase() {
     }
 
     fun testOpenLinkedFilesOnCanvasActionPreservesLineNumbers() {
-        fun longClass(name: String): String = buildString {
-            append("class $name {\n")
-            for (i in 1..80) append("    int val$i = $i;\n")
-            append("}\n")
-        }
+        fun longClass(name: String): String =
+            buildString {
+                append("class $name {\n")
+                for (i in 1..80) append("    int val$i = $i;\n")
+                append("}\n")
+            }
         val first = myFixture.addFileToProject("LinkedFirst.java", longClass("LinkedFirst")).virtualFile
         val second = myFixture.addFileToProject("LinkedSecond.java", longClass("LinkedSecond")).virtualFile
         val manager = FileEditorManager.getInstance(project)
         try {
-            val change = CodeContext(
-                ContextScopeKind.CHANGE,
-                "Links in selection",
-                null,
-                null,
-                null,
-                SourceSide.CURRENT,
-                "",
-                files = listOf("LinkedFirst.java", "LinkedSecond.java"),
-            )
-            val data = ContextData().put(
-                ContextKeys.LINKED_FILES,
-                listOf(
-                    LinkedFile("LinkedFirst.java", first.path, 50..50),
-                    LinkedFile("LinkedSecond.java", second.path, 65..65),
-                ),
-            )
+            val change =
+                CodeContext(
+                    ContextScopeKind.CHANGE,
+                    "Links in selection",
+                    null,
+                    null,
+                    null,
+                    SourceSide.CURRENT,
+                    "",
+                    files = listOf("LinkedFirst.java", "LinkedSecond.java"),
+                )
+            val data =
+                ContextData().put(
+                    ContextKeys.LINKED_FILES,
+                    listOf(
+                        LinkedFile("LinkedFirst.java", first.path, 50..50),
+                        LinkedFile("LinkedSecond.java", second.path, 65..65),
+                    ),
+                )
             val linkedCanvas = ContextAction.EP_NAME.extensionList.first { it.id == "explore.linkedCanvas" }
             linkedCanvas.perform(ContextRequest(project, change, listOf(change), ContextOrigin.OTHER, data, null))
             PlatformTestUtil.waitWithEventsDispatching("Linked files canvas tab should open and load", {
-                val tab = manager.openFiles.filterIsInstance<CanvasSessionFile>().firstOrNull { it.source == first }
-                    ?: return@waitWithEventsDispatching false
+                val tab =
+                    manager.openFiles.filterIsInstance<CanvasSessionFile>().firstOrNull { it.source == first }
+                        ?: return@waitWithEventsDispatching false
                 activeCanvasSessionPanel(project, tab)?.ready == true
             }, 30)
             val tab = manager.openFiles.filterIsInstance<CanvasSessionFile>().single { it.source == first }

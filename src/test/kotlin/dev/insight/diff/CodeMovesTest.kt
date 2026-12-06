@@ -9,41 +9,75 @@ import org.junit.Test
 import java.awt.image.BufferedImage
 
 class CodeMovesTest {
-    private val validate = """
+    private val validate =
+        """
         fun validate(order: Order): List<String> {
             val errors = mutableListOf<String>()
             if (order.items.isEmpty()) errors += "no items"
             if (order.total < 0) errors += "negative total"
             return errors
         }
-    """.trimIndent()
-    private val map = """
+        """.trimIndent()
+    private val map =
+        """
         fun toDto(order: Order): OrderDto {
             val lines = order.items.map { LineDto(it.sku, it.count) }
             return OrderDto(order.id, lines, order.total)
         }
-    """.trimIndent()
-    private val keep = """
+        """.trimIndent()
+    private val keep =
+        """
         class OrderService(private val repository: Repository) {
             fun save(order: Order) = repository.save(order)
         }
-    """.trimIndent()
+        """.trimIndent()
 
     /** A file whose zero-based lines [removed] were deleted. */
-    private fun modified(path: String, before: String, removed: IntRange): ReviewFile {
+    private fun modified(
+        path: String,
+        before: String,
+        removed: IntRange,
+    ): ReviewFile {
         val old = before.lines()
         val after = (old.take(removed.first) + old.drop(removed.last + 1)).joinToString("\n") + "\n"
         return changed(path, before + "\n", after, listOf(LineChange(removed.first, removed.last + 1, removed.first, removed.first)))
     }
 
-    private fun changed(path: String, before: String, after: String, changes: List<LineChange>) =
-        ReviewFile(path, "/$path", null, "modified", reviewPatch(before, after, changes), path, before, after)
+    private fun changed(
+        path: String,
+        before: String,
+        after: String,
+        changes: List<LineChange>,
+    ) = ReviewFile(path, "/$path", null, "modified", reviewPatch(before, after, changes), path, before, after)
 
-    private fun added(path: String, text: String, status: String = "added") = ReviewFile(path, "/$path", null, status,
-        reviewPatch("", text + "\n", listOf(LineChange(0, 0, 0, text.lines().size))), path, "", text + "\n")
+    private fun added(
+        path: String,
+        text: String,
+        status: String = "added",
+    ) = ReviewFile(
+        path,
+        "/$path",
+        null,
+        status,
+        reviewPatch("", text + "\n", listOf(LineChange(0, 0, 0, text.lines().size))),
+        path,
+        "",
+        text + "\n",
+    )
 
-    private fun deleted(path: String, text: String) = ReviewFile(path, "/$path", null, "deleted",
-        reviewPatch(text + "\n", "", listOf(LineChange(0, text.lines().size, 0, 0))), path, text + "\n", "")
+    private fun deleted(
+        path: String,
+        text: String,
+    ) = ReviewFile(
+        path,
+        "/$path",
+        null,
+        "deleted",
+        reviewPatch(text + "\n", "", listOf(LineChange(0, text.lines().size, 0, 0))),
+        path,
+        text + "\n",
+        "",
+    )
 
     @Test fun testASplitFileReportsEachDestinationWithItsShare() {
         val before = listOf(keep, validate, map).joinToString("\n")
@@ -59,7 +93,11 @@ class CodeMovesTest {
         assertEquals(0, file.deleted)
         assertEquals(2, file.stayed)
         assertEquals(0.5, file.share(file.targets.first().lines), 1e-6)
-        val block = file.targets.first().blocks.single()
+        val block =
+            file.targets
+                .first()
+                .blocks
+                .single()
         assertEquals(4..8, block.fromLines)
         assertEquals(3..7, block.toLines)
         assertEquals(listOf("src/OrderMapper.kt", "src/OrderValidator.kt"), moves.destinations)
@@ -71,13 +109,24 @@ class CodeMovesTest {
         val file = moves.sources.single()
         assertEquals("a/Old.kt", file.path)
         assertEquals(1.0, file.share(file.moved), 1e-6)
-        assertEquals(2..6, file.targets.single().blocks.single().toLines)
+        assertEquals(
+            2..6,
+            file.targets
+                .single()
+                .blocks
+                .single()
+                .toLines,
+        )
     }
 
     @Test fun testAnEditedLineInsideAMovedBlockKeepsOneBlock() {
         val edited = validate.replace("if (order.total < 0) errors += \"negative total\"", "errors += checkTotal(order)")
         val file = codeMoves(listOf(deleted("Old.kt", validate), added("New.kt", edited))).sources.single()
-        val block = file.targets.single().blocks.single()
+        val block =
+            file.targets
+                .single()
+                .blocks
+                .single()
         assertEquals(1..5, block.fromLines)
         assertEquals(4, block.lines)
         assertEquals(1, file.deleted)
@@ -98,19 +147,31 @@ class CodeMovesTest {
     }
 
     @Test fun testSharedCommentHeadersAndCommonCodeDoNotStartAMove() {
-        val header = "// Copyright 2024 Example Corporation and its contributors\n// Licensed under the Apache License, Version 2.0\n" +
-            "// You may not use this file except in compliance with the License\n// See the LICENSE file in the project root"
-        assertTrue(codeMoves(listOf(deleted("Old.kt", "$header\nfun old() = 1"), added("New.kt", "$header\nfun new() = 2"))).sources.isEmpty())
-        val common = "val logger = LoggerFactory.getLogger(javaClass)\nval clock = Clock.systemUTC()\nval registry = MetricsRegistry.global()"
+        val header =
+            "// Copyright 2024 Example Corporation and its contributors\n// Licensed under the Apache License, Version 2.0\n" +
+                "// You may not use this file except in compliance with the License\n// See the LICENSE file in the project root"
+        assertTrue(
+            codeMoves(listOf(deleted("Old.kt", "$header\nfun old() = 1"), added("New.kt", "$header\nfun new() = 2"))).sources.isEmpty(),
+        )
+        val common =
+            "val logger = LoggerFactory.getLogger(javaClass)\nval clock = Clock.systemUTC()\nval registry = MetricsRegistry.global()"
         val targets = (1..3).map { added("T$it.kt", "class T$it {\n$common\n}") }
         assertTrue(codeMoves(listOf(deleted("A.kt", common)) + targets).sources.isEmpty())
         // The same lines inside a move still count, so the header travels with the code below it.
         val file = codeMoves(listOf(deleted("Old.kt", "$header\n$validate"), added("New.kt", "$header\n$validate"))).sources.single()
-        assertEquals(1..9, file.targets.single().blocks.single().fromLines)
+        assertEquals(
+            1..9,
+            file.targets
+                .single()
+                .blocks
+                .single()
+                .fromLines,
+        )
     }
 
     @Test fun testRenamedIdentifiersInsideAMoveStillMatch() {
-        val collect = """
+        val collect =
+            """
             fun collect(order: Order): List<String> {
                 val errors = mutableListOf<String>()
                 if (order.items.isEmpty()) errors += "no items"
@@ -118,10 +179,16 @@ class CodeMovesTest {
                 if (order.customer == null) errors += "no customer"
                 return errors
             }
-        """.trimIndent()
-        val file = codeMoves(listOf(deleted("Old.kt", collect), added("New.kt", "class Checks {\n${collect.replace("errors", "problems")}\n}")))
-            .sources.single()
-        val block = file.targets.single().blocks.single()
+            """.trimIndent()
+        val file =
+            codeMoves(listOf(deleted("Old.kt", collect), added("New.kt", "class Checks {\n${collect.replace("errors", "problems")}\n}")))
+                .sources
+                .single()
+        val block =
+            file.targets
+                .single()
+                .blocks
+                .single()
         assertEquals(1..6, block.fromLines)
         assertEquals(2..7, block.toLines)
         assertEquals(6, block.lines)
@@ -137,7 +204,13 @@ class CodeMovesTest {
         val source = deleted("A.kt", "$validate\n$tail")
         val destination = added("B.kt", "$validate\naudit.record(order)\n${tail.lines().first()}")
         val moves = codeMoves(listOf(source, destination, added("C.kt", tail)))
-        val block = moves.sources.single().targets.single().blocks.single()
+        val block =
+            moves.sources
+                .single()
+                .targets
+                .single()
+                .blocks
+                .single()
         assertEquals("B.kt", block.to)
         assertEquals(1..7, block.fromLines)
         assertEquals(6, block.lines)
@@ -148,7 +221,10 @@ class CodeMovesTest {
         val noise = List(3000) { common }.joinToString("\n")
         assertTrue(codeMoves(listOf(deleted("A.kt", noise), added("B.kt", noise))).sources.isEmpty())
         val body = "fun total(items: List<Item>): Int {\nvar result = items.sumOf { it.price * it.count }\n$common\n}"
-        val block = codeMoves(listOf(deleted("A.kt", body), added("B.kt", "$noise\n$body"))).sources.single().targets.single().blocks.single()
+        val block =
+            codeMoves(
+                listOf(deleted("A.kt", body), added("B.kt", "$noise\n$body")),
+            ).sources.single().targets.single().blocks.single()
         assertEquals(1..3, block.fromLines)
         assertEquals(3001..3003, block.toLines)
     }
@@ -161,8 +237,14 @@ class CodeMovesTest {
 
     @Test fun testChartModesPlaceEveryFileAndPaint() {
         val before = listOf(keep, validate, map).joinToString("\n")
-        val moves = codeMoves(listOf(modified("src/OrderService.kt", before, 3 until 3 + validate.lines().size + map.lines().size),
-            added("src/OrderValidator.kt", validate), added("src/OrderMapper.kt", map)))
+        val moves =
+            codeMoves(
+                listOf(
+                    modified("src/OrderService.kt", before, 3 until 3 + validate.lines().size + map.lines().size),
+                    added("src/OrderValidator.kt", validate),
+                    added("src/OrderMapper.kt", map),
+                ),
+            )
         val selected = mutableListOf<MoveSelection>()
         val focused = mutableListOf<String>()
         val all = CodeMoveChart(moves, null, 900, { selected += it }, { focused += it }).apply { setSize(preferredSize) }
@@ -171,29 +253,55 @@ class CodeMovesTest {
         assertEquals(2, all.links.size)
         val mapper = MoveSelection("src/OrderService.kt", "src/OrderMapper.kt")
         assertEquals(mapper, all.nodes.single { it.label.startsWith("OrderMapper.kt") }.selection)
-        click(all, all.nodes.single { it.left }.bounds.let { java.awt.Point(it.centerX.toInt(), it.centerY.toInt()) })
+        click(
+            all,
+            all.nodes
+                .single { it.left }
+                .bounds
+                .let { java.awt.Point(it.centerX.toInt(), it.centerY.toInt()) },
+        )
         assertEquals(listOf("src/OrderService.kt"), focused)
         val link = all.links.single { it.selection == mapper }
         click(all, java.awt.Point(all.width / 2, (link.from.y + link.to.y) / 2))
         assertEquals(listOf(mapper), selected)
         val fan = CodeMoveChart(moves, "src/OrderService.kt", 900, { selected += it }, { focused += it }).apply { setSize(preferredSize) }
-        assertEquals(listOf("OrderValidator.kt", "OrderMapper.kt", "Stayed"), fan.nodes.filterNot { it.left }.map { it.label.substringAfter("  ") })
-        assertTrue(fan.nodes.filterNot { it.left }.first().label.startsWith("50%"))
+        assertEquals(
+            listOf("OrderValidator.kt", "OrderMapper.kt", "Stayed"),
+            fan.nodes.filterNot { it.left }.map { it.label.substringAfter("  ") },
+        )
+        assertTrue(
+            fan.nodes
+                .filterNot { it.left }
+                .first()
+                .label
+                .startsWith("50%"),
+        )
         assertEquals(MoveSelection("src/OrderService.kt", null), fan.nodes.single { it.label.endsWith("Stayed") }.selection)
         fan.selected = mapper
         listOf(all, fan).forEach { chart ->
             val graphics = BufferedImage(chart.width, chart.height, BufferedImage.TYPE_INT_ARGB).createGraphics()
-            try { chart.paint(graphics) } finally { graphics.dispose() }
+            try {
+                chart.paint(graphics)
+            } finally {
+                graphics.dispose()
+            }
         }
     }
 
     @Test fun testKeyboardVisitsFilesThenLinesAndActivatesLikeAClick() {
         val before = listOf(keep, validate, map).joinToString("\n")
-        val moves = codeMoves(listOf(modified("src/OrderService.kt", before, 3 until 3 + validate.lines().size + map.lines().size),
-            added("src/OrderValidator.kt", validate), added("src/OrderMapper.kt", map)))
+        val moves =
+            codeMoves(
+                listOf(
+                    modified("src/OrderService.kt", before, 3 until 3 + validate.lines().size + map.lines().size),
+                    added("src/OrderValidator.kt", validate),
+                    added("src/OrderMapper.kt", map),
+                ),
+            )
         val selected = mutableListOf<MoveSelection>()
         val focused = mutableListOf<String>()
         val chart = CodeMoveChart(moves, null, 900, { selected += it }, { focused += it }).apply { setSize(preferredSize) }
+
         fun press(action: String) = chart.actionMap.get(action).actionPerformed(java.awt.event.ActionEvent(chart, 0, action))
         assertTrue(chart.isFocusable)
         press("insight.item.next")
@@ -207,6 +315,20 @@ class CodeMovesTest {
         chart.paint(BufferedImage(chart.width, chart.height, BufferedImage.TYPE_INT_ARGB).createGraphics())
     }
 
-    private fun click(chart: CodeMoveChart, point: java.awt.Point) = chart.dispatchEvent(java.awt.event.MouseEvent(chart,
-        java.awt.event.MouseEvent.MOUSE_CLICKED, 0, 0, point.x, point.y, 1, false, java.awt.event.MouseEvent.BUTTON1))
+    private fun click(
+        chart: CodeMoveChart,
+        point: java.awt.Point,
+    ) = chart.dispatchEvent(
+        java.awt.event.MouseEvent(
+            chart,
+            java.awt.event.MouseEvent.MOUSE_CLICKED,
+            0,
+            0,
+            point.x,
+            point.y,
+            1,
+            false,
+            java.awt.event.MouseEvent.BUTTON1,
+        ),
+    )
 }

@@ -43,17 +43,30 @@ class TreeBoardSidePanelsTest : BasePlatformTestCase() {
         val paths = listOf("a.kt", "b.kt", "c.kt", "d.kt", "e.kt")
         val files = paths.mapIndexed { index, path -> CodeFile(path, "/repo/$path", "line\n".repeat(paths.size - index)) }
         val tree = buildSummaryTree(files)
-        val topics = ReviewTopics(files, mapOf(
-            "a.kt" to "Core > Store",
-            "b.kt" to "UI > Panel",
-            "c.kt" to "Core > Parser",
-            "d.kt" to "core > store",
-        ))
-        fun panel(maxLevel: Int?) = TreeBoardPanel(
-            ReviewLineChart(tree), "Root", {}, cursorPath = "b.kt",
-            railModel = buildTreeRailModel(TreeRailMode.TOPICS, topics, null, ReviewSummaries(tree), paths.toSet(), maxLevel),
-        )
-        fun fileOrder(board: TreeBoardPanel) = board.board.nodes.drop(1).map { it.entry.path }
+        val topics =
+            ReviewTopics(
+                files,
+                mapOf(
+                    "a.kt" to "Core > Store",
+                    "b.kt" to "UI > Panel",
+                    "c.kt" to "Core > Parser",
+                    "d.kt" to "core > store",
+                ),
+            )
+
+        fun panel(maxLevel: Int?) =
+            TreeBoardPanel(
+                ReviewLineChart(tree),
+                "Root",
+                {},
+                cursorPath = "b.kt",
+                railModel = buildTreeRailModel(TreeRailMode.TOPICS, topics, null, ReviewSummaries(tree), paths.toSet(), maxLevel),
+            )
+
+        fun fileOrder(board: TreeBoardPanel) =
+            board.board.nodes
+                .drop(1)
+                .map { it.entry.path }
 
         val board = panel(maxLevel = null)
         assertEquals(listOf("c.kt", "a.kt", "d.kt", "b.kt", "e.kt"), fileOrder(board))
@@ -66,73 +79,90 @@ class TreeBoardSidePanelsTest : BasePlatformTestCase() {
     }
 
     fun testSummaryAndTopicCardsArePartOfTheCanvasAndHighlightBothWays() {
-        val files = listOf(
-            CodeFile("src/auth/Login.kt", "/repo/src/auth/Login.kt", "fun login() = true\n"),
-            CodeFile("src/auth/Session.kt", "/repo/src/auth/Session.kt", "fun session() = true\n"),
-            CodeFile("src/ui/Panel.kt", "/repo/src/ui/Panel.kt", "fun panel() = true\n"),
-        )
+        val files =
+            listOf(
+                CodeFile("src/auth/Login.kt", "/repo/src/auth/Login.kt", "fun login() = true\n"),
+                CodeFile("src/auth/Session.kt", "/repo/src/auth/Session.kt", "fun session() = true\n"),
+                CodeFile("src/ui/Panel.kt", "/repo/src/ui/Panel.kt", "fun panel() = true\n"),
+            )
         val tree = buildSummaryTree(files)
         val rootNode = tree.root
         val authDirNode = tree.scopeNode("src/auth", SummaryKind.DIRECTORY)!!
         val loginNode = tree.scopeNode("src/auth/Login.kt", SummaryKind.FILE)!!
-        val summaries = ReviewSummaries(
-            tree,
-            mapOf(
-                rootNode.id to Summary.plain("Overview of the review scope."),
-                authDirNode.id to Summary.plain("Authentication package files."),
-                loginNode.id to Summary.plain("Handles login validation."),
-            ),
-        )
+        val summaries =
+            ReviewSummaries(
+                tree,
+                mapOf(
+                    rootNode.id to Summary.plain("Overview of the review scope."),
+                    authDirNode.id to Summary.plain("Authentication package files."),
+                    loginNode.id to Summary.plain("Handles login validation."),
+                ),
+            )
         val longLeaf = "Login Flow With Remembered Devices"
-        val topics = ReviewTopics(
-            files = files,
-            labels = mapOf(
-                "src/auth/Login.kt" to "Security > $longLeaf",
-                "src/auth/Session.kt" to "Security > Session Store",
-                "src/ui/Panel.kt" to "UI > View Rendering",
-            ),
-        )
+        val topics =
+            ReviewTopics(
+                files = files,
+                labels =
+                    mapOf(
+                        "src/auth/Login.kt" to "Security > $longLeaf",
+                        "src/auth/Session.kt" to "Security > Session Store",
+                        "src/ui/Panel.kt" to "UI > View Rendering",
+                    ),
+            )
         val topicTree = buildTopicSummaryTree(topics)
         val securityTopic = topicTree.nodes.first { it.identity == "topic:security" }
         val loginTopicPath = "security > ${longLeaf.lowercase()}"
         val loginKey = "1:$loginTopicPath"
         val loginTopic = topicTree.nodes.first { it.identity == "topic:$loginTopicPath" }
-        val topicSummaries = ReviewSummaries(
-            topicTree,
-            mapOf(
-                securityTopic.id to Summary.plain("Coordinates authentication and session security."),
-                loginTopic.id to Summary.plain("Validates login and remembers devices."),
-            ),
-        )
+        val topicSummaries =
+            ReviewSummaries(
+                topicTree,
+                mapOf(
+                    securityTopic.id to Summary.plain("Coordinates authentication and session security."),
+                    loginTopic.id to Summary.plain("Validates login and remembers devices."),
+                ),
+            )
 
         val canvas = NoteCanvas({}, {}, project = project, vocabulary = ReviewVocabulary.CODE).apply { setSize(1600, 900) }
+
         fun components() = descendants(canvas)
+
         fun selector() = components().filterIsInstance<JComboBox<*>>().single { it.name == "charts-type-selector" }
+
         fun tabs() = components().filterIsInstance<JBTabbedPane>().single { it.name == "charts-lines-metric-tabs" }
+
         fun boardPanel() = components().filterIsInstance<TreeBoardPanel>().single()
+
         fun textOf(name: String) = components().filterIsInstance<JTextArea>().single { it.name == name }.text
-        fun TreeBoardPanel.hoverAt(x: Int, y: Int) =
-            this.canvas.dispatchEvent(MouseEvent(this.canvas, MouseEvent.MOUSE_MOVED, 0, 0, x, y, 0, false))
+
+        fun TreeBoardPanel.hoverAt(
+            x: Int,
+            y: Int,
+        ) = this.canvas.dispatchEvent(MouseEvent(this.canvas, MouseEvent.MOUSE_MOVED, 0, 0, x, y, 0, false))
+
         fun TreeBoardPanel.card(key: String): Rectangle = checkNotNull(checkNotNull(rail).cardScreenBounds(key)) { key }
+
         fun TreeBoardPanel.row(path: String): Rectangle = checkNotNull(rowScreenBounds(path)) { path }
 
         try {
             canvas.showNotes(
                 CanvasState(
                     emptyList(),
-                    charts = ChartsCard(
-                        summaries = summaries,
-                        topics = topics,
-                        topicSummaries = topicSummaries,
-                    ),
+                    charts =
+                        ChartsCard(
+                            summaries = summaries,
+                            topics = topics,
+                            topicSummaries = topicSummaries,
+                        ),
                 ),
             )
             selector().selectedItem = "Tree"
 
-            val board = boardPanel().apply {
-                setSize(1360, 680)
-                layoutTree(this)
-            }
+            val board =
+                boardPanel().apply {
+                    setSize(1360, 680)
+                    layoutTree(this)
+                }
 
             // One canvas: the summary is a child of the tree canvas, left of the tree; the cards sit right of it.
             val summaryPanel = checkNotNull(board.summaryPanel)
@@ -141,9 +171,20 @@ class TreeBoardSidePanelsTest : BasePlatformTestCase() {
             assertTrue(summaryPanel.isVisible)
             val treeLeft = board.row("src/auth/Login.kt").x
             assertTrue(summaryPanel.x >= 0)
-            assertTrue(summaryPanel.x + summaryPanel.width <= board.row(board.board.nodes.first().entry.path).x)
-            val treeRight = board.board.nodes.map { it.entry.path }
-                .mapNotNull(board::rowScreenBounds).maxOf { it.x + it.width }
+            assertTrue(
+                summaryPanel.x + summaryPanel.width <=
+                    board
+                        .row(
+                            board.board.nodes
+                                .first()
+                                .entry.path,
+                        ).x,
+            )
+            val treeRight =
+                board.board.nodes
+                    .map { it.entry.path }
+                    .mapNotNull(board::rowScreenBounds)
+                    .maxOf { it.x + it.width }
             assertTrue(board.card("1:security > ${longLeaf.lowercase()}").x > treeRight)
             assertTrue(treeLeft > 0)
             // Code Review has no Groups switcher.
@@ -190,8 +231,12 @@ class TreeBoardSidePanelsTest : BasePlatformTestCase() {
             val beforeRow = board.row("src/auth/Login.kt")
             val beforeCard = board.card("0:security")
             val beforeSummary = summaryPanel.bounds
-            board.canvas.dispatchEvent(MouseEvent(board.canvas, MouseEvent.MOUSE_PRESSED, 0, MouseEvent.BUTTON1_DOWN_MASK, 600, 400, 1, false, MouseEvent.BUTTON1))
-            board.canvas.dispatchEvent(MouseEvent(board.canvas, MouseEvent.MOUSE_DRAGGED, 0, MouseEvent.BUTTON1_DOWN_MASK, 640, 430, 1, false, MouseEvent.BUTTON1))
+            board.canvas.dispatchEvent(
+                MouseEvent(board.canvas, MouseEvent.MOUSE_PRESSED, 0, MouseEvent.BUTTON1_DOWN_MASK, 600, 400, 1, false, MouseEvent.BUTTON1),
+            )
+            board.canvas.dispatchEvent(
+                MouseEvent(board.canvas, MouseEvent.MOUSE_DRAGGED, 0, MouseEvent.BUTTON1_DOWN_MASK, 640, 430, 1, false, MouseEvent.BUTTON1),
+            )
             board.canvas.dispatchEvent(MouseEvent(board.canvas, MouseEvent.MOUSE_RELEASED, 0, 0, 640, 430, 1, false, MouseEvent.BUTTON1))
             assertEquals(40, board.row("src/auth/Login.kt").x - beforeRow.x)
             assertEquals(30, board.row("src/auth/Login.kt").y - beforeRow.y)
@@ -203,7 +248,17 @@ class TreeBoardSidePanelsTest : BasePlatformTestCase() {
             val selectBounds = board.card(loginKey)
             for (id in listOf(MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED, MouseEvent.MOUSE_CLICKED)) {
                 board.canvas.dispatchEvent(
-                    MouseEvent(board.canvas, id, 0, 0, selectBounds.centerX.toInt(), selectBounds.centerY.toInt(), 1, false, MouseEvent.BUTTON1),
+                    MouseEvent(
+                        board.canvas,
+                        id,
+                        0,
+                        0,
+                        selectBounds.centerX.toInt(),
+                        selectBounds.centerY.toInt(),
+                        1,
+                        false,
+                        MouseEvent.BUTTON1,
+                    ),
                 )
             }
             assertEquals(loginKey, board.selectedRailCardKey)
@@ -214,7 +269,11 @@ class TreeBoardSidePanelsTest : BasePlatformTestCase() {
             assertEquals("Validates login and remembers devices.", textOf("charts-tree-summary-text"))
 
             tabs().selectedIndex = 1
-            val afterMetricSwitch = boardPanel().apply { setSize(1360, 680); layoutTree(this) }
+            val afterMetricSwitch =
+                boardPanel().apply {
+                    setSize(1360, 680)
+                    layoutTree(this)
+                }
             assertEquals(loginKey, afterMetricSwitch.selectedRailCardKey)
             assertTrue(checkNotNull(afterMetricSwitch.rail).isCardHighlighted("0:security"))
             assertEquals("Validates login and remembers devices.", textOf("charts-tree-summary-text"))
@@ -230,7 +289,11 @@ class TreeBoardSidePanelsTest : BasePlatformTestCase() {
             assertEquals(rowBeforeHide.location, afterMetricSwitch.row("src/ui/Panel.kt").location)
 
             tabs().selectedIndex = 0
-            val afterHideSwitch = boardPanel().apply { setSize(1360, 680); layoutTree(this) }
+            val afterHideSwitch =
+                boardPanel().apply {
+                    setSize(1360, 680)
+                    layoutTree(this)
+                }
             assertFalse(afterHideSwitch.isRailVisible)
             val toggleBtnAfterSwitch = components().filterIsInstance<JToggleButton>().single { it.name == "charts-tree-toggle-rail" }
             assertFalse(toggleBtnAfterSwitch.isSelected)
@@ -274,54 +337,69 @@ class TreeBoardSidePanelsTest : BasePlatformTestCase() {
     }
 
     fun testDiffReviewSwitchesBetweenTopicsAndGroupsAndFiltersLevels() {
-        val files = listOf(
-            ReviewFile("src/a.kt", "/repo/src/a.kt", null, "modified", "@@ -1 +1 @@\n-old\n+new\n", "fp1"),
-            ReviewFile("src/b.kt", "/repo/src/b.kt", null, "added", "@@ -0,0 +1 @@\n+added\n", "fp2"),
-        )
+        val files =
+            listOf(
+                ReviewFile("src/a.kt", "/repo/src/a.kt", null, "modified", "@@ -1 +1 @@\n-old\n+new\n", "fp1"),
+                ReviewFile("src/b.kt", "/repo/src/b.kt", null, "added", "@@ -0,0 +1 @@\n+added\n", "fp2"),
+            )
         val tree = buildSummaryTree(files)
         val summaries = ReviewSummaries(tree)
-        val topics = ReviewTopics(
-            files = files,
-            labels = mapOf(
-                "src/a.kt" to "Core > Parsing > Tokens",
-                "src/b.kt" to "Core > Formatting",
-            ),
-        )
-        val grouping = ReviewTopics(
-            files = files,
-            labels = mapOf(
-                "src/a.kt" to "Fix bug > Null handling",
-                "src/b.kt" to "Fix bug > Tests",
-            ),
-        )
+        val topics =
+            ReviewTopics(
+                files = files,
+                labels =
+                    mapOf(
+                        "src/a.kt" to "Core > Parsing > Tokens",
+                        "src/b.kt" to "Core > Formatting",
+                    ),
+            )
+        val grouping =
+            ReviewTopics(
+                files = files,
+                labels =
+                    mapOf(
+                        "src/a.kt" to "Fix bug > Null handling",
+                        "src/b.kt" to "Fix bug > Tests",
+                    ),
+            )
         val groupingTree = buildTopicSummaryTree(grouping)
         val fixGroup = groupingTree.nodes.first { it.identity == "topic:fix bug" }
-        val groupingSummaries = ReviewSummaries(
-            groupingTree,
-            mapOf(fixGroup.id to Summary.plain("Guards against missing tokens.")),
-        )
+        val groupingSummaries =
+            ReviewSummaries(
+                groupingTree,
+                mapOf(fixGroup.id to Summary.plain("Guards against missing tokens.")),
+            )
 
         val canvas = NoteCanvas({}, {}, project = project, vocabulary = ReviewVocabulary.DIFF).apply { setSize(1600, 900) }
+
         fun components() = descendants(canvas)
+
         fun selector() = components().filterIsInstance<JComboBox<*>>().single { it.name == "charts-type-selector" }
+
         fun railSegment(name: String) = components().filterIsInstance<JToggleButton>().single { it.name == name }
+
         fun levelCombo() = components().filterIsInstance<JComboBox<*>>().single { it.name == "charts-tree-rail-level" }
+
         fun boardPanel() = components().filterIsInstance<TreeBoardPanel>().single()
 
         try {
             canvas.showNotes(
                 CanvasState(
                     emptyList(),
-                    charts = ChartsCard(
-                        summaries = summaries,
-                        topics = topics,
-                        grouping = grouping,
-                        groupingSummaries = groupingSummaries,
-                    ),
+                    charts =
+                        ChartsCard(
+                            summaries = summaries,
+                            topics = topics,
+                            grouping = grouping,
+                            groupingSummaries = groupingSummaries,
+                        ),
                 ),
             )
             selector().selectedItem = "Tree"
-            boardPanel().apply { setSize(1360, 680); layoutTree(this) }
+            boardPanel().apply {
+                setSize(1360, 680)
+                layoutTree(this)
+            }
 
             // Initially shows Topics with all 3 levels (Core, Parsing, Tokens, Formatting).
             assertTrue(railSegment("charts-tree-rail-topics").isSelected)
@@ -331,7 +409,11 @@ class TreeBoardSidePanelsTest : BasePlatformTestCase() {
 
             // Level selector filters depth to level 1 (index 0).
             levelCombo().selectedIndex = 0
-            val filteredBoard = boardPanel().apply { setSize(1360, 680); layoutTree(this) }
+            val filteredBoard =
+                boardPanel().apply {
+                    setSize(1360, 680)
+                    layoutTree(this)
+                }
             val filteredRail = checkNotNull(filteredBoard.rail)
             assertNull(filteredRail.cardScreenBounds("2:core > parsing > tokens"))
             assertNotNull(filteredRail.cardScreenBounds("0:core"))
@@ -340,10 +422,24 @@ class TreeBoardSidePanelsTest : BasePlatformTestCase() {
             railSegment("charts-tree-rail-groups").doClick()
             assertTrue(railSegment("charts-tree-rail-groups").isSelected)
             assertTrue(levelCombo().isEnabled)
-            val groupBoard = boardPanel().apply { setSize(1360, 680); layoutTree(this) }
+            val groupBoard =
+                boardPanel().apply {
+                    setSize(1360, 680)
+                    layoutTree(this)
+                }
             val groupBounds = checkNotNull(checkNotNull(groupBoard.rail).cardScreenBounds("0:fix bug"))
             groupBoard.canvas.dispatchEvent(
-                MouseEvent(groupBoard.canvas, MouseEvent.MOUSE_CLICKED, 0, 0, groupBounds.centerX.toInt(), groupBounds.centerY.toInt(), 1, false, MouseEvent.BUTTON1),
+                MouseEvent(
+                    groupBoard.canvas,
+                    MouseEvent.MOUSE_CLICKED,
+                    0,
+                    0,
+                    groupBounds.centerX.toInt(),
+                    groupBounds.centerY.toInt(),
+                    1,
+                    false,
+                    MouseEvent.BUTTON1,
+                ),
             )
             val summaryText = components().filterIsInstance<JTextArea>().single { it.name == "charts-tree-summary-text" }.text
             assertEquals("Guards against missing tokens.", summaryText)
@@ -360,36 +456,47 @@ class TreeBoardSidePanelsTest : BasePlatformTestCase() {
     }
 
     fun testSummaryCardCloseButtonHidesAndToolbarRestoresItWithoutMovingTree() {
-        val files = listOf(
-            CodeFile("src/a.kt", "/repo/src/a.kt", "fun a() = 1\n"),
-            CodeFile("src/b.kt", "/repo/src/b.kt", "fun b() = 2\n"),
-        )
+        val files =
+            listOf(
+                CodeFile("src/a.kt", "/repo/src/a.kt", "fun a() = 1\n"),
+                CodeFile("src/b.kt", "/repo/src/b.kt", "fun b() = 2\n"),
+            )
         val tree = buildSummaryTree(files)
         val aNode = tree.scopeNode("src/a.kt", SummaryKind.FILE)!!
-        val summaries = ReviewSummaries(
-            tree,
-            mapOf(
-                tree.root.id to Summary.plain("Root overview."),
-                aNode.id to Summary.plain("File A overview."),
-            ),
-        )
+        val summaries =
+            ReviewSummaries(
+                tree,
+                mapOf(
+                    tree.root.id to Summary.plain("Root overview."),
+                    aNode.id to Summary.plain("File A overview."),
+                ),
+            )
         val canvas = NoteCanvas({}, {}, project = project, vocabulary = ReviewVocabulary.CODE).apply { setSize(1400, 800) }
+
         fun components() = descendants(canvas)
+
         fun selector() = components().filterIsInstance<JComboBox<*>>().single { it.name == "charts-type-selector" }
+
         fun boardPanel() = components().filterIsInstance<TreeBoardPanel>().single()
+
         fun toggleButton(name: String) = components().filterIsInstance<JToggleButton>().single { it.name == name }
 
         try {
             canvas.showNotes(CanvasState(emptyList(), charts = ChartsCard(summaries)))
             selector().selectedItem = "Tree"
-            val board = boardPanel().apply {
-                setSize(1200, 680)
-                layoutTree(this)
-            }
+            val board =
+                boardPanel().apply {
+                    setSize(1200, 680)
+                    layoutTree(this)
+                }
             val summaryPanel = checkNotNull(board.summaryPanel)
             val showSummaryBtn = toggleButton("charts-tree-show-summary")
             val closeSummaryBtn = descendants(summaryPanel).filterIsInstance<JButton>().single { it.name == "charts-tree-summary-close" }
-            val resetSummaryBtn = descendants(summaryPanel).filterIsInstance<JButton>().single { it.name == "charts-tree-summary-reset-position" }
+            val resetSummaryBtn =
+                descendants(summaryPanel).filterIsInstance<JButton>().single {
+                    it.name ==
+                        "charts-tree-summary-reset-position"
+                }
             val toolbarIcons = descendants(canvas).filterIsInstance<ToolbarIconButton>()
 
             assertEquals("Hide summary card", closeSummaryBtn.accessibleContext.accessibleName)
@@ -411,7 +518,16 @@ class TreeBoardSidePanelsTest : BasePlatformTestCase() {
 
             // Hovering another row keeps the summary dismissed until explicitly restored.
             board.canvas.dispatchEvent(
-                MouseEvent(board.canvas, MouseEvent.MOUSE_MOVED, 0, 0, rowBeforeClose.centerX.toInt(), rowBeforeClose.centerY.toInt(), 0, false),
+                MouseEvent(
+                    board.canvas,
+                    MouseEvent.MOUSE_MOVED,
+                    0,
+                    0,
+                    rowBeforeClose.centerX.toInt(),
+                    rowBeforeClose.centerY.toInt(),
+                    0,
+                    false,
+                ),
             )
             assertEquals("src/a.kt", board.hoveredPath)
             assertFalse(summaryPanel.isVisible)
@@ -425,31 +541,42 @@ class TreeBoardSidePanelsTest : BasePlatformTestCase() {
     }
 
     fun testTopicCardContextPickSupportsDiffsWallEditorsAndCanvas() {
-        val diffFiles = listOf(
-            ReviewFile("src/a.kt", "/repo/src/a.kt", "val a = 1", "modified", "@@ -1 +1 @@\n-val a = 1\n+val a = 2\n", "fp1", "val a = 2"),
-            ReviewFile("src/b.kt", "/repo/src/b.kt", "val b = 1", "added", "@@ -0,0 +1 @@\n+val b = 2\n", "fp2", "val b = 2"),
-        )
+        val diffFiles =
+            listOf(
+                ReviewFile(
+                    "src/a.kt",
+                    "/repo/src/a.kt",
+                    "val a = 1",
+                    "modified",
+                    "@@ -1 +1 @@\n-val a = 1\n+val a = 2\n",
+                    "fp1",
+                    "val a = 2",
+                ),
+                ReviewFile("src/b.kt", "/repo/src/b.kt", "val b = 1", "added", "@@ -0,0 +1 @@\n+val b = 2\n", "fp2", "val b = 2"),
+            )
         val diffTree = buildSummaryTree(diffFiles)
-        val multiCard = TreeRailCard(
-            key = "0:core",
-            name = "Core",
-            fullPath = "Core > Auth",
-            family = "Core",
-            level = 0,
-            files = linkedSetOf("src/b.kt", "src/a.kt"),
-            summary = "Auth updates",
-        )
+        val multiCard =
+            TreeRailCard(
+                key = "0:core",
+                name = "Core",
+                fullPath = "Core > Auth",
+                family = "Core",
+                level = 0,
+                files = linkedSetOf("src/b.kt", "src/a.kt"),
+                summary = "Auth updates",
+            )
         val openedWall = mutableListOf<Pair<List<ReviewSource>, String>>()
-        val diffPick = checkNotNull(
-            treeRailCardContextPick(
-                project = project,
-                card = multiCard,
-                sources = diffFiles,
-                tree = diffTree,
-                openOnWall = { files, title -> openedWall += files to title },
-                reviewDestinations = mapOf(ReviewDestination.TREE to {}),
-            ),
-        )
+        val diffPick =
+            checkNotNull(
+                treeRailCardContextPick(
+                    project = project,
+                    card = multiCard,
+                    sources = diffFiles,
+                    tree = diffTree,
+                    openOnWall = { files, title -> openedWall += files to title },
+                    reviewDestinations = mapOf(ReviewDestination.TREE to {}),
+                ),
+            )
         val diffScope = diffPick.candidates.single()
         assertEquals(ContextScopeKind.CHANGE, diffScope.kind)
         assertEquals("Core > Auth", diffScope.label)
@@ -462,10 +589,12 @@ class TreeBoardSidePanelsTest : BasePlatformTestCase() {
         checkNotNull(diffPick.data[ContextKeys.OPEN_ON_DIFFS_WALL]).invoke(diffScope)
         assertEquals(listOf(listOf(diffFiles[1], diffFiles[0]) to "Core > Auth"), openedWall)
 
-        val diffActionIds = ContextActionRegistry.getInstance()
-            .actions(ContextRequest(project, diffScope, diffPick.candidates, diffPick.origin, diffPick.data, null))
-            .map { it.id }
-            .toSet()
+        val diffActionIds =
+            ContextActionRegistry
+                .getInstance()
+                .actions(ContextRequest(project, diffScope, diffPick.candidates, diffPick.origin, diffPick.data, null))
+                .map { it.id }
+                .toSet()
         assertTrue("explore.diffsWall" in diffActionIds)
         assertTrue("open.linkedEditors" in diffActionIds)
         assertTrue("explore.linkedCanvas" in diffActionIds)
@@ -474,31 +603,35 @@ class TreeBoardSidePanelsTest : BasePlatformTestCase() {
         assertFalse("open.editor" in diffActionIds)
         assertFalse("explore.canvas" in diffActionIds)
 
-        val codeFiles = listOf(
-            CodeFile("src/a.kt", "/repo/src/a.kt", "fun a() = 1\n"),
-            CodeFile("src/b.kt", "/repo/src/b.kt", "fun b() = 2\n"),
-        )
+        val codeFiles =
+            listOf(
+                CodeFile("src/a.kt", "/repo/src/a.kt", "fun a() = 1\n"),
+                CodeFile("src/b.kt", "/repo/src/b.kt", "fun b() = 2\n"),
+            )
         val codeTree = buildSummaryTree(codeFiles)
         openedWall.clear()
-        val codePick = checkNotNull(
-            treeRailCardContextPick(
-                project = project,
-                card = multiCard,
-                sources = codeFiles,
-                tree = codeTree,
-                openOnWall = { files, title -> openedWall += files to title },
-            ),
-        )
+        val codePick =
+            checkNotNull(
+                treeRailCardContextPick(
+                    project = project,
+                    card = multiCard,
+                    sources = codeFiles,
+                    tree = codeTree,
+                    openOnWall = { files, title -> openedWall += files to title },
+                ),
+            )
         val codeScope = codePick.candidates.single()
         assertFalse(codeScope.isPatch)
         assertNull(codePick.data[ContextKeys.OPEN_ON_DIFFS_WALL])
         checkNotNull(codePick.data[ContextKeys.OPEN_ON_CODE_WALL]).invoke(codeScope)
         assertEquals(listOf(listOf(codeFiles[1], codeFiles[0]) to "Core > Auth"), openedWall)
 
-        val codeActionIds = ContextActionRegistry.getInstance()
-            .actions(ContextRequest(project, codeScope, codePick.candidates, codePick.origin, codePick.data, null))
-            .map { it.id }
-            .toSet()
+        val codeActionIds =
+            ContextActionRegistry
+                .getInstance()
+                .actions(ContextRequest(project, codeScope, codePick.candidates, codePick.origin, codePick.data, null))
+                .map { it.id }
+                .toSet()
         assertTrue("explore.codeWall" in codeActionIds)
         assertTrue("open.linkedEditors" in codeActionIds)
         assertTrue("explore.linkedCanvas" in codeActionIds)
@@ -507,42 +640,64 @@ class TreeBoardSidePanelsTest : BasePlatformTestCase() {
 
         val singleCard = multiCard.copy(key = "1:single", files = setOf("src/a.kt"))
         var openedCanvasPath: String? = null
-        val singleDiffPick = checkNotNull(
-            treeRailCardContextPick(
-                project = project,
-                card = singleCard,
-                sources = diffFiles,
-                tree = diffTree,
-                openOnCanvas = { node -> openedCanvasPath = node.path },
-                openOnWall = { files, title -> openedWall += files to title },
-            ),
-        )
+        val singleDiffPick =
+            checkNotNull(
+                treeRailCardContextPick(
+                    project = project,
+                    card = singleCard,
+                    sources = diffFiles,
+                    tree = diffTree,
+                    openOnCanvas = { node -> openedCanvasPath = node.path },
+                    openOnWall = { files, title -> openedWall += files to title },
+                ),
+            )
         assertTrue(singleDiffPick.candidates.any { it.kind == ContextScopeKind.FILE_DIFF })
         assertNotNull(singleDiffPick.data[ContextKeys.OPEN_ON_DIFFS_WALL])
         checkNotNull(singleDiffPick.data[ContextKeys.OPEN_ON_CANVAS]).invoke(singleDiffPick.candidates.first())
         assertEquals("src/a.kt", openedCanvasPath)
-        val singleDiffActionIds = ContextActionRegistry.getInstance()
-            .actions(ContextRequest(project, singleDiffPick.candidates.first(), singleDiffPick.candidates, singleDiffPick.origin, singleDiffPick.data, null))
-            .map { it.id }
-            .toSet()
+        val singleDiffActionIds =
+            ContextActionRegistry
+                .getInstance()
+                .actions(
+                    ContextRequest(
+                        project,
+                        singleDiffPick.candidates.first(),
+                        singleDiffPick.candidates,
+                        singleDiffPick.origin,
+                        singleDiffPick.data,
+                        null,
+                    ),
+                ).map { it.id }
+                .toSet()
         assertFalse("open.linkedEditors" in singleDiffActionIds)
         assertFalse("explore.linkedCanvas" in singleDiffActionIds)
 
-        val singleCodePick = checkNotNull(
-            treeRailCardContextPick(
-                project = project,
-                card = singleCard,
-                sources = codeFiles,
-                tree = codeTree,
-                openOnWall = { files, title -> openedWall += files to title },
-            ),
-        )
+        val singleCodePick =
+            checkNotNull(
+                treeRailCardContextPick(
+                    project = project,
+                    card = singleCard,
+                    sources = codeFiles,
+                    tree = codeTree,
+                    openOnWall = { files, title -> openedWall += files to title },
+                ),
+            )
         assertTrue(singleCodePick.candidates.any { it.kind == ContextScopeKind.FILE })
         assertNotNull(singleCodePick.data[ContextKeys.OPEN_ON_CODE_WALL])
-        val singleCodeActionIds = ContextActionRegistry.getInstance()
-            .actions(ContextRequest(project, singleCodePick.candidates.first(), singleCodePick.candidates, singleCodePick.origin, singleCodePick.data, null))
-            .map { it.id }
-            .toSet()
+        val singleCodeActionIds =
+            ContextActionRegistry
+                .getInstance()
+                .actions(
+                    ContextRequest(
+                        project,
+                        singleCodePick.candidates.first(),
+                        singleCodePick.candidates,
+                        singleCodePick.origin,
+                        singleCodePick.data,
+                        null,
+                    ),
+                ).map { it.id }
+                .toSet()
         assertTrue("open.editor" in singleCodeActionIds)
         assertTrue("explore.canvas" in singleCodeActionIds)
         assertFalse("open.linkedEditors" in singleCodeActionIds)
@@ -550,42 +705,50 @@ class TreeBoardSidePanelsTest : BasePlatformTestCase() {
     }
 
     fun testRightClickingTopicOrGroupCardSelectsCardAndOpensContextMenu() {
-        val files = listOf(
-            ReviewFile("src/a.kt", "/repo/src/a.kt", null, "modified", "@@ -1 +1 @@\n-old\n+new\n", "fp1"),
-            ReviewFile("src/b.kt", "/repo/src/b.kt", null, "added", "@@ -0,0 +1 @@\n+added\n", "fp2"),
-            ReviewFile("src/c.kt", "/repo/src/c.kt", null, "added", "@@ -0,0 +1 @@\n+other\n", "fp3"),
-        )
+        val files =
+            listOf(
+                ReviewFile("src/a.kt", "/repo/src/a.kt", null, "modified", "@@ -1 +1 @@\n-old\n+new\n", "fp1"),
+                ReviewFile("src/b.kt", "/repo/src/b.kt", null, "added", "@@ -0,0 +1 @@\n+added\n", "fp2"),
+                ReviewFile("src/c.kt", "/repo/src/c.kt", null, "added", "@@ -0,0 +1 @@\n+other\n", "fp3"),
+            )
         val tree = buildSummaryTree(files)
-        val topics = ReviewTopics(
-            files = files,
-            labels = mapOf(
-                "src/a.kt" to "Core > Auth",
-                "src/b.kt" to "Core > Auth",
-            ),
-        )
+        val topics =
+            ReviewTopics(
+                files = files,
+                labels =
+                    mapOf(
+                        "src/a.kt" to "Core > Auth",
+                        "src/b.kt" to "Core > Auth",
+                    ),
+            )
         val railModel = buildTreeRailModel(TreeRailMode.TOPICS, topics, null, ReviewSummaries(tree), files.map { it.path }.toSet())
         val menuCards = mutableListOf<TreeRailCard>()
         var shownAt: Pair<Int, Int>? = null
-        val board = TreeBoardPanel(
-            ReviewLineChart(tree),
-            "Root",
-            {},
-            cursorPath = "src/c.kt",
-            railModel = railModel,
-            railContextMenu = { card, _ ->
-                menuCards += card
-                object : JPopupMenu() {
-                    override fun show(invoker: Component?, x: Int, y: Int) {
-                        shownAt = x to y
+        val board =
+            TreeBoardPanel(
+                ReviewLineChart(tree),
+                "Root",
+                {},
+                cursorPath = "src/c.kt",
+                railModel = railModel,
+                railContextMenu = { card, _ ->
+                    menuCards += card
+                    object : JPopupMenu() {
+                        override fun show(
+                            invoker: Component?,
+                            x: Int,
+                            y: Int,
+                        ) {
+                            shownAt = x to y
+                        }
+                    }.apply {
+                        addTreeRailCardContextItem(this, project, card, files, tree)
                     }
-                }.apply {
-                    addTreeRailCardContextItem(this, project, card, files, tree)
-                }
-            },
-        ).apply {
-            setSize(1360, 680)
-            layoutTree(this)
-        }
+                },
+            ).apply {
+                setSize(1360, 680)
+                layoutTree(this)
+            }
 
         val topicCard = checkNotNull(railModel.cardByKey("0:core"))
         val topicBounds = checkNotNull(checkNotNull(board.rail).cardScreenBounds(topicCard.key))
@@ -602,55 +765,78 @@ class TreeBoardSidePanelsTest : BasePlatformTestCase() {
         // Placeholder ("Awaiting topic") cards do not offer the context menu.
         val pendingBounds = checkNotNull(checkNotNull(board.rail).cardScreenBounds("pending"))
         board.canvas.dispatchEvent(
-            MouseEvent(board.canvas, MouseEvent.MOUSE_RELEASED, 0, 0, pendingBounds.centerX.toInt(), pendingBounds.centerY.toInt(), 1, true, MouseEvent.BUTTON3),
+            MouseEvent(
+                board.canvas,
+                MouseEvent.MOUSE_RELEASED,
+                0,
+                0,
+                pendingBounds.centerX.toInt(),
+                pendingBounds.centerY.toInt(),
+                1,
+                true,
+                MouseEvent.BUTTON3,
+            ),
         )
         assertEquals(1, menuCards.size)
 
-        val groupMenu = JPopupMenu().apply {
-            addTreeRailCardContextItem(this, project, topicCard, files, tree)
-        }
+        val groupMenu =
+            JPopupMenu().apply {
+                addTreeRailCardContextItem(this, project, topicCard, files, tree)
+            }
         val item = groupMenu.components.filterIsInstance<JMenuItem>().single()
         assertEquals("summary-action:Context", item.name)
         assertEquals("Context…", item.text)
     }
 
     fun testSummaryCardCanBeDraggedToCustomPositionAndReset() {
-        val files = listOf(
-            CodeFile("src/a.kt", "/repo/src/a.kt", "fun a() = 1\n"),
-            CodeFile("src/b.kt", "/repo/src/b.kt", "fun b() = 2\n"),
-        )
+        val files =
+            listOf(
+                CodeFile("src/a.kt", "/repo/src/a.kt", "fun a() = 1\n"),
+                CodeFile("src/b.kt", "/repo/src/b.kt", "fun b() = 2\n"),
+            )
         val tree = buildSummaryTree(files)
         val aNode = tree.scopeNode("src/a.kt", SummaryKind.FILE)!!
-        val summaries = ReviewSummaries(
-            tree,
-            mapOf(
-                tree.root.id to Summary.plain("Root overview."),
-                aNode.id to Summary.plain("File A overview."),
-            ),
-        )
+        val summaries =
+            ReviewSummaries(
+                tree,
+                mapOf(
+                    tree.root.id to Summary.plain("Root overview."),
+                    aNode.id to Summary.plain("File A overview."),
+                ),
+            )
         val canvas = NoteCanvas({}, {}, project = project, vocabulary = ReviewVocabulary.CODE).apply { setSize(1400, 800) }
+
         fun components() = descendants(canvas)
+
         fun selector() = components().filterIsInstance<JComboBox<*>>().single { it.name == "charts-type-selector" }
+
         fun tabs() = components().filterIsInstance<JBTabbedPane>().single { it.name == "charts-lines-metric-tabs" }
+
         fun boardPanel() = components().filterIsInstance<TreeBoardPanel>().single()
+
         fun summaryText() = components().filterIsInstance<JTextArea>().single { it.name == "charts-tree-summary-text" }.text
+
         fun resetButton(panel: Container) =
             descendants(panel).filterIsInstance<JButton>().single { it.name == "charts-tree-summary-reset-position" }
 
         try {
             canvas.showNotes(CanvasState(emptyList(), charts = ChartsCard(summaries)))
             selector().selectedItem = "Tree"
-            val board = boardPanel().apply {
-                setSize(1200, 680)
-                layoutTree(this)
-            }
+            val board =
+                boardPanel().apply {
+                    setSize(1200, 680)
+                    layoutTree(this)
+                }
             val summaryPanel = checkNotNull(board.summaryPanel)
             val resetBtn = resetButton(summaryPanel)
             val header = descendants(summaryPanel).single { it.name == "charts-tree-summary-header" }
 
             assertFalse(board.isSummaryCustomPositioned)
             assertFalse(resetBtn.isVisible)
-            val rootPath = board.board.nodes.first().entry.path
+            val rootPath =
+                board.board.nodes
+                    .first()
+                    .entry.path
             val rootRow = checkNotNull(board.rowScreenBounds(rootPath))
             val rootRight = rootRow.x + rootRow.width
             assertTrue(summaryPanel.x + summaryPanel.width <= rootRow.x)
@@ -658,8 +844,22 @@ class TreeBoardSidePanelsTest : BasePlatformTestCase() {
             // Drag the summary card by its header to the right side of the canvas.
             val startX = summaryPanel.x
             val startY = summaryPanel.y
-            header.dispatchEvent(MouseEvent(header, MouseEvent.MOUSE_PRESSED, 0, MouseEvent.BUTTON1_DOWN_MASK, 20, 10, 1, false, MouseEvent.BUTTON1))
-            header.dispatchEvent(MouseEvent(header, MouseEvent.MOUSE_DRAGGED, 0, MouseEvent.BUTTON1_DOWN_MASK, 20 + 700, 10 + 120, 1, false, MouseEvent.BUTTON1))
+            header.dispatchEvent(
+                MouseEvent(header, MouseEvent.MOUSE_PRESSED, 0, MouseEvent.BUTTON1_DOWN_MASK, 20, 10, 1, false, MouseEvent.BUTTON1),
+            )
+            header.dispatchEvent(
+                MouseEvent(
+                    header,
+                    MouseEvent.MOUSE_DRAGGED,
+                    0,
+                    MouseEvent.BUTTON1_DOWN_MASK,
+                    20 + 700,
+                    10 + 120,
+                    1,
+                    false,
+                    MouseEvent.BUTTON1,
+                ),
+            )
             header.dispatchEvent(MouseEvent(header, MouseEvent.MOUSE_RELEASED, 0, 0, 20 + 700, 10 + 120, 1, false, MouseEvent.BUTTON1))
 
             assertTrue(board.isSummaryCustomPositioned)
@@ -678,18 +878,23 @@ class TreeBoardSidePanelsTest : BasePlatformTestCase() {
             assertEquals(customLocation, summaryPanel.location)
 
             // Panning the tree left keeps the custom-placed summary card in place.
-            board.canvas.dispatchEvent(MouseEvent(board.canvas, MouseEvent.MOUSE_PRESSED, 0, MouseEvent.BUTTON1_DOWN_MASK, 500, 400, 1, false, MouseEvent.BUTTON1))
-            board.canvas.dispatchEvent(MouseEvent(board.canvas, MouseEvent.MOUSE_DRAGGED, 0, MouseEvent.BUTTON1_DOWN_MASK, 350, 430, 1, false, MouseEvent.BUTTON1))
+            board.canvas.dispatchEvent(
+                MouseEvent(board.canvas, MouseEvent.MOUSE_PRESSED, 0, MouseEvent.BUTTON1_DOWN_MASK, 500, 400, 1, false, MouseEvent.BUTTON1),
+            )
+            board.canvas.dispatchEvent(
+                MouseEvent(board.canvas, MouseEvent.MOUSE_DRAGGED, 0, MouseEvent.BUTTON1_DOWN_MASK, 350, 430, 1, false, MouseEvent.BUTTON1),
+            )
             board.canvas.dispatchEvent(MouseEvent(board.canvas, MouseEvent.MOUSE_RELEASED, 0, 0, 350, 430, 1, false, MouseEvent.BUTTON1))
             assertEquals(rowA.x - 150, checkNotNull(board.rowScreenBounds("src/a.kt")).x)
             assertEquals(customLocation, summaryPanel.location)
 
             // Switching metric tabs preserves the custom summary position and reset button visibility.
             tabs().selectedIndex = 1
-            val rebuilt = boardPanel().apply {
-                setSize(1200, 680)
-                layoutTree(this)
-            }
+            val rebuilt =
+                boardPanel().apply {
+                    setSize(1200, 680)
+                    layoutTree(this)
+                }
             val rebuiltSummary = checkNotNull(rebuilt.summaryPanel)
             val rebuiltReset = resetButton(rebuiltSummary)
             assertTrue(rebuilt.isSummaryCustomPositioned)
@@ -701,23 +906,31 @@ class TreeBoardSidePanelsTest : BasePlatformTestCase() {
             assertFalse(rebuilt.isSummaryCustomPositioned)
             assertFalse(rebuiltReset.isVisible)
             assertTrue(rebuiltSummary.x >= 0)
-            val rebuiltRootPath = rebuilt.board.nodes.first().entry.path
+            val rebuiltRootPath =
+                rebuilt.board.nodes
+                    .first()
+                    .entry.path
             assertTrue(rebuiltSummary.x + rebuiltSummary.width <= checkNotNull(rebuilt.rowScreenBounds(rebuiltRootPath)).x)
         } finally {
             canvas.dispose()
         }
     }
 
-    private fun triggerKey(panel: TreeBoardPanel, keyCode: Int) {
+    private fun triggerKey(
+        panel: TreeBoardPanel,
+        keyCode: Int,
+    ) {
         val stroke = KeyStroke.getKeyStroke(keyCode, 0)
-        val actionId = panel.getInputMap(javax.swing.JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).get(stroke)
-            ?: panel.getInputMap(javax.swing.JComponent.WHEN_FOCUSED).get(stroke)
-            ?: error("No binding for $keyCode")
+        val actionId =
+            panel.getInputMap(javax.swing.JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).get(stroke)
+                ?: panel.getInputMap(javax.swing.JComponent.WHEN_FOCUSED).get(stroke)
+                ?: error("No binding for $keyCode")
         panel.actionMap.get(actionId).actionPerformed(java.awt.event.ActionEvent(panel, 0, actionId.toString()))
     }
 
-    private fun descendants(component: Component): List<Component> = listOf(component) +
-        if (component is Container) component.components.flatMap(::descendants) else emptyList()
+    private fun descendants(component: Component): List<Component> =
+        listOf(component) +
+            if (component is Container) component.components.flatMap(::descendants) else emptyList()
 
     private fun layoutTree(component: Container) {
         component.doLayout()

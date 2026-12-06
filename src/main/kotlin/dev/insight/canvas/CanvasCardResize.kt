@@ -12,7 +12,11 @@ import java.awt.event.MouseEvent
 import javax.swing.SwingUtilities
 
 /** Where a card is resized from: its right edge (width), bottom edge (height) or bottom-right corner (both). */
-internal enum class CanvasResizeEdge(val cursor: Int, val width: Boolean, val height: Boolean) {
+internal enum class CanvasResizeEdge(
+    val cursor: Int,
+    val width: Boolean,
+    val height: Boolean,
+) {
     RIGHT(Cursor.E_RESIZE_CURSOR, width = true, height = false),
     BOTTOM(Cursor.S_RESIZE_CURSOR, width = false, height = true),
     CORNER(Cursor.SE_RESIZE_CURSOR, width = true, height = true),
@@ -28,7 +32,13 @@ internal const val CARD_VIEWER_MIN_HEIGHT = 96
  * The resize handle at ([x], [y]) in a card of [width] by [height] pixels, with edges [zone] pixels deep; null when
  * the point is on no handle. The corner is twice as deep, so it is easy to grab.
  */
-internal fun canvasResizeEdge(x: Int, y: Int, width: Int, height: Int, zone: Int): CanvasResizeEdge? {
+internal fun canvasResizeEdge(
+    x: Int,
+    y: Int,
+    width: Int,
+    height: Int,
+    zone: Int,
+): CanvasResizeEdge? {
     if (x !in 0 until width || y !in 0 until height || zone <= 0) return null
     val right = x >= width - zone
     val bottom = y >= height - zone
@@ -44,12 +54,20 @@ internal fun canvasResizeEdge(x: Int, y: Int, width: Int, height: Int, zone: Int
  * The size of a card dragged from [edge] by [dx], [dy] units, having been [startWidth] by [startHeight] units when the
  * drag began with saved size [saved]: the dragged dimensions follow the pointer, the others keep [saved].
  */
-internal fun canvasResizedSize(saved: CardSize?, edge: CanvasResizeEdge, startWidth: Int, startHeight: Int, dx: Int, dy: Int): CardSize? =
-    CardSize(if (edge.width) startWidth + dx else saved?.width, if (edge.height) startHeight + dy else saved?.height).bounded()
+internal fun canvasResizedSize(
+    saved: CardSize?,
+    edge: CanvasResizeEdge,
+    startWidth: Int,
+    startHeight: Int,
+    dx: Int,
+    dy: Int,
+): CardSize? = CardSize(if (edge.width) startWidth + dx else saved?.width, if (edge.height) startHeight + dy else saved?.height).bounded()
 
 /** [size] with the dimensions [edge] resizes automatic again: double-clicking a handle resets what it resizes. */
-internal fun canvasResetSize(size: CardSize?, edge: CanvasResizeEdge): CardSize? =
-    size?.let { CardSize(it.width.takeUnless { edge.width }, it.height.takeUnless { edge.height }) }?.bounded()
+internal fun canvasResetSize(
+    size: CardSize?,
+    edge: CanvasResizeEdge,
+): CardSize? = size?.let { CardSize(it.width.takeUnless { edge.width }, it.height.takeUnless { edge.height }) }?.bounded()
 
 /**
  * The tallest a card's source or diff viewer may be, in pixels, so the card is [userHeight] tall with [chrome] pixels
@@ -61,18 +79,26 @@ internal fun canvasResetSize(size: CardSize?, edge: CanvasResizeEdge): CardSize?
  * empty viewer: the card is as tall as `chrome + min(text, this)`. A card with no viewer (folded, or nothing to show)
  * simply keeps its content's height.
  */
-internal fun canvasViewerMaxHeight(userHeight: Int?, chrome: Int, minViewer: Int, autoMax: Int): Int =
-    if (userHeight == null) autoMax else maxOf(userHeight - chrome, minViewer)
+internal fun canvasViewerMaxHeight(
+    userHeight: Int?,
+    chrome: Int,
+    minViewer: Int,
+    autoMax: Int,
+): Int = if (userHeight == null) autoMax else maxOf(userHeight - chrome, minViewer)
 
 /**
  * Drags [view]'s edges to resize it. The view shows the dragged size live, laid out again on every move without
  * saving; the model gets the size on release, so autosave writes once per drag. Alt + drag stays a canvas pan:
  * pressing with Alt starts no resize. The canvas asks [claims] so a press on a handle starts no pan.
  */
-internal class CanvasCardResize(private val view: CanvasCardView, private val host: CanvasCardHost) : MouseAdapter() {
+internal class CanvasCardResize(
+    private val view: CanvasCardView,
+    private val host: CanvasCardHost,
+) : MouseAdapter() {
     /** The handle being dragged, or null. */
     var edge: CanvasResizeEdge? = null
         private set
+
     /** The size shown while dragging, before it is saved. */
     var live: CardSize? = null
         private set
@@ -99,6 +125,7 @@ internal class CanvasCardResize(private val view: CanvasCardView, private val ho
         canvasResizeEdge(point.x, point.y, view.width, view.height, maxOf(zoomScaled(CARD_RESIZE_ZONE, host.zoom), JBUI.scale(2)))
 
     override fun mouseMoved(e: MouseEvent) = hover(e)
+
     override fun mouseEntered(e: MouseEvent) = hover(e)
 
     override fun mouseExited(e: MouseEvent) {
@@ -169,7 +196,12 @@ internal class CanvasCardResize(private val view: CanvasCardView, private val ho
 }
 
 /** A subtle grip of three diagonal strokes in the bottom-right corner of a card of [width] by [height] pixels. */
-internal fun paintCanvasResizeGrip(g: Graphics2D, width: Int, height: Int, zoom: Double) {
+internal fun paintCanvasResizeGrip(
+    g: Graphics2D,
+    width: Int,
+    height: Int,
+    zoom: Double,
+) {
     val inset = zoomScaled(3, zoom)
     val step = zoomScaled(3, zoom)
     if (width < 6 * step || height < 6 * step) return

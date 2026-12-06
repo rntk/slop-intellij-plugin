@@ -6,20 +6,23 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBUI
+import dev.insight.agent.SourceSide
 import dev.insight.diff.DiffFileEditor
 import dev.insight.diff.ReviewFile
 import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSourceBlock
 import dev.insight.review.ReviewSourceRange
-import dev.insight.agent.SourceSide
+import dev.insight.ui.FirstSizeSplitter
 import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Container
 import java.awt.Dimension
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
-import dev.insight.ui.FirstSizeSplitter
-import javax.swing.*
+import javax.swing.JComponent
+import javax.swing.JLabel
+import javax.swing.JPanel
+import javax.swing.SwingUtilities
 
 /** Keeps evidence beside the chart or directory list, with an independent reading position and one viewer per file. */
 internal class HierarchyPreviewPanel(
@@ -32,12 +35,14 @@ internal class HierarchyPreviewPanel(
     /** A divider position to restore, and where to report the reader's later moves. */
     dividerLocation: Int? = null,
     rememberDivider: (Int) -> Unit = {},
-) : JPanel(BorderLayout()), Disposable {
-    private val blocks = JPanel(VerticalLayout(JBUI.scale(8))).apply {
-        name = "hierarchy-preview-blocks"
-        isOpaque = false
-        border = JBUI.Borders.empty(8)
-    }
+) : JPanel(BorderLayout()),
+    Disposable {
+    private val blocks =
+        JPanel(VerticalLayout(JBUI.scale(8))).apply {
+            name = "hierarchy-preview-blocks"
+            isOpaque = false
+            border = JBUI.Borders.empty(8)
+        }
     private val editors = mutableListOf<Disposable>()
     private var paths: List<String>? = null
     private var disposed = false
@@ -51,11 +56,19 @@ internal class HierarchyPreviewPanel(
         createViewer: ((ReviewSource) -> JComponent)? = null,
     ) : this(left, project, remember = remember, createViewer = createViewer) {
         for ((component, files) in chart.previewScopes) {
-            val listener = object : MouseAdapter() {
-                override fun mouseEntered(e: MouseEvent) = showFiles(files)
-                override fun mousePressed(e: MouseEvent) { if (SwingUtilities.isLeftMouseButton(e)) showFiles(files) }
-                override fun mouseClicked(e: MouseEvent) { if (SwingUtilities.isLeftMouseButton(e)) showFiles(files) }
-            }
+            val listener =
+                object : MouseAdapter() {
+                    override fun mouseEntered(e: MouseEvent) = showFiles(files)
+
+                    override fun mousePressed(e: MouseEvent) {
+                        if (SwingUtilities.isLeftMouseButton(e)) showFiles(files)
+                    }
+
+                    override fun mouseClicked(e: MouseEvent) {
+                        if (SwingUtilities.isLeftMouseButton(e)) showFiles(files)
+                    }
+                }
+
             fun attach(child: Component) {
                 val existing = child.mouseListeners
                 existing.forEach(child::removeMouseListener)
@@ -65,26 +78,37 @@ internal class HierarchyPreviewPanel(
             }
             attach(component)
         }
-        val sources = chart.previewScopes.values.flatten().associateBy { it.path }
+        val sources =
+            chart.previewScopes.values
+                .flatten()
+                .associateBy { it.path }
         showFiles(initialPaths.mapNotNull(sources::get))
     }
 
     init {
         name = "hierarchy-with-preview"
-        val right = detail ?: JBScrollPane(blocks).apply {
-            name = "hierarchy-preview-scroll"
-            verticalScrollBar.unitIncrement = JBUI.scale(16)
-        }
+        val right =
+            detail ?: JBScrollPane(blocks).apply {
+                name = "hierarchy-preview-scroll"
+                verticalScrollBar.unitIncrement = JBUI.scale(16)
+            }
         right.preferredSize = Dimension(JBUI.scale(640), left.preferredSize.height)
         left.minimumSize = Dimension(JBUI.scale(240), 0)
         right.minimumSize = Dimension(JBUI.scale(240), 0)
         // Without a saved position the chart starts at its preferred width; resizing keeps the proportion.
-        add(FirstSizeSplitter(left, right, initialFirstSize = dividerLocation ?: left.preferredSize.width, keepFirstSize = false,
-            onFirstSizeChanged = { if (it >= 0) rememberDivider(it) }).apply {
-            name = "hierarchy-preview-split"
-            border = null
-            preferredSize = Dimension(left.preferredSize.width + JBUI.scale(640), left.preferredSize.height)
-        })
+        add(
+            FirstSizeSplitter(
+                left,
+                right,
+                initialFirstSize = dividerLocation ?: left.preferredSize.width,
+                keepFirstSize = false,
+                onFirstSizeChanged = { if (it >= 0) rememberDivider(it) },
+            ).apply {
+                name = "hierarchy-preview-split"
+                border = null
+                preferredSize = Dimension(left.preferredSize.width + JBUI.scale(640), left.preferredSize.height)
+            },
+        )
     }
 
     internal fun showFiles(files: List<ReviewSource>) {
@@ -98,27 +122,51 @@ internal class HierarchyPreviewPanel(
         blocks.removeAll()
         if (unique.isEmpty()) blocks.add(JLabel(emptyText))
         for (file in unique) {
-            val viewer = createViewer?.invoke(file) ?: if (file is ReviewFile) {
-                DiffFileEditor(file, project).apply { resizeFor(JBUI.scale(600), 1.0) }
-            } else {
-                val text = file.text.orEmpty()
-                DiffSourceEditor(ReviewSourceBlock(ReviewSourceRange(file.path, 1, maxOf(1, text.lines().size), SourceSide.CURRENT),
-                    text, fullText = text, absolutePath = file.absolutePath), project).apply { resizeFor(JBUI.scale(600), 1.0) }
-            }
+            val viewer =
+                createViewer?.invoke(file) ?: if (file is ReviewFile) {
+                    DiffFileEditor(file, project).apply { resizeFor(JBUI.scale(600), 1.0) }
+                } else {
+                    val text = file.text.orEmpty()
+                    DiffSourceEditor(
+                        ReviewSourceBlock(
+                            ReviewSourceRange(file.path, 1, maxOf(1, text.lines().size), SourceSide.CURRENT),
+                            text,
+                            fullText = text,
+                            absolutePath = file.absolutePath,
+                        ),
+                        project,
+                    ).apply { resizeFor(JBUI.scale(600), 1.0) }
+                }
             (viewer as? Disposable)?.let(editors::add)
-            blocks.add(JPanel(BorderLayout()).apply {
-                name = "hierarchy-preview:${file.path}"
-                border = JBUI.Borders.customLine(com.intellij.ui.JBColor.border())
-                add(JLabel(file.path).apply { border = JBUI.Borders.empty(6); toolTipText = file.path }, BorderLayout.NORTH)
-                add(viewer, BorderLayout.CENTER)
-            })
+            blocks.add(
+                JPanel(BorderLayout()).apply {
+                    name = "hierarchy-preview:${file.path}"
+                    border =
+                        JBUI.Borders.customLine(
+                            com.intellij.ui.JBColor
+                                .border(),
+                        )
+                    add(
+                        JLabel(file.path).apply {
+                            border = JBUI.Borders.empty(6)
+                            toolTipText = file.path
+                        },
+                        BorderLayout.NORTH,
+                    )
+                    add(viewer, BorderLayout.CENTER)
+                },
+            )
         }
         blocks.revalidate()
         blocks.repaint()
     }
 
     /** Shows only [lines] (1-based, inclusive) of [file], titled by [title], such as one declaration. */
-    internal fun showLines(file: ReviewSource, lines: IntRange, title: String) {
+    internal fun showLines(
+        file: ReviewSource,
+        lines: IntRange,
+        title: String,
+    ) {
         if (disposed) return
         val key = listOf("${file.path}:${lines.first}-${lines.last}")
         if (paths == key) return
@@ -131,22 +179,48 @@ internal class HierarchyPreviewPanel(
         val first = lines.first.coerceIn(1, maxOf(1, all.size))
         val last = lines.last.coerceIn(first, maxOf(first, all.size))
         val shown = all.subList(first - 1, minOf(last, all.size)).joinToString("\n")
-        val viewer = DiffSourceEditor(ReviewSourceBlock(ReviewSourceRange(file.path, first, last, SourceSide.CURRENT), shown,
-            fullText = text, absolutePath = file.absolutePath), project).apply { resizeFor(JBUI.scale(600), 1.0) }
+        val viewer =
+            DiffSourceEditor(
+                ReviewSourceBlock(
+                    ReviewSourceRange(file.path, first, last, SourceSide.CURRENT),
+                    shown,
+                    fullText = text,
+                    absolutePath = file.absolutePath,
+                ),
+                project,
+            ).apply { resizeFor(JBUI.scale(600), 1.0) }
         editors += viewer
-        blocks.add(JPanel(BorderLayout()).apply {
-            name = "hierarchy-preview:${file.path}:$first"
-            border = JBUI.Borders.customLine(com.intellij.ui.JBColor.border())
-            add(JLabel("$title · ${file.path}:$first–$last").apply { border = JBUI.Borders.empty(6); toolTipText = file.path },
-                BorderLayout.NORTH)
-            add(viewer, BorderLayout.CENTER)
-        })
+        blocks.add(
+            JPanel(BorderLayout()).apply {
+                name = "hierarchy-preview:${file.path}:$first"
+                border =
+                    JBUI.Borders.customLine(
+                        com.intellij.ui.JBColor
+                            .border(),
+                    )
+                add(
+                    JLabel("$title · ${file.path}:$first–$last").apply {
+                        border = JBUI.Borders.empty(6)
+                        toolTipText = file.path
+                    },
+                    BorderLayout.NORTH,
+                )
+                add(viewer, BorderLayout.CENTER)
+            },
+        )
         blocks.revalidate()
         blocks.repaint()
     }
 
-    private fun releaseEditors() { editors.forEach(Disposer::dispose); editors.clear() }
-    override fun dispose() { disposed = true; releaseEditors() }
+    private fun releaseEditors() {
+        editors.forEach(Disposer::dispose)
+        editors.clear()
+    }
+
+    override fun dispose() {
+        disposed = true
+        releaseEditors()
+    }
 }
 
 internal fun findHierarchyPanel(component: Component): HierarchyColumnsPanel? =

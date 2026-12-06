@@ -9,8 +9,15 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class CanvasGapsTest {
-    private val source = CanvasSource("import a\n\nval x = 1\nfun f() {}", emptyList(), 10, "src/A.kt", null,
-        gaps = listOf(GapUnit(10, 10), GapUnit(11, 11), GapUnit(12, 12)))
+    private val source =
+        CanvasSource(
+            "import a\n\nval x = 1\nfun f() {}",
+            emptyList(),
+            10,
+            "src/A.kt",
+            null,
+            gaps = listOf(GapUnit(10, 10), GapUnit(11, 11), GapUnit(12, 12)),
+        )
 
     @Test
     fun `a summary is shown only while its lines read as they did`() {
@@ -21,7 +28,11 @@ class CanvasGapsTest {
         val stale = GapSummary(10, 10, hash, "Old.")
         assertEquals(listOf(current), source.shownGapSummaries(listOf(stale, current)))
         val moved = CanvasSource("import a\n\n// added\nval x = 1", emptyList(), 10, "src/A.kt", null)
-        assertEquals("A line inserted above moves the code off its summary", emptyList<GapSummary>(), moved.shownGapSummaries(listOf(current)))
+        assertEquals(
+            "A line inserted above moves the code off its summary",
+            emptyList<GapSummary>(),
+            moved.shownGapSummaries(listOf(current)),
+        )
     }
 
     @Test
@@ -32,28 +43,30 @@ class CanvasGapsTest {
     }
 
     @Test
-    fun `batch preserves earlier summaries and stops reading when the source changes`() = runBlockingWithTimeout {
-        val read = mutableListOf<Int>()
-        val published = mutableListOf<GapSummary>()
-        val units = listOf(GapUnit(10, 10), GapUnit(12, 12), GapUnit(13, 13))
-        val workflow = CanvasGapSummaries(
-            read = { unit ->
-                read += unit.first
-                if (unit.first == 12) throw StaleSchematicException("Source changed.")
-                GapSource(source.path, source.text.lines(), "")
-            },
-            summarize = { _, _ -> " Explains the import. " },
-            isCurrent = { true },
-            publish = { published += it },
-            onFailure = {},
-        )
+    fun `batch preserves earlier summaries and stops reading when the source changes`() =
+        runBlockingWithTimeout {
+            val read = mutableListOf<Int>()
+            val published = mutableListOf<GapSummary>()
+            val units = listOf(GapUnit(10, 10), GapUnit(12, 12), GapUnit(13, 13))
+            val workflow =
+                CanvasGapSummaries(
+                    read = { unit ->
+                        read += unit.first
+                        if (unit.first == 12) throw StaleSchematicException("Source changed.")
+                        GapSource(source.path, source.text.lines(), "")
+                    },
+                    summarize = { _, _ -> " Explains the import. " },
+                    isCurrent = { true },
+                    publish = { published += it },
+                    onFailure = {},
+                )
 
-        val result = workflow.run(source, units) { _, _ -> }
+            val result = workflow.run(source, units) { _, _ -> }
 
-        assertEquals(listOf(10, 12), read)
-        assertEquals(listOf(GapSummary(10, 10, source.gapHash(10, 10)!!, "Explains the import.")), published)
-        assertEquals(CanvasGapSummaries.Result(2, "Source changed."), result)
-    }
+            assertEquals(listOf(10, 12), read)
+            assertEquals(listOf(GapSummary(10, 10, source.gapHash(10, 10)!!, "Explains the import.")), published)
+            assertEquals(CanvasGapSummaries.Result(2, "Source changed."), result)
+        }
 
     @Test
     fun `a new summary replaces those of overlapping lines and keeps line order`() {
@@ -67,16 +80,31 @@ class CanvasGapsTest {
     @Test
     fun `the model adds and clears gap summaries of cards and the root file`() {
         val model = CanvasSessionModel(CanvasSession.new("src/A.kt", now = 0), clock = { 0 }, ids = { "c1" })
-        val card = model.open(CANVAS_ROOT, CardKind.SYMBOL, CardAnchor(0, 1, 0), "src/A.kt", 0, "fun f() {}", SymbolRef("src/A.kt", "f", "FUNCTION"))
+        val card =
+            model.open(
+                CANVAS_ROOT,
+                CardKind.SYMBOL,
+                CardAnchor(0, 1, 0),
+                "src/A.kt",
+                0,
+                "fun f() {}",
+                SymbolRef("src/A.kt", "f", "FUNCTION"),
+            )
         val changes = mutableListOf<CanvasChange>()
         model.subscribe { changes += it }
         model.addGapSummary(CANVAS_ROOT, GapSummary(0, 0, 1, "root"))
         model.addGapSummary(card.id, GapSummary(0, 0, 2, "card"))
-        assertEquals(listOf("root"), model.session.root.gapSummaries.map { it.text })
+        assertEquals(
+            listOf("root"),
+            model.session.root.gapSummaries
+                .map { it.text },
+        )
         assertEquals(listOf("card"), model.card(card.id)!!.gapSummaries.map { it.text })
         model.clearGapSummaries(card.id)
         assertEquals(emptyList<GapSummary>(), model.card(card.id)!!.gapSummaries)
-        assertEquals(listOf(CanvasChange.CardChanged::class, CanvasChange.CardChanged::class, CanvasChange.CardChanged::class),
-            changes.map { it::class })
+        assertEquals(
+            listOf(CanvasChange.CardChanged::class, CanvasChange.CardChanged::class, CanvasChange.CardChanged::class),
+            changes.map { it::class },
+        )
     }
 }

@@ -22,21 +22,28 @@ internal class ChartTourStorageContributor : StorageContributor {
                 name = InsightBundle.message("storage.tour.name", tour.name),
                 scope = StorageScope.CURRENT_PROJECT,
                 kind = StorageKind.SAVED_DATA,
-                sizeBytes = TourJson.write(listOf(tour)).toByteArray().size.toLong(),
+                sizeBytes =
+                    TourJson
+                        .write(listOf(tour))
+                        .toByteArray()
+                        .size
+                        .toLong(),
                 itemCount = tour.beats.size,
                 lastModifiedMillis = savedAt,
                 location = InsightBundle.message("storage.location.workspace", ChartTourStore.STATE_NAME),
                 diskPath = null,
                 description = InsightBundle.message("storage.tour.description", tour.beats.size, tour.functions.size),
-                details = listOf(
-                    InsightBundle.message("storage.tour.details.title", tour.title),
-                    InsightBundle.message("storage.tour.details.saved", formatTimestamp(savedAt)),
-                    InsightBundle.message("storage.details.workspace"),
-                ).joinToString("\n"),
-                delete = StorageDelete { context ->
-                    val store = context.projectService<ChartTourStore>()
-                    context.onEdt { store.delete(tour.name) }
-                },
+                details =
+                    listOf(
+                        InsightBundle.message("storage.tour.details.title", tour.title),
+                        InsightBundle.message("storage.tour.details.saved", formatTimestamp(savedAt)),
+                        InsightBundle.message("storage.details.workspace"),
+                    ).joinToString("\n"),
+                delete =
+                    StorageDelete { context ->
+                        val store = context.projectService<ChartTourStore>()
+                        context.onEdt { store.delete(tour.name) }
+                    },
             )
         }
     }

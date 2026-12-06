@@ -32,6 +32,7 @@ internal class DistillOrganizer(
     private val warn: (String) -> Unit,
 ) {
     private val submitted = mutableListOf<LedgerEntry>()
+
     /** Claims this run added (adds, rewrites and lifts); lifting only considers groups containing one. */
     private val added = LinkedHashSet<String>()
     private var confirmWarned = false
@@ -60,15 +61,19 @@ internal class DistillOrganizer(
     }
 
     /** Organizes everything the workers of [area] proposed. */
-    suspend fun organize(area: String, proposals: List<DistillProposal>) {
+    suspend fun organize(
+        area: String,
+        proposals: List<DistillProposal>,
+    ) {
         for (proposal in proposals) {
             currentCoroutineContext().ensureActive()
-            val claim = when (proposal) {
-                is DistillProposal.Propose -> continue
-                is DistillProposal.Confirm -> active(proposal.id)?.also { confirm(it) }
-                is DistillProposal.Revise -> active(proposal.id)?.also { revise(it, proposal) }
-                is DistillProposal.Refute -> active(proposal.id)?.also { refute(it, proposal) }
-            }
+            val claim =
+                when (proposal) {
+                    is DistillProposal.Propose -> continue
+                    is DistillProposal.Confirm -> active(proposal.id)?.also { confirm(it) }
+                    is DistillProposal.Revise -> active(proposal.id)?.also { revise(it, proposal) }
+                    is DistillProposal.Refute -> active(proposal.id)?.also { refute(it, proposal) }
+                }
             if (claim == null) warn("Skipped a proposal of ${proposal.actor} about a claim that is no longer active.")
         }
         val (adds, same) = addNew(area, proposals.filterIsInstance<DistillProposal.Propose>())
@@ -80,33 +85,57 @@ internal class DistillOrganizer(
     private suspend fun confirm(claim: Claim) {
         val anchors = current[claim.id]?.takeIf { it.isNotEmpty() } ?: claim.anchors
         if (claim.status == ClaimStatus.Live && anchors == claim.anchors) return
-        val judge = judge ?: run {
-            if (!confirmWarned) warn("Without decisions, confirmations are not applied; suspect claims stay suspect.")
-            confirmWarned = true
-            return
-        }
+        val judge =
+            judge ?: run {
+                if (!confirmWarned) warn("Without decisions, confirmations are not applied; suspect claims stay suspect.")
+                confirmWarned = true
+                return
+            }
         val p = judge.supports(claim.text, evidenceText(anchors) ?: NO_EVIDENCE)
-        if (p != null && p >= limits.supportThreshold) submit(KnowledgeOp.Confirm(claim.id, anchors))
-        else warn("The confirmation of ${claim.id} was not supported by the evidence (${fmt(p)}); it stays ${statusName(claim.status)}.")
+        if (p != null && p >= limits.supportThreshold) {
+            submit(KnowledgeOp.Confirm(claim.id, anchors))
+        } else {
+            warn("The confirmation of ${claim.id} was not supported by the evidence (${fmt(p)}); it stays ${statusName(claim.status)}.")
+        }
     }
 
-    private suspend fun revise(claim: Claim, proposal: DistillProposal.Revise) {
+    private suspend fun revise(
+        claim: Claim,
+        proposal: DistillProposal.Revise,
+    ) {
         if (claim.origin == ClaimOrigin.HUMAN) {
-            submit(KnowledgeOp.MarkSuspect(claim.id, "Revision proposed by ${proposal.actor}: ${proposal.text.clipLine(200)} " +
-                "(${proposal.reason.clipLine(120)})"))
+            submit(
+                KnowledgeOp.MarkSuspect(
+                    claim.id,
+                    "Revision proposed by ${proposal.actor}: ${proposal.text.clipLine(200)} " +
+                        "(${proposal.reason.clipLine(120)})",
+                ),
+            )
             return
         }
         val anchors = current[claim.id].orEmpty()
         if (!canRewrite(claim, proposal.text, anchors)) return
-        val to = claim.copy(id = base.snapshot().newId(proposal.text, claim.area), text = proposal.text, origin = ClaimOrigin.GENERATED,
-            anchors = anchors.ifEmpty { claim.anchors }, status = ClaimStatus.Live, source = null)
+        val to =
+            claim.copy(
+                id = base.snapshot().newId(proposal.text, claim.area),
+                text = proposal.text,
+                origin = ClaimOrigin.GENERATED,
+                anchors = anchors.ifEmpty { claim.anchors },
+                status = ClaimStatus.Live,
+                source = null,
+            )
         val entry = submit(KnowledgeOp.Rewrite(claim.id, to))
-        if (!entry.verdict.accepted && active(claim.id) != null)
+        if (!entry.verdict.accepted && active(claim.id) != null) {
             submit(KnowledgeOp.MarkSuspect(claim.id, "Revision not verified: ${proposal.reason.clipLine(200)}"))
+        }
     }
 
     /** The guard checks equivalence separately. A suspect claim also needs support from current source. */
-    private suspend fun canRewrite(claim: Claim, text: String, anchors: List<Anchor>): Boolean {
+    private suspend fun canRewrite(
+        claim: Claim,
+        text: String,
+        anchors: List<Anchor>,
+    ): Boolean {
         if (claim.status == ClaimStatus.Live) return true
         val excerpts = if (judge != null && anchors.isNotEmpty()) evidenceText(anchors) else null
         val p = if (excerpts != null) judge?.supports(text, excerpts) else null
@@ -115,7 +144,10 @@ internal class DistillOrganizer(
         return false
     }
 
-    private suspend fun refute(claim: Claim, proposal: DistillProposal.Refute) {
+    private suspend fun refute(
+        claim: Claim,
+        proposal: DistillProposal.Refute,
+    ) {
         val reason = "Refuted by ${proposal.actor}: ${proposal.reason.clipLine(200)}"
         val p = judge?.refutes(claim.text, evidenceText(current[claim.id] ?: claim.anchors) ?: NO_EVIDENCE)
         when {
@@ -126,25 +158,41 @@ internal class DistillOrganizer(
                 if (!entry.verdict.accepted && active(claim.id) != null) submit(KnowledgeOp.MarkSuspect(claim.id, "$reason (${fmt(p)})"))
             }
             // HUMAN claims leave the live set only through the user; a confident refutation makes them suspect.
-            p >= limits.suspectConfidence ->submit(KnowledgeOp.MarkSuspect(claim.id, "$reason (${fmt(p)})"))
-            else -> warn("The refutation of ${claim.id} by ${proposal.actor} was not confirmed by the evidence (${fmt(p)}); it is unchanged.")
+            p >= limits.suspectConfidence -> submit(KnowledgeOp.MarkSuspect(claim.id, "$reason (${fmt(p)})"))
+            else ->
+                warn(
+                    "The refutation of ${claim.id} by ${proposal.actor} was not confirmed by the evidence (${fmt(p)}); it is unchanged.",
+                )
         }
     }
 
-    private class Candidate(val proposal: DistillProposal.Propose, val anchors: List<Anchor>) {
+    private class Candidate(
+        val proposal: DistillProposal.Propose,
+        val anchors: List<Anchor>,
+    ) {
         val text get() = proposal.text
     }
 
     /** Adds the new claims among [proposals]; returns the claims added and the id pairs judged the same. */
-    private suspend fun addNew(area: String, proposals: List<DistillProposal.Propose>): Pair<List<Claim>, Set<Set<String>>> {
+    private suspend fun addNew(
+        area: String,
+        proposals: List<DistillProposal.Propose>,
+    ): Pair<List<Claim>, Set<Set<String>>> {
         if (proposals.isEmpty()) return emptyList<Claim>() to emptySet()
-        val candidates = proposals.mapNotNull { proposal ->
-            val anchors = proposal.anchors.mapNotNull { resolveAnchor(it) }.distinctBy { it.kind to it.ref }
-            if (anchors.isEmpty()) {
-                warn("Dropped a claim proposed by ${proposal.actor}: none of its anchors exist (${proposal.anchors.joinToString { it.ref }}).")
-                null
-            } else Candidate(proposal, anchors)
-        }
+        val candidates =
+            proposals.mapNotNull { proposal ->
+                val anchors = proposal.anchors.mapNotNull { resolveAnchor(it) }.distinctBy { it.kind to it.ref }
+                if (anchors.isEmpty()) {
+                    warn(
+                        "Dropped a claim proposed by ${proposal.actor}: none of its anchors exist (${proposal.anchors.joinToString {
+                            it.ref
+                        }}).",
+                    )
+                    null
+                } else {
+                    Candidate(proposal, anchors)
+                }
+            }
         val existing = base.snapshot().inArea(area)
         val texts = existing.map { it.text } + candidates.map { it.text }
         val e = existing.size
@@ -155,7 +203,10 @@ internal class DistillOrganizer(
         val keep = mutableListOf<Candidate>()
         val rewrites = mutableListOf<Pair<Claim, Candidate>>()
         val merged = HashMap<Candidate, Pair<List<Anchor>, List<Citation>>>()
-        for (group in texts.indices.groupBy(sets::find).values.sortedBy { it.first() }) {
+        for (group in texts.indices
+            .groupBy(sets::find)
+            .values
+            .sortedBy { it.first() }) {
             val cands = group.filter { it >= e }.map { candidates[it - e] }
             if (cands.isEmpty()) continue
             val olds = group.filter { it < e }.map { existing[it] }
@@ -175,8 +226,16 @@ internal class DistillOrganizer(
         val claims = mutableListOf<Claim>()
         for (candidate in keep) {
             val (anchors, citations) = merged.getValue(candidate)
-            val claim = Claim(base.snapshot().newId(candidate.text, area), candidate.text, candidate.proposal.level,
-                ClaimOrigin.GENERATED, area, anchors, citations)
+            val claim =
+                Claim(
+                    base.snapshot().newId(candidate.text, area),
+                    candidate.text,
+                    candidate.proposal.level,
+                    ClaimOrigin.GENERATED,
+                    area,
+                    anchors,
+                    citations,
+                )
             if (submit(KnowledgeOp.Add(claim)).verdict.accepted) claims += claim
         }
         for ((target, candidate) in rewrites) {
@@ -184,9 +243,18 @@ internal class DistillOrganizer(
             val existingAnchors = if (target.status == ClaimStatus.Live) target.anchors else current[target.id].orEmpty()
             val rewriteAnchors = (anchors + existingAnchors).distinctBy { it.kind to it.ref }.take(MAX_MERGED)
             if (!canRewrite(target, candidate.text, rewriteAnchors)) continue
-            val to = Claim(base.snapshot().newId(candidate.text, area), candidate.text, candidate.proposal.level, ClaimOrigin.GENERATED,
-                area, rewriteAnchors,
-                (citations + target.citations).distinct().take(MAX_MERGED), target.tags, target.stability)
+            val to =
+                Claim(
+                    base.snapshot().newId(candidate.text, area),
+                    candidate.text,
+                    candidate.proposal.level,
+                    ClaimOrigin.GENERATED,
+                    area,
+                    rewriteAnchors,
+                    (citations + target.citations).distinct().take(MAX_MERGED),
+                    target.tags,
+                    target.stability,
+                )
             if (submit(KnowledgeOp.Rewrite(target.id, to)).verdict.accepted) claims += to
         }
         val ids = existing.map { it.id } + candidates.map { c -> claims.firstOrNull { it.text == c.text }?.id }
@@ -195,7 +263,10 @@ internal class DistillOrganizer(
     }
 
     /** Index pairs of [texts] that state the same claim: normalized exact matches and shortlisted pairs judged equivalent. */
-    private suspend fun judgedSame(texts: List<String>, eligible: (Int, Int) -> Boolean): List<Pair<Int, Int>> {
+    private suspend fun judgedSame(
+        texts: List<String>,
+        eligible: (Int, Int) -> Boolean,
+    ): List<Pair<Int, Int>> {
         val judge = judge
         val threshold = if (judge != null) limits.shortlistSimilarity else 1.0
         val pairs = similarPairs(texts, threshold, limits.maxDecisionPairs, eligible)
@@ -207,14 +278,19 @@ internal class DistillOrganizer(
         return (exact + confirmed).map { it.a to it.b }
     }
 
-    private suspend fun checkConflicts(area: String, adds: List<Claim>, same: Set<Set<String>>) {
+    private suspend fun checkConflicts(
+        area: String,
+        adds: List<Claim>,
+        same: Set<Set<String>>,
+    ) {
         val judge = judge ?: return
         if (adds.isEmpty()) return
         val addedIds = adds.mapTo(HashSet()) { it.id }
         val active = base.snapshot().inArea(area)
-        val pairs = similarPairs(active.map { it.text }, limits.conflictSimilarity, limits.maxDecisionPairs) { a, b ->
-            (active[a].id in addedIds || active[b].id in addedIds) && setOf(active[a].id, active[b].id) !in same
-        }
+        val pairs =
+            similarPairs(active.map { it.text }, limits.conflictSimilarity, limits.maxDecisionPairs) { a, b ->
+                (active[a].id in addedIds || active[b].id in addedIds) && setOf(active[a].id, active[b].id) !in same
+            }
         if (pairs.isEmpty()) return
         val answers = judge.contradict(pairs.map { active[it.a].text to active[it.b].text })
         for ((pair, p) in pairs.zip(answers)) {
@@ -232,14 +308,18 @@ internal class DistillOrganizer(
      * new in this run. The model words the parent claim; with decisions it must follow from the group and must not
      * duplicate a parent claim. Children are never removed.
      */
-    suspend fun lift(parent: String, children: Set<String>) {
+    suspend fun lift(
+        parent: String,
+        children: Set<String>,
+    ) {
         val claims = base.snapshot().active().filter { it.area in children && it.status == ClaimStatus.Live }
         if (claims.mapTo(HashSet()) { it.area }.size < 2) return
         val sets = DisjointSets(claims.size)
         judgedSame(claims.map { it.text }) { a, b -> claims[a].area != claims[b].area }.forEach { (a, b) -> sets.union(a, b) }
-        val groups = sets.groups().map { group -> group.map(claims::get) }.filter { members ->
-            members.size >= limits.liftThreshold && members.mapTo(HashSet()) { it.area }.size >= 2 && members.any { it.id in added }
-        }
+        val groups =
+            sets.groups().map { group -> group.map(claims::get) }.filter { members ->
+                members.size >= limits.liftThreshold && members.mapTo(HashSet()) { it.area }.size >= 2 && members.any { it.id in added }
+            }
         for (members in groups) {
             currentCoroutineContext().ensureActive()
             val (level, text) = askLift(parent, members) ?: continue
@@ -256,61 +336,85 @@ internal class DistillOrganizer(
                 }
             }
             if (duplicatesParent(parent, text)) continue
-            val claim = Claim(base.snapshot().newId(text, parent), text, level, ClaimOrigin.GENERATED, parent,
-                members.flatMap { it.anchors }.distinctBy { it.kind to it.ref }.take(MAX_MERGED),
-                members.flatMap { it.citations }.distinct().take(MAX_MERGED), tags = setOf(LIFTED_TAG))
+            val claim =
+                Claim(
+                    base.snapshot().newId(text, parent),
+                    text,
+                    level,
+                    ClaimOrigin.GENERATED,
+                    parent,
+                    members.flatMap { it.anchors }.distinctBy { it.kind to it.ref }.take(MAX_MERGED),
+                    members.flatMap { it.citations }.distinct().take(MAX_MERGED),
+                    tags = setOf(LIFTED_TAG),
+                )
             if (submit(KnowledgeOp.Add(claim)).verdict.accepted) lifted++
         }
     }
 
-    private suspend fun duplicatesParent(parent: String, text: String): Boolean {
+    private suspend fun duplicatesParent(
+        parent: String,
+        text: String,
+    ): Boolean {
         val existing = base.snapshot().inArea(parent)
         if (existing.isEmpty()) return false
         return judgedSame(existing.map { it.text } + text) { _, b -> b == existing.size }.isNotEmpty()
     }
 
-    private suspend fun askLift(parent: String, members: List<Claim>): Pair<ClaimLevel, String>? {
-        val completion = try {
-            complete(CompletionRequest(listOf(LlmMessage.system(DistillPrompts.LIFT_SYSTEM),
-                LlmMessage.user(DistillPrompts.liftMessage(parent, members)))))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (e is ControlFlowException) throw e
-            warn("Lifting for '${parent.ifEmpty { "(root)" }}' failed: ${e.message ?: e.javaClass.simpleName}")
-            return null
-        }
+    private suspend fun askLift(
+        parent: String,
+        members: List<Claim>,
+    ): Pair<ClaimLevel, String>? {
+        val completion =
+            try {
+                complete(
+                    CompletionRequest(
+                        listOf(
+                            LlmMessage.system(DistillPrompts.LIFT_SYSTEM),
+                            LlmMessage.user(DistillPrompts.liftMessage(parent, members)),
+                        ),
+                    ),
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e is ControlFlowException) throw e
+                warn("Lifting for '${parent.ifEmpty { "(root)" }}' failed: ${e.message ?: e.javaClass.simpleName}")
+                return null
+            }
         return DistillPrompts.parseLift(completion.content)
     }
 
-    private suspend fun resolveAnchor(anchor: Anchor): Anchor? = try {
-        when (val state = resolver.resolve(anchor)) {
-            is AnchorState.Present -> anchor.copy(fingerprint = state.fingerprint)
-            is AnchorState.Moved -> anchor.copy(ref = state.newRef, fingerprint = state.fingerprint)
-            AnchorState.Gone -> null
-        }
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        if (e is ControlFlowException) throw e
-        null
-    }
-
-    private suspend fun evidenceText(anchors: List<Anchor>): String? {
-        val excerpts = try {
-            evidence.evidence(anchors, limits.evidenceChars)
+    private suspend fun resolveAnchor(anchor: Anchor): Anchor? =
+        try {
+            when (val state = resolver.resolve(anchor)) {
+                is AnchorState.Present -> anchor.copy(fingerprint = state.fingerprint)
+                is AnchorState.Moved -> anchor.copy(ref = state.newRef, fingerprint = state.fingerprint)
+                AnchorState.Gone -> null
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             if (e is ControlFlowException) throw e
-            warn("Could not read evidence for ${anchors.joinToString { it.ref }}: ${e.message ?: e.javaClass.simpleName}")
-            emptyList()
+            null
         }
+
+    private suspend fun evidenceText(anchors: List<Anchor>): String? {
+        val excerpts =
+            try {
+                evidence.evidence(anchors, limits.evidenceChars)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e is ControlFlowException) throw e
+                warn("Could not read evidence for ${anchors.joinToString { it.ref }}: ${e.message ?: e.javaClass.simpleName}")
+                emptyList()
+            }
         return DistillPrompts.renderEvidence(excerpts.filter { it.text.isNotBlank() }, limits.evidenceChars).ifEmpty { null }
     }
 
     companion object {
         const val ACTOR = "organizer"
+
         /** Tag of claims lifted from child areas. */
         const val LIFTED_TAG = "lifted"
         private const val MAX_MERGED = 8

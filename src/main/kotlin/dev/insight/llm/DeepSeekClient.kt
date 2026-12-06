@@ -28,18 +28,27 @@ class DeepSeekClient(
         require(model.isNotBlank()) { "Model is required" }
     }
 
-    private val http = LlmHttp(
-        chatCompletionsUri(baseUrl), apiKey, mapOf("Authorization" to "Bearer $apiKey"),
-        requestTimeout, maxRetries, httpClient, traffic,
-    )
+    private val http =
+        LlmHttp(
+            chatCompletionsUri(baseUrl),
+            apiKey,
+            mapOf("Authorization" to "Bearer $apiKey"),
+            requestTimeout,
+            maxRetries,
+            httpClient,
+            traffic,
+        )
     override val endpoint: URI get() = http.endpoint
 
     override suspend fun complete(request: CompletionRequest): Completion {
         val format = request.responseFormat?.let { if (it.string("type") == "json_schema") jsonObjectFormat else it }
-        val body = LlmJson.encode(
-            request.copy(responseFormat = format), model, cachePrompt = false,
-            replayReasoning = request.tools.isNotEmpty(),
-        )
+        val body =
+            LlmJson.encode(
+                request.copy(responseFormat = format),
+                model,
+                cachePrompt = false,
+                replayReasoning = request.tools.isNotEmpty(),
+            )
         return http.post(body, LlmJson::decode)
     }
 

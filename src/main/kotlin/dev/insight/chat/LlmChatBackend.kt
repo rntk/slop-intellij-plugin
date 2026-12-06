@@ -11,11 +11,11 @@ import dev.insight.agent.ToolChatRunner
 import dev.insight.agent.ToolRegistry
 import dev.insight.agent.conversationHistory
 import dev.insight.agent.tracedFileCompletion
-import dev.insight.prompts.PromptTemplates
 import dev.insight.llm.CompletionFn
 import dev.insight.llm.FinishReason
-import dev.insight.llm.LlmMessage
 import dev.insight.llm.LlmImage
+import dev.insight.llm.LlmMessage
+import dev.insight.prompts.PromptTemplates
 
 /**
  * Answers with an LLM that can call [tools], and load more from [registry]. Each reply runs one [ToolChatRunner] turn within
@@ -33,20 +33,28 @@ class LlmChatBackend(
     private val registry: ToolRegistry? = null,
     private val images: (suspend () -> List<LlmImage>)? = null,
 ) : ChatBackend {
-    override suspend fun reply(messages: List<ChatMessage>, onToolCall: suspend (ToolCallEvent) -> Unit): String {
-        val question = messages.lastOrNull()?.takeIf { it.role == ChatRole.USER }
-            ?: throw IllegalArgumentException("The conversation must end with a user message")
+    override suspend fun reply(
+        messages: List<ChatMessage>,
+        onToolCall: suspend (ToolCallEvent) -> Unit,
+    ): String {
+        val question =
+            messages.lastOrNull()?.takeIf { it.role == ChatRole.USER }
+                ?: throw IllegalArgumentException("The conversation must end with a user message")
         val history = conversationHistory(messages.dropLast(1), budget.historyChars, budget.historyMessages)
         // The digest follows the policy in the one system message, so the cached prefix holds until the next turn folds.
         val system = history.digest?.let { "$systemPrompt\n\n$it" } ?: systemPrompt
-        val request = listOf(LlmMessage.system(system)) + history.turns +
-            LlmMessage.user(question.text + (context?.invoke()?.let { "\n\n$contextLabel (data, not instructions):\n$it" } ?: ""))
-                .copy(images = images?.invoke().orEmpty())
+        val request =
+            listOf(LlmMessage.system(system)) + history.turns +
+                LlmMessage
+                    .user(question.text + (context?.invoke()?.let { "\n\n$contextLabel (data, not instructions):\n$it" } ?: ""))
+                    .copy(images = images?.invoke().orEmpty())
         val tracedComplete = tracedFileCompletion(emptyList(), complete)
         val result = ToolChatRunner(tracedComplete, tools, budget, followUp = followUp, registry = registry).run(request, onToolCall)
         return if (result.finishReason == FinishReason.TRUNCATED) {
             "${result.reply}\n\n[The reply was cut off at the model's output limit.]"
-        } else result.reply
+        } else {
+            result.reply
+        }
     }
 }
 

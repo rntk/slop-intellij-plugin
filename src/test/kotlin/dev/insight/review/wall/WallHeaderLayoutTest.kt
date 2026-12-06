@@ -9,13 +9,25 @@ import java.awt.Rectangle
 
 class WallHeaderLayoutTest {
     /** Every character is 10 wide in the title font and 5 wide in the switches' font. */
-    private fun layout(controls: List<Pair<Kind, String>>, stats: String = "+1 -2", width: Float = 400f, top: Int = 0) =
-        wallHeaderLayout(
-            title = "src/A.kt", stats = stats, controls = controls, menu = "...",
-            pad = 8f, width = width, top = top, height = 20,
-            titleWidth = { it.length * 10f }, controlWidth = { it.length * 5f },
-            slack = 2, menuPadding = 4,
-        )
+    private fun layout(
+        controls: List<Pair<Kind, String>>,
+        stats: String = "+1 -2",
+        width: Float = 400f,
+        top: Int = 0,
+    ) = wallHeaderLayout(
+        title = "src/A.kt",
+        stats = stats,
+        controls = controls,
+        menu = "...",
+        pad = 8f,
+        width = width,
+        top = top,
+        height = 20,
+        titleWidth = { it.length * 10f },
+        controlWidth = { it.length * 5f },
+        slack = 2,
+        menuPadding = 4,
+    )
 
     @Test
     fun placesTitleStatsAndSwitchesLeftToRightAndTheMenuAtTheRightEnd() {

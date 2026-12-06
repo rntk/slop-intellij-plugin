@@ -25,7 +25,12 @@ internal object InsightCachePruning {
     private val log = logger<InsightCachePruning>()
 
     /** Prunes caches under [systemDir] of every project hash not in [activeHashes]. Blocking IO; call off the EDT. */
-    fun pruneSystemCaches(systemDir: Path, activeHashes: Set<String>, maxAge: Duration = DEFAULT_MAX_AGE, now: Instant = Instant.now()) {
+    fun pruneSystemCaches(
+        systemDir: Path,
+        activeHashes: Set<String>,
+        maxAge: Duration = DEFAULT_MAX_AGE,
+        now: Instant = Instant.now(),
+    ) {
         val cutoff = now.minus(maxAge)
         val insight = InsightPaths.projectsRoot(systemDir)
         for (projectDir in children(insight).filter { Files.isDirectory(it, NOFOLLOW_LINKS) && it.name !in activeHashes }) {
@@ -41,27 +46,31 @@ internal object InsightCachePruning {
         }
     }
 
-    private fun children(dir: Path): List<Path> = try {
-        if (Files.isDirectory(dir, NOFOLLOW_LINKS)) Files.list(dir).use { it.toList() } else emptyList()
-    } catch (e: IOException) {
-        log.debug("Cannot list $dir", e)
-        emptyList()
-    }
+    private fun children(dir: Path): List<Path> =
+        try {
+            if (Files.isDirectory(dir, NOFOLLOW_LINKS)) Files.list(dir).use { it.toList() } else emptyList()
+        } catch (e: IOException) {
+            log.debug("Cannot list $dir", e)
+            emptyList()
+        }
 
     /**
      * The newest modification time of the files in [path], so a cache that is still being written to is never old.
      * Directories count only when they hold no file, since removing an entry also touches them.
      */
-    private fun lastModified(path: Path): Instant = try {
-        Files.walk(path).use { paths ->
-            paths.filter { Files.isRegularFile(it) }.map { Files.getLastModifiedTime(it).toInstant() }
-                .reduce { a, b -> maxOf(a, b) }
-                .orElseGet { Files.getLastModifiedTime(path).toInstant() }
+    private fun lastModified(path: Path): Instant =
+        try {
+            Files.walk(path).use { paths ->
+                paths
+                    .filter { Files.isRegularFile(it) }
+                    .map { Files.getLastModifiedTime(it).toInstant() }
+                    .reduce { a, b -> maxOf(a, b) }
+                    .orElseGet { Files.getLastModifiedTime(path).toInstant() }
+            }
+        } catch (e: Exception) {
+            log.debug("Cannot read modification times of $path", e)
+            Instant.MAX
         }
-    } catch (e: Exception) {
-        log.debug("Cannot read modification times of $path", e)
-        Instant.MAX
-    }
 
     private fun deleteTree(dir: Path) {
         try {

@@ -1,8 +1,8 @@
 package dev.insight.canvas
 
-import dev.insight.chat.chatReplyLabel
 import dev.insight.agent.ChatMessage
 import dev.insight.agent.ChatRole
+import dev.insight.chat.chatReplyLabel
 import dev.insight.graph.CallGraphNode
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -10,17 +10,21 @@ import java.util.Locale
 import java.util.TimeZone
 
 /** Why a symbol card has no live source: its target lies outside the project, or the IDE could not resolve it. */
-enum class CanvasTargetNote(val label: String, val notice: String) {
+enum class CanvasTargetNote(
+    val label: String,
+    val notice: String,
+) {
     EXTERNAL("external", "External symbol: its source is outside the project, so only what the graph knows is shown."),
     UNRESOLVED("unresolved", "Unresolved symbol: the IDE could not find its declaration, so only its name is shown."),
 }
 
 /** The note of a graph [node] a card cannot show source for, or null when its declaration is in the project. */
-fun canvasTargetNote(node: CallGraphNode): CanvasTargetNote? = when {
-    node.unresolved -> CanvasTargetNote.UNRESOLVED
-    !node.inProject || node.filePath == null -> CanvasTargetNote.EXTERNAL
-    else -> null
-}
+fun canvasTargetNote(node: CallGraphNode): CanvasTargetNote? =
+    when {
+        node.unresolved -> CanvasTargetNote.UNRESOLVED
+        !node.inProject || node.filePath == null -> CanvasTargetNote.EXTERNAL
+        else -> null
+    }
 
 /** Shown when a restored symbol's current source differs from the saved one. */
 const val CANVAS_SOURCE_CHANGED = "Source changed since this card was saved; showing the current code."
@@ -32,20 +36,41 @@ const val CANVAS_SYMBOL_MISSING = "Symbol not found in the current code; showing
 const val CANVAS_SELECTION_CHANGED = "The code around this selection changed since it was saved; its links are off."
 
 /** `Function`, `Class`, … for a symbol card, `Selection` otherwise. */
-fun canvasKindLabel(card: CanvasCard): String = when {
-    card.kind == CardKind.ROOT -> card.rootKind.replaceFirstChar { it.titlecase(Locale.ROOT) }
-    card.kind == CardKind.ATTACHMENT -> "Attachment"
-    card.wholeFile -> "File"
-    card.kind == CardKind.SELECTION || card.symbol == null -> "Selection"
-    else -> card.symbol.kind.lowercase().replaceFirstChar { it.titlecase(Locale.ROOT) }.ifEmpty { "Symbol" }
-}
+fun canvasKindLabel(card: CanvasCard): String =
+    when {
+        card.kind == CardKind.ROOT -> card.rootKind.replaceFirstChar { it.titlecase(Locale.ROOT) }
+        card.kind == CardKind.ATTACHMENT -> "Attachment"
+        card.wholeFile -> "File"
+        card.kind == CardKind.SELECTION || card.symbol == null -> "Selection"
+        else ->
+            card.symbol.kind
+                .lowercase()
+                .replaceFirstChar { it.titlecase(Locale.ROOT) }
+                .ifEmpty { "Symbol" }
+    }
 
 /** The card's second header line: `function in Store · src/Store.kt:10-20`, or `external` without a place; the root's path. */
 fun canvasCardMeta(card: CanvasCard): String {
     if (card.kind == CardKind.ROOT) return card.filePath
     val symbol = card.symbol
-    val what = if (card.kind == CardKind.ATTACHMENT) "attachment" else if (card.wholeFile) "file" else if (card.kind == CardKind.SELECTION || symbol == null) "selection"
-        else symbol.kind.lowercase().ifEmpty { "symbol" } + symbol.container.takeIf { it.isNotBlank() }?.let { " in $it" }.orEmpty()
+    val what =
+        if (card.kind ==
+            CardKind.ATTACHMENT
+        ) {
+            "attachment"
+        } else if (card.wholeFile) {
+            "file"
+        } else if (card.kind == CardKind.SELECTION ||
+            symbol == null
+        ) {
+            "selection"
+        } else {
+            symbol.kind.lowercase().ifEmpty { "symbol" } +
+                symbol.container
+                    .takeIf { it.isNotBlank() }
+                    ?.let { " in $it" }
+                    .orEmpty()
+        }
     val where = if (card.filePath.isEmpty()) "no source" else card.location
     return "$what · $where"
 }
@@ -56,7 +81,20 @@ fun canvasSourceTitle(card: CanvasCard): String {
     if (card.kind == CardKind.ATTACHMENT && card.attachment?.imageBase64 != null) return "Picture"
     if (card.kind == CardKind.ATTACHMENT && card.text.isEmpty()) return "Attached file"
     val lines = if (card.text.isEmpty()) 0 else card.text.count { it == '\n' } + 1
-    val label = if (card.kind == CardKind.ATTACHMENT) "Attachment" else if (card.wholeFile) "File source" else if (card.kind == CardKind.SELECTION) "Selected text" else "Source"
+    val label =
+        if (card.kind ==
+            CardKind.ATTACHMENT
+        ) {
+            "Attachment"
+        } else if (card.wholeFile) {
+            "File source"
+        } else if (card.kind ==
+            CardKind.SELECTION
+        ) {
+            "Selected text"
+        } else {
+            "Source"
+        }
     return "$label · $lines ${if (lines == 1) "line" else "lines"}" + if (card.textTruncated) " (cut)" else ""
 }
 
@@ -64,18 +102,31 @@ fun canvasSourceTitle(card: CanvasCard): String {
  * One entry of a choice among a link's targets: `save(Int) · function in Store · src/Store.kt:12`, with `external` or
  * `unresolved` when the card will have no source. [path] gives the node's project-relative path.
  */
-fun canvasTargetLabel(node: CallGraphNode, path: (String?) -> String?): String {
-    val kind = node.kind.name.lowercase() + node.container.takeIf { it.isNotBlank() }?.let { " in $it" }.orEmpty()
+fun canvasTargetLabel(
+    node: CallGraphNode,
+    path: (String?) -> String?,
+): String {
+    val kind =
+        node.kind.name.lowercase() +
+            node.container
+                .takeIf { it.isNotBlank() }
+                ?.let { " in $it" }
+                .orEmpty()
     val note = canvasTargetNote(node)
-    val place = when {
-        note != null -> note.label
-        else -> path(node.filePath)?.let { file -> nodeLine(node)?.let { "$file:${it + 1}" } ?: file } ?: ""
-    }
+    val place =
+        when {
+            note != null -> note.label
+            else -> path(node.filePath)?.let { file -> nodeLine(node)?.let { "$file:${it + 1}" } ?: file } ?: ""
+        }
     return listOf(node.name, kind, place).filter { it.isNotBlank() }.joinToString(" · ")
 }
 
 /** A saved session as listed in the Sessions menu: `Main.kt · 3 cards · Oct 31 14:02`. */
-fun canvasSessionLabel(entry: CanvasSessionEntry, locale: Locale = Locale.getDefault(), zone: TimeZone = TimeZone.getDefault()): String {
+fun canvasSessionLabel(
+    entry: CanvasSessionEntry,
+    locale: Locale = Locale.getDefault(),
+    zone: TimeZone = TimeZone.getDefault(),
+): String {
     val cards = if (entry.cards == 1) "1 card" else "${entry.cards} cards"
     val time = SimpleDateFormat("MMM d HH:mm", locale).apply { timeZone = zone }.format(Date(entry.updated))
     return "${entry.title} · $cards · $time"
@@ -85,7 +136,11 @@ fun canvasSessionLabel(entry: CanvasSessionEntry, locale: Locale = Locale.getDef
 enum class CanvasChatLineKind { USER, ASSISTANT, TOOL, NOTICE }
 
 /** One line of a card's compact chat transcript. */
-data class CanvasChatLine(val kind: CanvasChatLineKind, val label: String, val text: String)
+data class CanvasChatLine(
+    val kind: CanvasChatLineKind,
+    val label: String,
+    val text: String,
+)
 
 /** The longest tool line in a card's transcript; tool results are never shown there. */
 const val CANVAS_TOOL_LINE = 100
@@ -94,20 +149,36 @@ const val CANVAS_TOOL_LINE = 100
  * A card's compact transcript of [messages]: questions and answers in full, notices as hints, each tool call as one
  * short line. Blank messages are left out.
  */
-fun canvasTranscript(messages: List<ChatMessage>): List<CanvasChatLine> = messages.filter { it.text.isNotBlank() }.map { message ->
-    when (message.role) {
-        ChatRole.USER -> CanvasChatLine(CanvasChatLineKind.USER, "You", message.text.trim())
-        ChatRole.ASSISTANT -> CanvasChatLine(CanvasChatLineKind.ASSISTANT, chatReplyLabel(message.model), message.text.trim())
-        ChatRole.NOTICE -> CanvasChatLine(CanvasChatLineKind.NOTICE, "", message.text.trim())
-        ChatRole.TOOL -> {
-            val line = message.text.lineSequence().first().trim()
-            CanvasChatLine(CanvasChatLineKind.TOOL, "Tool", if (line.length > CANVAS_TOOL_LINE) line.take(CANVAS_TOOL_LINE - 1) + "…" else line)
+fun canvasTranscript(messages: List<ChatMessage>): List<CanvasChatLine> =
+    messages.filter { it.text.isNotBlank() }.map { message ->
+        when (message.role) {
+            ChatRole.USER -> CanvasChatLine(CanvasChatLineKind.USER, "You", message.text.trim())
+            ChatRole.ASSISTANT -> CanvasChatLine(CanvasChatLineKind.ASSISTANT, chatReplyLabel(message.model), message.text.trim())
+            ChatRole.NOTICE -> CanvasChatLine(CanvasChatLineKind.NOTICE, "", message.text.trim())
+            ChatRole.TOOL -> {
+                val line =
+                    message.text
+                        .lineSequence()
+                        .first()
+                        .trim()
+                CanvasChatLine(
+                    CanvasChatLineKind.TOOL,
+                    "Tool",
+                    if (line.length >
+                        CANVAS_TOOL_LINE
+                    ) {
+                        line.take(CANVAS_TOOL_LINE - 1) + "…"
+                    } else {
+                        line
+                    },
+                )
+            }
         }
     }
-}
 
 /** The text of the canvas's help tooltip, as HTML. */
-val canvasHelpHtml = """
+val canvasHelpHtml =
+    """
     <html><div style='width:420px'>
     The file is shown on the left; underlined names lead into the code graph. Click one to open its card beside it, or
     select any text and choose <b>Open card</b> (also in the right-click menu). Cards open further cards from their own
@@ -141,4 +212,4 @@ val canvasHelpHtml = """
     place, keeping cards, chats and layout; reopening does the same. Either resolves symbols
     again; a card whose symbol is gone keeps its saved text and chat.
     </div></html>
-""".trimIndent().replace("\n", " ")
+    """.trimIndent().replace("\n", " ")

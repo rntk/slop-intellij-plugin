@@ -3,14 +3,20 @@ package dev.insight.diff
 import dev.insight.review.ContextSummaryLauncher
 import dev.insight.review.ContextSummaryRequest
 import dev.insight.review.ReviewSummaries
-import dev.insight.review.Summary
 import dev.insight.review.ReviewSummaryRun
+import dev.insight.review.Summary
 import dev.insight.review.buildSummaryTree
 import dev.insight.review.summarize
-import kotlinx.coroutines.Job
-import org.junit.Assert.*
-import org.junit.Test
 import dev.insight.review.ui.CanvasSummarySession
+import kotlinx.coroutines.Job
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
 
 class CanvasSummarySessionTest {
     private val file = ReviewFile("a.kt", "/repo/a.kt", null, "modified", "-old\n+new\n", "1")
@@ -23,8 +29,13 @@ class CanvasSummarySessionTest {
         val job = Job()
         lateinit var updated: (ReviewSummaries) -> Unit
         lateinit var done: (Result<ReviewSummaryRun>) -> Unit
-        override fun launch(start: ReviewSummaries, request: ContextSummaryRequest,
-                            updated: (ReviewSummaries) -> Unit, done: (Result<ReviewSummaryRun>) -> Unit): Job {
+
+        override fun launch(
+            start: ReviewSummaries,
+            request: ContextSummaryRequest,
+            updated: (ReviewSummaries) -> Unit,
+            done: (Result<ReviewSummaryRun>) -> Unit,
+        ): Job {
             this.updated = updated
             this.done = done
             return job
@@ -48,11 +59,12 @@ class CanvasSummarySessionTest {
 
     @Test fun `synchronous topic completion is saved after the starting snapshot`() {
         val saved = mutableListOf<ReviewSummaries>()
-        val launcher = ContextSummaryLauncher { _, _, updated, done ->
-            updated(completed)
-            done(Result.success(ReviewSummaryRun(completed, 1, null)))
-            Job()
-        }
+        val launcher =
+            ContextSummaryLauncher { _, _, updated, done ->
+                updated(completed)
+                done(Result.success(ReviewSummaryRun(completed, 1, null)))
+                Job()
+            }
         val session = CanvasSummarySession(launcher, { tree }, {})
         session.startTopics(start, request) { snapshot, _ -> saved += snapshot }
         assertSame(start, saved.first())
@@ -76,10 +88,11 @@ class CanvasSummarySessionTest {
     @Test fun `disposing during launch cancels the job returned afterwards`() {
         val jobs = mutableListOf<Job>()
         lateinit var session: CanvasSummarySession
-        val launcher = ContextSummaryLauncher { _, _, _, _ ->
-            session.dispose()
-            Job().also { jobs += it }
-        }
+        val launcher =
+            ContextSummaryLauncher { _, _, _, _ ->
+                session.dispose()
+                Job().also { jobs += it }
+            }
         session = CanvasSummarySession(launcher, { tree }, {})
         session.startVersion(start, request) {}
         assertTrue(jobs.single().isCancelled)
@@ -92,10 +105,11 @@ class CanvasSummarySessionTest {
     }
 
     @Test fun `removing topics while saving the starting snapshot prevents launch`() {
-        val launcher = ContextSummaryLauncher { _, _, _, _ ->
-            fail("A removed topic run must not launch")
-            Job()
-        }
+        val launcher =
+            ContextSummaryLauncher { _, _, _, _ ->
+                fail("A removed topic run must not launch")
+                Job()
+            }
         val session = CanvasSummarySession(launcher, { tree }, {})
         session.startTopics(start, request) { _, _ -> session.stopTopics() }
         assertFalse(session.running)
@@ -132,8 +146,18 @@ class CanvasSummarySessionTest {
         assertTrue(launcher.job.isCancelled)
         assertFalse(session.running)
         assertEquals(before, changes)
-        assertSame(start.tree, session.versions.single().summaries.tree)
-        assertEquals(0, session.versions.single().summaries.count)
+        assertSame(
+            start.tree,
+            session.versions
+                .single()
+                .summaries.tree,
+        )
+        assertEquals(
+            0,
+            session.versions
+                .single()
+                .summaries.count,
+        )
     }
 
     @Test fun `disposing topics prevents further saves and refreshes`() {

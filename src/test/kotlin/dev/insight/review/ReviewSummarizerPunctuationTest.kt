@@ -2,28 +2,49 @@ package dev.insight.review
 
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReviewSummarizerPunctuationTest {
-    private fun decode(text: String, citation: String, includeClaim: Boolean = true): ReviewSummaryCodec.Decoded {
-        fun segment(value: String, vararg sources: String) = JsonObject().apply {
+    private fun decode(
+        text: String,
+        citation: String,
+        includeClaim: Boolean = true,
+    ): ReviewSummaryCodec.Decoded {
+        fun segment(
+            value: String,
+            vararg sources: String,
+        ) = JsonObject().apply {
             addProperty("text", value)
             add("from", JsonArray().apply { sources.forEach { add(it) } })
         }
-        val answer = JsonObject().apply {
-            add("summaries", JsonArray().apply {
-                add(JsonObject().apply {
-                    addProperty("id", 1)
-                    add("segments", JsonArray().apply {
-                        if (includeClaim) add(segment("Adds retries", citation))
-                        add(segment(text))
-                    })
-                })
-            })
-        }
-        val allowed = if (citation == "1.1") ReviewSummaryCodec.Citations.Children(listOf(listOf(0)))
-            else ReviewSummaryCodec.Citations.Lines(1..3)
+        val answer =
+            JsonObject().apply {
+                add(
+                    "summaries",
+                    JsonArray().apply {
+                        add(
+                            JsonObject().apply {
+                                addProperty("id", 1)
+                                add(
+                                    "segments",
+                                    JsonArray().apply {
+                                        if (includeClaim) add(segment("Adds retries", citation))
+                                        add(segment(text))
+                                    },
+                                )
+                            },
+                        )
+                    },
+                )
+            }
+        val allowed =
+            if (citation == "1.1") {
+                ReviewSummaryCodec.Citations.Children(listOf(listOf(0)))
+            } else {
+                ReviewSummaryCodec.Citations.Lines(1..3)
+            }
         return ReviewSummaryCodec.decode(answer, listOf(allowed))
     }
 

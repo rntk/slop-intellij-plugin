@@ -1,21 +1,28 @@
 package dev.insight.diff
 
 import dev.insight.review.WordScope
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DiffWordsModelTest {
-    private fun file(path: String, patch: String = "@@ -1 +1 @@\n-oldWord\n+newWord\n") =
-        ReviewFile(path, "/$path", null, "modified", patch, path)
+    private fun file(
+        path: String,
+        patch: String = "@@ -1 +1 @@\n-oldWord\n+newWord\n",
+    ) = ReviewFile(path, "/$path", null, "modified", patch, path)
 
     @Test
     fun `lists scopes, selects and falls back when files leave the snapshot`() {
         val model = DiffWordsModel()
-        val files = listOf(
-            file("src/a/One.kt", "@@ -1 +1 @@\n-oldOne\n+newOne\n"),
-            file("src/b/Two.kt", "@@ -1 +1 @@\n+newTwo\n"),
-            file("README.md", "@@ -1 +1 @@\n+readme\n"),
-        )
+        val files =
+            listOf(
+                file("src/a/One.kt", "@@ -1 +1 @@\n-oldOne\n+newOne\n"),
+                file("src/b/Two.kt", "@@ -1 +1 @@\n+newTwo\n"),
+                file("README.md", "@@ -1 +1 @@\n+readme\n"),
+            )
         model.updateFiles(files)
         assertEquals(listOf("", "README.md", "src", "src/a", "src/a/One.kt", "src/b", "src/b/Two.kt"), model.scopes.map { it.path })
         assertEquals(2, model.scopes.single { it.path == "src" }.files)
@@ -36,10 +43,11 @@ class DiffWordsModelTest {
     @Test
     fun `word changes and diff overview share cached counts and reuse all-files cache`() {
         val model = DiffWordsModel()
-        val files = listOf(
-            file("a.kt", "@@ -1 +1 @@\n-oldOne\n+newOne\n"),
-            file("b.kt", "@@ -0,0 +1 @@\n+newTwo\n"),
-        )
+        val files =
+            listOf(
+                file("a.kt", "@@ -1 +1 @@\n-oldOne\n+newOne\n"),
+                file("b.kt", "@@ -0,0 +1 @@\n+newTwo\n"),
+            )
         model.updateFiles(files)
         assertNull(model.countedAllWords)
 
@@ -97,17 +105,26 @@ class DiffWordsModelTest {
         assertEquals(SemanticResult.Counting, model.page(null).constructs)
         assertEquals(SemanticResult.Failed("boom"), model.page(SemanticResult.Failed("boom")).constructs)
 
-        val changes = SemanticChanges(listOf(
-            FileMetrics("a.kt", "modified", mapOf(Metric.BRANCHES to 0), mapOf(Metric.BRANCHES to 2), emptyList()),
-            FileMetrics("b.kt", "modified", mapOf(Metric.LOOPS to 1), mapOf(Metric.LOOPS to 0), emptyList()),
-        ))
+        val changes =
+            SemanticChanges(
+                listOf(
+                    FileMetrics("a.kt", "modified", mapOf(Metric.BRANCHES to 0), mapOf(Metric.BRANCHES to 2), emptyList()),
+                    FileMetrics("b.kt", "modified", mapOf(Metric.LOOPS to 1), mapOf(Metric.LOOPS to 0), emptyList()),
+                ),
+            )
         val pageA = model.page(SemanticResult.Ready(changes))
         assertEquals(listOf("if"), pageA.constructWords!!.words.map { it.word })
         assertSame(pageA.constructWords, model.page(SemanticResult.Ready(changes)).constructWords)
 
         assertTrue(model.selectScope(model.scopes.first()))
         val pageAll = model.page(SemanticResult.Ready(changes))
-        assertEquals(setOf("if", "loop"), pageAll.constructWords!!.words.map { it.word }.toSet())
+        assertEquals(
+            setOf("if", "loop"),
+            pageAll.constructWords!!
+                .words
+                .map { it.word }
+                .toSet(),
+        )
     }
 
     @Test

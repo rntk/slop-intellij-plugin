@@ -1,7 +1,12 @@
 package dev.insight.core
 
 import com.google.gson.JsonParser
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -21,9 +26,13 @@ import javax.net.ssl.SSLSession
 class ApiTrafficLogTest {
     @get:Rule val folder = TemporaryFolder()
 
-    private val request = HttpRequest.newBuilder(URI("http://localhost/v1/x"))
-        .header("Authorization", "Bearer s3cret").header("Content-Type", "application/json")
-        .POST(HttpRequest.BodyPublishers.noBody()).build()
+    private val request =
+        HttpRequest
+            .newBuilder(URI("http://localhost/v1/x"))
+            .header("Authorization", "Bearer s3cret")
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.noBody())
+            .build()
 
     private fun response(
         status: Int,
@@ -31,12 +40,19 @@ class ApiTrafficLogTest {
         headers: Map<String, List<String>> = mapOf("Content-Type" to listOf("application/json")),
     ) = object : HttpResponse<String> {
         override fun statusCode() = status
+
         override fun request() = request
+
         override fun previousResponse() = Optional.empty<HttpResponse<String>>()
+
         override fun headers() = HttpHeaders.of(headers) { _, _ -> true }
+
         override fun body() = body
+
         override fun sslSession() = Optional.empty<SSLSession>()
+
         override fun uri() = request.uri()
+
         override fun version() = HttpClient.Version.HTTP_1_1
     }
 
@@ -145,14 +161,25 @@ class ApiTrafficLogTest {
     }
 
     @Test fun `redacts credentials without a scheme and in proxy and key headers`() {
-        val credentials = HttpRequest.newBuilder(URI("http://localhost/v1/x"))
-            .header("Authorization", "bare-s3cret").header("Proxy-Authorization", "Basic cHJveHk=")
-            .header("x-api-key", "sk-ant-s3cret").header("api-key", "azure-s3cret")
-            .header("x-goog-api-key", "AIza-s3cret").header("Cookie", "session=cookie-s3cret")
-            .POST(HttpRequest.BodyPublishers.noBody()).build()
+        val credentials =
+            HttpRequest
+                .newBuilder(URI("http://localhost/v1/x"))
+                .header("Authorization", "bare-s3cret")
+                .header("Proxy-Authorization", "Basic cHJveHk=")
+                .header("x-api-key", "sk-ant-s3cret")
+                .header("api-key", "azure-s3cret")
+                .header("x-goog-api-key", "AIza-s3cret")
+                .header("Cookie", "session=cookie-s3cret")
+                .POST(HttpRequest.BodyPublishers.noBody())
+                .build()
         val log = ApiTrafficLog("LLM")
         log.begin(credentials, "", 0)
-        val headers = log.entries().single().requestHeaders.mapKeys { it.key.lowercase() }
+        val headers =
+            log
+                .entries()
+                .single()
+                .requestHeaders
+                .mapKeys { it.key.lowercase() }
         assertEquals("<redacted>", headers["authorization"])
         assertEquals("Basic <redacted>", headers["proxy-authorization"])
         assertEquals("<redacted>", headers["x-api-key"])
@@ -165,15 +192,26 @@ class ApiTrafficLogTest {
 
     @Test fun `redacts sensitive response headers while preserving benign ones`() {
         val log = ApiTrafficLog("LLM")
-        log.begin(request, "", 0).respond(response(200, "{}", mapOf(
-            "Content-Type" to listOf("application/json"),
-            "X-Request-Id" to listOf("req-123"),
-            "Set-Cookie" to listOf("session=top-s3cret; HttpOnly"),
-            "Set-Cookie2" to listOf("sid=other-s3cret"),
-            "x-api-key" to listOf("resp-s3cret"),
-            "Authorization" to listOf("Bearer resp-token"),
-        )))
-        val headers = log.entries().single().responseHeaders.mapKeys { it.key.lowercase() }
+        log.begin(request, "", 0).respond(
+            response(
+                200,
+                "{}",
+                mapOf(
+                    "Content-Type" to listOf("application/json"),
+                    "X-Request-Id" to listOf("req-123"),
+                    "Set-Cookie" to listOf("session=top-s3cret; HttpOnly"),
+                    "Set-Cookie2" to listOf("sid=other-s3cret"),
+                    "x-api-key" to listOf("resp-s3cret"),
+                    "Authorization" to listOf("Bearer resp-token"),
+                ),
+            ),
+        )
+        val headers =
+            log
+                .entries()
+                .single()
+                .responseHeaders
+                .mapKeys { it.key.lowercase() }
         assertEquals("application/json", headers["content-type"])
         assertEquals("req-123", headers["x-request-id"])
         assertEquals("<redacted>", headers["set-cookie"])
@@ -187,10 +225,16 @@ class ApiTrafficLogTest {
     @Test fun `strips query strings and user info from logged URLs`() {
         val file = folder.root.toPath().resolve("sanitized.jsonl")
         val log = ApiTrafficLog("LLM", file)
-        val secretRequest = HttpRequest.newBuilder(URI("https://user:pass-s3cret@api.example.com:8443/v1/chat?key=AIzaSecret#frag"))
-            .POST(HttpRequest.BodyPublishers.noBody()).build()
-        val ipv6Request = HttpRequest.newBuilder(URI("http://user:s3cret@[::1]:8080/v1/models?token=abc"))
-            .POST(HttpRequest.BodyPublishers.noBody()).build()
+        val secretRequest =
+            HttpRequest
+                .newBuilder(URI("https://user:pass-s3cret@api.example.com:8443/v1/chat?key=AIzaSecret#frag"))
+                .POST(HttpRequest.BodyPublishers.noBody())
+                .build()
+        val ipv6Request =
+            HttpRequest
+                .newBuilder(URI("http://user:s3cret@[::1]:8080/v1/models?token=abc"))
+                .POST(HttpRequest.BodyPublishers.noBody())
+                .build()
 
         log.begin(secretRequest, "{}", 0).respond(response(200, "{}"))
         log.begin(ipv6Request, "{}", 0).respond(response(200, "{}"))
@@ -198,7 +242,10 @@ class ApiTrafficLogTest {
         val (first, second) = log.entries()
         assertEquals("https://api.example.com:8443/v1/chat", first.url)
         assertEquals("http://[::1]:8080/v1/models", second.url)
-        assertEquals("http://llama_server:8080/v1/chat", ApiTrafficLog.sanitizeUrl(URI("http://user:pass-s3cret@llama_server:8080/v1/chat?token=abc")))
+        assertEquals(
+            "http://llama_server:8080/v1/chat",
+            ApiTrafficLog.sanitizeUrl(URI("http://user:pass-s3cret@llama_server:8080/v1/chat?token=abc")),
+        )
         assertFalse(ApiTrafficLog.toText(first).contains("s3cret"))
         assertFalse(ApiTrafficLog.toText(first).contains("AIzaSecret"))
         val persisted = Files.readString(file)
@@ -249,18 +296,20 @@ class ApiTrafficLogTest {
                 val calls = (1..callCount).map { n -> log.begin(request, """{"n":$n}""", 0) }
                 val ready = CountDownLatch(calls.size + 1)
                 val go = CountDownLatch(1)
-                val futures = calls.map { call ->
+                val futures =
+                    calls.map { call ->
+                        pool.submit {
+                            ready.countDown()
+                            go.await()
+                            call.respond(response(200, "{}"))
+                        }
+                    }
+                val clearFuture =
                     pool.submit {
                         ready.countDown()
                         go.await()
-                        call.respond(response(200, "{}"))
+                        log.clear()
                     }
-                }
-                val clearFuture = pool.submit {
-                    ready.countDown()
-                    go.await()
-                    log.clear()
-                }
                 assertTrue(ready.await(5, TimeUnit.SECONDS))
                 go.countDown()
                 clearFuture.get(5, TimeUnit.SECONDS)

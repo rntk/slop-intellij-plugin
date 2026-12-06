@@ -50,11 +50,18 @@ object ProjectSymbols {
      * Declarations named [name] in project sources, unordered and at most [limit]. The limit only bounds the scan; callers
      * rank the result with [rankSymbolCandidates], which keeps the most likely [MAX_LISTED_CANDIDATES].
      */
-    suspend fun find(project: Project, name: String, limit: Int = MAX_CANDIDATES): List<SymbolCandidate> =
-        smartReadAction(project) { findNow(project, name, limit) }
+    suspend fun find(
+        project: Project,
+        name: String,
+        limit: Int = MAX_CANDIDATES,
+    ): List<SymbolCandidate> = smartReadAction(project) { findNow(project, name, limit) }
 
     /** [find] inside a read action in smart mode. */
-    internal fun findNow(project: Project, name: String, limit: Int = MAX_CANDIDATES): List<SymbolCandidate> {
+    internal fun findNow(
+        project: Project,
+        name: String,
+        limit: Int = MAX_CANDIDATES,
+    ): List<SymbolCandidate> {
         val scope = GlobalSearchScope.projectScope(project)
         val found = LinkedHashMap<SymbolCandidate.Identity, SymbolCandidate>()
         val process = { item: NavigationItem ->
@@ -73,18 +80,27 @@ object ProjectSymbols {
         return found.values.toList()
     }
 
-    private fun collectNames(project: Project, filter: IdFilter?): Set<String> {
+    private fun collectNames(
+        project: Project,
+        filter: IdFilter?,
+    ): Set<String> {
         val scope = GlobalSearchScope.projectScope(project)
         val names = HashSet<String>()
         val seen = HashSet<ChooseByNameContributor>()
-        for (point in contributorPoints) point.processWithPluginDescriptor { contributor, plugin ->
-            if (!seen.add(contributor)) return@processWithPluginDescriptor
-            if (contributor is ChooseByNameContributorEx) {
-                // Rust's navigation contributors expect a null IdFilter and use the search scope directly.
-                val contributorFilter = if (plugin.pluginId == RUST_PLUGIN_ID) null else filter
-                contributor.processNames({ ProgressManager.checkCanceled(); names += it; true }, scope, contributorFilter)
-            } else {
-                names += contributor.getNames(project, false)
+        for (point in contributorPoints) {
+            point.processWithPluginDescriptor { contributor, plugin ->
+                if (!seen.add(contributor)) return@processWithPluginDescriptor
+                if (contributor is ChooseByNameContributorEx) {
+                    // Rust's navigation contributors expect a null IdFilter and use the search scope directly.
+                    val contributorFilter = if (plugin.pluginId == RUST_PLUGIN_ID) null else filter
+                    contributor.processNames({
+                        ProgressManager.checkCanceled()
+                        names += it
+                        true
+                    }, scope, contributorFilter)
+                } else {
+                    names += contributor.getNames(project, false)
+                }
             }
         }
         return names
@@ -93,10 +109,13 @@ object ProjectSymbols {
     private val contributorPoints = listOf(ChooseByNameContributor.CLASS_EP_NAME, ChooseByNameContributor.SYMBOL_EP_NAME)
     private val RUST_PLUGIN_ID = PluginId.getId("com.jetbrains.rust")
 
-    private fun contributors(): List<ChooseByNameContributor> =
-        contributorPoints.flatMap { it.extensionList }.distinct()
+    private fun contributors(): List<ChooseByNameContributor> = contributorPoints.flatMap { it.extensionList }.distinct()
 
-    private fun candidate(project: Project, item: NavigationItem, name: String): SymbolCandidate? {
+    private fun candidate(
+        project: Project,
+        item: NavigationItem,
+        name: String,
+    ): SymbolCandidate? {
         val raw = (item as? PsiElement) ?: (item as? PsiElementNavigationItem)?.targetElement ?: return null
         val element = ProjectGraphAnalyzer.source(raw).takeIf { it.isValid } ?: return null
         if (element is PsiFile) return null
@@ -112,7 +131,13 @@ object ProjectSymbols {
         while (lineStart > 0 && text[lineStart - 1] != '\n') lineStart--
         val column = offset - lineStart
         val presentation = item.presentation ?: (element as? NavigationItem)?.presentation
-        val container = presentation?.locationString?.trim()?.removeSurrounding("(", ")")?.removePrefix("in ")?.takeIf { it.isNotBlank() }
+        val container =
+            presentation
+                ?.locationString
+                ?.trim()
+                ?.removeSurrounding("(", ")")
+                ?.removePrefix("in ")
+                ?.takeIf { it.isNotBlank() }
         val path = ProjectPaths.relative(project, virtual.path)
         return SymbolCandidate(
             name = (element as? PsiNamedElement)?.name ?: item.name ?: name,

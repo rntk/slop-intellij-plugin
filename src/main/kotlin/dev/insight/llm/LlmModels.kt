@@ -2,18 +2,42 @@ package dev.insight.llm
 
 import com.google.gson.JsonObject
 
-enum class LlmRole(val wire: String) { SYSTEM("system"), USER("user"), ASSISTANT("assistant"), TOOL("tool") }
+enum class LlmRole(
+    val wire: String,
+) {
+    SYSTEM("system"),
+    USER("user"),
+    ASSISTANT("assistant"),
+    TOOL("tool"),
+}
 
 /** A model-issued function call. [arguments] is always a decoded JSON object, never a JSON string. */
-data class LlmToolCall(val id: String?, val name: String, val arguments: JsonObject)
+data class LlmToolCall(
+    val id: String?,
+    val name: String,
+    val arguments: JsonObject,
+)
 
 /** An image snapshot, encoded separately from text so providers can send it to vision-capable models. */
-data class LlmImage(val mediaType: String, val base64: String)
+data class LlmImage(
+    val mediaType: String,
+    val base64: String,
+)
 
 /** Image tokens depend on dimensions and provider, rather than the base64 transport size. */
-internal fun CompletionRequest.forContextEstimate(): CompletionRequest = copy(messages = messages.map { message ->
-    if (message.images.isEmpty()) message else message.copy(images = message.images.map { it.copy(base64 = "x".repeat(16_384)) })
-})
+internal fun CompletionRequest.forContextEstimate(): CompletionRequest =
+    copy(
+        messages =
+            messages.map { message ->
+                if (message.images.isEmpty()) {
+                    message
+                } else {
+                    message.copy(
+                        images = message.images.map { it.copy(base64 = "x".repeat(16_384)) },
+                    )
+                }
+            },
+    )
 
 /**
  * One message in the provider-neutral shape. Clients serialize it to their wire format.
@@ -32,25 +56,40 @@ data class LlmMessage(
 ) {
     companion object {
         fun system(content: String) = LlmMessage(LlmRole.SYSTEM, content)
+
         fun user(content: String) = LlmMessage(LlmRole.USER, content)
+
         fun assistant(
             content: String,
             toolCalls: List<LlmToolCall> = emptyList(),
             reasoning: String? = null,
             thinkingBlocks: List<JsonObject> = emptyList(),
         ) = LlmMessage(LlmRole.ASSISTANT, content, reasoning, toolCalls, thinkingBlocks = thinkingBlocks)
-        fun tool(toolCallId: String, content: String) = LlmMessage(LlmRole.TOOL, content, toolCallId = toolCallId)
+
+        fun tool(
+            toolCallId: String,
+            content: String,
+        ) = LlmMessage(LlmRole.TOOL, content, toolCallId = toolCallId)
     }
 }
 
 /** A function tool. [parameters] is a JSON Schema object describing the arguments. */
-data class LlmTool(val name: String, val description: String, val parameters: JsonObject)
+data class LlmTool(
+    val name: String,
+    val description: String,
+    val parameters: JsonObject,
+)
 
 sealed interface ToolChoice {
     data object Auto : ToolChoice
+
     data object None : ToolChoice
+
     data object Required : ToolChoice
-    data class Function(val name: String) : ToolChoice
+
+    data class Function(
+        val name: String,
+    ) : ToolChoice
 }
 
 /**
@@ -75,17 +114,24 @@ data class CompletionRequest(
 
 /** Provider finish reasons mapped to one vocabulary. UNKNOWN is not treated as truncation: some servers omit it. */
 enum class FinishReason {
-    COMPLETE, TRUNCATED, TOOL_CALLS, CONTENT_FILTER, ERROR, UNKNOWN;
+    COMPLETE,
+    TRUNCATED,
+    TOOL_CALLS,
+    CONTENT_FILTER,
+    ERROR,
+    UNKNOWN,
+    ;
 
     companion object {
-        fun fromWire(raw: String?): FinishReason = when (raw?.trim()?.lowercase()) {
-            "length", "max_tokens", "model_context_window_exceeded" -> TRUNCATED
-            "stop", "end_turn", "stop_sequence", "pause_turn" -> COMPLETE
-            "tool_calls", "function_call", "tool_use" -> TOOL_CALLS
-            "content_filter", "refusal" -> CONTENT_FILTER
-            "error" -> ERROR
-            else -> UNKNOWN
-        }
+        fun fromWire(raw: String?): FinishReason =
+            when (raw?.trim()?.lowercase()) {
+                "length", "max_tokens", "model_context_window_exceeded" -> TRUNCATED
+                "stop", "end_turn", "stop_sequence", "pause_turn" -> COMPLETE
+                "tool_calls", "function_call", "tool_use" -> TOOL_CALLS
+                "content_filter", "refusal" -> CONTENT_FILTER
+                "error" -> ERROR
+                else -> UNKNOWN
+            }
     }
 }
 

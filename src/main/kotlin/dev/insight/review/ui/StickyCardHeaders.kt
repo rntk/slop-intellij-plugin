@@ -10,22 +10,31 @@ import javax.swing.JComponent
 /** Keeps a card's heading visible while its tall body crosses the viewport, without moving it outside the card. */
 internal class StickyCardHeaders {
     private val headings = mutableMapOf<JComponent, Component>()
+
     /** The last viewport top edge, so a card laid out again between scrolls keeps its heading in view. */
     private var top: Int? = null
     private val reusableInsets = Insets(0, 0, 0, 0)
 
     /** A card's layout: a [BorderLayout] that re-applies the sticky offset, which a plain layout pass would reset. */
-    fun layout(): LayoutManager = object : BorderLayout() {
-        override fun layoutContainer(parent: Container) {
-            super.layoutContainer(parent)
-            (parent as? JComponent)?.let(::place)
+    fun layout(): LayoutManager =
+        object : BorderLayout() {
+            override fun layoutContainer(parent: Container) {
+                super.layoutContainer(parent)
+                (parent as? JComponent)?.let(::place)
+            }
         }
-    }
 
     /** The [card] must use [layout]. */
-    fun add(card: JComponent, heading: Component) { headings[card] = heading }
+    fun add(
+        card: JComponent,
+        heading: Component,
+    ) {
+        headings[card] = heading
+    }
 
-    fun remove(card: JComponent) { headings -= card }
+    fun remove(card: JComponent) {
+        headings -= card
+    }
 
     /** [top] is the viewport's top edge in the coordinate system of the cards' parent. */
     fun update(top: Int) {
@@ -39,7 +48,10 @@ internal class StickyCardHeaders {
         place(card, heading)
     }
 
-    private fun place(card: JComponent, heading: Component) {
+    private fun place(
+        card: JComponent,
+        heading: Component,
+    ) {
         val top = top ?: return
         val insets = card.getInsets(reusableInsets)
         val start = insets.top

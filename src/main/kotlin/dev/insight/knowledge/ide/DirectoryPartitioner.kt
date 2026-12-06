@@ -30,6 +30,7 @@ class DirectoryPartitioner(
         val index = ProjectFileIndex.getInstance(project)
         val filter = ProjectContentFilter(project)
         val files = LinkedHashSet<String>()
+
         fun keep(file: VirtualFile): Boolean {
             if (file.isDirectory || !filter.accepts(file)) return false
             return !file.fileType.isBinary && file.length <= MAX_FILE_BYTES

@@ -3,15 +3,19 @@ package dev.insight.settings
 import com.intellij.util.xmlb.XmlSerializer
 import dev.insight.llm.LlmProvider
 import org.jdom.Element
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatSettingsTest {
     private fun legacyState(): ChatSettings.State {
-        val legacy = Element("state")
-            .addContent(Element("option").setAttribute("name", "serverUrl").setAttribute("value", "http://localhost:8080"))
-            .addContent(Element("option").setAttribute("name", "model").setAttribute("value", "local-model"))
-            .addContent(Element("option").setAttribute("name", "requestTimeoutSeconds").setAttribute("value", "300"))
+        val legacy =
+            Element("state")
+                .addContent(Element("option").setAttribute("name", "serverUrl").setAttribute("value", "http://localhost:8080"))
+                .addContent(Element("option").setAttribute("name", "model").setAttribute("value", "local-model"))
+                .addContent(Element("option").setAttribute("name", "requestTimeoutSeconds").setAttribute("value", "300"))
         return XmlSerializer.deserialize(legacy, ChatSettings.State::class.java)
     }
 
@@ -61,7 +65,12 @@ class ChatSettingsTest {
     fun `test several models of one provider survive serialization and resolve by id`() {
         val state = ChatSettings.State()
         state.migrate()
-        fun model(id: String, name: String, model: String) = ChatSettings.ModelState().apply {
+
+        fun model(
+            id: String,
+            name: String,
+            model: String,
+        ) = ChatSettings.ModelState().apply {
             this.id = id
             this.name = name
             provider = LlmProvider.ANTHROPIC
@@ -93,7 +102,10 @@ class ChatSettingsTest {
         assertTrue(state.modificationCount > before)
     }
 
-    private fun model(id: String, credential: String = "") = ChatSettings.ModelState().also {
+    private fun model(
+        id: String,
+        credential: String = "",
+    ) = ChatSettings.ModelState().also {
         it.id = id
         it.name = id
         it.credential = credential

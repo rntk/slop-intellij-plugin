@@ -11,13 +11,22 @@ import com.intellij.openapi.editor.Editor
  * computing); [line] is -1 then, and also for a unified line that has no position on [side]. [isUnified] tells a unified
  * (one-editor) viewer from a side-by-side one.
  */
-data class DiffCaretCoordinates(val side: Int, val line: Int, val isUnified: Boolean)
+data class DiffCaretCoordinates(
+    val side: Int,
+    val line: Int,
+    val isUnified: Boolean,
+)
 
 /**
  * Maps 0-based [editorLine] of [editor], shown by [viewer] (the event's `DiffDataKeys.DIFF_VIEWER`, if any) for
  * [request], to [DiffCaretCoordinates]. EDT only.
  */
-fun resolveDiffCaret(viewer: Any?, request: ContentDiffRequest, editor: Editor, editorLine: Int): DiffCaretCoordinates {
+fun resolveDiffCaret(
+    viewer: Any?,
+    request: ContentDiffRequest,
+    editor: Editor,
+    editorLine: Int,
+): DiffCaretCoordinates {
     if (viewer is UnifiedDiffViewer) {
         if (!viewer.isContentGood) return DiffCaretCoordinates(-1, -1, isUnified = true)
         val side = viewer.transferLineFromOneside(editorLine).second

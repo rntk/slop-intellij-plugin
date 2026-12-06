@@ -48,17 +48,20 @@ class WallSyntaxPlatformTest : BasePlatformTestCase() {
         val highlights = WallHighlights<String>(scope) { repaints += it }
         val request = listOf(block.path to block)
         try {
-            highlights.request(request, WallHighlighter {
-                {
-                    started.countDown()
-                    try {
-                        while (!release.await(5, TimeUnit.MILLISECONDS)) ProgressManager.checkCanceled()
-                        firstSpans
-                    } finally {
-                        finished.countDown()
+            highlights.request(
+                request,
+                WallHighlighter {
+                    {
+                        started.countDown()
+                        try {
+                            while (!release.await(5, TimeUnit.MILLISECONDS)) ProgressManager.checkCanceled()
+                            firstSpans
+                        } finally {
+                            finished.countDown()
+                        }
                     }
-                }
-            })
+                },
+            )
             PlatformTestUtil.waitWithEventsDispatching("The original highlight should start", { started.count == 0L }, 5)
             highlights.clear()
             highlights.request(request, WallHighlighter { { replacementSpans } })

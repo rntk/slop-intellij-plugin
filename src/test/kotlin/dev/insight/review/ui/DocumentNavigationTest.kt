@@ -1,6 +1,10 @@
 package dev.insight.review.ui
 
 import dev.insight.review.ReviewSource
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
 import java.awt.Dimension
 import java.awt.Point
 import javax.swing.JComponent
@@ -8,8 +12,6 @@ import javax.swing.JPanel
 import javax.swing.JScrollPane
 import javax.swing.JTextField
 import javax.swing.KeyStroke
-import org.junit.Assert.*
-import org.junit.Test
 
 class DocumentNavigationTest {
     @Test
@@ -40,6 +42,7 @@ class DocumentNavigationTest {
     @Test
     fun testFocusedBodyOwnsBothAxesIncludingAtEdges() {
         val fixture = Fixture()
+
         fun press(stroke: String) {
             fixture.press(stroke, fixture.section)
             assertEquals("$stroke keeps canvas still", Point(), fixture.canvas.viewport.viewPosition)
@@ -117,31 +120,44 @@ class DocumentNavigationTest {
         }
     }
 
-    private class Fixture(bodyHeight: Int = 1000) {
-        val panel = object : DocumentColumnsPanel(1.0) {
-            override fun openFile(file: ReviewSource) {}
-            override fun showFile(file: ReviewSource) {}
-            override fun isSelected(item: RailItem) = false
-            override fun select(item: RailItem) {}
-        }
+    private class Fixture(
+        bodyHeight: Int = 1000,
+    ) {
+        val panel =
+            object : DocumentColumnsPanel(1.0) {
+                override fun openFile(file: ReviewSource) {}
+
+                override fun showFile(file: ReviewSource) {}
+
+                override fun isSelected(item: RailItem) = false
+
+                override fun select(item: RailItem) {}
+            }
         val section = JPanel().apply { name = "file:Example.kt" }
-        val body = JScrollPane(JPanel()).apply {
-            name = "document-source-scroll"
-            viewport.extentSize = Dimension(300, 200)
-            viewport.viewSize = Dimension(1000, bodyHeight)
-            verticalScrollBar.unitIncrement = 20
-            horizontalScrollBar.unitIncrement = 24
-        }
-        val canvas = JScrollPane(panel).apply {
-            viewport.extentSize = Dimension(600, 400)
-            viewport.viewSize = Dimension(2000, 2000)
-        }
+        val body =
+            JScrollPane(JPanel()).apply {
+                name = "document-source-scroll"
+                viewport.extentSize = Dimension(300, 200)
+                viewport.viewSize = Dimension(1000, bodyHeight)
+                verticalScrollBar.unitIncrement = 20
+                horizontalScrollBar.unitIncrement = 24
+            }
+        val canvas =
+            JScrollPane(panel).apply {
+                viewport.extentSize = Dimension(600, 400)
+                viewport.viewSize = Dimension(2000, 2000)
+            }
         val navigation: DocumentNavigation
+
         init {
             section.add(body)
             panel.add(section)
             navigation = DocumentNavigation(panel)
         }
-        fun press(stroke: String, owner: java.awt.Component = panel) = navigation.navigate(owner, KeyStroke.getKeyStroke(stroke))
+
+        fun press(
+            stroke: String,
+            owner: java.awt.Component = panel,
+        ) = navigation.navigate(owner, KeyStroke.getKeyStroke(stroke))
     }
 }

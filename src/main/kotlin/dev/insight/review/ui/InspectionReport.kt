@@ -15,61 +15,91 @@ import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.ide.progress.withBackgroundProgress
-import dev.insight.core.withFractionProgress
 import com.intellij.util.ui.JBUI
+import dev.insight.core.withFractionProgress
 import dev.insight.knowledge.ide.ProjectPaths
 import dev.insight.review.ReviewSource
 import dev.insight.ui.ProjectUiCoroutineScope
 import dev.insight.ui.notifyWorkbench
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.awt.Dimension
 import java.awt.datatransfer.StringSelection
 import java.awt.event.ActionEvent
 import javax.swing.AbstractAction
 import javax.swing.Action
 import javax.swing.JComponent
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlin.coroutines.coroutineContext
 
 /** One error or warning, with a 1-based position. */
-internal data class InspectionProblem(val path: String, val line: Int, val column: Int, val severity: String, val message: String)
+internal data class InspectionProblem(
+    val path: String,
+    val line: Int,
+    val column: Int,
+    val severity: String,
+    val message: String,
+)
 
 /**
  * Lists problems one per line in the `path:line:column: SEVERITY: message` form compilers use,
  * so a coding agent can act on each line on its own.
  */
-internal fun formatInspectionReport(scope: String, root: String?, inspected: Int, skipped: List<String>, problems: List<InspectionProblem>): String = buildString {
-    val counts = problems.groupingBy { it.severity }.eachCount().entries.sortedByDescending { it.value }
-        .joinToString(", ") { (severity, count) -> plural(count, severity.lowercase()) }
-    appendLine("# IntelliJ IDEA inspection results for $scope")
-    if (root != null) appendLine("# Paths are relative to $root; positions are 1-based line:column.")
-    appendLine("# Inspected ${plural(inspected, "file")}: ${counts.ifEmpty { "no errors or warnings" }}.")
-    if (skipped.isNotEmpty()) appendLine("# Not inspected (missing from the working tree): ${skipped.joinToString(", ")}")
-    if (problems.isNotEmpty()) appendLine()
-    problems.sortedWith(compareBy({ it.path }, { it.line }, { it.column })).forEach {
-        appendLine("${it.path}:${it.line}:${it.column}: ${it.severity}: ${it.message.replace(Regex("\\s+"), " ").trim()}")
+internal fun formatInspectionReport(
+    scope: String,
+    root: String?,
+    inspected: Int,
+    skipped: List<String>,
+    problems: List<InspectionProblem>,
+): String =
+    buildString {
+        val counts =
+            problems
+                .groupingBy { it.severity }
+                .eachCount()
+                .entries
+                .sortedByDescending { it.value }
+                .joinToString(", ") { (severity, count) -> plural(count, severity.lowercase()) }
+        appendLine("# IntelliJ IDEA inspection results for $scope")
+        if (root != null) appendLine("# Paths are relative to $root; positions are 1-based line:column.")
+        appendLine("# Inspected ${plural(inspected, "file")}: ${counts.ifEmpty { "no errors or warnings" }}.")
+        if (skipped.isNotEmpty()) appendLine("# Not inspected (missing from the working tree): ${skipped.joinToString(", ")}")
+        if (problems.isNotEmpty()) appendLine()
+        problems.sortedWith(compareBy({ it.path }, { it.line }, { it.column })).forEach {
+            appendLine("${it.path}:${it.line}:${it.column}: ${it.severity}: ${it.message.replace(Regex("\\s+"), " ").trim()}")
+        }
     }
-}
 
-private fun plural(count: Int, word: String) = "$count $word${if (count == 1) "" else "s"}"
+private fun plural(
+    count: Int,
+    word: String,
+) = "$count $word${if (count == 1) "" else "s"}"
 
 /**
  * Runs the IDE's highlighting and local inspections over the working-tree copies of [sources], then lists what they found.
  * Finds and refreshes the files under cancellable background progress, then returns to the event thread for the
  * platform's modal inspection. Closing the project cancels the project-scoped coroutine.
  */
-internal fun inspectReviewFiles(project: Project, scope: String, sources: List<ReviewSource>) {
+internal fun inspectReviewFiles(
+    project: Project,
+    scope: String,
+    sources: List<ReviewSource>,
+) {
     if (DumbService.isDumb(project)) return notifyIndexing(project)
     project.service<ProjectUiCoroutineScope>().scope.launch {
-        val found = withBackgroundProgress(project, "Preparing inspections", cancellable = true) {
-            withContext(Dispatchers.IO) { findWorkingTreeFiles(sources) }
-        }
+        val found =
+            withBackgroundProgress(project, "Preparing inspections", cancellable = true) {
+                withContext(Dispatchers.IO) { findWorkingTreeFiles(sources) }
+            }
         withContext(Dispatchers.EDT) {
             if (project.isDisposed) return@withContext
             if (DumbService.isDumb(project)) return@withContext notifyIndexing(project)
-            val virtualFiles = found.values.filterNotNull().filter { it.isValid }.distinct()
+            val virtualFiles =
+                found.values
+                    .filterNotNull()
+                    .filter { it.isValid }
+                    .distinct()
             val skipped = found.filterValues { it == null || !it.isValid }.keys.map { it.path }
             if (virtualFiles.isEmpty()) {
                 notifyWorkbench(project, "Inspect code", "None of these files are in the working tree, so there is nothing to inspect.")
@@ -100,8 +130,12 @@ private suspend fun findWorkingTreeFiles(sources: List<ReviewSource>): Map<Revie
             val known = cached.values.filterNotNull().distinct()
             if (known.isNotEmpty()) VfsUtil.markDirtyAndRefresh(false, false, false, *known.toTypedArray())
             for (source in batch) {
-                val file = cached[source]?.takeIf { it.isValid }
-                    ?: run { coroutineContext.ensureActive(); files.refreshAndFindFileByPath(paths.getValue(source)) }
+                val file =
+                    cached[source]?.takeIf { it.isValid }
+                        ?: run {
+                            coroutineContext.ensureActive()
+                            files.refreshAndFindFileByPath(paths.getValue(source))
+                        }
                 result[source] = file?.takeIf { it.isValid && !it.isDirectory }
             }
             done += batch.size
@@ -112,30 +146,47 @@ private suspend fun findWorkingTreeFiles(sources: List<ReviewSource>): Map<Revie
 
 private const val REFRESH_BATCH = 200
 
-private fun runInspections(project: Project, scope: String, virtualFiles: List<VirtualFile>, skipped: List<String>) {
+private fun runInspections(
+    project: Project,
+    scope: String,
+    virtualFiles: List<VirtualFile>,
+    skipped: List<String>,
+) {
     // Shows its own cancellable modal progress, so it runs from the event thread. The exception only reports that the
     // user cancelled that modal task, not cancellation of the caller, so it ends the action instead of propagating.
-    val smells = try { CodeSmellDetector.getInstance(project).findCodeSmells(virtualFiles) }
-        catch (_: ProcessCanceledException) { return }
+    val smells =
+        try {
+            CodeSmellDetector.getInstance(project).findCodeSmells(virtualFiles)
+        } catch (_: ProcessCanceledException) {
+            return
+        }
     val roots = ProjectPaths.rootPaths(project)
     val documents = FileDocumentManager.getInstance()
-    val problems = smells.map { smell ->
-        val path = documents.getFile(smell.document)?.path?.let { ProjectPaths.relativeToRoots(it, roots) } ?: "?"
-        InspectionProblem(path, smell.startLine + 1, smell.startColumn + 1, smell.severity.name, smell.description)
-    }
+    val problems =
+        smells.map { smell ->
+            val path = documents.getFile(smell.document)?.path?.let { ProjectPaths.relativeToRoots(it, roots) } ?: "?"
+            InspectionProblem(path, smell.startLine + 1, smell.startColumn + 1, smell.severity.name, smell.description)
+        }
     InspectionReportDialog(project, scope, formatInspectionReport(scope, roots.firstOrNull(), virtualFiles.size, skipped, problems)).show()
 }
 
 /** A read-only plain-text report the reader can select from and copy for an agent. */
-private class InspectionReportDialog(project: Project, scope: String, report: String) : DialogWrapper(project, false) {
-    private val editor: Editor = EditorFactory.getInstance().let { factory ->
-        factory.createViewer(factory.createDocument(report), project)
-    }.apply {
-        settings.isUseSoftWraps = true
-        settings.isLineNumbersShown = false
-        settings.isFoldingOutlineShown = false
-        component.name = "inspection-report-editor"
-    }
+private class InspectionReportDialog(
+    project: Project,
+    scope: String,
+    report: String,
+) : DialogWrapper(project, false) {
+    private val editor: Editor =
+        EditorFactory
+            .getInstance()
+            .let { factory ->
+                factory.createViewer(factory.createDocument(report), project)
+            }.apply {
+                settings.isUseSoftWraps = true
+                settings.isLineNumbersShown = false
+                settings.isFoldingOutlineShown = false
+                component.name = "inspection-report-editor"
+            }
 
     init {
         title = "Inspection Results · $scope"
@@ -143,15 +194,22 @@ private class InspectionReportDialog(project: Project, scope: String, report: St
         init()
     }
 
-    override fun createCenterPanel(): JComponent = editor.component.apply {
-        preferredSize = Dimension(JBUI.scale(820), JBUI.scale(420))
-    }
+    override fun createCenterPanel(): JComponent =
+        editor.component.apply {
+            preferredSize = Dimension(JBUI.scale(820), JBUI.scale(420))
+        }
 
-    override fun createActions(): Array<Action> = arrayOf(object : AbstractAction("Copy") {
-        override fun actionPerformed(e: ActionEvent) = CopyPasteManager.getInstance().setContents(StringSelection(editor.document.text))
-    }, cancelAction)
+    override fun createActions(): Array<Action> =
+        arrayOf(
+            object : AbstractAction("Copy") {
+                override fun actionPerformed(e: ActionEvent) =
+                    CopyPasteManager.getInstance().setContents(StringSelection(editor.document.text))
+            },
+            cancelAction,
+        )
 
     override fun getDimensionServiceKey(): String = "Insight.InspectionReportDialog"
+
     override fun getPreferredFocusedComponent(): JComponent = editor.contentComponent
 
     override fun dispose() {

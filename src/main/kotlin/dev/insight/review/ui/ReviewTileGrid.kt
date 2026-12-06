@@ -36,17 +36,28 @@ import kotlin.math.max
 import kotlin.math.min
 
 /** A small fact shown on a tile: [value] large (e.g. "12"), [label] small beside/below it (e.g. "files"). */
-internal data class ReviewTileStat(val value: String, val label: String)
+internal data class ReviewTileStat(
+    val value: String,
+    val label: String,
+)
 
 /** One tile: a stable [id], its [title], a one- or two-sentence [hint], and what a click does. */
-internal class ReviewTile(val id: String, val title: String, val hint: String, val open: () -> Unit)
+internal class ReviewTile(
+    val id: String,
+    val title: String,
+    val hint: String,
+    val open: () -> Unit,
+)
 
 /**
  * A grid of clickable tiles, one per view of a review. Tiles wrap to the available width (a tile is MIN_TILE_WIDTH..MAX_TILE_WIDTH
  * wide, all tiles in a row the same height). Clicking an enabled tile, or pressing Enter/Space on a focused one, calls its open.
  * All methods are EDT-only.
  */
-internal class ReviewTileGrid(tiles: List<ReviewTile>) : JPanel(TileGridLayout()), Scrollable {
+internal class ReviewTileGrid(
+    tiles: List<ReviewTile>,
+) : JPanel(TileGridLayout()),
+    Scrollable {
     /** The tiles in order; each tile component has name "review-tile-<id>" (for tests) and accessibleName = title. */
     val tiles: List<ReviewTile> = tiles.toList()
 
@@ -70,7 +81,10 @@ internal class ReviewTileGrid(tiles: List<ReviewTile>) : JPanel(TileGridLayout()
     }
 
     /** Replaces the stats shown at the bottom of tile [id]; empty hides the stats row. */
-    fun setStats(id: String, stats: List<ReviewTileStat>) {
+    fun setStats(
+        id: String,
+        stats: List<ReviewTileStat>,
+    ) {
         val card = cards[id] ?: return
         card.setStats(stats)
         revalidate()
@@ -78,7 +92,11 @@ internal class ReviewTileGrid(tiles: List<ReviewTile>) : JPanel(TileGridLayout()
     }
 
     /** Disabled tiles are greyed, not clickable, and show [reason] as tooltip when given; enabled ones show the hint as tooltip. */
-    fun setTileEnabled(id: String, enabled: Boolean, reason: String? = null) {
+    fun setTileEnabled(
+        id: String,
+        enabled: Boolean,
+        reason: String? = null,
+    ) {
         val card = cards[id] ?: return
         card.setTileEnabled(enabled, reason)
         repaint()
@@ -101,10 +119,17 @@ internal class ReviewTileGrid(tiles: List<ReviewTile>) : JPanel(TileGridLayout()
     // Scrollable: follow the viewport width, scroll vertically only.
     override fun getPreferredScrollableViewportSize(): Dimension = preferredSize
 
-    override fun getScrollableUnitIncrement(visibleRect: Rectangle, orientation: Int, direction: Int): Int = JBUI.scale(16)
+    override fun getScrollableUnitIncrement(
+        visibleRect: Rectangle,
+        orientation: Int,
+        direction: Int,
+    ): Int = JBUI.scale(16)
 
-    override fun getScrollableBlockIncrement(visibleRect: Rectangle, orientation: Int, direction: Int): Int =
-        max(JBUI.scale(16), if (orientation == SwingConstants.VERTICAL) visibleRect.height else visibleRect.width)
+    override fun getScrollableBlockIncrement(
+        visibleRect: Rectangle,
+        orientation: Int,
+        direction: Int,
+    ): Int = max(JBUI.scale(16), if (orientation == SwingConstants.VERTICAL) visibleRect.height else visibleRect.width)
 
     override fun getScrollableTracksViewportWidth(): Boolean = true
 
@@ -121,36 +146,45 @@ internal class ReviewTileGrid(tiles: List<ReviewTile>) : JPanel(TileGridLayout()
 
 /** Wraps tiles into rows: as many columns as fit at the minimum width, stretched up to the maximum; rows share one height. */
 private class TileGridLayout : LayoutManager {
-    override fun addLayoutComponent(name: String?, comp: java.awt.Component?) {}
+    override fun addLayoutComponent(
+        name: String?,
+        comp: java.awt.Component?,
+    ) {}
 
     override fun removeLayoutComponent(comp: java.awt.Component?) {}
 
-    override fun preferredLayoutSize(parent: java.awt.Container): Dimension = synchronized(parent.treeLock) {
-        val insets = parent.insets
-        val horizontal = insets.left + insets.right
-        var width = (parent.parent as? JViewport)?.width ?: parent.width
-        if (width <= 0) {
-            val gap = JBUI.scale(ReviewTileGrid.TILE_GAP)
-            width = 3 * JBUI.scale(ReviewTileGrid.MIN_TILE_WIDTH) + 2 * gap + horizontal
+    override fun preferredLayoutSize(parent: java.awt.Container): Dimension =
+        synchronized(parent.treeLock) {
+            val insets = parent.insets
+            val horizontal = insets.left + insets.right
+            var width = (parent.parent as? JViewport)?.width ?: parent.width
+            if (width <= 0) {
+                val gap = JBUI.scale(ReviewTileGrid.TILE_GAP)
+                width = 3 * JBUI.scale(ReviewTileGrid.MIN_TILE_WIDTH) + 2 * gap + horizontal
+            }
+            val height = arrange(parent, width, place = false)
+            Dimension(width, height)
         }
-        val height = arrange(parent, width, place = false)
-        Dimension(width, height)
-    }
 
-    override fun minimumLayoutSize(parent: java.awt.Container): Dimension = synchronized(parent.treeLock) {
-        val insets = parent.insets
-        Dimension(
-            JBUI.scale(ReviewTileGrid.MIN_TILE_WIDTH) + insets.left + insets.right,
-            JBUI.scale(ReviewTileGrid.MIN_TILE_HEIGHT) + insets.top + insets.bottom,
-        )
-    }
+    override fun minimumLayoutSize(parent: java.awt.Container): Dimension =
+        synchronized(parent.treeLock) {
+            val insets = parent.insets
+            Dimension(
+                JBUI.scale(ReviewTileGrid.MIN_TILE_WIDTH) + insets.left + insets.right,
+                JBUI.scale(ReviewTileGrid.MIN_TILE_HEIGHT) + insets.top + insets.bottom,
+            )
+        }
 
     override fun layoutContainer(parent: java.awt.Container) {
         synchronized(parent.treeLock) { arrange(parent, parent.width, place = true) }
     }
 
     /** Returns the total height (insets included); positions the tiles when [place]. */
-    private fun arrange(parent: java.awt.Container, width: Int, place: Boolean): Int {
+    private fun arrange(
+        parent: java.awt.Container,
+        width: Int,
+        place: Boolean,
+    ): Int {
         val insets = parent.insets
         val comps = parent.components.filter { it.isVisible }
         if (comps.isEmpty()) return insets.top + insets.bottom
@@ -164,9 +198,10 @@ private class TileGridLayout : LayoutManager {
         var y = insets.top
         for ((rowIndex, row) in comps.chunked(cols).withIndex()) {
             if (rowIndex > 0) y += gap
-            val rowH = row.maxOf { c ->
-                max(minH, (c as? TileCard)?.heightForWidth(tileW) ?: c.getPreferredSize().height)
-            }
+            val rowH =
+                row.maxOf { c ->
+                    max(minH, (c as? TileCard)?.heightForWidth(tileW) ?: c.getPreferredSize().height)
+                }
             if (place) {
                 var x = insets.left
                 for (c in row) {
@@ -182,10 +217,15 @@ private class TileGridLayout : LayoutManager {
 
 /** A text area that never takes mouse events, so clicks and tooltips reach the card underneath. */
 private class PassThroughTextArea : JTextArea() {
-    override fun contains(x: Int, y: Int): Boolean = false
+    override fun contains(
+        x: Int,
+        y: Int,
+    ): Boolean = false
 }
 
-private class TileCard(private val tile: ReviewTile) : JPanel(null) {
+private class TileCard(
+    private val tile: ReviewTile,
+) : JPanel(null) {
     var tileEnabled: Boolean = true
         private set
     private var hovered = false
@@ -194,11 +234,12 @@ private class TileCard(private val tile: ReviewTile) : JPanel(null) {
 
     private val titleArea = textArea(tile.title, scaledFont(JBFont.label().asBold().biggerOn(2f), 1.1f), strong = true)
     private val hintArea = textArea(tile.hint, scaledFont(JBFont.small(), 1.2f), strong = false)
-    private val statsPanel = JPanel().apply {
-        layout = BoxLayout(this, BoxLayout.X_AXIS)
-        isOpaque = false
-        isVisible = false
-    }
+    private val statsPanel =
+        JPanel().apply {
+            layout = BoxLayout(this, BoxLayout.X_AXIS)
+            isOpaque = false
+            isVisible = false
+        }
 
     init {
         name = "review-tile-${tile.id}"
@@ -211,36 +252,41 @@ private class TileCard(private val tile: ReviewTile) : JPanel(null) {
         add(hintArea)
         add(statsPanel)
 
-        val mouse = object : MouseAdapter() {
-            override fun mouseEntered(e: MouseEvent) {
-                hovered = tileEnabled
-                repaint()
-            }
+        val mouse =
+            object : MouseAdapter() {
+                override fun mouseEntered(e: MouseEvent) {
+                    hovered = tileEnabled
+                    repaint()
+                }
 
-            override fun mouseExited(e: MouseEvent) {
-                hovered = false
-                pressed = false
-                repaint()
-            }
+                override fun mouseExited(e: MouseEvent) {
+                    hovered = false
+                    pressed = false
+                    repaint()
+                }
 
-            override fun mousePressed(e: MouseEvent) {
-                pressed = tileEnabled && SwingUtilities.isLeftMouseButton(e)
-            }
+                override fun mousePressed(e: MouseEvent) {
+                    pressed = tileEnabled && SwingUtilities.isLeftMouseButton(e)
+                }
 
-            override fun mouseReleased(e: MouseEvent) {
-                val fire = pressed && SwingUtilities.isLeftMouseButton(e) && contains(e.point)
-                pressed = false
-                if (fire) activate()
+                override fun mouseReleased(e: MouseEvent) {
+                    val fire = pressed && SwingUtilities.isLeftMouseButton(e) && contains(e.point)
+                    pressed = false
+                    if (fire) activate()
+                }
             }
-        }
         addMouseListener(mouse)
-        addFocusListener(object : FocusAdapter() {
-            override fun focusGained(e: FocusEvent) = repaint()
-            override fun focusLost(e: FocusEvent) = repaint()
-        })
-        val activateAction = object : AbstractAction() {
-            override fun actionPerformed(e: java.awt.event.ActionEvent?) = activate()
-        }
+        addFocusListener(
+            object : FocusAdapter() {
+                override fun focusGained(e: FocusEvent) = repaint()
+
+                override fun focusLost(e: FocusEvent) = repaint()
+            },
+        )
+        val activateAction =
+            object : AbstractAction() {
+                override fun actionPerformed(e: java.awt.event.ActionEvent?) = activate()
+            }
         inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "activate-tile")
         inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, 0), "activate-tile")
         actionMap.put("activate-tile", activateAction)
@@ -250,7 +296,10 @@ private class TileCard(private val tile: ReviewTile) : JPanel(null) {
         if (tileEnabled) tile.open()
     }
 
-    fun setTileEnabled(enabled: Boolean, reason: String?) {
+    fun setTileEnabled(
+        enabled: Boolean,
+        reason: String?,
+    ) {
         tileEnabled = enabled
         if (!enabled) {
             hovered = false
@@ -301,19 +350,27 @@ private class TileCard(private val tile: ReviewTile) : JPanel(null) {
         return box
     }
 
-    private fun scaledFont(base: java.awt.Font, factor: Float): java.awt.Font = base.deriveFont(base.size2D * factor)
+    private fun scaledFont(
+        base: java.awt.Font,
+        factor: Float,
+    ): java.awt.Font = base.deriveFont(base.size2D * factor)
 
-    private fun textArea(text: String, textFont: java.awt.Font, strong: Boolean): JTextArea = PassThroughTextArea().apply {
-        this.text = text
-        font = textFont
-        isEditable = false
-        isFocusable = false
-        isOpaque = false
-        lineWrap = true
-        wrapStyleWord = true
-        border = null
-        foreground = if (strong) textColor() else hintColor()
-    }
+    private fun textArea(
+        text: String,
+        textFont: java.awt.Font,
+        strong: Boolean,
+    ): JTextArea =
+        PassThroughTextArea().apply {
+            this.text = text
+            font = textFont
+            isEditable = false
+            isFocusable = false
+            isOpaque = false
+            lineWrap = true
+            wrapStyleWord = true
+            border = null
+            foreground = if (strong) textColor() else hintColor()
+        }
 
     private fun textColor(): Color = JBColor.lazy { if (tileEnabled) UIUtil.getLabelForeground() else UIUtil.getInactiveTextColor() }
 
@@ -321,7 +378,10 @@ private class TileCard(private val tile: ReviewTile) : JPanel(null) {
 
     private fun padding(): Int = JBUI.scale(14)
 
-    private fun wrappedHeight(area: JTextArea, width: Int): Int {
+    private fun wrappedHeight(
+        area: JTextArea,
+        width: Int,
+    ): Int {
         area.setSize(max(1, width), 10_000)
         return area.preferredSize.height
     }
@@ -337,8 +397,9 @@ private class TileCard(private val tile: ReviewTile) : JPanel(null) {
     }
 
     override fun getPreferredSize(): Dimension =
-        if (isPreferredSizeSet) super.getPreferredSize()
-        else {
+        if (isPreferredSizeSet) {
+            super.getPreferredSize()
+        } else {
             val w = JBUI.scale(ReviewTileGrid.MIN_TILE_WIDTH)
             Dimension(w, heightForWidth(w))
         }
@@ -365,10 +426,11 @@ private class TileCard(private val tile: ReviewTile) : JPanel(null) {
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
             g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
             val arc = JBUI.scale(12).toFloat()
-            g2.color = when {
-                hovered && tileEnabled -> HOVER_BACKGROUND
-                else -> TILE_BACKGROUND
-            }
+            g2.color =
+                when {
+                    hovered && tileEnabled -> HOVER_BACKGROUND
+                    else -> TILE_BACKGROUND
+                }
             g2.fill(RoundRectangle2D.Float(0f, 0f, width.toFloat(), height.toFloat(), arc, arc))
 
             val borderWidth = if (selected) 2f else 1f
@@ -376,7 +438,12 @@ private class TileCard(private val tile: ReviewTile) : JPanel(null) {
             g2.stroke = BasicStroke(borderWidth)
             g2.draw(
                 RoundRectangle2D.Float(
-                    borderWidth / 2, borderWidth / 2, width - borderWidth, height - borderWidth, arc, arc,
+                    borderWidth / 2,
+                    borderWidth / 2,
+                    width - borderWidth,
+                    height - borderWidth,
+                    arc,
+                    arc,
                 ),
             )
             if (isFocusOwner && tileEnabled) {

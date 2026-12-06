@@ -17,15 +17,16 @@ class ReplyAttributionTest {
 
     @Test
     fun `replies of other models are introduced while the current model's own stay plain`() {
-        val messages = listOf(
-            question,
-            ChatMessage(ChatRole.ASSISTANT, "Because.", model = "Fast"),
-            ChatMessage(ChatRole.NOTICE, "Stopped.", model = "Fast"),
-            ChatMessage(ChatRole.USER, "Comment on that."),
-            ChatMessage(ChatRole.ASSISTANT, "It holds.", model = "Deep"),
-            ChatMessage(ChatRole.ASSISTANT, "Legacy."),
-            ChatMessage(ChatRole.USER, "Agree?"),
-        )
+        val messages =
+            listOf(
+                question,
+                ChatMessage(ChatRole.ASSISTANT, "Because.", model = "Fast"),
+                ChatMessage(ChatRole.NOTICE, "Stopped.", model = "Fast"),
+                ChatMessage(ChatRole.USER, "Comment on that."),
+                ChatMessage(ChatRole.ASSISTANT, "It holds.", model = "Deep"),
+                ChatMessage(ChatRole.ASSISTANT, "Legacy."),
+                ChatMessage(ChatRole.USER, "Agree?"),
+            )
         val read = attributeReplies(messages, "Deep")
         assertEquals("[Reply written by another model, Fast]\n\nBecause.", read[1].text)
         assertEquals("Stopped.", read[2].text)

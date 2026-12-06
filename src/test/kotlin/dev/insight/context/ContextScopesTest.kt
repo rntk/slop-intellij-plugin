@@ -10,11 +10,20 @@ import org.junit.Test
 
 class ContextScopesTest {
     private val before = (1..20).joinToString("\n", postfix = "\n") { "line $it" }
+
     // Line 3 removed, a line added after 5; line 15 replaced by two lines.
-    private val after = (1..20).flatMap { n ->
-        when (n) { 3 -> emptyList(); 5 -> listOf("line 5", "added"); 15 -> listOf("new 15a", "new 15b"); else -> listOf("line $n") }
-    }.joinToString("\n", postfix = "\n")
-    private val patch = """
+    private val after =
+        (1..20)
+            .flatMap { n ->
+                when (n) {
+                    3 -> emptyList()
+                    5 -> listOf("line 5", "added")
+                    15 -> listOf("new 15a", "new 15b")
+                    else -> listOf("line $n")
+                }
+            }.joinToString("\n", postfix = "\n")
+    private val patch =
+        """
         @@ -1,8 +1,8 @@
          line 1
          line 2
@@ -36,9 +45,12 @@ class ContextScopesTest {
          line 17
          line 18
         [After: no newline at end of file]
-    """.trimIndent() + "\n"
+        """.trimIndent() + "\n"
 
-    private fun file(path: String = "src/A.kt", patch: String = this.patch) = ReviewFile(path, "/p/$path", null, "modified", patch, "1", before, after)
+    private fun file(
+        path: String = "src/A.kt",
+        patch: String = this.patch,
+    ) = ReviewFile(path, "/p/$path", null, "modified", patch, "1", before, after)
 
     private val method = SymbolSpan(ContextSymbol("render", "A.render", "function"), 4..7)
     private val type = SymbolSpan(ContextSymbol("A", "A", "class"), 1..19)
@@ -51,8 +63,8 @@ class ContextScopesTest {
         assertEquals(12..19, hunks[1].after)
         // The note after the last hunk is not a patch row.
         assertFalse(hunks[1].rows.any { it.startsWith("[") })
-        assertEquals(hunks[0], hunkAt(patch, 3, SourceSide.BEFORE))   // removed-only line
-        assertEquals(hunks[0], hunkAt(patch, 5, SourceSide.AFTER))    // added-only line
+        assertEquals(hunks[0], hunkAt(patch, 3, SourceSide.BEFORE)) // removed-only line
+        assertEquals(hunks[0], hunkAt(patch, 5, SourceSide.AFTER)) // added-only line
         assertEquals(hunks[1], hunkAt(patch, 15, SourceSide.BEFORE))
         assertEquals(hunks[1], hunkAt(patch, 16, SourceSide.AFTER))
         assertNull(hunkAt(patch, 10, SourceSide.AFTER))
@@ -70,8 +82,18 @@ class ContextScopesTest {
     @Test
     fun diffScopesRunNarrowToWide() {
         val scopes = diffScopes(file(), 5, SourceSide.AFTER, listOf(method, type), listOf(file(), file("src/B.kt")))
-        assertEquals(listOf(ContextScopeKind.LINE, ContextScopeKind.SYMBOL, ContextScopeKind.SYMBOL, ContextScopeKind.HUNK,
-            ContextScopeKind.FILE_DIFF, ContextScopeKind.FILE, ContextScopeKind.CHANGE), scopes.map { it.kind })
+        assertEquals(
+            listOf(
+                ContextScopeKind.LINE,
+                ContextScopeKind.SYMBOL,
+                ContextScopeKind.SYMBOL,
+                ContextScopeKind.HUNK,
+                ContextScopeKind.FILE_DIFF,
+                ContextScopeKind.FILE,
+                ContextScopeKind.CHANGE,
+            ),
+            scopes.map { it.kind },
+        )
         assertEquals("Line 5", scopes[0].label)
         assertEquals("added", scopes[0].text)
         assertEquals("Function render", scopes[1].label)
@@ -116,8 +138,16 @@ class ContextScopesTest {
     @Test
     fun sourceScopesStartWithTheSelection() {
         val scopes = sourceScopes("src/A.kt", "/p/src/A.kt", before, 5, 5..6, listOf(method), 4..6)
-        assertEquals(listOf(ContextScopeKind.SELECTION, ContextScopeKind.LINE, ContextScopeKind.SYMBOL, ContextScopeKind.HUNK,
-            ContextScopeKind.FILE), scopes.map { it.kind })
+        assertEquals(
+            listOf(
+                ContextScopeKind.SELECTION,
+                ContextScopeKind.LINE,
+                ContextScopeKind.SYMBOL,
+                ContextScopeKind.HUNK,
+                ContextScopeKind.FILE,
+            ),
+            scopes.map { it.kind },
+        )
         assertEquals("line 5\nline 6", scopes[0].text)
         assertEquals(0, defaultScopeIndex(scopes))
         assertTrue(scopes.all { it.side == SourceSide.CURRENT })

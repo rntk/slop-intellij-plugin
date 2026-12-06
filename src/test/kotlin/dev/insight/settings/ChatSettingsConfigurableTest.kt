@@ -4,20 +4,21 @@ import com.intellij.openapi.options.ConfigurationException
 import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.ui.DialogPanel
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
-import dev.insight.llm.LlmProvider
 import dev.insight.core.ApiRequestLimits
+import dev.insight.llm.LlmProvider
+import dev.insight.testing.runBlockingWithTimeout
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
-import dev.insight.testing.runBlockingWithTimeout
 import kotlinx.coroutines.withContext
 import java.awt.Component
 import java.awt.Container
 import java.awt.event.KeyEvent
-import javax.swing.JPasswordField
 import javax.swing.JLabel
+import javax.swing.JPasswordField
 import javax.swing.JTextField
 
+@Suppress("ktlint:standard:function-naming")
 class ChatSettingsConfigurableTest : BasePlatformTestCase() {
     private lateinit var settings: ChatSettings
     private lateinit var originalState: ChatSettings.State
@@ -28,7 +29,13 @@ class ChatSettingsConfigurableTest : BasePlatformTestCase() {
     private lateinit var panel: DialogPanel
     private val editor get() = configurable.modelEditor!!
 
-    private fun model(id: String, name: String, provider: LlmProvider, model: String, url: String = "") = ChatSettings.ModelState().apply {
+    private fun model(
+        id: String,
+        name: String,
+        provider: LlmProvider,
+        model: String,
+        url: String = "",
+    ) = ChatSettings.ModelState().apply {
         this.id = id
         this.name = name
         this.provider = provider
@@ -48,13 +55,16 @@ class ChatSettingsConfigurableTest : BasePlatformTestCase() {
         originalState = settings.state
         originalDecisionsKey = settings.decisionsApiKey
         listOf("local", "cloud").forEach { remember("Model $it API key") }
-        settings.loadState(ChatSettings.State().apply {
-            modelList = mutableListOf(
-                model("local", "Local", LlmProvider.LLAMA_CPP, "local-model", "http://localhost:8080"),
-                model("cloud", "Cloud", LlmProvider.OPENAI, "cloud-model"),
-            )
-            defaultModelId = "local"
-        })
+        settings.loadState(
+            ChatSettings.State().apply {
+                modelList =
+                    mutableListOf(
+                        model("local", "Local", LlmProvider.LLAMA_CPP, "local-model", "http://localhost:8080"),
+                        model("cloud", "Cloud", LlmProvider.OPENAI, "cloud-model"),
+                    )
+                defaultModelId = "local"
+            },
+        )
         settings.setApiKey("Model local API key", "local-key")
         settings.setApiKey("Model cloud API key", "cloud-key")
         settings.decisionsApiKey = null
@@ -70,18 +80,27 @@ class ChatSettingsConfigurableTest : BasePlatformTestCase() {
             settings.loadState(originalState)
             credentials.forEach { settings.setApiKey(it, originalKeys[it]) }
             settings.decisionsApiKey = originalDecisionsKey
-        } finally { super.tearDown() }
+        } finally {
+            super.tearDown()
+        }
     }
 
-    private fun descendants(component: Component = panel): List<Component> = listOf(component) +
-        (component as? Container)?.components.orEmpty().flatMap { descendants(it) }
+    private fun descendants(component: Component = panel): List<Component> =
+        listOf(component) +
+            (component as? Container)?.components.orEmpty().flatMap { descendants(it) }
 
-    private fun concurrencyField(label: String) = descendants().filterIsInstance<JLabel>()
-        .single { it.text == label }.labelFor as JTextField
+    private fun concurrencyField(label: String) =
+        descendants()
+            .filterIsInstance<JLabel>()
+            .single { it.text == label }
+            .labelFor as JTextField
 
     // The Decisions group precedes the models, so its labels come first.
-    private fun labeledField(label: String) = descendants().filterIsInstance<JLabel>()
-        .first { it.text == label }.labelFor as JTextField
+    private fun labeledField(label: String) =
+        descendants()
+            .filterIsInstance<JLabel>()
+            .first { it.text == label }
+            .labelFor as JTextField
 
     private fun show(name: String) = editor.select(editor.models.items.indexOfFirst { it.name == name })
 
@@ -192,11 +211,15 @@ class ChatSettingsConfigurableTest : BasePlatformTestCase() {
             for ((limiter, limit) in listOf(ApiRequestLimits.llm to 2, ApiRequestLimits.decisions to 7)) {
                 val gate = CompletableDeferred<Unit>()
                 var entered = 0
-                val requests = List(limit + 1) {
-                    async(start = CoroutineStart.UNDISPATCHED) {
-                        limiter.withPermit { entered++; gate.await() }
+                val requests =
+                    List(limit + 1) {
+                        async(start = CoroutineStart.UNDISPATCHED) {
+                            limiter.withPermit {
+                                entered++
+                                gate.await()
+                            }
+                        }
                     }
-                }
                 assertEquals(limit, entered)
                 gate.complete(Unit)
                 requests.forEach { it.await() }
@@ -229,7 +252,10 @@ class ChatSettingsConfigurableTest : BasePlatformTestCase() {
         assertEquals("Cloud mini copy", editor.name.text)
         assertEquals("mini-key", String(editor.apiKey.password))
         editor.model.text = "cloud-max"
-        val copy = editor.models.items.last().id
+        val copy =
+            editor.models.items
+                .last()
+                .id
         editor.setDefault(copy)
         assertTrue(configurable.isModified)
         configurable.apply()
@@ -294,16 +320,20 @@ class ChatSettingsConfigurableTest : BasePlatformTestCase() {
 
     fun `test failed credential save keeps non-secret state unchanged and preserves edits for retry`() {
         var failSave = true
-        val failing = ChatSettingsConfigurable { title, operation ->
-            if (title == "Saving API keys" && failSave) throw IllegalStateException("Keychain locked")
-            operation()
-        }
+        val failing =
+            ChatSettingsConfigurable { title, operation ->
+                if (title == "Saving API keys" && failSave) throw IllegalStateException("Keychain locked")
+                operation()
+            }
         try {
             val ui = failing.createComponent() as DialogPanel
             failing.reset()
             val models = failing.modelEditor!!
-            val concurrency = descendants(ui).filterIsInstance<JLabel>()
-                .single { it.text == "Max concurrent LLM requests:" }.labelFor as JTextField
+            val concurrency =
+                descendants(ui)
+                    .filterIsInstance<JLabel>()
+                    .single { it.text == "Max concurrent LLM requests:" }
+                    .labelFor as JTextField
 
             models.model.text = "updated-local-model"
             concurrency.text = "9"
@@ -333,7 +363,11 @@ class ChatSettingsConfigurableTest : BasePlatformTestCase() {
         }
     }
 
-    private fun assertApplyRejected(expected: String, localDefault: Boolean = true, cloudKey: String? = "cloud-key") {
+    private fun assertApplyRejected(
+        expected: String,
+        localDefault: Boolean = true,
+        cloudKey: String? = "cloud-key",
+    ) {
         try {
             configurable.apply()
             fail("Expected ConfigurationException containing '$expected'")

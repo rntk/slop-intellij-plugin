@@ -55,7 +55,9 @@ sealed interface DeepTopicsTarget {
     ) : DeepTopicsTarget
 }
 
-class DeepTopicsFile(val target: DeepTopicsTarget) : LightVirtualFile("Deep Topics: ${target.displayName}") {
+class DeepTopicsFile(
+    val target: DeepTopicsTarget,
+) : LightVirtualFile("Deep Topics: ${target.displayName}") {
     init {
         isWritable = false
         putUserData(FileEditorManagerKeys.FORBID_PREVIEW_TAB, true)
@@ -63,7 +65,10 @@ class DeepTopicsFile(val target: DeepTopicsTarget) : LightVirtualFile("Deep Topi
     }
 }
 
-fun openDeepTopics(project: Project, target: DeepTopicsTarget) {
+fun openDeepTopics(
+    project: Project,
+    target: DeepTopicsTarget,
+) {
     val manager = FileEditorManager.getInstance(project)
     val existing = manager.openFiles.filterIsInstance<DeepTopicsFile>().firstOrNull { it.target == target }
     val file = existing ?: DeepTopicsFile(target)
@@ -82,20 +87,37 @@ internal sealed interface CodeTargetLoad {
         val targetName: String? = null,
     ) : CodeTargetLoad
 
-    class Missing(val message: String) : CodeTargetLoad
+    class Missing(
+        val message: String,
+    ) : CodeTargetLoad
 }
 
 /** Reads [target]'s files under the scope loader's eligibility rules; [feature] names the view in skip messages. */
-internal suspend fun loadCodeTarget(project: Project, target: DeepTopicsTarget, previous: CodeSnapshot?, feature: String): CodeTargetLoad {
-    suspend fun single(path: String, absolutePath: String, lines: IntRange? = null, name: String? = null): CodeTargetLoad {
-        val virtual = readAction { findSourceFile(project, path, absolutePath)?.takeIf { it.isValid } }
-            ?: return CodeTargetLoad.Missing("$path could not be found.")
+internal suspend fun loadCodeTarget(
+    project: Project,
+    target: DeepTopicsTarget,
+    previous: CodeSnapshot?,
+    feature: String,
+): CodeTargetLoad {
+    suspend fun single(
+        path: String,
+        absolutePath: String,
+        lines: IntRange? = null,
+        name: String? = null,
+    ): CodeTargetLoad {
+        val virtual =
+            readAction { findSourceFile(project, path, absolutePath)?.takeIf { it.isValid } }
+                ?: return CodeTargetLoad.Missing("$path could not be found.")
         return when (val result = CodeReviewLoader(project).loadFile(path, virtual)) {
             is CodeReviewLoader.LoadResult.Loaded -> CodeTargetLoad.Loaded(listOf(result.file), targetLines = lines, targetName = name)
-            is CodeReviewLoader.LoadResult.Skipped -> CodeTargetLoad.Missing(
-                if (result.reason == SkipReason.UNREADABLE) "$path could not be read."
-                else "$path is ${result.reason.label}, so $feature skips it.",
-            )
+            is CodeReviewLoader.LoadResult.Skipped ->
+                CodeTargetLoad.Missing(
+                    if (result.reason == SkipReason.UNREADABLE) {
+                        "$path could not be read."
+                    } else {
+                        "$path is ${result.reason.label}, so $feature skips it."
+                    },
+                )
         }
     }
     return when (target) {
@@ -108,22 +130,36 @@ internal suspend fun loadCodeTarget(project: Project, target: DeepTopicsTarget, 
     }
 }
 
-class DeepTopicsEditorProvider : FileEditorProvider, DumbAware {
-    override fun accept(project: Project, file: VirtualFile) = file is DeepTopicsFile
-    override fun createEditor(project: Project, file: VirtualFile): FileEditor = DeepTopicsEditor(project, file as DeepTopicsFile)
+class DeepTopicsEditorProvider :
+    FileEditorProvider,
+    DumbAware {
+    override fun accept(
+        project: Project,
+        file: VirtualFile,
+    ) = file is DeepTopicsFile
+
+    override fun createEditor(
+        project: Project,
+        file: VirtualFile,
+    ): FileEditor = DeepTopicsEditor(project, file as DeepTopicsFile)
+
     override fun getEditorTypeId() = "insight-deep-topics"
+
     override fun getPolicy() = FileEditorPolicy.HIDE_DEFAULT_EDITOR
 }
 
 internal class DeepTopicsEditor(
     private val project: Project,
     private val file: DeepTopicsFile,
-) : UserDataHolderBase(), FileEditor {
+) : UserDataHolderBase(),
+    FileEditor {
     private val view = DeepTopicsView(project).also { Disposer.register(this, it) }
     private val scope = uiCoroutineScope(project)
     private var loadJob: Job? = null
+
     /** The last directory snapshot, so reloading reads only changed files. */
     private var snapshot: CodeSnapshot? = null
+
     @Volatile private var loaded = false
 
     init {
@@ -142,43 +178,53 @@ internal class DeepTopicsEditor(
         val target = file.target
         loadJob?.cancel()
         if (!loaded) view.setLoading("Loading ${target.displayName}…")
-        loadJob = scope.launch {
-            try {
-                val load = loadCodeTarget(project, target, snapshot, "Deep topics")
-                withContext(Dispatchers.EDT) {
-                    when (load) {
-                        is CodeTargetLoad.Missing -> view.setError(load.message)
-                        is CodeTargetLoad.Loaded -> {
-                            load.snapshot?.let { snapshot = it }
-                            view.updateFiles(load.files, target.displayName, load.targetLines, load.targetName)
+        loadJob =
+            scope.launch {
+                try {
+                    val load = loadCodeTarget(project, target, snapshot, "Deep topics")
+                    withContext(Dispatchers.EDT) {
+                        when (load) {
+                            is CodeTargetLoad.Missing -> view.setError(load.message)
+                            is CodeTargetLoad.Loaded -> {
+                                load.snapshot?.let { snapshot = it }
+                                view.updateFiles(load.files, target.displayName, load.targetLines, load.targetName)
+                            }
                         }
                     }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    LOG.warn("Could not load Deep topics for ${target.displayName}", e)
+                    withContext(Dispatchers.EDT) {
+                        view.setError("Could not load ${target.displayName}: ${e.message ?: e.javaClass.simpleName}")
+                    }
+                } finally {
+                    loaded = true
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                LOG.warn("Could not load Deep topics for ${target.displayName}", e)
-                withContext(Dispatchers.EDT) {
-                    view.setError("Could not load ${target.displayName}: ${e.message ?: e.javaClass.simpleName}")
-                }
-            } finally {
-                loaded = true
             }
-        }
     }
 
     /** Selecting the tab again picks up source edited since it was last shown. */
     override fun selectNotify() = reload()
 
     override fun getComponent(): JComponent = view.component
+
     override fun getPreferredFocusedComponent(): JComponent = view.component
+
     override fun getName(): String = "Deep Topics"
+
     override fun getFile(): VirtualFile = file
+
     override fun setState(state: FileEditorState) = Unit
+
     override fun isModified(): Boolean = false
+
     override fun isValid(): Boolean = file.isValid
+
     override fun addPropertyChangeListener(listener: PropertyChangeListener) = Unit
+
     override fun removePropertyChangeListener(listener: PropertyChangeListener) = Unit
+
     override fun dispose() {
         loadJob?.cancel()
         loadJob = null

@@ -1,15 +1,21 @@
 package dev.insight.knowledge
 
 /** What a doc drift check found about one doc statement. */
-enum class DriftKind(val label: String) {
+enum class DriftKind(
+    val label: String,
+) {
     /** An anchor of the statement no longer exists in the code. */
     BROKEN_ANCHOR("Broken anchor"),
+
     /** The code no longer supports the statement. */
     STALE("Stale"),
+
     /** Accurate, but an implementation detail or frequently changing value, which flow docs should not state. */
     TOO_DETAILED("Too detailed"),
+
     /** The statement points at no code, so it cannot be checked automatically. */
     UNANCHORED("Unanchored"),
+
     /** Verified against the code and still accurate. */
     OK("OK"),
 }
@@ -67,8 +73,11 @@ data class DriftReport(
 }
 
 /** `doc:12` or `doc:12-14`, the shape the Report viewer links to a file range. */
-fun docLocation(doc: String, startLine: Int, endLine: Int): String =
-    if (endLine > startLine) "$doc:$startLine-$endLine" else "$doc:$startLine"
+fun docLocation(
+    doc: String,
+    startLine: Int,
+    endLine: Int,
+): String = if (endLine > startLine) "$doc:$startLine-$endLine" else "$doc:$startLine"
 
 private val REPORT_ORDER = listOf(DriftKind.BROKEN_ANCHOR, DriftKind.STALE, DriftKind.TOO_DETAILED, DriftKind.UNANCHORED)
 
@@ -77,73 +86,91 @@ private val REPORT_ORDER = listOf(DriftKind.BROKEN_ANCHOR, DriftKind.STALE, Drif
  * links it; findings show the statement, anchors, reason and the suggested replacement overlapping them. OK findings are only
  * counted. Suggestions are proposals: no file is ever written.
  */
-fun DriftReport.toMarkdown(): String = buildString {
-    appendLine("# Doc drift report")
-    appendLine()
-    appendLine(summaryLine(counts))
-    val docs = (findings.map { it.doc } + patches.map { it.doc }).distinct()
-    if (docs.isEmpty()) {
+fun DriftReport.toMarkdown(): String =
+    buildString {
+        appendLine("# Doc drift report")
         appendLine()
-        appendLine("No drift found.")
-    }
-    for (doc in docs) {
-        appendLine()
-        appendLine("## $doc")
-        val mine = findings.filter { it.doc == doc }
-        for (kind in REPORT_ORDER) {
-            val ofKind = mine.filter { it.kind == kind }.sortedBy { it.startLine }
-            if (ofKind.isEmpty()) continue
+        appendLine(summaryLine(counts))
+        val docs = (findings.map { it.doc } + patches.map { it.doc }).distinct()
+        if (docs.isEmpty()) {
             appendLine()
-            appendLine("### ${kind.label} (${ofKind.size})")
-            appendLine()
-            for (finding in ofKind) appendFinding(finding, patches.filter { it.doc == doc && it.startLine <= finding.endLine && it.endLine >= finding.startLine })
+            appendLine("No drift found.")
         }
-        val docPatches = patches.filter { it.doc == doc }.sortedBy { it.startLine }
-        if (docPatches.isNotEmpty()) {
+        for (doc in docs) {
             appendLine()
-            appendLine("### Suggested edits (${docPatches.size})")
-            appendLine()
-            appendLine("Proposals only; the doc was not changed.")
-            for (patch in docPatches) {
+            appendLine("## $doc")
+            val mine = findings.filter { it.doc == doc }
+            for (kind in REPORT_ORDER) {
+                val ofKind = mine.filter { it.kind == kind }.sortedBy { it.startLine }
+                if (ofKind.isEmpty()) continue
                 appendLine()
-                appendLine("- ${docLocation(doc, patch.startLine, patch.endLine)}")
-                appendPatchBody(patch, "  ")
+                appendLine("### ${kind.label} (${ofKind.size})")
+                appendLine()
+                for (finding in ofKind) {
+                    appendFinding(
+                        finding,
+                        patches.filter {
+                            it.doc == doc &&
+                                it.startLine <= finding.endLine &&
+                                it.endLine >= finding.startLine
+                        },
+                    )
+                }
+            }
+            val docPatches = patches.filter { it.doc == doc }.sortedBy { it.startLine }
+            if (docPatches.isNotEmpty()) {
+                appendLine()
+                appendLine("### Suggested edits (${docPatches.size})")
+                appendLine()
+                appendLine("Proposals only; the doc was not changed.")
+                for (patch in docPatches) {
+                    appendLine()
+                    appendLine("- ${docLocation(doc, patch.startLine, patch.endLine)}")
+                    appendPatchBody(patch, "  ")
+                }
             }
         }
+        if (warnings.isNotEmpty()) {
+            appendLine()
+            appendLine("## Warnings")
+            appendLine()
+            warnings.forEach { appendLine("- ${it.lineClean()}") }
+        }
     }
-    if (warnings.isNotEmpty()) {
-        appendLine()
-        appendLine("## Warnings")
-        appendLine()
-        warnings.forEach { appendLine("- ${it.lineClean()}") }
-    }
-}
 
 private fun summaryLine(c: DriftCounts): String {
-    val parts = buildList {
-        add("${c.claims} statements in ${c.docs} docs")
-        for (kind in REPORT_ORDER + DriftKind.OK) if (c[kind] > 0) add("${c[kind]} ${kind.label.lowercase()}")
-        if (c.added > 0) add("${c.added} added from docs")
-        if (c.retired > 0) add("${c.retired} retired after doc edits")
-        if (c.reanchored > 0) add("${c.reanchored} reanchored")
-        if (c.skipped > 0) add("${c.skipped} not verified")
-    }
+    val parts =
+        buildList {
+            add("${c.claims} statements in ${c.docs} docs")
+            for (kind in REPORT_ORDER + DriftKind.OK) if (c[kind] > 0) add("${c[kind]} ${kind.label.lowercase()}")
+            if (c.added > 0) add("${c.added} added from docs")
+            if (c.retired > 0) add("${c.retired} retired after doc edits")
+            if (c.reanchored > 0) add("${c.reanchored} reanchored")
+            if (c.skipped > 0) add("${c.skipped} not verified")
+        }
     return "Checked " + parts.joinToString(", ") + "."
 }
 
-private fun StringBuilder.appendFinding(finding: DriftFinding, nearby: List<DocPatch>) {
+private fun StringBuilder.appendFinding(
+    finding: DriftFinding,
+    nearby: List<DocPatch>,
+) {
     appendLine("- ${docLocation(finding.doc, finding.startLine, finding.endLine)}")
     appendLine("  - Statement: ${finding.text.lineClean()}")
     appendLine("  - Reason: ${finding.reason.lineClean()}")
-    if (finding.anchors.isNotEmpty())
+    if (finding.anchors.isNotEmpty()) {
         appendLine("  - Anchors: " + finding.anchors.joinToString(", ") { "${it.kind.name.lowercase()} ${it.ref}" })
+    }
     for (patch in nearby) {
         appendLine("  - Suggested replacement:")
         appendPatchBody(patch, "    ")
     }
 }
 
-private fun StringBuilder.appendPatchBody(patch: DocPatch, indent: String) {
+private fun StringBuilder.appendPatchBody(
+    patch: DocPatch,
+    indent: String,
+) {
     appendLine("$indent- Old: ${patch.old.lineClean()}")
     appendLine("$indent- New: ${patch.new.lineClean().ifEmpty { "(remove)" }}")
     if (patch.reason.isNotBlank()) appendLine("$indent- Why: ${patch.reason.lineClean()}")

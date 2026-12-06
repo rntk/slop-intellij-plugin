@@ -4,7 +4,6 @@ import dev.insight.graph.CallGraph
 import dev.insight.graph.CallGraphEdge
 import dev.insight.graph.SymbolKind
 
-
 /**
  * PSI-free description of one graph node, extracted once inside a read action. Everything after extraction
  * works on these facts only, so enrichment can run off the read lock and be unit tested without PSI.
@@ -45,10 +44,18 @@ data class EnrichmentInput(
     val occurrences: List<dev.insight.graph.CallOccurrence> = emptyList(),
 )
 
-data class ChoiceValue(val choice: String, val probabilities: Map<String, Double>, val confidence: Double)
+data class ChoiceValue(
+    val choice: String,
+    val probabilities: Map<String, Double>,
+    val confidence: Double,
+)
 
 /** [score] is on the rubric scale 0..[max]; [normalized] maps it to 0..1. */
-data class ScoreValue(val score: Double, val max: Int, val confidence: Double) {
+data class ScoreValue(
+    val score: Double,
+    val max: Int,
+    val confidence: Double,
+) {
     val normalized: Double get() = if (max == 0) 0.0 else score / max
 }
 
@@ -92,8 +99,14 @@ data class EdgeAnnotation(
 )
 
 /** A project-specific functional area, proposed by the generative model and editable by the user. */
-data class Domain(val id: String, val name: String, val description: String) {
-    companion object { const val NONE = "none" }
+data class Domain(
+    val id: String,
+    val name: String,
+    val description: String,
+) {
+    companion object {
+        const val NONE = "none"
+    }
 }
 
 /** A semantic chain of calls that starts at an entry point and performs one logical operation. */
@@ -108,7 +121,11 @@ data class Flow(
 )
 
 /** Short human labels for groups in the overview: directories keyed by path, files keyed by path. */
-data class GroupLabel(val path: String, val label: String, val summary: String?)
+data class GroupLabel(
+    val path: String,
+    val label: String,
+    val summary: String?,
+)
 
 data class EnrichmentStats(
     val nodeRequests: Int = 0,
@@ -140,8 +157,15 @@ data class Enrichment(
 
 /** Progress callback: a short phase name and completed/total units within that phase. */
 fun interface EnrichmentProgress {
-    fun report(phase: String, done: Int, total: Int)
-    companion object { val NONE = EnrichmentProgress { _, _, _ -> } }
+    fun report(
+        phase: String,
+        done: Int,
+        total: Int,
+    )
+
+    companion object {
+        val NONE = EnrichmentProgress { _, _, _ -> }
+    }
 }
 
 /**
@@ -150,12 +174,27 @@ fun interface EnrichmentProgress {
  */
 interface EnrichmentCache {
     fun node(key: String): NodeAnnotation?
-    fun putNode(key: String, value: NodeAnnotation)
+
+    fun putNode(
+        key: String,
+        value: NodeAnnotation,
+    )
+
     fun edge(key: String): EdgeAnnotation?
-    fun putEdge(key: String, value: EdgeAnnotation)
+
+    fun putEdge(
+        key: String,
+        value: EdgeAnnotation,
+    )
+
     /** Generative outputs (labels, taxonomy, flow names) stored as JSON text. */
     fun text(key: String): String?
-    fun putText(key: String, value: String)
+
+    fun putText(
+        key: String,
+        value: String,
+    )
+
     /** Persists pending writes; a no-op for in-memory caches. */
     suspend fun flush() {}
 }
@@ -164,10 +203,31 @@ class InMemoryEnrichmentCache : EnrichmentCache {
     private val nodes = java.util.concurrent.ConcurrentHashMap<String, NodeAnnotation>()
     private val edges = java.util.concurrent.ConcurrentHashMap<String, EdgeAnnotation>()
     private val texts = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     override fun node(key: String) = nodes[key]
-    override fun putNode(key: String, value: NodeAnnotation) { nodes[key] = value }
+
+    override fun putNode(
+        key: String,
+        value: NodeAnnotation,
+    ) {
+        nodes[key] = value
+    }
+
     override fun edge(key: String) = edges[key]
-    override fun putEdge(key: String, value: EdgeAnnotation) { edges[key] = value }
+
+    override fun putEdge(
+        key: String,
+        value: EdgeAnnotation,
+    ) {
+        edges[key] = value
+    }
+
     override fun text(key: String) = texts[key]
-    override fun putText(key: String, value: String) { texts[key] = value }
+
+    override fun putText(
+        key: String,
+        value: String,
+    ) {
+        texts[key] = value
+    }
 }

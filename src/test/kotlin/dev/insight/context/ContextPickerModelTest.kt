@@ -7,14 +7,25 @@ import org.junit.Assert.assertSame
 import org.junit.Test
 
 class ContextPickerModelTest {
-    private class Stub(override val id: String, override val group: String) : ContextAction {
+    private class Stub(
+        override val id: String,
+        override val group: String,
+    ) : ContextAction {
         override val title get() = id
+
         override fun isAvailable(request: ContextRequest) = true
+
         override fun perform(request: ContextRequest) {}
     }
 
-    private fun context(kind: ContextScopeKind, lines: IntRange?, text: String, path: String? = "src/a/B.kt", patch: Boolean = false,
-        files: List<String> = listOfNotNull(path)) = CodeContext(kind, "label", path, null, lines, SourceSide.CURRENT, text, patch, files = files)
+    private fun context(
+        kind: ContextScopeKind,
+        lines: IntRange?,
+        text: String,
+        path: String? = "src/a/B.kt",
+        patch: Boolean = false,
+        files: List<String> = listOfNotNull(path),
+    ) = CodeContext(kind, "label", path, null, lines, SourceSide.CURRENT, text, patch, files = files)
 
     @Test
     fun noActionsLeavesTheMutedNote() {
@@ -26,8 +37,10 @@ class ContextPickerModelTest {
         val a = Stub("a", "Open")
         val b = Stub("b", "Open")
         val c = Stub("c", "Copy")
-        assertEquals(listOf(PickerRow.Header("Open"), PickerRow.Item(a), PickerRow.Item(b), PickerRow.Header("Copy"), PickerRow.Item(c)),
-            actionRows(arrangeActions(listOf(c, b, a))))
+        assertEquals(
+            listOf(PickerRow.Header("Open"), PickerRow.Item(a), PickerRow.Item(b), PickerRow.Header("Copy"), PickerRow.Item(c)),
+            actionRows(arrangeActions(listOf(c, b, a))),
+        )
     }
 
     @Test
@@ -55,7 +68,10 @@ class ContextPickerModelTest {
         val copyOpen = Stub("Copy open files", "Copy")
         val editor = Stub("Editor", "Open")
         val matches = filterActions(listOf(editor, copyOpen), "open")
-        assertEquals(listOf(PickerRow.Header("Open"), PickerRow.Item(editor), PickerRow.Header("Copy"), PickerRow.Item(copyOpen)), matches.rows)
+        assertEquals(
+            listOf(PickerRow.Header("Open"), PickerRow.Item(editor), PickerRow.Header("Copy"), PickerRow.Item(copyOpen)),
+            matches.rows,
+        )
         assertSame("Only the title of the copy action names it", copyOpen, matches.best)
     }
 
@@ -64,6 +80,7 @@ class ContextPickerModelTest {
         assertEquals(listOf(PickerRow.NoMatch), filterActions(listOf(Stub("Copy path", "Copy")), "zzz").rows)
         assertEquals(listOf(PickerRow.Empty), filterActions(emptyList(), "zzz").rows)
     }
+
     @Test
     fun detailNamesTheLinesOrTheSize() {
         val lines = { n: Int -> "$n lines" }
@@ -73,7 +90,10 @@ class ContextPickerModelTest {
         assertEquals("3 lines", scopeDetail(context(ContextScopeKind.FILE, null, "a\nb\nc\n"), lines, files))
         assertEquals("2 files", scopeDetail(context(ContextScopeKind.CHANGE, null, "x", null, true, listOf("a", "b")), lines, files))
         assertEquals("", scopeDetail(context(ContextScopeKind.SUMMARY, null, "Summary prose"), lines, files))
-        assertEquals("2 files", scopeDetail(context(ContextScopeKind.SUMMARY, null, "Change prose", path = null, files = listOf("a", "b")), lines, files))
+        assertEquals(
+            "2 files",
+            scopeDetail(context(ContextScopeKind.SUMMARY, null, "Change prose", path = null, files = listOf("a", "b")), lines, files),
+        )
     }
 
     @Test

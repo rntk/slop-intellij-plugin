@@ -4,8 +4,10 @@ import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase
 import dev.insight.callgraph.ProjectGraphAnalyzer
 import dev.insight.graph.SymbolKind
 
+@Suppress("ktlint:standard:function-naming")
 class SymbolFactsExtractorTest : LightJavaCodeInsightFixtureTestCase() {
-    private val javaSource = """
+    private val javaSource =
+        """
         package sample;
 
         import java.util.List;
@@ -32,9 +34,10 @@ class SymbolFactsExtractorTest : LightJavaCodeInsightFixtureTestCase() {
             void same() {}
             void same() {}
         }
-    """.trimIndent()
+        """.trimIndent()
 
-    private val kotlinSource = """
+    private val kotlinSource =
+        """
 
         import java.util.Locale
 
@@ -49,15 +52,17 @@ class SymbolFactsExtractorTest : LightJavaCodeInsightFixtureTestCase() {
         class Box(val value: Int) {
             fun show(): String = "box"
         }
-    """.trimIndent()
+        """.trimIndent()
 
     private fun extract(budget: FactsBudget = FactsBudget()): Map<Int, SymbolFacts> {
         val result = ProjectGraphAnalyzer.build(project)
         return SymbolFactsExtractor.extract(project, result, budget)
     }
 
-    private fun Map<Int, SymbolFacts>.find(kind: SymbolKind, name: String) =
-        values.filter { it.kind == kind && it.name.startsWith(name) }.sortedBy { it.id }
+    private fun Map<Int, SymbolFacts>.find(
+        kind: SymbolKind,
+        name: String,
+    ) = values.filter { it.kind == kind && it.name.startsWith(name) }.sortedBy { it.id }
 
     fun `test java method signature has no body or doc and keeps annotations and doc text`() {
         myFixture.addFileToProject("sample/Greeter.java", javaSource)
@@ -74,7 +79,9 @@ class SymbolFactsExtractorTest : LightJavaCodeInsightFixtureTestCase() {
     }
 
     fun `test heuristics apply to extracted names that carry parameters`() {
-        myFixture.addFileToProject("sample/App.java", """
+        myFixture.addFileToProject(
+            "sample/App.java",
+            """
             package sample;
 
             public class App {
@@ -90,7 +97,8 @@ class SymbolFactsExtractorTest : LightJavaCodeInsightFixtureTestCase() {
                 void actionPerformed(Object event) {}
                 void testHelper() {}
             }
-        """.trimIndent())
+            """.trimIndent(),
+        )
         val facts = extract()
         val main = facts.find(SymbolKind.FUNCTION, "main").single()
         assertTrue(main.name, main.name.startsWith("main("))
@@ -158,7 +166,13 @@ class SymbolFactsExtractorTest : LightJavaCodeInsightFixtureTestCase() {
         myFixture.addFileToProject("sample/Greeter.java", javaSource)
         val greeter = extract(FactsBudget(outlineEntries = 1)).find(SymbolKind.CLASS, "Greeter").single()
         assertEquals(3, greeter.code.lines().size)
-        assertTrue(greeter.code.lines().last().trim().endsWith("more"))
+        assertTrue(
+            greeter.code
+                .lines()
+                .last()
+                .trim()
+                .endsWith("more"),
+        )
     }
 
     fun `test keys are unique and stable and overloads get ordinals`() {
@@ -166,7 +180,13 @@ class SymbolFactsExtractorTest : LightJavaCodeInsightFixtureTestCase() {
         val first = extract()
         val second = extract()
         assertEquals(first.mapValues { it.value.key }, second.mapValues { it.value.key })
-        assertEquals(first.size, first.values.map { it.key }.toSet().size)
+        assertEquals(
+            first.size,
+            first.values
+                .map { it.key }
+                .toSet()
+                .size,
+        )
         val overloads = first.find(SymbolKind.FUNCTION, "overload").map { it.key }
         assertEquals(2, overloads.size)
         assertTrue(overloads[0].endsWith("|overload()"))
@@ -185,7 +205,9 @@ class SymbolFactsExtractorTest : LightJavaCodeInsightFixtureTestCase() {
         assertEquals(before.contentHash, extract().find(SymbolKind.FUNCTION, "greet").single().contentHash)
         val edited = javaSource.replace("prefix + name + times", "prefix + name")
         myFixture.saveText(file.virtualFile, edited)
-        com.intellij.psi.PsiDocumentManager.getInstance(project).commitAllDocuments()
+        com.intellij.psi.PsiDocumentManager
+            .getInstance(project)
+            .commitAllDocuments()
         val after = extract().find(SymbolKind.FUNCTION, "greet").single()
         assertEquals(before.signature, after.signature)
         assertNotSame(before.contentHash, after.contentHash)
@@ -201,7 +223,9 @@ class SymbolFactsExtractorTest : LightJavaCodeInsightFixtureTestCase() {
         val before = extract(budget).find(SymbolKind.FUNCTION, "save").single()
         assertTrue(before.codeTruncated)
         myFixture.saveText(file.virtualFile, source.replace("count++;", "count--;"))
-        com.intellij.psi.PsiDocumentManager.getInstance(project).commitAllDocuments()
+        com.intellij.psi.PsiDocumentManager
+            .getInstance(project)
+            .commitAllDocuments()
         val after = extract(budget).find(SymbolKind.FUNCTION, "save").single()
         assertEquals(before.code, after.code)
         assertEquals(before.contentHash, after.contentHash)

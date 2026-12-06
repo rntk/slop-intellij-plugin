@@ -6,21 +6,31 @@ import dev.insight.diff.ReviewFile
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopics
 import dev.insight.review.buildSummaryTree
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
 import java.awt.Component
 import java.awt.Container
-import org.junit.Assert.*
-import org.junit.Test
 
 class DocumentPagingTest {
     private val page = DOCUMENT_PAGE_FILES
 
-    private fun diffs(count: Int) = List(count) { ReviewFile("src/f$it.kt", "/repo/src/f$it.kt", null, "modified", "@@ -1,1 +1,1 @@\n-a\n+b\n", "1") }
+    private fun diffs(count: Int) =
+        List(count) {
+            ReviewFile("src/f$it.kt", "/repo/src/f$it.kt", null, "modified", "@@ -1,1 +1,1 @@\n-a\n+b\n", "1")
+        }
 
     private fun descendants(container: Container): List<Component> =
         container.components.flatMap { listOf(it) + ((it as? Container)?.let(::descendants) ?: emptyList()) }
 
     private fun sections(panel: DocumentColumnsPanel) = panel.components.count { it.name?.startsWith("file:") == true }
-    private fun moreLinks(panel: DocumentColumnsPanel) = descendants(panel).filterIsInstance<ActionLink>().filter { it.name == "document-more" }
+
+    private fun moreLinks(panel: DocumentColumnsPanel) =
+        descendants(panel).filterIsInstance<ActionLink>().filter {
+            it.name ==
+                "document-more"
+        }
 
     @Test
     fun testTopicsDocumentBuildsOnePageAndItsLinkLoadsTheRestAcrossRebuilds() {
@@ -29,7 +39,10 @@ class DocumentPagingTest {
         var card = TopicsCard(topics, ReviewSummaries(buildSummaryTree(files)), canRun = false)
         val state = ChangeTopicsViewState(mode = ChangeTopicsMode.DOCUMENT)
         lateinit var panel: ChangeTopicsPanel
-        fun build() { panel = ChangeTopicsPanel(card, state, 1800, 1.0, ChangeTopicActions({}, {}, refresh = { build() })) }
+
+        fun build() {
+            panel = ChangeTopicsPanel(card, state, 1800, 1.0, ChangeTopicActions({}, {}, refresh = { build() }))
+        }
         build()
         assertEquals(page, sections(panel))
         val link = moreLinks(panel).single()
@@ -58,8 +71,14 @@ class DocumentPagingTest {
     fun testSmallDocumentsHaveNoMoreLink() {
         val files = diffs(3)
         val topics = files.fold(ReviewTopics(files)) { result, file -> result.assign(file.path, "Product>Feature") }
-        val panel = ChangeTopicsPanel(TopicsCard(topics, ReviewSummaries(buildSummaryTree(files)), canRun = false),
-            ChangeTopicsViewState(mode = ChangeTopicsMode.DOCUMENT), 1800, 1.0, ChangeTopicActions({}, {}))
+        val panel =
+            ChangeTopicsPanel(
+                TopicsCard(topics, ReviewSummaries(buildSummaryTree(files)), canRun = false),
+                ChangeTopicsViewState(mode = ChangeTopicsMode.DOCUMENT),
+                1800,
+                1.0,
+                ChangeTopicActions({}, {}),
+            )
         assertEquals(3, sections(panel))
         assertTrue(moreLinks(panel).isEmpty())
         assertTrue(panel.components.none { it.name == "document-more-files" })
@@ -71,7 +90,11 @@ class DocumentPagingTest {
         val card = SummariesCard(ReviewSummaries(buildSummaryTree(files)), running = false, canRun = true)
         val state = ChangeSummariesViewState().apply { mode = dev.insight.review.ReviewSummariesMode.DOCUMENT }
         lateinit var panel: ChangeSummaryDocumentPanel
-        fun build() { panel = ChangeSummaryDocumentPanel(card, state, 1800, 1.0, ChangeSummaryActions({}, {}, {}, {}, refresh = { build() })) }
+
+        fun build() {
+            panel =
+                ChangeSummaryDocumentPanel(card, state, 1800, 1.0, ChangeSummaryActions({}, {}, {}, {}, refresh = { build() }))
+        }
         build()
         assertEquals(page, sections(panel))
         moreLinks(panel).single().doClick()

@@ -1,14 +1,14 @@
 package dev.insight.diff
 
-import dev.insight.ui.AccessibleCanvas
 import com.intellij.ide.ui.UISettings
-import dev.insight.ui.accessibleAs
-import com.intellij.ui.Gray
 import com.intellij.ui.ColorUtil
+import com.intellij.ui.Gray
 import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.ui.AccessibleCanvas
+import dev.insight.ui.accessibleAs
 import java.awt.Color
 import java.awt.Cursor
 import java.awt.Dimension
@@ -18,29 +18,41 @@ import java.awt.Rectangle
 import java.awt.RenderingHints
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
-import javax.swing.JComponent
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** What the semantic changes card shows: still counting, failed, or the counted [SemanticChanges]. */
 internal sealed interface SemanticResult {
     object Counting : SemanticResult
-    data class Failed(val message: String) : SemanticResult
-    data class Ready(val changes: SemanticChanges) : SemanticResult
+
+    data class Failed(
+        val message: String,
+    ) : SemanticResult
+
+    data class Ready(
+        val changes: SemanticChanges,
+    ) : SemanticResult
 }
 
 /** The views of the semantic changes card. */
-internal enum class SemanticMode(val label: String) { METRICS("Metrics"), COMPLEXITY("Complexity") }
+internal enum class SemanticMode(
+    val label: String,
+) {
+    METRICS("Metrics"),
+    COMPLEXITY("Complexity"),
+}
 
 /** The metrics the complexity scatter can plot per function. */
-internal val COMPLEXITY_METRICS = listOf(Metric.CYCLOMATIC, Metric.COGNITIVE, Metric.MAX_NESTING, Metric.CODE_LINES, Metric.PARAMETERS, Metric.FAN_OUT)
+internal val COMPLEXITY_METRICS =
+    listOf(Metric.CYCLOMATIC, Metric.COGNITIVE, Metric.MAX_NESTING, Metric.CODE_LINES, Metric.PARAMETERS, Metric.FAN_OUT)
 
 /** A signed number with a real minus sign; zero has none. */
-internal fun signed(value: Int): String = when {
-    value > 0 -> "+$value"
-    value < 0 -> "−${-value}"
-    else -> "0"
-}
+internal fun signed(value: Int): String =
+    when {
+        value > 0 -> "+$value"
+        value < 0 -> "−${-value}"
+        else -> "0"
+    }
 
 /**
  * Metric totals before and after the change, grouped by [MetricGroup]. A diverging bar shows each difference relative to
@@ -52,18 +64,26 @@ internal class SemanticMetricsTable(
     private val open: (Metric) -> Unit,
 ) : AccessibleCanvas() {
     /** A group header when [metric] is null. */
-    internal data class Row(val group: MetricGroup, val metric: Metric?, val before: Int, val after: Int) {
+    internal data class Row(
+        val group: MetricGroup,
+        val metric: Metric?,
+        val before: Int,
+        val after: Int,
+    ) {
         val delta get() = after - before
         val deltaText get() = signed(delta)
     }
 
     private val rowHeight = JBUI.scale(22)
-    private val rows: List<Row> = MetricGroup.entries.flatMap { group ->
-        val metrics = Metric.entries.filter { it.group == group }
-            .map { Row(group, it, changes.before[it] ?: 0, changes.after[it] ?: 0) }
-            .filter { it.before != 0 || it.after != 0 }
-        if (metrics.isEmpty()) emptyList() else listOf(Row(group, null, 0, 0)) + metrics
-    }
+    private val rows: List<Row> =
+        MetricGroup.entries.flatMap { group ->
+            val metrics =
+                Metric.entries
+                    .filter { it.group == group }
+                    .map { Row(group, it, changes.before[it] ?: 0, changes.after[it] ?: 0) }
+                    .filter { it.before != 0 || it.after != 0 }
+            if (metrics.isEmpty()) emptyList() else listOf(Row(group, null, 0, 0)) + metrics
+        }
     private val largest = rows.filter { it.metric != null }.groupBy { it.group }.mapValues { (_, rows) -> rows.maxOf { abs(it.delta) } }
     private var hovered = -1
 
@@ -71,32 +91,54 @@ internal class SemanticMetricsTable(
         accessibleAs("Semantic metrics table", "${rows.count { it.metric != null }} metrics before and after the change, grouped by kind")
         preferredSize = Dimension(tableWidth, rowHeight * (rows.size + 1))
         toolTipText = ""
-        addMouseListener(object : MouseAdapter() {
-            override fun mouseClicked(e: MouseEvent) { if (e.button == MouseEvent.BUTTON1) metricAt(e.y)?.let { open(it.metric!!) } }
-            override fun mouseExited(e: MouseEvent) { hovered = -1; repaint() }
-        })
-        addMouseMotionListener(object : MouseAdapter() {
-            override fun mouseMoved(e: MouseEvent) {
-                val index = index(e.y)
-                if (index != hovered) { hovered = index; repaint() }
-                cursor = if (metricAt(e.y) != null) Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) else Cursor.getDefaultCursor()
-            }
-        })
+        addMouseListener(
+            object : MouseAdapter() {
+                override fun mouseClicked(e: MouseEvent) {
+                    if (e.button == MouseEvent.BUTTON1) metricAt(e.y)?.let { open(it.metric!!) }
+                }
+
+                override fun mouseExited(e: MouseEvent) {
+                    hovered = -1
+                    repaint()
+                }
+            },
+        )
+        addMouseMotionListener(
+            object : MouseAdapter() {
+                override fun mouseMoved(e: MouseEvent) {
+                    val index = index(e.y)
+                    if (index != hovered) {
+                        hovered = index
+                        repaint()
+                    }
+                    cursor = if (metricAt(e.y) != null) Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) else Cursor.getDefaultCursor()
+                }
+            },
+        )
     }
 
     internal fun rows(): List<Row> = rows
+
     internal fun rowBounds(index: Int) = Rectangle(0, rowHeight * (index + 1), tableWidth, rowHeight)
 
     private fun index(y: Int) = if (y < rowHeight) -1 else ((y - rowHeight) / rowHeight).takeIf { it < rows.size } ?: -1
+
     private fun metricAt(y: Int) = rows.getOrNull(index(y))?.takeIf { it.metric != null }
 
-    override fun getToolTipText(event: MouseEvent): String? = metricAt(event.y)?.let { row ->
-        val metric = row.metric!!
-        "<html><b>${escape(metric.label)}</b> · ${escape(metric.group.label)}<br>${escape(metric.description)}" +
-            (if (metric.approximate) "<br>≈ Approximate: references resolve against today's project, so the before side may differ." else "") +
-            (if (metric.summed) "" else "<br>Largest value over all files, not a sum.") +
-            "<br>${changes.filesChanging(metric).size} files differ · click to open their diffs</html>"
-    }
+    override fun getToolTipText(event: MouseEvent): String? =
+        metricAt(event.y)?.let { row ->
+            val metric = row.metric!!
+            val approximation =
+                if (metric.approximate) {
+                    "<br>≈ Approximate: references resolve against today's project, so the before side may differ."
+                } else {
+                    ""
+                }
+            "<html><b>${escape(metric.label)}</b> · ${escape(metric.group.label)}<br>${escape(metric.description)}" +
+                approximation +
+                (if (metric.summed) "" else "<br>Largest value over all files, not a sum.") +
+                "<br>${changes.filesChanging(metric).size} files differ · click to open their diffs</html>"
+        }
 
     override fun paintComponent(g: Graphics) {
         val g2 = g.create() as Graphics2D
@@ -115,9 +157,19 @@ internal class SemanticMetricsTable(
             val center = barLeft + barWidth / 2
             val small = JBFont.small()
             val label = JBFont.label()
-            fun text(value: String, right: Int, y: Int, font: java.awt.Font = label) {
+
+            fun text(
+                value: String,
+                right: Int,
+                y: Int,
+                font: java.awt.Font = label,
+            ) {
                 g2.font = font
-                g2.drawString(value, right - g2.fontMetrics.stringWidth(value), y + (rowHeight + g2.fontMetrics.ascent - g2.fontMetrics.descent) / 2)
+                g2.drawString(
+                    value,
+                    right - g2.fontMetrics.stringWidth(value),
+                    y + (rowHeight + g2.fontMetrics.ascent - g2.fontMetrics.descent) / 2,
+                )
             }
             g2.color = UIUtil.getContextHelpForeground()
             g2.font = small
@@ -149,7 +201,12 @@ internal class SemanticMetricsTable(
                 text(name, pad * 2 + g2.fontMetrics.stringWidth(name), y)
                 text(row.before.toString(), beforeRight, y)
                 text(row.after.toString(), afterRight, y)
-                g2.color = when { row.delta > 0 -> ADDED; row.delta < 0 -> REMOVED; else -> UIUtil.getContextHelpForeground() }
+                g2.color =
+                    when {
+                        row.delta > 0 -> ADDED
+                        row.delta < 0 -> REMOVED
+                        else -> UIUtil.getContextHelpForeground()
+                    }
                 text(row.deltaText, deltaRight, y)
                 val max = largest[row.group] ?: 0
                 if (row.delta != 0 && max > 0) {
@@ -160,12 +217,15 @@ internal class SemanticMetricsTable(
                 g2.color = JBColor.border()
                 g2.drawLine(center, y + JBUI.scale(2), center, y + rowHeight - JBUI.scale(2))
             }
-        } finally { g2.dispose() }
+        } finally {
+            g2.dispose()
+        }
     }
 
     private companion object {
         val REMOVED = JBColor(Color(0xC0392B), Color(0xE8836E))
         val ADDED = JBColor(Color(0x1E8449), Color(0x6FCF97))
+
         fun escape(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     }
 }

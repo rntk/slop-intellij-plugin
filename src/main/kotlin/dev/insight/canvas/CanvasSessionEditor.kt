@@ -1,10 +1,5 @@
 package dev.insight.canvas
 
-import dev.insight.core.openInEditor
-import dev.insight.InsightBundle
-import dev.insight.agent.ChatProfile
-import dev.insight.knowledge.ide.ProjectPaths
-import dev.insight.settings.configuredChatBudget
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
@@ -30,14 +25,19 @@ import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.testFramework.LightVirtualFile
+import dev.insight.InsightBundle
 import dev.insight.agent.ChatBackend
+import dev.insight.agent.ChatProfile
 import dev.insight.agent.projectContextTools
 import dev.insight.callgraph.CallGraphService
 import dev.insight.callgraph.ProgressiveSchematic
 import dev.insight.chat.LlmChatBackend
+import dev.insight.core.openInEditor
+import dev.insight.knowledge.ide.ProjectPaths
 import dev.insight.llm.CompletionFn
-import dev.insight.settings.configuredContextChars
 import dev.insight.settings.ChatSettings
+import dev.insight.settings.configuredChatBudget
+import dev.insight.settings.configuredContextChars
 import dev.insight.ui.CANVAS_SESSION_NOTIFICATION_GROUP
 import dev.insight.ui.notifyWorkbench
 import kotlinx.coroutines.CancellationException
@@ -64,22 +64,26 @@ internal class CanvasSessionServices(
     val chatBackend: (CanvasActions, String) -> ChatBackend,
 ) {
     companion object {
-        fun forProject(project: Project) = CanvasSessionServices(
-            CanvasSessionStore.forProject(project),
-            { ChatSettings.getInstance().deferredCompletion() },
-            { projectContextTools(project) },
-            { configuredContextChars() },
-            project.service<SymbolSummaryCache>(),
-        ) { actions, cardId ->
-            val canvas = canvasToolRegistry(actions, cardId)
-            LlmChatBackend(ChatSettings.getInstance().deferredCompletion(),
-                projectContextTools(project) + canvas.select(*CANVAS_CHAT_TOOLS.toTypedArray()), canvasChatPrompt,
-                configuredChatBudget(ChatProfile.FOCUSED),
-                context = { canvasChainContext(actions.session, cardId, actions.source(CANVAS_ROOT)) },
-                images = { canvasContextImages(actions.session, cardId) },
-                contextLabel = if (cardId == CANVAS_ROOT) "Canvas file" else "Canvas chain",
-                registry = canvas)
-        }
+        fun forProject(project: Project) =
+            CanvasSessionServices(
+                CanvasSessionStore.forProject(project),
+                { ChatSettings.getInstance().deferredCompletion() },
+                { projectContextTools(project) },
+                { configuredContextChars() },
+                project.service<SymbolSummaryCache>(),
+            ) { actions, cardId ->
+                val canvas = canvasToolRegistry(actions, cardId)
+                LlmChatBackend(
+                    ChatSettings.getInstance().deferredCompletion(),
+                    projectContextTools(project) + canvas.select(*CANVAS_CHAT_TOOLS.toTypedArray()),
+                    canvasChatPrompt,
+                    configuredChatBudget(ChatProfile.FOCUSED),
+                    context = { canvasChainContext(actions.session, cardId, actions.source(CANVAS_ROOT)) },
+                    images = { canvasContextImages(actions.session, cardId) },
+                    contextLabel = if (cardId == CANVAS_ROOT) "Canvas file" else "Canvas chain",
+                    registry = canvas,
+                )
+            }
     }
 }
 
@@ -96,6 +100,7 @@ internal class CanvasSessionFile(
     val diffs: Map<String, String> = emptyMap(),
 ) : LightVirtualFile("Canvas: ${source.name}") {
     @Volatile var session: CanvasSession = session
+
     /** Optional 0-based line to reveal on the root card when the session opens or is focused. */
     @Volatile var initialLine: Int? = null
 
@@ -105,9 +110,13 @@ internal class CanvasSessionFile(
     /** [diffs] of the files not edited since; an edited file's patch no longer numbers its current lines. */
     val currentDiffs: Map<String, String> get() = diffs.filterKeys { diffStamps[it] == diffStamp(it) }
 
-    private fun diffStamp(path: String): Long? = (source.fileSystem.findFileByPath(path) ?: LocalFileSystem.getInstance().findFileByPath(path))?.let {
-        FileDocumentManager.getInstance().getCachedDocument(it)?.modificationStamp ?: it.modificationStamp
-    }
+    private fun diffStamp(path: String): Long? =
+        (
+            source.fileSystem.findFileByPath(path)
+                ?: LocalFileSystem.getInstance().findFileByPath(path)
+        )?.let {
+            FileDocumentManager.getInstance().getCachedDocument(it)?.modificationStamp ?: it.modificationStamp
+        }
 }
 
 /** Opens a canvas session of the selected file: the most recent saved one, else a new one. */
@@ -117,7 +126,9 @@ class OpenCanvasSessionAction : DumbAwareAction() {
     override fun update(e: AnActionEvent) {
         val project = e.project
         val file = e.getData(CommonDataKeys.VIRTUAL_FILE)
-        e.presentation.isEnabledAndVisible = project != null && file != null && !file.isDirectory &&
+        e.presentation.isEnabledAndVisible = project != null &&
+            file != null &&
+            !file.isDirectory &&
             ProjectFileIndex.getInstance(project).isInContent(file)
     }
 
@@ -131,7 +142,11 @@ class OpenCanvasSessionAction : DumbAwareAction() {
 private val canvasSessionLog = logger<OpenCanvasSessionAction>()
 
 /** Shows the canvas session of [file] in an editor tab: the open one, else a saved or new one. */
-internal fun openCanvasSession(project: Project, file: VirtualFile, line: Int? = null) {
+internal fun openCanvasSession(
+    project: Project,
+    file: VirtualFile,
+    line: Int? = null,
+) {
     val targetLine = line?.let { (it - 1).coerceAtLeast(0) }
     val manager = FileEditorManager.getInstance(project)
     manager.openFiles.filterIsInstance<CanvasSessionFile>().firstOrNull { it.source == file }?.let { existing ->
@@ -139,7 +154,11 @@ internal fun openCanvasSession(project: Project, file: VirtualFile, line: Int? =
         openCanvasSessionTab(project, existing)
         return
     }
-    fun showNotice(text: String, type: NotificationType = NotificationType.WARNING) {
+
+    fun showNotice(
+        text: String,
+        type: NotificationType = NotificationType.WARNING,
+    ) {
         notifyWorkbench(project, "Canvas session: ${file.name}", text, type, CANVAS_SESSION_NOTIFICATION_GROUP)
     }
     project.service<CallGraphService>().scope.launch(Dispatchers.EDT) {
@@ -148,7 +167,9 @@ internal fun openCanvasSession(project: Project, file: VirtualFile, line: Int? =
             val opened = withBackgroundProgress(project, "Opening canvas session: ${file.name}") { openCanvasSessionFile(project, file) }
             if (opened == null) {
                 canvasSessionLog.warn("Canvas session source is unavailable or unsupported: ${file.path}")
-                showNotice("This file cannot be shown. Check that its language plugin is enabled and the file is included in project content.")
+                showNotice(
+                    "This file cannot be shown. Check that its language plugin is enabled and the file is included in project content.",
+                )
             } else {
                 val target = manager.openFiles.filterIsInstance<CanvasSessionFile>().firstOrNull { it.source == file } ?: opened
                 if (targetLine != null) target.initialLine = targetLine
@@ -167,8 +188,10 @@ internal fun openCanvasSession(project: Project, file: VirtualFile, line: Int? =
             }
             if (e is ControlFlowException) throw e
             canvasSessionLog.warn("Unable to open canvas session for ${file.path}", e)
-            showNotice("Unable to open canvas session: ${e.message ?: e.javaClass.simpleName}. See the IDE log for details.",
-                NotificationType.ERROR)
+            showNotice(
+                "Unable to open canvas session: ${e.message ?: e.javaClass.simpleName}. See the IDE log for details.",
+                NotificationType.ERROR,
+            )
         }
     }
 }
@@ -178,21 +201,30 @@ internal fun openCanvasSession(project: Project, file: VirtualFile, line: Int? =
  * when the file cannot be shown. Graph construction and saved-session reads run in the background.
  * [diffs] as in [CanvasSessionFile].
  */
-internal suspend fun openCanvasSessionFile(project: Project, file: VirtualFile,
-    store: CanvasSessionStore? = CanvasSessionStore.forProject(project), saved: CanvasSession? = null,
-    diffs: Map<String, String> = emptyMap()): CanvasSessionFile? {
+internal suspend fun openCanvasSessionFile(
+    project: Project,
+    file: VirtualFile,
+    store: CanvasSessionStore? = CanvasSessionStore.forProject(project),
+    saved: CanvasSession? = null,
+    diffs: Map<String, String> = emptyMap(),
+): CanvasSessionFile? {
     val (exploration, root) = openExploration(project, file) ?: return null
     val rootPath = ProjectPaths.relativeSuspending(project, file.path)
-    val session = saved ?: withContext(Dispatchers.IO) {
-        store?.list(rootPath)?.firstNotNullOfOrNull { entry ->
-            store.load(entry.id)?.takeIf { it.directoryInitialized == file.isDirectory }
-        }
-    } ?: CanvasSession.new(rootPath, file.name, directory = file.isDirectory)
+    val session =
+        saved ?: withContext(Dispatchers.IO) {
+            store?.list(rootPath)?.firstNotNullOfOrNull { entry ->
+                store.load(entry.id)?.takeIf { it.directoryInitialized == file.isDirectory }
+            }
+        } ?: CanvasSession.new(rootPath, file.name, directory = file.isDirectory)
     return CanvasSessionFile(file, rootPath, exploration, root, session, diffs)
 }
 
 /** Called on the EDT after loading a saved session; reuse its file's tab when it is already open. */
-internal suspend fun showSavedCanvasSession(project: Project, source: VirtualFile, session: CanvasSession): Boolean {
+internal suspend fun showSavedCanvasSession(
+    project: Project,
+    source: VirtualFile,
+    session: CanvasSession,
+): Boolean {
     val manager = FileEditorManager.getInstance(project)
     val existing = manager.openFiles.filterIsInstance<CanvasSessionFile>().firstOrNull { it.source == source }
     if (existing != null) {
@@ -207,7 +239,8 @@ internal suspend fun showSavedCanvasSession(project: Project, source: VirtualFil
 
 /** Outcome of [deleteCanvasSession]; only [FAILED] means something went wrong that the IDE log explains. */
 internal enum class CanvasDeleteResult {
-    DELETED, NOT_FOUND,
+    DELETED,
+    NOT_FOUND,
 
     /** Another discard of the same session is already running. */
     BUSY,
@@ -216,62 +249,95 @@ internal enum class CanvasDeleteResult {
     UNAVAILABLE,
 
     /** The file could not be removed; the store logged why. */
-    FAILED;
+    FAILED,
+
+    ;
 
     /** True when the session no longer exists on disk. */
     val gone: Boolean get() = this == DELETED || this == NOT_FOUND
 
     /** A user-facing explanation when the session is still on disk, null when it is gone. */
     val failureMessage: String?
-        get() = when (this) {
-            DELETED, NOT_FOUND -> null
-            BUSY -> InsightBundle.message("dialog.canvas.delete.busy")
-            UNAVAILABLE -> InsightBundle.message("dialog.canvas.delete.unavailable")
-            FAILED -> InsightBundle.message("dialog.canvas.delete.failed")
-        }
+        get() =
+            when (this) {
+                DELETED, NOT_FOUND -> null
+                BUSY -> InsightBundle.message("dialog.canvas.delete.busy")
+                UNAVAILABLE -> InsightBundle.message("dialog.canvas.delete.unavailable")
+                FAILED -> InsightBundle.message("dialog.canvas.delete.failed")
+            }
 }
 
 /** Discards the saved session and switches any editors showing it to another session. */
-internal suspend fun deleteCanvasSession(project: Project, id: String): CanvasDeleteResult = withContext(Dispatchers.EDT) {
-    if (project.isDisposed) return@withContext CanvasDeleteResult.UNAVAILABLE
-    val store = CanvasSessionStore.forProject(project) ?: return@withContext CanvasDeleteResult.UNAVAILABLE
-    val panels = FileEditorManager.getInstance(project).allEditors.filterIsInstance<CanvasSessionEditor>()
-        .map { it.activePanel }.filter { it.model.session.id == id }
-    if (panels.any { it.discarding }) return@withContext CanvasDeleteResult.BUSY
-    val rootPath = panels.firstOrNull()?.model?.session?.rootPath
-    withContext(NonCancellable) {
-        panels.forEach(CanvasSessionPanel::beginDiscard)
-        val (result, next) = try {
-            withContext(Dispatchers.IO) {
-                panels.forEach(CanvasSessionPanel::flushForDiscard)
-                val result = when (store.delete(id)) {
-                    CanvasSessionStore.DeleteResult.DELETED -> CanvasDeleteResult.DELETED
-                    CanvasSessionStore.DeleteResult.NOT_FOUND -> CanvasDeleteResult.NOT_FOUND
-                    CanvasSessionStore.DeleteResult.FAILED -> CanvasDeleteResult.FAILED
+internal suspend fun deleteCanvasSession(
+    project: Project,
+    id: String,
+): CanvasDeleteResult =
+    withContext(Dispatchers.EDT) {
+        if (project.isDisposed) return@withContext CanvasDeleteResult.UNAVAILABLE
+        val store = CanvasSessionStore.forProject(project) ?: return@withContext CanvasDeleteResult.UNAVAILABLE
+        val panels =
+            FileEditorManager
+                .getInstance(project)
+                .allEditors
+                .filterIsInstance<CanvasSessionEditor>()
+                .map { it.activePanel }
+                .filter { it.model.session.id == id }
+        if (panels.any { it.discarding }) return@withContext CanvasDeleteResult.BUSY
+        val rootPath =
+            panels
+                .firstOrNull()
+                ?.model
+                ?.session
+                ?.rootPath
+        withContext(NonCancellable) {
+            panels.forEach(CanvasSessionPanel::beginDiscard)
+            val (result, next) =
+                try {
+                    withContext(Dispatchers.IO) {
+                        panels.forEach(CanvasSessionPanel::flushForDiscard)
+                        val result =
+                            when (store.delete(id)) {
+                                CanvasSessionStore.DeleteResult.DELETED -> CanvasDeleteResult.DELETED
+                                CanvasSessionStore.DeleteResult.NOT_FOUND -> CanvasDeleteResult.NOT_FOUND
+                                CanvasSessionStore.DeleteResult.FAILED -> CanvasDeleteResult.FAILED
+                            }
+                        result to
+                            rootPath?.takeIf { result.gone }?.let { path ->
+                                store.list(path).firstNotNullOfOrNull { store.load(it.id) }
+                            }
+                    }
+                } catch (e: Throwable) {
+                    panels.forEach(CanvasSessionPanel::cancelDiscard)
+                    throw e
                 }
-                result to rootPath?.takeIf { result.gone }?.let { path ->
-                    store.list(path).firstNotNullOfOrNull { store.load(it.id) }
-                }
-            }
-        } catch (e: Throwable) {
-            panels.forEach(CanvasSessionPanel::cancelDiscard)
-            throw e
+            if (result.gone) panels.forEach { it.finishDiscard(next) } else panels.forEach(CanvasSessionPanel::cancelDiscard)
+            result
         }
-        if (result.gone) panels.forEach { it.finishDiscard(next) } else panels.forEach(CanvasSessionPanel::cancelDiscard)
-        result
     }
-}
 
-class CanvasSessionEditorProvider : FileEditorProvider, DumbAware {
-    override fun accept(project: Project, file: VirtualFile) = file is CanvasSessionFile
-    override fun createEditor(project: Project, file: VirtualFile): FileEditor =
-        CanvasSessionEditor(project, file as CanvasSessionFile, CanvasSessionServices.forProject(project))
+class CanvasSessionEditorProvider :
+    FileEditorProvider,
+    DumbAware {
+    override fun accept(
+        project: Project,
+        file: VirtualFile,
+    ) = file is CanvasSessionFile
+
+    override fun createEditor(
+        project: Project,
+        file: VirtualFile,
+    ): FileEditor = CanvasSessionEditor(project, file as CanvasSessionFile, CanvasSessionServices.forProject(project))
+
     override fun getEditorTypeId() = "insight-canvas-session"
+
     override fun getPolicy() = FileEditorPolicy.HIDE_DEFAULT_EDITOR
 }
 
 /** Opens [file] in its editor tab and reveals [CanvasSessionFile.initialLine] on any open canvas editor for it. */
-internal fun openCanvasSessionTab(project: Project, file: CanvasSessionFile) {
+internal fun openCanvasSessionTab(
+    project: Project,
+    file: CanvasSessionFile,
+) {
     val targetLine = file.initialLine
     val manager = FileEditorManager.getInstance(project)
     file.openInEditor(project)
@@ -280,12 +346,24 @@ internal fun openCanvasSessionTab(project: Project, file: CanvasSessionFile) {
     }
 }
 
-internal fun activeCanvasSessionPanel(project: Project, file: CanvasSessionFile): CanvasSessionPanel? =
-    FileEditorManager.getInstance(project).getEditors(file).filterIsInstance<CanvasSessionEditor>().firstOrNull()?.activePanel
+internal fun activeCanvasSessionPanel(
+    project: Project,
+    file: CanvasSessionFile,
+): CanvasSessionPanel? =
+    FileEditorManager
+        .getInstance(project)
+        .getEditors(file)
+        .filterIsInstance<CanvasSessionEditor>()
+        .firstOrNull()
+        ?.activePanel
 
 /** Shows one session of the file at a time; switching sessions replaces the panel. */
-private class CanvasSessionEditor(private val project: Project, private val file: CanvasSessionFile,
-    private val services: CanvasSessionServices) : UserDataHolderBase(), FileEditor {
+private class CanvasSessionEditor(
+    private val project: Project,
+    private val file: CanvasSessionFile,
+    private val services: CanvasSessionServices,
+) : UserDataHolderBase(),
+    FileEditor {
     private val holder = JPanel(BorderLayout())
     private var panel = create(file.session)
     private var disposed = false
@@ -300,10 +378,11 @@ private class CanvasSessionEditor(private val project: Project, private val file
         panel.revealInitialLine(line)
     }
 
-    private fun create(session: CanvasSession) = CanvasSessionPanel(project, file, session, services, onSwitch = ::switchTo).also {
-        Disposer.register(this, it)
-        holder.add(it, BorderLayout.CENTER)
-    }
+    private fun create(session: CanvasSession) =
+        CanvasSessionPanel(project, file, session, services, onSwitch = ::switchTo).also {
+            Disposer.register(this, it)
+            holder.add(it, BorderLayout.CENTER)
+        }
 
     private fun switchTo(session: CanvasSession) {
         if (disposed) return
@@ -316,14 +395,23 @@ private class CanvasSessionEditor(private val project: Project, private val file
     }
 
     override fun getComponent(): JComponent = holder
+
     override fun getPreferredFocusedComponent(): JComponent = panel.canvas
+
     override fun getName() = "Canvas Session"
+
     override fun getFile(): VirtualFile = file
+
     override fun setState(state: FileEditorState) = Unit
+
     override fun isModified() = false
+
     override fun isValid() = file.isValid
+
     override fun addPropertyChangeListener(listener: PropertyChangeListener) = Unit
+
     override fun removePropertyChangeListener(listener: PropertyChangeListener) = Unit
+
     override fun dispose() {
         disposed = true
         Disposer.dispose(panel)

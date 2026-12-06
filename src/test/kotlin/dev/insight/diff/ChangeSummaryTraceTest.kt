@@ -11,8 +11,6 @@ import dev.insight.review.SummarySegment
 import dev.insight.review.SummarySource.Claim
 import dev.insight.review.SummarySource.Rows
 import dev.insight.review.buildSummaryTree
-import org.junit.Assert.*
-import org.junit.Test
 import dev.insight.review.ui.LineSide
 import dev.insight.review.ui.SegmentRef
 import dev.insight.review.ui.SummaryLinks
@@ -23,21 +21,34 @@ import dev.insight.review.ui.SummaryTraceState
 import dev.insight.review.ui.SummaryWord
 import dev.insight.review.ui.TraceMark
 import dev.insight.review.ui.installWordTracing
+import dev.insight.review.ui.levelsBelow
 import dev.insight.review.ui.patchLines
 import dev.insight.review.ui.selectionContext
 import dev.insight.review.ui.selectionMenu
 import dev.insight.review.ui.traceMarks
 import dev.insight.review.ui.tracePath
-import dev.insight.review.ui.levelsBelow
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
 
 class ChangeSummaryTraceTest {
     /** Patch rows: 1 the hunk header, 2 the removed line, 3 the added line, 4 the context line. */
     private val patch = "@@ -1,2 +1,2 @@\n-old\n+new\n keep\n"
-    private fun file(path: String) = ReviewFile(path, "/repo/$path", null, "modified", patch, "1", before = "old\nkeep\n", after = "new\nkeep\n")
-    private fun segment(text: String, vararg sources: dev.insight.review.SummarySource) = SummarySegment(text, sources.toList())
+
+    private fun file(path: String) =
+        ReviewFile(path, "/repo/$path", null, "modified", patch, "1", before = "old\nkeep\n", after = "new\nkeep\n")
+
+    private fun segment(
+        text: String,
+        vararg sources: dev.insight.review.SummarySource,
+    ) = SummarySegment(text, sources.toList())
 
     private val tree = buildSummaryTree(listOf("a/One.kt", "a/Two.kt", "b/Three.kt").map(::file))
+
     private fun node(identity: String) = tree.nodes.single { it.identity == identity }
+
     private val root = tree.root
     private val a = node("directory:a")
     private val b = node("directory:b")
@@ -46,26 +57,63 @@ class ChangeSummaryTraceTest {
     private val three = node("file:b/Three.kt")
 
     /** Files cite their patch rows, folders their children's claims; `b` repeats its only file. */
-    private val summaries = ReviewSummaries(tree)
-        .summarize(mapOf(
-            one.id to Summary(listOf(segment("Adds retries", Rows(3, 3)), segment(" and "), segment("logs failures.", Rows(2, 2)))),
-            two.id to Summary(listOf(segment("Caches responses.", Rows(3, 4)))),
-            three.id to Summary(listOf(segment("Renames the client.", Rows(2, 3)))),
-        ))
-        .summarize(mapOf(a.id to Summary(listOf(
-            segment("Adds retries and caching", Claim(0, 0), Claim(1, 0)), segment(", "), segment("logging failures.", Claim(0, 2)),
-        ))))
-        .summarize(mapOf(root.id to Summary(listOf(
-            segment("Makes requests resilient", Claim(0, 0)), segment(" and "), segment("renames the client.", Claim(1, 0)),
-        ))))
+    private val summaries =
+        ReviewSummaries(tree)
+            .summarize(
+                mapOf(
+                    one.id to Summary(listOf(segment("Adds retries", Rows(3, 3)), segment(" and "), segment("logs failures.", Rows(2, 2)))),
+                    two.id to Summary(listOf(segment("Caches responses.", Rows(3, 4)))),
+                    three.id to Summary(listOf(segment("Renames the client.", Rows(2, 3)))),
+                ),
+            ).summarize(
+                mapOf(
+                    a.id to
+                        Summary(
+                            listOf(
+                                segment("Adds retries and caching", Claim(0, 0), Claim(1, 0)),
+                                segment(", "),
+                                segment("logging failures.", Claim(0, 2)),
+                            ),
+                        ),
+                ),
+            ).summarize(
+                mapOf(
+                    root.id to
+                        Summary(
+                            listOf(
+                                segment("Makes requests resilient", Claim(0, 0)),
+                                segment(" and "),
+                                segment("renames the client.", Claim(1, 0)),
+                            ),
+                        ),
+                ),
+            )
     private val links = SummaryLinks(summaries)
 
-    private fun wordIndex(id: Int, text: String) = SummaryWord.split(summaries.text(id)!!).first { it.text == text }.index
+    private fun wordIndex(
+        id: Int,
+        text: String,
+    ) = SummaryWord.split(summaries.text(id)!!).first { it.text == text }.index
 
     @Test fun `split keeps identifiers whole excludes punctuation and records offsets`() {
         val text = "Adds `ChangeSummaryModel.kt` and read_diff_files to /summaries, the user's view."
         val words = SummaryWord.split(text)
-        assertEquals(listOf("Adds", "ChangeSummaryModel.kt", "and", "read_diff_files", "to", "summaries", "the", "user's", "view"), words.map { it.text })
+        assertEquals(
+            listOf(
+                "Adds",
+                "ChangeSummaryModel.kt",
+                "and",
+                "read_diff_files",
+                "to",
+                "summaries",
+                "the",
+                "user's",
+                "view",
+            ),
+            words.map {
+                it.text
+            },
+        )
         words.forEachIndexed { index, word ->
             assertEquals(index, word.index)
             assertEquals(word.text, text.substring(word.start, word.end))
@@ -91,7 +139,10 @@ class ChangeSummaryTraceTest {
         // A folder with one entry repeats its summary, citing it segment by segment.
         assertEquals(summaries.text(three.id), summaries.text(b.id))
         assertEquals(listOf(SegmentRef(three.id, 0)), links.below(SegmentRef(b.id, 0)))
-        assertEquals(setOf(SegmentRef(a.id, 0), SegmentRef(one.id, 0), SegmentRef(two.id, 0)), links.descendants(listOf(SegmentRef(root.id, 0))))
+        assertEquals(
+            setOf(SegmentRef(a.id, 0), SegmentRef(one.id, 0), SegmentRef(two.id, 0)),
+            links.descendants(listOf(SegmentRef(root.id, 0))),
+        )
         assertEquals(setOf(SegmentRef(a.id, 2)), links.ancestors(listOf(SegmentRef(one.id, 2))))
         assertFalse("Connecting text cites nothing", links.linked(SegmentRef(a.id, 1)))
         assertEquals(listOf(Rows(3, 3)), links.rows(SegmentRef(one.id, 0)))
@@ -110,7 +161,13 @@ class ChangeSummaryTraceTest {
         val trace = links.search(root.id, links.context(root, wordIndex(root.id, "resilient"))!!)
         assertEquals(listOf(a.identity, one.identity, two.identity), trace.related.map { it.identity })
         // b/ only repeats its single file, so the search passes through it.
-        assertEquals(setOf(three.identity), trace.matches.filter { !it.related }.map { it.identity }.toSet())
+        assertEquals(
+            setOf(three.identity),
+            trace.matches
+                .filter { !it.related }
+                .map { it.identity }
+                .toSet(),
+        )
         assertEquals(a.identity, trace.best?.identity)
         assertEquals(listOf(1, 2, 2), trace.related.map { it.levelsBelow })
         assertEquals(4, trace.candidates)
@@ -126,23 +183,44 @@ class ChangeSummaryTraceTest {
     }
 
     @Test fun `searching a single word after a multi-segment selection replaces the selection context`() {
-        val state = object : SummaryTraceState() {
-            override fun showTrace(tree: ReviewSummaryTree, trace: SummaryTrace) {}
-        }
+        val state =
+            object : SummaryTraceState() {
+                override fun showTrace(
+                    tree: ReviewSummaryTree,
+                    trace: SummaryTrace,
+                ) {}
+            }
         val session = SummaryTraceSession(state, { summaries }) {}
         val rootText = summaries.text(root.id)!!
         session.searchSelection(root.identity, 0, rootText.length)
-        assertEquals(setOf(a.identity, one.identity, two.identity, three.identity), state.tracing!!.trace!!.related.map { it.identity }.toSet())
+        assertEquals(
+            setOf(a.identity, one.identity, two.identity, three.identity),
+            state.tracing!!
+                .trace!!
+                .related
+                .map { it.identity }
+                .toSet(),
+        )
         session.trace(root.identity, wordIndex(root.id, "renames"), search = true)
         assertEquals("renames the client.", state.tracing!!.context.query)
-        assertEquals(listOf(three.identity), state.tracing!!.trace!!.related.map { it.identity })
+        assertEquals(
+            listOf(three.identity),
+            state.tracing!!
+                .trace!!
+                .related
+                .map { it.identity },
+        )
     }
 
     @Test fun `hovering a word inside a searched selection switches to its segment context`() {
         javax.swing.SwingUtilities.invokeAndWait {
-            val state = object : SummaryTraceState() {
-                override fun showTrace(tree: ReviewSummaryTree, trace: SummaryTrace) {}
-            }
+            val state =
+                object : SummaryTraceState() {
+                    override fun showTrace(
+                        tree: ReviewSummaryTree,
+                        trace: SummaryTrace,
+                    ) {}
+                }
             val session = SummaryTraceSession(state, { summaries }) {}
             val rootText = summaries.text(root.id)!!
             val area = javax.swing.JTextArea(rootText).apply { setSize(800, 100) }
@@ -153,8 +231,17 @@ class ChangeSummaryTraceTest {
             val word = SummaryWord.split(rootText).first()
             val start = area.modelToView2D(word.start)
             val end = area.modelToView2D(word.end)
-            val event = java.awt.event.MouseEvent(area, java.awt.event.MouseEvent.MOUSE_MOVED, 0, 0,
-                ((start.x + end.x) / 2).toInt(), start.centerY.toInt(), 0, false)
+            val event =
+                java.awt.event.MouseEvent(
+                    area,
+                    java.awt.event.MouseEvent.MOUSE_MOVED,
+                    0,
+                    0,
+                    ((start.x + end.x) / 2).toInt(),
+                    start.centerY.toInt(),
+                    0,
+                    false,
+                )
             area.mouseMotionListeners.forEach { it.mouseMoved(event) }
             assertEquals("Makes requests resilient", state.tracing!!.context.query)
             assertNull("Hover clears the selection search results", state.tracing!!.trace)
@@ -175,28 +262,45 @@ class ChangeSummaryTraceTest {
 
     @Test fun `hover colors its context and related words then restores their original styles`() {
         javax.swing.SwingUtilities.invokeAndWait {
-            val state = object : SummaryTraceState() {
-                override fun showTrace(tree: ReviewSummaryTree, trace: SummaryTrace) {}
-            }
-            val areas = listOf(root, a, one, three).associate { node ->
-                node.identity to javax.swing.JTextPane().apply { text = summaries.text(node.id)!! }
-            }
+            val state =
+                object : SummaryTraceState() {
+                    override fun showTrace(
+                        tree: ReviewSummaryTree,
+                        trace: SummaryTrace,
+                    ) {}
+                }
+            val areas =
+                listOf(root, a, one, three).associate { node ->
+                    node.identity to javax.swing.JTextPane().apply { text = summaries.text(node.id)!! }
+                }
             val related = areas.getValue(one.identity)
-            val original = javax.swing.text.SimpleAttributeSet().apply {
-                javax.swing.text.StyleConstants.setBold(this, true)
-                javax.swing.text.StyleConstants.setFontSize(this, 24)
-                javax.swing.text.StyleConstants.setForeground(this, java.awt.Color.GRAY)
-            }
+            val original =
+                javax.swing.text.SimpleAttributeSet().apply {
+                    javax.swing.text.StyleConstants
+                        .setBold(this, true)
+                    javax.swing.text.StyleConstants
+                        .setFontSize(this, 24)
+                    javax.swing.text.StyleConstants
+                        .setForeground(this, java.awt.Color.GRAY)
+                }
             related.styledDocument.setCharacterAttributes(0, 4, original, false)
-            val session = SummaryTraceSession(state, { summaries }, update = {
-                areas.values.forEach { dev.insight.review.ui.updateWordTracing(it) }
-            }) {}
+            val session =
+                SummaryTraceSession(state, { summaries }, update = {
+                    areas.values.forEach {
+                        dev.insight.review.ui
+                            .updateWordTracing(it)
+                    }
+                }) {}
             areas.forEach { (identity, area) -> installWordTracing(area, identity, area.text, state, session::trace) }
             session.trace(root.identity, wordIndex(root.id, "resilient"), search = false)
             state.echo(root.identity, listOf(SummaryWord.split(summaries.text(root.id)!!).first()))
-            fun colored(area: javax.swing.JTextPane, offset: Int) =
-                javax.swing.text.StyleConstants.getForeground(area.styledDocument.getCharacterElement(offset).attributes) ==
-                    dev.insight.review.ui.TraceStyle.HOVER_TEXT
+
+            fun colored(
+                area: javax.swing.JTextPane,
+                offset: Int,
+            ) = javax.swing.text.StyleConstants
+                .getForeground(area.styledDocument.getCharacterElement(offset).attributes) ==
+                dev.insight.review.ui.TraceStyle.HOVER_TEXT
             assertTrue(colored(areas.getValue(root.identity), 0))
             assertTrue(colored(areas.getValue(a.identity), 0))
             assertTrue(colored(related, related.text.indexOf("retries")))
@@ -209,24 +313,44 @@ class ChangeSummaryTraceTest {
             assertFalse(colored(related, related.text.indexOf("retries")))
             assertFalse(colored(related, 0))
             val attributes = related.styledDocument.getCharacterElement(0).attributes
-            assertTrue("Existing bold survives", javax.swing.text.StyleConstants.isBold(attributes))
-            assertEquals(24, javax.swing.text.StyleConstants.getFontSize(attributes))
-            assertEquals(java.awt.Color.GRAY, javax.swing.text.StyleConstants.getForeground(attributes))
+            assertTrue(
+                "Existing bold survives",
+                javax.swing.text.StyleConstants
+                    .isBold(attributes),
+            )
+            assertEquals(
+                24,
+                javax.swing.text.StyleConstants
+                    .getFontSize(attributes),
+            )
+            assertEquals(
+                java.awt.Color.GRAY,
+                javax.swing.text.StyleConstants
+                    .getForeground(attributes),
+            )
             // Changing review marks while hovering must refresh the color restored when the hover clears.
             state.echo(root.identity, listOf(SummaryWord.split(summaries.text(root.id)!!).first()))
             dev.insight.review.ui.installReviewPresentationUpdate(related) {
-                val reviewed = javax.swing.text.SimpleAttributeSet().apply {
-                    javax.swing.text.StyleConstants.setForeground(this, java.awt.Color.LIGHT_GRAY)
-                }
+                val reviewed =
+                    javax.swing.text.SimpleAttributeSet().apply {
+                        javax.swing.text.StyleConstants
+                            .setForeground(this, java.awt.Color.LIGHT_GRAY)
+                    }
                 related.styledDocument.setCharacterAttributes(0, related.document.length, reviewed, false)
             }
-            dev.insight.review.ui.updateReviewPresentation(related)
+            dev.insight.review.ui
+                .updateReviewPresentation(related)
             assertTrue(colored(related, related.text.indexOf("retries")))
             session.clear()
-            assertEquals(java.awt.Color.LIGHT_GRAY, javax.swing.text.StyleConstants.getForeground(
-                related.styledDocument.getCharacterElement(related.text.indexOf("retries")).attributes))
+            assertEquals(
+                java.awt.Color.LIGHT_GRAY,
+                javax.swing.text.StyleConstants.getForeground(
+                    related.styledDocument.getCharacterElement(related.text.indexOf("retries")).attributes,
+                ),
+            )
             state.echo(root.identity, listOf(SummaryWord.split(summaries.text(root.id)!!).first()))
-            dev.insight.review.ui.SummaryReviewPresentation(summaries, ReviewedFiles(), emptyMap()) { _, _ -> }
+            dev.insight.review.ui
+                .SummaryReviewPresentation(summaries, ReviewedFiles(), emptyMap()) { _, _ -> }
                 .decorate(related, one)
             assertTrue("Initial review styling preserves the hover color", colored(related, related.text.indexOf("retries")))
         }
@@ -235,9 +359,15 @@ class ChangeSummaryTraceTest {
     @Test fun `To file and To directory mark every cited target and select the chosen one`() {
         javax.swing.SwingUtilities.invokeAndWait {
             val shown = mutableListOf<SummaryTrace>()
-            val state = object : SummaryTraceState() {
-                override fun showTrace(tree: ReviewSummaryTree, trace: SummaryTrace) { shown += trace }
-            }
+            val state =
+                object : SummaryTraceState() {
+                    override fun showTrace(
+                        tree: ReviewSummaryTree,
+                        trace: SummaryTrace,
+                    ) {
+                        shown += trace
+                    }
+                }
             val session = SummaryTraceSession(state, { summaries }) {}
             val rootText = summaries.text(root.id)!!
             val area = javax.swing.JTextArea(rootText).apply { setSize(800, 100) }
@@ -275,9 +405,12 @@ class ChangeSummaryTraceTest {
         val tree = buildSummaryTree(listOf(file("big.kt")), chunks = { listOf(SourceChunk(0, 1..4, "part")) })
         val entry = tree[tree.root.children.single()]
         val part = tree[entry.children.single()]
-        val summaries = ReviewSummaries(tree).summarize(mapOf(
-            part.id to Summary(listOf(segment("Updates parsing", Rows(2, 3), Rows(3, 4), Rows(1, 1)))),
-        ))
+        val summaries =
+            ReviewSummaries(tree).summarize(
+                mapOf(
+                    part.id to Summary(listOf(segment("Updates parsing", Rows(2, 3), Rows(3, 4), Rows(1, 1)))),
+                ),
+            )
         assertEquals(summaries.text(part.id), summaries.text(entry.id))
         val links = SummaryLinks(summaries)
         val trace = links.search(tree.root.id, links.context(tree.root, 0)!!)
@@ -285,21 +418,32 @@ class ChangeSummaryTraceTest {
         assertEquals(1, trace.candidates)
 
         val evidence = links.searchLines(entry.id, links.context(entry, 0)!!)
-        assertEquals(listOf(listOf("-1", "+1"), listOf("+1", " 2")),
-            evidence.blocks.map { block -> block.lines.map { "${it.marker}${it.number}" } })
+        assertEquals(
+            listOf(listOf("-1", "+1"), listOf("+1", " 2")),
+            evidence.blocks.map { block -> block.lines.map { "${it.marker}${it.number}" } },
+        )
         assertEquals(listOf("-1", "+1", " 2"), evidence.lines.map { "${it.marker}${it.number}" })
     }
 
     @Test fun `file citations use absolute source lines across parts`() {
-        val source = CodeFile("big.kt", "/repo/big.kt", "first\r\nsecond\r\nthird\r\nfourth\r\n",
-            chunks = listOf(SourceChunk(0, 1..2, "first"), SourceChunk(1, 3..4, "second")))
+        val source =
+            CodeFile(
+                "big.kt",
+                "/repo/big.kt",
+                "first\r\nsecond\r\nthird\r\nfourth\r\n",
+                chunks = listOf(SourceChunk(0, 1..2, "first"), SourceChunk(1, 3..4, "second")),
+            )
         val tree = buildSummaryTree(listOf(source), chunks = { source.chunks })
         val entry = tree[tree.root.children.single()]
-        val summaries = ReviewSummaries(tree, mapOf(
-            entry.children[0] to Summary(listOf(segment("Reads inputs", Rows(2, 2)))),
-            entry.children[1] to Summary(listOf(segment("Writes output", Rows(3, 4)))),
-            entry.id to Summary(listOf(segment("Processes data", Claim(0, 0), Claim(1, 0)))),
-        ))
+        val summaries =
+            ReviewSummaries(
+                tree,
+                mapOf(
+                    entry.children[0] to Summary(listOf(segment("Reads inputs", Rows(2, 2)))),
+                    entry.children[1] to Summary(listOf(segment("Writes output", Rows(3, 4)))),
+                    entry.id to Summary(listOf(segment("Processes data", Claim(0, 0), Claim(1, 0)))),
+                ),
+            )
         val links = SummaryLinks(summaries)
         val evidence = links.searchLines(entry.id, links.context(entry, 0)!!)
         assertEquals(listOf(listOf(2), listOf(3, 4)), evidence.blocks.map { block -> block.lines.map { it.number } })
@@ -307,9 +451,13 @@ class ChangeSummaryTraceTest {
     }
 
     @Test fun `hover echoes the linked segments below and above, but not the unrelated ones`() {
-        val state = object : SummaryTraceState() {
-            override fun showTrace(tree: ReviewSummaryTree, trace: SummaryTrace) {}
-        }
+        val state =
+            object : SummaryTraceState() {
+                override fun showTrace(
+                    tree: ReviewSummaryTree,
+                    trace: SummaryTrace,
+                ) {}
+            }
         state.links = { links }
         val retries = SummaryWord.split(summaries.text(one.id)!!).first { it.text == "retries" }
         state.echo(one.identity, listOf(retries))
@@ -323,7 +471,10 @@ class ChangeSummaryTraceTest {
     }
 
     @Test fun `reviewed files dim exactly the segments that cite only them`() {
-        fun dimmed(reviewed: List<ReviewFile>, id: Int): String {
+        fun dimmed(
+            reviewed: List<ReviewFile>,
+            id: Int,
+        ): String {
             val words = links.dimming(reviewed.mapTo(hashSetOf(), ReviewedFiles::key))[id].orEmpty()
             return SummaryWord.split(summaries.text(id)!!).filter { it.index in words }.joinToString(" ") { it.text }
         }
@@ -339,15 +490,18 @@ class ChangeSummaryTraceTest {
     }
 
     @Test fun `a cited summary without citations of its own keeps the claim bright until all its files are reviewed`() {
-        val summaries = ReviewSummaries(tree)
-            .summarize(mapOf(
-                one.id to Summary(listOf(segment("Adds retries.", Rows(3, 3)))),
-                two.id to Summary(listOf(segment("Caches responses.", Rows(3, 4)))),
-                three.id to Summary(listOf(segment("Renames the client.", Rows(2, 3)))),
-            ))
-            .summarize(mapOf(a.id to Summary.plain("Adds retries and caching.")))
-            .summarize(mapOf(root.id to Summary(listOf(segment("Reworks the client.", Claim(0, 0), Claim(1, 0))))))
+        val summaries =
+            ReviewSummaries(tree)
+                .summarize(
+                    mapOf(
+                        one.id to Summary(listOf(segment("Adds retries.", Rows(3, 3)))),
+                        two.id to Summary(listOf(segment("Caches responses.", Rows(3, 4)))),
+                        three.id to Summary(listOf(segment("Renames the client.", Rows(2, 3)))),
+                    ),
+                ).summarize(mapOf(a.id to Summary.plain("Adds retries and caching.")))
+                .summarize(mapOf(root.id to Summary(listOf(segment("Reworks the client.", Claim(0, 0), Claim(1, 0))))))
         val links = SummaryLinks(summaries)
+
         fun dimmed(reviewed: List<ReviewFile>) = links.dimming(reviewed.mapTo(hashSetOf(), ReviewedFiles::key))[root.id].orEmpty()
         assertTrue(dimmed(listOf(three.file as ReviewFile)).isEmpty())
         assertTrue(dimmed(listOf(one.file as ReviewFile, three.file as ReviewFile)).isEmpty())
@@ -356,6 +510,7 @@ class ChangeSummaryTraceTest {
 
     @Test fun `trace path opens down to every match and folds related branches with nothing related beneath`() {
         val tree = buildSummaryTree(listOf("a/x/One.kt", "a/x/Two.kt", "a/y/Three.kt", "a/y/Four.kt", "b/Five.kt", "b/Six.kt").map(::file))
+
         fun node(identity: String) = tree.nodes.single { it.identity == identity }
         val root = tree.root
         val a = node("directory:a")
@@ -363,10 +518,20 @@ class ChangeSummaryTraceTest {
         val y = node("directory:a/y")
         val three = node("file:a/y/Three.kt")
         val word = SummaryWord(0, 0, 1, "w")
-        val trace = SummaryTrace(root.identity, "w", word, listOf(word), "w", listOf(
-            SummaryMatch(x.id, x.identity, true, 2), SummaryMatch(three.id, three.identity, true, 3),
-            SummaryMatch(a.id, a.identity, true, 1), SummaryMatch(node("directory:b").id, "directory:b", false, 1),
-        ))
+        val trace =
+            SummaryTrace(
+                root.identity,
+                "w",
+                word,
+                listOf(word),
+                "w",
+                listOf(
+                    SummaryMatch(x.id, x.identity, true, 2),
+                    SummaryMatch(three.id, three.identity, true, 3),
+                    SummaryMatch(a.id, a.identity, true, 1),
+                    SummaryMatch(node("directory:b").id, "directory:b", false, 1),
+                ),
+            )
         val path = tracePath(tree, trace)!!
         assertEquals(setOf(root.identity, a.identity, x.identity, y.identity, three.identity), path.path)
         // A related folder that leads to another match stays open; one with nothing related beneath folds to show its summary.
@@ -382,7 +547,9 @@ class ChangeSummaryTraceTest {
     }
 
     @Test fun `patch lines open removed lines before and the rest after, or in the patch without both texts`() {
-        val patch = "--- a/x.kt\n+++ b/x.kt\n@@ -3,3 +3,3 @@ fun a()\n keep\n-old\n+new\n\\ No newline at end of file\n@@ -10 +10,2 @@\n+added\n same\n"
+        val patch =
+            "--- a/x.kt\n+++ b/x.kt\n@@ -3,3 +3,3 @@ fun a()\n keep\n-old\n+new\n\\ No newline at end of file\n" +
+                "@@ -10 +10,2 @@\n+added\n same\n"
         val lines = patchLines(patch)
         assertEquals(listOf(" 3", "-4", "+4", "+10", " 11"), lines.map { "${it.marker}${it.number}" })
         assertEquals(listOf(LineSide.AFTER, LineSide.BEFORE, LineSide.AFTER, LineSide.AFTER, LineSide.AFTER), lines.map { it.side })

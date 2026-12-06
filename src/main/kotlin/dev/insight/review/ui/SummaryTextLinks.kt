@@ -5,6 +5,7 @@ import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Key
 import com.intellij.ui.ClientProperty
+import com.intellij.ui.awt.RelativePoint
 import com.intellij.util.ui.JBUI
 import dev.insight.chat.openReportSelectionChat
 import dev.insight.context.ContextPick
@@ -17,7 +18,6 @@ import dev.insight.review.LineLinkMatch
 import dev.insight.review.ReportLink
 import dev.insight.review.ReportTargetKind
 import dev.insight.review.ReviewSource
-import com.intellij.ui.awt.RelativePoint
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -75,7 +75,12 @@ internal fun summaryTextLinks(area: JComponent): SummaryTextLinkHook? = ClientPr
  * viewer's selection picker with a temporary chat and every file the selection links to. Links are found in the background
  * and again when the project's files or names change while [area] is in a window.
  */
-internal fun installSummaryTextLinks(area: JTextComponent, text: String, project: Project, context: SummaryTextLinkContext) {
+internal fun installSummaryTextLinks(
+    area: JTextComponent,
+    text: String,
+    project: Project,
+    context: SummaryTextLinkContext,
+) {
     if (project.isDisposed || text.isBlank()) return
     val links = project.service<LinkedTextLinks>()
     val navigator = context.navigator
@@ -100,24 +105,30 @@ internal fun installSummaryTextLinks(area: JTextComponent, text: String, project
     fun load() {
         val defaultFile = navigator.defaultFile()
         val extras = navigator.extraFiles()
-        links.cachedPlain(text, defaultFile, extras)?.let { draw(it); return }
-        if (finding?.isActive == true) return
-        finding = links.coroutineScope.launch(Dispatchers.EDT) {
-            while (true) {
-                val next = try {
-                    links.findPlain(text, defaultFile, extras)
-                } catch (e: CancellationException) {
-                    // Links found the old way were dropped; look again unless the summary stopped showing.
-                    currentCoroutineContext().ensureActive()
-                    continue
-                }
-                draw(next)
-                break
-            }
+        links.cachedPlain(text, defaultFile, extras)?.let {
+            draw(it)
+            return
         }
+        if (finding?.isActive == true) return
+        finding =
+            links.coroutineScope.launch(Dispatchers.EDT) {
+                while (true) {
+                    val next =
+                        try {
+                            links.findPlain(text, defaultFile, extras)
+                        } catch (e: CancellationException) {
+                            // Links found the old way were dropped; look again unless the summary stopped showing.
+                            currentCoroutineContext().ensureActive()
+                            continue
+                        }
+                    draw(next)
+                    break
+                }
+            }
     }
     val changed: () -> Unit = { load() }
     var listening = false
+
     fun listen(on: Boolean) {
         if (on == listening) return
         listening = on
@@ -126,7 +137,14 @@ internal fun installSummaryTextLinks(area: JTextComponent, text: String, project
     // Like a LinkedTextPane, the summary follows changes to the project for as long as it is in a window.
     area.addHierarchyListener { event ->
         if (event.changeFlags and HierarchyEvent.DISPLAYABILITY_CHANGED.toLong() == 0L) return@addHierarchyListener
-        if (area.isDisplayable) { listen(true); load() } else { listen(false); finding?.cancel(); finding = null }
+        if (area.isDisplayable) {
+            listen(true)
+            load()
+        } else {
+            listen(false)
+            finding?.cancel()
+            finding = null
+        }
     }
     if (area.isDisplayable) listen(true)
     load()
@@ -138,9 +156,15 @@ internal fun installSummaryTextLinks(area: JTextComponent, text: String, project
         // The nearest offset is not enough; the pointer must be on the link's characters.
         val start = area.modelToView2D(match.start) ?: return null
         val end = area.modelToView2D(match.end) ?: return null
-        val inside = if (start.y == end.y) point.x >= start.x && point.x <= end.x && point.y >= start.y && point.y <= start.maxY
-            else point.y >= start.y && point.y <= end.maxY &&
-                (point.y > start.maxY || point.x >= start.x) && (point.y < end.y || point.x <= end.x)
+        val inside =
+            if (start.y == end.y) {
+                point.x >= start.x && point.x <= end.x && point.y >= start.y && point.y <= start.maxY
+            } else {
+                point.y >= start.y &&
+                    point.y <= end.maxY &&
+                    (point.y > start.maxY || point.x >= start.x) &&
+                    (point.y < end.y || point.x <= end.x)
+            }
         return match.takeIf { inside }
     }
 
@@ -149,92 +173,120 @@ internal fun installSummaryTextLinks(area: JTextComponent, text: String, project
         val start = area.selectionStart
         val end = area.selectionEnd
         val selected = area.selectedText?.takeIf { start != end } ?: return
-        val inSelection = current?.matches.orEmpty().filter { it.start < end && it.end > start }.map { it.link }
+        val inSelection =
+            current
+                ?.matches
+                .orEmpty()
+                .filter { it.start < end && it.end > start }
+                .map { it.link }
         val destinations = context.reviewDestinations()
         prepareContextPicker(project, area, RelativePoint(area, point)) {
             reportSelectionContextPick(
                 ReportTextSelection(start, end, selected),
-                ReportSelectionActions(openChat = { excerpt -> if (!project.isDisposed) openReportSelectionChat(project, excerpt, dev.insight.ui.projectDisposable(project)) }),
-                destinations, inSelection,
+                ReportSelectionActions(openChat = { excerpt ->
+                    if (!project.isDisposed) openReportSelectionChat(project, excerpt, dev.insight.ui.projectDisposable(project))
+                }),
+                destinations,
+                inSelection,
                 absolutePath = { current?.index?.absolutePathFor(it) },
-                reviewFiles = context.reviewFiles, openOnWall = context.openOnWall, label = "Selected summary text",
+                reviewFiles = context.reviewFiles,
+                openOnWall = context.openOnWall,
+                label = "Selected summary text",
             )
         }
     }
 
-    fun addItems(menu: JPopupMenu, point: Point?): Boolean {
+    fun addItems(
+        menu: JPopupMenu,
+        point: Point?,
+    ): Boolean {
         val before = menu.componentCount
         val hasSelection = area.selectionStart != area.selectionEnd
         val at = point ?: area.modelToView2D(area.caretPosition)?.bounds?.location ?: Point(0, 0)
-        if (hasSelection) menu.add(JMenuItem("Context…").apply {
-            name = "summary-selection-action:Context"
-            toolTipText = "Preview the selected text, chat about it, or open every file it links to"
-            addActionListener { showSelectionContext(at) }
-        })
+        if (hasSelection) {
+            menu.add(
+                JMenuItem("Context…").apply {
+                    name = "summary-selection-action:Context"
+                    toolTipText = "Preview the selected text, chat about it, or open every file it links to"
+                    addActionListener { showSelectionContext(at) }
+                },
+            )
+        }
         val link = (if (point != null) matchAt(point) else shown?.at(area.caretPosition))?.link
         if (link != null) {
             if (menu.componentCount > before) menu.addSeparator()
             follower.addMenuItems(menu, link, at, hasSelection)
             val path = link.primaryPath
-            if (link.kind == ReportTargetKind.FILE && path != null && !link.isAmbiguous)
+            if (link.kind == ReportTargetKind.FILE && path != null && !link.isAmbiguous) {
                 context.fileItems(path, link.lines).forEach(menu::add)
+            }
         }
         return menu.componentCount > before
     }
 
-    ClientProperty.put(area, SUMMARY_TEXT_LINKS, SummaryTextLinkHook({ matchAt(it) != null }, ::addItems, { shown?.matches.orEmpty() },
-        { match, inEditor -> follower.activate(match.link, Point(0, 0), shift = false, inEditor = inEditor) }))
+    ClientProperty.put(
+        area,
+        SUMMARY_TEXT_LINKS,
+        SummaryTextLinkHook(
+            { matchAt(it) != null },
+            ::addItems,
+            { shown?.matches.orEmpty() },
+            { match, inEditor -> follower.activate(match.link, Point(0, 0), shift = false, inEditor = inEditor) },
+        ),
+    )
 
-    val pointer = object : MouseAdapter() {
-        private var hovered: LineLinkMatch? = null
-        private var savedTooltip: String? = null
+    val pointer =
+        object : MouseAdapter() {
+            private var hovered: LineLinkMatch? = null
+            private var savedTooltip: String? = null
 
-        override fun mouseMoved(e: MouseEvent) {
-            val match = matchAt(e.point)
-            if (match === hovered) return
-            if (hovered == null) savedTooltip = area.toolTipText
-            hovered = match
-            if (match != null) {
-                area.cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-                area.toolTipText = follower.tooltip(match.link)
-            } else {
-                area.cursor = Cursor.getPredefinedCursor(Cursor.TEXT_CURSOR)
+            override fun mouseMoved(e: MouseEvent) {
+                val match = matchAt(e.point)
+                if (match === hovered) return
+                if (hovered == null) savedTooltip = area.toolTipText
+                hovered = match
+                if (match != null) {
+                    area.cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+                    area.toolTipText = follower.tooltip(match.link)
+                } else {
+                    area.cursor = Cursor.getPredefinedCursor(Cursor.TEXT_CURSOR)
+                    area.toolTipText = savedTooltip
+                }
+            }
+
+            override fun mouseExited(e: MouseEvent) {
+                if (hovered == null) return
+                hovered = null
                 area.toolTipText = savedTooltip
             }
-        }
 
-        override fun mouseExited(e: MouseEvent) {
-            if (hovered == null) return
-            hovered = null
-            area.toolTipText = savedTooltip
-        }
-
-        override fun mouseClicked(e: MouseEvent) {
-            if (!SwingUtilities.isLeftMouseButton(e) || e.clickCount != 1 || area.selectionStart != area.selectionEnd) return
-            val match = matchAt(e.point) ?: return
-            // The entry and card listeners skip consumed clicks, so following a link never also selects the entry.
-            e.consume()
-            follower.activate(match.link, e.point, shift = e.isShiftDown, inEditor = e.isControlDown || e.isMetaDown)
-        }
-
-        override fun mousePressed(e: MouseEvent) = popup(e)
-        override fun mouseReleased(e: MouseEvent) = popup(e)
-
-        /** A traced summary shows its own word menu, which includes these items; any other shows them above the entry's. */
-        private fun popup(e: MouseEvent) {
-            if (!e.isPopupTrigger || e.isConsumed || !area.isShowing || hasSelectionMenu(area)) return
-            val menu = JPopupMenu()
-            val linked = addItems(menu, e.point)
-            val entry = summaryEntryMenuItems(area)
-            if (!linked && entry == null) return
-            if (entry != null) {
-                if (linked) menu.addSeparator()
-                entry.components.toList().forEach(menu::add)
+            override fun mouseClicked(e: MouseEvent) {
+                if (!SwingUtilities.isLeftMouseButton(e) || e.clickCount != 1 || area.selectionStart != area.selectionEnd) return
+                val match = matchAt(e.point) ?: return
+                // The entry and card listeners skip consumed clicks, so following a link never also selects the entry.
+                e.consume()
+                follower.activate(match.link, e.point, shift = e.isShiftDown, inEditor = e.isControlDown || e.isMetaDown)
             }
-            menu.show(area, e.x, e.y)
-            e.consume()
+
+            override fun mousePressed(e: MouseEvent) = popup(e)
+
+            override fun mouseReleased(e: MouseEvent) = popup(e)
+
+            /** A traced summary shows its own word menu, which includes these items; any other shows them above the entry's. */
+            private fun popup(e: MouseEvent) {
+                if (!e.isPopupTrigger || e.isConsumed || !area.isShowing || hasSelectionMenu(area)) return
+                val menu = JPopupMenu()
+                val linked = addItems(menu, e.point)
+                val entry = summaryEntryMenuItems(area)
+                if (!linked && entry == null) return
+                if (entry != null) {
+                    if (linked) menu.addSeparator()
+                    entry.components.toList().forEach(menu::add)
+                }
+                menu.show(area, e.x, e.y)
+                e.consume()
+            }
         }
-    }
     area.addMouseListener(pointer)
     area.addMouseMotionListener(pointer)
 }
@@ -243,14 +295,28 @@ internal fun installSummaryTextLinks(area: JTextComponent, text: String, project
 private object LinkUnderline : LayeredHighlighter.LayerPainter() {
     private val color: Color get() = JBUI.CurrentTheme.Link.Foreground.ENABLED
 
-    override fun paint(g: Graphics, p0: Int, p1: Int, bounds: Shape, c: JTextComponent) = Unit
+    override fun paint(
+        g: Graphics,
+        p0: Int,
+        p1: Int,
+        bounds: Shape,
+        c: JTextComponent,
+    ) = Unit
 
-    override fun paintLayer(g: Graphics, offs0: Int, offs1: Int, bounds: Shape, c: JTextComponent, view: View): Shape? {
-        val shape = try {
-            view.modelToView(offs0, Position.Bias.Forward, offs1, Position.Bias.Backward, bounds)
-        } catch (e: Exception) {
-            return null
-        }
+    override fun paintLayer(
+        g: Graphics,
+        offs0: Int,
+        offs1: Int,
+        bounds: Shape,
+        c: JTextComponent,
+        view: View,
+    ): Shape? {
+        val shape =
+            try {
+                view.modelToView(offs0, Position.Bias.Forward, offs1, Position.Bias.Backward, bounds)
+            } catch (e: Exception) {
+                return null
+            }
         val r: Rectangle = shape.bounds
         g.color = color
         val y = r.y + r.height - 1
@@ -271,40 +337,57 @@ internal fun summaryTextNavigator(
     scopeFiles: List<String>,
     isDiffReview: Boolean,
     capturePick: (ReportLink, String, String?) -> (() -> ContextPick?)?,
-): ContextualLinkedTextNavigator = object : ContextualLinkedTextNavigator {
-    private val entry = entryFiles.toSet()
-    private val scope = scopeFiles.toSet()
+): ContextualLinkedTextNavigator =
+    object : ContextualLinkedTextNavigator {
+        private val entry = entryFiles.toSet()
+        private val scope = scopeFiles.toSet()
 
-    override fun defaultFile(): String? = sourcePath
+        override fun defaultFile(): String? = sourcePath
 
-    override fun extraFiles(): List<String> = scopeFiles
+        override fun extraFiles(): List<String> = scopeFiles
 
-    override fun contextFiles(): List<String> = (listOfNotNull(sourcePath) + entryFiles + scopeFiles).distinct()
+        override fun contextFiles(): List<String> = (listOfNotNull(sourcePath) + entryFiles + scopeFiles).distinct()
 
-    override fun preferredFile(candidates: List<String>): String? = summaryPreferredFile(candidates, sourcePath, entry, scope)
+        override fun preferredFile(candidates: List<String>): String? = summaryPreferredFile(candidates, sourcePath, entry, scope)
 
-    override fun rankFiles(candidates: List<String>): List<String> = summaryRankFiles(candidates, sourcePath, entry, scope)
+        override fun rankFiles(candidates: List<String>): List<String> = summaryRankFiles(candidates, sourcePath, entry, scope)
 
-    override fun linkTooltip(link: ReportLink): String =
-        dev.insight.review.linkTooltip(link, inReviewScope = link.primaryPath in scope, isDiffReview = isDiffReview)
+        override fun linkTooltip(link: ReportLink): String =
+            dev.insight.review.linkTooltip(link, inReviewScope = link.primaryPath in scope, isDiffReview = isDiffReview)
 
-    override fun captureContextPick(link: ReportLink, path: String, absolutePath: String?): (() -> ContextPick?)? =
-        capturePick(link, path, absolutePath)
+        override fun captureContextPick(
+            link: ReportLink,
+            path: String,
+            absolutePath: String?,
+        ): (() -> ContextPick?)? = capturePick(link, path, absolutePath)
 
-    override fun openFile(path: String, absolutePath: String?, lines: IntRange?, column: Int?) {
-        openReportFile(project, path, lines, column, absolutePath)
+        override fun openFile(
+            path: String,
+            absolutePath: String?,
+            lines: IntRange?,
+            column: Int?,
+        ) {
+            openReportFile(project, path, lines, column, absolutePath)
+        }
+
+        override fun openDeclaration(
+            declaration: SymbolCandidate,
+            mention: SymbolMention,
+        ) {
+            openReportFile(project, declaration.path, declaration.line..declaration.line, declaration.column, declaration.absolutePath)
+        }
     }
-
-    override fun openDeclaration(declaration: SymbolCandidate, mention: SymbolMention) {
-        openReportFile(project, declaration.path, declaration.line..declaration.line, declaration.column, declaration.absolutePath)
-    }
-}
 
 /**
  * The file among ambiguous [candidates] a summary means without asking: its [sourcePath], else the single one among the
  * entry's files, else the single one in the review's scope; null when a choice remains.
  */
-internal fun summaryPreferredFile(candidates: List<String>, sourcePath: String?, entryFiles: Set<String>, scopeFiles: Set<String>): String? {
+internal fun summaryPreferredFile(
+    candidates: List<String>,
+    sourcePath: String?,
+    entryFiles: Set<String>,
+    scopeFiles: Set<String>,
+): String? {
     if (sourcePath != null && sourcePath in candidates) return sourcePath
     for (tier in listOf(entryFiles, scopeFiles)) {
         val matching = candidates.filter { it in tier }
@@ -315,7 +398,12 @@ internal fun summaryPreferredFile(candidates: List<String>, sourcePath: String?,
 }
 
 /** Ambiguous [candidates] ordered for the chooser: the summary's own file, its entry's files, the review's scope, the rest. */
-internal fun summaryRankFiles(candidates: List<String>, sourcePath: String?, entryFiles: Set<String>, scopeFiles: Set<String>): List<String> =
+internal fun summaryRankFiles(
+    candidates: List<String>,
+    sourcePath: String?,
+    entryFiles: Set<String>,
+    scopeFiles: Set<String>,
+): List<String> =
     candidates.sortedBy { path ->
         when {
             path == sourcePath -> 0

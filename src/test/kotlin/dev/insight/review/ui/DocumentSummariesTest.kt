@@ -2,24 +2,36 @@ package dev.insight.review.ui
 
 import dev.insight.codereview.CodeFile
 import dev.insight.review.ReviewSource
-import java.awt.event.MouseEvent
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.awt.event.MouseEvent
 
 class DocumentSummariesTest {
     @Test
     fun testFullSummaryAppearsOnlyWhileFileIsHoveredAndCanExceedSectionHeight() {
         val file = CodeFile("Entry.kt", "/repo/Entry.kt", "fun run() {}")
-        val panel = object : DocumentColumnsPanel(1.0) {
-            init {
-                layoutDocument(listOf(file), mapOf(file.path to "A complete summary.\n".repeat(300)),
-                    emptyList(), 0, 1200)
+        val panel =
+            object : DocumentColumnsPanel(1.0) {
+                init {
+                    layoutDocument(
+                        listOf(file),
+                        mapOf(file.path to "A complete summary.\n".repeat(300)),
+                        emptyList(),
+                        0,
+                        1200,
+                    )
+                }
+
+                override fun openFile(file: ReviewSource) {}
+
+                override fun showFile(file: ReviewSource) {}
+
+                override fun isSelected(item: RailItem) = false
+
+                override fun select(item: RailItem) {}
             }
-            override fun openFile(file: ReviewSource) {}
-            override fun showFile(file: ReviewSource) {}
-            override fun isSelected(item: RailItem) = false
-            override fun select(item: RailItem) {}
-        }
         val section = panel.components.single { it.name == "file:${file.path}" }
         val summary = panel.components.single { it.name == "summary:${file.path}" }
         val idleHeight = panel.preferredSize.height

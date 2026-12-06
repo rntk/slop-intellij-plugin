@@ -3,7 +3,9 @@ package dev.insight.review.errors
 import dev.insight.codereview.CodeExclusions
 
 /** Top-level groups of [ErrorHandlingKind]s; the view lets users pick whole groups or single kinds. */
-enum class ConstructCategory(val label: String) {
+enum class ConstructCategory(
+    val label: String,
+) {
     ERROR_HANDLING("Error handling"),
     CONTROL_FLOW("Control flow"),
     RESOURCES("Resources"),
@@ -17,7 +19,10 @@ enum class ConstructCategory(val label: String) {
  * Syntax constructs surfaced in the Constructs view, each in one [ConstructCategory]. Detection is PSI-only and
  * language-specific; a language may support only some kinds.
  */
-enum class ErrorHandlingKind(val label: String, val category: ConstructCategory) {
+enum class ErrorHandlingKind(
+    val label: String,
+    val category: ConstructCategory,
+) {
     TRY_CATCH("Try / Catch", ConstructCategory.ERROR_HANDLING),
     THROW_RAISE("Throw / Raise", ConstructCategory.ERROR_HANDLING),
     PANIC_RECOVER("Panic / Recover", ConstructCategory.ERROR_HANDLING),
@@ -97,17 +102,21 @@ data class ErrorHandlingReport(
         if (kinds == null && !changedOnly && ignore.isEmpty && search.isEmpty) {
             return ErrorHandlingReport(filesWithErrors, totalFilesScanned, unsupportedFiles)
         }
-        val filteredFiles = files.mapNotNull { file ->
-            if (ignore.isIgnored(file.path)) return@mapNotNull null
-            val lines = HashMap<ErrorHandlingSide, List<String>?>()
-            fun sourceLines(side: ErrorHandlingSide) =
-                if (search.needsSource) lines.getOrPut(side) { searchSourceLines(sourceText(file.path, side)) } else null
-            val matching = file.ranges.filter { range ->
-                (kinds == null || range.kind in kinds) && (!changedOnly || range.inDiff) &&
-                    search.matches(file, range, sourceLines(range.side))
+        val filteredFiles =
+            files.mapNotNull { file ->
+                if (ignore.isIgnored(file.path)) return@mapNotNull null
+                val lines = HashMap<ErrorHandlingSide, List<String>?>()
+
+                fun sourceLines(side: ErrorHandlingSide) =
+                    if (search.needsSource) lines.getOrPut(side) { searchSourceLines(sourceText(file.path, side)) } else null
+                val matching =
+                    file.ranges.filter { range ->
+                        (kinds == null || range.kind in kinds) &&
+                            (!changedOnly || range.inDiff) &&
+                            search.matches(file, range, sourceLines(range.side))
+                    }
+                if (matching.isEmpty()) null else file.copy(ranges = matching)
             }
-            if (matching.isEmpty()) null else file.copy(ranges = matching)
-        }
         return ErrorHandlingReport(filteredFiles, totalFilesScanned, unsupportedFiles)
     }
 }
@@ -116,7 +125,9 @@ data class ErrorHandlingReport(
  * Gitignore-style ignore list for filtering out test files, modules, or directories from
  * [ErrorHandlingReport] and skipping them when ranking with the Decisions API.
  */
-data class ErrorHandlingIgnore(val patterns: List<String>) {
+data class ErrorHandlingIgnore(
+    val patterns: List<String>,
+) {
     private val exclusions = CodeExclusions(patterns)
 
     val isEmpty: Boolean get() = exclusions.isEmpty
@@ -137,12 +148,13 @@ data class ErrorHandlingIgnore(val patterns: List<String>) {
          * if any pattern is invalid.
          */
         fun parse(text: String): ErrorHandlingIgnore {
-            val cleaned = text.lines()
-                .filter { line ->
-                    val trimmed = line.trim()
-                    trimmed.isNotEmpty() && !trimmed.startsWith("#")
-                }
-                .joinToString("\n")
+            val cleaned =
+                text
+                    .lines()
+                    .filter { line ->
+                        val trimmed = line.trim()
+                        trimmed.isNotEmpty() && !trimmed.startsWith("#")
+                    }.joinToString("\n")
             if (cleaned.isEmpty()) return NONE
             return ErrorHandlingIgnore(CodeExclusions.parse(cleaned))
         }
@@ -152,8 +164,14 @@ data class ErrorHandlingIgnore(val patterns: List<String>) {
 /** Lifecycle of the background error-handling scan for a review tab. */
 sealed interface ErrorHandlingResult {
     data object Loading : ErrorHandlingResult
-    data class Ready(val report: ErrorHandlingReport) : ErrorHandlingResult
-    data class Failed(val message: String) : ErrorHandlingResult
+
+    data class Ready(
+        val report: ErrorHandlingReport,
+    ) : ErrorHandlingResult
+
+    data class Failed(
+        val message: String,
+    ) : ErrorHandlingResult
 }
 
 /** Node in the compacted directory/file tree shown in the left column. */
@@ -176,7 +194,10 @@ data class ErrorFileNode(
     override val rangeCount: Int get() = file.ranges.size
 }
 
-private class MutableDirNode(val name: String, val fullPath: String) {
+private class MutableDirNode(
+    val name: String,
+    val fullPath: String,
+) {
     val subdirs = linkedMapOf<String, MutableDirNode>()
     val files = mutableListOf<FileErrorHandling>()
 
@@ -240,7 +261,12 @@ data class ErrorSnippet(
 /**
  * Extracts lines `[startLine - contextLines .. endLine + contextLines]` (1-based, clamped to file bounds) from [text].
  */
-fun extractSnippet(text: String, startLine: Int, endLine: Int, contextLines: Int = 5): ErrorSnippet {
+fun extractSnippet(
+    text: String,
+    startLine: Int,
+    endLine: Int,
+    contextLines: Int = 5,
+): ErrorSnippet {
     val normalized = text.replace("\r\n", "\n").replace('\r', '\n')
     if (normalized.isEmpty()) {
         return ErrorSnippet("", 1, 1, 1, 1)

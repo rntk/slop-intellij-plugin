@@ -5,8 +5,8 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
-import dev.insight.agent.projectContextTools
 import dev.insight.agent.SEARCH_TOOLS
+import dev.insight.agent.projectContextTools
 import dev.insight.codereview.codeFile
 import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
@@ -26,12 +26,14 @@ import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 import javax.swing.JButton
 
+@Suppress("ktlint:standard:function-naming")
 class ErrorChatsTabTest : BasePlatformTestCase() {
     private fun descendants(container: Container): List<Component> =
         container.components.flatMap { listOf(it) + if (it is Container) descendants(it) else emptyList() }
 
     fun `test chats tab runs per-case requests links responses and continues thread`() {
-        val alphaSource = """
+        val alphaSource =
+            """
             package demo
             fun alpha() {
                 try {
@@ -40,53 +42,60 @@ class ErrorChatsTabTest : BasePlatformTestCase() {
                     println(e)
                 }
             }
-        """.trimIndent() + "\n"
-        val betaSource = """
+            """.trimIndent() + "\n"
+        val betaSource =
+            """
             package demo
             fun beta(x: String?) {
                 requireNotNull(x)
             }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
         myFixture.addFileToProject("src/demo/Alpha.kt", alphaSource)
         myFixture.addFileToProject("src/demo/Beta.kt", betaSource)
 
-        val files = listOf(
-            codeFile("src/demo/Alpha.kt", alphaSource),
-            codeFile("src/demo/Beta.kt", betaSource),
-        )
+        val files =
+            listOf(
+                codeFile("src/demo/Alpha.kt", alphaSource),
+                codeFile("src/demo/Beta.kt", betaSource),
+            )
         val report = runBlockingWithTimeout { ErrorHandlingAnalyzer(project).analyze(files) }
         assertEquals(2, report.totalRanges)
 
         val requests = mutableListOf<CompletionRequest>()
         val replacementStarted = CompletableDeferred<Unit>()
         val replacementCancelled = CompletableDeferred<Unit>()
-        val page = ErrorHandlingPage(
-            project = project,
-            onClose = {},
-            onOpenInEditor = { _, _ -> },
-            completion = {
-                { request ->
-                    synchronized(requests) { requests += request }
-                    val system = request.messages.first { it.role == LlmRole.SYSTEM }.content
-                    val userCount = request.messages.count { it.role == LlmRole.USER }
-                    if (request.messages.last().content == "Another question?") {
-                        replacementStarted.complete(Unit)
-                        try {
-                            awaitCancellation()
-                        } finally {
-                            replacementCancelled.complete(Unit)
+        val page =
+            ErrorHandlingPage(
+                project = project,
+                onClose = {},
+                onOpenInEditor = { _, _ -> },
+                completion = {
+                    { request ->
+                        synchronized(requests) { requests += request }
+                        val system = request.messages.first { it.role == LlmRole.SYSTEM }.content
+                        val userCount = request.messages.count { it.role == LlmRole.USER }
+                        if (request.messages.last().content == "Another question?") {
+                            replacementStarted.complete(Unit)
+                            try {
+                                awaitCancellation()
+                            } finally {
+                                replacementCancelled.complete(Unit)
+                            }
+                        }
+                        when {
+                            userCount > 1 ->
+                                Completion(
+                                    "Follow-up confirmed for ${request.messages.last().content}.",
+                                    model = "FollowModel",
+                                )
+                            "src/demo/Alpha.kt" in system -> Completion("Swallowed at src/demo/Alpha.kt:L5-L7.", model = "BatchModel")
+                            else -> Completion("Guarded at L3.", model = "BatchModel")
                         }
                     }
-                    when {
-                        userCount > 1 -> Completion("Follow-up confirmed for ${request.messages.last().content}.", model = "FollowModel")
-                        "src/demo/Alpha.kt" in system -> Completion("Swallowed at src/demo/Alpha.kt:L5-L7.", model = "BatchModel")
-                        else -> Completion("Guarded at L3.", model = "BatchModel")
-                    }
-                }
-            },
-            chatTools = { emptyList() },
-        )
+                },
+                chatTools = { emptyList() },
+            )
 
         try {
             ApplicationManager.getApplication().invokeAndWait {
@@ -120,11 +129,12 @@ class ErrorChatsTabTest : BasePlatformTestCase() {
             }
 
             // Verify Report Viewer link preprocessing resolves clickable file/line links inside cards.
-            val panes = ApplicationManager.getApplication().invokeAndWait<List<LinkedTextPane>> {
-                descendants(page.chatsTab.component).filterIsInstance<LinkedTextPane>().onEach {
-                    if (!it.isDisplayable) it.addNotify()
+            val panes =
+                ApplicationManager.getApplication().invokeAndWait<List<LinkedTextPane>> {
+                    descendants(page.chatsTab.component).filterIsInstance<LinkedTextPane>().onEach {
+                        if (!it.isDisplayable) it.addNotify()
+                    }
                 }
-            }
             assertEquals(2, panes.size)
             PlatformTestUtil.waitWithEventsDispatching("Card links should resolve", {
                 panes.all { it.renderedLinks.isNotEmpty() }
@@ -197,32 +207,34 @@ class ErrorChatsTabTest : BasePlatformTestCase() {
     }
 
     fun `test failed occurrence can be retried and project-null mode works`() {
-        val ktSource = """
+        val ktSource =
+            """
             package demo
             fun gamma(flag: Boolean) {
                 require(flag)
                 check(flag)
             }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
         val files = listOf(codeFile("src/demo/Gamma.kt", ktSource))
         val report = runBlockingWithTimeout { ErrorHandlingAnalyzer(project).analyze(files) }
 
         val attempt = AtomicInteger(0)
         val releaseSecond = CompletableDeferred<Unit>()
-        val page = ErrorHandlingPage(
-            project = null,
-            onClose = {},
-            onOpenInEditor = { _, _ -> },
-            completion = {
-                { _ ->
-                    when (attempt.incrementAndGet()) {
-                        1 -> throw IOException("transient failure")
-                        2 -> releaseSecond.await()
+        val page =
+            ErrorHandlingPage(
+                project = null,
+                onClose = {},
+                onOpenInEditor = { _, _ -> },
+                completion = {
+                    { _ ->
+                        when (attempt.incrementAndGet()) {
+                            1 -> throw IOException("transient failure")
+                            2 -> releaseSecond.await()
+                        }
+                        Completion("Recovered answer.", model = "M1")
                     }
-                    Completion("Recovered answer.", model = "M1")
-                }
-            },
-        )
+                },
+            )
         try {
             ApplicationManager.getApplication().invokeAndWait {
                 page.show(ErrorHandlingCard(files, ErrorHandlingResult.Ready(report), isDiff = false, revision = 1))
@@ -231,10 +243,14 @@ class ErrorChatsTabTest : BasePlatformTestCase() {
                 page.chatsTab.ask("Explain?")
             }
             PlatformTestUtil.waitWithEventsDispatching("Failure should appear during the batch", {
-                page.chatsTab.statusLabel.text.contains("1 failed") && attempt.get() == 2
+                page.chatsTab.statusLabel.text
+                    .contains("1 failed") &&
+                    attempt.get() == 2
             }, 20)
-            val disabledRetry = descendants(page.chatsTab.component).filterIsInstance<JButton>()
-                .single { it.name == "error-chats-card-retry" }
+            val disabledRetry =
+                descendants(page.chatsTab.component)
+                    .filterIsInstance<JButton>()
+                    .single { it.name == "error-chats-card-retry" }
             assertFalse(disabledRetry.isEnabled)
             disabledRetry.doClick()
             releaseSecond.complete(Unit)
@@ -243,9 +259,10 @@ class ErrorChatsTabTest : BasePlatformTestCase() {
             }, 20)
 
             ApplicationManager.getApplication().invokeAndWait {
-                val retryBtn = descendants(page.chatsTab.component)
-                    .filterIsInstance<JButton>()
-                    .firstOrNull { it.name == "error-chats-card-retry" }
+                val retryBtn =
+                    descendants(page.chatsTab.component)
+                        .filterIsInstance<JButton>()
+                        .firstOrNull { it.name == "error-chats-card-retry" }
                 assertNotNull(retryBtn)
                 assertTrue(retryBtn!!.isEnabled)
                 retryBtn.doClick()
@@ -256,10 +273,14 @@ class ErrorChatsTabTest : BasePlatformTestCase() {
             }, 20)
 
             ApplicationManager.getApplication().invokeAndWait {
-                assertTrue(page.chatsTab.statusLabel.text.contains("answered"))
-                val retryBtn = descendants(page.chatsTab.component)
-                    .filterIsInstance<JButton>()
-                    .firstOrNull { it.name == "error-chats-card-retry" }
+                assertTrue(
+                    page.chatsTab.statusLabel.text
+                        .contains("answered"),
+                )
+                val retryBtn =
+                    descendants(page.chatsTab.component)
+                        .filterIsInstance<JButton>()
+                        .firstOrNull { it.name == "error-chats-card-retry" }
                 assertNull(retryBtn)
             }
         } finally {
@@ -268,11 +289,13 @@ class ErrorChatsTabTest : BasePlatformTestCase() {
     }
 
     fun `test batch requests load and execute project tools on demand`() {
-        val helperSource = """
+        val helperSource =
+            """
             package demo
             fun helper(): Nothing = error("boom")
-        """.trimIndent() + "\n"
-        val callerSource = """
+            """.trimIndent() + "\n"
+        val callerSource =
+            """
             package demo
             fun caller() {
                 try {
@@ -281,7 +304,7 @@ class ErrorChatsTabTest : BasePlatformTestCase() {
                     println(e)
                 }
             }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
         myFixture.addFileToProject("src/demo/Helper.kt", helperSource)
         myFixture.addFileToProject("src/demo/Caller.kt", callerSource)
@@ -291,42 +314,47 @@ class ErrorChatsTabTest : BasePlatformTestCase() {
         val callerCase = buildBatchChatCase(report.files[0], report.files[0].ranges[0], files[0], isDiff = false)
 
         val requests = mutableListOf<CompletionRequest>()
-        val page = ErrorHandlingPage(
-            project = project,
-            onClose = {},
-            onOpenInEditor = { _, _ -> },
-            completion = {
-                { request ->
-                    synchronized(requests) { requests += request }
-                    when {
-                        request.tools.none { it.name == "read_file" } -> Completion(
-                            content = "",
-                            toolCalls = listOf(
-                                LlmToolCall(
-                                    id = "search",
-                                    name = SEARCH_TOOLS,
-                                    arguments = JsonObject().apply { addProperty("query", "read_file") },
-                                ),
-                            ),
-                            finishReason = FinishReason.TOOL_CALLS,
-                        )
-                        request.messages.none { it.role == LlmRole.TOOL && "error(\"boom\")" in it.content } -> Completion(
-                            content = "",
-                            toolCalls = listOf(
-                                LlmToolCall(
-                                    id = "call-1",
-                                    name = "read_file",
-                                    arguments = JsonObject().apply { addProperty("path", "src/demo/Helper.kt") },
-                                ),
-                            ),
-                            finishReason = FinishReason.TOOL_CALLS,
-                        )
-                        else -> Completion("helper() throws via error(\"boom\") in src/demo/Helper.kt:L2.", model = "ToolModel")
+        val page =
+            ErrorHandlingPage(
+                project = project,
+                onClose = {},
+                onOpenInEditor = { _, _ -> },
+                completion = {
+                    { request ->
+                        synchronized(requests) { requests += request }
+                        when {
+                            request.tools.none { it.name == "read_file" } ->
+                                Completion(
+                                    content = "",
+                                    toolCalls =
+                                        listOf(
+                                            LlmToolCall(
+                                                id = "search",
+                                                name = SEARCH_TOOLS,
+                                                arguments = JsonObject().apply { addProperty("query", "read_file") },
+                                            ),
+                                        ),
+                                    finishReason = FinishReason.TOOL_CALLS,
+                                )
+                            request.messages.none { it.role == LlmRole.TOOL && "error(\"boom\")" in it.content } ->
+                                Completion(
+                                    content = "",
+                                    toolCalls =
+                                        listOf(
+                                            LlmToolCall(
+                                                id = "call-1",
+                                                name = "read_file",
+                                                arguments = JsonObject().apply { addProperty("path", "src/demo/Helper.kt") },
+                                            ),
+                                        ),
+                                    finishReason = FinishReason.TOOL_CALLS,
+                                )
+                            else -> Completion("helper() throws via error(\"boom\") in src/demo/Helper.kt:L2.", model = "ToolModel")
+                        }
                     }
-                }
-            },
-            chatTools = { projectContextTools(project) },
-        )
+                },
+                chatTools = { projectContextTools(project) },
+            )
 
         try {
             ApplicationManager.getApplication().invokeAndWait {
@@ -356,7 +384,8 @@ class ErrorChatsTabTest : BasePlatformTestCase() {
 
     fun `test result card header tabs switch between response and source code`() {
         val longLines = (1..30).joinToString("\n") { idx -> "    val line$idx = $idx" }
-        val alphaSource = """
+        val alphaSource =
+            """
             package demo
             fun alpha() {
             $longLines
@@ -366,7 +395,7 @@ class ErrorChatsTabTest : BasePlatformTestCase() {
                     println(e)
                 }
             }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
         myFixture.addFileToProject("src/demo/Alpha.kt", alphaSource)
         val files = listOf(codeFile("src/demo/Alpha.kt", alphaSource))
@@ -375,18 +404,19 @@ class ErrorChatsTabTest : BasePlatformTestCase() {
         val alphaCase = buildBatchChatCase(report.files[0], report.files[0].ranges[0], files[0], isDiff = false)
 
         val releaseGate = java.util.concurrent.CountDownLatch(1)
-        val page = ErrorHandlingPage(
-            project = project,
-            onClose = {},
-            onOpenInEditor = { _, _ -> },
-            completion = {
-                { _ ->
-                    releaseGate.await(10, java.util.concurrent.TimeUnit.SECONDS)
-                    Completion("Catch logs the exception.", model = "BatchModel")
-                }
-            },
-            chatTools = { emptyList() },
-        )
+        val page =
+            ErrorHandlingPage(
+                project = project,
+                onClose = {},
+                onOpenInEditor = { _, _ -> },
+                completion = {
+                    { _ ->
+                        releaseGate.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                        Completion("Catch logs the exception.", model = "BatchModel")
+                    }
+                },
+                chatTools = { emptyList() },
+            )
 
         try {
             ApplicationManager.getApplication().invokeAndWait {
@@ -400,9 +430,10 @@ class ErrorChatsTabTest : BasePlatformTestCase() {
                 assertEquals(ErrorChatsTab.CardTab.RESPONSE, page.chatsTab.cardTab(alphaCase.id))
                 assertEquals(0, page.chatsTab.activeSourceEditorCount())
 
-                val sourceTabBtn = descendants(page.chatsTab.component)
-                    .filterIsInstance<JButton>()
-                    .firstOrNull { it.name == "error-chats-card-tab-source" }
+                val sourceTabBtn =
+                    descendants(page.chatsTab.component)
+                        .filterIsInstance<JButton>()
+                        .firstOrNull { it.name == "error-chats-card-tab-source" }
                 assertNotNull(sourceTabBtn)
                 sourceTabBtn!!.doClick()
 
@@ -414,9 +445,10 @@ class ErrorChatsTabTest : BasePlatformTestCase() {
                 assertTrue(snippetText.contains("println(e)"))
                 assertFalse("Snippet should omit distant lines before full-file toggle", snippetText.contains("val line1 = 1"))
 
-                val modeBtn = descendants(page.chatsTab.component)
-                    .filterIsInstance<JButton>()
-                    .firstOrNull { it.name == "error-chats-card-source-mode" }
+                val modeBtn =
+                    descendants(page.chatsTab.component)
+                        .filterIsInstance<JButton>()
+                        .firstOrNull { it.name == "error-chats-card-source-mode" }
                 assertNotNull(modeBtn)
                 modeBtn!!.doClick()
                 val fullText = page.chatsTab.cardSourceText(alphaCase.id)
@@ -437,9 +469,10 @@ class ErrorChatsTabTest : BasePlatformTestCase() {
                 assertEquals(1, page.chatsTab.activeSourceEditorCount())
 
                 // Switching back to Response tab shows the answer and releases the source editor.
-                val responseTabBtn = descendants(page.chatsTab.component)
-                    .filterIsInstance<JButton>()
-                    .firstOrNull { it.name == "error-chats-card-tab-response" }
+                val responseTabBtn =
+                    descendants(page.chatsTab.component)
+                        .filterIsInstance<JButton>()
+                        .firstOrNull { it.name == "error-chats-card-tab-response" }
                 assertNotNull(responseTabBtn)
                 responseTabBtn!!.doClick()
                 assertEquals(ErrorChatsTab.CardTab.RESPONSE, page.chatsTab.cardTab(alphaCase.id))
@@ -450,9 +483,10 @@ class ErrorChatsTabTest : BasePlatformTestCase() {
                 assertEquals("Expand all", page.chatsTab.expandToggleButton.text)
                 assertEquals(0, page.chatsTab.activeSourceEditorCount())
 
-                val sourceTabBtn = descendants(page.chatsTab.component)
-                    .filterIsInstance<JButton>()
-                    .firstOrNull { it.name == "error-chats-card-tab-source" }
+                val sourceTabBtn =
+                    descendants(page.chatsTab.component)
+                        .filterIsInstance<JButton>()
+                        .firstOrNull { it.name == "error-chats-card-tab-source" }
                 sourceTabBtn!!.doClick()
                 assertEquals(ErrorChatsTab.CardTab.SOURCE, page.chatsTab.cardTab(alphaCase.id))
                 assertEquals(1, page.chatsTab.activeSourceEditorCount())

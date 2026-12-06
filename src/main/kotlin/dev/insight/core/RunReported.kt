@@ -17,12 +17,13 @@ internal inline fun <T> runCatchingReported(
     log: Logger,
     what: String,
     block: () -> T,
-): Result<T> = try {
-    Result.success(block())
-} catch (e: CancellationException) {
-    throw e
-} catch (e: Exception) {
-    if (e is ControlFlowException) throw e
-    log.warn(what, e)
-    Result.failure(e)
-}
+): Result<T> =
+    try {
+        Result.success(block())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        if (e is ControlFlowException) throw e
+        log.warn(what, e)
+        Result.failure(e)
+    }

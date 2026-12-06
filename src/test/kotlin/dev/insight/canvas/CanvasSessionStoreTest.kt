@@ -1,12 +1,12 @@
 package dev.insight.canvas
 
 import dev.insight.agent.ChatRole
+import dev.insight.testing.runBlockingWithTimeout
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -24,13 +24,51 @@ class CanvasSessionStoreTest {
     @get:Rule val folder = TemporaryFolder()
     private val directory: Path get() = folder.root.toPath().resolve("canvas-sessions")
 
-    private fun session(id: String, root: String, updated: Long): CanvasSession {
-        val symbol = CanvasCard("a1", CANVAS_ROOT, CardKind.SYMBOL, CardAnchor(3, 7, 1), SymbolRef("src/Store.kt", "save", "FUNCTION", "Store", 40, 3),
-            "src/Store.kt", 3, "fun save() {\n  write()\n}", summary = "Saves.", folded = setOf(CardSection.SOURCE, CardSection.META),
-            chats = listOf(CanvasChat(messages = listOf(SavedMessage(ChatRole.USER, "why?"), SavedMessage(ChatRole.ASSISTANT, "Because.", model = "Fast")), draft = "and")))
-        val selection = CanvasCard("a2", "a1", CardKind.SELECTION, CardAnchor(13, 20, 4), null, "src/Store.kt", 4, "  write()",
-            textTruncated = true, summaryError = "The summary failed: timeout", wholeFile = true, openedBy = CardOpenedBy.LLM,
-            usages = CardUsages("save", listOf(CardUsageSite(4, true, "run()"), CardUsageSite(9, false, "Store"))))
+    private fun session(
+        id: String,
+        root: String,
+        updated: Long,
+    ): CanvasSession {
+        val symbol =
+            CanvasCard(
+                "a1",
+                CANVAS_ROOT,
+                CardKind.SYMBOL,
+                CardAnchor(3, 7, 1),
+                SymbolRef("src/Store.kt", "save", "FUNCTION", "Store", 40, 3),
+                "src/Store.kt",
+                3,
+                "fun save() {\n  write()\n}",
+                summary = "Saves.",
+                folded = setOf(CardSection.SOURCE, CardSection.META),
+                chats =
+                    listOf(
+                        CanvasChat(
+                            messages =
+                                listOf(
+                                    SavedMessage(ChatRole.USER, "why?"),
+                                    SavedMessage(ChatRole.ASSISTANT, "Because.", model = "Fast"),
+                                ),
+                            draft = "and",
+                        ),
+                    ),
+            )
+        val selection =
+            CanvasCard(
+                "a2",
+                "a1",
+                CardKind.SELECTION,
+                CardAnchor(13, 20, 4),
+                null,
+                "src/Store.kt",
+                4,
+                "  write()",
+                textTruncated = true,
+                summaryError = "The summary failed: timeout",
+                wholeFile = true,
+                openedBy = CardOpenedBy.LLM,
+                usages = CardUsages("save", listOf(CardUsageSite(4, true, "run()"), CardUsageSite(9, false, "Store"))),
+            )
         return CanvasSession(id, root, "Main", 1, updated, listOf(canvasRootCard(root), symbol, selection), CanvasView(1.25, -40, 300))
     }
 
@@ -43,8 +81,10 @@ class CanvasSessionStoreTest {
         listOf(old, new, other).forEach { assertTrue(store.save(it)) }
         assertEquals(old, store.load("old"))
         assertEquals(listOf("other", "new", "old"), store.list().map { it.id })
-        assertEquals(listOf(CanvasSessionEntry("new", "src/Main.kt", "Main", 20, 2), CanvasSessionEntry("old", "src/Main.kt", "Main", 10, 2)),
-            store.list("src/Main.kt"))
+        assertEquals(
+            listOf(CanvasSessionEntry("new", "src/Main.kt", "Main", 20, 2), CanvasSessionEntry("old", "src/Main.kt", "Main", 10, 2)),
+            store.list("src/Main.kt"),
+        )
         assertFalse(Files.exists(directory.resolve(".gitignore")))
         assertEquals(CanvasSessionStore.DeleteResult.DELETED, store.delete("old"))
         assertEquals(CanvasSessionStore.DeleteResult.NOT_FOUND, store.delete("old"))
@@ -73,32 +113,52 @@ class CanvasSessionStoreTest {
     @Test
     fun `missing fields take defaults and orphans and unknown values are dropped`() {
         Files.createDirectories(directory)
-        Files.writeString(directory.resolve("lean.json"), """
+        Files.writeString(
+            directory.resolve("lean.json"),
+            """
             {"version":1,"session":{"id":"lean","rootPath":"src/A.kt","cards":[
               {"id":"c1","kind":"SELECTION","text":"x","folded":["SOURCE","BOGUS"],"messages":[{"role":"USER","text":"q"},{"role":"ROBOT","text":"r"}]},
               {"id":"c2","parentId":"gone","kind":"SELECTION"},
               {"id":"c3","kind":"SYMBOL"},
               {"id":"c4","kind":"SHAPE"}
             ]}}
-        """.trimIndent())
+            """.trimIndent(),
+        )
         val session = CanvasSessionStore(directory).load("lean")!!
         assertEquals("A.kt", session.title)
         assertEquals(CanvasView(), session.view)
         val card = session.cards.drop(1).single()
         assertEquals(CardOpenedBy.USER, card.openedBy)
-        assertEquals("Cards opened from the root had no parent before the root was a card", CanvasCard("c1", CANVAS_ROOT, CardKind.SELECTION, CardAnchor(0, 0, 0), null, "", 0, "x", folded = setOf(CardSection.SOURCE),
-            chats = listOf(CanvasChat(messages = listOf(SavedMessage(ChatRole.USER, "q"))))), card)
+        assertEquals(
+            "Cards opened from the root had no parent before the root was a card",
+            CanvasCard(
+                "c1",
+                CANVAS_ROOT,
+                CardKind.SELECTION,
+                CardAnchor(0, 0, 0),
+                null,
+                "",
+                0,
+                "x",
+                folded = setOf(CardSection.SOURCE),
+                chats = listOf(CanvasChat(messages = listOf(SavedMessage(ChatRole.USER, "q")))),
+            ),
+            card,
+        )
     }
 
     @Test
     fun `unknown opening attribution falls back without dropping the card`() {
         Files.createDirectories(directory)
-        Files.writeString(directory.resolve("origin.json"), """
+        Files.writeString(
+            directory.resolve("origin.json"),
+            """
             {"version":1,"session":{"id":"origin","rootPath":"src/A.kt","cards":[
               {"id":"c1","kind":"SELECTION","text":"x","openedBy":"FUTURE"},
               {"id":"c2","kind":"SELECTION","text":"y","openedBy":"LLM"}
             ]}}
-        """.trimIndent())
+            """.trimIndent(),
+        )
         val session = CanvasSessionStore(directory).load("origin")!!
         assertEquals(listOf(CardOpenedBy.USER, CardOpenedBy.LLM), session.cards.drop(1).map { it.openedBy })
     }
@@ -116,7 +176,14 @@ class CanvasSessionStoreTest {
         val loaded = store.load("tabs")!!
         assertEquals(model.session, loaded)
         assertEquals(chat.id, loaded.card("a1")!!.activeChatId)
-        assertEquals("and", loaded.card("a1")!!.chats.first().draft)
+        assertEquals(
+            "and",
+            loaded
+                .card("a1")!!
+                .chats
+                .first()
+                .draft,
+        )
         assertEquals("separate draft", loaded.card("a1")!!.draft)
     }
 
@@ -128,12 +195,18 @@ class CanvasSessionStoreTest {
         model.addGapSummary("a1", GapSummary(4, 4, -7, "Writes it."))
         assertTrue(store.save(model.session))
         assertEquals(model.session, store.load("gaps"))
-        assertTrue("Cards without gap summaries store none", !Files.readString(directory.resolve("gaps.json")).contains("\"gapSummaries\":[]"))
+        assertTrue(
+            "Cards without gap summaries store none",
+            !Files.readString(directory.resolve("gaps.json")).contains("\"gapSummaries\":[]"),
+        )
 
-        Files.writeString(directory.resolve("damaged.json"), """{"version":1,"session":{"id":"damaged","rootPath":"src/A.kt",
+        Files.writeString(
+            directory.resolve("damaged.json"),
+            """{"version":1,"session":{"id":"damaged","rootPath":"src/A.kt",
             "root":{"chats":[{"id":"chat-1","title":"Chat 1"}],"activeChatId":"chat-1","gapSummaries":[
               {"first":3,"last":1,"hash":1,"text":"backwards"},{"first":0,"last":0,"text":"no hash"},
-              {"first":0,"last":0,"hash":1,"text":" "},{"first":5,"last":6,"hash":2,"text":"kept"}]}}}""")
+              {"first":0,"last":0,"hash":1,"text":" "},{"first":5,"last":6,"hash":2,"text":"kept"}]}}}""",
+        )
         assertEquals(listOf(GapSummary(5, 6, 2, "kept")), store.load("damaged")!!.root.gapSummaries)
     }
 
@@ -149,7 +222,14 @@ class CanvasSessionStoreTest {
         val loaded = store.load("root")!!
         assertEquals(model.session, loaded)
         assertEquals(chat.id, loaded.root.activeChatId)
-        assertEquals("what is this file?", loaded.root.chats.first().messages.single().text)
+        assertEquals(
+            "what is this file?",
+            loaded.root.chats
+                .first()
+                .messages
+                .single()
+                .text,
+        )
 
         Files.writeString(directory.resolve("older.json"), """{"version":1,"session":{"id":"older","rootPath":"src/A.kt"}}""")
         assertEquals(canvasRootCard("src/A.kt"), store.load("older")!!.root)
@@ -158,7 +238,9 @@ class CanvasSessionStoreTest {
     @Test
     fun `sessions saved with a separate root state migrate into a root card and save in the unified form`() {
         Files.createDirectories(directory)
-        Files.writeString(directory.resolve("legacy.json"), """
+        Files.writeString(
+            directory.resolve("legacy.json"),
+            """
             {"version":1,"session":{"id":"legacy","rootPath":"src","title":"src","created":1,"updated":2,"directoryInitialized":true,
               "root":{"chats":[{"id":"chat-1","title":"Chat 1","messages":[{"role":"USER","text":"what is here?"}]},{"id":"c9","title":"Chat 2"}],
                 "activeChatId":"c9","folded":["SUMMARY"],"summary":"The sources.","gapSummaries":[{"first":0,"last":1,"hash":3,"text":"Lists."}]},
@@ -168,7 +250,8 @@ class CanvasSessionStoreTest {
                 {"id":"pick","kind":"SELECTION","start":2,"end":5,"line":1,"filePath":"src/A.kt","text":"A"},
                 {"id":"deep","parentId":"seed","kind":"SELECTION","filePath":"src/A.kt","text":"class"}
               ]}}
-        """.trimIndent())
+            """.trimIndent(),
+        )
         val store = CanvasSessionStore(directory)
         val session = store.load("legacy")!!
         val root = session.root
@@ -176,7 +259,14 @@ class CanvasSessionStoreTest {
         assertEquals("directory", session.rootKind)
         assertEquals(listOf("chat-1", "c9"), root.chats.map { it.id })
         assertEquals("c9", root.activeChatId)
-        assertEquals("what is here?", root.chats.first().messages.single().text)
+        assertEquals(
+            "what is here?",
+            root.chats
+                .first()
+                .messages
+                .single()
+                .text,
+        )
         assertEquals(setOf(CardSection.SUMMARY), root.folded)
         assertEquals("The sources.", root.summary)
         assertEquals(listOf(GapSummary(0, 1, 3, "Lists.")), root.gapSummaries)
@@ -195,108 +285,126 @@ class CanvasSessionStoreTest {
     @Test
     fun `the root card keeps no snapshot of the root file`() {
         val store = CanvasSessionStore(directory)
-        val session = session("bare", "src/Main.kt", 10).let { it.copy(cards = listOf(it.root.copy(text = "fun main() {}")) + it.cards.drop(1)) }
+        val session =
+            session("bare", "src/Main.kt", 10).let {
+                it.copy(
+                    cards =
+                        listOf(it.root.copy(text = "fun main() {}")) + it.cards.drop(1),
+                )
+            }
         assertTrue(store.save(session))
         assertFalse(Files.readString(directory.resolve("bare.json")).contains("fun main() {}"))
         assertEquals("", store.load("bare")!!.root.text)
     }
-    @Test
-    fun `autosave writes only the latest requested state, once`() = runBlockingWithTimeout {
-        val store = CanvasSessionStore(directory)
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            val gate = CompletableDeferred<Unit>()
-            val autosave = CanvasSessionAutosave(store, scope, debounce = { gate.await() })
-            autosave.request(session("s", "a", 1))
-            autosave.request(session("s", "a", 2))
-            autosave.request(session("s", "a", 3))
-            assertTrue(autosave.dirty)
-            gate.complete(Unit)
-            autosave.join()
-            assertFalse(autosave.dirty)
-            assertEquals(3L, store.load("s")!!.updated)
-            autosave.request(session("s", "a", 4))
-            autosave.flush()
-            assertEquals(4L, store.load("s")!!.updated)
-            autosave.join()
-            assertEquals(4L, store.load("s")!!.updated)
-        } finally {
-            scope.cancel()
-        }
-    }
 
     @Test
-    fun `an edit requested during a write is saved without another request`() = runBlockingWithTimeout {
-        val store = CanvasSessionStore(directory)
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            val entered = CountDownLatch(1)
-            val release = CountDownLatch(1)
-            val written = CopyOnWriteArrayList<Long>()
-            val autosave = CanvasSessionAutosave(store, scope, saver = { session ->
-                written += session.updated
-                if (session.updated == 1L) {
-                    entered.countDown()
-                    assertTrue(release.await(10, TimeUnit.SECONDS))
-                }
-                store.save(session)
-            }, debounce = {})
-            autosave.request(session("s", "a", 1))
-            assertTrue(entered.await(10, TimeUnit.SECONDS))
-            autosave.request(session("s", "a", 2))
-            assertTrue(autosave.dirty)
-            release.countDown()
-            autosave.join()
-            assertFalse(autosave.dirty)
-            assertEquals(listOf(1L, 2L), written.toList())
-            assertEquals(2L, store.load("s")!!.updated)
-            // The worker retired, so a later request schedules a new one.
-            autosave.request(session("s", "a", 3))
-            autosave.join()
-            assertEquals(listOf(1L, 2L, 3L), written.toList())
-            assertEquals(3L, store.load("s")!!.updated)
-        } finally {
-            scope.cancel()
+    fun `autosave writes only the latest requested state, once`() =
+        runBlockingWithTimeout {
+            val store = CanvasSessionStore(directory)
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val gate = CompletableDeferred<Unit>()
+                val autosave = CanvasSessionAutosave(store, scope, debounce = { gate.await() })
+                autosave.request(session("s", "a", 1))
+                autosave.request(session("s", "a", 2))
+                autosave.request(session("s", "a", 3))
+                assertTrue(autosave.dirty)
+                gate.complete(Unit)
+                autosave.join()
+                assertFalse(autosave.dirty)
+                assertEquals(3L, store.load("s")!!.updated)
+                autosave.request(session("s", "a", 4))
+                autosave.flush()
+                assertEquals(4L, store.load("s")!!.updated)
+                autosave.join()
+                assertEquals(4L, store.load("s")!!.updated)
+            } finally {
+                scope.cancel()
+            }
         }
-    }
 
     @Test
-    fun `flushAsync persists pending state on target scope even after autosave scope is cancelled`() = runBlockingWithTimeout {
-        val store = CanvasSessionStore(directory)
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val targetScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            val autosave = CanvasSessionAutosave(store, scope, delayMs = 60_000)
-            assertNull(autosave.flushAsync(targetScope))
-            autosave.request(session("s", "a", 1))
-            autosave.request(session("s", "a", 2))
-            val flushJob = autosave.flushAsync(targetScope)!!
-            scope.cancel()
-            flushJob.join()
-            assertFalse(autosave.dirty)
-            assertEquals(2L, store.load("s")!!.updated)
-        } finally {
-            scope.cancel()
-            targetScope.cancel()
+    fun `an edit requested during a write is saved without another request`() =
+        runBlockingWithTimeout {
+            val store = CanvasSessionStore(directory)
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val entered = CountDownLatch(1)
+                val release = CountDownLatch(1)
+                val written = CopyOnWriteArrayList<Long>()
+                val autosave =
+                    CanvasSessionAutosave(store, scope, saver = { session ->
+                        written += session.updated
+                        if (session.updated == 1L) {
+                            entered.countDown()
+                            assertTrue(release.await(10, TimeUnit.SECONDS))
+                        }
+                        store.save(session)
+                    }, debounce = {})
+                autosave.request(session("s", "a", 1))
+                assertTrue(entered.await(10, TimeUnit.SECONDS))
+                autosave.request(session("s", "a", 2))
+                assertTrue(autosave.dirty)
+                release.countDown()
+                autosave.join()
+                assertFalse(autosave.dirty)
+                assertEquals(listOf(1L, 2L), written.toList())
+                assertEquals(2L, store.load("s")!!.updated)
+                // The worker retired, so a later request schedules a new one.
+                autosave.request(session("s", "a", 3))
+                autosave.join()
+                assertEquals(listOf(1L, 2L, 3L), written.toList())
+                assertEquals(3L, store.load("s")!!.updated)
+            } finally {
+                scope.cancel()
+            }
         }
-    }
+
+    @Test
+    fun `flushAsync persists pending state on target scope even after autosave scope is cancelled`() =
+        runBlockingWithTimeout {
+            val store = CanvasSessionStore(directory)
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val targetScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val autosave = CanvasSessionAutosave(store, scope, delayMs = 60_000)
+                assertNull(autosave.flushAsync(targetScope))
+                autosave.request(session("s", "a", 1))
+                autosave.request(session("s", "a", 2))
+                val flushJob = autosave.flushAsync(targetScope)!!
+                scope.cancel()
+                flushJob.join()
+                assertFalse(autosave.dirty)
+                assertEquals(2L, store.load("s")!!.updated)
+            } finally {
+                scope.cancel()
+                targetScope.cancel()
+            }
+        }
 
     @Test
     fun `card sizes round trip, each dimension optional, and older cards have none`() {
         val store = CanvasSessionStore(directory)
         val base = session("sized", "src/Main.kt", 10)
-        val sized = base.copy(cards = listOf(base.root.copy(size = CardSize(width = 700))) +
-            base.cards[1].copy(size = CardSize(640, 900)) + base.cards[2].copy(size = CardSize(height = 300)))
+        val sized =
+            base.copy(
+                cards =
+                    listOf(base.root.copy(size = CardSize(width = 700))) +
+                        base.cards[1].copy(size = CardSize(640, 900)) + base.cards[2].copy(size = CardSize(height = 300)),
+            )
         assertTrue(store.save(sized))
         val loaded = store.load("sized")!!
         assertEquals(sized, loaded)
         assertEquals(listOf(CardSize(width = 700), CardSize(640, 900), CardSize(height = 300)), loaded.cards.map { it.size })
-        Files.writeString(directory.resolve("lean.json"), """
+        Files.writeString(
+            directory.resolve("lean.json"),
+            """
             {"version":2,"session":{"id":"lean","rootPath":"src/A.kt","cards":[
               {"id":"root","kind":"ROOT","filePath":"src/A.kt"},
               {"id":"a","parentId":"root","kind":"SELECTION","filePath":"src/A.kt","text":"x"},
               {"id":"b","parentId":"root","kind":"SELECTION","filePath":"src/A.kt","text":"y","width":10,"height":99999}]}}
-        """.trimIndent())
+            """.trimIndent(),
+        )
         val lean = store.load("lean")!!
         assertEquals(listOf(null, null, CardSize(CARD_MIN_WIDTH, CARD_MAX_HEIGHT)), lean.cards.map { it.size })
     }
@@ -305,11 +413,12 @@ class CanvasSessionStoreTest {
     fun `directoryCursor round-trips for initialized directories and is omitted when null`() {
         val store = CanvasSessionStore(directory)
         val base = session("dircur", "src", 10)
-        val withCursor = base.copy(
-            cards = listOf(canvasRootCard("src", directory = true)) + base.cards.drop(1),
-            directoryInitialized = true,
-            directoryCursor = "src/M.kt",
-        )
+        val withCursor =
+            base.copy(
+                cards = listOf(canvasRootCard("src", directory = true)) + base.cards.drop(1),
+                directoryInitialized = true,
+                directoryCursor = "src/M.kt",
+            )
         assertTrue(store.save(withCursor))
         val loaded = store.load("dircur")!!
         assertEquals("src/M.kt", loaded.directoryCursor)
@@ -325,10 +434,14 @@ class CanvasSessionStoreTest {
     fun `pendingFiles round trip with parentPath and offset, and invalid or duplicate entries are cleaned`() {
         val store = CanvasSessionStore(directory)
         val base = session("pending", "src/Main.kt", 10)
-        val withPending = base.copy(pendingFiles = listOf(
-            CanvasPendingFile("src/A.kt"),
-            CanvasPendingFile("src/B.kt", "src/A.kt", 42),
-        ))
+        val withPending =
+            base.copy(
+                pendingFiles =
+                    listOf(
+                        CanvasPendingFile("src/A.kt"),
+                        CanvasPendingFile("src/B.kt", "src/A.kt", 42),
+                    ),
+            )
         assertTrue(store.save(withPending))
         assertEquals(withPending, store.load("pending"))
         assertFalse("Zero offset is omitted when encoded", Files.readString(directory.resolve("pending.json")).contains("\"offset\":0"))
@@ -338,7 +451,9 @@ class CanvasSessionStoreTest {
         assertFalse(Files.readString(directory.resolve("pending.json")).contains("pendingFiles"))
         assertTrue(store.load("pending")!!.pendingFiles.isEmpty())
 
-        Files.writeString(directory.resolve("dirty-pending.json"), """
+        Files.writeString(
+            directory.resolve("dirty-pending.json"),
+            """
             {"version":2,"session":{"id":"dirty-pending","rootPath":"src/Main.kt","cards":[{"id":"root","kind":"ROOT","filePath":"src/Main.kt"}],
               "pendingFiles":[
                 {"filePath":"  ","parentPath":"src/Main.kt"},
@@ -346,7 +461,8 @@ class CanvasSessionStoreTest {
                 {"filePath":"src/A.kt","parentPath":"src/Other.kt","offset":9},
                 {"filePath":"src/B.kt","parentPath":"src/A.kt","offset":12}
               ]}}
-        """.trimIndent())
+            """.trimIndent(),
+        )
         assertEquals(
             listOf(CanvasPendingFile("src/A.kt", null, 0), CanvasPendingFile("src/B.kt", "src/A.kt", 12)),
             store.load("dirty-pending")!!.pendingFiles,

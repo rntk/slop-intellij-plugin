@@ -36,8 +36,15 @@ internal object Declarations {
 
     fun kindOf(element: PsiElement): SymbolKind? = ProjectGraphAnalyzer.kind(element)
 
-    fun shape(element: PsiElement, withBody: Boolean): DeclarationShape {
-        val supports = element.containingFile?.callGraphSupports().orEmpty().filterIsInstance<CallGraphPsiSupport>()
+    fun shape(
+        element: PsiElement,
+        withBody: Boolean,
+    ): DeclarationShape {
+        val supports =
+            element.containingFile
+                ?.callGraphSupports()
+                .orEmpty()
+                .filterIsInstance<CallGraphPsiSupport>()
         val signature = mutableListOf<String>()
         val body = mutableListOf<String>()
         // The declaration's source from its first token to its body, gathered from the leaves so the whole text is never built.
@@ -47,45 +54,47 @@ internal object Declarations {
         var cut = -1
         var depth = 0
         var position = 0
-        element.accept(object : PsiRecursiveElementWalkingVisitor() {
-            override fun visitElement(e: PsiElement) {
-                if (e is PsiComment) {
-                    if (firstCode >= 0 && cut < 0) headerText.append(e.text)
-                    position += e.textLength
-                    return
-                }
-                if (e is PsiWhiteSpace) {
-                    if (firstCode >= 0 && cut < 0) headerText.append(e.text)
-                    position += e.textLength
-                    return
-                }
-                if (e.firstChild != null) return super.visitElement(e)
-                val token = e.text
-                val offset = position
-                position += token.length
-                if (token.isBlank()) {
-                    if (firstCode >= 0 && cut < 0) headerText.append(token)
-                    return
-                }
-                if (firstCode < 0) firstCode = offset
-                if (cut >= 0) {
-                    body += token
-                    return
-                }
-                when {
-                    token == "(" || token == "[" -> depth++
-                    token == ")" || token == "]" -> depth = maxOf(0, depth - 1)
-                    depth == 0 && (token == "{" || token == "=" || supports.any { it.isBodyDelimiter(e) }) -> {
-                        cut = offset
-                        body += token
-                        if (!withBody) stopWalking()
+        element.accept(
+            object : PsiRecursiveElementWalkingVisitor() {
+                override fun visitElement(e: PsiElement) {
+                    if (e is PsiComment) {
+                        if (firstCode >= 0 && cut < 0) headerText.append(e.text)
+                        position += e.textLength
                         return
                     }
+                    if (e is PsiWhiteSpace) {
+                        if (firstCode >= 0 && cut < 0) headerText.append(e.text)
+                        position += e.textLength
+                        return
+                    }
+                    if (e.firstChild != null) return super.visitElement(e)
+                    val token = e.text
+                    val offset = position
+                    position += token.length
+                    if (token.isBlank()) {
+                        if (firstCode >= 0 && cut < 0) headerText.append(token)
+                        return
+                    }
+                    if (firstCode < 0) firstCode = offset
+                    if (cut >= 0) {
+                        body += token
+                        return
+                    }
+                    when {
+                        token == "(" || token == "[" -> depth++
+                        token == ")" || token == "]" -> depth = maxOf(0, depth - 1)
+                        depth == 0 && (token == "{" || token == "=" || supports.any { it.isBodyDelimiter(e) }) -> {
+                            cut = offset
+                            body += token
+                            if (!withBody) stopWalking()
+                            return
+                        }
+                    }
+                    headerText.append(token)
+                    signature += token
                 }
-                headerText.append(token)
-                signature += token
-            }
-        })
+            },
+        )
         val header = if (firstCode < 0) "" else headerText.toString().replace(WHITESPACE, " ").trim()
         return DeclarationShape(header, signature.joinToString(" "), if (withBody) body.joinToString(" ") else null, doc?.text, cut)
     }
@@ -93,16 +102,18 @@ internal object Declarations {
     /** Declarations directly inside [root] (a class or a file), not looking into other declarations. */
     fun members(root: PsiElement): List<PsiElement> {
         val found = mutableListOf<PsiElement>()
-        root.accept(object : PsiRecursiveElementWalkingVisitor() {
-            override fun visitElement(e: PsiElement) {
-                if (found.size >= MAX_MEMBERS) return stopWalking()
-                if (e !== root && e !is PsiFile && isMemberKind(kindOf(e))) {
-                    found += e
-                    return
+        root.accept(
+            object : PsiRecursiveElementWalkingVisitor() {
+                override fun visitElement(e: PsiElement) {
+                    if (found.size >= MAX_MEMBERS) return stopWalking()
+                    if (e !== root && e !is PsiFile && isMemberKind(kindOf(e))) {
+                        found += e
+                        return
+                    }
+                    super.visitElement(e)
                 }
-                super.visitElement(e)
-            }
-        })
+            },
+        )
         return found
     }
 
@@ -110,25 +121,34 @@ internal object Declarations {
      * The signatures of the declarations inside [root], sorted, with nested types' members folded into their entry as
      * `signature{members}`. Bodies of functions are left out: this is the structure of [root], not its code.
      */
-    fun outlineKeys(root: PsiElement, budget: IntArray = intArrayOf(MAX_MEMBERS)): List<String> =
-        members(root).mapNotNull { member ->
-            if (budget[0]-- <= 0) return@mapNotNull null
-            val signature = shape(member, withBody = false).signatureKey
-            if (kindOf(member) == SymbolKind.CLASS) "$signature{${outlineKeys(member, budget).joinToString(";")}}" else signature
-        }.sorted()
+    fun outlineKeys(
+        root: PsiElement,
+        budget: IntArray = intArrayOf(MAX_MEMBERS),
+    ): List<String> =
+        members(root)
+            .mapNotNull { member ->
+                if (budget[0]-- <= 0) return@mapNotNull null
+                val signature = shape(member, withBody = false).signatureKey
+                if (kindOf(member) == SymbolKind.CLASS) "$signature{${outlineKeys(member, budget).joinToString(";")}}" else signature
+            }.sorted()
 
     /** Owner types of [element], outermost first. */
     fun owners(element: PsiElement): List<String> =
-        generateSequence(element.parent) { it.parent }.takeWhile { it !is PsiFile }
+        generateSequence(element.parent) { it.parent }
+            .takeWhile { it !is PsiFile }
             .filter { kindOf(it) == SymbolKind.CLASS }
             .mapNotNull { (it as? com.intellij.psi.PsiNamedElement)?.name }
-            .toList().asReversed()
+            .toList()
+            .asReversed()
 
     private val WHITESPACE = Regex("\\s+")
 
     /** Package segments declared at the top of [file] (`package a.b`), empty for languages without one. */
     fun packageOf(file: PsiFile): List<String> =
-        file.callGraphSupports().filterIsInstance<CallGraphPsiSupport>()
+        file
+            .callGraphSupports()
+            .filterIsInstance<CallGraphPsiSupport>()
             .firstNotNullOfOrNull { it.packageName(file).takeIf(String::isNotEmpty) }
-            ?.split('.').orEmpty()
+            ?.split('.')
+            .orEmpty()
 }

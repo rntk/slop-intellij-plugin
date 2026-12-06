@@ -4,7 +4,9 @@ import com.google.gson.JsonParser
 import com.google.gson.JsonPrimitive
 import dev.insight.core.ApiExchange
 import dev.insight.core.ApiTrafficLog
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
 
@@ -15,7 +17,15 @@ class ApiLogValueTest {
         val content = root.children().single()
         assertTrue(content.decoded)
         assertEquals("content (decoded JSON) · Array · 1 items", content.title)
-        assertEquals("hello\nworld", content.children().single().children().single().text)
+        assertEquals(
+            "hello\nworld",
+            content
+                .children()
+                .single()
+                .children()
+                .single()
+                .text,
+        )
     }
 
     @Test fun `preserves invalid JSON plain text and scalar types`() {
@@ -28,25 +38,32 @@ class ApiLogValueTest {
         val root = ApiLogValue("body", JsonParser.parseString("""[null,true,42,{},[]]"""))
         assertEquals(listOf("null", "true", "42", "{}", "[]"), root.children().map { it.text })
         assertTrue(root.children().last().expandable)
-        assertTrue(root.children().last().children().isEmpty())
+        assertTrue(
+            root
+                .children()
+                .last()
+                .children()
+                .isEmpty(),
+        )
     }
 
     @Test fun `prepareExchangeView builds structured and pretty raw text for each part`() {
-        val exchange = ApiExchange(
-            id = 7L,
-            api = "LLM",
-            startedAt = Instant.parse("2026-11-30T05:00:00Z"),
-            method = "POST",
-            url = "https://api.example.com/v1/messages",
-            attempt = 1,
-            requestHeaders = mapOf("Content-Type" to "application/json", "Authorization" to "Bearer <redacted>"),
-            requestBody = """{"prompt":"hi"}""",
-            durationMs = 42L,
-            status = 502,
-            responseHeaders = mapOf("X-Trace" to "abc"),
-            responseBody = """{"error":"bad gateway"}""",
-            error = "IOException: upstream failed",
-        )
+        val exchange =
+            ApiExchange(
+                id = 7L,
+                api = "LLM",
+                startedAt = Instant.parse("2026-11-30T05:00:00Z"),
+                method = "POST",
+                url = "https://api.example.com/v1/messages",
+                attempt = 1,
+                requestHeaders = mapOf("Content-Type" to "application/json", "Authorization" to "Bearer <redacted>"),
+                requestBody = """{"prompt":"hi"}""",
+                durationMs = 42L,
+                status = 502,
+                responseHeaders = mapOf("X-Trace" to "abc"),
+                responseBody = """{"error":"bad gateway"}""",
+                error = "IOException: upstream failed",
+            )
 
         val full = prepareExchangeView(exchange, ApiLogPart.EXCHANGE)
         assertEquals(ApiTrafficLog.toJson(exchange), full.structured)

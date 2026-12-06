@@ -9,15 +9,22 @@ import dev.insight.llm.LlmMessage
 import dev.insight.llm.LlmTool
 import dev.insight.llm.LlmToolCall
 import dev.insight.testing.runBlockingWithTimeout
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ToolRegistryTest {
     private fun args(json: String) = JsonParser.parseString(json).asJsonObject
 
-    private class NamedTool(name: String, description: String) : ChatTool {
+    private class NamedTool(
+        name: String,
+        description: String,
+    ) : ChatTool {
         var calls = 0
         override val definition = LlmTool(name, description, JsonParser.parseString("""{"type":"object"}""").asJsonObject)
+
         override suspend fun call(arguments: JsonObject): String {
             calls++
             return "${definition.name} ran"
@@ -28,9 +35,10 @@ class ToolRegistryTest {
     private val searchText = NamedTool("search_text", "Search project files for text.")
     private val openCard = NamedTool("open_card", "Open a card on the canvas. Changes the canvas.")
     private val showCard = NamedTool("show_card", "Scroll to an open card and highlight it.")
-    private val registry = ToolRegistry()
-        .register("reading project files", readFile, searchText)
-        .register("showing code on the canvas", openCard, showCard)
+    private val registry =
+        ToolRegistry()
+            .register("reading project files", readFile, searchText)
+            .register("showing code on the canvas", openCard, showCard)
 
     private fun ToolSet.search(json: String) = runBlockingWithTimeout { get(SEARCH_TOOLS)!!.call(args(json)) }
 
@@ -85,61 +93,114 @@ class ToolRegistryTest {
         assertThrows(IllegalArgumentException::class.java) { ToolSet(listOf(readFile, readFile)) }
     }
 
-    @Test fun `the runner advertises loaded tools from the next request and loads a registered tool called early`() = runBlockingWithTimeout {
+    @Test fun `the runner advertises loaded tools from the next request and loads a registered tool called early`() =
+        runBlockingWithTimeout {
+            val requests = mutableListOf<CompletionRequest>()
+            val script =
+                ArrayDeque(
+                    listOf(
+                        Completion(
+                            "",
+                            toolCalls = listOf(LlmToolCall("1", SEARCH_TOOLS, args("""{"query":"open a card"}"""))),
+                            finishReason = FinishReason.TOOL_CALLS,
+                        ),
+                        Completion(
+                            "",
+                            toolCalls = listOf(LlmToolCall("2", "open_card", JsonObject()), LlmToolCall("3", "show_card", JsonObject())),
+                            finishReason = FinishReason.TOOL_CALLS,
+                        ),
+                        Completion("Done."),
+                    ),
+                )
+            val events = mutableListOf<ToolCallEvent>()
+            val result =
+                ToolChatRunner({
+                    requests += it
+                    script.removeFirst()
+                }, registry.select("read_file"), registry = registry)
+                    .run(listOf(LlmMessage.user("Show it"))) { events += it }
+
+            assertEquals("Done.", result.reply)
+            assertEquals(
+                listOf(
+                    listOf("read_file", SEARCH_TOOLS),
+                    listOf("read_file", SEARCH_TOOLS, "open_card", "show_card"),
+                    listOf("read_file", SEARCH_TOOLS, "open_card", "show_card"),
+                ),
+                requests.map { request -> request.tools.map { it.name } },
+            )
+            assertEquals(listOf("open_card ran", "show_card ran"), events.filterNot { it.failed }.drop(1).map { it.result })
+
+            // A call to a registered tool the turn has not loaded fails once, then works with its schema advertised.
+            val early =
+                ArrayDeque(
+                    listOf(
+                        Completion(
+                            "",
+                            toolCalls = listOf(LlmToolCall("1", "show_card", JsonObject())),
+                            finishReason = FinishReason.TOOL_CALLS,
+                        ),
+                        Completion(
+                            "",
+                            toolCalls = listOf(LlmToolCall("2", "show_card", JsonObject())),
+                            finishReason = FinishReason.TOOL_CALLS,
+                        ),
+                        Completion("Done."),
+                    ),
+                )
+            val calls = mutableListOf<ToolCallEvent>()
+            requests.clear()
+            ToolChatRunner({
+                requests += it
+                early.removeFirst()
+            }, emptyList(), registry = registry).run(listOf(LlmMessage.user("Hi"))) {
+                calls +=
+                    it
+            }
+            assertTrue(calls[0].failed && "It is loaded now" in calls[0].result)
+            assertEquals("show_card ran", calls[1].result)
+            assertEquals(listOf(SEARCH_TOOLS, "show_card"), requests[1].tools.map { it.name })
+        }
+
+    @Test fun `tools loaded by search cannot execute in the same batch`() =
+        runBlockingWithTimeout {
+            assertUnadvertisedBatch(
+                listOf(
+                    LlmToolCall("search", SEARCH_TOOLS, args("""{"query":"open_card"}""")),
+                    LlmToolCall("early", "open_card", JsonObject()),
+                ),
+                failedCalls = 1,
+            )
+        }
+
+    @Test fun `repeated early calls cannot execute until their schema is advertised`() =
+        runBlockingWithTimeout {
+            assertUnadvertisedBatch(
+                listOf(
+                    LlmToolCall("early1", "open_card", JsonObject()),
+                    LlmToolCall("early2", "open_card", JsonObject()),
+                ),
+                failedCalls = 2,
+            )
+        }
+
+    private suspend fun assertUnadvertisedBatch(
+        batch: List<LlmToolCall>,
+        failedCalls: Int,
+    ) {
         val requests = mutableListOf<CompletionRequest>()
-        val script = ArrayDeque(listOf(
-            Completion("", toolCalls = listOf(LlmToolCall("1", SEARCH_TOOLS, args("""{"query":"open a card"}"""))), finishReason = FinishReason.TOOL_CALLS),
-            Completion("", toolCalls = listOf(LlmToolCall("2", "open_card", JsonObject()), LlmToolCall("3", "show_card", JsonObject())),
-                finishReason = FinishReason.TOOL_CALLS),
-            Completion("Done."),
-        ))
-        val events = mutableListOf<ToolCallEvent>()
-        val result = ToolChatRunner({ requests += it; script.removeFirst() }, registry.select("read_file"), registry = registry)
-            .run(listOf(LlmMessage.user("Show it"))) { events += it }
-
-        assertEquals("Done.", result.reply)
-        assertEquals(listOf(
-            listOf("read_file", SEARCH_TOOLS),
-            listOf("read_file", SEARCH_TOOLS, "open_card", "show_card"),
-            listOf("read_file", SEARCH_TOOLS, "open_card", "show_card"),
-        ), requests.map { request -> request.tools.map { it.name } })
-        assertEquals(listOf("open_card ran", "show_card ran"), events.filterNot { it.failed }.drop(1).map { it.result })
-
-        // A call to a registered tool the turn has not loaded fails once, then works with its schema advertised.
-        val early = ArrayDeque(listOf(
-            Completion("", toolCalls = listOf(LlmToolCall("1", "show_card", JsonObject())), finishReason = FinishReason.TOOL_CALLS),
-            Completion("", toolCalls = listOf(LlmToolCall("2", "show_card", JsonObject())), finishReason = FinishReason.TOOL_CALLS),
-            Completion("Done."),
-        ))
-        val calls = mutableListOf<ToolCallEvent>()
-        requests.clear()
-        ToolChatRunner({ requests += it; early.removeFirst() }, emptyList(), registry = registry).run(listOf(LlmMessage.user("Hi"))) { calls += it }
-        assertTrue(calls[0].failed && "It is loaded now" in calls[0].result)
-        assertEquals("show_card ran", calls[1].result)
-        assertEquals(listOf(SEARCH_TOOLS, "show_card"), requests[1].tools.map { it.name })
-    }
-
-    @Test fun `tools loaded by search cannot execute in the same batch`() = runBlockingWithTimeout {
-        assertUnadvertisedBatch(listOf(
-            LlmToolCall("search", SEARCH_TOOLS, args("""{"query":"open_card"}""")),
-            LlmToolCall("early", "open_card", JsonObject()),
-        ), failedCalls = 1)
-    }
-
-    @Test fun `repeated early calls cannot execute until their schema is advertised`() = runBlockingWithTimeout {
-        assertUnadvertisedBatch(listOf(
-            LlmToolCall("early1", "open_card", JsonObject()),
-            LlmToolCall("early2", "open_card", JsonObject()),
-        ), failedCalls = 2)
-    }
-
-    private suspend fun assertUnadvertisedBatch(batch: List<LlmToolCall>, failedCalls: Int) {
-        val requests = mutableListOf<CompletionRequest>()
-        val script = ArrayDeque(listOf(
-            Completion("", toolCalls = batch, finishReason = FinishReason.TOOL_CALLS),
-            Completion("", toolCalls = listOf(LlmToolCall("retry", "open_card", JsonObject())), finishReason = FinishReason.TOOL_CALLS),
-            Completion("Done."),
-        ))
+        val script =
+            ArrayDeque(
+                listOf(
+                    Completion("", toolCalls = batch, finishReason = FinishReason.TOOL_CALLS),
+                    Completion(
+                        "",
+                        toolCalls = listOf(LlmToolCall("retry", "open_card", JsonObject())),
+                        finishReason = FinishReason.TOOL_CALLS,
+                    ),
+                    Completion("Done."),
+                ),
+            )
         val events = mutableListOf<ToolCallEvent>()
         ToolChatRunner({ request ->
             requests += request

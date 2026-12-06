@@ -21,6 +21,7 @@ internal class ChangeTopicHierarchyPanel(
 ) : HierarchyColumnsPanel(availableWidth, zoom, vocabulary) {
     val outline = state.outline(card)
     private val summaries = card.summaries
+
     /** Topic summaries, else the summary of exactly a topic's files, by reading identity; see [topicReadingSummaries]. */
     private val reading = card.reading
     private val wordWeights = SummaryWordWeights(reading)
@@ -28,10 +29,12 @@ internal class ChangeTopicHierarchyPanel(
     private val active = outline.nodes.firstOrNull(state::isSelected)?.let { it.first..it.last }
     private val trace = state.tracing?.trace
     private val marks = traceMarks(reading.tree, trace)
+
     /** The first match of each related node, by identity; a trace's related list is recomputed on every read. */
-    private val relatedMatches: Map<String, SummaryMatch> = HashMap<String, SummaryMatch>().also { found ->
-        trace?.related?.forEach { found.putIfAbsent(it.identity, it) }
-    }
+    private val relatedMatches: Map<String, SummaryMatch> =
+        HashMap<String, SummaryMatch>().also { found ->
+            trace?.related?.forEach { found.putIfAbsent(it.identity, it) }
+        }
 
     init {
         // A page grows by show more, and starts over with the level or the searches; a jump to a traced entry extends it.
@@ -46,13 +49,19 @@ internal class ChangeTopicHierarchyPanel(
     /** The cards placed before [target] in reading order, or null when it is hidden by a fold or the search. */
     private fun cardsBefore(target: String): Int? {
         var count = 0
+
         fun walk(entries: List<TopicEntry>): Boolean {
-            for (entry in entries) when (entry) {
-                is TopicEntry.File -> { if ("file:${outline.files[entry.index].path}" == target) return true; count++ }
-                is TopicEntry.Topic -> {
-                    if (ChangeTopicsViewState.identity(entry.node) == target) return true
-                    count++
-                    if (!state.isCollapsed(entry.node) && walk(outline.children(entry.node))) return true
+            for (entry in entries) {
+                when (entry) {
+                    is TopicEntry.File -> {
+                        if ("file:${outline.files[entry.index].path}" == target) return true
+                        count++
+                    }
+                    is TopicEntry.Topic -> {
+                        if (ChangeTopicsViewState.identity(entry.node) == target) return true
+                        count++
+                        if (!state.isCollapsed(entry.node) && walk(outline.children(entry.node))) return true
+                    }
                 }
             }
             return false
@@ -77,8 +86,18 @@ internal class ChangeTopicHierarchyPanel(
                 }
                 childY += fileRow(index, 1, childY, null) + gap
             }
-            val placeholder = branchCard("topic:pending", "Awaiting topic", null, 0, pending.count(), active = false,
-                tooltip = "Run /topics to classify these files", toggle = null, placeholder = true)
+            val placeholder =
+                branchCard(
+                    "topic:pending",
+                    "Awaiting topic",
+                    null,
+                    0,
+                    pending.count(),
+                    active = false,
+                    tooltip = "Run /topics to classify these files",
+                    toggle = null,
+                    placeholder = true,
+                )
             preview(placeholder, pending.map { outline.files[it] })
             val height = maxOf(childY - gap - y, placeholder.preferredSize.height)
             add(placeholder.apply { setBounds(0, y, cardWidth, height) })
@@ -88,7 +107,12 @@ internal class ChangeTopicHierarchyPanel(
     }
 
     /** Lays out [entries] one under another from row [y], stopping at the row cap, and returns the row after the last one. */
-    private fun placeEntries(entries: List<TopicEntry>, column: Int, y: Int, topLevel: String?): Int {
+    private fun placeEntries(
+        entries: List<TopicEntry>,
+        column: Int,
+        y: Int,
+        topLevel: String?,
+    ): Int {
         val gap = scaled(ROW_GAP)
         var next = y
         for ((index, entry) in entries.withIndex()) {
@@ -102,36 +126,72 @@ internal class ChangeTopicHierarchyPanel(
     }
 
     /** Lays out [entry] with its top-left at column [column] and row [y], and returns its height. */
-    private fun place(entry: TopicEntry, column: Int, y: Int, topLevel: String? = null): Int = when (entry) {
-        is TopicEntry.File -> fileRow(entry.index, column, y, topLevel)
-        is TopicEntry.Topic -> topicNode(entry.node, column, y)
-    }
+    private fun place(
+        entry: TopicEntry,
+        column: Int,
+        y: Int,
+        topLevel: String? = null,
+    ): Int =
+        when (entry) {
+            is TopicEntry.File -> fileRow(entry.index, column, y, topLevel)
+            is TopicEntry.Topic -> topicNode(entry.node, column, y)
+        }
 
-    private fun topicNode(node: TopicNode, column: Int, y: Int): Int {
+    private fun topicNode(
+        node: TopicNode,
+        column: Int,
+        y: Int,
+    ): Int {
         val collapsed = state.isCollapsed(node)
         val identity = ChangeTopicsViewState.identity(node)
-        val toggle = toggle("toggle:${node.level}:${node.identity}", collapsed, "Show sub-topics and files", "Fold sub-topics and files") {
-            state.toggle(node); actions.refresh()
-        }
+        val toggle =
+            toggle("toggle:${node.level}:${node.identity}", collapsed, "Show sub-topics and files", "Fold sub-topics and files") {
+                state.toggle(node)
+                actions.refresh()
+            }
         rowsPlaced++
         val mark = marks[identity]
-        val component = branchCard("topic:${node.level}:${node.identity}", node.name, node.path.first(), column, node.size,
-            state.isSelected(node), node.fullPath, toggle, mark = mark, badge = badge(identity),
-            review = readingIds[identity]?.let { actions.review?.control(reading.tree[it], summaryFont()) }) { state.select(node); actions.refresh() }
-        val height = if (collapsed) {
-            val summary = readingIds[identity]?.let(reading::text)
-            val note = note("summary:${node.level}:${node.identity}", summary ?: fileNames(node), summary != null, column + 1, y, mark, weights(identity))
-            readingIds[identity]?.let { actions.review?.decorate(note, reading.tree[it]) }
-            summary?.let { installWordTracing(note, identity, it, state, actions.trace) }
-            preview(note, (node.first..node.last).map { outline.files[it] })
-            actions.installEntryMenu(note, identity)
-            maxOf(component.preferredSize.height, note.preferredSize.height)
-        } else {
-            val gap = scaled(ROW_GAP)
-            var childY = y
-            childY = placeEntries(outline.children(node), column + 1, childY, node.path.first())
-            maxOf(childY - gap - y, component.preferredSize.height)
-        }
+        val component =
+            branchCard(
+                "topic:${node.level}:${node.identity}",
+                node.name,
+                node.path.first(),
+                column,
+                node.size,
+                state.isSelected(node),
+                node.fullPath,
+                toggle,
+                mark = mark,
+                badge = badge(identity),
+                review = readingIds[identity]?.let { actions.review?.control(reading.tree[it], summaryFont()) },
+            ) {
+                state.select(node)
+                actions.refresh()
+            }
+        val height =
+            if (collapsed) {
+                val summary = readingIds[identity]?.let(reading::text)
+                val note =
+                    note(
+                        "summary:${node.level}:${node.identity}",
+                        summary ?: fileNames(node),
+                        summary != null,
+                        column + 1,
+                        y,
+                        mark,
+                        weights(identity),
+                    )
+                readingIds[identity]?.let { actions.review?.decorate(note, reading.tree[it]) }
+                summary?.let { installWordTracing(note, identity, it, state, actions.trace) }
+                preview(note, (node.first..node.last).map { outline.files[it] })
+                actions.installEntryMenu(note, identity)
+                maxOf(component.preferredSize.height, note.preferredSize.height)
+            } else {
+                val gap = scaled(ROW_GAP)
+                var childY = y
+                childY = placeEntries(outline.children(node), column + 1, childY, node.path.first())
+                maxOf(childY - gap - y, component.preferredSize.height)
+            }
         preview(component, (node.first..node.last).map { outline.files[it] })
         actions.installEntryMenu(component, identity)
         add(component.apply { setBounds(column * step, y, cardWidth, height) })
@@ -139,17 +199,31 @@ internal class ChangeTopicHierarchyPanel(
         return height
     }
 
-    private fun fileRow(index: Int, column: Int, y: Int, topLevel: String?): Int {
+    private fun fileRow(
+        index: Int,
+        column: Int,
+        y: Int,
+        topLevel: String?,
+    ): Int {
         val file = outline.files[index]
         rowsPlaced++
         val identity = "file:${file.path}"
         val node = summaries.tree.scopeNode(file.path, SummaryKind.FILE)
         val summary = summaries.fileTexts[file.path] ?: readingIds[identity]?.let(reading::text)
         val mark = marks[identity]
-        val leaf = fileCard(file, file.path.substringAfterLast('/'), topLevel, column, active?.contains(index) == true,
-            { node?.let(actions.openNode) ?: actions.openFile(file.path) },
-            actions.showNode?.let { show -> { node?.let(show) ?: actions.showDiffCard(file.path) } }, mark, badge(identity),
-            review = readingIds[identity]?.let { actions.review?.control(reading.tree[it], summaryFont()) })
+        val leaf =
+            fileCard(
+                file,
+                file.path.substringAfterLast('/'),
+                topLevel,
+                column,
+                active?.contains(index) == true,
+                { node?.let(actions.openNode) ?: actions.openFile(file.path) },
+                actions.showNode?.let { show -> { node?.let(show) ?: actions.showDiffCard(file.path) } },
+                mark,
+                badge(identity),
+                review = readingIds[identity]?.let { actions.review?.control(reading.tree[it], summaryFont()) },
+            )
         val note = note("summary:${file.path}", summary ?: "No summary yet", summary != null, column + 1, y, mark, weights(identity))
         readingIds[identity]?.let { actions.review?.decorate(note, reading.tree[it]) }
         if (summary != null) installWordTracing(note, identity, summary, state, actions.trace)
@@ -166,7 +240,10 @@ internal class ChangeTopicHierarchyPanel(
     private fun weights(identity: String): Map<String, Double> =
         if (state.tagsCloud) readingIds[identity]?.let { wordWeights[it] }.orEmpty() else emptyMap()
 
-    private fun showMore() { state.showMoreRows(); actions.refresh() }
+    private fun showMore() {
+        state.showMoreRows()
+        actions.refresh()
+    }
 
     private fun badge(identity: String): String? = relatedMatches[identity]?.let { matchBadge(it, requireNotNull(trace)) }
 

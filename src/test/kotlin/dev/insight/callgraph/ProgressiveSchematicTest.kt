@@ -11,10 +11,10 @@ import dev.insight.graph.CallGraphEdge
 import dev.insight.graph.CallGraphResult
 import dev.insight.graph.RelationKind
 import dev.insight.graph.hierarchy
+import dev.insight.testing.runBlockingWithTimeout
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import dev.insight.testing.runBlockingWithTimeout
 
 class ProgressiveSchematicTest : LightJavaCodeInsightFixtureTestCase() {
     private fun <T> background(block: suspend () -> T): T {
@@ -27,27 +27,35 @@ class ProgressiveSchematicTest : LightJavaCodeInsightFixtureTestCase() {
         }
     }
 
-    private fun merge(previous: CallGraphResult, branch: CallGraphResult) =
-        mergeSchematicResults(previous, branch) { result, node ->
-            Triple(node.filePath, result.pointers[node.id]?.element?.textOffset, node.kind) to node.unresolved
-        }
+    private fun merge(
+        previous: CallGraphResult,
+        branch: CallGraphResult,
+    ) = mergeSchematicResults(previous, branch) { result, node ->
+        Triple(node.filePath, result.pointers[node.id]?.element?.textOffset, node.kind) to node.unresolved
+    }
 
-    private fun CallGraphResult.symbol(name: String) = graph.nodes.singleOrNull {
-        (pointers[it.id]?.element as? PsiNamedElement)?.name == name
-    } ?: error("No unique symbol '$name' among ${graph.nodes.map { it.name }}")
+    private fun CallGraphResult.symbol(name: String) =
+        graph.nodes.singleOrNull {
+            (pointers[it.id]?.element as? PsiNamedElement)?.name == name
+        } ?: error("No unique symbol '$name' among ${graph.nodes.map { it.name }}")
+
     private fun CallGraphResult.element(name: String): PsiElement = pointers[symbol(name).id]!!.element!!
 
     fun testOpeningReadsOnlySelectedFileWithoutResolvingFoldedBodies() {
         myFixture.addFileToProject(".stryker-tmp/sandbox/Noise.java", "class Noise { void noise() { missing(); } }")
         myFixture.addFileToProject("Helper.java", "class Helper { static void work() { missing(); } }")
-        val file = myFixture.configureByText("Selected.java", """
-            class Selected {
-                void entry() {
-                    Helper.work();
+        val file =
+            myFixture.configureByText(
+                "Selected.java",
+                """
+                class Selected {
+                    void entry() {
+                        Helper.work();
+                    }
+                    void unused() { missing(); }
                 }
-                void unused() { missing(); }
-            }
-        """.trimIndent())
+                """.trimIndent(),
+            )
         val initial = ProjectGraphAnalyzer.buildScope(project, file, declarationsOnly = true)
         assertTrue(initial.occurrences.isEmpty())
         assertTrue(initial.graph.edges.all { it.kind == RelationKind.CONTAINS })
@@ -57,37 +65,62 @@ class ProgressiveSchematicTest : LightJavaCodeInsightFixtureTestCase() {
         assertTrue(opened.occurrences.isEmpty())
         assertFalse(opened.graph.nodes.any { it.name in listOf("Noise", "Helper") })
         val reading = SchematicBuilder.build(opened, opened.graph.hierarchy(), emptyMap(), opened.symbol("Selected.java").id)!!
-        assertEquals(listOf("entry", "unused"), reading.targets.map { opened.graph.nodes[it].name.substringBefore('(') })
+        assertEquals(
+            listOf("entry", "unused"),
+            reading.targets.map {
+                opened.graph.nodes[it]
+                    .name
+                    .substringBefore('(')
+            },
+        )
     }
 
     fun testIndexedUsagesDiscoverOtherFilesWithoutResolvingTheirBodies() {
         val file = myFixture.configureByText("Api.java", "class Api { static void work() {} static void unused() {} }")
-        myFixture.addFileToProject("Client.java", """
+        myFixture.addFileToProject(
+            "Client.java",
+            """
             class Client {
                 Runnable callback = Api::work;
                 void run() { Api.work(); Api.work(); hidden(); }
                 void hidden() { missing(); }
             }
-        """.trimIndent())
+            """.trimIndent(),
+        )
         val exploration = background { ProgressiveSchematic.open(project, file.virtualFile) }!!
         val initial = exploration.result
         val work = initial.symbol("work").id
         val found = background { exploration.findUsages(work) }
-        assertEquals(initial.graph.nodes, found.result.graph.nodes.take(initial.graph.nodes.size))
+        assertEquals(
+            initial.graph.nodes,
+            found.result.graph.nodes
+                .take(initial.graph.nodes.size),
+        )
         assertSame(found.result, exploration.result)
         assertFalse(found.truncated)
         assertEquals(3, found.usages.size)
         assertEquals(2, found.usages.count { it.kind == RelationKind.CALL })
         assertEquals(1, found.usages.count { it.kind == RelationKind.REFERENCE })
-        assertEquals(setOf("callback", "run"), found.usages.map {
-            (found.result.pointers[it.owner]!!.element as PsiNamedElement).name
-        }.toSet())
+        assertEquals(
+            setOf("callback", "run"),
+            found.usages
+                .map {
+                    (found.result.pointers[it.owner]!!.element as PsiNamedElement).name
+                }.toSet(),
+        )
         assertTrue("Search must leave bodies folded", found.result.occurrences.isEmpty())
-        assertFalse(found.result.graph.nodes.any { it.unresolved })
+        assertFalse(
+            found.result.graph.nodes
+                .any { it.unresolved },
+        )
         val run = found.result.symbol("run").id
         assertTrue(CallGraphEdge(run, work) in found.result.graph.edges)
         background { exploration.expand(run) }
-        assertEquals(found.result.graph.nodes, exploration.result.graph.nodes.take(found.result.graph.nodes.size))
+        assertEquals(
+            found.result.graph.nodes,
+            exploration.result.graph.nodes
+                .take(found.result.graph.nodes.size),
+        )
         assertTrue(exploration.result.occurrences.any { it.expression == "Api.work" })
         assertFalse(exploration.result.occurrences.any { it.expression == "missing" })
         val repeated = background { exploration.findUsages(work) }
@@ -135,23 +168,35 @@ class ProgressiveSchematicTest : LightJavaCodeInsightFixtureTestCase() {
         assertEquals(1, found.usages.size)
         assertEquals("run", (found.result.pointers[found.usages.single().owner]!!.element as PsiNamedElement).name)
         assertEquals(RelationKind.CALL, found.usages.single().kind)
-        assertTrue(found.usages.single().filePath.endsWith("client.kt"))
+        assertTrue(
+            found.usages
+                .single()
+                .filePath
+                .endsWith("client.kt"),
+        )
     }
 
     fun testFollowingOneBranchKeepsIdsAndDoesNotResolveTargetOrSiblingBodies() {
-        myFixture.addFileToProject("Helper.java", """
+        myFixture.addFileToProject(
+            "Helper.java",
+            """
             class Helper {
                 static void work() { deep(); }
                 static void deep() {}
                 static void unused() { missing(); }
             }
-        """.trimIndent())
-        val file = myFixture.configureByText("Selected.java", """
-            class Selected {
-                void entry() { Helper.work(); }
-                void unused() { missing(); }
-            }
-        """.trimIndent())
+            """.trimIndent(),
+        )
+        val file =
+            myFixture.configureByText(
+                "Selected.java",
+                """
+                class Selected {
+                    void entry() { Helper.work(); }
+                    void unused() { missing(); }
+                }
+                """.trimIndent(),
+            )
         val initial = ProjectGraphAnalyzer.buildScope(project, file, declarationsOnly = true)
         val branch = ProjectGraphAnalyzer.buildScope(project, initial.element("entry"))
         val followed = merge(initial, branch)
@@ -161,7 +206,13 @@ class ProgressiveSchematicTest : LightJavaCodeInsightFixtureTestCase() {
         val entry = followed.symbol("entry").id
         val work = followed.symbol("work").id
         assertTrue(CallGraphEdge(entry, work) in followed.graph.edges)
-        assertEquals(work, followed.occurrences.single().targets.single())
+        assertEquals(
+            work,
+            followed.occurrences
+                .single()
+                .targets
+                .single(),
+        )
 
         val next = merge(followed, ProjectGraphAnalyzer.buildScope(project, followed.element("work")))
         assertEquals(followed.graph.nodes, next.graph.nodes.take(followed.graph.nodes.size))
@@ -179,14 +230,18 @@ class ProgressiveSchematicTest : LightJavaCodeInsightFixtureTestCase() {
     }
 
     fun testJavaScriptArrowFunctionsAndCallbacksResolveOnlyInTheOpenedBranch() {
-        val file = myFixture.configureByText("controller.jsx", """
-            const leaf = () => {};
-            const entry = () => {
-                [1].forEach(() => leaf());
-                function nested() { missingNested(); }
-            };
-            const unused = () => { missingSibling(); };
-        """.trimIndent())
+        val file =
+            myFixture.configureByText(
+                "controller.jsx",
+                """
+                const leaf = () => {};
+                const entry = () => {
+                    [1].forEach(() => leaf());
+                    function nested() { missingNested(); }
+                };
+                const unused = () => { missingSibling(); };
+                """.trimIndent(),
+            )
         val initial = ProjectGraphAnalyzer.buildScope(project, file, declarationsOnly = true)
         val root = ProjectGraphAnalyzer.buildScope(project, file)
         assertTrue(root.occurrences.isEmpty())
@@ -201,8 +256,11 @@ class ProgressiveSchematicTest : LightJavaCodeInsightFixtureTestCase() {
     fun testChatReadsNewDiscoveriesAndOnlyLoadsExplicitlyInspectedScopes() {
         val file = myFixture.configureByText("Selected.java", "class Selected { void entry() { next(); } void next() {} }")
         var result = ProjectGraphAnalyzer.buildScope(project, file, declarationsOnly = true)
-        val chat = ExploredGraph({ liftCalls(result.graph) to result.occurrences },
-            expand = { id -> result = merge(result, ProjectGraphAnalyzer.buildScope(project, result.pointers[id]!!.element!!)) })
+        val chat =
+            ExploredGraph(
+                { liftCalls(result.graph) to result.occurrences },
+                expand = { id -> result = merge(result, ProjectGraphAnalyzer.buildScope(project, result.pointers[id]!!.element!!)) },
+            )
         val entry = result.symbol("entry").id
         assertTrue(chat.callees(entry).isEmpty())
         runBlockingWithTimeout { chat.load(entry) }
@@ -214,21 +272,32 @@ class ProgressiveSchematicTest : LightJavaCodeInsightFixtureTestCase() {
         myFixture.addFileToProject("Request.java", "class Request {}")
         myFixture.addFileToProject("Response.java", "class Response {}")
         myFixture.addFileToProject("Hidden.java", "class Hidden { static void work() {} }")
-        val file = myFixture.configureByText("Api.java", """
-            class Api {
-                Response run(Request request) {
-                    Hidden.work();
-                    return null;
+        val file =
+            myFixture.configureByText(
+                "Api.java",
+                """
+                class Api {
+                    Response run(Request request) {
+                        Hidden.work();
+                        return null;
+                    }
                 }
-            }
-        """.trimIndent())
+                """.trimIndent(),
+            )
         val initial = ProjectGraphAnalyzer.buildScope(project, file, declarationsOnly = true)
         for (scope in listOf(file, initial.element("Api"))) {
             val result = ProjectGraphAnalyzer.buildScope(project, scope)
-            val id = result.graph.nodes.single { result.pointers[it.id]?.element == scope }.id
+            val id =
+                result.graph.nodes
+                    .single { result.pointers[it.id]?.element == scope }
+                    .id
             val reading = SchematicBuilder.build(result, result.graph.hierarchy(), emptyMap(), id)!!
             val row = reading.rows.filterIsInstance<BlockRow>().single { it.declared == result.symbol("run").id }
-            val references = row.links.filter { it.reference }.flatMap { it.targets }.toSet()
+            val references =
+                row.links
+                    .filter { it.reference }
+                    .flatMap { it.targets }
+                    .toSet()
             assertEquals(setOf(result.symbol("Request").id, result.symbol("Response").id), references)
             assertTrue(result.occurrences.isEmpty())
             assertFalse(result.graph.nodes.any { it.name == "Hidden" })
@@ -239,23 +308,31 @@ class ProgressiveSchematicTest : LightJavaCodeInsightFixtureTestCase() {
         myFixture.addFileToProject("Request.java", "class Request {}")
         myFixture.addFileToProject("Response.java", "class Response {}")
         myFixture.addFileToProject("Store.java", "class Store { static void save(Request request) {} }")
-        val file = myFixture.configureByText("Api.java", """
-            class Api<T> {
-                Response run(
-                        Request request,
-                        T extra) {
-                    Request copy = request;
-                    Store.save(copy);
-                    return null;
+        val file =
+            myFixture.configureByText(
+                "Api.java",
+                """
+                class Api<T> {
+                    Response run(
+                            Request request,
+                            T extra) {
+                        Request copy = request;
+                        Store.save(copy);
+                        return null;
+                    }
                 }
-            }
-        """.trimIndent())
+                """.trimIndent(),
+            )
         val exploration = background { ProgressiveSchematic.open(project, file.virtualFile) }!!
-        val root = exploration.result.graph.nodes.single { it.kind == dev.insight.graph.SymbolKind.FILE }.id
+        val root =
+            exploration.result.graph.nodes
+                .single { it.kind == dev.insight.graph.SymbolKind.FILE }
+                .id
         assertTrue("A folded reading has no mentions", background { exploration.schematic(root) }!!.mentions.isEmpty())
 
         val reading = background { exploration.schematic(root, whole = true) }!!
         val result = exploration.result
+
         fun name(id: Int) = (result.pointers[id]?.element as? PsiNamedElement)?.name
         val byLine = reading.mentions.groupBy({ it.line }, { name(it.target) }).mapValues { it.value.toSet() }
         assertEquals(setOf("Request", "request"), byLine[2])
@@ -267,35 +344,48 @@ class ProgressiveSchematicTest : LightJavaCodeInsightFixtureTestCase() {
     }
 
     fun testGoBindingReadsMultilineInitializerAndParameterType() {
-        val file = myFixture.configureByText("main.go", """
-            package main
-            type Config struct {}
-            func build(config Config) Config { return config }
-            func run(config Config) {
-                routes := build(
-                    config,
-                )
-                _ = routes
-            }
-        """.trimIndent())
+        val file =
+            myFixture.configureByText(
+                "main.go",
+                """
+                package main
+                type Config struct {}
+                func build(config Config) Config { return config }
+                func run(config Config) {
+                    routes := build(
+                        config,
+                    )
+                    _ = routes
+                }
+                """.trimIndent(),
+            )
         assertBindingInitializer(file, "routes", "build", "config,")
     }
 
     fun testRustBindingReadsMultilineInitializerAndParameterType() {
-        val file = myFixture.configureByText("main.rs", """
-            struct Config {}
-            fn build(config: Config) -> Config { config }
-            fn run(config: Config) {
-                let routes = build(
-                    config,
-                );
-                consume(routes);
-            }
-        """.trimIndent())
+        val file =
+            myFixture.configureByText(
+                "main.rs",
+                """
+                struct Config {}
+                fn build(config: Config) -> Config { config }
+                fn run(config: Config) {
+                    let routes = build(
+                        config,
+                    );
+                    consume(routes);
+                }
+                """.trimIndent(),
+            )
         assertBindingInitializer(file, "routes", "build", "config,")
     }
 
-    private fun assertBindingInitializer(file: com.intellij.psi.PsiFile, binding: String, factory: String, argument: String) {
+    private fun assertBindingInitializer(
+        file: com.intellij.psi.PsiFile,
+        binding: String,
+        factory: String,
+        argument: String,
+    ) {
         val exploration = background { ProgressiveSchematic.open(project, file.virtualFile) }!!
         val id = exploration.result.symbol(binding).id
         val reading = background { exploration.schematic(id, whole = true) }!!
@@ -309,15 +399,25 @@ class ProgressiveSchematicTest : LightJavaCodeInsightFixtureTestCase() {
         assertTrue(target!!.targets.contains(factoryId))
         val next = background { exploration.schematic(factoryId, whole = true) }!!
         assertTrue(next.lines.any { factory in it })
-        val parameter = exploration.result.graph.nodes.single {
-            it.kind == dev.insight.graph.SymbolKind.PARAMETER && it.name == "config" &&
-                exploration.result.pointers[it.id]?.element?.parent?.text?.contains("config") == true &&
-                it.id in reading.mentions.map { mention -> mention.target }
-        }
+        val parameter =
+            exploration.result.graph.nodes.single {
+                it.kind == dev.insight.graph.SymbolKind.PARAMETER &&
+                    it.name == "config" &&
+                    exploration.result.pointers[it.id]
+                        ?.element
+                        ?.parent
+                        ?.text
+                        ?.contains("config") == true &&
+                    it.id in reading.mentions.map { mention -> mention.target }
+            }
         val parameterReading = background { exploration.schematic(parameter.id, whole = true) }!!
-        assertTrue("The parameter's type should stay clickable", parameterReading.mentions.any {
-            exploration.result.graph.nodes[it.target].name == "Config"
-        })
+        assertTrue(
+            "The parameter's type should stay clickable",
+            parameterReading.mentions.any {
+                exploration.result.graph.nodes[it.target]
+                    .name == "Config"
+            },
+        )
     }
 
     fun testNewlyDiscoveredBoundaryFilesAreTrackedAfterExpansion() {
@@ -325,6 +425,7 @@ class ProgressiveSchematicTest : LightJavaCodeInsightFixtureTestCase() {
         val file = myFixture.configureByText("Selected.java", "class Selected { void entry() { Helper.work(); } }")
         val exploration = background { ProgressiveSchematic.open(project, file.virtualFile) }!!
         val document = PsiDocumentManager.getInstance(project).getDocument(helper)!!
+
         fun editHelper() {
             WriteCommandAction.runWriteCommandAction(project) {
                 document.insertString(document.textLength, "\n// edited")
@@ -401,12 +502,18 @@ class ProgressiveSchematicTest : LightJavaCodeInsightFixtureTestCase() {
     }
 
     fun testMethodUsageSearchIncludesChildOverridesInJava() {
-        val parentFile = myFixture.configureByText("Parent.java", """
-            class Parent {
-                void work() {}
-            }
-        """.trimIndent())
-        myFixture.addFileToProject("Child.java", """
+        val parentFile =
+            myFixture.configureByText(
+                "Parent.java",
+                """
+                class Parent {
+                    void work() {}
+                }
+                """.trimIndent(),
+            )
+        myFixture.addFileToProject(
+            "Child.java",
+            """
             class Child extends Parent {
                 @Override
                 void work() {}
@@ -415,8 +522,11 @@ class ProgressiveSchematicTest : LightJavaCodeInsightFixtureTestCase() {
                 @Override
                 void work() {}
             }
-        """.trimIndent())
-        myFixture.addFileToProject("Client.java", """
+            """.trimIndent(),
+        )
+        myFixture.addFileToProject(
+            "Client.java",
+            """
             class Client {
                 interface Callback { void invoke(); }
                 Callback callback = new Child()::work;
@@ -425,7 +535,8 @@ class ProgressiveSchematicTest : LightJavaCodeInsightFixtureTestCase() {
                     grandChild.work();
                 }
             }
-        """.trimIndent())
+            """.trimIndent(),
+        )
         val exploration = background { ProgressiveSchematic.open(project, parentFile.virtualFile) }!!
         val parentWork = exploration.result.symbol("work").id
         val found = background { exploration.findUsages(parentWork) }
@@ -433,9 +544,13 @@ class ProgressiveSchematicTest : LightJavaCodeInsightFixtureTestCase() {
         assertEquals(3, found.usages.size)
         assertEquals(2, found.usages.count { it.kind == RelationKind.CALL })
         assertEquals(1, found.usages.count { it.kind == RelationKind.REFERENCE })
-        assertEquals(setOf("callback", "run"), found.usages.map {
-            (found.result.pointers[it.owner]!!.element as PsiNamedElement).name
-        }.toSet())
+        assertEquals(
+            setOf("callback", "run"),
+            found.usages
+                .map {
+                    (found.result.pointers[it.owner]!!.element as PsiNamedElement).name
+                }.toSet(),
+        )
         val run = found.result.symbol("run").id
         assertTrue(CallGraphEdge(run, parentWork) in found.result.graph.edges)
 
@@ -450,19 +565,26 @@ class ProgressiveSchematicTest : LightJavaCodeInsightFixtureTestCase() {
     }
 
     fun testMethodUsageSearchIncludesChildOverridesInKotlin() {
-        val parentFile = myFixture.configureByText("Parent.kt", """
-            open class Parent {
-                open fun work() {}
-            }
-        """.trimIndent())
-        myFixture.addFileToProject("Child.kt", """
+        val parentFile =
+            myFixture.configureByText(
+                "Parent.kt",
+                """
+                open class Parent {
+                    open fun work() {}
+                }
+                """.trimIndent(),
+            )
+        myFixture.addFileToProject(
+            "Child.kt",
+            """
             class Child : Parent() {
                 override fun work() {}
             }
             fun run(child: Child) {
                 child.work()
             }
-        """.trimIndent())
+            """.trimIndent(),
+        )
         val exploration = background { ProgressiveSchematic.open(project, parentFile.virtualFile) }!!
         val parentWork = exploration.result.symbol("work").id
         val found = background { exploration.findUsages(parentWork) }
@@ -472,12 +594,18 @@ class ProgressiveSchematicTest : LightJavaCodeInsightFixtureTestCase() {
     }
 
     fun testMethodUsageSearchIncludesChildOverridesInPython() {
-        val parentFile = myFixture.configureByText("parent.py", """
-            class Parent:
-                def work(self):
-                    pass
-        """.trimIndent())
-        myFixture.addFileToProject("child.py", """
+        val parentFile =
+            myFixture.configureByText(
+                "parent.py",
+                """
+                class Parent:
+                    def work(self):
+                        pass
+                """.trimIndent(),
+            )
+        myFixture.addFileToProject(
+            "child.py",
+            """
             from parent import Parent
 
             class Child(Parent):
@@ -486,7 +614,8 @@ class ProgressiveSchematicTest : LightJavaCodeInsightFixtureTestCase() {
 
             def run():
                 Child().work()
-        """.trimIndent())
+            """.trimIndent(),
+        )
         val exploration = background { ProgressiveSchematic.open(project, parentFile.virtualFile) }!!
         val parentWork = exploration.result.symbol("work").id
         val found = background { exploration.findUsages(parentWork) }
@@ -496,12 +625,18 @@ class ProgressiveSchematicTest : LightJavaCodeInsightFixtureTestCase() {
     }
 
     fun testMethodUsageSearchIncludesChildOverridesInTypeScript() {
-        val parentFile = myFixture.configureByText("parent.ts", """
-            export class Parent {
-                work() {}
-            }
-        """.trimIndent())
-        myFixture.addFileToProject("child.ts", """
+        val parentFile =
+            myFixture.configureByText(
+                "parent.ts",
+                """
+                export class Parent {
+                    work() {}
+                }
+                """.trimIndent(),
+            )
+        myFixture.addFileToProject(
+            "child.ts",
+            """
             import { Parent } from "./parent";
 
             export class Child extends Parent {
@@ -511,7 +646,8 @@ class ProgressiveSchematicTest : LightJavaCodeInsightFixtureTestCase() {
             export function run() {
                 new Child().work();
             }
-        """.trimIndent())
+            """.trimIndent(),
+        )
         val exploration = background { ProgressiveSchematic.open(project, parentFile.virtualFile) }!!
         val parentWork = exploration.result.symbol("work").id
         val found = background { exploration.findUsages(parentWork) }

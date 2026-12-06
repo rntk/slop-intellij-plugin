@@ -5,12 +5,19 @@ import dev.insight.review.pathWordScopes
 import dev.insight.review.reviewWordTokens
 
 /** Exact totals from the changed lines of the snapshot patches, independent of the displayed words. */
-internal data class ChangedLineCounts(val deleted: Int = 0, val added: Int = 0)
+internal data class ChangedLineCounts(
+    val deleted: Int = 0,
+    val added: Int = 0,
+)
 
 /**
  * Matched and net counts of changed word occurrences. Matching counts can suggest moved code but do not establish it.
  */
-internal data class WordBalance(val removed: Int, val matched: Int, val added: Int) {
+internal data class WordBalance(
+    val removed: Int,
+    val matched: Int,
+    val added: Int,
+) {
     val total get() = removed + matched + added
 
     /** The share of all removed and added words that are matched on the other side. */
@@ -18,7 +25,12 @@ internal data class WordBalance(val removed: Int, val matched: Int, val added: I
 }
 
 /** How often a word occurs in the removed and the added lines of the change, and the files it occurs in. */
-internal data class WordChange(val word: String, val removed: Int, val added: Int, val paths: Set<String>) {
+internal data class WordChange(
+    val word: String,
+    val removed: Int,
+    val added: Int,
+    val paths: Set<String>,
+) {
     val total get() = removed + added
 }
 
@@ -49,8 +61,16 @@ internal data class WordChanges(
 }
 
 /** Counts the words of every `-` and `+` line of the patches, keeping the most frequent [limit]. [checkCanceled] is called between files. */
-internal fun wordChanges(files: List<ReviewFile>, limit: Int = 300, checkCanceled: () -> Unit = {}): WordChanges {
-    data class Count(var removed: Int = 0, var added: Int = 0, val paths: MutableSet<String> = linkedSetOf())
+internal fun wordChanges(
+    files: List<ReviewFile>,
+    limit: Int = 300,
+    checkCanceled: () -> Unit = {},
+): WordChanges {
+    data class Count(
+        var removed: Int = 0,
+        var added: Int = 0,
+        val paths: MutableSet<String> = linkedSetOf(),
+    )
     val counts = hashMapOf<String, Count>()
     var removed = 0
     var added = 0
@@ -67,15 +87,23 @@ internal fun wordChanges(files: List<ReviewFile>, limit: Int = 300, checkCancele
                     if (line[0] == '-') deletedLines++ else addedLines++
                     reviewWordTokens(line, startIndex = 1).forEach { word ->
                         val count = counts.getOrPut(word) { Count() }
-                        if (line[0] == '-') { count.removed++; removed++ } else { count.added++; added++ }
+                        if (line[0] == '-') {
+                            count.removed++
+                            removed++
+                        } else {
+                            count.added++
+                            added++
+                        }
                         count.paths += file.path
                     }
                 }
             }
         }
     }
-    val words = counts.map { (word, count) -> WordChange(word, count.removed, count.added, count.paths) }
-        .sortedWith(compareByDescending<WordChange> { it.total }.thenBy { it.word })
+    val words =
+        counts
+            .map { (word, count) -> WordChange(word, count.removed, count.added, count.paths) }
+            .sortedWith(compareByDescending<WordChange> { it.total }.thenBy { it.word })
     val matched = counts.values.sumOf { minOf(it.removed, it.added) }
     return WordChanges(words.take(limit), removed, added, ChangedLineCounts(deletedLines, addedLines), matched)
 }
@@ -85,21 +113,31 @@ internal fun wordChanges(files: List<ReviewFile>, limit: Int = 300, checkCancele
  * often as declarations gained it. Files without declarations count by their own change. Constructs that did not change are omitted.
  */
 internal fun constructChanges(changes: SemanticChanges): WordChanges {
-    val words = Metric.entries.filter { it.construct }.mapNotNull { metric ->
-        var removed = 0
-        var added = 0
-        val paths = linkedSetOf<String>()
-        fun count(path: String, delta: Int) {
-            if (delta == 0) return
-            if (delta > 0) added += delta else removed -= delta
-            paths += path
-        }
-        changes.files.filter { it.skipped == null }.forEach { file ->
-            if (file.declarations.isEmpty()) count(file.path, file.delta(metric))
-            else file.declarations.forEach { count(it.path, it.delta(metric)) }
-        }
-        WordChange(metric.label, removed, added, paths).takeIf { it.total > 0 }
-    }.sortedWith(compareByDescending<WordChange> { it.total }.thenBy { it.word })
+    val words =
+        Metric.entries
+            .filter { it.construct }
+            .mapNotNull { metric ->
+                var removed = 0
+                var added = 0
+                val paths = linkedSetOf<String>()
+
+                fun count(
+                    path: String,
+                    delta: Int,
+                ) {
+                    if (delta == 0) return
+                    if (delta > 0) added += delta else removed -= delta
+                    paths += path
+                }
+                changes.files.filter { it.skipped == null }.forEach { file ->
+                    if (file.declarations.isEmpty()) {
+                        count(file.path, file.delta(metric))
+                    } else {
+                        file.declarations.forEach { count(it.path, it.delta(metric)) }
+                    }
+                }
+                WordChange(metric.label, removed, added, paths).takeIf { it.total > 0 }
+            }.sortedWith(compareByDescending<WordChange> { it.total }.thenBy { it.word })
     return WordChanges(words, words.sumOf { it.removed }, words.sumOf { it.added })
 }
 

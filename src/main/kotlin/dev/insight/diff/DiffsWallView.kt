@@ -12,11 +12,11 @@ import dev.insight.context.ContextKeys
 import dev.insight.context.ContextOrigin
 import dev.insight.context.ContextSummaryActions
 import dev.insight.context.capturedSourcePick
-import dev.insight.context.reviewDiffPick
 import dev.insight.context.prepareContextPicker
-import dev.insight.review.SummaryKind
+import dev.insight.context.reviewDiffPick
 import dev.insight.review.ReviewSummaryTree
 import dev.insight.review.ReviewVocabulary
+import dev.insight.review.SummaryKind
 import dev.insight.review.ui.EvidenceLine
 import dev.insight.review.ui.LineSide
 import dev.insight.review.ui.LineTrace
@@ -24,10 +24,11 @@ import dev.insight.review.ui.openReportFile
 import dev.insight.review.wall.AddedWallSource
 import dev.insight.review.wall.WALL_LOAD_CHUNK
 import dev.insight.review.wall.WALL_MENU_KEY
+import dev.insight.review.wall.WALL_SKIM_CONTROLS
+import dev.insight.review.wall.WallBlock
 import dev.insight.review.wall.WallCardStore
 import dev.insight.review.wall.WallChatText
 import dev.insight.review.wall.WallChats
-import dev.insight.review.wall.WallBlock
 import dev.insight.review.wall.WallHighlighter
 import dev.insight.review.wall.WallLabels
 import dev.insight.review.wall.WallLine
@@ -35,7 +36,6 @@ import dev.insight.review.wall.WallLinkSupport
 import dev.insight.review.wall.WallReviewSupport
 import dev.insight.review.wall.WallSyntax
 import dev.insight.review.wall.WallView
-import dev.insight.review.wall.WALL_SKIM_CONTROLS
 import dev.insight.review.wall.wallRowSpans
 import dev.insight.review.wall.wallSideExtents
 import dev.insight.review.wall.wallTargetRow
@@ -88,61 +88,88 @@ internal class DiffsWallView(
         summaryTree: (() -> ReviewSummaryTree?)? = null,
         loadChunk: Int = WALL_LOAD_CHUNK,
     ) : this(
-        openDiff, showAllChanges, chats, project, openOnCanvas, openOnWall, reviewDestinations,
-        summaryActions, scope, allFiles, summaryTree, loadChunk, null,
-    )
-    private val store: WallCardStore<ReviewFile> = WallCardStore(
-        isDiffWall = true,
-        addedSourceBadge = "not in diff",
-        buildBlock = ::wallBlock,
-        expandScopeBlock = { file, current, targetLine -> wallExpandDiffBlock(file, current, targetLine) },
-        allFiles = allFiles,
-        project = project,
-        summaryTree = summaryTree,
-        reviewDestinations = reviewDestinations,
-        summaryActions = summaryActions,
-        openOnWall = openOnWall?.let { open -> { srcs, title -> open(srcs.filterIsInstance<ReviewFile>(), title) } },
-        openOnCanvas = openOnCanvas,
-        currentDisplayedBlock = { path -> view.blocks.firstOrNull { it.block.path == path }?.block },
-        onChanged = { view.show(it) },
+        openDiff,
+        showAllChanges,
+        chats,
+        project,
+        openOnCanvas,
+        openOnWall,
+        reviewDestinations,
+        summaryActions,
+        scope,
+        allFiles,
+        summaryTree,
+        loadChunk,
+        null,
     )
 
-    val view: WallView = WallView(
-        DIFFS_WALL_LABELS,
-        openLine = ::openWallTarget,
-        showAll = showAllChanges,
-        chats = chats,
-        highlighter = diffsWallHighlighter(project, store::scopeFileFor, store::addedSourceFor),
-        openOnCanvas = openOnCanvas?.let { open -> { path -> open(path, null) } },
-        onContext = project?.let { p -> { block, line, point -> showContext(p, block, line, point) } },
-        summarize = summaryActions?.let { actions -> { path -> actions.generate(path, SummaryKind.FILE) } },
-        cardWidthScale = 1.2,
-        links = WallLinkSupport(
+    private val store: WallCardStore<ReviewFile> =
+        WallCardStore(
+            isDiffWall = true,
+            addedSourceBadge = "not in diff",
+            buildBlock = ::wallBlock,
+            expandScopeBlock = { file, current, targetLine -> wallExpandDiffBlock(file, current, targetLine) },
+            allFiles = allFiles,
             project = project,
-            coroutineScope = scope,
-            linkHost = store,
-            canSummarize = summaryActions?.let { actions ->
-                { path -> !store.isAddedSource(path) && actions.available(path, SummaryKind.FILE) }
-            },
-            onRemoveBlock = store::removeAdded,
-        ),
-        loadChunk = loadChunk,
-        review = review?.let { r -> r.copy(canReview = { path -> !store.isAddedSource(path) && r.canReview(path) }) },
-    ).also { Disposer.register(this, it) }
+            summaryTree = summaryTree,
+            reviewDestinations = reviewDestinations,
+            summaryActions = summaryActions,
+            openOnWall = openOnWall?.let { open -> { srcs, title -> open(srcs.filterIsInstance<ReviewFile>(), title) } },
+            openOnCanvas = openOnCanvas,
+            currentDisplayedBlock = { path -> view.blocks.firstOrNull { it.block.path == path }?.block },
+            onChanged = { view.show(it) },
+        )
+
+    val view: WallView =
+        WallView(
+            DIFFS_WALL_LABELS,
+            openLine = ::openWallTarget,
+            showAll = showAllChanges,
+            chats = chats,
+            highlighter = diffsWallHighlighter(project, store::scopeFileFor, store::addedSourceFor),
+            openOnCanvas = openOnCanvas?.let { open -> { path -> open(path, null) } },
+            onContext = project?.let { p -> { block, line, point -> showContext(p, block, line, point) } },
+            summarize = summaryActions?.let { actions -> { path -> actions.generate(path, SummaryKind.FILE) } },
+            cardWidthScale = 1.2,
+            links =
+                WallLinkSupport(
+                    project = project,
+                    coroutineScope = scope,
+                    linkHost = store,
+                    canSummarize =
+                        summaryActions?.let { actions ->
+                            { path -> !store.isAddedSource(path) && actions.available(path, SummaryKind.FILE) }
+                        },
+                    onRemoveBlock = store::removeAdded,
+                ),
+            loadChunk = loadChunk,
+            review = review?.let { r -> r.copy(canReview = { path -> !store.isAddedSource(path) && r.canReview(path) }) },
+        ).also { Disposer.register(this, it) }
     val card: JPanel get() = view.card
 
     /** Updates the wall after reviewed marks change in another view. */
     fun syncReviewed() = view.syncReviewed()
 
-    private fun openWallTarget(path: String, line: WallLine?) {
-        store.scopeFileFor(path)?.let { openDiff(it, line); return }
+    private fun openWallTarget(
+        path: String,
+        line: WallLine?,
+    ) {
+        store.scopeFileFor(path)?.let {
+            openDiff(it, line)
+            return
+        }
         val src = store.addedSourceFor(path) ?: return
         val p = project ?: return
         openReportFile(p, src.path, line?.new?.let { it..it }, absolutePath = src.absolutePath)
     }
 
     /** Opens the context picker for a right-click on [block]: the diff scopes at the row, and the whole wall as one change. */
-    private fun showContext(project: Project, block: WallBlock, line: WallLine?, point: RelativePoint) {
+    private fun showContext(
+        project: Project,
+        block: WallBlock,
+        line: WallLine?,
+        point: RelativePoint,
+    ) {
         val file = store.scopeFileFor(block.path)
         if (file != null) {
             val (side, number) = wallLineSide(line)
@@ -150,12 +177,23 @@ internal class DiffsWallView(
             reviewDestinations?.invoke()?.let { data.put(ContextKeys.REVIEW_DESTINATIONS, it) }
             summaryActions?.let { data.put(ContextKeys.SUMMARY_GENERATION, it) }
             val contextFiles = store.contextScopeFiles()
-            openOnWall?.let { open -> data.put(ContextKeys.OPEN_ON_DIFFS_WALL) { context ->
-                val paths = if (context.kind == dev.insight.context.ContextScopeKind.CHANGE) context.files.toSet() else setOf(file.path)
-                val selected = contextFiles.filter { it.path in paths }
-                if (selected.isNotEmpty()) open(selected, context.label)
-            } }
-            openOnCanvas?.let { open -> data.put(ContextKeys.OPEN_ON_CANVAS) { context -> context.path?.let { open(it, context.lines?.first ?: number) } } }
+            openOnWall?.let { open ->
+                data.put(ContextKeys.OPEN_ON_DIFFS_WALL) { context ->
+                    val paths = if (context.kind == dev.insight.context.ContextScopeKind.CHANGE) context.files.toSet() else setOf(file.path)
+                    val selected = contextFiles.filter { it.path in paths }
+                    if (selected.isNotEmpty()) open(selected, context.label)
+                }
+            }
+            openOnCanvas?.let { open ->
+                data.put(ContextKeys.OPEN_ON_CANVAS) { context ->
+                    context.path?.let {
+                        open(
+                            it,
+                            context.lines?.first ?: number,
+                        )
+                    }
+                }
+            }
             walkScope?.let { walk -> data.put(ContextKeys.WALK_SCOPE) { context -> walk(file, context) } }
             prepareContextPicker(project, point.component, point) {
                 reviewDiffPick(project, ContextOrigin.DIFFS_WALL, file, number, side, contextFiles, data)
@@ -171,7 +209,10 @@ internal class DiffsWallView(
         }
     }
 
-    internal fun revealContext(file: ReviewFile, context: CodeContext) {
+    internal fun revealContext(
+        file: ReviewFile,
+        context: CodeContext,
+    ) {
         if (store.scopeFileFor(file.path)?.fingerprint != file.fingerprint || !view.ensurePathLoaded(file.path)) return
         val block = store.blockForPath(file.path) ?: return
         if (context.lines != null && block.hiddenLines > 0) {
@@ -179,7 +220,12 @@ internal class DiffsWallView(
                 store.putExpandedBlock(file.path, expanded)
             }
         }
-        val rows = view.blocks.firstOrNull { it.block.path == file.path }?.block?.lines.orEmpty()
+        val rows =
+            view.blocks
+                .firstOrNull { it.block.path == file.path }
+                ?.block
+                ?.lines
+                .orEmpty()
         view.revealBlock(file.path, wallTargetRow(rows, context.lines, context.side))
     }
 
@@ -215,14 +261,18 @@ internal fun diffsWallHighlighter(
     val added = source(block.path) ?: return@WallHighlighter null
     val last = wallSideExtents(block.lines).second
     if (last == 0) return@WallHighlighter null
-    { WallSyntax.side(project, added.path, added.text, last)?.let { wallRowSpans(block.lines, null, it) } }
+    return@WallHighlighter {
+        WallSyntax.side(project, added.path, added.text, last)?.let { wallRowSpans(block.lines, null, it) }
+    }
 }
 
 /** The words and component names of the Diffs wall. */
-internal val DIFFS_WALL_LABELS = WallLabels(
-    id = "diffs-wall",
-    header = { title, count -> "${ReviewVocabulary.DIFF.wallName} · $title · $count file${if (count == 1) "" else "s"}" },
-    controls = """<html>Drag a block to move it; drag the empty canvas, or middle-drag anywhere, to pan<br>
+internal val DIFFS_WALL_LABELS =
+    WallLabels(
+        id = "diffs-wall",
+        header = { title, count -> "${ReviewVocabulary.DIFF.wallName} · $title · $count file${if (count == 1) "" else "s"}" },
+        controls =
+            """<html>Drag a block to move it; drag the empty canvas, or middle-drag anywhere, to pan<br>
         |Double-click a line, or press Enter on the active block, to open its diff<br>
         |${WALL_MENU_KEY}wheel or $WALL_MENU_KEY= / $WALL_MENU_KEY− zooms, ${WALL_MENU_KEY}0 resets to 100%, F or ${WALL_MENU_KEY}Shift+0 fits the whole wall<br>
         |Arrows, Page Up/Down, Space / Shift+Space and Home/End scroll; Shift scrolls sideways<br>
@@ -236,47 +286,56 @@ internal val DIFFS_WALL_LABELS = WallLabels(
         |Summary in a block's header shows the file's summary above its diff, writing it first when it has none<br>
         |Viewed in a block's header, or V, marks the file viewed or unviewed<br>
         |Chat on a block's right edge unfolds a chat about that file's diff; Esc in it folds it again<br>
-        |Chat about these changes, above the wall, opens a chat about every diff it shows</html>""".trimMargin(),
-    skimControls = WALL_SKIM_CONTROLS.replace(
-        "</html>",
-        "<br>Viewed in a header, or V, marks the file viewed or unviewed<br>Only unviewed above the wall hides viewed files</html>",
-    ),
-    showAll = "Show all changes",
-    canvasChatLink = "Chat about these changes",
-    canvasChatLinkTooltip = "Chat about every diff on the wall",
-    emptyWall = "No changed files in this scope",
-    emptyBlock = "No textual changes",
-    hiddenLines = { count -> "⋯ $count more lines; double-click to open the diff" },
-    expandTooltip = "Show the whole diff (C)",
-    compactTooltip = "Cap the block's height; its diff scrolls inside (C)",
-    bodyTooltip = "Hide this file's summary",
-    summaryTooltip = "Show this file's summary above its diff",
-    chatTabTooltip = "Chat about this file's diff",
-    fileChat = { path ->
-        WallChatText(
-            title = "Chat · ${path.substringAfterLast('/')}",
-            titleTooltip = "Ask about $path's diff; the rest of the change and project files are read when needed",
-            placeholder = "Ask about this diff… (Enter sends)",
-            historyTooltip = "Earlier chats about this file",
-            newChatTooltip = "Start an independent chat about this file; earlier chats stay in the list",
-        )
-    },
-    canvasChat = WallChatText(
-        title = "Chat · all diffs on the wall",
-        titleTooltip = "Ask about every diff on the wall; the rest of the change and project files are read when needed",
-        placeholder = "Ask about these changes… (Enter sends)",
-        historyTooltip = "Earlier chats about the wall's changes",
-        newChatTooltip = "Start an independent chat about the wall's changes; earlier chats stay in the list",
-    ),
-)
+        |Chat about these changes, above the wall, opens a chat about every diff it shows</html>
+            """.trimMargin(),
+        skimControls =
+            WALL_SKIM_CONTROLS.replace(
+                "</html>",
+                "<br>Viewed in a header, or V, marks the file viewed or unviewed<br>Only unviewed above the wall hides viewed files</html>",
+            ),
+        showAll = "Show all changes",
+        canvasChatLink = "Chat about these changes",
+        canvasChatLinkTooltip = "Chat about every diff on the wall",
+        emptyWall = "No changed files in this scope",
+        emptyBlock = "No textual changes",
+        hiddenLines = { count -> "⋯ $count more lines; double-click to open the diff" },
+        expandTooltip = "Show the whole diff (C)",
+        compactTooltip = "Cap the block's height; its diff scrolls inside (C)",
+        bodyTooltip = "Hide this file's summary",
+        summaryTooltip = "Show this file's summary above its diff",
+        chatTabTooltip = "Chat about this file's diff",
+        fileChat = { path ->
+            WallChatText(
+                title = "Chat · ${path.substringAfterLast('/')}",
+                titleTooltip = "Ask about $path's diff; the rest of the change and project files are read when needed",
+                placeholder = "Ask about this diff… (Enter sends)",
+                historyTooltip = "Earlier chats about this file",
+                newChatTooltip = "Start an independent chat about this file; earlier chats stay in the list",
+            )
+        },
+        canvasChat =
+            WallChatText(
+                title = "Chat · all diffs on the wall",
+                titleTooltip = "Ask about every diff on the wall; the rest of the change and project files are read when needed",
+                placeholder = "Ask about these changes… (Enter sends)",
+                historyTooltip = "Earlier chats about the wall's changes",
+                newChatTooltip = "Start an independent chat about the wall's changes; earlier chats stay in the list",
+            ),
+    )
 
 /** Opens [file]'s native diff, at [line] with it highlighted when the line has a number on a side that has text. */
-internal fun openWallDiff(project: Project, file: ReviewFile, line: WallLine?, session: (() -> ReviewDiffSession?)? = null) {
-    val (side, number) = when {
-        line?.new != null -> LineSide.AFTER to line.new
-        line?.old != null -> LineSide.BEFORE to line.old
-        else -> null to 0
-    }
+internal fun openWallDiff(
+    project: Project,
+    file: ReviewFile,
+    line: WallLine?,
+    session: (() -> ReviewDiffSession?)? = null,
+) {
+    val (side, number) =
+        when {
+            line?.new != null -> LineSide.AFTER to line.new
+            line?.old != null -> LineSide.BEFORE to line.old
+            else -> null to 0
+        }
     // Without both sides the native diff shows the patch itself, whose lines are not the file's.
     if (side == null || file.before == null || file.after == null) {
         DiffManager.getInstance().showDiff(project, createDiffRequest(project, file, session))
@@ -287,8 +346,9 @@ internal fun openWallDiff(project: Project, file: ReviewFile, line: WallLine?, s
 }
 
 /** The side and 1-based line of a wall row for the context picker: its new line, else its old line, else none (hunk headers, notes, padding). */
-internal fun wallLineSide(line: WallLine?): Pair<SourceSide, Int?> = when {
-    line?.new != null -> SourceSide.AFTER to line.new
-    line?.old != null -> SourceSide.BEFORE to line.old
-    else -> SourceSide.AFTER to null
-}
+internal fun wallLineSide(line: WallLine?): Pair<SourceSide, Int?> =
+    when {
+        line?.new != null -> SourceSide.AFTER to line.new
+        line?.old != null -> SourceSide.BEFORE to line.old
+        else -> SourceSide.AFTER to null
+    }

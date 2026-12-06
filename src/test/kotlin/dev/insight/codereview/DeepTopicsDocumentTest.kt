@@ -8,7 +8,11 @@ import org.junit.Test
 class DeepTopicsDocumentTest {
     private val text = (1..40).joinToString("\n") { "line $it" }
 
-    private fun atom(file: String, name: String, lines: IntRange) = DeepTopicSource(
+    private fun atom(
+        file: String,
+        name: String,
+        lines: IntRange,
+    ) = DeepTopicSource(
         path = "$file#$name:${lines.first}",
         filePath = file,
         absolutePath = "/root/$file",
@@ -41,12 +45,13 @@ class DeepTopicsDocumentTest {
         val b = atom("A.kt", "b", 6..9)
         val c = atom("A.kt", "c", 11..14)
         val d = atom("A.kt", "d", 16..20)
-        val labels = mapOf(
-            a.path to "Storage > Read",
-            b.path to "Storage > Write",
-            c.path to "UI > Render",
-            d.path to "Storage > Read",
-        )
+        val labels =
+            mapOf(
+                a.path to "Storage > Read",
+                b.path to "Storage > Write",
+                c.path to "UI > Render",
+                d.path to "Storage > Read",
+            )
         val document = deepTopicDocument(listOf(a, b, c, d), labels, depth = 2)
 
         val top = document.spans.filter { it.level == 0 }

@@ -17,12 +17,26 @@ import javax.swing.SwingUtilities
 import kotlin.math.ceil
 
 /** A bitmap of a document view; the image holds [scale] device pixels per logical pixel of [view].screen. */
-internal class DocumentZoomSnapshot(val image: BufferedImage, val scale: Double, val view: DocumentZoomView)
+internal class DocumentZoomSnapshot(
+    val image: BufferedImage,
+    val scale: Double,
+    val view: DocumentZoomView,
+)
 
 /** Paints [view] of [component] once, so animation frames only transform bitmaps. */
-internal fun captureDocumentZoom(component: JComponent, visible: Rectangle, zoom: Double, host: Component, background: Color): DocumentZoomSnapshot? {
+internal fun captureDocumentZoom(
+    component: JComponent,
+    visible: Rectangle,
+    zoom: Double,
+    host: Component,
+    background: Color,
+): DocumentZoomSnapshot? {
     if (visible.isEmpty) return null
-    val scale = component.graphicsConfiguration?.defaultTransform?.scaleX?.takeIf { it > 0 } ?: 1.0
+    val scale =
+        component.graphicsConfiguration
+            ?.defaultTransform
+            ?.scaleX
+            ?.takeIf { it > 0 } ?: 1.0
     val image = documentZoomImage(component, visible.width, visible.height, scale)
     val g = image.createGraphics()
     try {
@@ -32,15 +46,26 @@ internal fun captureDocumentZoom(component: JComponent, visible: Rectangle, zoom
         g.translate(-visible.x, -visible.y)
         g.clipRect(visible.x, visible.y, visible.width, visible.height)
         component.paint(g)
-    } finally { g.dispose() }
+    } finally {
+        g.dispose()
+    }
     val origin = SwingUtilities.convertPoint(component, visible.location, host)
-    return DocumentZoomSnapshot(image, scale, DocumentZoomView(
-        Rectangle2D.Double(visible.x / zoom, visible.y / zoom, visible.width / zoom, visible.height / zoom),
-        Rectangle2D.Double(origin.x.toDouble(), origin.y.toDouble(), visible.width.toDouble(), visible.height.toDouble()),
-    ))
+    return DocumentZoomSnapshot(
+        image,
+        scale,
+        DocumentZoomView(
+            Rectangle2D.Double(visible.x / zoom, visible.y / zoom, visible.width / zoom, visible.height / zoom),
+            Rectangle2D.Double(origin.x.toDouble(), origin.y.toDouble(), visible.width.toDouble(), visible.height.toDouble()),
+        ),
+    )
 }
 
-private fun documentZoomImage(component: Component, width: Int, height: Int, scale: Double): BufferedImage {
+private fun documentZoomImage(
+    component: Component,
+    width: Int,
+    height: Int,
+    scale: Double,
+): BufferedImage {
     val w = ceil(width * scale).toInt().coerceAtLeast(1)
     val h = ceil(height * scale).toInt().coerceAtLeast(1)
     // Compatible opaque images stay accelerated when drawn repeatedly with a transform.
@@ -52,14 +77,18 @@ private fun documentZoomImage(component: Component, width: Int, height: Int, sca
  * Covers a document while it zooms. It has no mouse listeners, so input still reaches the document beneath,
  * and it only paints inside the current view so surrounding controls stay visible.
  */
-internal class DocumentZoomOverlay(var fill: Color) : JComponent() {
+internal class DocumentZoomOverlay(
+    var fill: Color,
+) : JComponent() {
     private var from: DocumentZoomSnapshot? = null
     private var to: DocumentZoomSnapshot? = null
     private var fade = 0.0
     var view: DocumentZoomView? = null
         private set
 
-    init { isOpaque = false }
+    init {
+        isOpaque = false
+    }
 
     fun attach(host: JLayeredPane) {
         if (parent !== host) host.add(this, JLayeredPane.PALETTE_LAYER as Any)
@@ -73,9 +102,17 @@ internal class DocumentZoomOverlay(var fill: Color) : JComponent() {
         dirty?.let { host.repaint(it.x, it.y, it.width, it.height) } ?: host.repaint()
     }
 
-    fun show(from: DocumentZoomSnapshot?, to: DocumentZoomSnapshot?, view: DocumentZoomView, fade: Double) {
+    fun show(
+        from: DocumentZoomSnapshot?,
+        to: DocumentZoomSnapshot?,
+        view: DocumentZoomView,
+        fade: Double,
+    ) {
         val before = dirty()
-        this.from = from; this.to = to; this.view = view; this.fade = fade
+        this.from = from
+        this.to = to
+        this.view = view
+        this.fade = fade
         val after = dirty()
         when {
             before == null -> repaint()
@@ -96,17 +133,26 @@ internal class DocumentZoomOverlay(var fill: Color) : JComponent() {
             g.scale(scale, scale)
             g.translate(-current.screen.x, -current.screen.y)
             paintView(g, current)
-        } finally { g.dispose() }
+        } finally {
+            g.dispose()
+        }
         return DocumentZoomSnapshot(image, scale, current)
     }
 
     override fun paintComponent(g: Graphics) {
         val current = view ?: return
         val g2 = g.create() as Graphics2D
-        try { paintView(g2, current) } finally { g2.dispose() }
+        try {
+            paintView(g2, current)
+        } finally {
+            g2.dispose()
+        }
     }
 
-    private fun paintView(g: Graphics2D, current: DocumentZoomView) {
+    private fun paintView(
+        g: Graphics2D,
+        current: DocumentZoomView,
+    ) {
         g.clip(current.screen)
         g.color = fill
         g.fill(current.screen)
@@ -116,7 +162,12 @@ internal class DocumentZoomOverlay(var fill: Color) : JComponent() {
         to?.let { draw(g, it, current, fade.toFloat().coerceIn(0f, 1f)) }
     }
 
-    private fun draw(g: Graphics2D, snapshot: DocumentZoomSnapshot, current: DocumentZoomView, alpha: Float) {
+    private fun draw(
+        g: Graphics2D,
+        snapshot: DocumentZoomSnapshot,
+        current: DocumentZoomView,
+        alpha: Float,
+    ) {
         if (alpha <= 0f) return
         val transform = documentZoomTransform(snapshot.view, current)
         transform.concatenate(AffineTransform.getScaleInstance(1 / snapshot.scale, 1 / snapshot.scale))
@@ -126,8 +177,8 @@ internal class DocumentZoomOverlay(var fill: Color) : JComponent() {
         g.composite = composite
     }
 
-    private fun dirty(): Rectangle? = view?.screen?.bounds?.let {
-        Rectangle(it.x - 1, it.y - 1, it.width + 2, it.height + 2)
-    }
+    private fun dirty(): Rectangle? =
+        view?.screen?.bounds?.let {
+            Rectangle(it.x - 1, it.y - 1, it.width + 2, it.height + 2)
+        }
 }
-

@@ -17,8 +17,9 @@ import javax.swing.JScrollPane
 import javax.swing.JTextArea
 
 class SourceChainEditorTest : FileEditorManagerTestCase() {
-    private fun descendants(component: Component): List<Component> = listOf(component) +
-        (component as? Container)?.components.orEmpty().flatMap(::descendants)
+    private fun descendants(component: Component): List<Component> =
+        listOf(component) +
+            (component as? Container)?.components.orEmpty().flatMap(::descendants)
 
     private fun layout(component: Component) {
         if (component is Container) {
@@ -33,15 +34,22 @@ class SourceChainEditorTest : FileEditorManagerTestCase() {
         WriteCommandAction.runWriteCommandAction(project) { document.insertString(document.textLength, "\n// unsaved") }
         val before = EditorFactory.getInstance().allEditors.toSet()
         val manager = FileEditorManager.getInstance(project)
-        openSourceChain(project, listOf(
-            SourceChainLocation("Flow.java", "entry", 1, file = source, summary = "Calls <step>.\nKeeps the flow moving."),
-            SourceChainLocation("Flow.java", "step", 2, 3, source)), "entry → step")
+        openSourceChain(
+            project,
+            listOf(
+                SourceChainLocation("Flow.java", "entry", 1, file = source, summary = "Calls <step>.\nKeeps the flow moving."),
+                SourceChainLocation("Flow.java", "step", 2, 3, source),
+            ),
+            "entry → step",
+        )
         val file = manager.openFiles.filterIsInstance<SourceChainFile>().single()
         try {
             assertEquals("Side by side: entry → step", file.name)
             assertFalse(file.isWritable)
-            val summaries = descendants(manager.getSelectedEditor(file)!!.component).filterIsInstance<JTextArea>()
-                .filter { it.name == "source-chain-summary" }
+            val summaries =
+                descendants(manager.getSelectedEditor(file)!!.component)
+                    .filterIsInstance<JTextArea>()
+                    .filter { it.name == "source-chain-summary" }
             assertEquals(listOf("Calls <step>.\nKeeps the flow moving."), summaries.map { it.text })
             assertFalse(summaries.single().isEditable)
             assertTrue(summaries.single().lineWrap)
@@ -54,9 +62,11 @@ class SourceChainEditorTest : FileEditorManagerTestCase() {
                 assertTrue(it.document.text.endsWith("// unsaved"))
             }
             val ranged = viewers.single { it.caretModel.logicalPosition.line == 2 }
-            assertTrue(ranged.markupModel.allHighlighters.any {
-                it.startOffset == document.getLineStartOffset(2) && it.endOffset == document.getLineEndOffset(3)
-            })
+            assertTrue(
+                ranged.markupModel.allHighlighters.any {
+                    it.startOffset == document.getLineStartOffset(2) && it.endOffset == document.getLineEndOffset(3)
+                },
+            )
         } finally {
             manager.closeFile(file)
         }
@@ -66,9 +76,17 @@ class SourceChainEditorTest : FileEditorManagerTestCase() {
     fun testMissingSourcesAndStaleLinesDoNotPreventOtherColumnsFromOpening() {
         val source = myFixture.configureByText("Short.java", "class Short {}").virtualFile
         val before = EditorFactory.getInstance().allEditors.toSet()
-        val editor = SourceChainEditorProvider().createEditor(project, SourceChainFile(listOf(
-            SourceChainLocation("gone.java", "gone", 50, summary = " \n"),
-            SourceChainLocation("Short.java", "short", 500, 600, source)), "stale"))
+        val editor =
+            SourceChainEditorProvider().createEditor(
+                project,
+                SourceChainFile(
+                    listOf(
+                        SourceChainLocation("gone.java", "gone", 50, summary = " \n"),
+                        SourceChainLocation("Short.java", "short", 500, 600, source),
+                    ),
+                    "stale",
+                ),
+            )
         try {
             PlatformTestUtil.waitWithEventsDispatching(
                 "Missing source should finish resolving",
@@ -93,8 +111,14 @@ class SourceChainEditorTest : FileEditorManagerTestCase() {
     fun testLongChainsLoadOnlyNearbyEditorsAndReleaseThemWhenMovingBetweenSteps() {
         val source = myFixture.configureByText("Many.java", (0..20).joinToString("\n") { "// line $it" }).virtualFile
         val before = EditorFactory.getInstance().allEditors.toSet()
-        val editor = SourceChainEditorProvider().createEditor(project, SourceChainFile(
-            (0..20).map { SourceChainLocation("Many.java", "Step $it", it, file = source) }, "long chain"))
+        val editor =
+            SourceChainEditorProvider().createEditor(
+                project,
+                SourceChainFile(
+                    (0..20).map { SourceChainLocation("Many.java", "Step $it", it, file = source) },
+                    "long chain",
+                ),
+            )
         try {
             assertTrue(EditorFactory.getInstance().allEditors.count { it !in before } <= 3)
             editor.component.setSize(1100, 800)
@@ -116,9 +140,17 @@ class SourceChainEditorTest : FileEditorManagerTestCase() {
         val document = FileDocumentManager.getInstance().getDocument(source)!!
         assertEquals(0, document.lineCount)
         val before = EditorFactory.getInstance().allEditors.toSet()
-        val editor = SourceChainEditorProvider().createEditor(project, SourceChainFile(listOf(
-            SourceChainLocation("Empty.java", "first", 50, 60, source),
-            SourceChainLocation("Empty.java", "second", 100, 110, source)), "empty"))
+        val editor =
+            SourceChainEditorProvider().createEditor(
+                project,
+                SourceChainFile(
+                    listOf(
+                        SourceChainLocation("Empty.java", "first", 50, 60, source),
+                        SourceChainLocation("Empty.java", "second", 100, 110, source),
+                    ),
+                    "empty",
+                ),
+            )
         try {
             val picker = descendants(editor.component).filterIsInstance<JComboBox<*>>().single()
             picker.selectedIndex = 1
@@ -139,17 +171,25 @@ class SourceChainEditorTest : FileEditorManagerTestCase() {
     fun testExplicitNavigationOverridesSavedScrollWhilePassiveLoadingRestoresIt() {
         val source = myFixture.configureByText("Scroll.java", (0..500).joinToString("\n") { "// line $it" }).virtualFile
         val before = EditorFactory.getInstance().allEditors.toSet()
-        val editor = SourceChainEditorProvider().createEditor(project, SourceChainFile(
-            (0..20).map { SourceChainLocation("Scroll.java", "Step $it", it + 10, file = source) }, "scroll"))
+        val editor =
+            SourceChainEditorProvider().createEditor(
+                project,
+                SourceChainFile(
+                    (0..20).map { SourceChainLocation("Scroll.java", "Step $it", it + 10, file = source) },
+                    "scroll",
+                ),
+            )
         try {
             editor.component.setSize(1100, 800)
             layout(editor.component)
             UIUtil.dispatchAllInvocationEvents()
             val picker = descendants(editor.component).filterIsInstance<JComboBox<*>>().single()
             val scroll = descendants(editor.component).filterIsInstance<JScrollPane>().first()
-            fun firstViewer() = EditorFactory.getInstance().allEditors.single {
-                it !in before && it.caretModel.logicalPosition.line == 10
-            }
+
+            fun firstViewer() =
+                EditorFactory.getInstance().allEditors.single {
+                    it !in before && it.caretModel.logicalPosition.line == 10
+                }
             val original = firstViewer()
             original.scrollingModel.disableAnimation()
             original.scrollingModel.scrollVertically(2000)
@@ -182,8 +222,16 @@ class SourceChainEditorTest : FileEditorManagerTestCase() {
         val uncached = myFixture.addFileToProject("Uncached.java", "class Uncached {\n  void run() {}\n}").virtualFile
         assertNull("Precondition: document should not be cached yet", FileDocumentManager.getInstance().getCachedDocument(uncached))
         val before = EditorFactory.getInstance().allEditors.toSet()
-        val editor = SourceChainEditorProvider().createEditor(project, SourceChainFile(listOf(
-            SourceChainLocation("Uncached.java", "run", 1)), "uncached"))
+        val editor =
+            SourceChainEditorProvider().createEditor(
+                project,
+                SourceChainFile(
+                    listOf(
+                        SourceChainLocation("Uncached.java", "run", 1),
+                    ),
+                    "uncached",
+                ),
+            )
         try {
             PlatformTestUtil.waitWithEventsDispatching(
                 "Uncached document should load asynchronously",

@@ -1,8 +1,14 @@
 package dev.insight.entrypoints
 
 import com.google.gson.JsonPrimitive
-import dev.insight.decisions.*
-import org.junit.Assert.*
+import dev.insight.decisions.DecisionAnswer
+import dev.insight.decisions.DecisionQuestion
+import dev.insight.decisions.DecisionRequest
+import dev.insight.decisions.DecisionResponse
+import dev.insight.decisions.DecisionUsage
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class EntryPointDecisionCacheTest {
@@ -14,8 +20,18 @@ class EntryPointDecisionCacheTest {
         assertNotEquals(key, cache.key(request.copy(state = JsonPrimitive("changed source"))))
         assertNotEquals(key, cache.key(request.copy(model = "other-model")))
         assertNotEquals(key, cache.key(request.copy(questions = mapOf("entry" to DecisionQuestion.Noul("New instructions")))))
-        assertNotEquals(key, cache.key(request.copy(questions = mapOf("entry" to
-            DecisionQuestion.Noul("Is this an entry point?", mapOf(true to JsonPrimitive("registered callback")))))))
+        assertNotEquals(
+            key,
+            cache.key(
+                request.copy(
+                    questions =
+                        mapOf(
+                            "entry" to
+                                DecisionQuestion.Noul("Is this an entry point?", mapOf(true to JsonPrimitive("registered callback"))),
+                        ),
+                ),
+            ),
+        )
     }
 
     @Test fun `cache evicts least recently used judgments and can be cleared`() {

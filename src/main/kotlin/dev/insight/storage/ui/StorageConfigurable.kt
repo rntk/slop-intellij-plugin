@@ -27,8 +27,7 @@ class StorageConfigurable internal constructor(
 
     override fun getDisplayName(): String = InsightBundle.message("configurable.insight.storage.display.name")
 
-    override fun createComponent(): JComponent =
-        (panel ?: StorageDataPanel(project, gateway(), confirm).also { panel = it }).component
+    override fun createComponent(): JComponent = (panel ?: StorageDataPanel(project, gateway(), confirm).also { panel = it }).component
 
     /** Scans now if the page is already showing; otherwise it scans when shown. */
     override fun reset() {

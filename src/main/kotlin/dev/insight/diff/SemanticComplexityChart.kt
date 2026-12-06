@@ -1,10 +1,6 @@
 package dev.insight.diff
 
-import dev.insight.ui.AccessibleCanvas
 import com.intellij.ide.ui.UISettings
-import dev.insight.ui.accessibleAs
-import dev.insight.ui.itemAnnouncement
-import dev.insight.ui.itemNavigation
 import com.intellij.ui.ColorUtil
 import com.intellij.ui.Gray
 import com.intellij.ui.JBColor
@@ -12,6 +8,10 @@ import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.graph.SymbolKind
+import dev.insight.ui.AccessibleCanvas
+import dev.insight.ui.accessibleAs
+import dev.insight.ui.itemAnnouncement
+import dev.insight.ui.itemNavigation
 import java.awt.BasicStroke
 import java.awt.Color
 import java.awt.Cursor
@@ -24,7 +24,6 @@ import java.awt.Rectangle
 import java.awt.RenderingHints
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
-import javax.swing.JComponent
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -46,7 +45,13 @@ internal class SemanticComplexityChart(
     private val open: (DeclarationMetrics) -> Unit,
 ) : AccessibleCanvas() {
     /** [before] is 0 for an added function and [after] 0 for a removed one; [center] is the point's pixel, after jitter. */
-    internal data class Placed(val declaration: DeclarationMetrics, val before: Int, val after: Int, val center: Point, val radius: Int) {
+    internal data class Placed(
+        val declaration: DeclarationMetrics,
+        val before: Int,
+        val after: Int,
+        val center: Point,
+        val radius: Int,
+    ) {
         val added get() = declaration.before == null
         val removed get() = declaration.after == null
     }
@@ -54,36 +59,65 @@ internal class SemanticComplexityChart(
     private val functions = changes.declarations.filter { it.kind == SymbolKind.FUNCTION }
     private val axisStep: Int
     private val axisMax: Int
-    private val plot = Rectangle(JBUI.scale(56), JBUI.scale(34), chartWidth - JBUI.scale(56) - JBUI.scale(24), chartHeight - JBUI.scale(34) - JBUI.scale(46))
+    private val plot =
+        Rectangle(
+            JBUI.scale(56),
+            JBUI.scale(34),
+            chartWidth - JBUI.scale(56) - JBUI.scale(24),
+            chartHeight - JBUI.scale(34) - JBUI.scale(46),
+        )
     private val inset = JBUI.scale(MAX_RADIUS + 2)
     private val placed: List<Placed>
+
     /** The points in the order the keyboard visits them: by [metric] before the change, then after it. */
     private val keyboardOrder: List<Placed>
     private val overview: String
+
     /** Index into [keyboardOrder] of the point the keyboard is on, or -1. */
     private var current = -1
 
     init {
         val highest = functions.maxOfOrNull { maxOf(it.value(metric, false) ?: 0, it.value(metric, true) ?: 0) } ?: 0
-        axisStep = sequence { var magnitude = 1; while (true) { yield(magnitude); yield(2 * magnitude); yield(5 * magnitude); magnitude *= 10 } }
-            .first { highest.toDouble() / it <= 8 }
+        axisStep =
+            sequence {
+                var magnitude = 1
+                while (true) {
+                    yield(magnitude)
+                    yield(2 * magnitude)
+                    yield(5 * magnitude)
+                    magnitude *= 10
+                }
+            }.first { highest.toDouble() / it <= 8 }
         axisMax = maxOf(axisStep, ceil(highest.toDouble() / axisStep).toInt() * axisStep)
         placed = place()
-        keyboardOrder = placed.sortedWith(compareBy({ it.before }, { it.after }, { it.declaration.path }, { it.declaration.line }, { it.declaration.qualifiedName }))
+        keyboardOrder =
+            placed.sortedWith(
+                compareBy({
+                    it.before
+                }, { it.after }, { it.declaration.path }, { it.declaration.line }, { it.declaration.qualifiedName }),
+            )
         overview = "${functions.size} functions plotted by ${metric.label} before and after the change"
         accessibleAs("${metric.label} change chart", overview)
         preferredSize = Dimension(chartWidth, chartHeight)
         toolTipText = ""
-        addMouseListener(object : MouseAdapter() {
-            override fun mouseClicked(e: MouseEvent) { if (e.button == MouseEvent.BUTTON1) at(e.point)?.let(::activate) }
-        })
-        addMouseMotionListener(object : MouseAdapter() {
-            override fun mouseMoved(e: MouseEvent) {
-                cursor = if (at(e.point) != null) Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) else Cursor.getDefaultCursor()
+        addMouseListener(
+            object : MouseAdapter() {
+                override fun mouseClicked(e: MouseEvent) {
+                    if (e.button == MouseEvent.BUTTON1) at(e.point)?.let(::activate)
+                }
+            },
+        )
+        addMouseMotionListener(
+            object : MouseAdapter() {
+                override fun mouseMoved(e: MouseEvent) {
+                    cursor = if (at(e.point) != null) Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) else Cursor.getDefaultCursor()
+                }
+            },
+        )
+        if (keyboardOrder.isNotEmpty()) {
+            itemNavigation({ keyboardOrder.size }, { current }, ::moveTo) { index ->
+                keyboardOrder.getOrNull(index)?.let(::activate)
             }
-        })
-        if (keyboardOrder.isNotEmpty()) itemNavigation({ keyboardOrder.size }, { current }, ::moveTo) { index ->
-            keyboardOrder.getOrNull(index)?.let(::activate)
         }
     }
 
@@ -99,38 +133,74 @@ internal class SemanticComplexityChart(
     }
 
     private fun describe(p: Placed): String =
-        "${p.declaration.qualifiedName}, ${metric.label} ${p.declaration.value(metric, false) ?: "none"} to ${p.declaration.value(metric, true) ?: "none"}" +
-            (if (p.added) ", added" else if (p.removed) ", removed" else "")
+        "${p.declaration.qualifiedName}, ${metric.label} ${p.declaration.value(
+            metric,
+            false,
+        ) ?: "none"} to ${p.declaration.value(metric, true) ?: "none"}" +
+            (
+                if (p.added) {
+                    ", added"
+                } else if (p.removed) {
+                    ", removed"
+                } else {
+                    ""
+                }
+            )
 
     internal fun placedPoints(): List<Placed> = placed
+
     internal fun hasFunctions() = functions.isNotEmpty()
 
     /** The point nearest to [point] among those it falls inside. */
-    internal fun at(point: Point): Placed? = placed.filter { it.center.distance(point) <= it.radius + JBUI.scale(2) }
-        .minByOrNull { it.center.distance(point) }
+    internal fun at(point: Point): Placed? =
+        placed
+            .filter { it.center.distance(point) <= it.radius + JBUI.scale(2) }
+            .minByOrNull { it.center.distance(point) }
 
-    override fun getToolTipText(event: MouseEvent): String? = at(event.point)?.let { p ->
-        val d = p.declaration
-        "<html><b>${escape(d.qualifiedName)}</b><br>${escape(d.path)}:${d.line}<br>" +
-            "${escape(metric.label)}: ${d.value(metric, false) ?: "–"} → ${d.value(metric, true) ?: "–"}" +
-            (if (p.added) " (added)" else if (p.removed) " (removed)" else "") + "</html>"
-    }
+    override fun getToolTipText(event: MouseEvent): String? =
+        at(event.point)?.let { p ->
+            val d = p.declaration
+            "<html><b>${escape(d.qualifiedName)}</b><br>${escape(d.path)}:${d.line}<br>" +
+                "${escape(metric.label)}: ${d.value(metric, false) ?: "–"} → ${d.value(metric, true) ?: "–"}" +
+                (
+                    if (p.added) {
+                        " (added)"
+                    } else if (p.removed) {
+                        " (removed)"
+                    } else {
+                        ""
+                    }
+                ) + "</html>"
+        }
 
     private fun x(value: Int) = plot.x + inset + ((plot.width - 2 * inset).toDouble() * value / axisMax).roundToInt()
+
     private fun y(value: Int) = plot.y + plot.height - inset - ((plot.height - 2 * inset).toDouble() * value / axisMax).roundToInt()
 
     /** Points sharing a coordinate spread on a spiral in a fixed order, so they stay apart and stay in place across refreshes. */
     private fun place(): List<Placed> {
         val largest = functions.maxOfOrNull { size(it) } ?: 1
         val step = JBUI.scale(5).toDouble()
-        return functions.sortedWith(compareBy({ it.path }, { it.line }, { it.qualifiedName }))
+        return functions
+            .sortedWith(compareBy({ it.path }, { it.line }, { it.qualifiedName }))
             .groupBy { (it.value(metric, false) ?: 0) to (it.value(metric, true) ?: 0) }
             .flatMap { (at, group) ->
                 group.mapIndexed { index, d ->
                     val angle = index * GOLDEN_ANGLE
-                    val radius = JBUI.scale(MIN_RADIUS) + (JBUI.scale(MAX_RADIUS - MIN_RADIUS) * sqrt(size(d).toDouble() / maxOf(1, largest))).roundToInt()
+                    val radius =
+                        JBUI.scale(MIN_RADIUS) +
+                            (JBUI.scale(MAX_RADIUS - MIN_RADIUS) * sqrt(size(d).toDouble() / maxOf(1, largest))).roundToInt()
                     val spread = step * sqrt(index.toDouble())
-                    Placed(d, at.first, at.second, Point(x(at.first) + (spread * cos(angle)).roundToInt(), y(at.second) + (spread * sin(angle)).roundToInt()), radius)
+                    Placed(
+                        d,
+                        at.first,
+                        at.second,
+                        Point(
+                            x(at.first) + (spread * cos(angle)).roundToInt(),
+                            y(at.second) + (spread * sin(angle)).roundToInt(),
+                        ),
+                        radius,
+                    )
                 }
             }
     }
@@ -170,23 +240,42 @@ internal class SemanticComplexityChart(
             g2.drawLine(x(0), y(0), x(axisMax), y(axisMax))
             g2.stroke = BasicStroke(1.5f)
             placed.sortedByDescending { it.radius }.forEach { paint(g2, it) }
-            if (hasFocus()) keyboardOrder.getOrNull(current)?.let { p ->
-                g2.color = JBUI.CurrentTheme.Focus.focusColor()
-                g2.stroke = BasicStroke(JBUI.scale(2).toFloat())
-                val ring = p.radius + JBUI.scale(3)
-                g2.drawOval(p.center.x - ring, p.center.y - ring, 2 * ring, 2 * ring)
+            if (hasFocus()) {
+                keyboardOrder.getOrNull(current)?.let { p ->
+                    g2.color = JBUI.CurrentTheme.Focus.focusColor()
+                    g2.stroke = BasicStroke(JBUI.scale(2).toFloat())
+                    val ring = p.radius + JBUI.scale(3)
+                    g2.drawOval(p.center.x - ring, p.center.y - ring, 2 * ring, 2 * ring)
+                }
             }
             legend(g2)
-        } finally { g2.dispose() }
+        } finally {
+            g2.dispose()
+        }
     }
 
-    private fun paint(g2: Graphics2D, p: Placed) {
-        val color = when { p.after > p.before -> ADDED; p.after < p.before -> REMOVED; else -> SHARED }
+    private fun paint(
+        g2: Graphics2D,
+        p: Placed,
+    ) {
+        val color =
+            when {
+                p.after > p.before -> ADDED
+                p.after < p.before -> REMOVED
+                else -> SHARED
+            }
         val r = p.radius
-        val shape: java.awt.Shape = if (p.removed) Polygon(
-            intArrayOf(p.center.x, p.center.x + r, p.center.x, p.center.x - r),
-            intArrayOf(p.center.y - r, p.center.y, p.center.y + r, p.center.y), 4,
-        ) else java.awt.geom.Ellipse2D.Double((p.center.x - r).toDouble(), (p.center.y - r).toDouble(), 2.0 * r, 2.0 * r)
+        val shape: java.awt.Shape =
+            if (p.removed) {
+                Polygon(
+                    intArrayOf(p.center.x, p.center.x + r, p.center.x, p.center.x - r),
+                    intArrayOf(p.center.y - r, p.center.y, p.center.y + r, p.center.y),
+                    4,
+                )
+            } else {
+                java.awt.geom.Ellipse2D
+                    .Double((p.center.x - r).toDouble(), (p.center.y - r).toDouble(), 2.0 * r, 2.0 * r)
+            }
         if (!p.added && !p.removed) {
             g2.color = ColorUtil.withAlpha(color, 150 / 255.0)
             g2.fill(shape)
@@ -206,15 +295,25 @@ internal class SemanticComplexityChart(
         x += metrics.stringWidth(title) + JBUI.scale(24)
         val r = JBUI.scale(5)
         val mid = baseline - metrics.ascent / 2
-        fun entry(text: String, marker: (Int) -> Unit) {
+
+        fun entry(
+            text: String,
+            marker: (Int) -> Unit,
+        ) {
             marker(x + r)
             g2.color = UIUtil.getContextHelpForeground()
             g2.drawString(text, x + 2 * r + JBUI.scale(4), baseline)
             x += 2 * r + JBUI.scale(4) + metrics.stringWidth(text) + JBUI.scale(16)
         }
         g2.stroke = BasicStroke(1.5f)
-        entry("changed") { cx -> g2.color = SHARED; g2.fillOval(cx - r, mid - r, 2 * r, 2 * r) }
-        entry("added (before = 0)") { cx -> g2.color = ADDED; g2.drawOval(cx - r, mid - r, 2 * r, 2 * r) }
+        entry("changed") { cx ->
+            g2.color = SHARED
+            g2.fillOval(cx - r, mid - r, 2 * r, 2 * r)
+        }
+        entry("added (before = 0)") { cx ->
+            g2.color = ADDED
+            g2.drawOval(cx - r, mid - r, 2 * r, 2 * r)
+        }
         entry("removed (after = 0)") { cx ->
             g2.color = REMOVED
             g2.drawPolygon(intArrayOf(cx, cx + r, cx, cx - r), intArrayOf(mid - r, mid, mid + r, mid), 4)
@@ -233,6 +332,7 @@ internal class SemanticComplexityChart(
         val REMOVED = JBColor(Color(0xC0392B), Color(0xE8836E))
         val ADDED = JBColor(Color(0x1E8449), Color(0x6FCF97))
         val SHARED = JBColor(Color(0x7F8C8D), Color(0x9AA0A6))
+
         fun escape(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     }
 }

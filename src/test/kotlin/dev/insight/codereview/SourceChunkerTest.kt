@@ -16,7 +16,15 @@ class SourceChunkerTest {
     }
 
     @Test fun `chunks cover every line once in order within the size limits`() {
-        for (text in listOf(fixture(60), fixture(60).trimEnd('\n'), fixture(60) + "\n\n\n", fixture(25), noBlankLines(), shortLines(), flatBlock())) {
+        for (text in listOf(
+            fixture(60),
+            fixture(60).trimEnd('\n'),
+            fixture(60) + "\n\n\n",
+            fixture(25),
+            noBlankLines(),
+            shortLines(),
+            flatBlock(),
+        )) {
             val chunks = chunkSource(text)
             assertCovers(text, chunks)
             val lines = sourceLines(text)
@@ -38,9 +46,11 @@ class SourceChunkerTest {
             assertEquals("/**", lines[chunk.lines.first - 1])
             assertEquals("", lines[chunk.lines.first - 2])
         }
-        val annotated = (1..60).joinToString("\n") { i ->
-            "@Suppress(\"unused\")\n@JvmName(\"run$i\")\nfun run$i() {\n" + "    println(\"step $i of a long body\")\n".repeat(8) + "}\n"
-        }
+        val annotated =
+            (1..60).joinToString("\n") { i ->
+                "@Suppress(\"unused\")\n@JvmName(\"run$i\")\nfun run$i() {\n" + "    println(\"step $i of a long body\")\n".repeat(8) +
+                    "}\n"
+            }
         val annotatedLines = sourceLines(annotated)
         val parts = chunkSource(annotated)
         assertTrue(parts.size >= 2)
@@ -48,23 +58,24 @@ class SourceChunkerTest {
     }
 
     @Test fun `boundary scores follow indentation and blank lines`() {
-        val lines = listOf(
-            "class A {",        // 0: top level (never a split: nothing precedes it)
-            "    fun a() {",    // 1: inside, no blank before
-            "    }",            // 2
-            "",                 // 3
-            "    fun b() = 1",  // 4: one unit, after blank
-            "        x()",      // 5
-            "",                 // 6
-            "        y()",      // 7: deep, after blank
-            "}",                // 8: closer
-            "fun top() = 1",    // 9: after top-level closer
-            "val v = 2",        // 10: top level
-            "",                 // 11
-            "// comment",       // 12: pulled-up target
-            "@Ann",             // 13
-            "fun c() = 3",      // 14
-        )
+        val lines =
+            listOf(
+                "class A {", // 0: top level (never a split: nothing precedes it)
+                "    fun a() {", // 1: inside, no blank before
+                "    }", // 2
+                "", // 3
+                "    fun b() = 1", // 4: one unit, after blank
+                "        x()", // 5
+                "", // 6
+                "        y()", // 7: deep, after blank
+                "}", // 8: closer
+                "fun top() = 1", // 9: after top-level closer
+                "val v = 2", // 10: top level
+                "", // 11
+                "// comment", // 12: pulled-up target
+                "@Ann", // 13
+                "fun c() = 3", // 14
+            )
         val scores = boundaryScores(lines)
         assertEquals(listOf(3, 0, 0, -1, 2, 0, -1, 1, 0, 4, 3, -1, 4, 0, 0), scores.toList())
     }
@@ -116,7 +127,10 @@ class SourceChunkerTest {
         assertFalse(isMinified(""))
     }
 
-    private fun assertCovers(text: String, chunks: List<SourceChunk>) {
+    private fun assertCovers(
+        text: String,
+        chunks: List<SourceChunk>,
+    ) {
         val n = sourceLines(text.replace("\r\n", "\n")).size
         assertTrue(chunks.isNotEmpty())
         assertEquals(chunks.indices.toList(), chunks.map { it.index })
@@ -126,37 +140,42 @@ class SourceChunkerTest {
         assertTrue(chunks.all { !it.lines.isEmpty() })
     }
 
-    private fun chars(lines: List<String>, range: IntRange) = range.sumOf { lines[it - 1].length + 1 }
+    private fun chars(
+        lines: List<String>,
+        range: IntRange,
+    ) = range.sumOf { lines[it - 1].length + 1 }
 
-    private fun fixture(count: Int): String = (1..count).joinToString("\n") { i ->
-        """
-        /**
-         * Handles request kind $i and reports how much input it consumed.
-         */
-        @Suppress("unused")
-        class Handler$i(private val limit: Int = ${i * 3}) {
-            private val seen = mutableListOf<String>()
+    private fun fixture(count: Int): String =
+        (1..count).joinToString("\n") { i ->
+            """
+            /**
+             * Handles request kind $i and reports how much input it consumed.
+             */
+            @Suppress("unused")
+            class Handler$i(private val limit: Int = ${i * 3}) {
+                private val seen = mutableListOf<String>()
 
-            fun handle(input: String): Int {
-                val parts = input.split(',')
-                var total = 0
-                for (part in parts) {
-                    if (part.isNotBlank() && seen.size < limit) {
-                        seen += part.trim()
-                        total += part.trim().length * $i
+                fun handle(input: String): Int {
+                    val parts = input.split(',')
+                    var total = 0
+                    for (part in parts) {
+                        if (part.isNotBlank() && seen.size < limit) {
+                            seen += part.trim()
+                            total += part.trim().length * $i
+                        }
                     }
+                    return total + ${i * 7}
                 }
-                return total + ${i * 7}
+
+                fun reset() = seen.clear()
             }
-
-            fun reset() = seen.clear()
+            """.trimIndent() + "\n"
         }
-        """.trimIndent() + "\n"
-    }
 
-    private fun noBlankLines(): String = (1..400).joinToString("\n", postfix = "\n") { i ->
-        "fun f$i(x: Int): Int {\n    return x * $i + ${i * i}\n}"
-    }
+    private fun noBlankLines(): String =
+        (1..400).joinToString("\n", postfix = "\n") { i ->
+            "fun f$i(x: Int): Int {\n    return x * $i + ${i * i}\n}"
+        }
 
     private fun shortLines(): String = (1..3_000).joinToString("\n", postfix = "\n") { "a = $it" }
 

@@ -42,10 +42,16 @@ class AnthropicClient(
         require(defaultMaxTokens > 0) { "Default max tokens must be positive" }
     }
 
-    private val http = LlmHttp(
-        apiUri(baseUrl, "/messages"), apiKey, mapOf("x-api-key" to apiKey, "anthropic-version" to API_VERSION),
-        requestTimeout, maxRetries, httpClient, traffic,
-    )
+    private val http =
+        LlmHttp(
+            apiUri(baseUrl, "/messages"),
+            apiKey,
+            mapOf("x-api-key" to apiKey, "anthropic-version" to API_VERSION),
+            requestTimeout,
+            maxRetries,
+            httpClient,
+            traffic,
+        )
     override val endpoint: URI get() = http.endpoint
 
     override suspend fun complete(request: CompletionRequest): Completion =
@@ -62,37 +68,60 @@ internal object AnthropicJson {
     // A minor version has at most two digits, so a dated ID such as `claude-sonnet-4-20250514` reads as 4.0.
     private val modelVersion = Regex("^claude-(?:opus|sonnet|haiku)-(\\d{1,2})(?:-(\\d{1,2}))?(?!\\d)")
 
-    fun encode(request: CompletionRequest, model: String, defaultMaxTokens: Int, serviceTier: String?, cachePrompt: Boolean): String {
+    fun encode(
+        request: CompletionRequest,
+        model: String,
+        defaultMaxTokens: Int,
+        serviceTier: String?,
+        cachePrompt: Boolean,
+    ): String {
         LlmJson.validate(request)
         // A tool_use block without an ID cannot be matched to its tool_result.
-        request.messages.flatMap { it.toolCalls }
+        request.messages
+            .flatMap { it.toolCalls }
             .forEach { require(!it.id.isNullOrBlank()) { "Tool calls require an ID: ${it.name}" } }
         val body = JsonObject()
         body.addProperty("model", model)
         body.addProperty("max_tokens", request.maxTokens ?: defaultMaxTokens)
-        val system = request.messages.filter { it.role == LlmRole.SYSTEM && it.content.isNotEmpty() }
-            .joinToString("\n\n") { it.content }
-        if (system.isNotEmpty() && cachePrompt) body.add("system", JsonArray().apply {
-            add(textBlock(system).apply {
-                // Explicitly cache the reusable prefix, not the varying messages. Automatic caching
-                // would instead write the last message on every one-shot classification request.
-                add("cache_control", JsonObject().apply { addProperty("type", "ephemeral") })
-            })
-        }) else if (system.isNotEmpty()) body.addProperty("system", system)
+        val system =
+            request.messages
+                .filter { it.role == LlmRole.SYSTEM && it.content.isNotEmpty() }
+                .joinToString("\n\n") { it.content }
+        if (system.isNotEmpty() && cachePrompt) {
+            body.add(
+                "system",
+                JsonArray().apply {
+                    add(
+                        textBlock(system).apply {
+                            // Explicitly cache the reusable prefix, not the varying messages. Automatic caching
+                            // would instead write the last message on every one-shot classification request.
+                            add("cache_control", JsonObject().apply { addProperty("type", "ephemeral") })
+                        },
+                    )
+                },
+            )
+        } else if (system.isNotEmpty()) {
+            body.addProperty("system", system)
+        }
         body.add("messages", messages(request.messages))
         if (request.temperature != null && !rejectsTemperature(model)) body.addProperty("temperature", request.temperature)
         serviceTier?.takeIf { it.isNotBlank() }?.let { body.addProperty("service_tier", it) }
         // tool_choice without tools is a 400 on the Messages API.
         if (request.tools.isNotEmpty()) {
-            body.add("tools", JsonArray().apply {
-                request.tools.forEach { tool ->
-                    add(JsonObject().apply {
-                        addProperty("name", tool.name)
-                        addProperty("description", tool.description)
-                        add("input_schema", tool.parameters)
-                    })
-                }
-            })
+            body.add(
+                "tools",
+                JsonArray().apply {
+                    request.tools.forEach { tool ->
+                        add(
+                            JsonObject().apply {
+                                addProperty("name", tool.name)
+                                addProperty("description", tool.description)
+                                add("input_schema", tool.parameters)
+                            },
+                        )
+                    }
+                },
+            )
             toolChoice(request.toolChoice, request.parallelToolCalls)?.let { body.add("tool_choice", it) }
         }
         return body.toString()
@@ -107,17 +136,22 @@ internal object AnthropicJson {
     }
 
     /** Anthropic has no top-level parallel_tool_calls; disabling it lives inside tool_choice. */
-    private fun toolChoice(choice: ToolChoice?, parallelToolCalls: Boolean?): JsonObject? {
-        val result = when (choice) {
-            null -> if (parallelToolCalls == false) JsonObject().apply { addProperty("type", "auto") } else return null
-            ToolChoice.Auto -> JsonObject().apply { addProperty("type", "auto") }
-            ToolChoice.None -> return JsonObject().apply { addProperty("type", "none") }
-            ToolChoice.Required -> JsonObject().apply { addProperty("type", "any") }
-            is ToolChoice.Function -> JsonObject().apply {
-                addProperty("type", "tool")
-                addProperty("name", choice.name)
+    private fun toolChoice(
+        choice: ToolChoice?,
+        parallelToolCalls: Boolean?,
+    ): JsonObject? {
+        val result =
+            when (choice) {
+                null -> if (parallelToolCalls == false) JsonObject().apply { addProperty("type", "auto") } else return null
+                ToolChoice.Auto -> JsonObject().apply { addProperty("type", "auto") }
+                ToolChoice.None -> return JsonObject().apply { addProperty("type", "none") }
+                ToolChoice.Required -> JsonObject().apply { addProperty("type", "any") }
+                is ToolChoice.Function ->
+                    JsonObject().apply {
+                        addProperty("type", "tool")
+                        addProperty("name", choice.name)
+                    }
             }
-        }
         if (parallelToolCalls == false) result.addProperty("disable_parallel_tool_use", true)
         return result
     }
@@ -133,17 +167,20 @@ internal object AnthropicJson {
             when {
                 message.role == LlmRole.SYSTEM -> continue
                 message.role == LlmRole.TOOL -> {
-                    val block = JsonObject().apply {
-                        addProperty("type", "tool_result")
-                        addProperty("tool_use_id", message.toolCallId)
-                        addProperty("content", message.content)
-                    }
+                    val block =
+                        JsonObject().apply {
+                            addProperty("type", "tool_result")
+                            addProperty("tool_use_id", message.toolCallId)
+                            addProperty("content", message.content)
+                        }
                     openToolResults?.add(block) ?: run {
                         openToolResults = JsonArray().apply { add(block) }
-                        output.add(JsonObject().apply {
-                            addProperty("role", "user")
-                            add("content", openToolResults)
-                        })
+                        output.add(
+                            JsonObject().apply {
+                                addProperty("role", "user")
+                                add("content", openToolResults)
+                            },
+                        )
                     }
                     continue
                 }
@@ -152,93 +189,132 @@ internal object AnthropicJson {
                     message.images.forEach { openToolResults.add(imageBlock(it)) }
                 }
                 message.role == LlmRole.ASSISTANT && (message.toolCalls.isNotEmpty() || message.thinkingBlocks.isNotEmpty()) ->
-                    output.add(JsonObject().apply {
-                        addProperty("role", "assistant")
-                        add("content", JsonArray().apply {
-                            // Thinking blocks go first and unmodified, signatures included.
-                            message.thinkingBlocks.forEach { add(it) }
-                            if (message.content.isNotBlank()) add(textBlock(message.content))
-                            message.toolCalls.forEach { call ->
-                                add(JsonObject().apply {
-                                    addProperty("type", "tool_use")
-                                    addProperty("id", call.id)
-                                    addProperty("name", call.name)
-                                    add("input", call.arguments)
-                                })
-                            }
-                        })
-                    })
+                    output.add(
+                        JsonObject().apply {
+                            addProperty("role", "assistant")
+                            add(
+                                "content",
+                                JsonArray().apply {
+                                    // Thinking blocks go first and unmodified, signatures included.
+                                    message.thinkingBlocks.forEach { add(it) }
+                                    if (message.content.isNotBlank()) add(textBlock(message.content))
+                                    message.toolCalls.forEach { call ->
+                                        add(
+                                            JsonObject().apply {
+                                                addProperty("type", "tool_use")
+                                                addProperty("id", call.id)
+                                                addProperty("name", call.name)
+                                                add("input", call.arguments)
+                                            },
+                                        )
+                                    }
+                                },
+                            )
+                        },
+                    )
                 // The API rejects messages with empty content.
-                message.images.isNotEmpty() -> output.add(JsonObject().apply {
-                    addProperty("role", message.role.wire)
-                    add("content", JsonArray().apply {
-                        if (message.content.isNotEmpty()) add(textBlock(message.content))
-                        message.images.forEach { add(imageBlock(it)) }
-                    })
-                })
+                message.images.isNotEmpty() ->
+                    output.add(
+                        JsonObject().apply {
+                            addProperty("role", message.role.wire)
+                            add(
+                                "content",
+                                JsonArray().apply {
+                                    if (message.content.isNotEmpty()) add(textBlock(message.content))
+                                    message.images.forEach { add(imageBlock(it)) }
+                                },
+                            )
+                        },
+                    )
                 message.content.isEmpty() -> continue
-                else -> output.add(JsonObject().apply {
-                    addProperty("role", message.role.wire)
-                    addProperty("content", message.content)
-                })
+                else ->
+                    output.add(
+                        JsonObject().apply {
+                            addProperty("role", message.role.wire)
+                            addProperty("content", message.content)
+                        },
+                    )
             }
             openToolResults = null
         }
         return output
     }
 
-    private fun textBlock(text: String) = JsonObject().apply {
-        addProperty("type", "text")
-        addProperty("text", text)
-    }
+    private fun textBlock(text: String) =
+        JsonObject().apply {
+            addProperty("type", "text")
+            addProperty("text", text)
+        }
 
-    private fun imageBlock(image: LlmImage) = JsonObject().apply {
-        addProperty("type", "image")
-        add("source", JsonObject().apply {
-            addProperty("type", "base64")
-            addProperty("media_type", image.mediaType)
-            addProperty("data", image.base64)
-        })
-    }
+    private fun imageBlock(image: LlmImage) =
+        JsonObject().apply {
+            addProperty("type", "image")
+            add(
+                "source",
+                JsonObject().apply {
+                    addProperty("type", "base64")
+                    addProperty("media_type", image.mediaType)
+                    addProperty("data", image.base64)
+                },
+            )
+        }
 
-    fun decode(body: String): Completion = try {
-        val root = JsonParser.parseString(body).asJsonObject
-        val blocks = root.getAsJsonArray("content") ?: throw LlmProtocolException("Response has no content")
-        val text = mutableListOf<String>()
-        val reasoning = mutableListOf<String>()
-        val thinkingBlocks = mutableListOf<JsonObject>()
-        val toolCalls = mutableListOf<LlmToolCall>()
-        for (element in blocks) {
-            val block = element.takeIf { it.isJsonObject }?.asJsonObject ?: continue
-            when (block.string("type")) {
-                "text" -> block.string("text")?.let(text::add)
-                "thinking" -> {
-                    thinkingBlocks += block
-                    block.string("thinking")?.trim()?.takeIf { it.isNotEmpty() }?.let(reasoning::add)
+    fun decode(body: String): Completion =
+        try {
+            val root = JsonParser.parseString(body).asJsonObject
+            val blocks = root.getAsJsonArray("content") ?: throw LlmProtocolException("Response has no content")
+            val text = mutableListOf<String>()
+            val reasoning = mutableListOf<String>()
+            val thinkingBlocks = mutableListOf<JsonObject>()
+            val toolCalls = mutableListOf<LlmToolCall>()
+            for (element in blocks) {
+                val block = element.takeIf { it.isJsonObject }?.asJsonObject ?: continue
+                when (block.string("type")) {
+                    "text" -> block.string("text")?.let(text::add)
+                    "thinking" -> {
+                        thinkingBlocks += block
+                        block
+                            .string("thinking")
+                            ?.trim()
+                            ?.takeIf { it.isNotEmpty() }
+                            ?.let(reasoning::add)
+                    }
+                    "redacted_thinking" -> thinkingBlocks += block
+                    // Unlike OpenAI's JSON-string arguments, `input` arrives as an object.
+                    "tool_use" ->
+                        toolCalls +=
+                            LlmToolCall(
+                                block.string("id"),
+                                block.string("name").orEmpty(),
+                                block.objectOrNull("input") ?: JsonObject(),
+                            )
                 }
-                "redacted_thinking" -> thinkingBlocks += block
-                // Unlike OpenAI's JSON-string arguments, `input` arrives as an object.
-                "tool_use" -> toolCalls += LlmToolCall(
-                    block.string("id"), block.string("name").orEmpty(), block.objectOrNull("input") ?: JsonObject(),
-                )
             }
+            val content = text.joinToString("\n").trim()
+            val finishReason = FinishReason.fromWire(root.string("stop_reason"))
+            if (content.isEmpty() && toolCalls.isEmpty()) {
+                // Thinking tokens count toward max_tokens, so a response can stop before any text.
+                if (finishReason ==
+                    FinishReason.TRUNCATED
+                ) {
+                    throw LlmTruncatedException("LLM response was truncated at the output-token limit")
+                }
+                throw LlmProtocolException("Empty LLM response")
+            }
+            Completion(
+                content,
+                reasoning.joinToString("\n\n").ifEmpty { null },
+                toolCalls,
+                finishReason,
+                root.string("model"),
+                usage(root.objectOrNull("usage")),
+                thinkingBlocks,
+            )
+        } catch (e: LlmProtocolException) {
+            throw e
+        } catch (e: RuntimeException) {
+            throw LlmProtocolException("Malformed Anthropic messages response", e)
         }
-        val content = text.joinToString("\n").trim()
-        val finishReason = FinishReason.fromWire(root.string("stop_reason"))
-        if (content.isEmpty() && toolCalls.isEmpty()) {
-            // Thinking tokens count toward max_tokens, so a response can stop before any text.
-            if (finishReason == FinishReason.TRUNCATED) throw LlmTruncatedException("LLM response was truncated at the output-token limit")
-            throw LlmProtocolException("Empty LLM response")
-        }
-        Completion(
-            content, reasoning.joinToString("\n\n").ifEmpty { null }, toolCalls, finishReason,
-            root.string("model"), usage(root.objectOrNull("usage")), thinkingBlocks,
-        )
-    } catch (e: LlmProtocolException) {
-        throw e
-    } catch (e: RuntimeException) {
-        throw LlmProtocolException("Malformed Anthropic messages response", e)
-    }
 
     /** `input_tokens` excludes cache reads and writes; [LlmUsage.inputTokens] includes them. */
     private fun usage(usage: JsonObject?): LlmUsage? {

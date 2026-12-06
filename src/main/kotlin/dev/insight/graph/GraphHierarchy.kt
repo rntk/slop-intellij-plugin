@@ -3,37 +3,60 @@ package dev.insight.graph
 import com.intellij.psi.codeStyle.NameUtil
 
 /** Starting points for progressive disclosure; the user can expand or collapse any group afterwards. */
-enum class GraphDetail(val label: String) {
-    OVERVIEW("Overview"), FILE("Files"), SYMBOL("Symbols");
+enum class GraphDetail(
+    val label: String,
+) {
+    OVERVIEW("Overview"),
+    FILE("Files"),
+    SYMBOL("Symbols"),
+    ;
+
     override fun toString() = label
 }
 
 /** When several relationships connect two shown nodes, the edge shows the first kind in this order. */
-private val relationPriority = listOf(RelationKind.INHERITS, RelationKind.CALL, RelationKind.REFERENCE, RelationKind.IMPORT, RelationKind.CONTAINS)
+private val relationPriority =
+    listOf(RelationKind.INHERITS, RelationKind.CALL, RelationKind.REFERENCE, RelationKind.IMPORT, RelationKind.CONTAINS)
 
 /**
  * Containment tree over a project graph: directories > files > classes > members. Ids below `graph.nodes.size`
  * are the graph's node ids; larger ids are directories derived from file paths. Directories are relative to the
  * deepest directory shared by all files, and chains of directories without files are merged (`main/kotlin/dev`).
  */
-class GraphHierarchy(val graph: CallGraph) {
+class GraphHierarchy(
+    val graph: CallGraph,
+) {
     val nodes: List<CallGraphNode>
     val parent: IntArray
     val children: List<List<Int>>
     val roots: List<Int>
+
     /** Number of descendants of each node. */
     private val sizes: IntArray
 
-    private class Directory(val path: String, var name: String) {
+    private class Directory(
+        val path: String,
+        var name: String,
+    ) {
         val directories = sortedMapOf<String, Directory>()
         val files = mutableListOf<Int>()
     }
 
     init {
         val parents = HashMap<Int, Int>()
-        for (edge in graph.edges) if (edge.kind == RelationKind.CONTAINS && edge.caller != edge.callee) parents.putIfAbsent(edge.callee, edge.caller)
+        for (edge in graph.edges) {
+            if (edge.kind == RelationKind.CONTAINS &&
+                edge.caller != edge.callee
+            ) {
+                parents.putIfAbsent(edge.callee, edge.caller)
+            }
+        }
         // Boundary files remain separate roots; SDK/cache paths must not change the project's directory hierarchy.
-        val fileByPath = graph.nodes.filter { it.kind == SymbolKind.FILE && it.inProject && it.filePath != null }.associateBy({ it.filePath!! }, { it.id })
+        val fileByPath =
+            graph.nodes
+                .filter {
+                    it.kind == SymbolKind.FILE && it.inProject && it.filePath != null
+                }.associateBy({ it.filePath!! }, { it.id })
 
         val segments = fileByPath.keys.associateWith { it.substringBeforeLast('/', "").split('/') }
         val shared = segments.values.reduceOrNull { a, b -> a.zip(b).takeWhile { (x, y) -> x == y }.map { it.first } }.orEmpty()
@@ -45,6 +68,7 @@ class GraphHierarchy(val graph: CallGraph) {
             }
             directory.files += id
         }
+
         fun merge(directory: Directory): Directory {
             var current = directory
             while (current.files.isEmpty() && current.directories.size == 1) {
@@ -59,24 +83,44 @@ class GraphHierarchy(val graph: CallGraph) {
 
         val all = graph.nodes.toMutableList()
         val directoryParents = HashMap<Int, Int>()
+
         fun fileCount(directory: Directory): Int = directory.files.size + directory.directories.values.sumOf(::fileCount)
-        fun emit(directory: Directory, parentId: Int?) {
+
+        fun emit(
+            directory: Directory,
+            parentId: Int?,
+        ) {
             val id = all.size
             val files = fileCount(directory)
-            all += CallGraphNode(id, "${directory.name}/", directory.path.removePrefix(top.path).trimStart('/'),
-                if (files == 1) "1 file" else "$files files", 0, true, SymbolKind.DIRECTORY, directory.path)
+            all +=
+                CallGraphNode(
+                    id,
+                    "${directory.name}/",
+                    directory.path.removePrefix(top.path).trimStart('/'),
+                    if (files == 1) "1 file" else "$files files",
+                    0,
+                    true,
+                    SymbolKind.DIRECTORY,
+                    directory.path,
+                )
             parentId?.let { directoryParents[id] = it }
             directory.files.forEach { directoryParents[it] = id }
             directory.directories.values.forEach { emit(it, id) }
         }
         top.directories.values.forEach { emit(it, null) }
         nodes = all
-        parent = IntArray(all.size) { id ->
-            parents[id] ?: directoryParents[id]
-                // Declarations without a containment edge belong to their file.
-                ?: graph.nodes.getOrNull(id)?.takeIf { it.kind != SymbolKind.FILE }?.filePath?.let(fileByPath::get)?.takeIf { it != id }
-                ?: -1
-        }
+        parent =
+            IntArray(all.size) { id ->
+                parents[id] ?: directoryParents[id]
+                    // Declarations without a containment edge belong to their file.
+                    ?: graph.nodes
+                        .getOrNull(id)
+                        ?.takeIf { it.kind != SymbolKind.FILE }
+                        ?.filePath
+                        ?.let(fileByPath::get)
+                        ?.takeIf { it != id }
+                    ?: -1
+            }
         val lists = List(all.size) { mutableListOf<Int>() }
         all.indices.forEach { id -> parent[id].takeIf { it >= 0 }?.let { lists[it] += id } }
         // Directories before files, then source order.
@@ -98,14 +142,15 @@ class GraphHierarchy(val graph: CallGraph) {
         return order
     }
 
-    private fun descendants(id: Int): Sequence<Int> = sequence {
-        val stack = ArrayDeque(children[id])
-        while (stack.isNotEmpty()) {
-            val next = stack.removeLast()
-            yield(next)
-            stack.addAll(children[next])
+    private fun descendants(id: Int): Sequence<Int> =
+        sequence {
+            val stack = ArrayDeque(children[id])
+            while (stack.isNotEmpty()) {
+                val next = stack.removeLast()
+                yield(next)
+                stack.addAll(children[next])
+            }
         }
-    }
 
     fun isGroup(id: Int) = children.getOrNull(id)?.isNotEmpty() == true
 
@@ -129,11 +174,15 @@ class GraphHierarchy(val graph: CallGraph) {
     /** Groups to expand so the node [id] is shown. */
     fun ancestors(id: Int): Set<Int> = generateSequence(parent[id]) { parent[it] }.takeWhile { it >= 0 }.toSet()
 
-    fun expansion(detail: GraphDetail, budget: Int = 40): Set<Int> = when (detail) {
-        GraphDetail.OVERVIEW -> overview(budget)
-        GraphDetail.FILE -> nodes.indices.filterTo(hashSetOf()) { nodes[it].kind == SymbolKind.DIRECTORY }
-        GraphDetail.SYMBOL -> nodes.indices.filterTo(hashSetOf(), ::isGroup)
-    }
+    fun expansion(
+        detail: GraphDetail,
+        budget: Int = 40,
+    ): Set<Int> =
+        when (detail) {
+            GraphDetail.OVERVIEW -> overview(budget)
+            GraphDetail.FILE -> nodes.indices.filterTo(hashSetOf()) { nodes[it].kind == SymbolKind.DIRECTORY }
+            GraphDetail.SYMBOL -> nodes.indices.filterTo(hashSetOf(), ::isGroup)
+        }
 
     /** Expands groups level by level, smallest first, while at most [budget] nodes are shown. */
     private fun overview(budget: Int): Set<Int> {
@@ -169,12 +218,21 @@ class GraphHierarchy(val graph: CallGraph) {
      * With [only], just those nodes are shown whatever is expanded: their descendants fold into them, other nodes are
      * left out with their relationships, and each shown node is linked to its nearest shown ancestor.
      */
-    fun view(expanded: Set<Int>, excluded: Set<Int> = emptySet(), only: Set<Int>? = null): DetailGraph {
+    fun view(
+        expanded: Set<Int>,
+        excluded: Set<Int> = emptySet(),
+        only: Set<Int>? = null,
+    ): DetailGraph {
         val gone = gone(excluded)
         val live = { id: Int -> gone == null || !gone[id] }
-        val liveSizes = if (gone == null) sizes else IntArray(nodes.size).also { counts ->
-            for (id in preorder().asReversed()) if (live(id)) parent[id].takeIf { it >= 0 }?.let { counts[it] += counts[id] + 1 }
-        }
+        val liveSizes =
+            if (gone == null) {
+                sizes
+            } else {
+                IntArray(nodes.size).also { counts ->
+                    for (id in preorder().asReversed()) if (live(id)) parent[id].takeIf { it >= 0 }?.let { counts[it] += counts[id] + 1 }
+                }
+            }
         val shown = mutableListOf<Int>()
         val shownAs = IntArray(nodes.size) { -1 }
         if (only != null) {
@@ -183,7 +241,9 @@ class GraphHierarchy(val graph: CallGraph) {
                 if (id in only) {
                     shownAs[id] = shown.size
                     shown += id
-                } else if (parent[id] >= 0) shownAs[id] = shownAs[parent[id]]
+                } else if (parent[id] >= 0) {
+                    shownAs[id] = shownAs[parent[id]]
+                }
             }
         } else {
             val stack = ArrayDeque(roots.filter(live).asReversed())
@@ -191,15 +251,34 @@ class GraphHierarchy(val graph: CallGraph) {
                 val id = stack.removeLast()
                 shownAs[id] = shown.size
                 shown += id
-                if (id in expanded) children[id].filter(live).asReversed().forEach(stack::addLast)
-                else descendants(id).filter(live).forEach { shownAs[it] = shownAs[id] }
+                if (id in expanded) {
+                    children[id].filter(live).asReversed().forEach(stack::addLast)
+                } else {
+                    descendants(id).filter(live).forEach { shownAs[it] = shownAs[id] }
+                }
             }
         }
         // Descendants folded into each shown node of a filtered view.
-        val folded = only?.let { IntArray(shown.size).also { counts -> shownAs.forEachIndexed { id, at -> if (at >= 0 && shown[at] != id) counts[at]++ } } }
+        val folded =
+            only?.let {
+                IntArray(shown.size).also { counts ->
+                    shownAs.forEachIndexed { id, at ->
+                        if (at >= 0 &&
+                            shown[at] != id
+                        ) {
+                            counts[at]++
+                        }
+                    }
+                }
+            }
         val weights = LinkedHashMap<Pair<Int, Int>, Int>()
         val kinds = HashMap<Pair<Int, Int>, RelationKind>()
-        fun link(from: Int, to: Int, kind: RelationKind) {
+
+        fun link(
+            from: Int,
+            to: Int,
+            kind: RelationKind,
+        ) {
             if (from < 0 || to < 0 || from == to) return
             val pair = from to to
             weights.merge(pair, 1, Int::plus)
@@ -210,14 +289,27 @@ class GraphHierarchy(val graph: CallGraph) {
 
         val edges = weights.keys.mapTo(linkedSetOf()) { CallGraphEdge(it.first, it.second, kinds.getValue(it)) }
         val levels = dependencyLevels(shown.size, edges)
-        val viewNodes = shown.mapIndexed { index, id ->
-            val group = children[id].any(live)
-            if (folded != null) nodes[id].copy(id = index, level = levels[index], hidden = folded[index], expanded = false)
-            else nodes[id].copy(id = index, level = levels[index], hidden = if (group && id !in expanded) liveSizes[id] else 0,
-                expanded = group && id in expanded)
-        }
-        return DetailGraph(CallGraph(viewNodes, edges, graph.truncated, projectGraph = true), shown, shownAs, graph,
-            edges.associateWith { weights.getValue(it.caller to it.callee) })
+        val viewNodes =
+            shown.mapIndexed { index, id ->
+                val group = children[id].any(live)
+                if (folded != null) {
+                    nodes[id].copy(id = index, level = levels[index], hidden = folded[index], expanded = false)
+                } else {
+                    nodes[id].copy(
+                        id = index,
+                        level = levels[index],
+                        hidden = if (group && id !in expanded) liveSizes[id] else 0,
+                        expanded = group && id in expanded,
+                    )
+                }
+            }
+        return DetailGraph(
+            CallGraph(viewNodes, edges, graph.truncated, projectGraph = true),
+            shown,
+            shownAs,
+            graph,
+            edges.associateWith { weights.getValue(it.caller to it.callee) },
+        )
     }
 
     /** Null when nothing is excluded; otherwise flags [excluded], their descendants and directories or files emptied by them. */
@@ -227,7 +319,12 @@ class GraphHierarchy(val graph: CallGraph) {
         for (id in preorder()) if (id in excluded || parent[id].let { it >= 0 && gone[it] }) gone[id] = true
         for (id in preorder().asReversed()) {
             val kind = nodes[id].kind
-            if ((kind == SymbolKind.DIRECTORY || kind == SymbolKind.FILE) && children[id].isNotEmpty() && children[id].all { gone[it] }) gone[id] = true
+            if ((kind == SymbolKind.DIRECTORY || kind == SymbolKind.FILE) &&
+                children[id].isNotEmpty() &&
+                children[id].all { gone[it] }
+            ) {
+                gone[id] = true
+            }
         }
         return gone
     }
@@ -239,7 +336,10 @@ fun CallGraph.hierarchy() = GraphHierarchy(this)
 fun stableKey(node: CallGraphNode): String = "${node.kind}|${node.filePath}|${node.container}|${node.name}"
 
 /** Longest chain of users above each node; edges closing a cycle are ignored. Iterative so large graphs cannot overflow the stack. */
-internal fun dependencyLevels(size: Int, edges: Collection<CallGraphEdge>): IntArray {
+internal fun dependencyLevels(
+    size: Int,
+    edges: Collection<CallGraphEdge>,
+): IntArray {
     val users = List(size) { mutableListOf<Int>() }
     edges.forEach { if (it.caller != it.callee) users[it.callee] += it.caller }
     val levels = IntArray(size) { -1 }
@@ -290,11 +390,16 @@ class DetailGraph(
 }
 
 /** Shared name matching for graph symbols and the steps currently visible on a flow chart. */
-internal fun fuzzyNameSearch(query: String, ids: Iterable<Int>, name: (Int) -> String): List<Int> {
+internal fun fuzzyNameSearch(
+    query: String,
+    ids: Iterable<Int>,
+    name: (Int) -> String,
+): List<Int> {
     val pattern = query.trim()
     if (pattern.isEmpty()) return emptyList()
     val anywhere = NameUtil.buildMatcher("*$pattern").build()
     val start = NameUtil.buildMatcher(pattern).build()
-    return ids.filter { anywhere.matches(name(it)) }
+    return ids
+        .filter { anywhere.matches(name(it)) }
         .sortedWith(compareByDescending<Int> { start.matches(name(it)) }.thenByDescending { anywhere.matchingDegree(name(it)) })
 }

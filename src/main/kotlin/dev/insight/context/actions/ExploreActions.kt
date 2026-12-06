@@ -11,17 +11,16 @@ import dev.insight.callgraph.openFlowChart
 import dev.insight.canvas.openCanvasSession
 import dev.insight.codereview.DeepTopicsTarget
 import dev.insight.codereview.findCodeScopeFile
-import dev.insight.codereview.openDeepTopics
 import dev.insight.codereview.openCodeHeatmap
-import dev.insight.codereview.showInSummaryTree
+import dev.insight.codereview.openDeepTopics
 import dev.insight.codereview.openOnCodeWall
+import dev.insight.codereview.showInSummaryTree
 import dev.insight.context.ContextAction
 import dev.insight.context.ContextKeys
-import dev.insight.context.ContextRequest
 import dev.insight.context.ContextOrigin
+import dev.insight.context.ContextRequest
 import dev.insight.context.ContextScopeKind
 import dev.insight.context.location
-import dev.insight.graph.SymbolKind
 import dev.insight.ui.SourceChainLocation
 import dev.insight.ui.openSourceChain
 
@@ -39,17 +38,25 @@ internal class OpenCanvasSessionContextAction : ContextAction {
             val directory = request.data[ContextKeys.VIRTUAL_FILE]?.takeIf { it.isValid && it.isDirectory }
             if (directory != null) return openCanvasSession(request.project, directory)
             val path = request.context.absolutePath ?: return
-            resolveThenShow(request.project,
+            resolveThenShow(
+                request.project,
                 InsightBundle.message("context.action.missing.file", request.context.location()),
                 resolve = { findCodeScopeFile(request.project, path, directory = true) },
-                show = { openCanvasSession(request.project, it) })
+                show = { openCanvasSession(request.project, it) },
+            )
             return
         }
         request.data[ContextKeys.OPEN_ON_CANVAS]?.let { return it(request.context) }
-        val file = request.sourceFile() ?: return report(request.project, InsightBundle.message("context.action.missing.file", request.context.location()))
-        val line = request.context.lines?.first
-            ?: request.candidates.firstOrNull { it.kind == ContextScopeKind.SELECTION || it.kind == ContextScopeKind.LINE }?.lines?.first
-            ?: request.candidates.firstNotNullOfOrNull { it.lines?.first }
+        val file =
+            request.sourceFile()
+                ?: return report(request.project, InsightBundle.message("context.action.missing.file", request.context.location()))
+        val line =
+            request.context.lines?.first
+                ?: request.candidates
+                    .firstOrNull { it.kind == ContextScopeKind.SELECTION || it.kind == ContextScopeKind.LINE }
+                    ?.lines
+                    ?.first
+                ?: request.candidates.firstNotNullOfOrNull { it.lines?.first }
         openCanvasSession(request.project, file, line)
     }
 }
@@ -67,14 +74,18 @@ internal class ShowCallGraphContextAction : ContextAction {
         val context = request.context
         val symbol = context.symbol ?: return
         val lines = context.lines ?: return
-        val file = request.sourceFile() ?: return report(request.project, InsightBundle.message("context.action.missing.file", context.location()))
+        val file =
+            request.sourceFile() ?: return report(request.project, InsightBundle.message("context.action.missing.file", context.location()))
         val project = request.project
-        resolveThenShow(project, InsightBundle.message("context.action.missing.symbol", symbol.name, context.path ?: file.name),
+        resolveThenShow(
+            project,
+            InsightBundle.message("context.action.missing.symbol", symbol.name, context.path ?: file.name),
             resolve = {
                 declarationAt(project, file, lines.first, symbol, CallGraphAnalyzer::findFunction)
                     ?.let { it to CallGraphAnalyzer.describe(project, it, 0, 0).name }
             },
-            show = { (function, name) -> openCallGraph(project, function, name) })
+            show = { (function, name) -> openCallGraph(project, function, name) },
+        )
     }
 }
 
@@ -91,15 +102,19 @@ internal class AddToFlowChartContextAction : ContextAction {
         val context = request.context
         val symbol = context.symbol ?: return
         val lines = context.lines ?: return
-        val file = request.sourceFile() ?: return report(request.project, InsightBundle.message("context.action.missing.file", context.location()))
+        val file =
+            request.sourceFile() ?: return report(request.project, InsightBundle.message("context.action.missing.file", context.location()))
         val project = request.project
-        resolveThenShow(project, InsightBundle.message("context.action.missing.symbol", symbol.name, context.path ?: file.name),
+        resolveThenShow(
+            project,
+            InsightBundle.message("context.action.missing.symbol", symbol.name, context.path ?: file.name),
             resolve = {
                 declarationAt(project, file, lines.first, symbol) { element: PsiElement ->
                     element.takeIf { ProjectGraphAnalyzer.kind(it)?.name?.lowercase() == symbol.kind }
                 }?.let { SmartPointerManager.getInstance(project).createSmartPsiElementPointer(it) }
             },
-            show = { pointer -> openFlowChart(project, pointer) })
+            show = { pointer -> openFlowChart(project, pointer) },
+        )
     }
 }
 
@@ -115,7 +130,8 @@ internal class OpenSideBySideContextAction : ContextAction {
     override fun perform(request: ContextRequest) {
         val context = request.context
         val lines = context.lines ?: return
-        val file = request.sourceFile() ?: return report(request.project, InsightBundle.message("context.action.missing.file", context.location()))
+        val file =
+            request.sourceFile() ?: return report(request.project, InsightBundle.message("context.action.missing.file", context.location()))
         // Source chain lines are 0-based.
         val first = (lines.first - 1).coerceAtLeast(0)
         val location = SourceChainLocation(context.path ?: file.name, context.label, first, (lines.last - 1).coerceAtLeast(first), file)
@@ -133,7 +149,9 @@ internal class ShowInSummaryTreeContextAction : ContextAction {
     override fun isAvailable(request: ContextRequest) = canShowInSummaryTree(request.facts())
 
     override fun perform(request: ContextRequest) {
-        val file = request.sourceFile() ?: return report(request.project, InsightBundle.message("context.action.missing.file", request.context.location()))
+        val file =
+            request.sourceFile()
+                ?: return report(request.project, InsightBundle.message("context.action.missing.file", request.context.location()))
         showInSummaryTree(request.project, file)
     }
 }
@@ -143,10 +161,16 @@ internal class OpenDiffsWallContextAction : ContextAction {
     override val title get() = InsightBundle.message("context.action.diffs.wall")
     override val group = "Explore"
     override val order = 11
-    override fun isAvailable(request: ContextRequest) = request.origin != ContextOrigin.DIFFS_WALL &&
-        request.context.kind != ContextScopeKind.SUMMARY &&
-        ContextKeys.OPEN_ON_DIFFS_WALL in request.data && request.context.files.isNotEmpty()
-    override fun perform(request: ContextRequest) { request.data[ContextKeys.OPEN_ON_DIFFS_WALL]?.invoke(request.context) }
+
+    override fun isAvailable(request: ContextRequest) =
+        request.origin != ContextOrigin.DIFFS_WALL &&
+            request.context.kind != ContextScopeKind.SUMMARY &&
+            ContextKeys.OPEN_ON_DIFFS_WALL in request.data &&
+            request.context.files.isNotEmpty()
+
+    override fun perform(request: ContextRequest) {
+        request.data[ContextKeys.OPEN_ON_DIFFS_WALL]?.invoke(request.context)
+    }
 }
 
 /** A walkthrough scoped to the picked part of a review's diff: what caused it and what it leads to. */
@@ -155,13 +179,25 @@ internal class WalkthroughScopeContextAction : ContextAction {
     override val title get() = InsightBundle.message("context.action.walkthrough.scope")
     override val group = "Explore"
     override val order = 13
-    override fun isAvailable(request: ContextRequest) = ContextKeys.WALK_SCOPE in request.data && request.context.path != null &&
-        request.context.kind in WALKABLE_SCOPES
-    override fun perform(request: ContextRequest) { request.data[ContextKeys.WALK_SCOPE]?.invoke(request.context) }
+
+    override fun isAvailable(request: ContextRequest) =
+        ContextKeys.WALK_SCOPE in request.data &&
+            request.context.path != null &&
+            request.context.kind in WALKABLE_SCOPES
+
+    override fun perform(request: ContextRequest) {
+        request.data[ContextKeys.WALK_SCOPE]?.invoke(request.context)
+    }
 
     private companion object {
-        val WALKABLE_SCOPES = setOf(ContextScopeKind.SELECTION, ContextScopeKind.LINE, ContextScopeKind.SYMBOL,
-            ContextScopeKind.HUNK, ContextScopeKind.FILE_DIFF)
+        val WALKABLE_SCOPES =
+            setOf(
+                ContextScopeKind.SELECTION,
+                ContextScopeKind.LINE,
+                ContextScopeKind.SYMBOL,
+                ContextScopeKind.HUNK,
+                ContextScopeKind.FILE_DIFF,
+            )
     }
 }
 
@@ -170,12 +206,17 @@ internal class OpenCodeWallContextAction : ContextAction {
     override val title get() = InsightBundle.message("context.action.code.wall")
     override val group = "Explore"
     override val order = 12
-    override fun isAvailable(request: ContextRequest) = request.origin != ContextOrigin.CODE_WALL &&
-        request.context.kind != ContextScopeKind.SUMMARY &&
-        ((ContextKeys.OPEN_ON_CODE_WALL in request.data && request.context.files.isNotEmpty()) || canOpenCodeWall(request.facts()))
+
+    override fun isAvailable(request: ContextRequest) =
+        request.origin != ContextOrigin.CODE_WALL &&
+            request.context.kind != ContextScopeKind.SUMMARY &&
+            ((ContextKeys.OPEN_ON_CODE_WALL in request.data && request.context.files.isNotEmpty()) || canOpenCodeWall(request.facts()))
+
     override fun perform(request: ContextRequest) {
         request.data[ContextKeys.OPEN_ON_CODE_WALL]?.let { return it(request.context) }
-        val file = request.sourceFile() ?: return report(request.project, InsightBundle.message("context.action.missing.file", request.context.location()))
+        val file =
+            request.sourceFile()
+                ?: return report(request.project, InsightBundle.message("context.action.missing.file", request.context.location()))
         openOnCodeWall(request.project, file)
     }
 }
@@ -195,7 +236,9 @@ internal class OpenCodeHeatmapContextAction : CodeTargetContextAction(::openCode
 }
 
 /** Opens a view scoped like Deep topics for the picked directory, file, or symbol/class. */
-internal abstract class CodeTargetContextAction(private val open: (Project, DeepTopicsTarget) -> Unit) : ContextAction {
+internal abstract class CodeTargetContextAction(
+    private val open: (Project, DeepTopicsTarget) -> Unit,
+) : ContextAction {
     override val group = "Explore"
 
     override fun isAvailable(request: ContextRequest) = canOpenDeepTopics(request.facts())
@@ -221,14 +264,16 @@ internal abstract class CodeTargetContextAction(private val open: (Project, Deep
                 )
             }
             ContextScopeKind.FILE -> {
-                val file = request.sourceFile()
-                    ?: return report(project, InsightBundle.message("context.action.missing.file", context.location()))
+                val file =
+                    request.sourceFile()
+                        ?: return report(project, InsightBundle.message("context.action.missing.file", context.location()))
                 val path = context.path ?: file.name
                 open(project, DeepTopicsTarget.File(path, file.path, path.substringAfterLast('/')))
             }
             ContextScopeKind.SYMBOL -> {
-                val file = request.sourceFile()
-                    ?: return report(project, InsightBundle.message("context.action.missing.file", context.location()))
+                val file =
+                    request.sourceFile()
+                        ?: return report(project, InsightBundle.message("context.action.missing.file", context.location()))
                 val lines = context.lines ?: return
                 val symbol = context.symbol ?: return
                 val path = context.path ?: file.name

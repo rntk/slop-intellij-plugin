@@ -1,44 +1,66 @@
 package dev.insight.diff
 
-import dev.insight.review.Summary
-import dev.insight.review.summarize
 import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummaryTree
 import dev.insight.review.ReviewTopics
 import dev.insight.review.SourceChunk
+import dev.insight.review.Summary
 import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
 import dev.insight.review.buildSummaryTree
 import dev.insight.review.buildTopicSummaryTree
 import dev.insight.review.reviewFingerprint
-import org.junit.Assert.*
+import dev.insight.review.summarize
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class ChunkedSummaryTreeTest {
-    private data class Source(override val path: String, override val fingerprint: String = "1") : ReviewSource {
+    private data class Source(
+        override val path: String,
+        override val fingerprint: String = "1",
+    ) : ReviewSource {
         override val absolutePath: String get() = "/repo/$path"
         override val facts: List<String> get() = emptyList()
     }
 
     /** [count] parts of ten lines each; [hash] gives each part's content hash. */
-    private fun parts(count: Int, hash: (Int) -> String = { "h$it" }) =
-        List(count) { SourceChunk(it, (it * 10 + 1)..(it * 10 + 10), hash(it)) }
+    private fun parts(
+        count: Int,
+        hash: (Int) -> String = { "h$it" },
+    ) = List(count) { SourceChunk(it, (it * 10 + 1)..(it * 10 + 10), hash(it)) }
 
     private fun ReviewSummaryTree.singleByIdentity(identity: String) = nodes.single { it.identity == identity }
+
     private fun ReviewSummaryTree.labels(node: SummaryNode) = node.children.map { get(it).label }
 
     private fun assertPreOrder(tree: ReviewSummaryTree) {
         tree.nodes.forEachIndexed { index, node ->
             assertEquals(index, node.id)
-            node.parent?.let { assertTrue(it < node.id); assertTrue(node.id in tree[it].children) }
+            node.parent?.let {
+                assertTrue(it < node.id)
+                assertTrue(node.id in tree[it].children)
+            }
             node.children.forEach { assertEquals(node.id, tree[it].parent) }
         }
-        assertEquals(tree.nodes.size, tree.nodes.map { it.identity }.toSet().size)
+        assertEquals(
+            tree.nodes.size,
+            tree.nodes
+                .map { it.identity }
+                .toSet()
+                .size,
+        )
     }
 
     private fun rejected(block: () -> Unit) {
-        try { block(); fail("Expected the batch to be rejected") } catch (_: IllegalArgumentException) {}
+        try {
+            block()
+            fail("Expected the batch to be rejected")
+        } catch (_: IllegalArgumentException) {
+        }
     }
 
     @Test fun `tree without chunks keeps its labels, keys and the default root label`() {
@@ -54,7 +76,17 @@ class ChunkedSummaryTreeTest {
         }
         val folder = tree.singleByIdentity("directory:b/c/d")
         assertEquals(reviewFingerprint("directory", "b/c/d", "d", *folder.children.map { tree[it].key }.toTypedArray()), folder.key)
-        assertEquals(reviewFingerprint("root", "", "All changes", *tree.root.children.map { tree[it].key }.toTypedArray()), tree.root.key)
+        assertEquals(
+            reviewFingerprint(
+                "root",
+                "",
+                "All changes",
+                *tree.root.children
+                    .map { tree[it].key }
+                    .toTypedArray(),
+            ),
+            tree.root.key,
+        )
         assertEquals(tree.nodes.map { it.key }, buildSummaryTree(files, chunks = { emptyList() }).nodes.map { it.key })
 
         assertEquals("Whole scope", buildSummaryTree(files, rootLabel = "Whole scope").root.label)
@@ -116,9 +148,20 @@ class ChunkedSummaryTreeTest {
         assertEquals((0 until 100).map { "chunk:big.kt:$it" }, leaves.map { it.identity })
     }
 
-    private fun scope(hash: (Int) -> String = { "h$it" }, fingerprint: String = "1"): ReviewSummaryTree {
+    private fun scope(
+        hash: (Int) -> String = { "h$it" },
+        fingerprint: String = "1",
+    ): ReviewSummaryTree {
         val big = Source("src/big.kt", fingerprint)
-        return buildSummaryTree(listOf(big, Source("src/a.kt"), Source("lib/x.kt")), chunks = { if (it.path == big.path) parts(20, hash) else emptyList() })
+        return buildSummaryTree(listOf(big, Source("src/a.kt"), Source("lib/x.kt")), chunks = {
+            if (it.path ==
+                big.path
+            ) {
+                parts(20, hash)
+            } else {
+                emptyList()
+            }
+        })
     }
 
     @Test fun `changing one part keeps the other parts and unchanged groups`() {
@@ -163,7 +206,15 @@ class ChunkedSummaryTreeTest {
         val written = summaries.summarize((group.children + group.id).associateWith { Summary.plain("Part.") })
         assertEquals("Part.", written.text(group.id))
         assertEquals(0, ReviewSummaries(buildSummaryTree(emptyList())).total)
-        val message = try { ReviewSummaries(buildSummaryTree(emptyList())).summarize(mapOf(0 to "x")); null } catch (e: IllegalArgumentException) { e.message }
+        val message =
+            try {
+                ReviewSummaries(buildSummaryTree(emptyList())).summarize(mapOf(0 to "x"))
+                null
+            } catch (
+                e: IllegalArgumentException,
+            ) {
+                e.message
+            }
         assertEquals("There are no files to summarize.", message)
     }
 

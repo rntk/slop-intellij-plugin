@@ -1,21 +1,23 @@
 package dev.insight.diff
 
-import dev.insight.ui.AccessibleCanvas
-import dev.insight.ui.accessibleAs
 import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.ui.AccessibleCanvas
+import dev.insight.ui.accessibleAs
 import dev.insight.ui.contrastTextOn
 import java.awt.Color
 import java.awt.Dimension
 import java.awt.Graphics
 import java.awt.Graphics2D
-import javax.swing.JComponent
 import kotlin.math.roundToInt
 
 /** A stacked bar of net removed, matched and net added words, in proportion to their counts. */
-internal class WordBalanceChart(internal val balance: WordBalance, private val chartWidth: Int) : AccessibleCanvas() {
+internal class WordBalanceChart(
+    internal val balance: WordBalance,
+    private val chartWidth: Int,
+) : AccessibleCanvas() {
     init {
         accessibleAs("Word balance chart", "Net removed ${balance.removed}, matched ${balance.matched}, net added ${balance.added} words")
         preferredSize = Dimension(chartWidth, JBUI.scale(HEIGHT))
@@ -42,7 +44,12 @@ internal class WordBalanceChart(internal val balance: WordBalance, private val c
             if (total == 0) return
             var done = 0
             var x = margin
-            fun segment(count: Int, color: Color, text: String) {
+
+            fun segment(
+                count: Int,
+                color: Color,
+                text: String,
+            ) {
                 if (count == 0) return
                 done += count
                 val end = margin + (barWidth * done.toDouble() / total).roundToInt()
@@ -57,7 +64,9 @@ internal class WordBalanceChart(internal val balance: WordBalance, private val c
             segment(balance.removed, REMOVED, "−${balance.removed}")
             segment(balance.matched, MATCHED, "${balance.matched}")
             segment(balance.added, ADDED, "+${balance.added}")
-        } finally { g2.dispose() }
+        } finally {
+            g2.dispose()
+        }
     }
 
     private companion object {

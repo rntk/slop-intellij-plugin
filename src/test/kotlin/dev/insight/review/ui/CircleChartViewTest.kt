@@ -7,6 +7,13 @@ import dev.insight.codereview.CodeFile
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.buildSummaryTree
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
 import java.awt.Component
 import java.awt.Container
 import java.awt.event.MouseEvent
@@ -14,11 +21,6 @@ import java.awt.image.BufferedImage
 import javax.swing.JComboBox
 import javax.swing.JLabel
 import javax.swing.SwingUtilities
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import org.junit.Assert.*
-import org.junit.Test
 
 class CircleChartViewTest {
     @Test
@@ -34,7 +36,9 @@ class CircleChartViewTest {
             card.setSize(JBUI.scale(860), JBUI.scale(740))
             val components = descendants(card)
             components.filterIsInstance<Container>().forEach { it.doLayout() }
+
             fun bounds(component: Component) = SwingUtilities.convertRectangle(component.parent, component.bounds, card)
+
             fun named(name: String) = components.single { it.name == name }
 
             val tabs = bounds(named("charts-lines-metric-tabs"))
@@ -60,15 +64,33 @@ class CircleChartViewTest {
         val files = listOf("src/a.kt", "src/nested/b.kt", "readme.md").map { CodeFile(it, "/repo/$it", "one\ntwo\n") }
         val opened = mutableListOf<String>()
         val canvas = NoteCanvas({ opened += it }, {}, vocabulary = ReviewVocabulary.CODE).apply { setSize(1600, 900) }
+
         fun components() = descendants(canvas)
+
         fun selector() = components().filterIsInstance<JComboBox<*>>().single { it.name == "charts-type-selector" }
+
         fun panel() = components().filterIsInstance<CircleChartPanel>().single()
+
         fun click(path: String) {
-            val circles = panel().canvas.apply { setSize(preferredSize); doLayout() }
+            val circles =
+                panel().canvas.apply {
+                    setSize(preferredSize)
+                    doLayout()
+                }
             val point = checkNotNull(circles.centreOf(path)) { "no circle for $path" }
             // Folders with nested circles are clicked on their rim, files at their centre.
-            val target = if (panel().packed!!.flatten().single { it.entry.path == path }.children.isEmpty()) point
-                else circles.circleAtRim(path)
+            val target =
+                if (panel()
+                        .packed!!
+                        .flatten()
+                        .single { it.entry.path == path }
+                        .children
+                        .isEmpty()
+                ) {
+                    point
+                } else {
+                    circles.circleAtRim(path)
+                }
             circles.dispatchEvent(MouseEvent(circles, MouseEvent.MOUSE_CLICKED, 0, 0, target.x, target.y, 1, false, MouseEvent.BUTTON1))
         }
         try {
@@ -84,15 +106,31 @@ class CircleChartViewTest {
             click("src/nested/b.kt")
             assertEquals(listOf("src/nested/b.kt"), opened)
             val image = BufferedImage(900, 900, BufferedImage.TYPE_INT_ARGB)
-            image.createGraphics().also { panel().apply { setSize(900, 900); doLayout() }.paint(it) }.dispose()
+            image
+                .createGraphics()
+                .also {
+                    panel()
+                        .apply {
+                            setSize(900, 900)
+                            doLayout()
+                        }.paint(it)
+                }.dispose()
             panel().up()
             assertEquals("src", panel().directory.path)
             selector().selectedItem = "File metrics"
-            assertEquals("src", components().filterIsInstance<LineChartPanel>().single().directory.path)
+            assertEquals(
+                "src",
+                components()
+                    .filterIsInstance<LineChartPanel>()
+                    .single()
+                    .directory.path,
+            )
             selector().selectedItem = "Circles"
             components().filterIsInstance<ActionLink>().single { it.name == "charts-circles-crumb:" }.doClick()
             assertEquals("", panel().directory.path)
-        } finally { canvas.dispose() }
+        } finally {
+            canvas.dispose()
+        }
     }
 
     private fun CircleChartPanel.CircleCanvas.circleAtRim(path: String): java.awt.Point {
@@ -108,6 +146,7 @@ class CircleChartViewTest {
         return last
     }
 
-    private fun descendants(component: Component): List<Component> = listOf(component) +
-        if (component is Container) component.components.flatMap(::descendants) else emptyList()
+    private fun descendants(component: Component): List<Component> =
+        listOf(component) +
+            if (component is Container) component.components.flatMap(::descendants) else emptyList()
 }

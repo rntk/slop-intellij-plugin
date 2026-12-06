@@ -4,7 +4,10 @@ import java.util.UUID
 
 internal enum class SummaryBatchKind { LEAF, BRANCH, TOPIC_BRANCH }
 
-internal data class SummaryRequestBatch(val kind: SummaryBatchKind, val nodes: List<SummaryNode>)
+internal data class SummaryRequestBatch(
+    val kind: SummaryBatchKind,
+    val nodes: List<SummaryNode>,
+)
 
 /**
  * Resolves ready nodes that need no model request: leaves with a local [Summary] from [localSummary], and branches whose
@@ -15,16 +18,24 @@ internal fun planLocalSummaries(
     readyIds: List<Int>,
     localSummary: (SummaryNode) -> Summary?,
     reuseSingleChildren: Boolean = true,
-): Map<Int, Summary> = readyIds.mapNotNull { id ->
-    val node = summaries.tree[id]
-    if (node.children.isEmpty()) return@mapNotNull localSummary(node)?.let { id to it }
-    if (!reuseSingleChildren) return@mapNotNull null
-    val children = node.children.map { summaries.summary(it)!! }
-    val first = children.first()
-    // Identical prose with identical segment boundaries can cite every child without another rewrite.
-    if (children.all { child -> child.segments.map { it.text } == first.segments.map { it.text } && child.claims == first.claims })
-        id to first.relay(children.size) else null
-}.toMap()
+): Map<Int, Summary> =
+    readyIds
+        .mapNotNull { id ->
+            val node = summaries.tree[id]
+            if (node.children.isEmpty()) return@mapNotNull localSummary(node)?.let { id to it }
+            if (!reuseSingleChildren) return@mapNotNull null
+            val children = node.children.map { summaries.summary(it)!! }
+            val first = children.first()
+            // Identical prose with identical segment boundaries can cite every child without another rewrite.
+            if (children.all { child ->
+                    child.segments.map { it.text } == first.segments.map { it.text } && child.claims == first.claims
+                }
+            ) {
+                id to first.relay(children.size)
+            } else {
+                null
+            }
+        }.toMap()
 
 /**
  * Leaves in order, so siblings share a request. Large leaves exceeding [ReviewSummaryOptions.patchChars] are placed
@@ -123,13 +134,14 @@ internal fun estimateSummaryRequests(
     nodeIds: Set<Int>? = null,
     reuseSingleChildren: Boolean = true,
     checkCanceled: () -> Unit = {},
-): Int = estimateSummaryRequests(
-    summaries = summaries,
-    options = options,
-    size = evidence::size,
-    localSummary = evidence::localSummary,
-    restartComplete = restartComplete,
-    nodeIds = nodeIds,
-    reuseSingleChildren = reuseSingleChildren,
-    checkCanceled = checkCanceled,
-)
+): Int =
+    estimateSummaryRequests(
+        summaries = summaries,
+        options = options,
+        size = evidence::size,
+        localSummary = evidence::localSummary,
+        restartComplete = restartComplete,
+        nodeIds = nodeIds,
+        reuseSingleChildren = reuseSingleChildren,
+        checkCanceled = checkCanceled,
+    )

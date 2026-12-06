@@ -27,53 +27,86 @@ import dev.insight.graph.SourceSite
 import dev.insight.graph.buildFlowChart
 import dev.insight.graph.ends
 import dev.insight.graph.stepsWithin
-import java.awt.Rectangle
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.awt.Rectangle
 
 class FlowChartTest {
     private fun edges(vararg calls: Pair<Int, Int>) = calls.map { (from, to) -> CallGraphEdge(from, to) }
 
     /** Calls by caller with callees in [order], callers from the same edges, cards titled `n<id>`. */
-    private fun source(edges: List<CallGraphEdge>, sites: Map<Int, List<SourceSite>> = emptyMap(), order: List<Int> = (0..20).toList(),
-        card: (Int) -> FlowCard = { FlowCard("n$it") }) =
-        FlowSource(edges.sortedBy { order.indexOf(it.callee) }.groupBy { it.caller },
-            edges.filter { it.kind == RelationKind.CALL }.groupBy { it.callee }.mapValues { (_, e) -> e.map { it.caller } }, sites, card = card)
+    private fun source(
+        edges: List<CallGraphEdge>,
+        sites: Map<Int, List<SourceSite>> = emptyMap(),
+        order: List<Int> = (0..20).toList(),
+        card: (Int) -> FlowCard = { FlowCard("n$it") },
+    ) = FlowSource(
+        edges.sortedBy { order.indexOf(it.callee) }.groupBy { it.caller },
+        edges.filter { it.kind == RelationKind.CALL }.groupBy { it.callee }.mapValues { (_, e) ->
+            e.map { it.caller }
+        },
+        sites,
+        card = card,
+    )
 
     /** Node 0 placed on the chart with every function's calls open. */
-    private fun chart(edges: List<CallGraphEdge>, sites: Map<Int, List<SourceSite>> = emptyMap(), order: List<Int> = (0..20).toList()) =
-        buildFlowChart(FlowBoard(listOf(FlowStart(0, "Flow", "What it does")), openCalls = (0..20).toSet()), source(edges, sites, order))
+    private fun chart(
+        edges: List<CallGraphEdge>,
+        sites: Map<Int, List<SourceSite>> = emptyMap(),
+        order: List<Int> = (0..20).toList(),
+    ) = buildFlowChart(FlowBoard(listOf(FlowStart(0, "Flow", "What it does")), openCalls = (0..20).toSet()), source(edges, sites, order))
 
     private val FlowChart.root get() = lanes.single().root
 
-    private fun branch(construct: Int, branch: Int, label: String, otherwise: Boolean = false, subject: String? = null, kind: ControlKind = ControlKind.BRANCH) =
-        ControlFrame(kind, construct, branch, label, otherwise, subject)
+    private fun branch(
+        construct: Int,
+        branch: Int,
+        label: String,
+        otherwise: Boolean = false,
+        subject: String? = null,
+        kind: ControlKind = ControlKind.BRANCH,
+    ) = ControlFrame(kind, construct, branch, label, otherwise, subject)
 
     /**
      * Compact text of an item tree: steps `n<id>#<number>` with open callers in `[…]` before and open calls in `(…)`
      * after, refs `->number`, decisions `?question[label: …|…]`, loops `loop label{…}`, exits `!keyword`.
      */
-    private fun render(item: FlowItem): String = when (item) {
-        is FlowStep -> (item.upstream?.joinToString(" ", "[", "] ", transform = ::render) ?: "") + "n${item.node}#${item.number}" +
-            if (item.items.isEmpty()) "" else item.items.joinToString(" ", "(", ")", transform = ::render)
-        is FlowRef -> "->${item.number}"
-        is FlowDecision -> "?${item.question}" + item.branches.joinToString("|", "[", "]") { b -> b.label + ":" + b.items.joinToString(" ", transform = ::render) }
-        is FlowLoop -> "loop ${item.label}{" + item.items.joinToString(" ", transform = ::render) + "}"
-        is FlowExit -> "!${item.keyword}"
-        is FlowRegion -> "region ${item.plan.title}{" + item.items.joinToString(" ", transform = ::render) + "}"
-    }
+    private fun render(item: FlowItem): String =
+        when (item) {
+            is FlowStep ->
+                (item.upstream?.joinToString(" ", "[", "] ", transform = ::render) ?: "") + "n${item.node}#${item.number}" +
+                    if (item.items.isEmpty()) "" else item.items.joinToString(" ", "(", ")", transform = ::render)
+            is FlowRef -> "->${item.number}"
+            is FlowDecision ->
+                "?${item.question}" +
+                    item.branches.joinToString("|", "[", "]") { b -> b.label + ":" + b.items.joinToString(" ", transform = ::render) }
+            is FlowLoop -> "loop ${item.label}{" + item.items.joinToString(" ", transform = ::render) + "}"
+            is FlowExit -> "!${item.keyword}"
+            is FlowRegion -> "region ${item.plan.title}{" + item.items.joinToString(" ", transform = ::render) + "}"
+        }
 
     /** `if (path == "<label>") { call(callee); return }` at [at], as in a request router. */
-    private fun guard(at: Int, label: String, callee: Int): List<SourceSite> {
+    private fun guard(
+        at: Int,
+        label: String,
+        callee: Int,
+    ): List<SourceSite> {
         val frame = listOf(branch(at, at, label, subject = label))
         return listOf(CallSite(callee, at + 5, frame), ExitSite(at + 5, frame, "return", "return"))
     }
 
     @Test fun `a branch ending in an exit ends there, and guards without calls are decisions too`() {
-        val sites = mapOf(0 to guard(10, "a", 1) + guard(20, "b", 2) + listOf(
-            ExitSite(32, listOf(branch(30, 30, "!ready", subject = "!ready")), "throw", "throw Busy()"),
-            CallSite(3, 40),
-        ))
+        val sites =
+            mapOf(
+                0 to guard(10, "a", 1) + guard(20, "b", 2) +
+                    listOf(
+                        ExitSite(32, listOf(branch(30, 30, "!ready", subject = "!ready")), "throw", "throw Busy()"),
+                        CallSite(3, 40),
+                    ),
+            )
         val chart = chart(edges(0 to 1, 0 to 2, 0 to 3), sites)
         // The exit follows the call it ends with, though both end at the same offset.
         assertEquals("n0#1(?a?[yes:n1#2 !return|no:] ?b?[yes:n2#3 !return|no:] ?!ready?[yes:!throw|no:] n3#4)", render(chart.root))
@@ -87,8 +120,15 @@ class FlowChartTest {
         val chart = chart(edges(0 to 1), sites)
         assertEquals("n0#1(?Fails?[no:|on error ValueError:n1#2 !return])", render(chart.root))
         assertFalse(ends(chart.root.items))
-        val both = FlowDecision(DecisionKind.CONDITION, "x?", listOf(FlowBranch("yes", BranchKind.CASE, listOf(FlowExit("return", "return"))),
-            FlowBranch("no", BranchKind.OTHERWISE, listOf(FlowExit("raise", "raise")))))
+        val both =
+            FlowDecision(
+                DecisionKind.CONDITION,
+                "x?",
+                listOf(
+                    FlowBranch("yes", BranchKind.CASE, listOf(FlowExit("return", "return"))),
+                    FlowBranch("no", BranchKind.OTHERWISE, listOf(FlowExit("raise", "raise"))),
+                ),
+            )
         assertTrue(ends(listOf(both)))
     }
 
@@ -115,7 +155,8 @@ class FlowChartTest {
     }
 
     @Test fun `a single if becomes a yes or no question with an empty no branch`() {
-        val sites = mapOf(0 to listOf(CallSite(1, 10), CallSite(2, 20, listOf(branch(15, 15, "ready", subject = "ready"))), CallSite(3, 40)))
+        val sites =
+            mapOf(0 to listOf(CallSite(1, 10), CallSite(2, 20, listOf(branch(15, 15, "ready", subject = "ready"))), CallSite(3, 40)))
         val chart = chart(edges(0 to 1, 0 to 2, 0 to 3), sites)
         assertEquals("n0#1(n1#2 ?ready?[yes:n2#3|no:] n3#4)", render(chart.root))
         val decision = chart.root.items[1] as FlowDecision
@@ -129,34 +170,54 @@ class FlowChartTest {
 
     @Test fun `an else-if chain comparing one subject asks about the subject`() {
         val chain = { branchAt: Int, label: String -> branch(5, branchAt, label, subject = "path == \"/a\"") }
-        val sites = mapOf(0 to listOf(
-            CallSite(1, 10, listOf(chain(5, "path == \"/a\""))),
-            CallSite(2, 30, listOf(chain(25, "path == \"/b\""))),
-            CallSite(3, 50, listOf(branch(5, 45, "", otherwise = true, subject = "path == \"/a\""))),
-        ))
+        val sites =
+            mapOf(
+                0 to
+                    listOf(
+                        CallSite(1, 10, listOf(chain(5, "path == \"/a\""))),
+                        CallSite(2, 30, listOf(chain(25, "path == \"/b\""))),
+                        CallSite(3, 50, listOf(branch(5, 45, "", otherwise = true, subject = "path == \"/a\""))),
+                    ),
+            )
         assertEquals("n0#1(?path?[\"/a\":n1#2|\"/b\":n2#3|else:n3#4])", render(chart(edges(0 to 1, 0 to 2, 0 to 3), sites).root))
     }
 
     @Test fun `different conditions keep their labels and gain an otherwise path`() {
-        val sites = mapOf(0 to listOf(
-            CallSite(1, 10, listOf(branch(5, 5, "a > 1", subject = "a > 1"))),
-            CallSite(2, 30, listOf(branch(5, 25, "b", subject = "a > 1"))),
-        ))
+        val sites =
+            mapOf(
+                0 to
+                    listOf(
+                        CallSite(1, 10, listOf(branch(5, 5, "a > 1", subject = "a > 1"))),
+                        CallSite(2, 30, listOf(branch(5, 25, "b", subject = "a > 1"))),
+                    ),
+            )
         assertEquals("n0#1(?Which condition?[a > 1:n1#2|b:n2#3|otherwise:])", render(chart(edges(0 to 1, 0 to 2), sites).root))
     }
 
     @Test fun `cases of a when, nested conditions, loops and error handlers`() {
-        val case = { at: Int, label: String, otherwise: Boolean -> branch(5, at, label, otherwise, subject = "kind", kind = ControlKind.CASE) }
+        val case = {
+            at: Int,
+            label: String,
+            otherwise: Boolean,
+            ->
+            branch(5, at, label, otherwise, subject = "kind", kind = ControlKind.CASE)
+        }
         val loop = ControlFrame(ControlKind.LOOP, 100, 100, "for (x in xs)")
-        val sites = mapOf(0 to listOf(
-            CallSite(1, 10, listOf(case(8, "A", false))),
-            CallSite(2, 20, listOf(case(8, "A", false), branch(15, 15, "x", subject = "x"))),
-            CallSite(3, 40, listOf(case(35, "", true))),
-            CallSite(4, 110, listOf(loop)),
-            CallSite(5, 210, listOf(ControlFrame(ControlKind.ERROR, 200, 205, "IOException e"))),
-        ))
-        assertEquals("n0#1(?kind?[A:n1#2 ?x?[yes:n2#3|no:]|default:n3#4] loop for (x in xs){n4#5} ?Fails?[no:|on error IOException e:n5#6])",
-            render(chart(edges(0 to 1, 0 to 2, 0 to 3, 0 to 4, 0 to 5), sites).root))
+        val sites =
+            mapOf(
+                0 to
+                    listOf(
+                        CallSite(1, 10, listOf(case(8, "A", false))),
+                        CallSite(2, 20, listOf(case(8, "A", false), branch(15, 15, "x", subject = "x"))),
+                        CallSite(3, 40, listOf(case(35, "", true))),
+                        CallSite(4, 110, listOf(loop)),
+                        CallSite(5, 210, listOf(ControlFrame(ControlKind.ERROR, 200, 205, "IOException e"))),
+                    ),
+            )
+        assertEquals(
+            "n0#1(?kind?[A:n1#2 ?x?[yes:n2#3|no:]|default:n3#4] loop for (x in xs){n4#5} ?Fails?[no:|on error IOException e:n5#6])",
+            render(chart(edges(0 to 1, 0 to 2, 0 to 3, 0 to 4, 0 to 5), sites).root),
+        )
     }
 
     @Test fun `a when without a default gains an other cases path`() {
@@ -166,10 +227,18 @@ class FlowChartTest {
 
     @Test fun `dispatch to several implementations forks by owner`() {
         val titles = listOf("Main.run", "Backend.send", "HttpBackend.send", "FileBackend.send")
-        val source = source(edges(0 to 1) + listOf(CallGraphEdge(1, 2, RelationKind.INHERITS), CallGraphEdge(1, 3, RelationKind.INHERITS)),
-            card = { FlowCard(titles[it]) })
+        val source =
+            source(
+                edges(0 to 1) + listOf(CallGraphEdge(1, 2, RelationKind.INHERITS), CallGraphEdge(1, 3, RelationKind.INHERITS)),
+                card = { FlowCard(titles[it]) },
+            )
         val chart = buildFlowChart(FlowBoard(listOf(FlowStart(0)), openCalls = setOf(0, 1)), source)
-        val dispatch = chart.root.items.filterIsInstance<FlowStep>().single().items.single() as FlowDecision
+        val dispatch =
+            chart.root.items
+                .filterIsInstance<FlowStep>()
+                .single()
+                .items
+                .single() as FlowDecision
         assertEquals(DecisionKind.DISPATCH, dispatch.kind)
         assertEquals(listOf("HttpBackend", "FileBackend"), dispatch.branches.map { it.label })
     }
@@ -178,8 +247,10 @@ class FlowChartTest {
         // 2 → 0 → 1; 3 → 0; 2 → 5; 4 → 2.
         val source = source(edges(0 to 1, 2 to 0, 3 to 0, 2 to 5, 4 to 2))
         val board = FlowBoard(listOf(FlowStart(0)), openCalls = setOf(0, 2), openCallers = setOf(0, 2))
-        assertEquals("[[n4#1] n2#2(->5 n5#3) n3#4] n0#5(n1#6)",
-            render(buildFlowChart(board, source).root))
+        assertEquals(
+            "[[n4#1] n2#2(->5 n5#3) n3#4] n0#5(n1#6)",
+            render(buildFlowChart(board, source).root),
+        )
     }
 
     @Test fun `a placed function heads its own column and is a reference elsewhere, numbered in reading order`() {
@@ -224,17 +295,41 @@ class FlowChartTest {
         assertFalse(ControlText.startsWithWord("elseValue", "else"))
     }
 
+    private val metrics =
+        FlowMetrics(
+            cardWidth = 200,
+            gutter = 10,
+            dotRadius = 4,
+            gap = 10,
+            pillHeight = 20,
+            pillPadding = 8,
+            branchGap = 20,
+            framePadding = 10,
+            decisionHeight = 30,
+            decisionMaxWidth = 240,
+            bannerWidth = 300,
+            margin = 20,
+            emptyBranch = 20,
+        )
 
-    private val metrics = FlowMetrics(cardWidth = 200, gutter = 10, dotRadius = 4, gap = 10, pillHeight = 20, pillPadding = 8,
-        branchGap = 20, framePadding = 10, decisionHeight = 30, decisionMaxWidth = 240, bannerWidth = 300, margin = 20, emptyBranch = 20)
+    private val measure =
+        object : FlowMeasure {
+            override fun card(
+                step: FlowStep,
+                width: Int,
+            ) = 50
 
-    private val measure = object : FlowMeasure {
-        override fun card(step: FlowStep, width: Int) = 50
-        override fun firstLine() = 8
-        override fun text(text: String) = text.length * 6
-        override fun line() = 16
-        override fun banner(lane: FlowLane, width: Int) = 40
-    }
+            override fun firstLine() = 8
+
+            override fun text(text: String) = text.length * 6
+
+            override fun line() = 16
+
+            override fun banner(
+                lane: FlowLane,
+                width: Int,
+            ) = 40
+        }
 
     private fun assertApart(geometry: FlowGeometry) {
         val boxes = geometry.cards.values.map { it.bounds }
@@ -243,12 +338,16 @@ class FlowChartTest {
     }
 
     @Test fun `layout keeps cards apart, alternates the main spine and puts branches side by side`() {
-        val sites = mapOf(0 to listOf(
-            CallSite(1, 10),
-            CallSite(2, 20, listOf(branch(15, 15, "x", subject = "x"))),
-            CallSite(3, 30, listOf(branch(15, 25, "", otherwise = true, subject = "x"))),
-            CallSite(4, 50),
-        ))
+        val sites =
+            mapOf(
+                0 to
+                    listOf(
+                        CallSite(1, 10),
+                        CallSite(2, 20, listOf(branch(15, 15, "x", subject = "x"))),
+                        CallSite(3, 30, listOf(branch(15, 25, "", otherwise = true, subject = "x"))),
+                        CallSite(4, 50),
+                    ),
+            )
         val chart = chart(edges(0 to 1, 0 to 2, 0 to 3, 0 to 4, 1 to 5), sites)
         val geometry = layoutFlowChart(chart, metrics, measure)
         val cards = geometry.cards
@@ -263,7 +362,11 @@ class FlowChartTest {
         assertEquals(yes.bounds.y, no.bounds.y)
         assertTrue(yes.bounds.maxX <= no.bounds.x)
         assertFalse(yes.leftOfSpine || no.leftOfSpine)
-        val decision = geometry.shapes.filterIsInstance<FlowDecisionBox>().single().bounds
+        val decision =
+            geometry.shapes
+                .filterIsInstance<FlowDecisionBox>()
+                .single()
+                .bounds
         assertTrue(decision.maxY < yes.bounds.y && yes.bounds.maxY < cards.getValue(4).bounds.y)
         // The calls of node 1 are framed and headed by a pill that hides them.
         assertEquals(1, geometry.shapes.filterIsInstance<FlowPill>().count { it.toggle == 1 })
@@ -277,7 +380,10 @@ class FlowChartTest {
         val geometry = layoutFlowChart(chart(edges(0 to 1, 0 to 2, 0 to 3), sites), metrics, measure)
         assertApart(geometry)
         val decisions = geometry.shapes.filterIsInstance<FlowDecisionBox>().map { it.bounds }
-        val spine = geometry.cards.getValue(3).dot.x
+        val spine =
+            geometry.cards
+                .getValue(3)
+                .dot.x
         assertTrue(decisions.all { it.centerX.toInt() == spine })
         // The `no` paths sit on the spine; each `yes` path stands aside and stops at its exit.
         val pills = geometry.shapes.filterIsInstance<FlowPill>()
@@ -290,14 +396,23 @@ class FlowChartTest {
             val x = exit.bounds.centerX.toInt()
             val bottom = exit.bounds.y + exit.bounds.height
             // Neither a line down from the exit nor a merge line reaching over to it.
-            assertTrue("nothing leaves $exit", segments.none { s ->
-                minOf(s.from.x, s.to.x) <= x && x <= maxOf(s.from.x, s.to.x) && minOf(s.from.y, s.to.y) in bottom..bottom + metrics.gap
-            })
+            assertTrue(
+                "nothing leaves $exit",
+                segments.none { s ->
+                    minOf(s.from.x, s.to.x) <= x && x <= maxOf(s.from.x, s.to.x) && minOf(s.from.y, s.to.y) in bottom..bottom + metrics.gap
+                },
+            )
         }
         // The spine stays solid through the `no` paths.
         assertTrue(segments.filter { it.from.x == spine && it.to.x == spine }.all { it.style == FlowLineStyle.NORMAL })
         // Branches still flow into the decision below the first one.
-        assertTrue(decisions[0].maxY < decisions[1].y && decisions[1].maxY < geometry.cards.getValue(3).bounds.y)
+        assertTrue(
+            decisions[0].maxY < decisions[1].y &&
+                decisions[1].maxY <
+                geometry.cards
+                    .getValue(3)
+                    .bounds.y,
+        )
     }
 
     @Test fun `closed calls are a pill naming how many functions are called`() {
@@ -311,12 +426,22 @@ class FlowChartTest {
     }
 
     @Test fun `callers appear above a function in parallel columns and cycles become references`() {
-        val source = FlowSource(mapOf(0 to edges(0 to 1)), mapOf(0 to listOf(2, 3), 2 to listOf(4), 4 to listOf(2), 1 to listOf(0))) { FlowCard("n$it") }
+        val source =
+            FlowSource(
+                mapOf(0 to edges(0 to 1)),
+                mapOf(0 to listOf(2, 3), 2 to listOf(4), 4 to listOf(2), 1 to listOf(0)),
+            ) { FlowCard("n$it") }
+
         fun layout(openCallers: Set<Int>) =
             layoutFlowChart(buildFlowChart(FlowBoard(listOf(FlowStart(0)), setOf(0), openCallers), source), metrics, measure)
         val initial = layout(emptySet())
         assertEquals(setOf(0, 1), initial.cards.keys)
-        assertTrue(initial.shapes.filterIsInstance<FlowPill>().single { it.callers }.let { it.toggle == 0 && "2 callers" in it.text })
+        assertTrue(
+            initial.shapes
+                .filterIsInstance<FlowPill>()
+                .single { it.callers }
+                .let { it.toggle == 0 && "2 callers" in it.text },
+        )
         val disclosed = layout(setOf(0))
         val root = disclosed.cards.getValue(0).bounds
         val a = disclosed.cards.getValue(2).bounds
@@ -328,20 +453,33 @@ class FlowChartTest {
         assertTrue(disclosed.shapes.filterIsInstance<FlowPill>().any { it.callers && it.toggle == 2 })
         val cycle = layout(setOf(0, 2, 4))
         assertEquals(setOf(0, 1, 2, 3, 4), cycle.cards.keys)
-        assertEquals(2, cycle.shapes.filterIsInstance<FlowRefBox>().single().ref.node)
+        assertEquals(
+            2,
+            cycle.shapes
+                .filterIsInstance<FlowRefBox>()
+                .single()
+                .ref.node,
+        )
         assertApart(cycle)
     }
 
     @Test fun `columns stand side by side under their own banners`() {
         val source = source(edges(0 to 1, 2 to 3))
-        val geometry = layoutFlowChart(buildFlowChart(FlowBoard(listOf(FlowStart(0, "A"), FlowStart(2, "B")), openCalls = setOf(0, 2)), source),
-            metrics, measure)
+        val geometry =
+            layoutFlowChart(
+                buildFlowChart(FlowBoard(listOf(FlowStart(0, "A"), FlowStart(2, "B")), openCalls = setOf(0, 2)), source),
+                metrics,
+                measure,
+            )
         assertApart(geometry)
         val banners = geometry.shapes.filterIsInstance<FlowBanner>()
         assertEquals(listOf("A", "B"), banners.map { it.lane.title })
         assertTrue(banners[0].bounds.maxX <= banners[1].bounds.x)
         val cards = geometry.cards
-        assertTrue(maxOf(cards.getValue(0).bounds.maxX, cards.getValue(1).bounds.maxX) < minOf(cards.getValue(2).bounds.x, cards.getValue(3).bounds.x))
+        assertTrue(
+            maxOf(cards.getValue(0).bounds.maxX, cards.getValue(1).bounds.maxX) <
+                minOf(cards.getValue(2).bounds.x, cards.getValue(3).bounds.x),
+        )
         assertEquals(cards.getValue(0).bounds.y, cards.getValue(2).bounds.y)
     }
 }

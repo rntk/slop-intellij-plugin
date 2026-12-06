@@ -30,16 +30,25 @@ sealed interface SourceSite {
  * A call of [callee] (a graph id). Ordering by [offset] puts nested and chained calls (`a(b())`, `b().a()`) in
  * evaluation order.
  */
-data class CallSite(val callee: Int, override val offset: Int, override val frames: List<ControlFrame> = emptyList(),
+data class CallSite(
+    val callee: Int,
+    override val offset: Int,
+    override val frames: List<ControlFrame> = emptyList(),
     /** Bounded source at this occurrence, including arguments; useful when the owner's excerpt is truncated. */
     val text: String? = null,
-    val startOffset: Int? = null) : SourceSite
+    val startOffset: Int? = null,
+) : SourceSite
 
 /**
  * A `return`, `throw` or `raise` ([keyword]) ending the innermost branch of [frames]: that branch leaves the function
  * instead of continuing below its decision. [text] is the statement, shortened for display.
  */
-data class ExitSite(override val offset: Int, override val frames: List<ControlFrame>, val keyword: String, val text: String) : SourceSite
+data class ExitSite(
+    override val offset: Int,
+    override val frames: List<ControlFrame>,
+    val keyword: String,
+    val text: String,
+) : SourceSite
 
 /** Source order; an exit comes after the calls it ends with, such as `return f()`. */
 val sourceOrder: Comparator<SourceSite> = compareBy<SourceSite> { it.offset }.thenBy { it is ExitSite }
@@ -47,14 +56,36 @@ val sourceOrder: Comparator<SourceSite> = compareBy<SourceSite> { it.offset }.th
 /** PSI-free reading of control-structure headers such as `if (a) {`, `elif b:`, `case X ->` or `for x in xs:`. */
 internal object ControlText {
     const val MAX_LABEL = 60
-    private val KEYWORDS = setOf("if", "elif", "else", "while", "for", "foreach", "switch", "when", "match", "select",
-        "catch", "except", "do", "case", "default", "await")
+    private val KEYWORDS =
+        setOf(
+            "if",
+            "elif",
+            "else",
+            "while",
+            "for",
+            "foreach",
+            "switch",
+            "when",
+            "match",
+            "select",
+            "catch",
+            "except",
+            "do",
+            "case",
+            "default",
+            "await",
+        )
 
     /**
      * [keyword] is the first leading keyword, [label] the condition or pattern after the keywords (without enclosing
      * parentheses), [raw] the header from its start, and [end] the offset in the text where the header ends.
      */
-    data class Header(val keyword: String?, val label: String, val raw: String, val end: Int)
+    data class Header(
+        val keyword: String?,
+        val label: String,
+        val raw: String,
+        val end: Int,
+    )
 
     fun header(text: String): Header {
         var i = skipSpace(text, 0)
@@ -70,14 +101,22 @@ internal object ControlText {
         }
         if (i < text.length && text[i] == '(') {
             val close = matching(text, i)
-            return Header(keyword, clip(text.substring(i + 1, close.coerceAtLeast(i + 1))), clip(text.substring(begin, close + 1)), close + 1)
+            return Header(
+                keyword,
+                clip(text.substring(i + 1, close.coerceAtLeast(i + 1))),
+                clip(text.substring(begin, close + 1)),
+                close + 1,
+            )
         }
         var depth = 0
         var j = i
         loop@ while (j < text.length) {
             val c = text[j]
             when {
-                c == '"' || c == '\'' || c == '`' -> { j = skipString(text, j); continue@loop }
+                c == '"' || c == '\'' || c == '`' -> {
+                    j = skipString(text, j)
+                    continue@loop
+                }
                 c == '(' || c == '[' -> depth++
                 c == ')' || c == ']' -> depth--
                 depth > 0 -> {}
@@ -91,9 +130,13 @@ internal object ControlText {
         return Header(keyword, clip(label), clip(text.substring(begin, j)), j)
     }
 
-    fun startsWithWord(text: String, word: String): Boolean {
+    fun startsWithWord(
+        text: String,
+        word: String,
+    ): Boolean {
         val trimmed = text.trimStart()
-        return trimmed.startsWith(word) && (trimmed.length == word.length || !trimmed[word.length].let { it.isLetterOrDigit() || it == '_' })
+        return trimmed.startsWith(word) &&
+            (trimmed.length == word.length || !trimmed[word.length].let { it.isLetterOrDigit() || it == '_' })
     }
 
     /** Collapses whitespace and shortens to [MAX_LABEL] characters. */
@@ -102,19 +145,28 @@ internal object ControlText {
         return if (single.length <= MAX_LABEL) single else single.take(MAX_LABEL - 1).trimEnd() + "…"
     }
 
-    private fun skipSpace(text: String, from: Int): Int {
+    private fun skipSpace(
+        text: String,
+        from: Int,
+    ): Int {
         var i = from
         while (i < text.length && text[i].isWhitespace()) i++
         return i
     }
 
     /** Offset of the parenthesis closing the one at [open], or the last offset when it is unbalanced. */
-    private fun matching(text: String, open: Int): Int {
+    private fun matching(
+        text: String,
+        open: Int,
+    ): Int {
         var depth = 0
         var i = open
         while (i < text.length) {
             when (text[i]) {
-                '"', '\'', '`' -> { i = skipString(text, i); continue }
+                '"', '\'', '`' -> {
+                    i = skipString(text, i)
+                    continue
+                }
                 '(' -> depth++
                 ')' -> if (--depth == 0) return i
             }
@@ -124,7 +176,10 @@ internal object ControlText {
     }
 
     /** Offset after the string literal starting at [from]; strings end at their quote or the end of the line. */
-    private fun skipString(text: String, from: Int): Int {
+    private fun skipString(
+        text: String,
+        from: Int,
+    ): Int {
         val quote = text[from]
         var i = from + 1
         while (i < text.length && text[i] != quote && text[i] != '\n') i += if (text[i] == '\\') 2 else 1

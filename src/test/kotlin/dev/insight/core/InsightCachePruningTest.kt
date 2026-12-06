@@ -2,7 +2,9 @@ package dev.insight.core
 
 import com.google.gson.JsonObject
 import dev.insight.review.ReviewDiskCache
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -18,7 +20,10 @@ class InsightCachePruningTest {
     private val now = Instant.parse("2026-12-01T00:00:00Z")
     private val old = now.minus(Duration.ofDays(60))
 
-    private fun file(path: Path, time: Instant): Path {
+    private fun file(
+        path: Path,
+        time: Instant,
+    ): Path {
         Files.createDirectories(path.parent)
         Files.writeString(path, "{}")
         Files.setLastModifiedTime(path, FileTime.from(time))
@@ -64,10 +69,15 @@ class InsightCachePruningTest {
     fun `pruning a cache with legacy marks removes the emptied project directory and creates no files`() {
         val system = temp.root.toPath()
         val directory = system.resolve("insight/closed/review-cache")
-        ReviewDiskCache(directory).write("results", "scope", "scope", JsonObject().apply {
-            add("reviewed", JsonObject().apply { addProperty("evidence", "true") })
-            add("summaries", JsonObject().apply { addProperty("summary", "generated") })
-        })
+        ReviewDiskCache(directory).write(
+            "results",
+            "scope",
+            "scope",
+            JsonObject().apply {
+                add("reviewed", JsonObject().apply { addProperty("evidence", "true") })
+                add("summaries", JsonObject().apply { addProperty("summary", "generated") })
+            },
+        )
         Files.walk(directory).use { paths ->
             paths.filter { Files.isRegularFile(it) }.forEach { Files.setLastModifiedTime(it, FileTime.from(old)) }
         }

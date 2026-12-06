@@ -6,12 +6,13 @@ import org.junit.Test
 
 class WorkbenchNotificationsTest {
     @Test fun `createWorkbenchNotification escapes XML entities in title and text and preserves group and type`() {
-        val notification = createWorkbenchNotification(
-            title = "Canvas session: <foo&bar>.kt",
-            text = "Error <tag> & \"quotes\"",
-            type = NotificationType.WARNING,
-            groupId = CANVAS_SESSION_NOTIFICATION_GROUP,
-        )
+        val notification =
+            createWorkbenchNotification(
+                title = "Canvas session: <foo&bar>.kt",
+                text = "Error <tag> & \"quotes\"",
+                type = NotificationType.WARNING,
+                groupId = CANVAS_SESSION_NOTIFICATION_GROUP,
+            )
 
         assertEquals(CANVAS_SESSION_NOTIFICATION_GROUP, notification.groupId)
         assertEquals(NotificationType.WARNING, notification.type)

@@ -33,13 +33,16 @@ import dev.insight.knowledge.AnchorState
  * package, or another file than a path-pinned ref names, resolves as [AnchorState.Moved]; the best-ranked candidate wins an
  * ambiguous ref. CALL_EDGE endpoints must be functions; calls to constructors are not edges.
  */
-class PsiAnchorResolver(private val project: Project) : AnchorResolver {
-    override suspend fun resolve(anchor: Anchor): AnchorState = when (anchor.kind) {
-        AnchorKind.FILE -> readAction { resolveFileNow(anchor.ref) }
-        AnchorKind.DIRECTORY -> readAction { resolveDirectoryNow(anchor.ref) }
-        AnchorKind.SYMBOL, AnchorKind.ENTRYPOINT -> smartReadAction(project) { resolveSymbolNow(anchor.ref) }
-        AnchorKind.CALL_EDGE -> smartReadAction(project) { resolveCallEdgeNow(anchor.ref) }
-    }
+class PsiAnchorResolver(
+    private val project: Project,
+) : AnchorResolver {
+    override suspend fun resolve(anchor: Anchor): AnchorState =
+        when (anchor.kind) {
+            AnchorKind.FILE -> readAction { resolveFileNow(anchor.ref) }
+            AnchorKind.DIRECTORY -> readAction { resolveDirectoryNow(anchor.ref) }
+            AnchorKind.SYMBOL, AnchorKind.ENTRYPOINT -> smartReadAction(project) { resolveSymbolNow(anchor.ref) }
+            AnchorKind.CALL_EDGE -> smartReadAction(project) { resolveCallEdgeNow(anchor.ref) }
+        }
 
     internal fun resolveFileNow(ref: String): AnchorState {
         val file = ProjectPaths.find(project, ref)?.takeIf { !it.isDirectory } ?: return AnchorState.Gone
@@ -49,12 +52,13 @@ class PsiAnchorResolver(private val project: Project) : AnchorResolver {
     internal fun resolveDirectoryNow(ref: String): AnchorState {
         val directory = ProjectPaths.find(project, ref)?.takeIf { it.isDirectory } ?: return AnchorState.Gone
         val filter = ProjectContentFilter(project)
-        val entries = directory.children.filter(filter::accepts).sortedBy { it.name }.take(MAX_DIRECTORY_ENTRIES).map { child ->
-            when {
-                child.isDirectory -> child.name + "/"
-                else -> child.name + ":" + fileFingerprint(child)
+        val entries =
+            directory.children.filter(filter::accepts).sortedBy { it.name }.take(MAX_DIRECTORY_ENTRIES).map { child ->
+                when {
+                    child.isDirectory -> child.name + "/"
+                    else -> child.name + ":" + fileFingerprint(child)
+                }
             }
-        }
         return AnchorState.Present(Hashing.sha256("dir", *entries.toTypedArray()))
     }
 
@@ -73,9 +77,16 @@ class PsiAnchorResolver(private val project: Project) : AnchorResolver {
         if (callers.isEmpty() || callees.isEmpty()) return AnchorState.Gone
         val calleeKeys = callees.associateBy { ProjectGraphAnalyzer.key(it.element) }
         for (caller in callers) {
-            val target = CallGraphAnalyzer.callees(caller.element, includeLibraries = false)
-                .firstNotNullOfOrNull { calleeKeys[ProjectGraphAnalyzer.key(it)] } ?: continue
-            val fingerprint = Hashing.sha256("edge", Declarations.shape(caller.element, false).signatureKey, Declarations.shape(target.element, false).signatureKey)
+            val target =
+                CallGraphAnalyzer
+                    .callees(caller.element, includeLibraries = false)
+                    .firstNotNullOfOrNull { calleeKeys[ProjectGraphAnalyzer.key(it)] } ?: continue
+            val fingerprint =
+                Hashing.sha256(
+                    "edge",
+                    Declarations.shape(caller.element, false).signatureKey,
+                    Declarations.shape(target.element, false).signatureKey,
+                )
             return AnchorState.Present(fingerprint)
         }
         return AnchorState.Gone
@@ -83,7 +94,10 @@ class PsiAnchorResolver(private val project: Project) : AnchorResolver {
 
     private fun functions(ref: String): List<FoundSymbol> {
         val parsed = SymbolRef.parse(ref) ?: return emptyList()
-        return SymbolLookup.find(project, parsed).filter { it.kind == SymbolKind.FUNCTION && CallGraphAnalyzer.isFunction(ProjectGraphAnalyzer.source(it.element)) }
+        return SymbolLookup.find(project, parsed).filter {
+            it.kind == SymbolKind.FUNCTION &&
+                CallGraphAnalyzer.isFunction(ProjectGraphAnalyzer.source(it.element))
+        }
     }
 
     private fun fileFingerprint(file: VirtualFile): String {
@@ -104,9 +118,16 @@ class PsiAnchorResolver(private val project: Project) : AnchorResolver {
         private val WHITESPACE = Regex("\\s+")
 
         /** The structural fingerprint of one declaration; see the class comment. Call inside a read action. */
-        internal fun symbolFingerprint(element: PsiElement, kind: SymbolKind): String =
+        internal fun symbolFingerprint(
+            element: PsiElement,
+            kind: SymbolKind,
+        ): String =
             if (kind == SymbolKind.CLASS) {
-                Hashing.sha256("class", Declarations.shape(element, withBody = false).signatureKey, *Declarations.outlineKeys(element).toTypedArray())
+                Hashing.sha256(
+                    "class",
+                    Declarations.shape(element, withBody = false).signatureKey,
+                    *Declarations.outlineKeys(element).toTypedArray(),
+                )
             } else {
                 val shape = Declarations.shape(element, withBody = true)
                 Hashing.sha256(kind.name.lowercase(), shape.signatureKey, shape.bodyKey.orEmpty())

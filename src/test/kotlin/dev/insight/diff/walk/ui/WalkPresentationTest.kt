@@ -33,18 +33,34 @@ internal object WalkedFixture {
     const val LOGO = "images/logo.png#1"
     const val MOVED = "src/New.kt#1"
     val hunks = walkHunks(RenameFixture.files)
-    val links = listOf(
-        WalkLink(DECL, A, WalkRelation.CAUSES, "calls the renamed function"),
-        WalkLink(DECL, B, WalkRelation.CAUSES, "calls the renamed function"),
-        WalkLink(A, B, WalkRelation.SAME_EDIT, "same rename"),
-        WalkLink(DECL, TEST, WalkRelation.TESTS, "covers the rename", confidence = 0.3),
-    )
-    val steps = listOf(
-        WalkStep("S1", "Rename loadUser to fetchUser", "`loadUser` became **fetchUser**; see src/A.kt:6.", DECL, listOf(DECL, A, B, TEST)),
-        WalkStep("S2", "Cache TTL", "A new TTL constant.", TTL, listOf(TTL), WalkStepKind.STANDALONE),
-    )
-    val status = mapOf(DECL to HunkStatus.LINKED, A to HunkStatus.COVERED, B to HunkStatus.COVERED, TEST to HunkStatus.LINKED,
-        TTL to HunkStatus.STANDALONE, LOGO to HunkStatus.PENDING, MOVED to HunkStatus.PENDING)
+    val links =
+        listOf(
+            WalkLink(DECL, A, WalkRelation.CAUSES, "calls the renamed function"),
+            WalkLink(DECL, B, WalkRelation.CAUSES, "calls the renamed function"),
+            WalkLink(A, B, WalkRelation.SAME_EDIT, "same rename"),
+            WalkLink(DECL, TEST, WalkRelation.TESTS, "covers the rename", confidence = 0.3),
+        )
+    val steps =
+        listOf(
+            WalkStep(
+                "S1",
+                "Rename loadUser to fetchUser",
+                "`loadUser` became **fetchUser**; see src/A.kt:6.",
+                DECL,
+                listOf(DECL, A, B, TEST),
+            ),
+            WalkStep("S2", "Cache TTL", "A new TTL constant.", TTL, listOf(TTL), WalkStepKind.STANDALONE),
+        )
+    val status =
+        mapOf(
+            DECL to HunkStatus.LINKED,
+            A to HunkStatus.COVERED,
+            B to HunkStatus.COVERED,
+            TEST to HunkStatus.LINKED,
+            TTL to HunkStatus.STANDALONE,
+            LOGO to HunkStatus.PENDING,
+            MOVED to HunkStatus.PENDING,
+        )
     val running = Walkthrough(hunks, steps, links, status)
     val finished = running.ensureEveryHunkShown().copy(complete = true, warnings = listOf("Stopped at the budget of 1 requests."))
 }
@@ -53,14 +69,15 @@ class WalkPresentationTest {
     private val w = WalkedFixture.running
 
     @Test fun `canvas notes keep markdown link labels and report targets`() {
-        val report = renderMarkdownReport(
-            "Call `fetchUser` from [the caller](src/A.kt#L6). See [docs](https://example.com) and src/A.kt:7.",
-            ReportProjectIndex().withExtraFiles(listOf("src/A.kt")),
-            ReportThemeColors.DEFAULT,
-            mapSource = false,
-            symbols = SymbolNames.of(listOf("fetchUser")),
-            embedded = true,
-        )
+        val report =
+            renderMarkdownReport(
+                "Call `fetchUser` from [the caller](src/A.kt#L6). See [docs](https://example.com) and src/A.kt:7.",
+                ReportProjectIndex().withExtraFiles(listOf("src/A.kt")),
+                ReportThemeColors.DEFAULT,
+                mapSource = false,
+                symbols = SymbolNames.of(listOf("fetchUser")),
+                embedded = true,
+            )
         val content = walkNoteContent(report)
         assertEquals(
             listOf("fetchUser", "the caller", "docs", "src/A.kt:7"),
@@ -134,7 +151,13 @@ class WalkPresentationTest {
         val notShown = walkListRows(w, WalkListFilter.NOT_ON_CANVAS, emptySet(), shown)
         assertEquals(listOf(WALK_PENDING_GROUP), notShown.filterIsInstance<WalkListRow.Group>().map { it.id })
 
-        val finished = walkListRows(WalkedFixture.finished, WalkListFilter.ALL, emptySet(), emptySet()).filterIsInstance<WalkListRow.Group>()
+        val finished =
+            walkListRows(
+                WalkedFixture.finished,
+                WalkListFilter.ALL,
+                emptySet(),
+                emptySet(),
+            ).filterIsInstance<WalkListRow.Group>()
         assertEquals(listOf("S1", "S2", "unlinked"), finished.map { it.id })
         assertTrue(finished.last().flagged)
         assertEquals("not linked", finished.last().badge)
@@ -149,7 +172,10 @@ class WalkPresentationTest {
         val decl = w.hunk(WalkedFixture.DECL)!!
         val rows = walkHunkRows(decl, RenameFixture.user)
         assertEquals("src/User.kt", rows.block.path)
-        assertEquals(listOf(WallLine.Kind.CONTEXT, WallLine.Kind.REMOVED, WallLine.Kind.ADDED, WallLine.Kind.CONTEXT), rows.lines.map { it.kind })
+        assertEquals(
+            listOf(WallLine.Kind.CONTEXT, WallLine.Kind.REMOVED, WallLine.Kind.ADDED, WallLine.Kind.CONTEXT),
+            rows.lines.map { it.kind },
+        )
         assertEquals(listOf(1, 2, null, 3), rows.lines.map { it.old })
         assertEquals(listOf(1, null, 2, 3), rows.lines.map { it.new })
         assertEquals(0, rows.hidden)
@@ -166,10 +192,18 @@ class WalkPresentationTest {
 
     @Test fun `link reasons read from the hunk and note weak verification`() {
         val reasons = walkLinkReasons(WalkedFixture.DECL, w.linksTouching(WalkedFixture.DECL)) { w.hunk(it)!!.let(::walkHunkName) }
-        assertEquals(listOf("leads to A.kt #1: calls the renamed function", "leads to B.kt #1: calls the renamed function",
-            "tested by UserTest.kt #1: covers the rename (weak, 30% sure)"), reasons)
-        assertEquals("caused by User.kt #1: calls the renamed function",
-            walkLinkReasons(WalkedFixture.A, w.linksTouching(WalkedFixture.A).take(1)) { w.hunk(it)!!.let(::walkHunkName) }.single())
+        assertEquals(
+            listOf(
+                "leads to A.kt #1: calls the renamed function",
+                "leads to B.kt #1: calls the renamed function",
+                "tested by UserTest.kt #1: covers the rename (weak, 30% sure)",
+            ),
+            reasons,
+        )
+        assertEquals(
+            "caused by User.kt #1: calls the renamed function",
+            walkLinkReasons(WalkedFixture.A, w.linksTouching(WalkedFixture.A).take(1)) { w.hunk(it)!!.let(::walkHunkName) }.single(),
+        )
     }
 
     @Test fun `notes read as plain wrapped text`() {
@@ -182,29 +216,50 @@ class WalkPresentationTest {
     }
 
     @Test fun `progress and labels`() {
-        assertEquals("Walking · 3 / 7 handled · 1 step · turn 2 / 80 · 5 requests — Turn 2: x",
-            walkProgressText(WalkProgress(WalkPhase.WALKING, 3, 7, 1, turn = 2, maxTurns = 80, requests = 5, message = "Turn 2: x")))
+        assertEquals(
+            "Walking · 3 / 7 handled · 1 step · turn 2 / 80 · 5 requests — Turn 2: x",
+            walkProgressText(WalkProgress(WalkPhase.WALKING, 3, 7, 1, turn = 2, maxTurns = 80, requests = 5, message = "Turn 2: x")),
+        )
         assertEquals("Classifying · 0 / 7 handled · 0 steps", walkProgressText(WalkProgress(WalkPhase.TRIAGE, 0, 7, 0)))
         assertEquals(WalkListFilter.UNLINKED, WalkListFilter.of(HunkStatus.UNLINKED))
         assertEquals("not linked", walkStatusLabel(HunkStatus.UNLINKED))
     }
 
     @Test fun `a card caption tells the hunk's part in its step, else why its parent links to it`() {
-        val noted = w.copy(steps = listOf(WalkedFixture.steps[0].copy(notes = mapOf(WalkedFixture.A to "Calls fetchUser with the id."))) +
-            WalkedFixture.steps.drop(1))
+        val noted =
+            w.copy(
+                steps =
+                    listOf(WalkedFixture.steps[0].copy(notes = mapOf(WalkedFixture.A to "Calls fetchUser with the id."))) +
+                        WalkedFixture.steps.drop(1),
+            )
         assertEquals(WalkCaption("S1", "Calls fetchUser with the id."), walkCardCaption(noted, WalkedFixture.A, WalkedFixture.DECL))
         assertEquals(WalkCaption("S1", "Calls fetchUser with the id."), walkCardCaption(noted, WalkedFixture.A))
-        assertEquals(WalkCaption("caused by", "calls the renamed function", WalkRelation.CAUSES),
-            walkCardCaption(noted, WalkedFixture.B, WalkedFixture.DECL))
-        assertEquals(WalkCaption("same edit as", "same rename", WalkRelation.SAME_EDIT), walkCardCaption(noted, WalkedFixture.B, WalkedFixture.A))
+        assertEquals(
+            WalkCaption("caused by", "calls the renamed function", WalkRelation.CAUSES),
+            walkCardCaption(noted, WalkedFixture.B, WalkedFixture.DECL),
+        )
+        assertEquals(
+            WalkCaption("same edit as", "same rename", WalkRelation.SAME_EDIT),
+            walkCardCaption(noted, WalkedFixture.B, WalkedFixture.A),
+        )
         assertNull(walkCardCaption(noted, WalkedFixture.B))
         assertNull("A standalone step's note is its own card", walkCardCaption(noted, WalkedFixture.TTL, stepId = "S2"))
     }
 
     @Test fun `the step panel lists each hunk's note after the introduction`() {
-        val step = WalkedFixture.steps[0].copy(explanation = "Rename.", notes = mapOf(WalkedFixture.A to "Calls it.", WalkedFixture.DECL to "Renames."))
-        assertEquals("Rename.\n\n- **User.kt #1** (src/User.kt:1 after): Renames.\n- **A.kt #1** (src/A.kt:5 after): Calls it.",
-            walkStepMarkdown(w, step))
+        val step =
+            WalkedFixture.steps[0].copy(
+                explanation = "Rename.",
+                notes =
+                    mapOf(
+                        WalkedFixture.A to "Calls it.",
+                        WalkedFixture.DECL to "Renames.",
+                    ),
+            )
+        assertEquals(
+            "Rename.\n\n- **User.kt #1** (src/User.kt:1 after): Renames.\n- **A.kt #1** (src/A.kt:5 after): Calls it.",
+            walkStepMarkdown(w, step),
+        )
         assertEquals("A new TTL constant.", walkStepMarkdown(w, WalkedFixture.steps[1]))
     }
 }

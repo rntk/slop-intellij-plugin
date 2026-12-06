@@ -8,8 +8,13 @@ import java.awt.Dimension
 import java.awt.Rectangle
 
 /** How the canvas arranges the displayed graph. */
-enum class GraphView(val label: String) {
-    GRAPH("Graph"), SECTIONS("Sections");
+enum class GraphView(
+    val label: String,
+) {
+    GRAPH("Graph"),
+    SECTIONS("Sections"),
+    ;
+
     override fun toString() = label
 }
 
@@ -29,10 +34,22 @@ data class SectionMetrics(
 
 /** Heights of the text blocks, measured by the canvas with its fonts; [width] is the space available. */
 interface SectionText {
-    fun banner(sections: GraphSections, width: Int): Int
+    fun banner(
+        sections: GraphSections,
+        width: Int,
+    ): Int
+
     fun title(): Int
-    fun annotation(section: Section, width: Int): Int
-    fun footer(footer: SectionFooter, width: Int): Int
+
+    fun annotation(
+        section: Section,
+        width: Int,
+    ): Int
+
+    fun footer(
+        footer: SectionFooter,
+        width: Int,
+    ): Int
 }
 
 /**
@@ -53,14 +70,24 @@ data class SectionFrames(
  * neighbours placed before it to reduce crossings. Columns are centred vertically and all sections share one height,
  * so the nodes line up across sections.
  */
-fun layoutSections(graph: CallGraph, sections: GraphSections, metrics: SectionMetrics, text: SectionText): GraphLayout {
+fun layoutSections(
+    graph: CallGraph,
+    sections: GraphSections,
+    metrics: SectionMetrics,
+    text: SectionText,
+): GraphLayout {
     val members = List(sections.sections.size) { mutableListOf<Int>() }
     for (node in graph.nodes) sections.sectionOf[node.id]?.let { members.getOrNull(it)?.add(node.id) }
     val levelOf = graph.nodes.associate { it.id to it.level }
-    val columns = members.map { ids ->
-        ids.groupBy { levelOf.getValue(it) }.toSortedMap().values.flatMap { it.chunked(metrics.maxRows.coerceAtLeast(1)) }
-            .map { it.toMutableList() }
-    }
+    val columns =
+        members.map { ids ->
+            ids
+                .groupBy { levelOf.getValue(it) }
+                .toSortedMap()
+                .values
+                .flatMap { it.chunked(metrics.maxRows.coerceAtLeast(1)) }
+                .map { it.toMutableList() }
+        }
     val tallest = columns.flatten().maxOfOrNull { it.size } ?: 0
 
     val neighbours = HashMap<Int, MutableList<Int>>()
@@ -71,20 +98,34 @@ fun layoutSections(graph: CallGraph, sections: GraphSections, metrics: SectionMe
     }
     val row = HashMap<Int, Double>()
     for (column in columns.flatten()) {
-        val rank = column.withIndex().associate { (index, id) ->
-            id to (neighbours[id].orEmpty().mapNotNull { row[it] }.average().takeUnless { it.isNaN() } ?: (Double.MAX_VALUE / 2 + index))
-        }
+        val rank =
+            column.withIndex().associate { (index, id) ->
+                id to (
+                    neighbours[id]
+                        .orEmpty()
+                        .mapNotNull { row[it] }
+                        .average()
+                        .takeUnless { it.isNaN() } ?: (Double.MAX_VALUE / 2 + index)
+                )
+            }
         column.sortBy { rank.getValue(it) }
         val top = (tallest - column.size) / 2.0
         column.forEachIndexed { i, id -> row[id] = top + i }
     }
 
     val minimum = metrics.nodeWidth + 2 * metrics.padding
-    val widths = columns.map { maxOf(minimum, 2 * metrics.padding + it.size * metrics.nodeWidth + (it.size - 1).coerceAtLeast(0) * metrics.columnGap) }
+    val widths =
+        columns.map {
+            maxOf(
+                minimum,
+                2 * metrics.padding + it.size * metrics.nodeWidth + (it.size - 1).coerceAtLeast(0) * metrics.columnGap,
+            )
+        }
     val contentWidth = widths.sum() + (widths.size - 1).coerceAtLeast(0) * metrics.sectionGap
     val bannerHeight = text.banner(sections, contentWidth)
     val titleHeight = text.title()
-    val annotationHeight = sections.sections.zip(widths).maxOfOrNull { (section, width) -> text.annotation(section, width - metrics.padding) } ?: 0
+    val annotationHeight =
+        sections.sections.zip(widths).maxOfOrNull { (section, width) -> text.annotation(section, width - metrics.padding) } ?: 0
     val top = metrics.margin + bannerHeight + metrics.sectionGap
     val bodyTop = top + titleHeight + annotationHeight
     val rowHeight = metrics.nodeHeight + metrics.rowGap
@@ -108,8 +149,19 @@ fun layoutSections(graph: CallGraph, sections: GraphSections, metrics: SectionMe
         }
         x += width + metrics.sectionGap
     }
-    val footer = sections.footer?.let { Rectangle(metrics.margin, bottom + metrics.sectionGap, contentWidth, text.footer(it, contentWidth)) }
+    val footer =
+        sections.footer?.let {
+            Rectangle(
+                metrics.margin,
+                bottom + metrics.sectionGap,
+                contentWidth,
+                text.footer(it, contentWidth),
+            )
+        }
     val height = (footer?.let { it.y + it.height } ?: bottom) + metrics.margin
-    return GraphLayout(boxes, Dimension(contentWidth + 2 * metrics.margin, height),
-        SectionFrames(Rectangle(metrics.margin, metrics.margin, contentWidth, bannerHeight), frames, titleHeight, annotationHeight, footer))
+    return GraphLayout(
+        boxes,
+        Dimension(contentWidth + 2 * metrics.margin, height),
+        SectionFrames(Rectangle(metrics.margin, metrics.margin, contentWidth, bannerHeight), frames, titleHeight, annotationHeight, footer),
+    )
 }

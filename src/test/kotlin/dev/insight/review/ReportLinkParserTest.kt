@@ -7,31 +7,32 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReportLinkParserTest {
-    private val sampleFiles = listOf(
-        "README.md",
-        "Makefile",
-        "LICENSE",
-        "scripts/run",
-        "src/core/llm/providers.js",
-        "src/core/llm/clients.js",
-        "src/core/llm/llm.js",
-        "src/core/metrics/llm.js",
-        "src/core/pipeline/topicTreeMerge.js",
-        "src/core/pipeline/topicParser.js",
-        "src/core/projects/projectTopicTree.js",
-        "src/core/storage/chatStorage.js",
-        "src/core/storage/storage.js",
-        "src/content/selection/html.js",
-        "src/canvas/html.js",
-        "src/content/rails/in-page/controller.jsx",
-        "src/content/rails/in-page/geometry.js",
-        "src/content/rails/shared/helper.js",
-        "src/content/rails/youtube/yt.js",
-        "src/topics-tree/TopicsTreeCanvas.jsx",
-        "src/options/ProjectsSection.jsx",
-        "flows/code-review.md",
-        "flows/summaries.md",
-    )
+    private val sampleFiles =
+        listOf(
+            "README.md",
+            "Makefile",
+            "LICENSE",
+            "scripts/run",
+            "src/core/llm/providers.js",
+            "src/core/llm/clients.js",
+            "src/core/llm/llm.js",
+            "src/core/metrics/llm.js",
+            "src/core/pipeline/topicTreeMerge.js",
+            "src/core/pipeline/topicParser.js",
+            "src/core/projects/projectTopicTree.js",
+            "src/core/storage/chatStorage.js",
+            "src/core/storage/storage.js",
+            "src/content/selection/html.js",
+            "src/canvas/html.js",
+            "src/content/rails/in-page/controller.jsx",
+            "src/content/rails/in-page/geometry.js",
+            "src/content/rails/shared/helper.js",
+            "src/content/rails/youtube/yt.js",
+            "src/topics-tree/TopicsTreeCanvas.jsx",
+            "src/options/ProjectsSection.jsx",
+            "flows/code-review.md",
+            "flows/summaries.md",
+        )
 
     private fun index(
         files: List<String> = sampleFiles,
@@ -49,15 +50,16 @@ class ReportLinkParserTest {
 
     @Test fun `parses exact project paths with colon, hash, and paren line specs`() {
         val collector = ReportLinkCollector(index())
-        val line = "See src/core/pipeline/topicTreeMerge.js:L256-L337, " +
-            "src/core/llm/clients.js:42, " +
-            "src/core/llm/clients.js:42–58, " +
-            "src/core/llm/providers.js:447:12, " +
-            "src/core/llm/providers.js:10:2-15:8, " +
-            "src/core/storage/storage.js#L145-L172, " +
-            "src/core/storage/storage.js#L12C3-L18C9, " +
-            "src/topics-tree/TopicsTreeCanvas.jsx(439) and " +
-            "src/topics-tree/TopicsTreeCanvas.jsx(440, 15)."
+        val line =
+            "See src/core/pipeline/topicTreeMerge.js:L256-L337, " +
+                "src/core/llm/clients.js:42, " +
+                "src/core/llm/clients.js:42–58, " +
+                "src/core/llm/providers.js:447:12, " +
+                "src/core/llm/providers.js:10:2-15:8, " +
+                "src/core/storage/storage.js#L145-L172, " +
+                "src/core/storage/storage.js#L12C3-L18C9, " +
+                "src/topics-tree/TopicsTreeCanvas.jsx(439) and " +
+                "src/topics-tree/TopicsTreeCanvas.jsx(440, 15)."
         val matches = collector.scanSegment(line, inBackticks = false, allowContextualLines = true)
         assertEquals(9, matches.size)
 
@@ -91,11 +93,12 @@ class ReportLinkParserTest {
 
     @Test fun `parses comma-separated continuation line ranges on one file path`() {
         val collector = ReportLinkCollector(index())
-        val matches = collector.scanSegment(
-            "src/core/metrics/llm.js:L178-L185, L202-L213, L217-L236, L449-L459",
-            inBackticks = true,
-            allowContextualLines = true,
-        )
+        val matches =
+            collector.scanSegment(
+                "src/core/metrics/llm.js:L178-L185, L202-L213, L217-L236, L449-L459",
+                inBackticks = true,
+                allowContextualLines = true,
+            )
         assertEquals(4, matches.size)
         assertTrue(matches.all { it.link.primaryPath == "src/core/metrics/llm.js" })
         assertEquals(listOf(178..185, 202..213, 217..236, 449..459), matches.map { it.link.lines })
@@ -107,11 +110,12 @@ class ReportLinkParserTest {
 
     @Test fun `resolves partial suffix paths and bare filenames`() {
         val collector = ReportLinkCollector(index())
-        val matches = collector.scanSegment(
-            "Check selection/html.js and topicTreeMerge.js plus TopicsTreeCanvas.jsx:L439-L441",
-            inBackticks = false,
-            allowContextualLines = true,
-        )
+        val matches =
+            collector.scanSegment(
+                "Check selection/html.js and topicTreeMerge.js plus TopicsTreeCanvas.jsx:L439-L441",
+                inBackticks = false,
+                allowContextualLines = true,
+            )
         assertEquals(3, matches.size)
         assertEquals("src/content/selection/html.js", matches[0].link.primaryPath)
         assertEquals("src/core/pipeline/topicTreeMerge.js", matches[1].link.primaryPath)
@@ -121,13 +125,14 @@ class ReportLinkParserTest {
 
     @Test fun `resolves local absolute, foreign absolute, file URI, git prefix, and relative paths`() {
         val collector = ReportLinkCollector(index(reportFileDir = "flows"))
-        val text = "/app/src/core/llm/clients.js:10 " +
-            "/home/other/checkout/src/core/pipeline/topicParser.js:20 " +
-            "file:///app/src/core/llm/providers.js:L447 " +
-            "b/src/core/storage/storage.js:L5 " +
-            "summaries.md " +
-            "../src/core/projects/projectTopicTree.js:L247 " +
-            "src\\content\\rails\\in-page\\geometry.js:L65"
+        val text =
+            "/app/src/core/llm/clients.js:10 " +
+                "/home/other/checkout/src/core/pipeline/topicParser.js:20 " +
+                "file:///app/src/core/llm/providers.js:L447 " +
+                "b/src/core/storage/storage.js:L5 " +
+                "summaries.md " +
+                "../src/core/projects/projectTopicTree.js:L247 " +
+                "src\\content\\rails\\in-page\\geometry.js:L65"
         val matches = collector.scanSegment(text, inBackticks = false, allowContextualLines = true)
         assertEquals(
             listOf(
@@ -145,7 +150,8 @@ class ReportLinkParserTest {
     }
 
     @Test fun `contextual line references bind to enclosing bullet, reset on sibling, and bind left-to-right`() {
-        val report = """
+        val report =
+            """
             ### 1. `core/llm`, `core/metrics` (25 files)
             - [ ] **[CS-001]** `src/core/llm/providers.js:L447-L511` (`setTopicSplitter`)
               - **Issue:** `setTopicSplitter` (L447-L464, L483-L500) and line 471 (`L471-L475`).
@@ -153,7 +159,7 @@ class ReportLinkParserTest {
             - [ ] **[CS-002]** Check `L10-L20` here before file mention, then compare `clients.js` (L50) and `topicParser.js` (L99).
             ---
             After rule `L10` should not link.
-        """.trimIndent()
+            """.trimIndent()
         val rendered = renderMarkdownReport(report, index())
         val links = rendered.links
 
@@ -177,12 +183,13 @@ class ReportLinkParserTest {
     }
 
     @Test fun `table rows do not bleed contextual active file across rows`() {
-        val md = """
+        val md =
+            """
             | Item | Detail |
             | --- | --- |
             | `src/core/llm/clients.js` | check L10 |
             | `L20` | unrelated row |
-        """.trimIndent()
+            """.trimIndent()
         val rendered = renderMarkdownReport(md, index())
         assertEquals(2, rendered.links.size)
         assertEquals("src/core/llm/clients.js", rendered.links[0].primaryPath)
@@ -191,10 +198,11 @@ class ReportLinkParserTest {
     }
 
     @Test fun `resolves directory paths and contextual subdirectories without linking bare prose words`() {
-        val report = """
+        val report =
+            """
             ### 10. `content/rails`
             - Scope: `src/content/rails/` (`in-page/`, `shared/`, `youtube/`), plus `chat` and `state`.
-        """.trimIndent()
+            """.trimIndent()
         val rendered = renderMarkdownReport(report, index())
         val dirLinks = rendered.links.filter { it.kind == ReportTargetKind.DIRECTORY }
         assertEquals(
@@ -213,10 +221,11 @@ class ReportLinkParserTest {
 
     @Test fun `disambiguates duplicate filenames using section directory, prior mentions, and review scope`() {
         // html.js exists in src/content/selection/html.js and src/canvas/html.js
-        val mdSection = """
+        val mdSection =
+            """
             ### 8. `canvas`
             - Check `html.js:L34-L55`
-        """.trimIndent()
+            """.trimIndent()
         val resCanvas = renderMarkdownReport(mdSection, index())
         val htmlCanvas = resCanvas.links.first { it.displayText.startsWith("html.js") }
         assertFalse(htmlCanvas.isAmbiguous)
@@ -236,24 +245,26 @@ class ReportLinkParserTest {
         assertEquals(listOf("src/canvas/html.js", "src/content/selection/html.js"), htmlAmbig.candidates)
 
         // Duplicate basename llm.js (src/core/llm/llm.js and src/core/metrics/llm.js): section 1 mentions core/metrics
-        val mdPrior = """
+        val mdPrior =
+            """
             - Full mention `src/core/metrics/llm.js:L350`
             - Later short ref `llm.js:L505`
-        """.trimIndent()
+            """.trimIndent()
         val resPrior = renderMarkdownReport(mdPrior, index())
         assertEquals("src/core/metrics/llm.js", resPrior.links[1].primaryPath)
         assertFalse(resPrior.links[1].isAmbiguous)
     }
 
     @Test fun `rejects code symbols, numbers, URLs, and fenced code contextual line refs`() {
-        val md = """
+        val md =
+            """
             Numbers 1.5 and 6.4% and O(N * L) and Object.values and JSON.stringify should not link.
             URL https://example.com/src/core/llm/clients.js:10 links externally.
             ```js
             const L10 = values.filter();
             // explicit path still links: src/core/llm/clients.js:5
             ```
-        """.trimIndent()
+            """.trimIndent()
         val rendered = renderMarkdownReport(md, index())
         assertEquals(2, rendered.links.size)
         assertEquals(ReportTargetKind.EXTERNAL_URL, rendered.links[0].kind)
@@ -275,7 +286,8 @@ class ReportLinkParserTest {
     }
 
     @Test fun `realistic code-smells style audit report links paths, multi-ranges, dirs, and nested bullets accurately`() {
-        val auditReport = """
+        val auditReport =
+            """
             # Code-Smell Audit Log
             - **Scope:** Read-only audit of **338** files across `src/` (336 files) (`6.4%`, `188` findings).
             ---
@@ -294,7 +306,7 @@ class ReportLinkParserTest {
               - **Suggestion:** Refactor helpers.
             - [ ] **[CS-003]** `src/core/metrics/llm.js:L312-L325, L505-L518` (`normalizeLlmMetrics`)
               - **Issue:** Sanitization is copy-pasted.
-        """.trimIndent()
+            """.trimIndent()
         val rendered = renderMarkdownReport(auditReport, index())
         val dirs = rendered.links.filter { it.kind == ReportTargetKind.DIRECTORY }.map { it.primaryPath }
         assertTrue("src" in dirs)
@@ -316,16 +328,18 @@ class ReportLinkParserTest {
     }
 
     @Test fun `preserves root order and root identity for nested and separate content roots`() {
-        val nestedIndex = ReportProjectIndex(
-            files = listOf("src/Widget.kt", "src/OnlyTop.kt", "module/src/Widget.kt"),
-            projectRoot = "/repo",
-            contentRoots = listOf("/repo", "/repo/module"),
-        )
-        val nestedMd = """
+        val nestedIndex =
+            ReportProjectIndex(
+                files = listOf("src/Widget.kt", "src/OnlyTop.kt", "module/src/Widget.kt"),
+                projectRoot = "/repo",
+                contentRoots = listOf("/repo", "/repo/module"),
+            )
+        val nestedMd =
+            """
             - Module: /repo/module/src/Widget.kt:L10
             - Top: /repo/src/Widget.kt:L5
             - Missing in module: /repo/module/src/OnlyTop.kt:L1
-        """.trimIndent()
+            """.trimIndent()
         val nestedRendered = renderMarkdownReport(nestedMd, nestedIndex)
         assertEquals(2, nestedRendered.links.size)
         assertEquals("module/src/Widget.kt", nestedRendered.links[0].primaryPath)
@@ -333,19 +347,22 @@ class ReportLinkParserTest {
         assertEquals("src/Widget.kt", nestedRendered.links[1].primaryPath)
         assertEquals(5..5, nestedRendered.links[1].lines)
 
-        val siblingIndex = ReportProjectIndex(
-            projectRoot = null,
-            contentRoots = listOf("/workspace/app", "/workspace/lib"),
-            fileEntries = listOf(
-                ReportIndexedEntry("src/Widget.kt", "/workspace/app/src/Widget.kt", inReviewScope = false),
-                ReportIndexedEntry("src/Widget.kt", "/workspace/lib/src/Widget.kt", inReviewScope = false),
-            ),
-        )
-        val siblingMd = """
+        val siblingIndex =
+            ReportProjectIndex(
+                projectRoot = null,
+                contentRoots = listOf("/workspace/app", "/workspace/lib"),
+                fileEntries =
+                    listOf(
+                        ReportIndexedEntry("src/Widget.kt", "/workspace/app/src/Widget.kt", inReviewScope = false),
+                        ReportIndexedEntry("src/Widget.kt", "/workspace/lib/src/Widget.kt", inReviewScope = false),
+                    ),
+            )
+        val siblingMd =
+            """
             - App abs: /workspace/app/src/Widget.kt:L1
             - Lib abs: /workspace/lib/src/Widget.kt:L2
             - Shared rel: src/Widget.kt:L3
-        """.trimIndent()
+            """.trimIndent()
         val siblingRendered = renderMarkdownReport(siblingMd, siblingIndex)
         assertEquals(3, siblingRendered.links.size)
         assertFalse(siblingRendered.links[0].isAmbiguous)
@@ -360,26 +377,30 @@ class ReportLinkParserTest {
         assertEquals(listOf("app/src/Widget.kt", "lib/src/Widget.kt"), siblingRendered.links[2].candidates)
 
         // When one sibling root is in review scope, relative lookup prefers it without colliding with the other root.
-        val scopedSiblingIndex = ReportProjectIndex(
-            projectRoot = null,
-            contentRoots = listOf("/workspace/app", "/workspace/lib"),
-            fileEntries = listOf(
-                ReportIndexedEntry("src/Widget.kt", "/workspace/app/src/Widget.kt", inReviewScope = false),
-                ReportIndexedEntry("src/Widget.kt", "/workspace/lib/src/Widget.kt", inReviewScope = true),
-            ),
-        )
+        val scopedSiblingIndex =
+            ReportProjectIndex(
+                projectRoot = null,
+                contentRoots = listOf("/workspace/app", "/workspace/lib"),
+                fileEntries =
+                    listOf(
+                        ReportIndexedEntry("src/Widget.kt", "/workspace/app/src/Widget.kt", inReviewScope = false),
+                        ReportIndexedEntry("src/Widget.kt", "/workspace/lib/src/Widget.kt", inReviewScope = true),
+                    ),
+            )
         val scopedRel = renderMarkdownReport("src/Widget.kt:L3", scopedSiblingIndex).links.single()
         assertFalse(scopedRel.isAmbiguous)
         assertEquals("lib/src/Widget.kt", scopedRel.primaryPath)
 
-        val sameBasenameIndex = ReportProjectIndex(
-            projectRoot = null,
-            contentRoots = listOf("/a/core", "/b/core"),
-            fileEntries = listOf(
-                ReportIndexedEntry("src/Widget.kt", "/a/core/src/Widget.kt"),
-                ReportIndexedEntry("src/Widget.kt", "/b/core/src/Widget.kt"),
-            ),
-        )
+        val sameBasenameIndex =
+            ReportProjectIndex(
+                projectRoot = null,
+                contentRoots = listOf("/a/core", "/b/core"),
+                fileEntries =
+                    listOf(
+                        ReportIndexedEntry("src/Widget.kt", "/a/core/src/Widget.kt"),
+                        ReportIndexedEntry("src/Widget.kt", "/b/core/src/Widget.kt"),
+                    ),
+            )
         val sameBaseRendered = renderMarkdownReport("/a/core/src/Widget.kt:L7 and /b/core/src/Widget.kt:L9", sameBasenameIndex)
         assertEquals(listOf("a/core/src/Widget.kt", "b/core/src/Widget.kt"), sameBaseRendered.links.map { it.primaryPath })
         assertEquals("/a/core/src/Widget.kt", sameBasenameIndex.absolutePathFor("a/core/src/Widget.kt"))
@@ -387,13 +408,14 @@ class ReportLinkParserTest {
     }
 
     @Test fun `contextual line links carry ambiguous candidates instead of inheriting unrelated prior file`() {
-        val md = """
+        val md =
+            """
             See `src/core/llm/providers.js:L10`, then compare `html.js` around `L42` and lines 50-52.
             - `providers.js:L5`
             - Ambiguous item `html.js`:
               - nested `L99`
             - Sibling item `L77`
-        """.trimIndent()
+            """.trimIndent()
         val rendered = renderMarkdownReport(md, index())
         val l42 = rendered.links.first { it.displayText == "L42" }
         assertTrue(l42.contextual)
@@ -411,23 +433,26 @@ class ReportLinkParserTest {
     }
 
     @Test fun `decodes percent-encoded relative and file URI markdown links`() {
-        val encodedIndex = ReportProjectIndex(
-            files = listOf(
-                "src/My File.kt",
-                "src/my dir/Nested.kt",
-                "src/café.kt",
-                "src/c++ notes.md",
-                "src/a%20b.kt",
-            ),
-            projectRoot = "/app",
-        )
-        val md = """
+        val encodedIndex =
+            ReportProjectIndex(
+                files =
+                    listOf(
+                        "src/My File.kt",
+                        "src/my dir/Nested.kt",
+                        "src/café.kt",
+                        "src/c++ notes.md",
+                        "src/a%20b.kt",
+                    ),
+                projectRoot = "/app",
+            )
+        val md =
+            """
             - [space](src/My%20File.kt#L12)
             - [dir](src/my%20dir/)
             - [utf8](src/caf%C3%A9.kt:L3)
             - [plus](src/c++%20notes.md)
             - [literal](file:///app/src/a%2520b.kt:4)
-        """.trimIndent()
+            """.trimIndent()
         val rendered = renderMarkdownReport(md, encodedIndex)
         assertEquals(5, rendered.links.size)
 

@@ -39,17 +39,24 @@ class ErrorSiteSource internal constructor(
 }
 
 /** The text of [source] on [side]: the before or after snapshot of a patch, else the captured text. */
-fun errorSourceText(source: ReviewSource?, side: ErrorHandlingSide): String? = when (source) {
-    null -> null
-    is PatchSource -> if (side == ErrorHandlingSide.BEFORE) source.before else source.after
-    else -> source.text
-}
+fun errorSourceText(
+    source: ReviewSource?,
+    side: ErrorHandlingSide,
+): String? =
+    when (source) {
+        null -> null
+        is PatchSource -> if (side == ErrorHandlingSide.BEFORE) source.before else source.after
+        else -> source.text
+    }
 
 /** Lines shown around a site in its source text. */
 internal const val ERROR_SITE_SHOWN_CONTEXT = 3
 
 /** Every site of [report] as an [ErrorSiteSource], in report order; [sources] supplies each file's text by path. */
-fun errorSiteSources(report: ErrorHandlingReport, sources: Map<String, ReviewSource>): List<ErrorSiteSource> {
+fun errorSiteSources(
+    report: ErrorHandlingReport,
+    sources: Map<String, ReviewSource>,
+): List<ErrorSiteSource> {
     val used = HashSet<String>()
     return report.files.flatMap { file ->
         file.ranges.map { range ->
@@ -59,7 +66,15 @@ fun errorSiteSources(report: ErrorHandlingReport, sources: Map<String, ReviewSou
             var key = base
             var copy = 2
             while (!used.add(key)) key = "$base #${copy++}"
-            val snippet = text?.takeIf { it.isNotEmpty() }?.let { extractSnippet(it, range.startLine, range.endLine, ERROR_SITE_SHOWN_CONTEXT) }
+            val snippet =
+                text?.takeIf { it.isNotEmpty() }?.let {
+                    extractSnippet(
+                        it,
+                        range.startLine,
+                        range.endLine,
+                        ERROR_SITE_SHOWN_CONTEXT,
+                    )
+                }
             ErrorSiteSource(
                 key,
                 file,
@@ -75,8 +90,10 @@ fun errorSiteSources(report: ErrorHandlingReport, sources: Map<String, ReviewSou
 }
 
 /** `path:start-end`, with the removed side marked, as the site's name in topic views. */
-internal fun errorSiteKey(path: String, range: ErrorHandlingRange): String =
-    "$path:${range.startLine}-${range.endLine}" + if (range.side == ErrorHandlingSide.BEFORE) " (removed)" else ""
+internal fun errorSiteKey(
+    path: String,
+    range: ErrorHandlingRange,
+): String = "$path:${range.startLine}-${range.endLine}" + if (range.side == ErrorHandlingSide.BEFORE) " (removed)" else ""
 
 /** Lines before and after a site shown to the model, the numbered lines it sees at most, and the file head it sees. */
 internal const val ERROR_TOPIC_CONTEXT_LINES = 20
@@ -90,12 +107,17 @@ internal const val ERROR_TOPIC_HEAD_LINES = 30
 internal fun errorTopicEvidence(source: ReviewSource): TopicEvidence {
     val site = source as ErrorSiteSource
     val case = buildRankCase(site.file, site.range, site.fileText, ERROR_TOPIC_CONTEXT_LINES, ERROR_TOPIC_MAX_LINES)
-    val fields = linkedMapOf<String, Any?>(
-        "path" to site.file.path,
-        "construct" to "${site.range.kind.label}: ${site.range.label}",
-        "lines" to "${site.range.startLine}-${site.range.endLine}",
-    )
-    if (site.range.side == ErrorHandlingSide.BEFORE) fields["note"] = "The site is in removed code; the file text is the version before the change."
+    val fields =
+        linkedMapOf<String, Any?>(
+            "path" to site.file.path,
+            "construct" to "${site.range.kind.label}: ${site.range.label}",
+            "lines" to "${site.range.startLine}-${site.range.endLine}",
+        )
+    if (site.range.side ==
+        ErrorHandlingSide.BEFORE
+    ) {
+        fields["note"] = "The site is in removed code; the file text is the version before the change."
+    }
     fields["code"] = case.code
     val text = site.fileText
     if (text != null) {
@@ -105,7 +127,8 @@ internal fun errorTopicEvidence(source: ReviewSource): TopicEvidence {
         if (firstShown > 1) {
             val head = all.take(minOf(ERROR_TOPIC_HEAD_LINES, firstShown - 1))
             val width = head.size.toString().length
-            fields["file_head"] = head.mapIndexed { index, line -> "  ${(index + 1).toString().padStart(width)} | $line" }.joinToString("\n")
+            fields["file_head"] =
+                head.mapIndexed { index, line -> "  ${(index + 1).toString().padStart(width)} | $line" }.joinToString("\n")
         }
     }
     return TopicEvidence(fields, cut = true)
@@ -119,24 +142,49 @@ internal const val ERROR_TOPIC_ATTEMPTS = 3
 internal val ERROR_TOPIC_SYSTEM: String by lazy { PromptTemplates.render("error-topic-system.md", mapOf("CODE_AS_DATA" to CODE_AS_DATA)) }
 
 /** The shared topic pipeline with site evidence and [tools] for reading the project, such as list_files and read_file. */
-internal fun errorTopicGenerator(complete: CompletionFn, tools: List<ChatTool>, system: String = ERROR_TOPIC_SYSTEM): ReviewTopicGenerator =
-    ReviewTopicGenerator(complete, readTool = null, attempts = ERROR_TOPIC_ATTEMPTS, system = system,
-        evidence = { source, _ -> errorTopicEvidence(source) }, concurrency = ERROR_TOPIC_CONCURRENCY,
-        extraTools = tools, maxToolRounds = ERROR_TOPIC_TOOL_ROUNDS)
+internal fun errorTopicGenerator(
+    complete: CompletionFn,
+    tools: List<ChatTool>,
+    system: String = ERROR_TOPIC_SYSTEM,
+): ReviewTopicGenerator =
+    ReviewTopicGenerator(
+        complete,
+        readTool = null,
+        attempts = ERROR_TOPIC_ATTEMPTS,
+        system = system,
+        evidence = { source, _ -> errorTopicEvidence(source) },
+        concurrency = ERROR_TOPIC_CONCURRENCY,
+        extraTools = tools,
+        maxToolRounds = ERROR_TOPIC_TOOL_ROUNDS,
+    )
 
 /** The reason an answer gives beside its topic, trimmed, or null. */
-internal fun errorTopicReason(answer: JsonObject): String? = answer.get("reason")
-    ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString?.trim()?.takeIf { it.isNotEmpty() }?.take(600)
+internal fun errorTopicReason(answer: JsonObject): String? =
+    answer
+        .get("reason")
+        ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
+        ?.asString
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?.take(600)
 
 /** Summaries for [sites] whose only texts are the reasons the classification gave, keyed by site path. */
-internal fun errorTopicReasons(sites: List<ReviewSource>, reasons: Map<String, String>): ReviewSummaries {
+internal fun errorTopicReasons(
+    sites: List<ReviewSource>,
+    reasons: Map<String, String>,
+): ReviewSummaries {
     val tree = buildSummaryTree(sites, rootLabel = "Constructs")
-    val texts = tree.nodes.filter { it.kind == SummaryKind.FILE }.mapNotNull { node ->
-        reasons[node.path]?.let { node.id to Summary(listOf(SummarySegment(it))) }
-    }.toMap()
+    val texts =
+        tree.nodes
+            .filter { it.kind == SummaryKind.FILE }
+            .mapNotNull { node ->
+                reasons[node.path]?.let { node.id to Summary(listOf(SummarySegment(it))) }
+            }.toMap()
     return ReviewSummaries(tree, texts)
 }
 
 /** Topics for [sites], keeping the labels of [previous] whose sites are unchanged. */
-internal fun errorTopicsFor(sites: List<ReviewSource>, previous: ReviewTopics?): ReviewTopics =
-    previous?.retainedIn(sites) ?: ReviewTopics(sites)
+internal fun errorTopicsFor(
+    sites: List<ReviewSource>,
+    previous: ReviewTopics?,
+): ReviewTopics = previous?.retainedIn(sites) ?: ReviewTopics(sites)

@@ -25,7 +25,10 @@ internal class ReviewStorageContributor : StorageContributor {
             project.basePath?.let { legacyCacheItems(Path.of(it)) }.orEmpty()
     }
 
-    private fun reviewCacheItem(systemDir: Path, hash: String): StoredDataItem? {
+    private fun reviewCacheItem(
+        systemDir: Path,
+        hash: String,
+    ): StoredDataItem? {
         val dir = InsightPaths.reviewCacheDir(systemDir, hash)
         val stats = measurePath(dir) ?: return null
         return pathItem(
@@ -36,10 +39,11 @@ internal class ReviewStorageContributor : StorageContributor {
             path = dir,
             stats = stats,
             description = InsightBundle.message("storage.review.cache.description"),
-            delete = StorageDelete { context ->
-                val cache = ReviewDiskCache.forProject(context.requireProject())
-                withContext(Dispatchers.IO) { cache.clear() }
-            },
+            delete =
+                StorageDelete { context ->
+                    val cache = ReviewDiskCache.forProject(context.requireProject())
+                    withContext(Dispatchers.IO) { cache.clear() }
+                },
         )
     }
 
@@ -57,35 +61,38 @@ internal class ReviewStorageContributor : StorageContributor {
             diskPath = null,
             description = InsightBundle.message("storage.review.marks.description", summary.scopes),
             details = InsightBundle.message("storage.review.marks.details", summary.scopes, summary.marks),
-            delete = StorageDelete { context ->
-                val store = context.projectService<ReviewedMarkStore>()
-                context.onEdt { store.clear() }
-            },
+            delete =
+                StorageDelete { context ->
+                    val store = context.projectService<ReviewedMarkStore>()
+                    context.onEdt { store.clear() }
+                },
         )
     }
 
     /** Review caches older versions kept inside the project; the plugin never read marks from them, so nothing is imported. */
-    private fun legacyCacheItems(projectRoot: Path): List<StoredDataItem> = listOf(
-        "legacy:review-cache" to InsightPaths.legacyReviewCacheDir(projectRoot),
-        "legacy:dot-review-cache" to InsightPaths.legacyDotReviewCacheDir(projectRoot),
-    ).mapNotNull { (id, dir) ->
-        val stats = measurePath(dir) ?: return@mapNotNull null
-        pathItem(
-            id = id,
-            name = InsightBundle.message("storage.review.legacy.cache.name", projectRoot.relativize(dir)),
-            scope = StorageScope.CURRENT_PROJECT,
-            kind = StorageKind.CACHE,
-            path = dir,
-            stats = stats,
-            description = InsightBundle.message("storage.legacy.description"),
-            delete = StorageDelete { context ->
-                withContext(Dispatchers.IO) {
-                    val path = validateStoragePath(projectRoot, dir)
-                    ReviewDiskCache.clearDirectory(path)
-                    path.parent.takeIf(InsightPaths::isProjectLocalDir)?.let(::pruneEmptyDirectory)
-                    context.refreshVfs(dir)
-                }
-            },
-        )
-    }
+    private fun legacyCacheItems(projectRoot: Path): List<StoredDataItem> =
+        listOf(
+            "legacy:review-cache" to InsightPaths.legacyReviewCacheDir(projectRoot),
+            "legacy:dot-review-cache" to InsightPaths.legacyDotReviewCacheDir(projectRoot),
+        ).mapNotNull { (id, dir) ->
+            val stats = measurePath(dir) ?: return@mapNotNull null
+            pathItem(
+                id = id,
+                name = InsightBundle.message("storage.review.legacy.cache.name", projectRoot.relativize(dir)),
+                scope = StorageScope.CURRENT_PROJECT,
+                kind = StorageKind.CACHE,
+                path = dir,
+                stats = stats,
+                description = InsightBundle.message("storage.legacy.description"),
+                delete =
+                    StorageDelete { context ->
+                        withContext(Dispatchers.IO) {
+                            val path = validateStoragePath(projectRoot, dir)
+                            ReviewDiskCache.clearDirectory(path)
+                            path.parent.takeIf(InsightPaths::isProjectLocalDir)?.let(::pruneEmptyDirectory)
+                            context.refreshVfs(dir)
+                        }
+                    },
+            )
+        }
 }

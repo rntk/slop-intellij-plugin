@@ -46,10 +46,11 @@ class ReviewSummaryFoundationTest {
         assertEquals(pkg, empty.fillTarget(tree.root))
         assertEquals(one, empty.fillTarget(one))
 
-        val partial = empty.summarize(
-            mapOf(one.id to Summary.plain("First file."), two.id to Summary.plain("Second file."), pkg.id to Summary.plain("Package.")),
-            reuseSingleChildren = false,
-        )
+        val partial =
+            empty.summarize(
+                mapOf(one.id to Summary.plain("First file."), two.id to Summary.plain("Second file."), pkg.id to Summary.plain("Package.")),
+                reuseSingleChildren = false,
+            )
         assertEquals(mapOf("src/pkg/One.kt" to "First file.", "src/pkg/Two.kt" to "Second file."), partial.fileTexts)
         assertEquals("Package.", partial.textFor("", SummaryKind.DIRECTORY))
         assertEquals("Package.", partial.textFor("src/pkg", SummaryKind.DIRECTORY))
@@ -86,10 +87,14 @@ class ReviewSummaryFoundationTest {
         val a = tree.scopeNode("src/A.kt", SummaryKind.FILE)!!
         val b = tree.scopeNode("src/B.kt", SummaryKind.FILE)!!
         val generated = mutableListOf<Pair<String, SummaryKind>>()
-        val actions = ContextSummaryActions(
-            available = { path, _ -> path != "src/B.kt" },
-            generate = { path, kind -> generated += path to kind; true },
-        )
+        val actions =
+            ContextSummaryActions(
+                available = { path, _ -> path != "src/B.kt" },
+                generate = { path, kind ->
+                    generated += path to kind
+                    true
+                },
+            )
 
         val pendingSnap = ReviewSummarySnapshot(ReviewSummaries(tree), running = false, canGenerate = true, pendingIds = setOf(a.id))
         val fillA = summaryEntryFill(pendingSnap, a, actions)!!
@@ -123,23 +128,30 @@ class ReviewSummaryFoundationTest {
 
         lateinit var onDone: (Result<ReviewSummaryRun>) -> Unit
         val job = Job()
-        val fill = ScopedSummaryFill(
-            launcher = ContextSummaryLauncher { _, _, _, done -> onDone = done; job },
-            summaries = { current },
-            canRun = { true },
-            beginSave = { { updated, _ -> current = updated } },
-            changed = {},
-        )
-        val actions = ContextSummaryActions(
-            available = { path, kind -> fill.canFill(path, kind) },
-            generate = { path, kind -> fill.request(path, kind) },
-        )
+        val fill =
+            ScopedSummaryFill(
+                launcher =
+                    ContextSummaryLauncher { _, _, _, done ->
+                        onDone = done
+                        job
+                    },
+                summaries = { current },
+                canRun = { true },
+                beginSave = { { updated, _ -> current = updated } },
+                changed = {},
+            )
+        val actions =
+            ContextSummaryActions(
+                available = { path, kind -> fill.canFill(path, kind) },
+                generate = { path, kind -> fill.request(path, kind) },
+            )
 
-        val initialFill = summaryEntryFill(
-            ReviewSummarySnapshot(current, pendingIds = fill.pendingIds(current)),
-            tree.root,
-            actions,
-        )!!
+        val initialFill =
+            summaryEntryFill(
+                ReviewSummarySnapshot(current, pendingIds = fill.pendingIds(current)),
+                tree.root,
+                actions,
+            )!!
         assertFalse(initialFill.pending)
         assertEquals("Summarize", initialFill.label)
         assertTrue(initialFill.enabled)
@@ -148,11 +160,12 @@ class ReviewSummaryFoundationTest {
         assertTrue(fill.busy)
         assertTrue(tree.root.id in fill.pendingIds(current))
 
-        val runningFill = summaryEntryFill(
-            ReviewSummarySnapshot(current, pendingIds = fill.pendingIds(current)),
-            tree.root,
-            actions,
-        )!!
+        val runningFill =
+            summaryEntryFill(
+                ReviewSummarySnapshot(current, pendingIds = fill.pendingIds(current)),
+                tree.root,
+                actions,
+            )!!
         assertTrue(runningFill.pending)
         assertEquals("Summarizing…", runningFill.label)
         assertFalse(runningFill.enabled)
@@ -167,25 +180,39 @@ class ReviewSummaryFoundationTest {
         val one = tree.scopeNode("a/One.kt", SummaryKind.FILE)!!
         val summaries = ReviewSummaries(tree).summarize(mapOf(one.id to Summary.plain("Does one.")))
 
-        val full = JsonParser.parseString(reviewSummariesJson(
-            summaries = summaries,
-            offset = 0,
-            evidence = "test evidence",
-            noteWhenEmpty = "empty note",
-        ) { node, map -> map["custom"] = node.path }).asJsonObject
+        val full =
+            JsonParser
+                .parseString(
+                    reviewSummariesJson(
+                        summaries = summaries,
+                        offset = 0,
+                        evidence = "test evidence",
+                        noteWhenEmpty = "empty note",
+                    ) { node, map -> map["custom"] = node.path },
+                ).asJsonObject
 
         assertEquals("test evidence", full["evidence"].asString)
         assertFalse(full.has("note"))
         val nodes = full["nodes"].asJsonArray.map { it.asJsonObject }
-        assertTrue(nodes.any { it["location"].asString == "a/One.kt" && it["summary"].asString == "Does one." && it["custom"].asString == "a/One.kt" })
+        assertTrue(
+            nodes.any {
+                it["location"].asString == "a/One.kt" &&
+                    it["summary"].asString == "Does one." &&
+                    it["custom"].asString == "a/One.kt"
+            },
+        )
 
-        val sub = JsonParser.parseString(reviewSummariesJson(
-            summaries = summaries,
-            offset = 0,
-            under = "a",
-            evidence = "test evidence",
-            noteWhenEmpty = "empty note",
-        )).asJsonObject
+        val sub =
+            JsonParser
+                .parseString(
+                    reviewSummariesJson(
+                        summaries = summaries,
+                        offset = 0,
+                        under = "a",
+                        evidence = "test evidence",
+                        noteWhenEmpty = "empty note",
+                    ),
+                ).asJsonObject
         assertEquals("a/", sub["under"].asString)
         assertEquals(2, sub["totals"].asJsonObject["nodes"].asInt)
         assertEquals(1, sub["totals"].asJsonObject["files"].asInt)
@@ -194,9 +221,10 @@ class ReviewSummaryFoundationTest {
 
     @Test fun `views show real files and folders but never groups or parts of files`() {
         val files = (1..10).map { Source("src/F$it.kt") } + Source("src/Big.kt")
-        val tree = buildSummaryTree(files, maxChildren = 4, chunks = { file ->
-            if (file.path == "src/Big.kt") (0 until 6).map { SourceChunk(it, it * 10 + 1..it * 10 + 10, "h$it") } else emptyList()
-        })
+        val tree =
+            buildSummaryTree(files, maxChildren = 4, chunks = { file ->
+                if (file.path == "src/Big.kt") (0 until 6).map { SourceChunk(it, it * 10 + 1..it * 10 + 10, "h$it") } else emptyList()
+            })
         // The summarizer still writes groups and parts: generation needs them.
         assertTrue(tree.nodes.any { it.kind == SummaryKind.GROUP })
         assertTrue(tree.nodes.any { it.kind == SummaryKind.CHUNK })

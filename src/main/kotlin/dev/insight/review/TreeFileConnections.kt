@@ -1,6 +1,5 @@
 package dev.insight.review
 
-import dev.insight.ui.childSupervisorScope
 import com.intellij.openapi.application.ReadConstraint
 import com.intellij.openapi.application.constrainedReadAction
 import com.intellij.openapi.editor.Document
@@ -10,7 +9,6 @@ import com.intellij.openapi.roots.ProjectRootModificationTracker
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.platform.ide.progress.withBackgroundProgress
-import dev.insight.core.withFractionProgress
 import com.intellij.psi.PsiDirectory
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
@@ -21,7 +19,9 @@ import dev.insight.agent.findSourceFile
 import dev.insight.callgraph.CallGraphLanguageSupport
 import dev.insight.callgraph.ProjectGraphAnalyzer
 import dev.insight.callgraph.callGraphCodeStamp
+import dev.insight.core.withFractionProgress
 import dev.insight.graph.RelationKind
+import dev.insight.ui.childSupervisorScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -67,7 +67,10 @@ internal data class TreeConnectionSite(
     val occurrenceBriefs: MutableMap<Int, String> = HashMap()
 }
 
-internal data class TreeFileConnections(val incoming: Map<String, TreeConnectionSite>, val outgoing: Map<String, TreeConnectionSite>)
+internal data class TreeFileConnections(
+    val incoming: Map<String, TreeConnectionSite>,
+    val outgoing: Map<String, TreeConnectionSite>,
+)
 
 /** Files included in Tree Focus mode: the focused [targets], plus direct [incoming] and [outgoing] neighbors. */
 internal data class TreeFocusLinks(
@@ -120,11 +123,12 @@ internal fun extractCodeSnippet(
     if (line < 1 || line > count) return null
     val start = (line - contextLines).coerceAtLeast(1)
     val end = (line + contextLines).coerceAtMost(count)
-    val slice = (start..end).map { lineNum ->
-        val lineStart = document.getLineStartOffset(lineNum - 1)
-        val lineEnd = document.getLineEndOffset(lineNum - 1)
-        document.charsSequence.subSequence(lineStart, lineEnd).toString()
-    }
+    val slice =
+        (start..end).map { lineNum ->
+            val lineStart = document.getLineStartOffset(lineNum - 1)
+            val lineEnd = document.getLineEndOffset(lineNum - 1)
+            document.charsSequence.subSequence(lineStart, lineEnd).toString()
+        }
     return buildCodeSnippet(start, line, slice, maxLineChars)
 }
 
@@ -135,17 +139,21 @@ private fun buildCodeSnippet(
     maxLineChars: Int,
 ): CodeSnippet {
     val expanded = rawLines.map { it.trimEnd('\r').replace("\t", "    ") }
-    val minIndent = expanded.filter { it.isNotBlank() }
-        .minOfOrNull { line -> line.indexOfFirst { it != ' ' }.let { if (it < 0) line.length else it } }
-        ?: 0
-    val dedented = expanded.map { line ->
-        val trimmed = when {
-            minIndent == 0 -> line
-            line.length >= minIndent -> line.substring(minIndent)
-            else -> line.trimStart()
+    val minIndent =
+        expanded
+            .filter { it.isNotBlank() }
+            .minOfOrNull { line -> line.indexOfFirst { it != ' ' }.let { if (it < 0) line.length else it } }
+            ?: 0
+    val dedented =
+        expanded.map { line ->
+            val trimmed =
+                when {
+                    minIndent == 0 -> line
+                    line.length >= minIndent -> line.substring(minIndent)
+                    else -> line.trimStart()
+                }
+            if (maxLineChars > 1 && trimmed.length > maxLineChars) trimmed.take(maxLineChars - 1) + "…" else trimmed
         }
-        if (maxLineChars > 1 && trimmed.length > maxLineChars) trimmed.take(maxLineChars - 1) + "…" else trimmed
-    }
     return CodeSnippet(firstLine, highlightLine, dedented)
 }
 
@@ -161,7 +169,12 @@ internal class TreeFileConnectionIndex(
     private val sources: Map<String, String?>,
     ownerScope: CoroutineScope,
 ) {
-    private data class Stamp(val psi: Long, val roots: Long, val fileStructure: Long)
+    private data class Stamp(
+        val psi: Long,
+        val roots: Long,
+        val fileStructure: Long,
+    )
+
     private data class Snapshot(
         val stamp: Stamp,
         val codeOnly: Boolean,
@@ -186,6 +199,7 @@ internal class TreeFileConnectionIndex(
     private val scope = ownerScope.childSupervisorScope()
     private val requestLock = Any()
     private var loading: Deferred<Unit>? = null
+
     @Volatile
     private var snapshot: Snapshot? = null
 
@@ -194,11 +208,13 @@ internal class TreeFileConnectionIndex(
         while (true) {
             scope.coroutineContext.ensureActive()
             cachedSnapshot()?.let { return it.links }
-            val request = synchronized(requestLock) {
-                loading?.takeUnless { it.isCompleted } ?: scope.async(start = CoroutineStart.LAZY) {
-                    snapshot = cachedSnapshot() ?: buildSnapshot()
-                }.also { loading = it }
-            }
+            val request =
+                synchronized(requestLock) {
+                    loading?.takeUnless { it.isCompleted } ?: scope
+                        .async(start = CoroutineStart.LAZY) {
+                            snapshot = cachedSnapshot() ?: buildSnapshot()
+                        }.also { loading = it }
+                }
             request.start()
             // Check the cache stamp again in case PSI changed while the shared request was finishing.
             request.await()
@@ -221,19 +237,22 @@ internal class TreeFileConnectionIndex(
                 while (result == null) {
                     this@withContext.ensureActive()
                     withFractionProgress("Resolving links between files…") { report ->
-                        val resolved = readSources {
-                            val psiFiles = resolveFiles()
-                            val supports = CallGraphLanguageSupport.EP_NAME.extensionList
-                            val supportedPaths = psiFiles.filterValues { file -> supports.any { it.supportsFile(file) } }.keys
-                            // Unsupported files can still contribute links through the platform's generic references.
-                            val codeOnly = supportedPaths.size == sources.size
-                            val stamp = stamp(codeOnly)
-                            val files = psiFiles.mapValues { (_, file) -> file.virtualFile }
-                            val paths = files.entries.associate { (path, file) -> file to path }
-                            val packageMembers = files.entries.filter { (path, _) -> path in supportedPaths }
-                                .groupBy({ (_, file) -> file.parent }, { (path, _) -> path })
-                            ResolvedScope(stamp, codeOnly, files, paths, packageMembers)
-                        }
+                        val resolved =
+                            readSources {
+                                val psiFiles = resolveFiles()
+                                val supports = CallGraphLanguageSupport.EP_NAME.extensionList
+                                val supportedPaths = psiFiles.filterValues { file -> supports.any { it.supportsFile(file) } }.keys
+                                // Unsupported files can still contribute links through the platform's generic references.
+                                val codeOnly = supportedPaths.size == sources.size
+                                val stamp = stamp(codeOnly)
+                                val files = psiFiles.mapValues { (_, file) -> file.virtualFile }
+                                val paths = files.entries.associate { (path, file) -> file to path }
+                                val packageMembers =
+                                    files.entries
+                                        .filter { (path, _) -> path in supportedPaths }
+                                        .groupBy({ (_, file) -> file.parent }, { (path, _) -> path })
+                                ResolvedScope(stamp, codeOnly, files, paths, packageMembers)
+                            }
                         val incoming = mutableMapOf<String, MutableMap<String, TreeConnectionSite>>()
                         val outgoing = mutableMapOf<String, MutableMap<String, TreeConnectionSite>>()
                         val total = resolved.files.size
@@ -241,12 +260,14 @@ internal class TreeFileConnectionIndex(
                         for ((done, entry) in resolved.files.entries.withIndex()) {
                             val (from, virtualFile) = entry
                             report("Resolving links between files ($done of $total)", if (total > 0) done.toDouble() / total else null)
-                            val fileOutgoing = readSources {
-                                if (stamp(resolved.codeOnly) != resolved.stamp) return@readSources null
-                                val file = virtualFile.takeIf { it.isValid }?.let(PsiManager.getInstance(project)::findFile)
-                                    ?: return@readSources emptyMap()
-                                resolveFileLinks(from, file, resolved.paths, resolved.packageMembers)
-                            }
+                            val fileOutgoing =
+                                readSources {
+                                    if (stamp(resolved.codeOnly) != resolved.stamp) return@readSources null
+                                    val file =
+                                        virtualFile.takeIf { it.isValid }?.let(PsiManager.getInstance(project)::findFile)
+                                            ?: return@readSources emptyMap()
+                                    resolveFileLinks(from, file, resolved.paths, resolved.packageMembers)
+                                }
                             if (fileOutgoing == null) {
                                 stale = true
                                 break
@@ -259,9 +280,10 @@ internal class TreeFileConnectionIndex(
                             }
                         }
                         if (!stale) {
-                            val links = resolved.files.keys.associateWith {
-                                TreeFileConnections(incoming[it].orEmpty(), outgoing[it].orEmpty())
-                            }
+                            val links =
+                                resolved.files.keys.associateWith {
+                                    TreeFileConnections(incoming[it].orEmpty(), outgoing[it].orEmpty())
+                                }
                             result = Snapshot(resolved.stamp, resolved.codeOnly, links)
                         }
                     }
@@ -270,24 +292,27 @@ internal class TreeFileConnectionIndex(
             }
         }
 
-    private fun stamp(codeOnly: Boolean): Stamp = Stamp(
-        psi = if (codeOnly) callGraphCodeStamp(project) else PsiModificationTracker.getInstance(project).modificationCount,
-        roots = ProjectRootModificationTracker.getInstance(project).modificationCount,
-        fileStructure = VirtualFileManager.getInstance().structureModificationCount,
-    )
+    private fun stamp(codeOnly: Boolean): Stamp =
+        Stamp(
+            psi = if (codeOnly) callGraphCodeStamp(project) else PsiModificationTracker.getInstance(project).modificationCount,
+            roots = ProjectRootModificationTracker.getInstance(project).modificationCount,
+            fileStructure = VirtualFileManager.getInstance().structureModificationCount,
+        )
 
-    private suspend fun <T> readSources(action: () -> T): T = constrainedReadAction(
-        ReadConstraint.inSmartMode(project),
-        ReadConstraint.withDocumentsCommitted(project),
-    ) { action() }
+    private suspend fun <T> readSources(action: () -> T): T =
+        constrainedReadAction(
+            ReadConstraint.inSmartMode(project),
+            ReadConstraint.withDocumentsCommitted(project),
+        ) { action() }
 
     private fun resolveFiles(): Map<String, PsiFile> {
         val manager = PsiManager.getInstance(project)
-        return sources.mapNotNull { (path, absolutePath) ->
-            ProgressManager.checkCanceled()
-            val file = findSourceFile(project, path, absolutePath)
-            if (file == null || file.fileType.isBinary) null else manager.findFile(file)?.let { path to it }
-        }.toMap()
+        return sources
+            .mapNotNull { (path, absolutePath) ->
+                ProgressManager.checkCanceled()
+                val file = findSourceFile(project, path, absolutePath)
+                if (file == null || file.fileType.isBinary) null else manager.findFile(file)?.let { path to it }
+            }.toMap()
     }
 
     private fun resolveFileLinks(
@@ -304,11 +329,13 @@ internal class TreeFileConnectionIndex(
         ProjectGraphAnalyzer.relationsWithSites(file, inferredOnly = true) { _, target, kind, site ->
             if (kind == RelationKind.CONTAINS) return@relationsWithSites
             // Keep the first call in traversal order, then a usage, then an import for the primary site.
-            val priority = when (kind) {
-                RelationKind.CALL -> 2
-                RelationKind.IMPORT -> 0
-                else -> 1
-            }
+            val priority =
+                when (kind) {
+                    RelationKind.CALL -> 2
+                    RelationKind.IMPORT -> 0
+                    else -> 1
+                }
+
             fun connect(to: String) {
                 if (from == to) return
                 val fromLine = site.sourceLine()
@@ -323,19 +350,26 @@ internal class TreeFileConnectionIndex(
                 // A package import can resolve to a directory rather than a declaration.
                 if (kind == RelationKind.IMPORT) packageMembers[target.virtualFile]?.forEach(::connect)
             } else {
-                target.containingFile?.virtualFile?.let(paths::get)?.let(::connect)
+                target.containingFile
+                    ?.virtualFile
+                    ?.let(paths::get)
+                    ?.let(::connect)
             }
         }
         val fromDocument = file.viewProvider.document
         val result = LinkedHashMap<String, TreeConnectionSite>(collected.size)
         for ((to, rawList) in collected) {
             val finalized = finalizeOccurrences(rawList)
-            val occurrences = finalized.take(MAX_OCCURRENCES).map { occ ->
-                val fromSnippet = fromDocument?.let { doc -> occ.fromLine?.let { extractCodeSnippet(doc, it) } }
-                val toDoc = occ.target.containingFile?.viewProvider?.document
-                val toSnippet = toDoc?.let { doc -> occ.toLine?.let { extractCodeSnippet(doc, it) } }
-                TreeConnectionOccurrence(occ.kind, occ.fromLine, occ.toLine, fromSnippet, toSnippet)
-            }
+            val occurrences =
+                finalized.take(MAX_OCCURRENCES).map { occ ->
+                    val fromSnippet = fromDocument?.let { doc -> occ.fromLine?.let { extractCodeSnippet(doc, it) } }
+                    val toDoc =
+                        occ.target.containingFile
+                            ?.viewProvider
+                            ?.document
+                    val toSnippet = toDoc?.let { doc -> occ.toLine?.let { extractCodeSnippet(doc, it) } }
+                    TreeConnectionOccurrence(occ.kind, occ.fromLine, occ.toLine, fromSnippet, toSnippet)
+                }
             val (primaryFrom, primaryTo) = primaries.getValue(to)
             result[to] = TreeConnectionSite(primaryFrom, primaryTo, occurrences, finalized.size)
         }
@@ -354,31 +388,34 @@ internal class TreeFileConnectionIndex(
         val deduplicated = byLocation.values.toList()
         // Drop qualifier references (e.g. `Api` in `Api.run()`) when a more specific member occurrence sits on the same line.
         val byFromLine = deduplicated.groupBy { it.fromLine }
-        val filtered = deduplicated.filter { occ ->
-            if (occ.kind != RelationKind.REFERENCE || occ.fromLine == null) return@filter true
-            val siblings = byFromLine[occ.fromLine].orEmpty()
-            siblings.none { other ->
-                other !== occ && other.kind != RelationKind.IMPORT &&
-                    PsiTreeUtil.isAncestor(occ.target, other.target, true)
+        val filtered =
+            deduplicated.filter { occ ->
+                if (occ.kind != RelationKind.REFERENCE || occ.fromLine == null) return@filter true
+                val siblings = byFromLine[occ.fromLine].orEmpty()
+                siblings.none { other ->
+                    other !== occ &&
+                        other.kind != RelationKind.IMPORT &&
+                        PsiTreeUtil.isAncestor(occ.target, other.target, true)
+                }
             }
-        }
         return filtered.sortedWith(
             compareBy<RawOccurrence>(
                 { it.kind == RelationKind.IMPORT },
                 { it.fromLine ?: Int.MAX_VALUE },
                 { it.toLine ?: Int.MAX_VALUE },
                 { -occurrencePriority(it.kind) },
-            )
+            ),
         )
     }
 
-    private fun occurrencePriority(kind: RelationKind): Int = when (kind) {
-        RelationKind.CALL -> 3
-        RelationKind.INHERITS -> 2
-        RelationKind.REFERENCE -> 1
-        RelationKind.IMPORT -> 0
-        RelationKind.CONTAINS -> -1
-    }
+    private fun occurrencePriority(kind: RelationKind): Int =
+        when (kind) {
+            RelationKind.CALL -> 3
+            RelationKind.INHERITS -> 2
+            RelationKind.REFERENCE -> 1
+            RelationKind.IMPORT -> 0
+            RelationKind.CONTAINS -> -1
+        }
 
     private companion object {
         const val MAX_OCCURRENCES = 30

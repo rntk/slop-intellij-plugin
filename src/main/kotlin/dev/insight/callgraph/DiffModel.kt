@@ -44,7 +44,12 @@ data class DiffResult(
 }
 
 /** A changed region reported by a line comparison: 0-based, end-exclusive lines on the old (1) and new (2) side. */
-data class LineChange(val start1: Int, val end1: Int, val start2: Int, val end2: Int)
+data class LineChange(
+    val start1: Int,
+    val end1: Int,
+    val start2: Int,
+    val end2: Int,
+)
 
 private fun normalizePath(path: String) = path.replace('\\', '/')
 
@@ -60,49 +65,75 @@ fun lineCount(text: CharSequence): Int {
  * the file and merged when they touch. A pure deletion becomes a single anchor line, `max(start2, 1)` in 1-based
  * terms, matching git's `+N,0` hunk header. [newLineCount] is the line count of the new content.
  */
-fun hunksOf(changes: List<LineChange>, newLineCount: Int, contextLines: Int = 3): List<IntRange> {
+fun hunksOf(
+    changes: List<LineChange>,
+    newLineCount: Int,
+    contextLines: Int = 3,
+): List<IntRange> {
     val context = contextLines.coerceAtLeast(0)
     val last = newLineCount.coerceAtLeast(1)
-    val ranges = changes.sortedBy { it.start2 }.map { change ->
-        val deletion = change.end2 <= change.start2
-        val (lo, hi) = when {
-            deletion && context == 0 -> maxOf(change.start2, 1).let { it to it }
-            else -> (change.start2 + 1 - context) to (maxOf(change.end2, change.start2) + context)
+    val ranges =
+        changes.sortedBy { it.start2 }.map { change ->
+            val deletion = change.end2 <= change.start2
+            val (lo, hi) =
+                when {
+                    deletion && context == 0 -> maxOf(change.start2, 1).let { it to it }
+                    else -> (change.start2 + 1 - context) to (maxOf(change.end2, change.start2) + context)
+                }
+            val start = lo.coerceIn(1, last)
+            start..hi.coerceIn(start, last)
         }
-        val start = lo.coerceIn(1, last)
-        start..hi.coerceIn(start, last)
-    }
     val merged = mutableListOf<IntRange>()
     for (range in ranges) {
         val previous = merged.lastOrNull()
-        if (previous != null && range.first <= previous.last + 1) merged[merged.lastIndex] = previous.first..maxOf(previous.last, range.last)
-        else merged += range
+        if (previous != null &&
+            range.first <= previous.last + 1
+        ) {
+            merged[merged.lastIndex] = previous.first..maxOf(previous.last, range.last)
+        } else {
+            merged += range
+        }
     }
     return merged
 }
 
 /** A [FileDiff] for a modified or renamed file from its line changes. */
-fun fileDiffOf(path: String, oldPath: String?, changes: List<LineChange>, newLineCount: Int, contextLines: Int = 3): FileDiff =
+fun fileDiffOf(
+    path: String,
+    oldPath: String?,
+    changes: List<LineChange>,
+    newLineCount: Int,
+    contextLines: Int = 3,
+): FileDiff =
     FileDiff(
-        normalizePath(path), oldPath?.let(::normalizePath),
+        normalizePath(path),
+        oldPath?.let(::normalizePath),
         if (oldPath != null && normalizePath(oldPath) != normalizePath(path)) FileDiff.Status.RENAMED else FileDiff.Status.MODIFIED,
-        changes.sumOf { (it.end2 - it.start2).coerceAtLeast(0) }, changes.sumOf { (it.end1 - it.start1).coerceAtLeast(0) },
+        changes.sumOf { (it.end2 - it.start2).coerceAtLeast(0) },
+        changes.sumOf { (it.end1 - it.start1).coerceAtLeast(0) },
         hunksOf(changes, newLineCount, contextLines),
     )
 
 /** A new file: one hunk over the whole file, as in git's `@@ -0,0 +1,N @@`. */
-fun addedFileDiff(path: String, newLineCount: Int) =
-    FileDiff(normalizePath(path), null, FileDiff.Status.ADDED, newLineCount, 0, listOf(1..newLineCount.coerceAtLeast(1)))
+fun addedFileDiff(
+    path: String,
+    newLineCount: Int,
+) = FileDiff(normalizePath(path), null, FileDiff.Status.ADDED, newLineCount, 0, listOf(1..newLineCount.coerceAtLeast(1)))
 
 /** A removed file is listed but has no new-side lines, so it never maps onto a node. */
-fun deletedFileDiff(path: String, oldLineCount: Int) =
-    FileDiff(normalizePath(path), normalizePath(path), FileDiff.Status.DELETED, 0, oldLineCount, emptyList())
+fun deletedFileDiff(
+    path: String,
+    oldLineCount: Int,
+) = FileDiff(normalizePath(path), normalizePath(path), FileDiff.Status.DELETED, 0, oldLineCount, emptyList())
 
 /**
  * Nodes whose file has a hunk and whose line range intersects it (`start <= hi && end >= lo`). Deleted files are
  * skipped. [nodeRanges] maps node ids to their file path and 1-based inclusive lines.
  */
-fun mapChangesToNodes(diffs: List<FileDiff>, nodeRanges: Map<Int, Pair<String, IntRange>>): Set<Int> {
+fun mapChangesToNodes(
+    diffs: List<FileDiff>,
+    nodeRanges: Map<Int, Pair<String, IntRange>>,
+): Set<Int> {
     val hunksByFile = HashMap<String, MutableList<IntRange>>()
     for (diff in diffs) {
         if (diff.status == FileDiff.Status.DELETED) continue
@@ -121,7 +152,10 @@ fun mapChangesToNodes(diffs: List<FileDiff>, nodeRanges: Map<Int, Pair<String, I
  * Drops changed nodes that contain another changed node, so an edited method marks the method rather than its class
  * and file as well. [parent] is the containment parent of each id (-1 for roots), as in [GraphHierarchy.parent].
  */
-fun keepInnermost(changed: Set<Int>, parent: IntArray): Set<Int> {
+fun keepInnermost(
+    changed: Set<Int>,
+    parent: IntArray,
+): Set<Int> {
     val containers = hashSetOf<Int>()
     for (id in changed) {
         var current = parent.getOrElse(id) { -1 }
@@ -153,7 +187,11 @@ fun pruneToChangedNeighborhood(
         callees.getOrPut(edge.caller) { mutableListOf() } += edge.callee
         callers.getOrPut(edge.callee) { mutableListOf() } += edge.caller
     }
-    fun walk(adjacency: Map<Int, List<Int>>, maxHops: Int?): Set<Int> {
+
+    fun walk(
+        adjacency: Map<Int, List<Int>>,
+        maxHops: Int?,
+    ): Set<Int> {
         val distance = HashMap<Int, Int>().apply { seeds.forEach { put(it, 0) } }
         val frontier = ArrayDeque(seeds)
         while (frontier.isNotEmpty()) {
@@ -176,7 +214,10 @@ fun pruneToChangedNeighborhood(
  * For "changed only": the neighborhood plus its enclosing classes and files (not directories), so the filtered view
  * keeps each symbol under its file. Hierarchy ids.
  */
-fun changedOnlyNodes(tree: GraphHierarchy, diff: DiffResult): Set<Int> {
+fun changedOnlyNodes(
+    tree: GraphHierarchy,
+    diff: DiffResult,
+): Set<Int> {
     val keep = HashSet(diff.neighborhood)
     for (id in diff.neighborhood) {
         if (id !in tree.nodes.indices) continue
@@ -193,34 +234,45 @@ val CHANGED_COLOR: Color = JBColor(Color(0xE0A100), Color(0xD9A62E))
  * with a "Δ" badge (files with their +added −removed counts) and an amber stripe unless the lens already colours
  * them, nodes holding callers or callees of a change keep normal emphasis, and the rest turn faint.
  */
-fun decorateDiff(base: GraphDecorations, view: DetailGraph, diff: DiffResult): GraphDecorations {
-    val changedCounts = diff.changed.mapNotNull(view::shownId).groupingBy { it }.eachCount()
+fun decorateDiff(
+    base: GraphDecorations,
+    view: DetailGraph,
+    diff: DiffResult,
+): GraphDecorations {
+    val changedCounts =
+        diff.changed
+            .mapNotNull(view::shownId)
+            .groupingBy { it }
+            .eachCount()
     val nearby = (diff.neighborhood - diff.changed).mapNotNullTo(hashSetOf(), view::shownId)
     val nodes = LinkedHashMap(base.nodes)
     for (node in view.graph.nodes) {
         val existing = base.nodes[node.id] ?: NodeDecoration()
         val count = changedCounts[node.id]
         val file = node.filePath?.takeIf { node.kind == SymbolKind.FILE }?.let(diff.byPath::get)
-        nodes[node.id] = when {
-            count != null -> {
-                val badge = buildString {
-                    append(if (node.hidden > 0 && count > 1) "Δ$count" else "Δ")
-                    if (file != null) append(" +${file.added} −${file.removed}")
+        nodes[node.id] =
+            when {
+                count != null -> {
+                    val badge =
+                        buildString {
+                            append(if (node.hidden > 0 && count > 1) "Δ$count" else "Δ")
+                            if (file != null) append(" +${file.added} −${file.removed}")
+                        }
+                    val line = if (count == 1) "Changed vs ${diff.base}" else "Changed vs ${diff.base}: $count symbols"
+                    existing.copy(
+                        emphasis = Emphasis.STRONG,
+                        badges = listOf(badge, existing.badges).filter { it.isNotEmpty() }.joinToString(" "),
+                        colors = existing.colors.ifEmpty { listOf(CHANGED_COLOR to 1.0) },
+                        tooltip = listOfNotNull(line, existing.tooltip).joinToString("\n"),
+                    )
                 }
-                val line = if (count == 1) "Changed vs ${diff.base}" else "Changed vs ${diff.base}: $count symbols"
-                existing.copy(
-                    emphasis = Emphasis.STRONG,
-                    badges = listOf(badge, existing.badges).filter { it.isNotEmpty() }.joinToString(" "),
-                    colors = existing.colors.ifEmpty { listOf(CHANGED_COLOR to 1.0) },
-                    tooltip = listOfNotNull(line, existing.tooltip).joinToString("\n"),
-                )
+                node.id in nearby ->
+                    existing.copy(
+                        emphasis = if (existing.emphasis == Emphasis.FAINT) Emphasis.NORMAL else existing.emphasis,
+                        tooltip = listOfNotNull("Calls or is called by changed code", existing.tooltip).joinToString("\n"),
+                    )
+                else -> existing.copy(emphasis = Emphasis.FAINT)
             }
-            node.id in nearby -> existing.copy(
-                emphasis = if (existing.emphasis == Emphasis.FAINT) Emphasis.NORMAL else existing.emphasis,
-                tooltip = listOfNotNull("Calls or is called by changed code", existing.tooltip).joinToString("\n"),
-            )
-            else -> existing.copy(emphasis = Emphasis.FAINT)
-        }
     }
     return base.copy(nodes = nodes, legend = base.legend + LegendEntry("Δ changed vs ${diff.base}", CHANGED_COLOR))
 }

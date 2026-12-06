@@ -70,13 +70,17 @@ internal class StorageContext(
 
     companion object {
         /** A context for [project] with the IDE's system directory and open projects. */
-        fun create(project: Project?): StorageContext = StorageContext(
-            project = project,
-            systemDir = InsightPaths.systemDir(),
-            openProjectsByHash = ProjectManager.getInstance().openProjects
-                .filter { !it.isDisposed }
-                .associate { it.locationHash to it.name },
-        )
+        fun create(project: Project?): StorageContext =
+            StorageContext(
+                project = project,
+                systemDir = InsightPaths.systemDir(),
+                openProjectsByHash =
+                    ProjectManager
+                        .getInstance()
+                        .openProjects
+                        .filter { !it.isDisposed }
+                        .associate { it.locationHash to it.name },
+            )
 
         private fun findOpenProjectByHash(hash: String): Project? =
             ProjectManager.getInstance().openProjects.firstOrNull { !it.isDisposed && it.locationHash == hash }

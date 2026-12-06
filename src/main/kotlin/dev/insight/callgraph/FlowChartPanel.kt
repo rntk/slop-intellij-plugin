@@ -1,11 +1,5 @@
 package dev.insight.callgraph
 
-import dev.insight.ui.childSupervisorScope
-import com.intellij.ui.components.JBCheckBox
-import dev.insight.InsightBundle
-import dev.insight.context.showElementContext
-import dev.insight.knowledge.ide.ProjectPaths
-
 import com.google.gson.Gson
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionUpdateThread
@@ -21,10 +15,10 @@ import com.intellij.openapi.fileChooser.FileSaverDescriptor
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.MessageDialogBuilder
 import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.util.Disposer
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.pom.Navigatable
 import com.intellij.psi.PsiElement
@@ -33,13 +27,16 @@ import com.intellij.psi.SmartPsiElementPointer
 import com.intellij.psi.util.PsiModificationTracker
 import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.SearchTextField
+import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTabbedPane
 import com.intellij.util.ui.JBUI
+import dev.insight.InsightBundle
 import dev.insight.agent.ToolInputException
 import dev.insight.chat.ChartChatContext
 import dev.insight.chat.ChatPanel
 import dev.insight.chat.ChatSession
+import dev.insight.context.showElementContext
 import dev.insight.core.describeFailure
 import dev.insight.core.runCatchingReported
 import dev.insight.enrichment.ColorBy
@@ -66,20 +63,40 @@ import dev.insight.graph.SourceSite
 import dev.insight.graph.flowRegionCandidates
 import dev.insight.graph.fuzzyNameSearch
 import dev.insight.graph.stableKey
+import dev.insight.knowledge.ide.ProjectPaths
 import dev.insight.ui.CollapsibleControls
 import dev.insight.ui.PanelCommand
+import dev.insight.ui.childSupervisorScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.FlowLayout
 import java.awt.event.ActionEvent
-import javax.swing.*
+import javax.swing.AbstractAction
+import javax.swing.DefaultComboBoxModel
+import javax.swing.JButton
+import javax.swing.JLabel
+import javax.swing.JMenu
+import javax.swing.JMenuItem
+import javax.swing.JPanel
+import javax.swing.JPopupMenu
+import javax.swing.KeyStroke
+import javax.swing.SwingUtilities
 import javax.swing.event.DocumentEvent
-import kotlinx.coroutines.*
 
 /** Owns chart state and controls; coordinates with the other graph panels through [APPLICATION_GRAPH_TOPIC]. */
 internal class FlowChartPanel(
     private val project: Project,
-) : JPanel(BorderLayout(0, JBUI.scale(8))), Disposable {
+) : JPanel(BorderLayout(0, JBUI.scale(8))),
+    Disposable {
     private val service = project.service<CallGraphService>()
     private val enrichment = project.service<EnrichmentService>()
     private val entryPoints = project.service<EntryPointService>()
@@ -87,12 +104,22 @@ internal class FlowChartPanel(
     private var result: CallGraphResult? = null
     private var disposed = false
     private var enriching = false
+
     /** Set while the application graph is rebuilding; mirrors the graph panel's build job via [APPLICATION_GRAPH_TOPIC]. */
     private var rebuilding = false
     private val status = JLabel("Building application graph…")
     private val selection = JLabel(FLOW_HINT)
-    internal val flowCanvas = FlowChartCanvas(::describeStep, { navigate(it) }, ::flowMenu, ::loadSteps,
-        "Add a function from the graph, editor or Structure view, or choose an enriched flow above.", ::describeRegion, ::openScopedChat)
+    internal val flowCanvas =
+        FlowChartCanvas(
+            ::describeStep,
+            { navigate(it) },
+            ::flowMenu,
+            ::loadSteps,
+            "Add a function from the graph, editor or Structure view, or choose an enriched flow above.",
+            ::describeRegion,
+            ::openScopedChat,
+        )
+
     /** Reads call sites and docs of steps that appeared on the flow chart. */
     private var flowJob: Job? = null
     private var summaryJob: Job? = null
@@ -100,72 +127,110 @@ internal class FlowChartPanel(
     private val compact = JBCheckBox("Compact subflows", true)
     private val summarizeButton = JButton("Summarize Subflows")
     private val collapseButton = JButton("Collapse Subflows")
+
     /** Progress and outcome of summarizing; shown beside the status so it stays visible with Subflows collapsed. */
     private val summaryNotice = JLabel()
+
     /** Calls for the flow chart, made from [result], the latest enrichment and the colouring; see [renderFlow]. */
     private var flowLens: FlowLensFor? = null
+
     /** Call sites, exits and current source facts of flow chart steps, read once per build. */
     private val callSites = HashMap<Int, List<SourceSite>>()
     private val stepFacts = HashMap<Int, SymbolFacts>()
     private val stepsRead = hashSetOf<Int>()
+
     /** A symbol sent to the flow chart from the editor, waiting for a finished graph build; see [addToChart]. */
     private var pendingChart: SmartPsiElementPointer<PsiElement>? = null
     private val colorBy = ComboBox(ColorBy.entries.toTypedArray()).apply { selectedItem = ColorBy.DOMAIN }
     private val flowChoice = flowChoiceControl()
     private val addFlowButton = JButton("Add Flow")
-    private val previousStep = JButton("◀").apply {
-        toolTipText = "Previous chart step"
-        accessibleContext.accessibleName = "Previous chart step"
-    }
-    private val nextStep = JButton("▶").apply {
-        toolTipText = "Next chart step"
-        accessibleContext.accessibleName = "Next chart step"
-    }
+    private val previousStep =
+        JButton("◀").apply {
+            toolTipText = "Previous chart step"
+            accessibleContext.accessibleName = "Previous chart step"
+        }
+    private val nextStep =
+        JButton("▶").apply {
+            toolTipText = "Next chart step"
+            accessibleContext.accessibleName = "Next chart step"
+        }
     private val callsButton = JButton("Show Calls")
     private val callersButton = JButton("Show Callers")
     private val removeButton = JButton("Remove Column")
     private val clearButton = JButton("Clear Chart")
-    private val enrichAction = PanelCommand(InsightBundle.message("action.inline.enrich")) { project.publishGraphEvent { enrichRequested() } }
-    private val reportAction = PanelCommand(InsightBundle.message("action.inline.report")) { project.publishGraphEvent { reportRequested() } }
+    private val enrichAction =
+        PanelCommand(InsightBundle.message("action.inline.enrich")) { project.publishGraphEvent { enrichRequested() } }
+    private val reportAction =
+        PanelCommand(InsightBundle.message("action.inline.report")) { project.publishGraphEvent { reportRequested() } }
     private var updatingLens = false
-    private val search = SearchTextField(false).apply {
-        textEditor.columns = 24
-        textEditor.toolTipText = "Fuzzy search of visible steps · Enter: next match · Shift+Enter: previous match"
-    }
+    private val search =
+        SearchTextField(false).apply {
+            textEditor.columns = 24
+            textEditor.toolTipText = "Fuzzy search of visible steps · Enter: next match · Shift+Enter: previous match"
+        }
     private val previousMatch = JButton("Previous")
     private val nextMatch = JButton("Next")
     private val matchCount = JLabel()
-    private data class ChartMatch(val node: Int? = null, val region: String? = null, val name: String)
+
+    private data class ChartMatch(
+        val node: Int? = null,
+        val region: String? = null,
+        val name: String,
+    )
+
     private var matches: List<ChartMatch> = emptyList()
     private var chatRevision = 0
     private val chatScope = service.scope.childSupervisorScope()
+
     /** The chat sessions of this chart; a restore point only undoes the latest chat change and never across a rebuild. */
     private val restoreGroup = ChartRestorePoint.Group { chatRevision }
 
     /** What this chart's chat sessions see; see [FlowChartChatContext]. */
-    private val host = object : FlowChartHost {
-        override val project get() = this@FlowChartPanel.project
-        override val canvas get() = flowCanvas
-        override val restoreGroup get() = this@FlowChartPanel.restoreGroup
-        override val disposed get() = this@FlowChartPanel.disposed
-        override val building get() = this@FlowChartPanel.rebuilding
-        override val result get() = this@FlowChartPanel.result
-        override val revision get() = chatRevision
-        override fun lens(graph: CallGraph) = currentLens(graph)
-        override val stepsRead: Set<Int> get() = this@FlowChartPanel.stepsRead
-        override val callSites: Map<Int, List<SourceSite>> get() = this@FlowChartPanel.callSites
-        override fun storeSteps(built: CallGraphResult, nodes: List<Int>, sites: Map<Int, List<SourceSite>>,
-                                facts: Map<Int, SymbolFacts>) {
-            if (result !== built || disposed) return
-            rememberSteps(nodes, sites, facts)
-            if (flowCanvas.chart?.steps.orEmpty().any { it.node in nodes }) renderFlow()
+    private val host =
+        object : FlowChartHost {
+            override val project get() = this@FlowChartPanel.project
+            override val canvas get() = flowCanvas
+            override val restoreGroup get() = this@FlowChartPanel.restoreGroup
+            override val disposed get() = this@FlowChartPanel.disposed
+            override val building get() = this@FlowChartPanel.rebuilding
+            override val result get() = this@FlowChartPanel.result
+            override val revision get() = chatRevision
+
+            override fun lens(graph: CallGraph) = currentLens(graph)
+
+            override val stepsRead: Set<Int> get() = this@FlowChartPanel.stepsRead
+            override val callSites: Map<Int, List<SourceSite>> get() = this@FlowChartPanel.callSites
+
+            override fun storeSteps(
+                built: CallGraphResult,
+                nodes: List<Int>,
+                sites: Map<Int, List<SourceSite>>,
+                facts: Map<Int, SymbolFacts>,
+            ) {
+                if (result !== built || disposed) return
+                rememberSteps(nodes, sites, facts)
+                if (flowCanvas.chart
+                        ?.steps
+                        .orEmpty()
+                        .any { it.node in nodes }
+                ) {
+                    renderFlow()
+                }
+            }
+
+            override suspend fun playTour(
+                name: String,
+                beforeChange: () -> Unit,
+            ) = this@FlowChartPanel.playTour(name, beforeChange)
         }
-        override suspend fun playTour(name: String, beforeChange: () -> Unit) = this@FlowChartPanel.playTour(name, beforeChange)
-    }
 
     private fun currentLens(graph: CallGraph): FlowChartLens? = flowLens?.takeIf { it.graph === graph }?.lens
 
-    private fun rememberSteps(nodes: List<Int>, sites: Map<Int, List<SourceSite>>, facts: Map<Int, SymbolFacts>) {
+    private fun rememberSteps(
+        nodes: List<Int>,
+        sites: Map<Int, List<SourceSite>>,
+        facts: Map<Int, SymbolFacts>,
+    ) {
         stepsRead += nodes
         callSites += sites
         stepFacts += facts
@@ -177,15 +242,24 @@ internal class FlowChartPanel(
      * Resolves saved tour [name] against the current graph on the EDT, reads its snippets again in a background read
      * action, then shows it as a story with a notice of what was skipped; a rebuild in between fails instead.
      */
-    internal suspend fun playTour(name: String, beforeChange: () -> Unit = {}): String {
-        val (built, play) = withContext(Dispatchers.EDT) {
-            val tour = tours.find(name) ?: throw ToolInputException("No saved tour named \"$name\"; list_tours shows the saved tours")
-            val built = host.built()
-            built to resolveTour(tour, built.graph, groundingEffects(currentLens(built.graph)))
-        }
-        val read = if (play.beats.none { it.scene.snippets.isNotEmpty() }) play else withContext(Dispatchers.Default) {
-            smartReadAction(project) { recaptureTourSnippets(play) { declarationSource(project, built, it) } }
-        }
+    internal suspend fun playTour(
+        name: String,
+        beforeChange: () -> Unit = {},
+    ): String {
+        val (built, play) =
+            withContext(Dispatchers.EDT) {
+                val tour = tours.find(name) ?: throw ToolInputException("No saved tour named \"$name\"; list_tours shows the saved tours")
+                val built = host.built()
+                built to resolveTour(tour, built.graph, groundingEffects(currentLens(built.graph)))
+            }
+        val read =
+            if (play.beats.none { it.scene.snippets.isNotEmpty() }) {
+                play
+            } else {
+                withContext(Dispatchers.Default) {
+                    smartReadAction(project) { recaptureTourSnippets(play) { declarationSource(project, built, it) } }
+                }
+            }
         return withContext(Dispatchers.EDT) {
             if (host.built() !== built) throw ToolInputException("The graph was rebuilt while the tour was loading; play it again")
             playChartTour(built.graph, flowCanvas, chatRevision, read, groundingEffects(currentLens(built.graph)), beforeChange) { notice ->
@@ -205,96 +279,148 @@ internal class FlowChartPanel(
 
     private fun askSaveTour() {
         val story = flowCanvas.story ?: return
-        val name = Messages.showInputDialog(
-            this,
-            InsightBundle.message("dialog.tour.save.prompt"),
-            InsightBundle.message("dialog.tour.save.title"),
-            null,
-            story.title.take(SavedTour.MAX_NAME),
-            null,
-        )?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        val name =
+            Messages
+                .showInputDialog(
+                    this,
+                    InsightBundle.message("dialog.tour.save.prompt"),
+                    InsightBundle.message("dialog.tour.save.title"),
+                    null,
+                    story.title.take(SavedTour.MAX_NAME),
+                    null,
+                )?.trim()
+                ?.takeIf { it.isNotEmpty() } ?: return
         if (tours.find(name) != null &&
-            !MessageDialogBuilder.yesNo(
-                InsightBundle.message("dialog.tour.save.title"),
-                InsightBundle.message("dialog.tour.replace.message", name),
-                null,
-            ).ask(this)
-        ) return
+            !MessageDialogBuilder
+                .yesNo(
+                    InsightBundle.message("dialog.tour.save.title"),
+                    InsightBundle.message("dialog.tour.replace.message", name),
+                    null,
+                ).ask(this)
+        ) {
+            return
+        }
         saveTour(name)
     }
 
     /** Saved tours: play, rename, delete and export each. */
-    internal fun toursMenu(): JPopupMenu = JPopupMenu().apply {
-        fun item(text: String, action: () -> Unit) = JMenuItem(text).apply { addActionListener { action() } }
-        val saved = tours.tours
-        if (saved.isEmpty()) add(JMenuItem("No saved tours; save a story with Save tour on its bar").apply { isEnabled = false })
-        saved.forEach { tour ->
-            add(JMenu("${tour.name} · ${tour.beats.size} beats").apply {
-                add(item("Play") {
-                    chatScope.launch(Dispatchers.EDT) {
-                        try {
-                            withBackgroundProgress(project, "Loading chart tour") { playTour(tour.name) }
-                        } catch (e: CancellationException) {
-                            ensureActive()
-                            if (!disposed) status.text = "Tour loading cancelled. Choose Play to retry."
-                            throw e
-                        } catch (e: ToolInputException) { status.text = e.message }
-                    }
-                })
-                add(item("Rename…") {
-                    Messages.showInputDialog(
-                        this@FlowChartPanel,
-                        InsightBundle.message("dialog.tour.rename.prompt"),
-                        InsightBundle.message("dialog.tour.rename.title"),
-                        null,
-                        tour.name,
-                        null,
-                    )?.let { name ->
-                        if (!tours.rename(tour.name, name)) status.text = "Could not rename: the name is empty or already used."
-                    }
-                })
-                add(item("Delete") {
-                    if (MessageDialogBuilder.yesNo(
-                            InsightBundle.message("dialog.tour.delete.title"),
-                            InsightBundle.message("dialog.tour.delete.message", tour.name),
-                            null,
-                        ).ask(this@FlowChartPanel)
-                    ) {
-                        tours.delete(tour.name)
-                    }
-                })
-                addSeparator()
-                add(item("Copy as Markdown") {
-                    CopyPasteManager.getInstance().setContents(java.awt.datatransfer.StringSelection(tourMarkdown(tour, ProjectPaths.rootPaths(project))))
-                    status.text = "Copied tour \"${tour.name}\" as Markdown."
-                })
-                add(item("Export as Markdown…") {
-                    val target = FileChooserFactory.getInstance().createSaveFileDialog(
-                        FileSaverDescriptor("Export Tour", "Save the tour as Markdown", "md"), project)
-                        .save(tour.name.replace(Regex("[^A-Za-z0-9._-]+"), "-").trim('-').ifEmpty { "tour" } + ".md") ?: return@item
-                    val text = tourMarkdown(tour, ProjectPaths.rootPaths(project))
-                    chatScope.launch(Dispatchers.EDT) {
-                        runCatchingReported(thisLogger(), "Could not export chart tour") {
-                            withBackgroundProgress(project, "Exporting chart tour", cancellable = false) {
-                                withContext(Dispatchers.IO) { java.nio.file.Files.writeString(target.file.toPath(), text) }
-                            }
-                        }.onFailure {
-                            if (!disposed) status.text = "Could not export tour: ${describeFailure(it)}"
-                        }
-                    }
-                })
-            })
+    internal fun toursMenu(): JPopupMenu =
+        JPopupMenu().apply {
+            fun item(
+                text: String,
+                action: () -> Unit,
+            ) = JMenuItem(text).apply { addActionListener { action() } }
+            val saved = tours.tours
+            if (saved.isEmpty()) add(JMenuItem("No saved tours; save a story with Save tour on its bar").apply { isEnabled = false })
+            saved.forEach { tour ->
+                add(
+                    JMenu("${tour.name} · ${tour.beats.size} beats").apply {
+                        add(
+                            item("Play") {
+                                chatScope.launch(Dispatchers.EDT) {
+                                    try {
+                                        withBackgroundProgress(project, "Loading chart tour") { playTour(tour.name) }
+                                    } catch (e: CancellationException) {
+                                        ensureActive()
+                                        if (!disposed) status.text = "Tour loading cancelled. Choose Play to retry."
+                                        throw e
+                                    } catch (e: ToolInputException) {
+                                        status.text = e.message
+                                    }
+                                }
+                            },
+                        )
+                        add(
+                            item("Rename…") {
+                                Messages
+                                    .showInputDialog(
+                                        this@FlowChartPanel,
+                                        InsightBundle.message("dialog.tour.rename.prompt"),
+                                        InsightBundle.message("dialog.tour.rename.title"),
+                                        null,
+                                        tour.name,
+                                        null,
+                                    )?.let { name ->
+                                        if (!tours.rename(tour.name, name)) {
+                                            status.text =
+                                                "Could not rename: the name is empty or already used."
+                                        }
+                                    }
+                            },
+                        )
+                        add(
+                            item("Delete") {
+                                if (MessageDialogBuilder
+                                        .yesNo(
+                                            InsightBundle.message("dialog.tour.delete.title"),
+                                            InsightBundle.message("dialog.tour.delete.message", tour.name),
+                                            null,
+                                        ).ask(this@FlowChartPanel)
+                                ) {
+                                    tours.delete(tour.name)
+                                }
+                            },
+                        )
+                        addSeparator()
+                        add(
+                            item("Copy as Markdown") {
+                                CopyPasteManager.getInstance().setContents(
+                                    java.awt.datatransfer.StringSelection(tourMarkdown(tour, ProjectPaths.rootPaths(project))),
+                                )
+                                status.text = "Copied tour \"${tour.name}\" as Markdown."
+                            },
+                        )
+                        add(
+                            item("Export as Markdown…") {
+                                val target =
+                                    FileChooserFactory
+                                        .getInstance()
+                                        .createSaveFileDialog(
+                                            FileSaverDescriptor("Export Tour", "Save the tour as Markdown", "md"),
+                                            project,
+                                        ).save(
+                                            tour.name
+                                                .replace(Regex("[^A-Za-z0-9._-]+"), "-")
+                                                .trim('-')
+                                                .ifEmpty { "tour" } + ".md",
+                                        ) ?: return@item
+                                val text = tourMarkdown(tour, ProjectPaths.rootPaths(project))
+                                chatScope.launch(Dispatchers.EDT) {
+                                    runCatchingReported(thisLogger(), "Could not export chart tour") {
+                                        withBackgroundProgress(project, "Exporting chart tour", cancellable = false) {
+                                            withContext(Dispatchers.IO) {
+                                                java.nio.file.Files
+                                                    .writeString(target.file.toPath(), text)
+                                            }
+                                        }
+                                    }.onFailure {
+                                        if (!disposed) status.text = "Could not export tour: ${describeFailure(it)}"
+                                    }
+                                }
+                            },
+                        )
+                    },
+                )
+            }
         }
-    }
 
-    private val toursAction = object : DumbAwareAction(InsightBundle.message("action.inline.tours"), InsightBundle.message("action.inline.tours.description"), null) {
-        init { templatePresentation.putClientProperty(ActionUtil.SHOW_TEXT_IN_TOOLBAR, true) }
-        override fun getActionUpdateThread() = ActionUpdateThread.EDT
-        override fun actionPerformed(e: AnActionEvent) {
-            val anchor = e.inputEvent?.component ?: flowCanvas
-            toursMenu().show(anchor, 0, anchor.height)
+    private val toursAction =
+        object : DumbAwareAction(
+            InsightBundle.message("action.inline.tours"),
+            InsightBundle.message("action.inline.tours.description"),
+            null,
+        ) {
+            init {
+                templatePresentation.putClientProperty(ActionUtil.SHOW_TEXT_IN_TOOLBAR, true)
+            }
+
+            override fun getActionUpdateThread() = ActionUpdateThread.EDT
+
+            override fun actionPerformed(e: AnActionEvent) {
+                val anchor = e.inputEvent?.component ?: flowCanvas
+                toursMenu().show(anchor, 0, anchor.height)
+            }
         }
-    }
 
     internal val chatContext: ChartChatContext = FlowChartChatContext(host)
 
@@ -306,16 +432,39 @@ internal class FlowChartPanel(
      * current revision as JSON. Selects the chart tab; the result's Open Flow Chart action shows its window (EDT).
      */
     internal fun explainSession(paths: Set<String>): Pair<ChartChatContext, String> {
-        val nodes = result?.graph?.nodes.orEmpty().filter { it.inProject && it.filePath in paths }
-        val functions = nodes.take(MAX_EXPLAIN_FUNCTIONS).map { mapOf("id" to it.id, "name" to it.name,
-            "kind" to it.kind.name.lowercase(), "container" to it.container, "location" to it.location) }
+        val nodes =
+            result
+                ?.graph
+                ?.nodes
+                .orEmpty()
+                .filter { it.inProject && it.filePath in paths }
+        val functions =
+            nodes.take(MAX_EXPLAIN_FUNCTIONS).map {
+                mapOf(
+                    "id" to it.id,
+                    "name" to it.name,
+                    "kind" to it.kind.name.lowercase(),
+                    "container" to it.container,
+                    "location" to it.location,
+                )
+            }
         project.activateGraphTab(this)
-        return FlowChartChatContext(host) to Gson().toJson(mapOf("revision" to chatRevision, "functions" to functions,
-            "omitted" to (nodes.size - functions.size)))
+        return FlowChartChatContext(host) to
+            Gson().toJson(
+                mapOf(
+                    "revision" to chatRevision,
+                    "functions" to functions,
+                    "omitted" to (nodes.size - functions.size),
+                ),
+            )
     }
-    private val chatPanel = ChatPanel(project,
-        ChatSession(project, chatScope, ChartChatBackendFactory(project, chatContext)), chartMode = true)
-        .also { Disposer.register(this, it) }
+
+    private val chatPanel =
+        ChatPanel(
+            project,
+            ChatSession(project, chatScope, ChartChatBackendFactory(project, chatContext)),
+            chartMode = true,
+        ).also { Disposer.register(this, it) }
     private val chatTabs = JBTabbedPane().apply { addTab("Chart", chatPanel) }
     private var chatSection: CollapsibleControls.Section
     private var searchSection: CollapsibleControls.Section
@@ -328,68 +477,99 @@ internal class FlowChartPanel(
         val revision = chatRevision
         val sourceStamp = PsiModificationTracker.getInstance(project).modificationCount
         val ids = (target.nodes + listOfNotNull(target.owner)).toSet()
-        val fragment = flowCanvas.chart?.steps.orEmpty().filter { it.node in ids }.map { step -> mapOf(
-            "node_id" to step.node, "step_number" to step.number, "label" to step.card.title,
-            "description" to step.card.description, "details" to step.card.details,
-            "calls_open" to (step.node in flowCanvas.board.openCalls),
-            "callers_open" to (step.node in flowCanvas.board.openCallers),
-        ) }
+        val fragment =
+            flowCanvas.chart?.steps.orEmpty().filter { it.node in ids }.map { step ->
+                mapOf(
+                    "node_id" to step.node,
+                    "step_number" to step.number,
+                    "label" to step.card.title,
+                    "description" to step.card.description,
+                    "details" to step.card.details,
+                    "calls_open" to (step.node in flowCanvas.board.openCalls),
+                    "callers_open" to (step.node in flowCanvas.board.openCallers),
+                )
+            }
         chatScope.launch(Dispatchers.EDT) {
-            val captured = try {
-                runCatchingReported(thisLogger(), "Could not capture chart chat context") {
-                    withBackgroundProgress(project, "Opening scoped chart chat") {
-                        withContext(Dispatchers.Default) {
-                            smartReadAction(project) {
-                                if (PsiModificationTracker.getInstance(project).modificationCount != sourceStamp)
-                                    throw ToolInputException("Source changed while opening scoped chat; choose To chat again")
-                                scopedChartContext(project, built, revision, target)
+            val captured =
+                try {
+                    runCatchingReported(thisLogger(), "Could not capture chart chat context") {
+                        withBackgroundProgress(project, "Opening scoped chart chat") {
+                            withContext(Dispatchers.Default) {
+                                smartReadAction(project) {
+                                    if (PsiModificationTracker.getInstance(project).modificationCount != sourceStamp) {
+                                        throw ToolInputException("Source changed while opening scoped chat; choose To chat again")
+                                    }
+                                    scopedChartContext(project, built, revision, target)
+                                }
                             }
                         }
+                    }.getOrElse {
+                        status.text = "Could not capture chart context; try again."
+                        return@launch
                     }
-                }.getOrElse {
-                    status.text = "Could not capture chart context; try again."
-                    return@launch
+                } catch (e: CancellationException) {
+                    ensureActive()
+                    if (!disposed && result === built && chatRevision == revision) {
+                        status.text = "Opening scoped chat cancelled. Choose To chat to retry."
+                    }
+                    throw e
                 }
-            } catch (e: CancellationException) {
-                ensureActive()
-                if (!disposed && result === built && chatRevision == revision)
-                    status.text = "Opening scoped chat cancelled. Choose To chat to retry."
-                throw e
-            }
             if (disposed) return@launch
-            val context = object : FlowChartChatContext(host) {
-                override val scoped = true
-                override suspend fun snapshot(): String {
-                    val current = chatContext.snapshot()
-                    val stale = withContext(Dispatchers.EDT) {
-                        revision != chatRevision || rebuilding ||
-                            PsiModificationTracker.getInstance(project).modificationCount != sourceStamp
+            val context =
+                object : FlowChartChatContext(host) {
+                    override val scoped = true
+
+                    override suspend fun snapshot(): String {
+                        val current = chatContext.snapshot()
+                        val stale =
+                            withContext(Dispatchers.EDT) {
+                                revision != chatRevision ||
+                                    rebuilding ||
+                                    PsiModificationTracker.getInstance(project).modificationCount != sourceStamp
+                            }
+                        return Gson().toJson(
+                            mapOf(
+                                "scoped_context" to
+                                    com.google.gson.JsonParser
+                                        .parseString(captured),
+                                "captured_chart_fragment" to fragment,
+                                "scope_is_stale" to stale,
+                                "current_chart" to
+                                    com.google.gson.JsonParser
+                                        .parseString(current),
+                            ),
+                        )
                     }
-                    return Gson().toJson(mapOf("scoped_context" to com.google.gson.JsonParser.parseString(captured),
-                        "captured_chart_fragment" to fragment, "scope_is_stale" to stale,
-                        "current_chart" to com.google.gson.JsonParser.parseString(current)))
                 }
-            }
             val scope = chatScope.childSupervisorScope()
-            val panel = ChatPanel(project,
-                ChatSession(project, scope, ChartChatBackendFactory(project, context)), chartMode = true,
-                scopeLabel = "${target.kind}: ${target.label.orEmpty().take(100)}")
+            val panel =
+                ChatPanel(
+                    project,
+                    ChatSession(project, scope, ChartChatBackendFactory(project, context)),
+                    chartMode = true,
+                    scopeLabel = "${target.kind}: ${target.label.orEmpty().take(100)}",
+                )
             Disposer.register(this@FlowChartPanel, panel)
             scopedChats[panel] = scope
             val title = target.label?.take(25)?.ifBlank { null } ?: target.kind
             chatTabs.addTab(title, panel)
-            chatTabs.setTabComponentAt(chatTabs.indexOfComponent(panel), JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
-                add(JLabel(title))
-                add(JButton("×").apply {
-                    toolTipText = "Close scoped chat"
-                    accessibleContext.accessibleName = "Close scoped chat"
-                    addActionListener {
-                        scopedChats.remove(panel)?.cancel()
-                        Disposer.dispose(panel)
-                        chatTabs.remove(panel)
-                    }
-                })
-            })
+            chatTabs.setTabComponentAt(
+                chatTabs.indexOfComponent(panel),
+                JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
+                    add(JLabel(title))
+                    add(
+                        JButton("×").apply {
+                            toolTipText = "Close scoped chat"
+                            accessibleContext.accessibleName = "Close scoped chat"
+                            addActionListener {
+                                scopedChats.remove(panel)?.cancel()
+                                Disposer.dispose(panel)
+                                chatTabs.remove(panel)
+                            }
+                        },
+                    )
+                },
+            )
             chatSection.reveal()
             chatTabs.selectedComponent = panel
             panel.input.requestFocusInWindow()
@@ -398,55 +578,84 @@ internal class FlowChartPanel(
 
     private val storyTitle = JLabel().apply { font = font.deriveFont(java.awt.Font.BOLD) }
     private val storyPosition = JLabel()
-    private val storyPrevious = JButton("◀").apply {
-        toolTipText = "Previous beat (Page Up or Alt+Left on the chart)"
-        accessibleContext.accessibleName = "Previous beat"
-    }
-    private val storyNext = JButton("▶").apply {
-        toolTipText = "Next beat (Page Down or Alt+Right on the chart)"
-        accessibleContext.accessibleName = "Next beat"
-    }
-    private val storyCaption = com.intellij.ui.components.JBTextArea().apply {
-        isEditable = false
-        lineWrap = true
-        wrapStyleWord = true
-        isOpaque = false
-        columns = 20
-    }
+    private val storyPrevious =
+        JButton("◀").apply {
+            toolTipText = "Previous beat (Page Up or Alt+Left on the chart)"
+            accessibleContext.accessibleName = "Previous beat"
+        }
+    private val storyNext =
+        JButton("▶").apply {
+            toolTipText = "Next beat (Page Down or Alt+Right on the chart)"
+            accessibleContext.accessibleName = "Next beat"
+        }
+    private val storyCaption =
+        com.intellij.ui.components.JBTextArea().apply {
+            isEditable = false
+            lineWrap = true
+            wrapStyleWord = true
+            isOpaque = false
+            columns = 20
+        }
+
     /** What a replayed tour skipped or dropped, shown while that tour's story is open. */
-    internal val storyNotice = com.intellij.ui.components.JBTextArea().apply {
-        isEditable = false
-        lineWrap = true
-        wrapStyleWord = true
-        isOpaque = false
-        columns = 20
-        foreground = com.intellij.ui.JBColor.GRAY
-        isVisible = false
-    }
+    internal val storyNotice =
+        com.intellij.ui.components.JBTextArea().apply {
+            isEditable = false
+            lineWrap = true
+            wrapStyleWord = true
+            isOpaque = false
+            columns = 20
+            foreground = com.intellij.ui.JBColor.GRAY
+            isVisible = false
+        }
+
     /** The beats of the replayed tour the notice belongs to, and the notice. */
     private var tourNotice: Pair<List<StoryBeat>?, String?> = null to null
-    internal val saveTourButton = JButton("Save tour").apply {
-        toolTipText = "Save this story as a named tour of the project; replay it from Tours"
-        addActionListener { askSaveTour() }
-    }
+    internal val saveTourButton =
+        JButton("Save tour").apply {
+            toolTipText = "Save this story as a named tour of the project; replay it from Tours"
+            addActionListener { askSaveTour() }
+        }
+
     /** The active chat story: title, beat position and caption, stepped without the assistant. */
-    internal val storyBar = JPanel(BorderLayout(JBUI.scale(8), JBUI.scale(2))).apply {
-        border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(com.intellij.ui.JBColor.border()), JBUI.Borders.empty(4, 6))
-        add(JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
-            add(storyTitle); add(storyPrevious); add(storyPosition); add(storyNext); add(saveTourButton)
-        }, BorderLayout.NORTH)
-        add(JPanel(BorderLayout(0, JBUI.scale(2))).apply {
-            isOpaque = false
-            add(storyCaption, BorderLayout.CENTER)
-            add(storyNotice, BorderLayout.SOUTH)
-        }, BorderLayout.CENTER)
-        add(JButton("×").apply {
-            toolTipText = "Close the story; the current beat stays on the chart"
-            accessibleContext.accessibleName = "Close story"
-            addActionListener { flowCanvas.closeStory() }
-        }, BorderLayout.EAST)
-        isVisible = false
-    }
+    internal val storyBar =
+        JPanel(BorderLayout(JBUI.scale(8), JBUI.scale(2))).apply {
+            border =
+                JBUI.Borders.compound(
+                    JBUI.Borders.customLineBottom(
+                        com.intellij.ui.JBColor
+                            .border(),
+                    ),
+                    JBUI.Borders.empty(4, 6),
+                )
+            add(
+                JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
+                    add(storyTitle)
+                    add(storyPrevious)
+                    add(storyPosition)
+                    add(storyNext)
+                    add(saveTourButton)
+                },
+                BorderLayout.NORTH,
+            )
+            add(
+                JPanel(BorderLayout(0, JBUI.scale(2))).apply {
+                    isOpaque = false
+                    add(storyCaption, BorderLayout.CENTER)
+                    add(storyNotice, BorderLayout.SOUTH)
+                },
+                BorderLayout.CENTER,
+            )
+            add(
+                JButton("×").apply {
+                    toolTipText = "Close the story; the current beat stays on the chart"
+                    accessibleContext.accessibleName = "Close story"
+                    addActionListener { flowCanvas.closeStory() }
+                },
+                BorderLayout.EAST,
+            )
+            isVisible = false
+        }
 
     private fun updateStoryBar() {
         val story = flowCanvas.story
@@ -470,45 +679,97 @@ internal class FlowChartPanel(
         flowCanvas.onStoryChange = ::updateStoryBar
         storyPrevious.addActionListener { flowCanvas.stepStory(-1) }
         storyNext.addActionListener { flowCanvas.stepStory(1) }
+
         fun row(vararg controls: Component) = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply { controls.forEach(::add) }
-        add(JPanel(BorderLayout(0, JBUI.scale(4))).apply {
-            add(CollapsibleControls(project, "chart", this@FlowChartPanel).apply {
-                command(PanelCommand(InsightBundle.message("action.inline.refresh"), InsightBundle.message("action.inline.refresh.description")) { project.publishGraphEvent { rebuildRequested() } })
-                command(enrichAction)
-                command(reportAction)
-                command(toursAction)
-                separator()
-                section("view", "View", row(
-                    JLabel("Colour:"), colorBy, JLabel("Flow:"), flowChoice,
-                    addFlowButton.apply { addActionListener { selectedFlow()?.let(::addFlow) } },
-                    previousStep, nextStep, zoomControl({ flowCanvas.zoom }, { flowCanvas.zoom = it }, flowCanvas)))
-                section("edit", "Edit", row(callsButton, callersButton, removeButton, clearButton,
-                    JButton("Clear chat scene").apply {
-                        toolTipText = "Remove the assistant's emphasis, badges, notes and links"
-                        addActionListener { flowCanvas.showScene(ChartScene()) }
-                    }))
-                section("subflows", "Subflows", row(compact, summarizeButton, collapseButton,
-                    JLabel("Expand a subflow to inspect its calls. Summarize adds LLM interpretations.")))
-                searchSection = section("search", "Search", row(JLabel("Search chart:"), search, previousMatch, nextMatch, matchCount))
-                chatSection = toggle("chat", "Chat", chatTabs)
-            }, BorderLayout.NORTH)
-            add(JPanel(BorderLayout(0, JBUI.scale(4))).apply {
-                add(status, BorderLayout.NORTH)
-                add(summaryNotice, BorderLayout.SOUTH)
-            }, BorderLayout.SOUTH)
-        }, BorderLayout.NORTH)
-        add(com.intellij.ui.OnePixelSplitter(false, 0.72f).apply {
-            firstComponent = JPanel(BorderLayout()).apply {
-                add(storyBar, BorderLayout.NORTH)
-                add(JBScrollPane(flowCanvas), BorderLayout.CENTER)
-            }
-            secondComponent = chatTabs
-            chatTabs.minimumSize = java.awt.Dimension(JBUI.scale(260), 0)
-        }, BorderLayout.CENTER)
+        add(
+            JPanel(BorderLayout(0, JBUI.scale(4))).apply {
+                add(
+                    CollapsibleControls(project, "chart", this@FlowChartPanel).apply {
+                        command(
+                            PanelCommand(
+                                InsightBundle.message("action.inline.refresh"),
+                                InsightBundle.message("action.inline.refresh.description"),
+                            ) {
+                                project.publishGraphEvent { rebuildRequested() }
+                            },
+                        )
+                        command(enrichAction)
+                        command(reportAction)
+                        command(toursAction)
+                        separator()
+                        section(
+                            "view",
+                            "View",
+                            row(
+                                JLabel("Colour:"),
+                                colorBy,
+                                JLabel("Flow:"),
+                                flowChoice,
+                                addFlowButton.apply { addActionListener { selectedFlow()?.let(::addFlow) } },
+                                previousStep,
+                                nextStep,
+                                zoomControl({ flowCanvas.zoom }, { flowCanvas.zoom = it }, flowCanvas),
+                            ),
+                        )
+                        section(
+                            "edit",
+                            "Edit",
+                            row(
+                                callsButton,
+                                callersButton,
+                                removeButton,
+                                clearButton,
+                                JButton("Clear chat scene").apply {
+                                    toolTipText = "Remove the assistant's emphasis, badges, notes and links"
+                                    addActionListener { flowCanvas.showScene(ChartScene()) }
+                                },
+                            ),
+                        )
+                        section(
+                            "subflows",
+                            "Subflows",
+                            row(
+                                compact,
+                                summarizeButton,
+                                collapseButton,
+                                JLabel("Expand a subflow to inspect its calls. Summarize adds LLM interpretations."),
+                            ),
+                        )
+                        searchSection =
+                            section("search", "Search", row(JLabel("Search chart:"), search, previousMatch, nextMatch, matchCount))
+                        chatSection = toggle("chat", "Chat", chatTabs)
+                    },
+                    BorderLayout.NORTH,
+                )
+                add(
+                    JPanel(BorderLayout(0, JBUI.scale(4))).apply {
+                        add(status, BorderLayout.NORTH)
+                        add(summaryNotice, BorderLayout.SOUTH)
+                    },
+                    BorderLayout.SOUTH,
+                )
+            },
+            BorderLayout.NORTH,
+        )
+        add(
+            com.intellij.ui.OnePixelSplitter(false, 0.72f).apply {
+                firstComponent =
+                    JPanel(BorderLayout()).apply {
+                        add(storyBar, BorderLayout.NORTH)
+                        add(JBScrollPane(flowCanvas), BorderLayout.CENTER)
+                    }
+                secondComponent = chatTabs
+                chatTabs.minimumSize = java.awt.Dimension(JBUI.scale(260), 0)
+            },
+            BorderLayout.CENTER,
+        )
         add(selection, BorderLayout.SOUTH)
         colorBy.addActionListener { if (!updatingLens) renderFlow() }
         flowChoice.addActionListener {
-            if (!updatingLens) { selectedFlow()?.let(::addFlow); updateFlowControls() }
+            if (!updatingLens) {
+                selectedFlow()?.let(::addFlow)
+                updateFlowControls()
+            }
         }
         previousStep.addActionListener { flowCanvas.step(-1)?.let { navigate(it, false) } }
         nextStep.addActionListener { flowCanvas.step(1)?.let { navigate(it, false) } }
@@ -518,43 +779,72 @@ internal class FlowChartPanel(
         clearButton.addActionListener { flowCanvas.clear() }
         compact.addActionListener { flowCanvas.setCompact(compact.isSelected) }
         collapseButton.addActionListener { flowCanvas.collapseRegions() }
-        summarizeButton.toolTipText = "Send bounded source excerpts to the existing LLM server; grouping is validated against source call occurrences."
+        summarizeButton.toolTipText =
+            "Send bounded source excerpts to the existing LLM server; grouping is validated against source call occurrences."
         summarizeButton.addActionListener {
             if (summaryJob?.isActive == true) summaryJob?.cancel() else summarizeSubflows()
         }
-        search.addDocumentListener(object : DocumentAdapter() {
-            override fun textChanged(e: DocumentEvent) { updateSearch() }
-        })
+        search.addDocumentListener(
+            object : DocumentAdapter() {
+                override fun textChanged(e: DocumentEvent) {
+                    updateSearch()
+                }
+            },
+        )
         previousMatch.addActionListener { stepMatch(-1) }
         nextMatch.addActionListener { stepMatch(1) }
         for ((stroke, delta) in listOf("ENTER" to 1, "shift ENTER" to -1)) {
             search.textEditor.inputMap.put(KeyStroke.getKeyStroke(stroke), stroke)
-            search.textEditor.actionMap.put(stroke, object : AbstractAction() {
-                override fun actionPerformed(e: ActionEvent?) { stepMatch(delta) }
-            })
+            search.textEditor.actionMap.put(
+                stroke,
+                object : AbstractAction() {
+                    override fun actionPerformed(e: ActionEvent?) {
+                        stepMatch(delta)
+                    }
+                },
+            )
         }
         enrichAction.isEnabled = false
         flowCanvas.setCompact(true)
         refreshLens()
         updateFlowControls()
-        entryPointJob = service.scope.launch(Dispatchers.EDT) {
-            entryPoints.entryPoints.collect {
-                if (!disposed) {
-                    flowLens = null
-                    renderFlow()
+        entryPointJob =
+            service.scope.launch(Dispatchers.EDT) {
+                entryPoints.entryPoints.collect {
+                    if (!disposed) {
+                        flowLens = null
+                        renderFlow()
+                    }
                 }
             }
-        }
         // State and commands of the application graph panel, shared via the tool window's topic.
-        project.messageBus.connect(this).subscribe(APPLICATION_GRAPH_TOPIC, object : ApplicationGraphListener {
-            override fun graphBuilding() { rebuilding = true; setStatus("Building application graph…") }
-            override fun graphBuilt(result: CallGraphResult) { rebuilding = false; showResult(result) }
-            override fun graphBuildFailed(message: String) { rebuilding = false; setStatus(message) }
-            override fun enrichmentChanged() = refreshLens()
-            override fun statusChanged(text: String) = setStatus(text)
-            override fun busyChanged(busy: Boolean) = setBusy(busy)
-            override fun addToChart(start: FlowStart) = this@FlowChartPanel.addToChart(start)
-        })
+        project.messageBus.connect(this).subscribe(
+            APPLICATION_GRAPH_TOPIC,
+            object : ApplicationGraphListener {
+                override fun graphBuilding() {
+                    rebuilding = true
+                    setStatus("Building application graph…")
+                }
+
+                override fun graphBuilt(result: CallGraphResult) {
+                    rebuilding = false
+                    showResult(result)
+                }
+
+                override fun graphBuildFailed(message: String) {
+                    rebuilding = false
+                    setStatus(message)
+                }
+
+                override fun enrichmentChanged() = refreshLens()
+
+                override fun statusChanged(text: String) = setStatus(text)
+
+                override fun busyChanged(busy: Boolean) = setBusy(busy)
+
+                override fun addToChart(start: FlowStart) = this@FlowChartPanel.addToChart(start)
+            },
+        )
     }
 
     fun showResult(built: CallGraphResult) {
@@ -570,13 +860,21 @@ internal class FlowChartPanel(
         val id = selectedFlow()?.id
         updatingLens = true
         try {
-            val choices = listOf(FlowChoice(null)) + enrichment.latest?.enrichment?.flows.orEmpty().map(::FlowChoice)
+            val choices =
+                listOf(FlowChoice(null)) +
+                    enrichment.latest
+                        ?.enrichment
+                        ?.flows
+                        .orEmpty()
+                        .map(::FlowChoice)
             flowChoice.model = DefaultComboBoxModel(choices.toTypedArray())
             flowChoice.selectedItem = choices.firstOrNull { it.flow?.id == id } ?: choices.first()
             colorBy.isEnabled = enrichment.latest != null
             flowChoice.isEnabled = enrichment.latest != null
             reportAction.isEnabled = enrichment.latest != null
-        } finally { updatingLens = false }
+        } finally {
+            updatingLens = false
+        }
         renderFlow()
     }
 
@@ -585,7 +883,9 @@ internal class FlowChartPanel(
         enrichAction.isEnabled = !busy && result != null
     }
 
-    fun setStatus(message: String) { status.text = message }
+    fun setStatus(message: String) {
+        status.text = message
+    }
 
     private fun selectedFlow() = (flowChoice.selectedItem as? FlowChoice)?.flow
 
@@ -606,27 +906,44 @@ internal class FlowChartPanel(
         compact.isSelected = flowCanvas.board.compact
         summarizeButton.isEnabled = summaryJob?.isActive == true || (flowCanvas.board.compact && candidates().isNotEmpty())
         summarizeButton.text = if (summaryJob?.isActive == true) "Stop Summary" else "Summarize Subflows"
-        status.text = if (result == null) "Building application graph…"
-            else flowCanvas.chart?.let { "${it.lanes.size} columns · ${it.steps.size} function steps · ${it.regions.size} subflows · static in-project calls" }
-                ?: "Add a function or flow to start a chart."
+        status.text =
+            if (result == null) {
+                "Building application graph…"
+            } else {
+                flowCanvas.chart?.let {
+                    "${it.lanes.size} columns · ${it.steps.size} function steps · ${it.regions.size} subflows · static in-project calls"
+                }
+                    ?: "Add a function or flow to start a chart."
+            }
         updateSearch()
     }
 
     private fun updateSearch() {
         val nodes = result?.graph?.nodes.orEmpty()
-        val visible = flowCanvas.chart?.steps.orEmpty().map { ChartMatch(node = it.node, name = nodes[it.node].name) } +
-            flowCanvas.chart?.regions.orEmpty().map { ChartMatch(region = it.plan.evidence.key, name = it.plan.title) }
+        val visible =
+            flowCanvas.chart
+                ?.steps
+                .orEmpty()
+                .map { ChartMatch(node = it.node, name = nodes[it.node].name) } +
+                flowCanvas.chart
+                    ?.regions
+                    .orEmpty()
+                    .map { ChartMatch(region = it.plan.evidence.key, name = it.plan.title) }
         matches = fuzzyNameSearch(search.text, visible.indices.toList()) { visible[it].name }.map { visible[it] }
         flowCanvas.markMatches(matches.mapNotNull { it.node }.toSet().takeIf { search.text.isNotBlank() })
         flowCanvas.markRegionMatches(matches.mapNotNull { it.region }.toSet())
-        val index = matches.indexOfFirst { (it.node != null && it.node == flowCanvas.selectedNode) ||
-            (it.region != null && it.region == flowCanvas.selectedRegion) }
-        matchCount.text = when {
-            search.text.isBlank() -> ""
-            matches.isEmpty() -> "No matches"
-            index >= 0 -> "${index + 1} of ${matches.size}"
-            else -> "${matches.size} matches"
-        }
+        val index =
+            matches.indexOfFirst {
+                (it.node != null && it.node == flowCanvas.selectedNode) ||
+                    (it.region != null && it.region == flowCanvas.selectedRegion)
+            }
+        matchCount.text =
+            when {
+                search.text.isBlank() -> ""
+                matches.isEmpty() -> "No matches"
+                index >= 0 -> "${index + 1} of ${matches.size}"
+                else -> "${matches.size} matches"
+            }
         searchSection.hint = matchCount.text
         previousMatch.isEnabled = matches.isNotEmpty()
         nextMatch.isEnabled = matches.isNotEmpty()
@@ -634,22 +951,40 @@ internal class FlowChartPanel(
 
     private fun stepMatch(delta: Int) {
         if (matches.isEmpty()) return
-        val index = matches.indexOfFirst { (it.node != null && it.node == flowCanvas.selectedNode) ||
-            (it.region != null && it.region == flowCanvas.selectedRegion) }
+        val index =
+            matches.indexOfFirst {
+                (it.node != null && it.node == flowCanvas.selectedNode) ||
+                    (it.region != null && it.region == flowCanvas.selectedRegion)
+            }
         val next = if (index < 0) (if (delta > 0) 0 else matches.lastIndex) else Math.floorMod(index + delta, matches.size)
         val match = matches[next]
         match.node?.let(flowCanvas::selectNode) ?: match.region?.let(flowCanvas::selectRegion)
     }
 
-    private fun <T> lens(fallback: T, block: () -> T): T = try { block() } catch (e: Throwable) {
-        if (e is ControlFlowException || e is CancellationException || e is VirtualMachineError) throw e
-        thisLogger().warn("Flow chart lens failed", e)
-        fallback
-    }
+    private fun <T> lens(
+        fallback: T,
+        block: () -> T,
+    ): T =
+        try {
+            block()
+        } catch (e: Throwable) {
+            if (e is ControlFlowException || e is CancellationException || e is VirtualMachineError) throw e
+            thisLogger().warn("Flow chart lens failed", e)
+            fallback
+        }
 
-    private fun navigate(source: Int, focus: Boolean = true) {
-        (result?.pointers?.getOrNull(source)?.element?.navigationElement as? Navigatable)
-            ?.takeIf { it.canNavigate() }?.navigate(focus)
+    private fun navigate(
+        source: Int,
+        focus: Boolean = true,
+    ) {
+        (
+            result
+                ?.pointers
+                ?.getOrNull(source)
+                ?.element
+                ?.navigationElement as? Navigatable
+        )?.takeIf { it.canNavigate() }
+            ?.navigate(focus)
     }
 
     /**
@@ -664,12 +999,32 @@ internal class FlowChartPanel(
         }
         val snapshot = enrichment.latest
         val colour = colorBy.selectedItem as ColorBy
-        val made = flowLens?.takeIf { it.graph === built.graph && it.snapshot === snapshot && it.colorBy == colour }
-            ?: lens<FlowLensFor?>(null) { FlowLensFor(built.graph, snapshot, colour, FlowChartLens(snapshot, built.graph, colour,
-                EntryPointLens.decorate(GraphDecorations.NONE, built.graph, entryPoints.entryPoints.value, ProjectPaths.rootPaths(project)))) }
+        val made =
+            flowLens?.takeIf { it.graph === built.graph && it.snapshot === snapshot && it.colorBy == colour }
+                ?: lens<FlowLensFor?>(null) {
+                    FlowLensFor(
+                        built.graph,
+                        snapshot,
+                        colour,
+                        FlowChartLens(
+                            snapshot,
+                            built.graph,
+                            colour,
+                            EntryPointLens.decorate(
+                                GraphDecorations.NONE,
+                                built.graph,
+                                entryPoints.entryPoints.value,
+                                ProjectPaths.rootPaths(project),
+                            ),
+                        ),
+                    )
+                }
         flowLens = made
-        if (made == null) flowCanvas.show(null, "Could not draw the flow chart.")
-        else lens(Unit) { flowCanvas.show(made.lens.source(callSites, stepFacts, regionPlans)) }
+        if (made == null) {
+            flowCanvas.show(null, "Could not draw the flow chart.")
+        } else {
+            lens(Unit) { flowCanvas.show(made.lens.source(callSites, stepFacts, regionPlans)) }
+        }
         updateFlowControls()
     }
 
@@ -684,32 +1039,42 @@ internal class FlowChartPanel(
         if (chart == null || flowJob?.isActive == true) return
         val missing = chart.steps.map { it.node }.filter { it !in stepsRead }
         if (missing.isEmpty()) return
-        flowJob = service.scope.launch(Dispatchers.EDT) {
-            val (sites, facts) = runCatchingReported(thisLogger(), "Reading call sites failed") {
-                // Automatic source loading must finish for branch conditions to appear. Rebuild/dispose still cancel its job.
-                withBackgroundProgress(project, "Reading flow chart steps", cancellable = false) {
-                    withContext(Dispatchers.Default) {
-                        val callees = missing.flatMap { id -> lens.calls[id].orEmpty().map { it.callee } }
-                        val ids = missing.toSet()
-                        smartReadAction(project) {
-                            CallSiteAnalyzer.collect(built, missing, callees) to SymbolFactsExtractor.extract(project, built, only = ids)
+        flowJob =
+            service.scope.launch(Dispatchers.EDT) {
+                // Without call sites the calls keep the graph's order and have no branches.
+                val (sites, facts) =
+                    runCatchingReported(thisLogger(), "Reading call sites failed") {
+                        // Automatic source loading must finish for branch conditions to appear. Rebuild/dispose still cancel its job.
+                        withBackgroundProgress(project, "Reading flow chart steps", cancellable = false) {
+                            withContext(Dispatchers.Default) {
+                                val callees = missing.flatMap { id -> lens.calls[id].orEmpty().map { it.callee } }
+                                val ids = missing.toSet()
+                                smartReadAction(project) {
+                                    CallSiteAnalyzer.collect(built, missing, callees) to
+                                        SymbolFactsExtractor.extract(project, built, only = ids)
+                                }
+                            }
                         }
-                    }
-                }
-            }.getOrDefault(emptyMap<Int, List<SourceSite>>() to emptyMap()) // Without call sites the calls keep the graph's order and have no branches.
-            if (result !== built || disposed) return@launch
-            rememberSteps(missing, sites, facts)
-            flowJob = null
-            renderFlow()
-        }
+                    }.getOrDefault(emptyMap<Int, List<SourceSite>>() to emptyMap())
+                if (result !== built || disposed) return@launch
+                rememberSteps(missing, sites, facts)
+                flowJob = null
+                renderFlow()
+            }
     }
 
     /**
      * Only the structural regions on the chart are eligible, as drawn (folded helpers left out); deeper source is read
      * when the user drills down.
      */
-    private fun candidates(): List<FlowRegionEvidence> = flowCanvas.chart?.regions.orEmpty()
-        .filter { !it.plan.inferred }.map { it.plan.evidence }.filter { it.key !in regionPlans }.distinctBy { it.key }
+    private fun candidates(): List<FlowRegionEvidence> =
+        flowCanvas.chart
+            ?.regions
+            .orEmpty()
+            .filter { !it.plan.inferred }
+            .map { it.plan.evidence }
+            .filter { it.key !in regionPlans }
+            .distinctBy { it.key }
 
     private fun summarizeSubflows() {
         val built = result ?: return
@@ -719,52 +1084,61 @@ internal class FlowChartPanel(
         if (batch.isEmpty()) return
         summaryNotice.text = "Summarizing ${batch.size} bounded regions…"
         summarizeButton.text = "Stop Summary"
-        summaryJob = service.scope.launch(Dispatchers.EDT) {
-            try {
-                runCatchingReported(thisLogger(), "Summarizing subflows failed") {
-                    withBackgroundProgress(project, "Summarizing subflows") {
-                        val (facts, currentSites, stamp) = withContext(Dispatchers.Default) {
-                            val ids = batch.flatMap { listOf(it.owner) + it.sites.map(CallSite::callee) }.toSet()
-                            val owners = batch.map { it.owner }.distinct()
-                            val callees = owners.flatMap { lens.calls[it].orEmpty().map(CallGraphEdge::callee) }
-                            smartReadAction(project) {
-                                Triple(SymbolFactsExtractor.extract(project, built, only = ids),
-                                    CallSiteAnalyzer.collect(built, owners, callees), PsiModificationTracker.getInstance(project).modificationCount)
+        summaryJob =
+            service.scope.launch(Dispatchers.EDT) {
+                try {
+                    runCatchingReported(thisLogger(), "Summarizing subflows failed") {
+                        withBackgroundProgress(project, "Summarizing subflows") {
+                            val (facts, currentSites, stamp) =
+                                withContext(Dispatchers.Default) {
+                                    val ids = batch.flatMap { listOf(it.owner) + it.sites.map(CallSite::callee) }.toSet()
+                                    val owners = batch.map { it.owner }.distinct()
+                                    val callees = owners.flatMap { lens.calls[it].orEmpty().map(CallGraphEdge::callee) }
+                                    smartReadAction(project) {
+                                        Triple(
+                                            SymbolFactsExtractor.extract(project, built, only = ids),
+                                            CallSiteAnalyzer.collect(built, owners, callees),
+                                            PsiModificationTracker.getInstance(project).modificationCount,
+                                        )
+                                    }
+                                }
+                            if (disposed || result !== built) return@withBackgroundProgress
+                            val folded = if (flowCanvas.board.compact) lens.folded else emptySet()
+                            val current = currentSites.flatMap { (owner, sites) -> flowRegionCandidates(owner, sites, folded) }.toSet()
+                            if (batch.any { it !in current }) {
+                                summaryNotice.text = "Source changed; refresh the chart before summarizing."
+                                return@withBackgroundProgress
                             }
+                            val summaries = enrichment.summarizeSubflows(batch, facts, lens.freshSummaries(facts))
+                            if (disposed || result !== built) return@withBackgroundProgress
+                            val unchanged =
+                                smartReadAction(project) {
+                                    PsiModificationTracker.getInstance(project).modificationCount ==
+                                        stamp
+                                }
+                            if (!unchanged || disposed || result !== built) {
+                                summaryNotice.text = "Source changed during summary; stale interpretations were discarded."
+                                return@withBackgroundProgress
+                            }
+                            regionPlans += summaries.plans
+                            stepFacts += facts
+                            renderFlow()
+                            val accepted = summaries.plans.values.sumOf { it.size }
+                            summaryNotice.text = "$accepted LLM subflows · ${summaries.failedBlocks} regions kept structural" +
+                                (if (summaries.rejectedGroups > 0) " · ${summaries.rejectedGroups} invalid groups rejected" else "") +
+                                (if (pending.size > batch.size) " · summarize again for remaining regions" else "")
                         }
-                        if (disposed || result !== built) return@withBackgroundProgress
-                        val folded = if (flowCanvas.board.compact) lens.folded else emptySet()
-                        val current = currentSites.flatMap { (owner, sites) -> flowRegionCandidates(owner, sites, folded) }.toSet()
-                        if (batch.any { it !in current }) {
-                            summaryNotice.text = "Source changed; refresh the chart before summarizing."
-                            return@withBackgroundProgress
-                        }
-                        val summaries = enrichment.summarizeSubflows(batch, facts, lens.freshSummaries(facts))
-                        if (disposed || result !== built) return@withBackgroundProgress
-                        val unchanged = smartReadAction(project) { PsiModificationTracker.getInstance(project).modificationCount == stamp }
-                        if (!unchanged || disposed || result !== built) {
-                            summaryNotice.text = "Source changed during summary; stale interpretations were discarded."
-                            return@withBackgroundProgress
-                        }
-                        regionPlans += summaries.plans
-                        stepFacts += facts
-                        renderFlow()
-                        val accepted = summaries.plans.values.sumOf { it.size }
-                        summaryNotice.text = "$accepted LLM subflows · ${summaries.failedBlocks} regions kept structural" +
-                            (if (summaries.rejectedGroups > 0) " · ${summaries.rejectedGroups} invalid groups rejected" else "") +
-                            (if (pending.size > batch.size) " · summarize again for remaining regions" else "")
+                    }.onFailure {
+                        if (!disposed && result === built) summaryNotice.text = "Could not summarize; structural groups remain available."
                     }
-                }.onFailure {
-                    if (!disposed && result === built) summaryNotice.text = "Could not summarize; structural groups remain available."
+                } catch (e: CancellationException) {
+                    if (!disposed && result === built) summaryNotice.text = "Summary stopped; existing subflows retained."
+                    throw e
+                } finally {
+                    if (summaryJob === coroutineContext.job) summaryJob = null
+                    if (!disposed) updateFlowControls()
                 }
-            } catch (e: CancellationException) {
-                if (!disposed && result === built) summaryNotice.text = "Summary stopped; existing subflows retained."
-                throw e
-            } finally {
-                if (summaryJob === coroutineContext.job) summaryJob = null
-                if (!disposed) updateFlowControls()
             }
-        }
     }
 
     private fun describeRegion(region: FlowRegion?) {
@@ -815,40 +1189,84 @@ internal class FlowChartPanel(
 
     private fun describeStep(source: Int?) {
         val node = source?.let { result?.graph?.nodes?.getOrNull(it) }
-        selection.text = if (node == null) FLOW_HINT
-            else listOfNotNull("${node.kind.name.lowercase()} ${node.name}", node.location.ifEmpty { null }, flowLens?.lens?.card(source)?.details)
-                .joinToString(" · ")
+        selection.text =
+            if (node == null) {
+                FLOW_HINT
+            } else {
+                listOfNotNull(
+                    "${node.kind.name.lowercase()} ${node.name}",
+                    node.location.ifEmpty { null },
+                    flowLens?.lens?.card(source)?.details,
+                ).joinToString(" · ")
+            }
         updateFlowControls()
     }
 
     /** The menu of a step or reference to [source], or of the chart itself for null. */
-    private fun flowMenu(source: Int?): JPopupMenu? = JPopupMenu().apply {
-        fun item(text: String, action: () -> Unit) = add(JMenuItem(text).apply { addActionListener { action() } })
-        val board = flowCanvas.board
-        val step = source?.let { flowCanvas.chart?.step(it) }
-        if (source != null) {
-            if (result?.pointers?.getOrNull(source) != null) item("Context…") {
-                showElementContext(project, result?.pointers?.getOrNull(source)?.element, flowCanvas)
-            }
-            item("Show in Graph") {
-                project.publishGraphEvent { showInGraph(source) }
-            }
-        }
-        if (step != null && (step.calls > 0 || step.callers > 0)) {
-            addSeparator()
-            if (step.calls > 0) item(if (step.node in board.openCalls) "Hide Calls" else "Show Calls (${step.calls})") { flowCanvas.toggleCalls(step.node) }
-            if (step.callers > 0) item(if (step.node in board.openCallers) "Hide Callers" else "Show Callers (${step.callers})") { flowCanvas.toggleCallers(step.node) }
-        }
-        if (source != null) {
-            addSeparator()
-            if (board.starts.any { it.node == source }) item("Remove Column") { flowCanvas.removeColumn(source) }
-            else item("Open in New Column") { flowCanvas.add(FlowStart(source)) }
-        }
-        if (board.starts.isNotEmpty()) item("Clear Chart") { flowCanvas.clear() }
-    }.takeIf { it.componentCount > 0 }
+    private fun flowMenu(source: Int?): JPopupMenu? =
+        JPopupMenu()
+            .apply {
+                fun item(
+                    text: String,
+                    action: () -> Unit,
+                ) = add(JMenuItem(text).apply { addActionListener { action() } })
+                val board = flowCanvas.board
+                val step = source?.let { flowCanvas.chart?.step(it) }
+                if (source != null) {
+                    if (result?.pointers?.getOrNull(source) != null) {
+                        item("Context…") {
+                            showElementContext(project, result?.pointers?.getOrNull(source)?.element, flowCanvas)
+                        }
+                    }
+                    item("Show in Graph") {
+                        project.publishGraphEvent { showInGraph(source) }
+                    }
+                }
+                if (step != null && (step.calls > 0 || step.callers > 0)) {
+                    addSeparator()
+                    if (step.calls >
+                        0
+                    ) {
+                        item(
+                            if (step.node in
+                                board.openCalls
+                            ) {
+                                "Hide Calls"
+                            } else {
+                                "Show Calls (${step.calls})"
+                            },
+                        ) { flowCanvas.toggleCalls(step.node) }
+                    }
+                    if (step.callers >
+                        0
+                    ) {
+                        item(
+                            if (step.node in
+                                board.openCallers
+                            ) {
+                                "Hide Callers"
+                            } else {
+                                "Show Callers (${step.callers})"
+                            },
+                        ) { flowCanvas.toggleCallers(step.node) }
+                    }
+                }
+                if (source != null) {
+                    addSeparator()
+                    if (board.starts.any { it.node == source }) {
+                        item("Remove Column") { flowCanvas.removeColumn(source) }
+                    } else {
+                        item("Open in New Column") { flowCanvas.add(FlowStart(source)) }
+                    }
+                }
+                if (board.starts.isNotEmpty()) item("Clear Chart") { flowCanvas.clear() }
+            }.takeIf { it.componentCount > 0 }
 
     /** Keeps the flow chart across a rebuild: its functions are matched by [stableKey]; call sites and docs are read again. */
-    private fun moveFlowChart(previous: CallGraph, next: CallGraph) {
+    private fun moveFlowChart(
+        previous: CallGraph,
+        next: CallGraph,
+    ) {
         flowJob?.cancel()
         flowJob = null
         summaryJob?.cancel()
@@ -874,9 +1292,17 @@ internal class FlowChartPanel(
         flowJob?.cancel()
         summaryJob?.cancel()
     }
-    private class FlowLensFor(val graph: CallGraph, val snapshot: EnrichmentSnapshot?, val colorBy: ColorBy, val lens: FlowChartLens)
+
+    private class FlowLensFor(
+        val graph: CallGraph,
+        val snapshot: EnrichmentSnapshot?,
+        val colorBy: ColorBy,
+        val lens: FlowChartLens,
+    )
+
     private companion object {
         const val MAX_EXPLAIN_FUNCTIONS = 80
-        const val FLOW_HINT = "Click to select · Enter opens source · Up/Down step · Left toggles callers · Right/Space toggles calls · Delete removes column"
+        const val FLOW_HINT =
+            "Click to select · Enter opens source · Up/Down step · Left toggles callers · Right/Space toggles calls · Delete removes column"
     }
 }

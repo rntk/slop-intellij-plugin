@@ -1,7 +1,10 @@
 package dev.insight.review
 
 /** Right-aligns [text] in a monospace row of [columns] cells, filling the leading cells with dots. */
-internal fun dotLeader(text: String, columns: Int): String = text.padStart(columns, '.')
+internal fun dotLeader(
+    text: String,
+    columns: Int,
+): String = text.padStart(columns, '.')
 
 /**
  * What the hierarchy measures: source lines, bytes, files, diff rows, or a PSI lens such as functions. Lenses count the
@@ -16,23 +19,29 @@ internal class LineChartMetric private constructor(
     val diffSeries: RadarSeries? = null,
     val symbol: RadarSymbolKind? = null,
 ) {
-    fun value(file: ReviewSource): Long = when {
-        symbol != null -> (file.symbolCounts?.get(symbol) ?: 0).toLong()
-        this == LINES -> radarLines(file).source.toLong()
-        this == SIZE -> file.text?.toByteArray(Charsets.UTF_8)?.size?.toLong() ?: 0L
-        this == ITEMS -> 1L
-        this == ADDED -> radarLines(file).added.toLong()
-        this == REMOVED -> radarLines(file).removed.toLong()
-        this == FOUND -> radarLines(file).let { if (file is PatchSource) it.added + it.removed else it.source }.toLong()
-        else -> 0L
-    }
+    fun value(file: ReviewSource): Long =
+        when {
+            symbol != null -> (file.symbolCounts?.get(symbol) ?: 0).toLong()
+            this == LINES -> radarLines(file).source.toLong()
+            this == SIZE ->
+                file.text
+                    ?.toByteArray(Charsets.UTF_8)
+                    ?.size
+                    ?.toLong() ?: 0L
+            this == ITEMS -> 1L
+            this == ADDED -> radarLines(file).added.toLong()
+            this == REMOVED -> radarLines(file).removed.toLong()
+            this == FOUND -> radarLines(file).let { if (file is PatchSource) it.added + it.removed else it.source }.toLong()
+            else -> 0L
+        }
 
-    fun value(declaration: OutlineDeclaration): Long = when {
-        symbol != null -> declaration.symbols[symbol].toLong()
-        this == LINES || this == FOUND -> (declaration.lines.last - declaration.lines.first + 1).toLong()
-        this == SIZE -> declaration.bytes.toLong()
-        else -> 0L
-    }
+    fun value(declaration: OutlineDeclaration): Long =
+        when {
+            symbol != null -> declaration.symbols[symbol].toLong()
+            this == LINES || this == FOUND -> (declaration.lines.last - declaration.lines.first + 1).toLong()
+            this == SIZE -> declaration.bytes.toLong()
+            else -> 0L
+        }
 
     /** Whether parsed files unfold into their declarations; files and diff rows have no per-declaration value. */
     val outlines: Boolean get() = diffSeries == null && this != ITEMS
@@ -43,23 +52,41 @@ internal class LineChartMetric private constructor(
     fun unitText(value: Long) = if (value == 1L) unit else plural
 
     override fun equals(other: Any?) = other is LineChartMetric && other.id == id
+
     override fun hashCode() = id.hashCode()
+
     override fun toString() = id
 
     companion object {
         val LINES = LineChartMetric("lines", "Lines of code", "line", "lines", "Source text lines, including blank lines and comments")
         val SIZE = LineChartMetric("size", "Size", "byte", "bytes", "UTF-8 bytes in the captured source text")
         val ITEMS = LineChartMetric("items", "Items", "item", "items", "Files in the selected scope")
-        val ADDED = LineChartMetric("added", "Added lines", "added line", "added lines", "Added lines in the selected diff directory",
-            RadarSeries.ADDED)
-        val REMOVED = LineChartMetric("removed", "Removed lines", "removed line", "removed lines",
-            "Removed lines in the selected diff directory", RadarSeries.REMOVED)
+        val ADDED =
+            LineChartMetric(
+                "added",
+                "Added lines",
+                "added line",
+                "added lines",
+                "Added lines in the selected diff directory",
+                RadarSeries.ADDED,
+            )
+        val REMOVED =
+            LineChartMetric(
+                "removed",
+                "Removed lines",
+                "removed line",
+                "removed lines",
+                "Removed lines in the selected diff directory",
+                RadarSeries.REMOVED,
+            )
+
         /** The lines of the files a Charts search found: source lines, or changed lines of a diff. */
         val FOUND = LineChartMetric("found", "Search", "line", "lines", "Lines of the files and folders the search found")
 
-        private val lenses = RadarSymbolKind.entries.associateWith {
-            LineChartMetric("symbol:${it.name}", it.label, it.unit, it.plural, it.description, symbol = it)
-        }
+        private val lenses =
+            RadarSymbolKind.entries.associateWith {
+                LineChartMetric("symbol:${it.name}", it.label, it.unit, it.plural, it.description, symbol = it)
+            }
 
         fun lens(kind: RadarSymbolKind): LineChartMetric = lenses.getValue(kind)
 
@@ -102,17 +129,27 @@ internal class ReviewLineChart(
     }
 
     private fun shown(node: SummaryNode) = only == null || node.path in only
+
     private val fileNodes = tree.nodes.filter { it.kind == SummaryKind.FILE && shown(it) }.distinctBy { it.path }
 
     private val sources: List<ReviewSource> = fileNodes.mapNotNull { it.file }
     private val byPath = sources.associateBy { it.path }
 
-    private val entries = tree.nodes.filter { it.kind == SummaryKind.DIRECTORY || (it.kind == SummaryKind.FILE && shown(it)) }
-        .associate { node ->
-            val file = node.kind == SummaryKind.FILE
-            node.path to Entry(node.path, node.label, if (file) Kind.FILE else Kind.DIRECTORY, 0, if (file) 1 else 0,
-                expandable = !file || node.file?.let(::outlinable) == true)
-        }.toMutableMap()
+    private val entries =
+        tree.nodes
+            .filter { it.kind == SummaryKind.DIRECTORY || (it.kind == SummaryKind.FILE && shown(it)) }
+            .associate { node ->
+                val file = node.kind == SummaryKind.FILE
+                node.path to
+                    Entry(
+                        node.path,
+                        node.label,
+                        if (file) Kind.FILE else Kind.DIRECTORY,
+                        0,
+                        if (file) 1 else 0,
+                        expandable = !file || node.file?.let(::outlinable) == true,
+                    )
+            }.toMutableMap()
     val rootPath: String = tree.rootDirectoryPrefix
     val root: Entry
 
@@ -120,7 +157,10 @@ internal class ReviewLineChart(
         // Count each captured file once, regardless of summary groups or chunks beneath it.
         for (node in fileNodes) {
             val value = node.file?.let(metric::value) ?: 0L
-            entries[node.path]?.let { entries[node.path] = it.copy(value = value, expandable = it.expandable && (value > 0 || !metric.hidesEmpty)) }
+            entries[node.path]?.let {
+                entries[node.path] =
+                    it.copy(value = value, expandable = it.expandable && (value > 0 || !metric.hidesEmpty))
+            }
             var parent = node.path.substringBeforeLast('/', "")
             while (parent.isNotEmpty()) {
                 entries[parent]?.let { entries[parent] = it.copy(value = it.value + value, files = it.files + 1) }
@@ -129,8 +169,13 @@ internal class ReviewLineChart(
         }
         // Folders holding none of the shown files disappear, so drilling down passes only through matches.
         if (only != null) entries.values.removeIf { it.directory && it.files == 0 && it.path != rootPath }
-        root = entries[rootPath] ?: Entry("", tree.root.label, Kind.DIRECTORY,
-            entries.values.filterNot { it.directory }.sumOf { it.value }, fileNodes.size)
+        root = entries[rootPath] ?: Entry(
+            "",
+            tree.root.label,
+            Kind.DIRECTORY,
+            entries.values.filterNot { it.directory }.sumOf { it.value },
+            fileNodes.size,
+        )
     }
 
     private fun outlinable(file: ReviewSource) = outlines != null && metric.outlines && file.symbolCounts != null
@@ -140,16 +185,23 @@ internal class ReviewLineChart(
     fun hasEntry(path: String): Boolean = path == root.path || path in entries || declaration(path) != null
 
     /** The file or directory at [path] when it is visible in the current metric. */
-    fun entry(path: String): Entry? = if (path == root.path) root
-        else entries[path]?.takeIf { it.value > 0 || !metric.hidesEmpty }
+    fun entry(path: String): Entry? =
+        if (path == root.path) {
+            root
+        } else {
+            entries[path]?.takeIf { it.value > 0 || !metric.hidesEmpty }
+        }
 
     fun files(path: String): List<ReviewSource> {
         if (path == root.path) {
             return if (root.path.isEmpty()) sources else sources.filter { it.path.startsWith("${root.path}/") }
         }
         val entry = entries[path] ?: return declaration(path)?.let { listOfNotNull(byPath[it.filePath]) }.orEmpty()
-        return if (!entry.directory) sources.filter { it.path == entry.path }
-        else sources.filter { entry.path.isEmpty() || it.path.startsWith("${entry.path}/") }
+        return if (!entry.directory) {
+            sources.filter { it.path == entry.path }
+        } else {
+            sources.filter { entry.path.isEmpty() || it.path.startsWith("${entry.path}/") }
+        }
     }
 
     /** The declaration entry at [path], when its file's outline is parsed. */
@@ -169,40 +221,71 @@ internal class ReviewLineChart(
     fun directory(path: String?): Entry {
         var current = path ?: return root
         while (current.isNotEmpty()) {
-            entries[current]?.takeIf { it.directory && (rootPath.isEmpty() || current == rootPath || current.startsWith("$rootPath/")) }
+            entries[current]
+                ?.takeIf { it.directory && (rootPath.isEmpty() || current == rootPath || current.startsWith("$rootPath/")) }
                 ?.let { return it }
             current = current.substringBeforeLast('/', "")
         }
         return root
     }
 
-    fun children(parent: Entry): List<Entry> = when (parent.kind) {
-        Kind.DIRECTORY -> entries.values.filter {
-            it.path != parent.path && it.path.substringBeforeLast('/', "") == parent.path
-        }
-        Kind.FILE -> byPath[parent.path]?.takeIf { parent.expandable }?.let { source ->
-            val outline = outlines?.cached(source)
-                ?: return listOf(Entry("${parent.path}#…", "Parsing…", Kind.PLACEHOLDER, 0, 0, parent.path))
-            outline.declarations.mapIndexed { index, it -> declarationEntry("${parent.path}#$index", parent.path, it) }
-        }.orEmpty()
-        Kind.DECLARATION -> parent.declaration!!.children.mapIndexed { index, it ->
-            declarationEntry("${parent.path}/$index", parent.filePath, it)
-        }
-        Kind.PLACEHOLDER -> emptyList()
-    }.filter { it.kind == Kind.PLACEHOLDER || it.value > 0 || !metric.hidesEmpty }
-        .sortedWith(compareByDescending<Entry> { it.value }.thenBy { it.label }.thenBy { it.path })
+    fun children(parent: Entry): List<Entry> =
+        when (parent.kind) {
+            Kind.DIRECTORY ->
+                entries.values.filter {
+                    it.path != parent.path && it.path.substringBeforeLast('/', "") == parent.path
+                }
+            Kind.FILE ->
+                byPath[parent.path]
+                    ?.takeIf { parent.expandable }
+                    ?.let { source ->
+                        val outline =
+                            outlines?.cached(source)
+                                ?: return listOf(Entry("${parent.path}#…", "Parsing…", Kind.PLACEHOLDER, 0, 0, parent.path))
+                        outline.declarations.mapIndexed { index, it -> declarationEntry("${parent.path}#$index", parent.path, it) }
+                    }.orEmpty()
+            Kind.DECLARATION ->
+                parent.declaration!!.children.mapIndexed { index, it ->
+                    declarationEntry("${parent.path}/$index", parent.filePath, it)
+                }
+            Kind.PLACEHOLDER -> emptyList()
+        }.filter { it.kind == Kind.PLACEHOLDER || it.value > 0 || !metric.hidesEmpty }
+            .sortedWith(compareByDescending<Entry> { it.value }.thenBy { it.label }.thenBy { it.path })
 
-    private fun declarationEntry(path: String, file: String, declaration: OutlineDeclaration): Entry =
-        Entry(path, declaration.name, Kind.DECLARATION, metric.value(declaration), 0, file, declaration,
-            expandable = declaration.children.any { !metric.hidesEmpty || metric.value(it) > 0 })
+    private fun declarationEntry(
+        path: String,
+        file: String,
+        declaration: OutlineDeclaration,
+    ): Entry =
+        Entry(
+            path,
+            declaration.name,
+            Kind.DECLARATION,
+            metric.value(declaration),
+            0,
+            file,
+            declaration,
+            expandable = declaration.children.any { !metric.hidesEmpty || metric.value(it) > 0 },
+        )
 
     /** One visible line: an entry and how deep it sits below the shown directory. */
-    data class Row(val entry: Entry, val depth: Int, val expanded: Boolean)
+    data class Row(
+        val entry: Entry,
+        val depth: Int,
+        val expanded: Boolean,
+    )
 
     /** The shown directory's entries, with the entries of each [expanded] directory, file or declaration listed beneath it. */
-    fun rows(directory: Entry, expanded: Set<String>): List<Row> {
+    fun rows(
+        directory: Entry,
+        expanded: Set<String>,
+    ): List<Row> {
         val rows = mutableListOf<Row>()
-        fun add(parent: Entry, depth: Int) {
+
+        fun add(
+            parent: Entry,
+            depth: Int,
+        ) {
             for (child in children(parent)) {
                 val open = child.expandable && child.path in expanded
                 rows += Row(child, depth, open)
@@ -225,7 +308,9 @@ internal class ReviewLineChart(
 
     companion object {
         /** Whether [path] lies beneath [parent]: in a directory, a file's outline, or a declaration's members. */
-        fun isBeneath(path: String, parent: String): Boolean =
-            path.startsWith("$parent/") || (!parent.contains('#') && path.startsWith("$parent#"))
+        fun isBeneath(
+            path: String,
+            parent: String,
+        ): Boolean = path.startsWith("$parent/") || (!parent.contains('#') && path.startsWith("$parent#"))
     }
 }

@@ -11,8 +11,13 @@ class ChatSettingsValidationTest {
     private val local = ModelDraft(id = "local", name = "Local", model = "m")
 
     private fun draft(
-        llm: String = "4", decisions: String = "4", decisionsContext: String = "0", url: String = "", key: String = "",
-        default: String = "local", models: List<ModelDraft> = listOf(local),
+        llm: String = "4",
+        decisions: String = "4",
+        decisionsContext: String = "0",
+        url: String = "",
+        key: String = "",
+        default: String = "local",
+        models: List<ModelDraft> = listOf(local),
     ) = ChatSettingsDraft(llm, decisions, decisionsContext, url, key, default, models)
 
     @Test
@@ -63,7 +68,15 @@ class ChatSettingsValidationTest {
         assertTrue(problems.any { "API key is required" in it })
         // A model ID is required of every cloud model, default or not.
         assertTrue(validateChatSettings(draft(models = listOf(local, deepSeek.copy(model = "")))).single().contains("Model is required"))
-        val remote = ModelDraft(id = "o", name = "OpenAI", provider = LlmProvider.OPENAI, serverUrl = "http://remote.example", model = "m", apiKey = "k")
+        val remote =
+            ModelDraft(
+                id = "o",
+                name = "OpenAI",
+                provider = LlmProvider.OPENAI,
+                serverUrl = "http://remote.example",
+                model = "m",
+                apiKey = "k",
+            )
         assertTrue(validateChatSettings(draft(default = "o", models = listOf(remote))).any { "non-HTTPS" in it })
         val badUrl = remote.copy(serverUrl = "ftp://x")
         assertEquals(1, validateChatSettings(draft(default = "o", models = listOf(badUrl))).size)
@@ -72,7 +85,15 @@ class ChatSettingsValidationTest {
 
     @Test
     fun `numeric options are checked for every model`() {
-        val bad = ModelDraft(id = "a", name = "Claude", provider = LlmProvider.ANTHROPIC, model = "c", contextWindowTokens = "5000", maxOutputTokens = "10000")
+        val bad =
+            ModelDraft(
+                id = "a",
+                name = "Claude",
+                provider = LlmProvider.ANTHROPIC,
+                model = "c",
+                contextWindowTokens = "5000",
+                maxOutputTokens = "10000",
+            )
         assertTrue(validateChatSettings(draft(models = listOf(local, bad))).single().contains("larger than max output tokens"))
         assertNotNull(providerTimeoutError("9"))
         assertNotNull(providerRetriesError("101"))

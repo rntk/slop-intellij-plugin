@@ -9,6 +9,9 @@ import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.FileEditorManagerTestCase
 import com.intellij.testFramework.PlatformTestUtil
+import com.intellij.ui.components.JBList
+import com.intellij.ui.components.JBTextField
+import com.intellij.util.ui.UIUtil
 import dev.insight.agent.SourceSide
 import dev.insight.codereview.CodeReviewTab
 import dev.insight.codereview.codeFile
@@ -29,9 +32,7 @@ import dev.insight.review.ReportLink
 import dev.insight.review.ReportTargetKind
 import dev.insight.review.ReviewCanvasFile
 import dev.insight.review.SummaryNode
-import com.intellij.ui.components.JBList
-import com.intellij.ui.components.JBTextField
-import com.intellij.util.ui.UIUtil
+import kotlinx.coroutines.async
 import java.awt.Container
 import java.awt.Dimension
 import java.awt.datatransfer.StringSelection
@@ -43,10 +44,11 @@ import javax.swing.KeyStroke
 import javax.swing.text.GlyphView
 import javax.swing.text.View
 import javax.swing.text.html.HTMLDocument
-import kotlinx.coroutines.async
 
+@Suppress("ktlint:standard:function-naming")
 class ReportViewerPlatformTest : FileEditorManagerTestCase() {
-    private val sampleJava = """
+    private val sampleJava =
+        """
         package demo;
 
         public class Widget {
@@ -56,15 +58,16 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
                 return result;
             }
         }
-    """.trimIndent() + "\n"
+        """.trimIndent() + "\n"
 
-    private val reportMarkdown = """
+    private val reportMarkdown =
+        """
         # Audit Report
 
         - Check `src/demo/Widget.java:L4-L7` (`compute`).
           - Detail at `L5-L6`.
         - Directory `src/demo/`.
-    """.trimIndent() + "\n"
+        """.trimIndent() + "\n"
 
     fun `test report viewer opens from tile and destination, indexes project reports, and jumps to exact line`() {
         val widgetFile = myFixture.addFileToProject("src/demo/Widget.java", sampleJava).virtualFile
@@ -108,12 +111,18 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
             // Clicking a resolved link opens the project file at the target line.
             assertTrue(openReportFile(project, "src/demo/Widget.java", fileLinks[1].lines))
             val editor = FileEditorManager.getInstance(project).selectedTextEditor!!
-            assertEquals(widgetFile, com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().getFile(editor.document))
+            assertEquals(
+                widgetFile,
+                com.intellij.openapi.fileEditor.FileDocumentManager
+                    .getInstance()
+                    .getFile(editor.document),
+            )
             assertEquals(4, editor.document.getLineNumber(editor.caretModel.offset)) // 0-based for 1-based line 5
 
-            val asyncTask = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).async {
-                openReportFileAsync(project, "src/demo/Widget.java", 3..3)
-            }
+            val asyncTask =
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).async {
+                    openReportFileAsync(project, "src/demo/Widget.java", 3..3)
+                }
             try {
                 PlatformTestUtil.waitWithEventsDispatching("Async file open should complete", { asyncTask.isCompleted }, 10)
                 assertTrue(kotlinx.coroutines.runBlocking { asyncTask.await() })
@@ -127,14 +136,23 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
             // Switching to raw text keeps links active.
             builder.setRawTextMode(true)
             PlatformTestUtil.waitWithEventsDispatching("Raw text render should complete", {
-                builder.view.rendered?.html?.contains("class=\"raw-text\"") == true
+                builder.view.rendered
+                    ?.html
+                    ?.contains("class=\"raw-text\"") == true
             }, 10)
-            assertEquals(3, builder.view.rendered!!.links.size)
+            assertEquals(
+                3,
+                builder.view.rendered!!
+                    .links.size,
+            )
 
             // Pasted text works independently of disk files.
             builder.loadPastedText("Look at `Widget.java:L3`")
             PlatformTestUtil.waitWithEventsDispatching("Pasted text should render", {
-                builder.view.rendered?.links?.singleOrNull()?.lines == 3..3
+                builder.view.rendered
+                    ?.links
+                    ?.singleOrNull()
+                    ?.lines == 3..3
             }, 10)
         } finally {
             Disposer.dispose(tab)
@@ -148,18 +166,19 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
         val codeTab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
         try {
             codeTab.update(codeSnapshot(codeFile("src/demo/Widget.java", sampleJava)))
-            val filePick = captureReportLinkContextPick(
-                project = project,
-                kind = ReportTargetKind.FILE,
-                path = "src/demo/Widget.java",
-                lines = 5..6,
-                reviewFiles = codeTab.state.snapshotFiles,
-                summaryTree = codeTab.state.summaries.tree,
-                reviewDestinations = codeTab.reviewDestinations(),
-                summaryActions = codeTab.contextSummaryActions,
-                openOnWall = { files, title -> codeTab.openCodeWall(files.filterIsInstance<dev.insight.codereview.CodeFile>(), title) },
-                openOnCanvas = null,
-            ).invoke()!!
+            val filePick =
+                captureReportLinkContextPick(
+                    project = project,
+                    kind = ReportTargetKind.FILE,
+                    path = "src/demo/Widget.java",
+                    lines = 5..6,
+                    reviewFiles = codeTab.state.snapshotFiles,
+                    summaryTree = codeTab.state.summaries.tree,
+                    reviewDestinations = codeTab.reviewDestinations(),
+                    summaryActions = codeTab.contextSummaryActions,
+                    openOnWall = { files, title -> codeTab.openCodeWall(files.filterIsInstance<dev.insight.codereview.CodeFile>(), title) },
+                    openOnCanvas = null,
+                ).invoke()!!
             val kinds = filePick.candidates.map { it.kind }
             assertTrue(ContextScopeKind.SELECTION in kinds)
             assertTrue(ContextScopeKind.LINE in kinds)
@@ -167,25 +186,28 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
             assertTrue(ContextScopeKind.FILE in kinds)
 
             val defaultCtx = filePick.candidates[filePick.defaultIndex]
-            val codeActions = ContextActionRegistry.getInstance()
-                .actions(ContextRequest(project, defaultCtx, filePick.candidates, ContextOrigin.OTHER, filePick.data, null))
-                .map { it.id }
+            val codeActions =
+                ContextActionRegistry
+                    .getInstance()
+                    .actions(ContextRequest(project, defaultCtx, filePick.candidates, ContextOrigin.OTHER, filePick.data, null))
+                    .map { it.id }
             assertTrue("open.editor" in codeActions)
             assertTrue("explore.codeWall" in codeActions)
             assertTrue("review.report_viewer" in codeActions)
 
-            val dirPick = captureReportLinkContextPick(
-                project = project,
-                kind = ReportTargetKind.DIRECTORY,
-                path = "src/demo",
-                lines = null,
-                reviewFiles = codeTab.state.snapshotFiles,
-                summaryTree = codeTab.state.summaries.tree,
-                reviewDestinations = codeTab.reviewDestinations(),
-                summaryActions = codeTab.contextSummaryActions,
-                openOnWall = { files, title -> codeTab.openCodeWall(files.filterIsInstance<dev.insight.codereview.CodeFile>(), title) },
-                openOnCanvas = null,
-            ).invoke()!!
+            val dirPick =
+                captureReportLinkContextPick(
+                    project = project,
+                    kind = ReportTargetKind.DIRECTORY,
+                    path = "src/demo",
+                    lines = null,
+                    reviewFiles = codeTab.state.snapshotFiles,
+                    summaryTree = codeTab.state.summaries.tree,
+                    reviewDestinations = codeTab.reviewDestinations(),
+                    summaryActions = codeTab.contextSummaryActions,
+                    openOnWall = { files, title -> codeTab.openCodeWall(files.filterIsInstance<dev.insight.codereview.CodeFile>(), title) },
+                    openOnCanvas = null,
+                ).invoke()!!
             assertEquals(ContextScopeKind.DIRECTORY, dirPick.candidates.single().kind)
         } finally {
             Disposer.dispose(codeTab)
@@ -194,39 +216,43 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
         // Diff Review destination & context pick
         val diffTab = DiffReviewTab(project, null, { emptyList() }, {})
         try {
-            val reviewFile = ReviewFile(
-                "src/demo/Widget.java",
-                "/project/src/demo/Widget.java",
-                null,
-                "modified",
-                "@@ -4,4 +4,4 @@\n-    return x;\n+    return result;\n",
-                "fp1",
-                before = sampleJava,
-                after = sampleJava,
-            )
+            val reviewFile =
+                ReviewFile(
+                    "src/demo/Widget.java",
+                    "/project/src/demo/Widget.java",
+                    null,
+                    "modified",
+                    "@@ -4,4 +4,4 @@\n-    return x;\n+    return result;\n",
+                    "fp1",
+                    before = sampleJava,
+                    after = sampleJava,
+                )
             diffTab.update(ReviewSnapshot(listOf(reviewFile), emptyList()))
             diffTab.reviewDestinations().getValue(ReviewDestination.REPORT_VIEWER)()
             assertEquals(CanvasTabKey.ReportViewer, diffTab.canvas.selectedKey)
 
-            val diffPick = captureReportLinkContextPick(
-                project = project,
-                kind = ReportTargetKind.FILE,
-                path = "src/demo/Widget.java",
-                lines = 5..6,
-                reviewFiles = diffTab.state.snapshotFiles,
-                summaryTree = diffTab.state.summaries.tree,
-                reviewDestinations = diffTab.reviewDestinations(),
-                summaryActions = diffTab.contextSummaryActions,
-                openOnWall = { files, title -> diffTab.openDiffsWall(files.filterIsInstance<ReviewFile>(), title) },
-                openOnCanvas = null,
-            ).invoke()!!
+            val diffPick =
+                captureReportLinkContextPick(
+                    project = project,
+                    kind = ReportTargetKind.FILE,
+                    path = "src/demo/Widget.java",
+                    lines = 5..6,
+                    reviewFiles = diffTab.state.snapshotFiles,
+                    summaryTree = diffTab.state.summaries.tree,
+                    reviewDestinations = diffTab.reviewDestinations(),
+                    summaryActions = diffTab.contextSummaryActions,
+                    openOnWall = { files, title -> diffTab.openDiffsWall(files.filterIsInstance<ReviewFile>(), title) },
+                    openOnCanvas = null,
+                ).invoke()!!
             val diffKinds = diffPick.candidates.map { it.kind }
             assertTrue(ContextScopeKind.SELECTION in diffKinds)
             assertTrue(ContextScopeKind.FILE_DIFF in diffKinds)
             assertTrue(ContextScopeKind.FILE in diffKinds)
-            val diffActions = ContextActionRegistry.getInstance()
-                .actions(ContextRequest(project, diffPick.candidates[0], diffPick.candidates, ContextOrigin.OTHER, diffPick.data, null))
-                .map { it.id }
+            val diffActions =
+                ContextActionRegistry
+                    .getInstance()
+                    .actions(ContextRequest(project, diffPick.candidates[0], diffPick.candidates, ContextOrigin.OTHER, diffPick.data, null))
+                    .map { it.id }
             assertTrue("open.diff" in diffActions)
             assertTrue("explore.diffsWall" in diffActions)
         } finally {
@@ -237,30 +263,32 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
     fun `test deleted review file builds diff context pick from before side`() {
         val diffTab = DiffReviewTab(project, null, { emptyList() }, {})
         try {
-            val deletedFile = ReviewFile(
-                "src/demo/Deleted.java",
-                "/project/src/demo/Deleted.java",
-                "src/demo/Deleted.java",
-                "deleted",
-                "@@ -1,9 +0,0 @@\n-public class Widget {}\n",
-                "fp-del",
-                before = sampleJava,
-                after = null,
-            )
+            val deletedFile =
+                ReviewFile(
+                    "src/demo/Deleted.java",
+                    "/project/src/demo/Deleted.java",
+                    "src/demo/Deleted.java",
+                    "deleted",
+                    "@@ -1,9 +0,0 @@\n-public class Widget {}\n",
+                    "fp-del",
+                    before = sampleJava,
+                    after = null,
+                )
             diffTab.update(ReviewSnapshot(listOf(deletedFile), emptyList()))
 
-            val pick = captureReportLinkContextPick(
-                project = project,
-                kind = ReportTargetKind.FILE,
-                path = "src/demo/Deleted.java",
-                lines = 4..6,
-                reviewFiles = diffTab.state.snapshotFiles,
-                summaryTree = diffTab.state.summaries.tree,
-                reviewDestinations = diffTab.reviewDestinations(),
-                summaryActions = diffTab.contextSummaryActions,
-                openOnWall = { files, title -> diffTab.openDiffsWall(files.filterIsInstance<ReviewFile>(), title) },
-                openOnCanvas = null,
-            ).invoke()
+            val pick =
+                captureReportLinkContextPick(
+                    project = project,
+                    kind = ReportTargetKind.FILE,
+                    path = "src/demo/Deleted.java",
+                    lines = 4..6,
+                    reviewFiles = diffTab.state.snapshotFiles,
+                    summaryTree = diffTab.state.summaries.tree,
+                    reviewDestinations = diffTab.reviewDestinations(),
+                    summaryActions = diffTab.contextSummaryActions,
+                    openOnWall = { files, title -> diffTab.openDiffsWall(files.filterIsInstance<ReviewFile>(), title) },
+                    openOnCanvas = null,
+                ).invoke()
             assertNotNull(pick)
             val nonNullPick = pick!!
             val selection = nonNullPick.candidates.firstOrNull { it.kind == ContextScopeKind.SELECTION }
@@ -271,9 +299,19 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
             val kinds = nonNullPick.candidates.map { it.kind }
             assertTrue(ContextScopeKind.FILE_DIFF in kinds)
 
-            val actions = ContextActionRegistry.getInstance()
-                .actions(ContextRequest(project, nonNullPick.candidates[0], nonNullPick.candidates, ContextOrigin.OTHER, nonNullPick.data, null))
-                .map { it.id }
+            val actions =
+                ContextActionRegistry
+                    .getInstance()
+                    .actions(
+                        ContextRequest(
+                            project,
+                            nonNullPick.candidates[0],
+                            nonNullPick.candidates,
+                            ContextOrigin.OTHER,
+                            nonNullPick.data,
+                            null,
+                        ),
+                    ).map { it.id }
             assertTrue("open.diff" in actions)
             assertTrue("explore.diffsWall" in actions)
         } finally {
@@ -299,8 +337,10 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
             assertNull(builder.view.errorMessage)
             assertNull(builder.view.source)
             assertEquals("Clipboard does not contain text.", builder.view.noticeMessage)
-            val emptyStatus = descendants(tab.canvas).filterIsInstance<JLabel>()
-                .first { it.name == "report-viewer-status" }
+            val emptyStatus =
+                descendants(tab.canvas)
+                    .filterIsInstance<JLabel>()
+                    .first { it.name == "report-viewer-status" }
             assertEquals("Clipboard does not contain text.", emptyStatus.text)
 
             builder.loadPastedText("See `src/demo/Widget.java:L3`")
@@ -317,8 +357,10 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
             assertNotNull(builder.view.rendered)
             assertEquals(1, descendants(tab.canvas).filterIsInstance<JEditorPane>().size)
             assertEquals("Clipboard does not contain text.", builder.view.noticeMessage)
-            val readerStatus = descendants(tab.canvas).filterIsInstance<JLabel>()
-                .first { it.name == "report-viewer-status" }
+            val readerStatus =
+                descendants(tab.canvas)
+                    .filterIsInstance<JLabel>()
+                    .first { it.name == "report-viewer-status" }
             assertEquals("Clipboard does not contain text.", readerStatus.text)
         } finally {
             Disposer.dispose(tab)
@@ -341,7 +383,11 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
 
             builder.openProjectFile("docs/first.md")
             PlatformTestUtil.waitWithEventsDispatching("First report should render", {
-                !builder.view.loading && builder.view.rendered?.links?.singleOrNull()?.lines == 3..3
+                !builder.view.loading &&
+                    builder.view.rendered
+                        ?.links
+                        ?.singleOrNull()
+                        ?.lines == 3..3
             }, 10)
 
             // Switching across directories triggers both index refresh and disk read concurrently.
@@ -352,7 +398,13 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
                     builder.view.rendered != null
             }, 10)
             assertEquals("See Widget.java:L6\n", builder.view.rawContent)
-            assertEquals(6..6, builder.view.rendered!!.links.single().lines)
+            assertEquals(
+                6..6,
+                builder.view.rendered!!
+                    .links
+                    .single()
+                    .lines,
+            )
 
             WriteCommandAction.runWriteCommandAction(project) {
                 FileDocumentManager.getInstance().getDocument(secondVf)!!.setText("See Widget.java:L7\n")
@@ -361,7 +413,11 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
 
             builder.reload()
             PlatformTestUtil.waitWithEventsDispatching("Reloaded report should reflect edited disk content", {
-                !builder.view.loading && builder.view.rendered?.links?.singleOrNull()?.lines == 7..7
+                !builder.view.loading &&
+                    builder.view.rendered
+                        ?.links
+                        ?.singleOrNull()
+                        ?.lines == 7..7
             }, 10)
             assertEquals("See Widget.java:L7\n", builder.view.rawContent)
         } finally {
@@ -373,9 +429,10 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
         myFixture.addFileToProject("src/demo/Widget.java", sampleJava)
         for (i in 1..40) {
             val padded = i.toString().padStart(2, '0')
-            val body = (1..80).joinToString("\n") { line ->
-                "- Line $line in `src/demo/Widget.java:L4` " + "wide_segment_".repeat(14)
-            }
+            val body =
+                (1..80).joinToString("\n") { line ->
+                    "- Line $line in `src/demo/Widget.java:L4` " + "wide_segment_".repeat(14)
+                }
             myFixture.addFileToProject("reports/report-$padded.md", "# Report $padded\n\n$body\n")
         }
 
@@ -389,17 +446,26 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
                 builder.view.reportFiles.size >= 40
             }, 10)
 
-            val reportFile = manager.openFiles.filterIsInstance<ReviewCanvasFile>()
-                .single { it.name.endsWith("Report viewer") }
+            val reportFile =
+                manager.openFiles
+                    .filterIsInstance<ReviewCanvasFile>()
+                    .single { it.name.endsWith("Report viewer") }
             val editor = manager.getEditors(reportFile).single()
-            val filterField = descendants(tab.canvas).filterIsInstance<JBTextField>()
-                .single { it.name == REPORT_VIEWER_FILTER_NAME }
+            val filterField =
+                descendants(tab.canvas)
+                    .filterIsInstance<JBTextField>()
+                    .single { it.name == REPORT_VIEWER_FILTER_NAME }
             assertSame(filterField, editor.preferredFocusedComponent)
 
-            val list = descendants(tab.canvas).filterIsInstance<JBList<*>>()
-                .single { it.name == REPORT_VIEWER_FILE_LIST_NAME }
-            val listScroll = descendants(tab.canvas).filterIsInstance<JScrollPane>()
-                .single { it.name == REPORT_VIEWER_FILE_LIST_SCROLL_NAME }
+            val list =
+                descendants(tab.canvas)
+                    .filterIsInstance<JBList<*>>()
+                    .single { it.name == REPORT_VIEWER_FILE_LIST_NAME }
+            val listScroll =
+                descendants(tab.canvas)
+                    .filterIsInstance<JScrollPane>()
+                    .single { it.name == REPORT_VIEWER_FILE_LIST_SCROLL_NAME }
+
             fun layoutRecursively(component: java.awt.Component) {
                 if (component is Container) {
                     component.doLayout()
@@ -409,13 +475,17 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
             val top = generateSequence<java.awt.Component>(listScroll) { it.parent }.last()
             top.setBounds(0, 0, 1000, 400)
             layoutRecursively(top)
-            assertTrue("Expected partial list page for visibleRect=${list.visibleRect}",
-                list.lastVisibleIndex > list.firstVisibleIndex && list.lastVisibleIndex < 39)
+            assertTrue(
+                "Expected partial list page for visibleRect=${list.visibleRect}",
+                list.lastVisibleIndex > list.firstVisibleIndex && list.lastVisibleIndex < 39,
+            )
             assertEquals(0, list.selectedIndex)
 
             fun triggerFilterKey(stroke: String) {
-                val key = filterField.getInputMap(javax.swing.JComponent.WHEN_FOCUSED)
-                    .get(KeyStroke.getKeyStroke(stroke))
+                val key =
+                    filterField
+                        .getInputMap(javax.swing.JComponent.WHEN_FOCUSED)
+                        .get(KeyStroke.getKeyStroke(stroke))
                 assertNotNull("Expected filter binding for $stroke", key)
                 filterField.actionMap.get(key)!!.actionPerformed(ActionEvent(filterField, ActionEvent.ACTION_PERFORMED, ""))
             }
@@ -437,12 +507,16 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
                 !builder.view.loading && builder.view.source?.label == expectedPath && builder.view.rendered != null
             }, 10)
 
-            val pane = descendants(tab.canvas).filterIsInstance<JEditorPane>()
-                .single { it.name == REPORT_VIEWER_PANE_NAME }
+            val pane =
+                descendants(tab.canvas)
+                    .filterIsInstance<JEditorPane>()
+                    .single { it.name == REPORT_VIEWER_PANE_NAME }
             assertSame(pane, editor.preferredFocusedComponent)
 
-            val scroll = descendants(tab.canvas).filterIsInstance<JScrollPane>()
-                .single { it.name == REPORT_VIEWER_SCROLL_NAME }
+            val scroll =
+                descendants(tab.canvas)
+                    .filterIsInstance<JScrollPane>()
+                    .single { it.name == REPORT_VIEWER_SCROLL_NAME }
             scroll.viewport.extentSize = Dimension(320, 200)
             scroll.viewport.viewSize = Dimension(960, 1400)
 
@@ -497,8 +571,10 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
 
             val baseFont = UIUtil.getLabelFont()
             val expectedBodySize = Math.round(baseFont.size2D * REPORT_TEXT_FONT_SCALE)
-            val mdPane = descendants(tab.canvas).filterIsInstance<JEditorPane>()
-                .single { it.name == REPORT_VIEWER_PANE_NAME }
+            val mdPane =
+                descendants(tab.canvas)
+                    .filterIsInstance<JEditorPane>()
+                    .single { it.name == REPORT_VIEWER_PANE_NAME }
             assertEquals(baseFont.size2D * REPORT_TEXT_FONT_SCALE, mdPane.font.size2D, 0.01f)
             assertEquals(expectedBodySize, mdPane.font.size)
 
@@ -513,11 +589,15 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
 
             builder.setRawTextMode(true)
             PlatformTestUtil.waitWithEventsDispatching("Raw text render should complete", {
-                builder.view.rendered?.html?.contains("class=\"raw-text\"") == true
+                builder.view.rendered
+                    ?.html
+                    ?.contains("class=\"raw-text\"") == true
             }, 10)
 
-            val rawPane = descendants(tab.canvas).filterIsInstance<JEditorPane>()
-                .single { it.name == REPORT_VIEWER_PANE_NAME }
+            val rawPane =
+                descendants(tab.canvas)
+                    .filterIsInstance<JEditorPane>()
+                    .single { it.name == REPORT_VIEWER_PANE_NAME }
             assertEquals(baseFont.size2D * REPORT_TEXT_FONT_SCALE, rawPane.font.size2D, 0.01f)
             assertEquals(expectedBodySize, rawPane.font.size)
 
@@ -544,7 +624,9 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
                     !builder.view.loading && builder.view.rendered?.isPlainText == raw
                 }, 10)
             }
+
             fun pane() = descendants(tab.canvas).filterIsInstance<JEditorPane>().single { it.name == REPORT_VIEWER_PANE_NAME }
+
             fun displayedText() = pane().document.let { it.getText(0, it.length) }
 
             awaitReport()
@@ -556,12 +638,25 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
             val selection = ReportTextSelection.capture(view)!!
             var opened: String? = null
             val delete = view.actionMap.get("report-delete-selection")!!
-            val pick = reportSelectionContextPick(selection, ReportSelectionActions(
-                openChat = { opened = it },
-                delete = { delete.actionPerformed(ActionEvent(view, ActionEvent.ACTION_PERFORMED, "")) },
-            ), emptyMap())
-            val picker = buildContextPicker(project, pick.candidates, pick.defaultIndex, pick.origin, pick.data,
-                view, pickerLifetime) { _, _ -> }
+            val pick =
+                reportSelectionContextPick(
+                    selection,
+                    ReportSelectionActions(
+                        openChat = { opened = it },
+                        delete = { delete.actionPerformed(ActionEvent(view, ActionEvent.ACTION_PERFORMED, "")) },
+                    ),
+                    emptyMap(),
+                )
+            val picker =
+                buildContextPicker(
+                    project,
+                    pick.candidates,
+                    pick.defaultIndex,
+                    pick.origin,
+                    pick.data,
+                    view,
+                    pickerLifetime,
+                ) { _, _ -> }
             assertEquals(excerpt, picker.preview.document.text)
 
             val request = ContextRequest(project, pick.candidates.single(), pick.candidates, pick.origin, pick.data, view)
@@ -597,12 +692,17 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
             tab.update(codeSnapshot(codeFile("src/demo/Widget.java", sampleJava)))
             chooseView(tab, "Report viewer")
             val builder = tab.canvas.reportViewerBuilder
+
             fun awaitReport(raw: Boolean = false) {
                 PlatformTestUtil.waitWithEventsDispatching("Report should render", {
                     !builder.view.loading && builder.view.rendered?.isPlainText == raw
                 }, 10)
             }
-            fun delete(excerpt: String, after: String = "") {
+
+            fun delete(
+                excerpt: String,
+                after: String = "",
+            ) {
                 val pane = descendants(tab.canvas).filterIsInstance<JEditorPane>().single { it.name == REPORT_VIEWER_PANE_NAME }
                 val contextStart = pane.document.getText(0, pane.document.length).lastIndexOf(after + excerpt)
                 assertTrue(contextStart >= 0)
@@ -614,6 +714,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
                     pane.actionMap.get("report-delete-selection").actionPerformed(ActionEvent(pane, ActionEvent.ACTION_PERFORMED, ""))
                 }
             }
+
             fun diskText() = file.contentsToByteArray().toString(Charsets.UTF_8)
 
             builder.openProjectFile("reports/edit.md")
@@ -651,21 +752,37 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
         val tab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
         val pickerLifetime = Disposer.newDisposable()
         try {
-            tab.update(codeSnapshot(codeFile("src/demo/Widget.java", sampleJava),
-                codeFile("src/demo/Gadget.java", "package demo;\n\npublic class Gadget {}\n")))
+            tab.update(
+                codeSnapshot(
+                    codeFile("src/demo/Widget.java", sampleJava),
+                    codeFile("src/demo/Gadget.java", "package demo;\n\npublic class Gadget {}\n"),
+                ),
+            )
             chooseView(tab, "Report viewer")
             val builder = tab.canvas.reportViewerBuilder
-            builder.loadPastedText("Fix `src/demo/Widget.java:L4-L5`, then `src/demo/Gadget.java` and `src/demo/Widget.java:L7` in `src/demo/`.\n")
+            builder.loadPastedText(
+                "Fix `src/demo/Widget.java:L4-L5`, then `src/demo/Gadget.java` and `src/demo/Widget.java:L7` in `src/demo/`.\n",
+            )
             PlatformTestUtil.waitWithEventsDispatching("Report should render", {
-                !builder.view.loading && builder.view.rendered?.links?.isNotEmpty() == true
+                !builder.view.loading &&
+                    builder.view.rendered
+                        ?.links
+                        ?.isNotEmpty() == true
             }, 10)
             val pane = descendants(tab.canvas).filterIsInstance<JEditorPane>().single { it.name == REPORT_VIEWER_PANE_NAME }
             pane.selectAll()
             val selection = ReportTextSelection.capture(pane)!!
             val links = reportLinksIn(pane.document, selection.start, selection.end, builder.view.rendered!!.links)
             var walled: List<String>? = null
-            val pick = reportSelectionContextPick(selection, ReportSelectionActions({}, {}), emptyMap(), links,
-                reviewFiles = tab.state.snapshotFiles, openOnWall = { files, _ -> walled = files.map { it.path } })
+            val pick =
+                reportSelectionContextPick(
+                    selection,
+                    ReportSelectionActions({}, {}),
+                    emptyMap(),
+                    links,
+                    reviewFiles = tab.state.snapshotFiles,
+                    openOnWall = { files, _ -> walled = files.map { it.path } },
+                )
 
             val (text, linked) = pick.candidates
             assertEquals(ContextScopeKind.SELECTION, text.kind)
@@ -676,14 +793,30 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
             val picker = buildContextPicker(project, pick.candidates, 1, pick.origin, pick.data, pane, pickerLifetime) { _, _ -> }
             assertEquals(linked.text, picker.preview.document.text)
 
-            fun actions(context: dev.insight.context.CodeContext) = ContextActionRegistry.getInstance()
-                .actions(ContextRequest(project, context, pick.candidates, pick.origin, pick.data, pane)).associateBy { it.id }
+            fun actions(context: dev.insight.context.CodeContext) =
+                ContextActionRegistry
+                    .getInstance()
+                    .actions(ContextRequest(project, context, pick.candidates, pick.origin, pick.data, pane))
+                    .associateBy { it.id }
             val textActions = actions(text)
-            assertTrue(textActions.keys.toString(), "ask.reportSelection" in textActions && "explore.codeWall" !in textActions &&
-                "open.linkedEditors" !in textActions)
+            assertTrue(
+                textActions.keys.toString(),
+                "ask.reportSelection" in textActions &&
+                    "explore.codeWall" !in textActions &&
+                    "open.linkedEditors" !in textActions,
+            )
             val linkActions = actions(linked)
-            assertTrue(linkActions.keys.toString(), linkActions.keys.containsAll(listOf("open.linkedEditors", "explore.linkedCanvas",
-                "explore.codeWall", "ask.chat")))
+            assertTrue(
+                linkActions.keys.toString(),
+                linkActions.keys.containsAll(
+                    listOf(
+                        "open.linkedEditors",
+                        "explore.linkedCanvas",
+                        "explore.codeWall",
+                        "ask.chat",
+                    ),
+                ),
+            )
             assertFalse(linkActions.keys.toString(), "ask.reportSelection" in linkActions || "edit.deleteReportSelection" in linkActions)
 
             val request = ContextRequest(project, linked, pick.candidates, pick.origin, pick.data, pane)
@@ -703,15 +836,23 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
     }
 
     fun `test selectionLinks preserves line numbers from following contextual or explicit links`() {
-        val selected = selectionLinks(
-            listOf(
-                ReportLink(0, "Widget.java", ReportTargetKind.FILE, candidates = listOf("src/demo/Widget.java"), lines = null),
-                ReportLink(1, "L50", ReportTargetKind.FILE, candidates = listOf("src/demo/Widget.java"), lines = 50..50, contextual = true),
-                ReportLink(2, "Gadget.java:L12", ReportTargetKind.FILE, candidates = listOf("src/demo/Gadget.java"), lines = 12..12),
-                ReportLink(3, "Widget.java:L60", ReportTargetKind.FILE, candidates = listOf("src/demo/Widget.java"), lines = 60..60),
-            ),
-            absolutePath = { "/repo/$it" },
-        )!!
+        val selected =
+            selectionLinks(
+                listOf(
+                    ReportLink(0, "Widget.java", ReportTargetKind.FILE, candidates = listOf("src/demo/Widget.java"), lines = null),
+                    ReportLink(
+                        1,
+                        "L50",
+                        ReportTargetKind.FILE,
+                        candidates = listOf("src/demo/Widget.java"),
+                        lines = 50..50,
+                        contextual = true,
+                    ),
+                    ReportLink(2, "Gadget.java:L12", ReportTargetKind.FILE, candidates = listOf("src/demo/Gadget.java"), lines = 12..12),
+                    ReportLink(3, "Widget.java:L60", ReportTargetKind.FILE, candidates = listOf("src/demo/Widget.java"), lines = 60..60),
+                ),
+                absolutePath = { "/repo/$it" },
+            )!!
         assertEquals(2, selected.files.size)
         assertEquals("src/demo/Widget.java", selected.files[0].path)
         assertEquals(50..50, selected.files[0].lines)
@@ -725,18 +866,19 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
         val codeTab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
         try {
             codeTab.update(codeSnapshot(codeFile("src/demo/Widget.java", sampleJava)))
-            val linePick = captureReportLinkContextPick(
-                project = project,
-                kind = ReportTargetKind.FILE,
-                path = "src/demo/Widget.java",
-                lines = 6..6,
-                reviewFiles = codeTab.state.snapshotFiles,
-                summaryTree = codeTab.state.summaries.tree,
-                reviewDestinations = codeTab.reviewDestinations(),
-                summaryActions = codeTab.contextSummaryActions,
-                openOnWall = null,
-                openOnCanvas = null,
-            ).invoke()!!
+            val linePick =
+                captureReportLinkContextPick(
+                    project = project,
+                    kind = ReportTargetKind.FILE,
+                    path = "src/demo/Widget.java",
+                    lines = 6..6,
+                    reviewFiles = codeTab.state.snapshotFiles,
+                    summaryTree = codeTab.state.summaries.tree,
+                    reviewDestinations = codeTab.reviewDestinations(),
+                    summaryActions = codeTab.contextSummaryActions,
+                    openOnWall = null,
+                    openOnCanvas = null,
+                ).invoke()!!
             assertEquals(0, linePick.defaultIndex)
             assertEquals(ContextScopeKind.LINE, linePick.candidates[linePick.defaultIndex].kind)
             assertEquals(6..6, linePick.candidates[linePick.defaultIndex].lines)
@@ -744,29 +886,31 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
             Disposer.dispose(codeTab)
         }
 
-        val reviewFile = ReviewFile(
-            "src/demo/Widget.java",
-            "/project/src/demo/Widget.java",
-            null,
-            "modified",
-            "@@ -4,4 +4,4 @@\n-    return x;\n+    return result;\n",
-            "fp1",
-            before = sampleJava,
-            after = sampleJava,
-        )
+        val reviewFile =
+            ReviewFile(
+                "src/demo/Widget.java",
+                "/project/src/demo/Widget.java",
+                null,
+                "modified",
+                "@@ -4,4 +4,4 @@\n-    return x;\n+    return result;\n",
+                "fp1",
+                before = sampleJava,
+                after = sampleJava,
+            )
         var openedNode: SummaryNode? = null
-        val diffPick = captureReportLinkContextPick(
-            project = project,
-            kind = ReportTargetKind.FILE,
-            path = "src/demo/Widget.java",
-            lines = 6..6,
-            reviewFiles = listOf(reviewFile),
-            summaryTree = null,
-            reviewDestinations = emptyMap(),
-            summaryActions = null,
-            openOnWall = null,
-            openOnCanvas = { node -> openedNode = node },
-        ).invoke()!!
+        val diffPick =
+            captureReportLinkContextPick(
+                project = project,
+                kind = ReportTargetKind.FILE,
+                path = "src/demo/Widget.java",
+                lines = 6..6,
+                reviewFiles = listOf(reviewFile),
+                summaryTree = null,
+                reviewDestinations = emptyMap(),
+                summaryActions = null,
+                openOnWall = null,
+                openOnCanvas = { node -> openedNode = node },
+            ).invoke()!!
         assertEquals(0, diffPick.defaultIndex)
         assertEquals(ContextScopeKind.LINE, diffPick.candidates[diffPick.defaultIndex].kind)
         val callback = diffPick.data[ContextKeys.OPEN_ON_CANVAS]
@@ -782,6 +926,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
         pane.doLayout()
         val doc = pane.document as HTMLDocument
         val result = mutableListOf<Pair<String, Int>>()
+
         fun visit(view: View) {
             if (view is GlyphView) {
                 val text = doc.getText(view.startOffset, view.endOffset - view.startOffset).trim()
@@ -793,8 +938,14 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
         return result
     }
 
-    private fun descendants(container: Container): List<java.awt.Component> = (if (container is NoteCanvas)
-        container.pageKeys.map(container::editorPage) else container.components.toList()).flatMap {
-        listOf(it) + if (it is Container) descendants(it) else emptyList()
-    }
+    private fun descendants(container: Container): List<java.awt.Component> =
+        (
+            if (container is NoteCanvas) {
+                container.pageKeys.map(container::editorPage)
+            } else {
+                container.components.toList()
+            }
+        ).flatMap {
+            listOf(it) + if (it is Container) descendants(it) else emptyList()
+        }
 }

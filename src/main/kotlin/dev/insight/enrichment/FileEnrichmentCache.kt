@@ -22,7 +22,9 @@ import java.util.concurrent.ConcurrentHashMap
  * atomic move. Values are converted by hand instead of by reflection, so missing or null JSON fields get the
  * declared defaults (Gson would bypass Kotlin default values) and one damaged entry never discards the rest.
  */
-class FileEnrichmentCache(private val file: Path) : EnrichmentCache {
+class FileEnrichmentCache(
+    private val file: Path,
+) : EnrichmentCache {
     private class State {
         val nodes = ConcurrentHashMap<String, NodeAnnotation>()
         val edges = ConcurrentHashMap<String, EdgeAnnotation>()
@@ -33,6 +35,7 @@ class FileEnrichmentCache(private val file: Path) : EnrichmentCache {
     private val stateLock = Any()
     private val initialState = lazy(stateLock) { load() }
     private val state by initialState
+
     @Volatile private var dirty = false
     private val writeLock = Mutex()
 
@@ -41,17 +44,31 @@ class FileEnrichmentCache(private val file: Path) : EnrichmentCache {
     }
 
     override fun node(key: String) = state.nodes[key]
-    override fun putNode(key: String, value: NodeAnnotation) = synchronized(stateLock) {
+
+    override fun putNode(
+        key: String,
+        value: NodeAnnotation,
+    ) = synchronized(stateLock) {
         state.nodes[key] = value
         dirty = true
     }
+
     override fun edge(key: String) = state.edges[key]
-    override fun putEdge(key: String, value: EdgeAnnotation) = synchronized(stateLock) {
+
+    override fun putEdge(
+        key: String,
+        value: EdgeAnnotation,
+    ) = synchronized(stateLock) {
         state.edges[key] = value
         dirty = true
     }
+
     override fun text(key: String) = state.texts[key]
-    override fun putText(key: String, value: String) = synchronized(stateLock) {
+
+    override fun putText(
+        key: String,
+        value: String,
+    ) = synchronized(stateLock) {
         state.texts[key] = value
         dirty = true
     }
@@ -59,30 +76,32 @@ class FileEnrichmentCache(private val file: Path) : EnrichmentCache {
     override suspend fun flush() = writeLock.withLock { writeIfDirty() }
 
     /** Clears all cached judgments from memory (if loaded) and deletes the backing file. */
-    suspend fun clear() = withContext(Dispatchers.IO) {
-        writeLock.withLock {
-            synchronized(stateLock) {
-                Files.deleteIfExists(file)
-                if (initialState.isInitialized()) {
-                    state.nodes.clear()
-                    state.edges.clear()
-                    state.texts.clear()
+    suspend fun clear() =
+        withContext(Dispatchers.IO) {
+            writeLock.withLock {
+                synchronized(stateLock) {
+                    Files.deleteIfExists(file)
+                    if (initialState.isInitialized()) {
+                        state.nodes.clear()
+                        state.edges.clear()
+                        state.texts.clear()
+                    }
+                    dirty = false
                 }
-                dirty = false
             }
         }
-    }
 
     private suspend fun writeIfDirty() {
         if (!dirty) return
         dirty = false
         val current = state
-        val root = JsonObject().apply {
-            addProperty("version", VERSION)
-            add("nodes", JsonObject().also { o -> current.nodes.forEach { (k, v) -> o.add(k, nodeJson(v)) } })
-            add("edges", JsonObject().also { o -> current.edges.forEach { (k, v) -> o.add(k, edgeJson(v)) } })
-            add("texts", JsonObject().also { o -> current.texts.forEach { (k, v) -> o.addProperty(k, v) } })
-        }
+        val root =
+            JsonObject().apply {
+                addProperty("version", VERSION)
+                add("nodes", JsonObject().also { o -> current.nodes.forEach { (k, v) -> o.add(k, nodeJson(v)) } })
+                add("edges", JsonObject().also { o -> current.edges.forEach { (k, v) -> o.add(k, edgeJson(v)) } })
+                add("texts", JsonObject().also { o -> current.texts.forEach { (k, v) -> o.addProperty(k, v) } })
+            }
         try {
             val json = GSON.toJson(root)
             withContext(Dispatchers.IO) { write(json) }
@@ -120,7 +139,12 @@ class FileEnrichmentCache(private val file: Path) : EnrichmentCache {
                 LOG.info("Ignoring enrichment cache $file with format version ${root["version"]}")
                 return loaded
             }
-            fun <T> read(name: String, parse: (JsonElement) -> T?, into: MutableMap<String, T>) {
+
+            fun <T> read(
+                name: String,
+                parse: (JsonElement) -> T?,
+                into: MutableMap<String, T>,
+            ) {
                 for ((key, value) in root.getAsJsonObject(name).entrySet()) {
                     try {
                         parse(value)?.let { into[key] = it }
@@ -139,28 +163,38 @@ class FileEnrichmentCache(private val file: Path) : EnrichmentCache {
         return loaded
     }
 
-    private fun nodeJson(node: NodeAnnotation) = JsonObject().apply {
-        add("concerns", JsonObject().also { o -> node.concerns.forEach { (k, v) -> o.addProperty(k, finite(v)) } })
-        node.phase?.let { add("phase", choiceJson(it)) }
-        node.layer?.let { add("layer", choiceJson(it)) }
-        node.importance?.let { add("importance", JsonObject().apply {
-            addProperty("score", finite(it.score)); addProperty("max", it.max); addProperty("confidence", finite(it.confidence))
-        }) }
-        node.entryPoint?.let { addProperty("entryPoint", finite(it)) }
-        node.utility?.let { addProperty("utility", finite(it)) }
-        node.domain?.let { add("domain", choiceJson(it)) }
-    }
+    private fun nodeJson(node: NodeAnnotation) =
+        JsonObject().apply {
+            add("concerns", JsonObject().also { o -> node.concerns.forEach { (k, v) -> o.addProperty(k, finite(v)) } })
+            node.phase?.let { add("phase", choiceJson(it)) }
+            node.layer?.let { add("layer", choiceJson(it)) }
+            node.importance?.let {
+                add(
+                    "importance",
+                    JsonObject().apply {
+                        addProperty("score", finite(it.score))
+                        addProperty("max", it.max)
+                        addProperty("confidence", finite(it.confidence))
+                    },
+                )
+            }
+            node.entryPoint?.let { addProperty("entryPoint", finite(it)) }
+            node.utility?.let { addProperty("utility", finite(it)) }
+            node.domain?.let { add("domain", choiceJson(it)) }
+        }
 
-    private fun choiceJson(value: ChoiceValue) = JsonObject().apply {
-        addProperty("choice", value.choice)
-        add("probabilities", JsonObject().also { o -> value.probabilities.forEach { (k, v) -> o.addProperty(k, finite(v)) } })
-        addProperty("confidence", finite(value.confidence))
-    }
+    private fun choiceJson(value: ChoiceValue) =
+        JsonObject().apply {
+            addProperty("choice", value.choice)
+            add("probabilities", JsonObject().also { o -> value.probabilities.forEach { (k, v) -> o.addProperty(k, finite(v)) } })
+            addProperty("confidence", finite(value.confidence))
+        }
 
-    private fun edgeJson(edge: EdgeAnnotation) = JsonObject().apply {
-        addProperty("errorPath", finite(edge.errorPath))
-        addProperty("continuesOperation", finite(edge.continuesOperation))
-    }
+    private fun edgeJson(edge: EdgeAnnotation) =
+        JsonObject().apply {
+            addProperty("errorPath", finite(edge.errorPath))
+            addProperty("continuesOperation", finite(edge.continuesOperation))
+        }
 
     private fun nodeValue(element: JsonElement): NodeAnnotation {
         val o = element.asJsonObject
@@ -168,14 +202,23 @@ class FileEnrichmentCache(private val file: Path) : EnrichmentCache {
             concerns = o.obj("concerns")?.let(::doubles).orEmpty(),
             phase = o.obj("phase")?.let(::choice),
             layer = o.obj("layer")?.let(::choice),
-            importance = o.obj("importance")?.let { ScoreValue(it.double("score") ?: 0.0, it["max"].asInt, it.double("confidence") ?: 0.0) },
+            importance =
+                o
+                    .obj(
+                        "importance",
+                    )?.let { ScoreValue(it.double("score") ?: 0.0, it["max"].asInt, it.double("confidence") ?: 0.0) },
             entryPoint = o.double("entryPoint"),
             utility = o.double("utility"),
             domain = o.obj("domain")?.let(::choice),
         )
     }
 
-    private fun choice(o: JsonObject) = ChoiceValue(o["choice"].asString, o.obj("probabilities")?.let(::doubles).orEmpty(), o.double("confidence") ?: 0.0)
+    private fun choice(o: JsonObject) =
+        ChoiceValue(
+            o["choice"].asString,
+            o.obj("probabilities")?.let(::doubles).orEmpty(),
+            o.double("confidence") ?: 0.0,
+        )
 
     private fun edgeValue(element: JsonElement): EdgeAnnotation {
         val o = element.asJsonObject
@@ -186,6 +229,7 @@ class FileEnrichmentCache(private val file: Path) : EnrichmentCache {
         o.entrySet().filter { !it.value.isJsonNull }.associate { it.key to it.value.asDouble }
 
     private fun JsonObject.obj(name: String): JsonObject? = get(name)?.takeIf { it.isJsonObject }?.asJsonObject
+
     private fun JsonObject.double(name: String): Double? = get(name)?.takeIf { it !is JsonNull && it.isJsonPrimitive }?.asDouble
 
     /** JSON has no NaN or infinity. */

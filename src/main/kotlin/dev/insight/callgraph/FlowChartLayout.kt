@@ -45,42 +45,106 @@ data class FlowMetrics(
 /** Text sizes, measured by the canvas with its fonts. */
 interface FlowMeasure {
     /** Height of a step's card text at [width]. */
-    fun card(step: FlowStep, width: Int): Int
+    fun card(
+        step: FlowStep,
+        width: Int,
+    ): Int
+
     /** Distance from the top of a card to the middle of its first line, where the dot sits. */
     fun firstLine(): Int
+
     /** Width of one line of small text such as a pill label. */
     fun text(text: String): Int
+
     fun line(): Int
-    fun banner(lane: FlowLane, width: Int): Int
+
+    fun banner(
+        lane: FlowLane,
+        width: Int,
+    ): Int
 }
 
 enum class FlowLineStyle { NORMAL, OTHERWISE, ERROR }
+
 /** [EXIT]: a branch leaving the function by `return`; [THROW]: by `throw` or `raise`. */
 enum class FlowPillStyle { SUBFLOW, LOOP, CASE, OTHERWISE, ERROR, END, EXIT, THROW }
 
 sealed interface FlowShape
-data class FlowSegment(val from: Point, val to: Point, val style: FlowLineStyle = FlowLineStyle.NORMAL) : FlowShape
-data class FlowDot(val center: Point, val step: FlowStep) : FlowShape
+
+data class FlowSegment(
+    val from: Point,
+    val to: Point,
+    val style: FlowLineStyle = FlowLineStyle.NORMAL,
+) : FlowShape
+
+data class FlowDot(
+    val center: Point,
+    val step: FlowStep,
+) : FlowShape
+
 /** A card left of the spine has its text aligned towards the spine. */
-data class FlowCardBox(val step: FlowStep, val bounds: Rectangle, val leftOfSpine: Boolean, val dot: Point) : FlowShape
-data class FlowRegionBox(val region: FlowRegion, val bounds: Rectangle, val leftOfSpine: Boolean, val dot: Point) : FlowShape
+data class FlowCardBox(
+    val step: FlowStep,
+    val bounds: Rectangle,
+    val leftOfSpine: Boolean,
+    val dot: Point,
+) : FlowShape
+
+data class FlowRegionBox(
+    val region: FlowRegion,
+    val bounds: Rectangle,
+    val leftOfSpine: Boolean,
+    val dot: Point,
+) : FlowShape
+
 /** [toggle] is the function whose calls (or, with [callers], whose direct callers) the pill shows or hides. */
-data class FlowPill(val bounds: Rectangle, val text: String, val style: FlowPillStyle, val toggle: Int? = null,
-    val callers: Boolean = false, val tooltip: String? = null, val regionKey: String? = null) : FlowShape
-data class FlowDecisionBox(val bounds: Rectangle, val decision: FlowDecision) : FlowShape
-data class FlowFrame(val bounds: Rectangle, val loop: Boolean) : FlowShape
-data class FlowRefBox(val bounds: Rectangle, val ref: FlowRef, val dot: Point) : FlowShape
-data class FlowBanner(val bounds: Rectangle, val lane: FlowLane) : FlowShape
+data class FlowPill(
+    val bounds: Rectangle,
+    val text: String,
+    val style: FlowPillStyle,
+    val toggle: Int? = null,
+    val callers: Boolean = false,
+    val tooltip: String? = null,
+    val regionKey: String? = null,
+) : FlowShape
+
+data class FlowDecisionBox(
+    val bounds: Rectangle,
+    val decision: FlowDecision,
+) : FlowShape
+
+data class FlowFrame(
+    val bounds: Rectangle,
+    val loop: Boolean,
+) : FlowShape
+
+data class FlowRefBox(
+    val bounds: Rectangle,
+    val ref: FlowRef,
+    val dot: Point,
+) : FlowShape
+
+data class FlowBanner(
+    val bounds: Rectangle,
+    val lane: FlowLane,
+) : FlowShape
 
 /** Semantic provenance for any rendered element, including visual connectors. */
 data class FlowChatTarget(
-    val kind: String, val owner: Int?, val nodes: List<Int> = emptyList(),
-    val label: String? = null, val region: FlowRegionEvidence? = null,
+    val kind: String,
+    val owner: Int?,
+    val nodes: List<Int> = emptyList(),
+    val label: String? = null,
+    val region: FlowRegionEvidence? = null,
 )
 
 /** [shapes] are in painting order: frames, lines, then everything drawn over them. [lanes]: x extents of the columns. */
-data class FlowGeometry(val size: Dimension, val shapes: List<FlowShape>,
-    val chatTargets: Map<FlowShape, FlowChatTarget> = emptyMap(), val lanes: List<IntRange> = emptyList()) {
+data class FlowGeometry(
+    val size: Dimension,
+    val shapes: List<FlowShape>,
+    val chatTargets: Map<FlowShape, FlowChatTarget> = emptyMap(),
+    val lanes: List<IntRange> = emptyList(),
+) {
     /** Cards by function. */
     val cards: Map<Int, FlowCardBox> by lazy { shapes.filterIsInstance<FlowCardBox>().associateBy { it.step.node } }
 }
@@ -93,9 +157,16 @@ data class FlowGeometry(val size: Dimension, val shapes: List<FlowShape>,
  * side by side, which join again below it; a branch that leaves the function stops at its exit pill instead, and the
  * spine runs on through the branches that continue, so a guard clause reads as a side exit off a straight path.
  */
-fun layoutFlowChart(chart: FlowChart, metrics: FlowMetrics, measure: FlowMeasure): FlowGeometry = FlowLayouter(metrics, measure).layout(chart)
+fun layoutFlowChart(
+    chart: FlowChart,
+    metrics: FlowMetrics,
+    measure: FlowMeasure,
+): FlowGeometry = FlowLayouter(metrics, measure).layout(chart)
 
-private class FlowLayouter(private val m: FlowMetrics, private val measure: FlowMeasure) {
+private class FlowLayouter(
+    private val m: FlowMetrics,
+    private val measure: FlowMeasure,
+) {
     /** Whether the next card on an alternating spine goes left. */
     private var nextLeft = true
     private val back = mutableListOf<FlowShape>()
@@ -104,24 +175,43 @@ private class FlowLayouter(private val m: FlowMetrics, private val measure: Flow
     private val chatTargets = java.util.IdentityHashMap<FlowShape, FlowChatTarget>()
 
     /** Nested blocks retain their more specific provenance; a parent owns the remaining connectors. */
-    private fun scoped(block: Block, target: FlowChatTarget): Block = object : Block(block.left, block.right, block.height, block.open) {
-        init { this.target = target }
-        override fun place(x: Int, y: Int) {
-            val counts = listOf(back.size, lines.size, front.size)
-            block.place(x, y)
-            listOf(back, lines, front).forEachIndexed { index, shapes ->
-                for (i in counts[index] until shapes.size) chatTargets.putIfAbsent(shapes[i], target)
+    private fun scoped(
+        block: Block,
+        target: FlowChatTarget,
+    ): Block =
+        object : Block(block.left, block.right, block.height, block.open) {
+            init {
+                this.target = target
+            }
+
+            override fun place(
+                x: Int,
+                y: Int,
+            ) {
+                val counts = listOf(back.size, lines.size, front.size)
+                block.place(x, y)
+                listOf(back, lines, front).forEachIndexed { index, shapes ->
+                    for (i in counts[index] until shapes.size) chatTargets.putIfAbsent(shapes[i], target)
+                }
             }
         }
-    }
 
     /**
      * Extents left and right of the spine, height, and how to place it with the spine at x and the top at y. The flow
      * goes on below an [open] block; a closed one ends in an exit.
      */
-    private abstract class Block(val left: Int, val right: Int, val height: Int, val open: Boolean = true) {
+    private abstract class Block(
+        val left: Int,
+        val right: Int,
+        val height: Int,
+        val open: Boolean = true,
+    ) {
         var target: FlowChatTarget? = null
-        abstract fun place(x: Int, y: Int)
+
+        abstract fun place(
+            x: Int,
+            y: Int,
+        )
     }
 
     fun layout(chart: FlowChart): FlowGeometry {
@@ -147,7 +237,14 @@ private class FlowLayouter(private val m: FlowMetrics, private val measure: Flow
         return FlowGeometry(Dimension(x - m.laneGap + m.margin, bottom + m.margin), back + lines + front, chatTargets, lanes)
     }
 
-    private fun line(x1: Int, y1: Int, x2: Int, y2: Int, style: FlowLineStyle = FlowLineStyle.NORMAL, target: FlowChatTarget? = null) {
+    private fun line(
+        x1: Int,
+        y1: Int,
+        x2: Int,
+        y2: Int,
+        style: FlowLineStyle = FlowLineStyle.NORMAL,
+        target: FlowChatTarget? = null,
+    ) {
         if (x1 != x2 || y1 != y2) {
             val segment = FlowSegment(Point(x1, y1), Point(x2, y2), style)
             lines += segment
@@ -156,76 +253,132 @@ private class FlowLayouter(private val m: FlowMetrics, private val measure: Flow
     }
 
     /** Blocks of [items] inside the calls of [parent] (null at the top of a column). */
-    private fun blocks(items: List<FlowItem>, alternate: Boolean, parent: Int?): List<Block> = items.flatMap { item ->
-        val target = when (item) {
-            is FlowStep -> FlowChatTarget("function", item.node, listOf(item.node), item.card.title)
-            is FlowRef -> FlowChatTarget("reference", parent, listOf(item.node), item.title)
-            is FlowRegion -> FlowChatTarget("region", item.plan.evidence.owner,
-                item.plan.evidence.sites.map { it.callee }.distinct(), item.plan.title, item.plan.evidence)
-            is FlowDecision -> FlowChatTarget("decision", parent, label = item.question)
-            is FlowLoop -> FlowChatTarget("loop", parent, label = item.label)
-            is FlowExit -> FlowChatTarget("exit", parent, label = item.text)
+    private fun blocks(
+        items: List<FlowItem>,
+        alternate: Boolean,
+        parent: Int?,
+    ): List<Block> =
+        items.flatMap { item ->
+            val target =
+                when (item) {
+                    is FlowStep -> FlowChatTarget("function", item.node, listOf(item.node), item.card.title)
+                    is FlowRef -> FlowChatTarget("reference", parent, listOf(item.node), item.title)
+                    is FlowRegion ->
+                        FlowChatTarget(
+                            "region",
+                            item.plan.evidence.owner,
+                            item.plan.evidence.sites
+                                .map { it.callee }
+                                .distinct(),
+                            item.plan.title,
+                            item.plan.evidence,
+                        )
+                    is FlowDecision -> FlowChatTarget("decision", parent, label = item.question)
+                    is FlowLoop -> FlowChatTarget("loop", parent, label = item.label)
+                    is FlowExit -> FlowChatTarget("exit", parent, label = item.text)
+                }
+            val result =
+                when (item) {
+                    is FlowStep -> listOfNotNull(callers(item, parent), step(item, alternate), subflow(item, alternate))
+                    is FlowRef -> listOf(ref(item))
+                    is FlowExit -> listOf(exit(item))
+                    is FlowDecision -> listOf(decision(item, parent))
+                    is FlowLoop ->
+                        listOf(
+                            frame("↻ " + item.label, blocks(item.items, alternate, parent), FlowPillStyle.LOOP, null, loop = true),
+                        )
+                    is FlowRegion ->
+                        listOfNotNull(
+                            region(item, alternate),
+                            if (item.expanded) {
+                                frame(
+                                    "▾ ${item.plan.title}",
+                                    blocks(item.items, alternate, parent),
+                                    FlowPillStyle.SUBFLOW,
+                                    null,
+                                    loop = false,
+                                    regionKey = item.plan.evidence.key,
+                                )
+                            } else {
+                                null
+                            },
+                        )
+                }
+            result.map { scoped(it, target) }
         }
-        val result = when (item) {
-            is FlowStep -> listOfNotNull(callers(item, parent), step(item, alternate), subflow(item, alternate))
-            is FlowRef -> listOf(ref(item))
-            is FlowExit -> listOf(exit(item))
-            is FlowDecision -> listOf(decision(item, parent))
-            is FlowLoop -> listOf(frame("↻ " + item.label, blocks(item.items, alternate, parent), FlowPillStyle.LOOP, null, loop = true))
-            is FlowRegion -> listOfNotNull(region(item, alternate), if (item.expanded)
-                frame("▾ ${item.plan.title}", blocks(item.items, alternate, parent), FlowPillStyle.SUBFLOW, null,
-                    loop = false, regionKey = item.plan.evidence.key) else null)
-        }
-        result.map { scoped(it, target) }
-    }
 
     /**
      * The pill showing or hiding the direct callers of [step], with the open callers above it in columns that converge
      * into the function below; they are alternatives, not consecutive calls. A closed pill is left out when the only
      * caller is [parent], whose calls the step is drawn in.
      */
-    private fun callers(step: FlowStep, parent: Int?): Block? {
+    private fun callers(
+        step: FlowStep,
+        parent: Int?,
+    ): Block? {
         val upstream = step.upstream
         if (step.callers == 0 || (upstream == null && step.callers == 1 && parent != null)) return null
-        val label = (if (upstream != null) "▾ " else "▸ ") + "${step.callers} caller${if (step.callers == 1) "" else "s"} of ${step.card.title.substringAfterLast('.')}"
+        val label =
+            (if (upstream != null) "▾ " else "▸ ") +
+                "${step.callers} caller${if (step.callers == 1) "" else "s"} of ${step.card.title.substringAfterLast('.')}"
         val width = pillWidth(label)
-        val toggle = object : Block(width / 2, width - width / 2, m.pillHeight) {
-            override fun place(x: Int, y: Int) {
-                line(x, y, x, y + height)
-                front += FlowPill(pillAt(x, y, width), label, FlowPillStyle.SUBFLOW, step.node, callers = true)
+        val toggle =
+            object : Block(width / 2, width - width / 2, m.pillHeight) {
+                override fun place(
+                    x: Int,
+                    y: Int,
+                ) {
+                    line(x, y, x, y + height)
+                    front += FlowPill(pillAt(x, y, width), label, FlowPillStyle.SUBFLOW, step.node, callers = true)
+                }
             }
-        }
         if (upstream.isNullOrEmpty()) return toggle
         val columns = upstream.map { caller -> sequence(blocks(listOf(caller), alternate = false, parent = null)) }
         var cursor = 0
-        val centres = columns.map { column ->
-            val centre = cursor + column.left
-            cursor += column.left + column.right + m.branchGap
-            centre
-        }
+        val centres =
+            columns.map { column ->
+                val centre = cursor + column.left
+                cursor += column.left + column.right + m.branchGap
+                centre
+            }
         val spine = (centres.first() + centres.last()) / 2
         val total = cursor - m.branchGap
         val contentHeight = columns.maxOf { it.height }
         val height = contentHeight + m.gap
-        val above = object : Block(spine, total - spine, height) {
-            override fun place(x: Int, y: Int) {
-                val xs = centres.map { x - spine + it }
-                val merge = y + height
-                columns.forEachIndexed { index, column ->
-                    // Keep immediate callers level even when their upstream paths have different depths.
-                    column.place(xs[index], y + contentHeight - column.height)
-                    line(xs[index], y + contentHeight, xs[index], merge)
+        val above =
+            object : Block(spine, total - spine, height) {
+                override fun place(
+                    x: Int,
+                    y: Int,
+                ) {
+                    val xs = centres.map { x - spine + it }
+                    val merge = y + height
+                    columns.forEachIndexed { index, column ->
+                        // Keep immediate callers level even when their upstream paths have different depths.
+                        column.place(xs[index], y + contentHeight - column.height)
+                        line(xs[index], y + contentHeight, xs[index], merge)
+                    }
+                    line(xs.first(), merge, xs.last(), merge)
                 }
-                line(xs.first(), merge, xs.last(), merge)
             }
-        }
         return sequence(listOf(above, toggle))
     }
 
-    private fun sequence(blocks: List<Block>, style: FlowLineStyle = FlowLineStyle.NORMAL): Block {
+    private fun sequence(
+        blocks: List<Block>,
+        style: FlowLineStyle = FlowLineStyle.NORMAL,
+    ): Block {
         val height = blocks.sumOf { it.height } + m.gap * (blocks.size - 1).coerceAtLeast(0)
-        return object : Block(blocks.maxOfOrNull { it.left } ?: 0, blocks.maxOfOrNull { it.right } ?: 0, height, blocks.lastOrNull()?.open ?: true) {
-            override fun place(x: Int, y: Int) {
+        return object : Block(
+            blocks.maxOfOrNull { it.left } ?: 0,
+            blocks.maxOfOrNull { it.right } ?: 0,
+            height,
+            blocks.lastOrNull()?.open ?: true,
+        ) {
+            override fun place(
+                x: Int,
+                y: Int,
+            ) {
                 var top = y
                 blocks.forEachIndexed { index, block ->
                     block.place(x, top)
@@ -237,37 +390,54 @@ private class FlowLayouter(private val m: FlowMetrics, private val measure: Flow
         }
     }
 
-    private fun step(step: FlowStep, alternate: Boolean, region: FlowRegion? = null): Block {
+    private fun step(
+        step: FlowStep,
+        alternate: Boolean,
+        region: FlowRegion? = null,
+    ): Block {
         val left = alternate && nextLeft
         if (alternate) nextLeft = !nextLeft
         val textHeight = measure.card(step, m.cardWidth)
         val height = maxOf(textHeight, measure.firstLine() + m.dotRadius)
         val wide = m.gutter + m.cardWidth
         return object : Block(if (left) wide else m.dotRadius, if (left) m.dotRadius else wide, height) {
-            override fun place(x: Int, y: Int) {
+            override fun place(
+                x: Int,
+                y: Int,
+            ) {
                 val dot = Point(x, y + measure.firstLine())
                 line(x, y, x, y + height)
                 val bounds = Rectangle(if (left) x - wide else x + m.gutter, y, m.cardWidth, textHeight)
                 if (region == null) {
                     front += FlowDot(dot, step)
                     front += FlowCardBox(step, bounds, left, dot)
-                } else front += FlowRegionBox(region, bounds, left, dot)
+                } else {
+                    front += FlowRegionBox(region, bounds, left, dot)
+                }
             }
         }
     }
 
-    private fun region(region: FlowRegion, alternate: Boolean): Block =
-        step(region.presentation(), alternate, region)
+    private fun region(
+        region: FlowRegion,
+        alternate: Boolean,
+    ): Block = step(region.presentation(), alternate, region)
 
     /** The calls of [step] in a frame headed by a pill that hides them, or just a pill showing them while closed. */
-    private fun subflow(step: FlowStep, alternate: Boolean): Block? {
+    private fun subflow(
+        step: FlowStep,
+        alternate: Boolean,
+    ): Block? {
         if (step.calls == 0) return null
         val name = step.card.title.substringAfterLast('.')
         if (step.items.isEmpty()) {
             val text = "▸ inside $name · ${step.calls} call${if (step.calls == 1) "" else "s"}"
             val width = pillWidth(text)
             return object : Block(width / 2, width - width / 2, m.pillHeight) {
-                override fun place(x: Int, y: Int) {
+                override fun place(
+                    x: Int,
+                    y: Int,
+                ) {
                     line(x, y, x, y + height)
                     front += FlowPill(pillAt(x, y, width), text, FlowPillStyle.SUBFLOW, step.node)
                 }
@@ -279,21 +449,34 @@ private class FlowLayouter(private val m: FlowMetrics, private val measure: Flow
     private fun pillWidth(text: String) = measure.text(text) + m.pillPadding * 2
 
     /** A pill centred on the spine at x with its top at y. */
-    private fun pillAt(x: Int, y: Int, width: Int) = Rectangle(x - width / 2, y, width, m.pillHeight)
+    private fun pillAt(
+        x: Int,
+        y: Int,
+        width: Int,
+    ) = Rectangle(x - width / 2, y, width, m.pillHeight)
 
     /**
      * Content in a rounded frame whose top edge carries a pill on the spine. The flow goes on below the frame even when
      * its content ends in an exit: that leaves the function called, not the one framing it, and a loop may not run at all.
      */
-    private fun frame(text: String, content: List<Block>, style: FlowPillStyle, toggle: Int?, loop: Boolean,
-        regionKey: String? = null): Block {
+    private fun frame(
+        text: String,
+        content: List<Block>,
+        style: FlowPillStyle,
+        toggle: Int?,
+        loop: Boolean,
+        regionKey: String? = null,
+    ): Block {
         val pillWidth = pillWidth(text)
         val inner = sequence(content)
         val left = maxOf(inner.left, pillWidth / 2) + m.framePadding
         val right = maxOf(inner.right, pillWidth - pillWidth / 2) + m.framePadding
         val height = m.pillHeight + m.gap + inner.height + m.framePadding
         return object : Block(left, right, height) {
-            override fun place(x: Int, y: Int) {
+            override fun place(
+                x: Int,
+                y: Int,
+            ) {
                 back += FlowFrame(Rectangle(x - left, y + m.pillHeight / 2, left + right, height - m.pillHeight / 2), loop)
                 line(x, y, x, y + m.pillHeight + m.gap)
                 front += FlowPill(pillAt(x, y, pillWidth), text, style, toggle, regionKey = regionKey)
@@ -308,7 +491,10 @@ private class FlowLayouter(private val m: FlowMetrics, private val measure: Flow
         val width = measure.text(text)
         val height = measure.line()
         return object : Block(m.dotRadius, m.gutter + width, height) {
-            override fun place(x: Int, y: Int) {
+            override fun place(
+                x: Int,
+                y: Int,
+            ) {
                 line(x, y, x, y + height)
                 val dot = Point(x, y + height / 2)
                 front += FlowRefBox(Rectangle(x + m.gutter, y, width, height), ref, dot)
@@ -321,35 +507,58 @@ private class FlowLayouter(private val m: FlowMetrics, private val measure: Flow
         val width = pillWidth(exit.keyword)
         val style = if (exit.keyword == "return") FlowPillStyle.EXIT else FlowPillStyle.THROW
         return object : Block(width / 2, width - width / 2, m.pillHeight, open = false) {
-            override fun place(x: Int, y: Int) { front += FlowPill(pillAt(x, y, width), exit.keyword, style, tooltip = exit.text) }
+            override fun place(
+                x: Int,
+                y: Int,
+            ) {
+                front += FlowPill(pillAt(x, y, width), exit.keyword, style, tooltip = exit.text)
+            }
         }
     }
 
     private fun end(): Block {
         val width = pillWidth("End")
         return object : Block(width / 2, width - width / 2, m.pillHeight) {
-            override fun place(x: Int, y: Int) { front += FlowPill(pillAt(x, y, width), "End", FlowPillStyle.END) }
+            override fun place(
+                x: Int,
+                y: Int,
+            ) {
+                front += FlowPill(pillAt(x, y, width), "End", FlowPillStyle.END)
+            }
         }
     }
 
-    private fun decision(decision: FlowDecision, parent: Int?): Block {
+    private fun decision(
+        decision: FlowDecision,
+        parent: Int?,
+    ): Block {
         val shapeWidth = (measure.text(decision.question) + m.pillPadding * 2 + m.decisionHeight).coerceAtMost(m.decisionMaxWidth)
-        class Column(val branch: FlowBranch, val pillWidth: Int, val content: Block?) {
-            val style = when (branch.kind) {
-                BranchKind.CASE -> FlowLineStyle.NORMAL
-                BranchKind.OTHERWISE -> FlowLineStyle.OTHERWISE
-                BranchKind.ERROR -> FlowLineStyle.ERROR
-            }
+
+        class Column(
+            val branch: FlowBranch,
+            val pillWidth: Int,
+            val content: Block?,
+        ) {
+            val style =
+                when (branch.kind) {
+                    BranchKind.CASE -> FlowLineStyle.NORMAL
+                    BranchKind.OTHERWISE -> FlowLineStyle.OTHERWISE
+                    BranchKind.ERROR -> FlowLineStyle.ERROR
+                }
             val left = maxOf(pillWidth / 2, content?.left ?: 0)
             val right = maxOf(pillWidth - pillWidth / 2, content?.right ?: 0)
             val height = m.pillHeight + (content?.let { m.gap + it.height } ?: m.emptyBranch)
         }
         // Branches never alternate: their cards sit right of the branch line.
-        val columns = decision.branches.map { branch ->
-            val label = ControlText.clip(branch.label).ifEmpty { "…" }
-            Column(branch.copy(label = label), pillWidth(label),
-                branch.items.takeIf { it.isNotEmpty() }?.let { sequence(blocks(it, alternate = false, parent), FlowLineStyle.NORMAL) })
-        }
+        val columns =
+            decision.branches.map { branch ->
+                val label = ControlText.clip(branch.label).ifEmpty { "…" }
+                Column(
+                    branch.copy(label = label),
+                    pillWidth(label),
+                    branch.items.takeIf { it.isNotEmpty() }?.let { sequence(blocks(it, alternate = false, parent), FlowLineStyle.NORMAL) },
+                )
+            }
         val centres = mutableListOf<Int>()
         var cursor = 0
         columns.forEach { column ->
@@ -369,7 +578,10 @@ private class FlowLayouter(private val m: FlowMetrics, private val measure: Flow
         val merge = columnTop + columnsHeight + m.gap
         val height = merge + m.gap
         return object : Block(left, right, height, open = going.isNotEmpty()) {
-            override fun place(x: Int, y: Int) {
+            override fun place(
+                x: Int,
+                y: Int,
+            ) {
                 front += FlowDecisionBox(Rectangle(x - shapeWidth / 2, y, shapeWidth, m.decisionHeight), decision)
                 line(x, y + m.decisionHeight, x, y + bar)
                 val xs = centres.map { x - spine + it }
@@ -379,11 +591,16 @@ private class FlowLayouter(private val m: FlowMetrics, private val measure: Flow
                     val cx = xs[index]
                     val top = y + columnTop
                     val label = column.branch.label
-                    front += FlowPill(pillAt(cx, top, column.pillWidth), label, when (column.branch.kind) {
-                        BranchKind.CASE -> FlowPillStyle.CASE
-                        BranchKind.OTHERWISE -> FlowPillStyle.OTHERWISE
-                        BranchKind.ERROR -> FlowPillStyle.ERROR
-                    })
+                    front +=
+                        FlowPill(
+                            pillAt(cx, top, column.pillWidth),
+                            label,
+                            when (column.branch.kind) {
+                                BranchKind.CASE -> FlowPillStyle.CASE
+                                BranchKind.OTHERWISE -> FlowPillStyle.OTHERWISE
+                                BranchKind.ERROR -> FlowPillStyle.ERROR
+                            },
+                        )
                     val content = column.content
                     // Past a side exit the path that goes on is the main one, even through an `else`.
                     val style = if (going.size < columns.size && index in going) FlowLineStyle.NORMAL else column.style

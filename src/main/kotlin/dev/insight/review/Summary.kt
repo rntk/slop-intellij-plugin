@@ -12,7 +12,9 @@ private val LOG = logger<Summary>()
  * from, so every part of a summary links to the summaries below it, and a file's summary to its lines, without any matching
  * afterwards. A segment without sources only connects the others.
  */
-data class Summary(val segments: List<SummarySegment>) {
+data class Summary(
+    val segments: List<SummarySegment>,
+) {
     val text: String = segments.joinToString("") { it.text }
 
     /** The character range of each segment in [text], in order. */
@@ -22,49 +24,72 @@ data class Summary(val segments: List<SummarySegment>) {
     }
 
     /** The segment holding the character at [offset], or the one ending there. */
-    fun segmentAt(offset: Int): Int? = ranges.indexOfFirst { offset in it }.takeIf { it >= 0 }
-        ?: ranges.indexOfLast { it.last + 1 == offset }.takeIf { it >= 0 }
+    fun segmentAt(offset: Int): Int? =
+        ranges.indexOfFirst { offset in it }.takeIf { it >= 0 }
+            ?: ranges.indexOfLast { it.last + 1 == offset }.takeIf { it >= 0 }
 
     /** The segments a parent can cite: those with sources, or every one when nothing in the summary cites anything. */
-    val claims: List<Int> get() = segments.indices.filter { segments[it].sources.isNotEmpty() }
-        .ifEmpty { segments.indices.filter { segments[it].text.any(Char::isLetterOrDigit) } }
+    val claims: List<Int> get() =
+        segments.indices
+            .filter { segments[it].sources.isNotEmpty() }
+            .ifEmpty { segments.indices.filter { segments[it].text.any(Char::isLetterOrDigit) } }
 
     /** The same prose written by a parent whose children have identical text and claim positions. */
     fun relay(childCount: Int = 1): Summary {
         val claims = claims.toSet()
-        return Summary(segments.mapIndexed { index, segment ->
-            SummarySegment(segment.text, if (index in claims) (0 until childCount).map { SummarySource.Claim(it, index) } else emptyList())
-        })
+        return Summary(
+            segments.mapIndexed { index, segment ->
+                SummarySegment(
+                    segment.text,
+                    if (index in
+                        claims
+                    ) {
+                        (0 until childCount).map { SummarySource.Claim(it, index) }
+                    } else {
+                        emptyList()
+                    },
+                )
+            },
+        )
     }
 
     /** The same prose with every source dropped, for text placed where its sources do not exist. */
     fun unlinked(): Summary = Summary(segments.map { SummarySegment(it.text) })
 
     /** Compact JSON for the review cache: `[["text",["2.1","12-18"]],…]` with 0-based claims and 1-based rows. */
-    fun encode(): String = JsonArray().apply {
-        segments.forEach { segment ->
-            add(JsonArray().apply {
-                add(segment.text)
-                add(JsonArray().apply { segment.sources.forEach { add(it.encode()) } })
-            })
-        }
-    }.toString()
+    fun encode(): String =
+        JsonArray()
+            .apply {
+                segments.forEach { segment ->
+                    add(
+                        JsonArray().apply {
+                            add(segment.text)
+                            add(JsonArray().apply { segment.sources.forEach { add(it.encode()) } })
+                        },
+                    )
+                }
+            }.toString()
 
     companion object {
         /** Text with no sources, as one segment. */
         fun plain(text: String): Summary = Summary(listOf(SummarySegment(text)))
 
         /** Reads [encode]'s form; null for anything else, such as text saved before summaries had segments. */
-        fun decode(value: String): Summary? = runCatching {
-            val segments = JsonParser.parseString(value).asJsonArray.map { element ->
-                val pair = element.asJsonArray
-                SummarySegment(pair[0].asString, pair[1].asJsonArray.map { SummarySource.decode(it.asString) ?: error("bad source") })
-            }
-            Summary(segments).takeIf { it.text.isNotBlank() }
-        }.onFailure {
-            if (it is kotlinx.coroutines.CancellationException || it is com.intellij.openapi.progress.ProcessCanceledException) throw it
-            LOG.debug("Saved summary is not in the segment format", it)
-        }.getOrNull()
+        fun decode(value: String): Summary? =
+            runCatching {
+                val segments =
+                    JsonParser.parseString(value).asJsonArray.map { element ->
+                        val pair = element.asJsonArray
+                        SummarySegment(
+                            pair[0].asString,
+                            pair[1].asJsonArray.map { SummarySource.decode(it.asString) ?: error("bad source") },
+                        )
+                    }
+                Summary(segments).takeIf { it.text.isNotBlank() }
+            }.onFailure {
+                if (it is kotlinx.coroutines.CancellationException || it is com.intellij.openapi.progress.ProcessCanceledException) throw it
+                LOG.debug("Saved summary is not in the segment format", it)
+            }.getOrNull()
 
         /**
          * Joins model segments into readable prose: empty segments are dropped, a missing space after a word or punctuation
@@ -76,15 +101,18 @@ data class Summary(val segments: List<SummarySegment>) {
             for (segment in segments) {
                 if (segment.text.isEmpty()) continue
                 val previous = kept.lastOrNull()?.text
-                if (previous != null && previous.endsWith('.') && segment.text.first() in ",;" && !ABBREVIATION.containsMatchIn(previous))
+                if (previous != null && previous.endsWith('.') && segment.text.first() in ",;" && !ABBREVIATION.containsMatchIn(previous)) {
                     kept[kept.lastIndex] = kept.last().copy(text = previous.dropLast(1))
+                }
                 val last = kept.lastOrNull()?.text?.lastOrNull()
                 val next = segment.text.first()
-                val space = last != null && when (last) {
-                    in ".!?" -> next.isLetter()
-                    in ",;:)" -> next.isLetterOrDigit()
-                    else -> last.isLetterOrDigit() && next.isLetterOrDigit()
-                }
+                val space =
+                    last != null &&
+                        when (last) {
+                            in ".!?" -> next.isLetter()
+                            in ",;:)" -> next.isLetterOrDigit()
+                            else -> last.isLetterOrDigit() && next.isLetterOrDigit()
+                        }
                 kept += segment.copy(text = if (space) " " + segment.text else segment.text)
             }
             while (kept.isNotEmpty() && kept.first().text.isBlank()) kept.removeAt(0)
@@ -100,13 +128,19 @@ data class Summary(val segments: List<SummarySegment>) {
     }
 }
 
-data class SummarySegment(val text: String, val sources: List<SummarySource> = emptyList())
+data class SummarySegment(
+    val text: String,
+    val sources: List<SummarySource> = emptyList(),
+)
 
 sealed interface SummarySource {
     fun encode(): String
 
     /** Segment [segment] of the summary of the node's child at position [child]; both 0-based. */
-    data class Claim(val child: Int, val segment: Int) : SummarySource {
+    data class Claim(
+        val child: Int,
+        val segment: Int,
+    ) : SummarySource {
         override fun encode() = "$child.$segment"
     }
 
@@ -114,7 +148,10 @@ sealed interface SummarySource {
      * Rows [first] to [last] (1-based, inclusive) of a leaf's evidence: the file's lines for source code, the patch's own
      * lines for a diff.
      */
-    data class Rows(val first: Int, val last: Int) : SummarySource {
+    data class Rows(
+        val first: Int,
+        val last: Int,
+    ) : SummarySource {
         override fun encode() = "$first-$last"
     }
 
@@ -145,59 +182,112 @@ internal fun retarget(
     toSummaries: ReviewSummaries? = null,
 ): Summary {
     if (fromTree === toTree && from.id == to.id) return summary
+
     fun match(child: SummaryNode) = if (child.kind == SummaryKind.CHUNK) child.key else child.files.toSet()
     val positions = to.children.withIndex().associate { (index, id) -> match(toTree[id]) to index }
     val childrenByFile = HashMap<String, MutableList<Int>>()
     to.children.forEachIndexed { index, id ->
         toTree[id].files.forEach { file -> childrenByFile.getOrPut(file) { mutableListOf() } += index }
     }
-    fun expandFrom(node: SummaryNode, source: SummarySource, depth: Int): List<Pair<SummaryNode, Int>> = when (source) {
-        is SummarySource.Rows -> emptyList()
-        is SummarySource.Claim -> {
-            val child = node.children.getOrNull(source.child)?.let(fromTree::get)
-            when {
-                child == null -> emptyList()
-                match(child) in positions || child.kind == SummaryKind.FILE -> listOf(child to source.segment)
-                fromSummaries == null || depth > fromTree.nodes.size -> emptyList()
-                else -> {
-                    val sources = fromSummaries.summary(child.id)?.segments?.getOrNull(source.segment)?.sources.orEmpty()
-                    if (sources.isEmpty()) child.files.mapNotNull { path ->
-                        fromTree.nodes.firstOrNull { it.kind == SummaryKind.FILE && it.path == path }
-                    }.flatMap { file ->
-                        fromSummaries.summary(file.id)?.claims.orEmpty().map { file to it }
-                    } else sources.flatMap { expandFrom(child, it, depth + 1) }
+
+    fun expandFrom(
+        node: SummaryNode,
+        source: SummarySource,
+        depth: Int,
+    ): List<Pair<SummaryNode, Int>> =
+        when (source) {
+            is SummarySource.Rows -> emptyList()
+            is SummarySource.Claim -> {
+                val child = node.children.getOrNull(source.child)?.let(fromTree::get)
+                when {
+                    child == null -> emptyList()
+                    match(child) in positions || child.kind == SummaryKind.FILE -> listOf(child to source.segment)
+                    fromSummaries == null || depth > fromTree.nodes.size -> emptyList()
+                    else -> {
+                        val sources =
+                            fromSummaries
+                                .summary(child.id)
+                                ?.segments
+                                ?.getOrNull(source.segment)
+                                ?.sources
+                                .orEmpty()
+                        if (sources.isEmpty()) {
+                            child.files
+                                .mapNotNull { path ->
+                                    fromTree.nodes.firstOrNull { it.kind == SummaryKind.FILE && it.path == path }
+                                }.flatMap { file ->
+                                    fromSummaries
+                                        .summary(file.id)
+                                        ?.claims
+                                        .orEmpty()
+                                        .map { file to it }
+                                }
+                        } else {
+                            sources.flatMap { expandFrom(child, it, depth + 1) }
+                        }
+                    }
                 }
             }
         }
-    }
-    fun citesInTo(node: SummaryNode, segment: Int, targetFile: String, targetSegment: Int, depth: Int): Boolean {
+
+    fun citesInTo(
+        node: SummaryNode,
+        segment: Int,
+        targetFile: String,
+        targetSegment: Int,
+        depth: Int,
+    ): Boolean {
         if (node.kind == SummaryKind.FILE) return node.path == targetFile && segment == targetSegment
         if (toSummaries == null || depth > toTree.nodes.size) return false
-        val sources = toSummaries.summary(node.id)?.segments?.getOrNull(segment)?.sources.orEmpty()
+        val sources =
+            toSummaries
+                .summary(node.id)
+                ?.segments
+                ?.getOrNull(segment)
+                ?.sources
+                .orEmpty()
         return sources.filterIsInstance<SummarySource.Claim>().any { claim ->
             val child = node.children.getOrNull(claim.child)?.let(toTree::get) ?: return@any false
             targetFile in child.files && citesInTo(child, claim.segment, targetFile, targetSegment, depth + 1)
         }
     }
-    fun mapSource(source: SummarySource): List<SummarySource> = when (source) {
-        is SummarySource.Rows -> listOf(source)
-        is SummarySource.Claim -> expandFrom(from, source, 0).flatMap { (child, segment) ->
-            val exact = positions[match(child)]
-            if (exact != null) listOf(SummarySource.Claim(exact, segment))
-            else child.files.flatMap { path -> childrenByFile[path].orEmpty() }.distinct().flatMap { childPos ->
-                val toChild = toTree[to.children[childPos]]
-                if (child.kind == SummaryKind.FILE && toChild.kind == SummaryKind.FILE) listOf(SummarySource.Claim(childPos, segment))
-                else if (toSummaries != null) {
-                    val claims = toSummaries.summary(toChild.id)?.claims.orEmpty()
-                    val citing = if (child.kind == SummaryKind.FILE) claims.filter { citesInTo(toChild, it, child.path, segment, 0) } else emptyList()
-                    citing.ifEmpty { claims }.map { SummarySource.Claim(childPos, it) }
-                } else emptyList()
-            }
+
+    fun mapSource(source: SummarySource): List<SummarySource> =
+        when (source) {
+            is SummarySource.Rows -> listOf(source)
+            is SummarySource.Claim ->
+                expandFrom(from, source, 0).flatMap { (child, segment) ->
+                    val exact = positions[match(child)]
+                    if (exact != null) {
+                        listOf(SummarySource.Claim(exact, segment))
+                    } else {
+                        child.files.flatMap { path -> childrenByFile[path].orEmpty() }.distinct().flatMap { childPos ->
+                            val toChild = toTree[to.children[childPos]]
+                            if (child.kind == SummaryKind.FILE && toChild.kind == SummaryKind.FILE) {
+                                listOf(SummarySource.Claim(childPos, segment))
+                            } else if (toSummaries != null) {
+                                val claims = toSummaries.summary(toChild.id)?.claims.orEmpty()
+                                val citing =
+                                    if (child.kind ==
+                                        SummaryKind.FILE
+                                    ) {
+                                        claims.filter { citesInTo(toChild, it, child.path, segment, 0) }
+                                    } else {
+                                        emptyList()
+                                    }
+                                citing.ifEmpty { claims }.map { SummarySource.Claim(childPos, it) }
+                            } else {
+                                emptyList()
+                            }
+                        }
+                    }
+                }
         }
-    }
-    return Summary(summary.segments.map { segment ->
-        segment.copy(sources = segment.sources.flatMap(::mapSource).distinct())
-    })
+    return Summary(
+        summary.segments.map { segment ->
+            segment.copy(sources = segment.sources.flatMap(::mapSource).distinct())
+        },
+    )
 }
 
 /**
@@ -205,22 +295,36 @@ internal fun retarget(
  * view; a claim of a skipped child is replaced by that child segment's own sources, recursively, so it reaches the kept
  * nodes or the lines beneath the skipped ones.
  */
-internal fun ReviewSummaries.flattened(id: Int, position: (SummaryNode) -> Int?): Summary? {
+internal fun ReviewSummaries.flattened(
+    id: Int,
+    position: (SummaryNode) -> Int?,
+): Summary? {
     val summary = summary(id) ?: return null
-    fun expand(node: SummaryNode, source: SummarySource, depth: Int): List<SummarySource> = when (source) {
-        is SummarySource.Rows -> listOf(source)
-        is SummarySource.Claim -> {
-            val child = node.children.getOrNull(source.child)?.let(tree::get)
-            val kept = child?.let(position)
-            when {
-                child == null -> emptyList()
-                kept != null -> listOf(SummarySource.Claim(kept, source.segment))
-                depth > tree.nodes.size -> emptyList()
-                else -> summary(child.id)?.segments?.getOrNull(source.segment)?.sources.orEmpty()
-                    .flatMap { expand(child, it, depth + 1) }
+
+    fun expand(
+        node: SummaryNode,
+        source: SummarySource,
+        depth: Int,
+    ): List<SummarySource> =
+        when (source) {
+            is SummarySource.Rows -> listOf(source)
+            is SummarySource.Claim -> {
+                val child = node.children.getOrNull(source.child)?.let(tree::get)
+                val kept = child?.let(position)
+                when {
+                    child == null -> emptyList()
+                    kept != null -> listOf(SummarySource.Claim(kept, source.segment))
+                    depth > tree.nodes.size -> emptyList()
+                    else ->
+                        summary(child.id)
+                            ?.segments
+                            ?.getOrNull(source.segment)
+                            ?.sources
+                            .orEmpty()
+                            .flatMap { expand(child, it, depth + 1) }
+                }
             }
         }
-    }
     val node = tree[id]
     return Summary(summary.segments.map { segment -> segment.copy(sources = segment.sources.flatMap { expand(node, it, 0) }.distinct()) })
 }
@@ -229,15 +333,28 @@ internal fun ReviewSummaries.flattened(id: Int, position: (SummaryNode) -> Int?)
  * The request form of a summary as a child's claims, `[{"cite":"2.1","text":"Adds retries"}]`: each claim with the
  * reference a parent cites it by, numbered from 1 like the children. Connecting segments are left out.
  */
-internal fun Summary.claimsJson(child: Int, labeled: Boolean = false): JsonArray = JsonArray().apply {
-    claims.forEach { index ->
-        add(JsonObject().apply {
-            addProperty("cite", if (labeled) "C${child + 1}.S${index + 1}" else "${child + 1}.${index + 1}")
-            addProperty("text", segments[index].text.trim())
-        })
+internal fun Summary.claimsJson(
+    child: Int,
+    labeled: Boolean = false,
+): JsonArray =
+    JsonArray().apply {
+        claims.forEach { index ->
+            add(
+                JsonObject().apply {
+                    addProperty("cite", if (labeled) "C${child + 1}.S${index + 1}" else "${child + 1}.${index + 1}")
+                    addProperty("text", segments[index].text.trim())
+                },
+            )
+        }
     }
-}
 
 /** [text]'s lines, each led by its number and "|", counting from [first]: the rows a leaf summary cites. */
-internal fun numberedRows(text: String, first: Int): String =
-    text.removeSuffix("\n").split('\n').withIndex().joinToString("\n") { (index, line) -> "${first + index}|$line" }
+internal fun numberedRows(
+    text: String,
+    first: Int,
+): String =
+    text
+        .removeSuffix("\n")
+        .split('\n')
+        .withIndex()
+        .joinToString("\n") { (index, line) -> "${first + index}|$line" }

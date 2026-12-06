@@ -21,8 +21,12 @@ import javax.swing.JPanel
 import javax.swing.JScrollPane
 import javax.swing.SwingUtilities
 
+@Suppress("ktlint:standard:function-naming")
 class CodeHeatmapViewTest : BasePlatformTestCase() {
-    private fun codeFile(path: String, text: String) = CodeFile(path, "/root/$path", text)
+    private fun codeFile(
+        path: String,
+        text: String,
+    ) = CodeFile(path, "/root/$path", text)
 
     private fun descendants(container: Container): List<Component> =
         container.components.flatMap { listOf(it) + ((it as? Container)?.let(::descendants) ?: emptyList()) }
@@ -58,14 +62,16 @@ class CodeHeatmapViewTest : BasePlatformTestCase() {
     fun `test clicking code and histogram focuses the block in the rebuilt heatmap`() {
         val code = (1..150).joinToString("\n") { "line $it" }
         val block = HeatBlock("B.txt", "/root/B.txt", "target", null, 70..75, "target")
-        val files = listOf(
-            HeatFile("A.txt", "/root/A.txt", code, emptyList()),
-            HeatFile(block.filePath, block.absolutePath, code, listOf(block)),
-        )
+        val files =
+            listOf(
+                HeatFile("A.txt", "/root/A.txt", code, emptyList()),
+                HeatFile(block.filePath, block.absolutePath, code, listOf(block)),
+            )
         val host = JPanel(BorderLayout()).apply { setSize(600, 220) }
         lateinit var navigation: DeepTopicsDocumentNavigation
         lateinit var document: CodeHeatmapDocumentPanel
         lateinit var scroll: JScrollPane
+
         fun rebuild() {
             document = CodeHeatmapDocumentPanel(files, navigation.zoom, null, null) {}
             document.codeClickDelay = 0
@@ -82,7 +88,11 @@ class CodeHeatmapViewTest : BasePlatformTestCase() {
             rebuild()
             for (clickHistogram in listOf(false, true)) {
                 navigation.zoomTo(0.4)
-                val source = descendants(document).filterIsInstance<SourceTextView>().single { it.name == "heat-source:${block.absolutePath}" }
+                val source =
+                    descendants(document).filterIsInstance<SourceTextView>().single {
+                        it.name ==
+                            "heat-source:${block.absolutePath}"
+                    }
                 val rail = document.components.single { it.name == "heat-rail:1" }
                 val target = if (clickHistogram) rail else source
                 val lineY = source.lineTop(block.lines.first) + 1
@@ -105,21 +115,28 @@ class CodeHeatmapViewTest : BasePlatformTestCase() {
 
     fun `test asking scores every block, sorts files by their best block and jumps to hits`() {
         var asked = 0
-        val view = CodeHeatmapView(null, decisions = {
-            { request ->
-                asked += request.questions.size
-                val answers = request.questions.mapValues { (_, question) ->
-                    val code = question.instructions.asJsonObject.getAsJsonObject("block")["code"].asString
-                    DecisionAnswer.Noul(if ("retry" in code) 0.9 else 0.1)
+        val view =
+            CodeHeatmapView(null, decisions = {
+                { request ->
+                    asked += request.questions.size
+                    val answers =
+                        request.questions.mapValues { (_, question) ->
+                            val code =
+                                question.instructions.asJsonObject
+                                    .getAsJsonObject("block")["code"]
+                                    .asString
+                            DecisionAnswer.Noul(if ("retry" in code) 0.9 else 0.1)
+                        }
+                    DecisionResponse("jev", answers, DecisionUsage(1, 1))
                 }
-                DecisionResponse("jev", answers, DecisionUsage(1, 1))
-            }
-        })
+            })
         Disposer.register(testRootDisposable, view)
-        view.updateFiles(listOf(
-            codeFile("A.txt", "alpha\nbeta\ngamma\ndelta"),
-            codeFile("B.txt", "retry once\nretry twice\nretry again"),
-        ))
+        view.updateFiles(
+            listOf(
+                codeFile("A.txt", "alpha\nbeta\ngamma\ndelta"),
+                codeFile("B.txt", "retry once\nretry twice\nretry again"),
+            ),
+        )
         view.ask("Where are retries?")
         waitFor { !view.isRunning() && asked == 2 }
 

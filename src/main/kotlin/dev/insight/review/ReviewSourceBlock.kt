@@ -4,7 +4,13 @@ import dev.insight.agent.SourceSide
 import dev.insight.diff.ReviewFile
 
 /** One-based inclusive coordinates in an immutable side of the review snapshot. */
-data class ReviewSourceRange(val path: String, val startLine: Int, val endLine: Int, val side: SourceSide = SourceSide.AFTER)
+data class ReviewSourceRange(
+    val path: String,
+    val startLine: Int,
+    val endLine: Int,
+    val side: SourceSide = SourceSide.AFTER,
+)
+
 data class ReviewSourceBlock(
     val range: ReviewSourceRange,
     val text: String,
@@ -16,4 +22,3 @@ data class ReviewSourceBlock(
 ) {
     internal val key get() = ReviewNoteKey(listOf(range.path), null, range)
 }
-

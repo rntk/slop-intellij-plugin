@@ -47,6 +47,7 @@ class ReviewDiskCache internal constructor(
     /** Results per slot, shared by every tab of the scope so one tab's save never drops another's entries. */
     private val results = ConcurrentHashMap<String, Map<String, LinkedHashMap<String, String>>>()
     private val pendingWrites = ConcurrentHashMap.newKeySet<String>()
+
     /** Orders slot loads, flushes and the legacy import against [clear], so none of them sees or writes back a cleared slot. */
     private val ioLock = Any()
     private val writeRequested = scope?.let { Channel<Unit>(Channel.CONFLATED) }
@@ -70,31 +71,59 @@ class ReviewDiskCache internal constructor(
         }
     }
 
-    fun read(category: String, slot: String, fingerprint: String): JsonElement? = runCatching {
-        val root = readJsonObject(file(category, slot)) ?: return@runCatching null
-        if (root["version"] == JsonPrimitive(VERSION) && root["fingerprint"] == JsonPrimitive(fingerprint)) root["value"] else null
-    }.onFailure {
-        rethrowCancellation(it)
-        if (it is NoSuchFileException) LOG.debug("No cached review at $category/$slot") else LOG.warn("Could not read cached review $category/$slot", it)
-    }.getOrNull()
-
-    fun write(category: String, slot: String, fingerprint: String, value: JsonElement) {
+    fun read(
+        category: String,
+        slot: String,
+        fingerprint: String,
+    ): JsonElement? =
         runCatching {
-            writeAtomically(file(category, slot), JsonObject().apply {
-                addProperty("version", VERSION)
-                addProperty("fingerprint", fingerprint)
-                add("value", value)
-            })
-        }.onFailure { rethrowCancellation(it); LOG.warn("Could not write cached review $category/$slot", it) }
+            val root = readJsonObject(file(category, slot)) ?: return@runCatching null
+            if (root["version"] == JsonPrimitive(VERSION) && root["fingerprint"] == JsonPrimitive(fingerprint)) root["value"] else null
+        }.onFailure {
+            rethrowCancellation(it)
+            if (it is NoSuchFileException) {
+                LOG.debug(
+                    "No cached review at $category/$slot",
+                )
+            } else {
+                LOG.warn("Could not read cached review $category/$slot", it)
+            }
+        }.getOrNull()
+
+    fun write(
+        category: String,
+        slot: String,
+        fingerprint: String,
+        value: JsonElement,
+    ) {
+        runCatching {
+            writeAtomically(
+                file(category, slot),
+                JsonObject().apply {
+                    addProperty("version", VERSION)
+                    addProperty("fingerprint", fingerprint)
+                    add("value", value)
+                },
+            )
+        }.onFailure {
+            rethrowCancellation(it)
+            LOG.warn("Could not write cached review $category/$slot", it)
+        }
     }
 
-    internal fun delete(category: String, slot: String) {
+    internal fun delete(
+        category: String,
+        slot: String,
+    ) {
         runCatching {
             val target = file(category, slot)
             Files.deleteIfExists(target)
             deleteIfEmpty(target.parent)
             deleteIfEmpty(directory)
-        }.onFailure { rethrowCancellation(it); LOG.warn("Could not delete cached review $category/$slot", it) }
+        }.onFailure {
+            rethrowCancellation(it)
+            LOG.warn("Could not delete cached review $category/$slot", it)
+        }
     }
 
     private fun deleteIfEmpty(dir: Path?) {
@@ -110,13 +139,18 @@ class ReviewDiskCache internal constructor(
     }
 
     /** Imports legacy marks first, so a later save of the slot cannot be the only copy of them. */
-    private fun load(slot: String): Map<String, LinkedHashMap<String, String>> = results[slot] ?: run {
-        marks?.let(::importLegacyMarksSafely)
-        synchronized(ioLock) { results.computeIfAbsent(slot, ::readResults) }
-    }
+    private fun load(slot: String): Map<String, LinkedHashMap<String, String>> =
+        results[slot] ?: run {
+            marks?.let(::importLegacyMarksSafely)
+            synchronized(ioLock) { results.computeIfAbsent(slot, ::readResults) }
+        }
 
     /** Runs [block] on the slot's in-memory entries by content key, oldest first. */
-    internal fun <T> results(slot: String, save: Boolean = false, block: (Map<String, LinkedHashMap<String, String>>) -> T): T? {
+    internal fun <T> results(
+        slot: String,
+        save: Boolean = false,
+        block: (Map<String, LinkedHashMap<String, String>>) -> T,
+    ): T? {
         val entries = if (writeRequested == null) load(slot) else results[slot]
         if (entries == null) {
             check(!save) { "Review cache slot must be loaded before saving" }
@@ -142,29 +176,31 @@ class ReviewDiskCache internal constructor(
     }
 
     /** One writer takes a fresh copy of each dirty slot, then serializes it after releasing the memory lock. */
-    private fun flushResults(retryMigration: Boolean = false) = synchronized(ioLock) {
-        if (pendingWrites.isEmpty() && !retryMigration) return@synchronized
-        if (marks?.let { !importLegacyMarksSafely(it) } == true) return@synchronized
-        for (slot in pendingWrites.toList()) {
-            // An edit concurrent with the copy can queue the slot again, but cannot be lost.
-            pendingWrites.remove(slot)
-            val entries = results[slot] ?: continue
-            val snapshot = synchronized(entries) { entries.mapValues { LinkedHashMap(it.value) } }
-            writeResults(slot, snapshot)
+    private fun flushResults(retryMigration: Boolean = false) =
+        synchronized(ioLock) {
+            if (pendingWrites.isEmpty() && !retryMigration) return@synchronized
+            if (marks?.let { !importLegacyMarksSafely(it) } == true) return@synchronized
+            for (slot in pendingWrites.toList()) {
+                // An edit concurrent with the copy can queue the slot again, but cannot be lost.
+                pendingWrites.remove(slot)
+                val entries = results[slot] ?: continue
+                val snapshot = synchronized(entries) { entries.mapValues { LinkedHashMap(it.value) } }
+                writeResults(slot, snapshot)
+            }
         }
-    }
 
     /**
      * Deletes every generated result from memory and disk. Legacy review marks are imported into the project's
      * [ReviewedMarkStore] first; if that import fails, nothing is deleted. Loaded slots stay loaded, so open tabs can save.
      */
     @Throws(IOException::class)
-    fun clear() = synchronized(ioLock) {
-        marks?.let(::importLegacyMarks)
-        pendingWrites.clear()
-        for (entries in results.values) synchronized(entries) { entries.values.forEach { it.clear() } }
-        clearDirectory(directory)
-    }
+    fun clear() =
+        synchronized(ioLock) {
+            marks?.let(::importLegacyMarks)
+            pendingWrites.clear()
+            for (entries in results.values) synchronized(entries) { entries.values.forEach { it.clear() } }
+            clearDirectory(directory)
+        }
 
     /**
      * Imports the review marks older versions kept in the results files into [store], once per store and by scope
@@ -190,65 +226,84 @@ class ReviewDiskCache internal constructor(
         }
     }
 
-    private fun importLegacyMarksSafely(store: ReviewedMarkStore): Boolean = try {
-        importLegacyMarks(store)
-        true
-    } catch (e: IOException) {
-        LOG.warn("Could not import legacy review marks from $directory", e)
-        false
-    }
+    private fun importLegacyMarksSafely(store: ReviewedMarkStore): Boolean =
+        try {
+            importLegacyMarks(store)
+            true
+        } catch (e: IOException) {
+            LOG.warn("Could not import legacy review marks from $directory", e)
+            false
+        }
 
     internal fun requestLegacyImport(store: ReviewedMarkStore) {
         if (store.isLegacyImported) return
-        if (writeRequested != null && marks === store) writeRequested.trySend(Unit)
-        else importLegacyMarksSafely(store)
+        if (writeRequested != null && marks === store) {
+            writeRequested.trySend(Unit)
+        } else {
+            importLegacyMarksSafely(store)
+        }
     }
 
     private fun readLegacyMarks(): Map<String, Set<String>> {
         val resultsDirectory = directory.resolve(reviewFingerprint(RESULTS))
-        val attributes = try {
-            Files.readAttributes(resultsDirectory, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
-        } catch (_: NoSuchFileException) {
-            return emptyMap()
-        }
+        val attributes =
+            try {
+                Files.readAttributes(resultsDirectory, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+            } catch (_: NoSuchFileException) {
+                return emptyMap()
+            }
         if (attributes.isSymbolicLink) return emptyMap()
         if (!attributes.isDirectory) throw IOException("Expected a review results directory at $resultsDirectory")
-        val files = Files.list(resultsDirectory).use { paths ->
-            paths.filter { it.fileName.toString().endsWith(".json") }.toList()
-        }
-        return files.mapNotNull { file ->
-            if (!Files.readAttributes(file, BasicFileAttributes::class.java, NOFOLLOW_LINKS).isRegularFile) return@mapNotNull null
-            // Damaged content will not heal on a retry and only the regenerable cache can overwrite it, so skip it rather
-            // than block every save and clear. I/O failures still propagate and the import is retried.
-            val root = try {
-                readJsonObject(file)
-            } catch (e: CharacterCodingException) {
-                LOG.warn("Skipping undecodable legacy review results at $file", e)
-                return@mapNotNull null
-            } ?: run {
-                LOG.warn("Skipping unparseable legacy review results at $file")
-                return@mapNotNull null
+        val files =
+            Files.list(resultsDirectory).use { paths ->
+                paths.filter { it.fileName.toString().endsWith(".json") }.toList()
             }
-            if (root["version"] != JsonPrimitive(VERSION)) return@mapNotNull null
-            val slot = (root["fingerprint"] as? JsonPrimitive)?.takeIf { it.isString }?.asString ?: return@mapNotNull null
-            val reviewed = (root["value"] as? JsonObject)?.get(LEGACY_REVIEWED) as? JsonObject ?: return@mapNotNull null
-            val keys = reviewed.entrySet().filter { (_, value) -> value == LEGACY_MARKED }.mapTo(LinkedHashSet()) { it.key }
-            // The store keys a scope by the fingerprint that also names its results file.
-            if (keys.isEmpty()) null else reviewFingerprint(slot) to keys
-        }.toMap()
+        return files
+            .mapNotNull { file ->
+                if (!Files.readAttributes(file, BasicFileAttributes::class.java, NOFOLLOW_LINKS).isRegularFile) return@mapNotNull null
+                // Damaged content will not heal on a retry and only the regenerable cache can overwrite it, so skip it rather
+                // than block every save and clear. I/O failures still propagate and the import is retried.
+                val root =
+                    try {
+                        readJsonObject(file)
+                    } catch (e: CharacterCodingException) {
+                        LOG.warn("Skipping undecodable legacy review results at $file", e)
+                        return@mapNotNull null
+                    } ?: run {
+                        LOG.warn("Skipping unparseable legacy review results at $file")
+                        return@mapNotNull null
+                    }
+                if (root["version"] != JsonPrimitive(VERSION)) return@mapNotNull null
+                val slot = (root["fingerprint"] as? JsonPrimitive)?.takeIf { it.isString }?.asString ?: return@mapNotNull null
+                val reviewed = (root["value"] as? JsonObject)?.get(LEGACY_REVIEWED) as? JsonObject ?: return@mapNotNull null
+                val keys = reviewed.entrySet().filter { (_, value) -> value == LEGACY_MARKED }.mapTo(LinkedHashSet()) { it.key }
+                // The store keys a scope by the fingerprint that also names its results file.
+                if (keys.isEmpty()) null else reviewFingerprint(slot) to keys
+            }.toMap()
     }
 
-    private fun writeResults(slot: String, entries: Map<String, LinkedHashMap<String, String>>) {
-        write(RESULTS, slot, slot, JsonObject().apply {
-            entries.forEach { (name, texts) ->
-                if (name != LEGACY_REVIEWED || texts.isNotEmpty()) {
-                    add(name, JsonObject().apply { texts.forEach { (key, text) -> addProperty(key, text) } })
+    private fun writeResults(
+        slot: String,
+        entries: Map<String, LinkedHashMap<String, String>>,
+    ) {
+        write(
+            RESULTS,
+            slot,
+            slot,
+            JsonObject().apply {
+                entries.forEach { (name, texts) ->
+                    if (name != LEGACY_REVIEWED || texts.isNotEmpty()) {
+                        add(name, JsonObject().apply { texts.forEach { (key, text) -> addProperty(key, text) } })
+                    }
                 }
-            }
-        })
+            },
+        )
     }
 
-    private fun file(category: String, slot: String) = directory.resolve(reviewFingerprint(category)).resolve("${reviewFingerprint(slot)}.json")
+    private fun file(
+        category: String,
+        slot: String,
+    ) = directory.resolve(reviewFingerprint(category)).resolve("${reviewFingerprint(slot)}.json")
 
     companion object {
         // Bump when generation rules or the stored representation change.
@@ -261,6 +316,7 @@ class ReviewDiskCache internal constructor(
         internal const val FILLED = "filled"
         internal const val GROUPING = "grouping"
         internal const val GROUPING_FILLED = "grouping_filled"
+
         /**
          * Where older versions kept review marks. Saves keep the section until [clear], so the marks survive until the
          * IDE has saved the workspace state they were imported into.
@@ -270,7 +326,9 @@ class ReviewDiskCache internal constructor(
         private val LEGACY_MARKED = JsonPrimitive(LEGACY_MARKED_TEXT)
 
         internal fun legacyKeys(entries: Map<String, String>): Set<String> = entries.filterValues { it == LEGACY_MARKED_TEXT }.keys
+
         private val RESULT_KINDS = listOf(SUMMARIES, TOPICS, FILLED, GROUPING, GROUPING_FILLED, LEGACY_REVIEWED)
+
         fun forProject(project: Project): ReviewDiskCache = project.service<ProjectReviewDiskCache>().cache
 
         /**
@@ -292,13 +350,17 @@ class ReviewDiskCache internal constructor(
             }
         }
 
-        private fun readJsonObject(file: Path): JsonObject? = try {
-            JsonParser.parseString(Files.readString(file)) as? JsonObject
-        } catch (_: JsonParseException) {
-            null
-        }
+        private fun readJsonObject(file: Path): JsonObject? =
+            try {
+                JsonParser.parseString(Files.readString(file)) as? JsonObject
+            } catch (_: JsonParseException) {
+                null
+            }
 
-        private fun writeAtomically(file: Path, value: JsonObject) {
+        private fun writeAtomically(
+            file: Path,
+            value: JsonObject,
+        ) {
             Files.createDirectories(file.parent)
             val temp = Files.createTempFile(file.parent, "review-", ".tmp")
             try {
@@ -317,12 +379,16 @@ class ReviewDiskCache internal constructor(
 }
 
 @Service(Service.Level.PROJECT)
-internal class ProjectReviewDiskCache(project: Project, scope: CoroutineScope) {
-    val cache = ReviewDiskCache(
-        InsightPaths.reviewCacheDir(InsightPaths.systemDir(), project.locationHash),
-        scope,
-        project.service<ReviewedMarkStore>(),
-    )
+internal class ProjectReviewDiskCache(
+    project: Project,
+    scope: CoroutineScope,
+) {
+    val cache =
+        ReviewDiskCache(
+            InsightPaths.reviewCacheDir(InsightPaths.systemDir(), project.locationHash),
+            scope,
+            project.service<ReviewedMarkStore>(),
+        )
 }
 
 /**
@@ -330,11 +396,16 @@ internal class ProjectReviewDiskCache(project: Project, scope: CoroutineScope) {
  * snapshot: a summary by its node key, which covers the files and parts beneath the node, and a topic by its file's path and
  * fingerprint. A changed file therefore misses only its own entries and those of the folders, groups and topics above it.
  */
-internal class ReviewCacheSession(private val disk: ReviewDiskCache?, private val mode: String, private val paths: Set<String>?) {
+internal class ReviewCacheSession(
+    private val disk: ReviewDiskCache?,
+    private val mode: String,
+    private val paths: Set<String>?,
+) {
     private var slot = ""
 
     /** The values last merged per kind; immutable, so an unchanged one is not encoded and merged again on every save. */
     private val lastSaved = HashMap<String, Any>()
+
     /** Hashed cache keys by their inputs; a run saves the same files and nodes many times. */
     private val keys = HashMap<String, String>()
 
@@ -342,7 +413,9 @@ internal class ReviewCacheSession(private val disk: ReviewDiskCache?, private va
 
     fun isLoaded(context: Any): Boolean = disk == null || disk.isLoaded(slotFor(context))
 
-    suspend fun preload(context: Any) { disk?.preload(slotFor(context)) }
+    suspend fun preload(context: Any) {
+        disk?.preload(slotFor(context))
+    }
 
     fun load(context: Any) {
         slot = slotFor(context)
@@ -350,43 +423,70 @@ internal class ReviewCacheSession(private val disk: ReviewDiskCache?, private va
     }
 
     /** Fills nodes without text from saved entries with the same key. A parent is restored only with all its children. */
-    fun restoreSummaries(name: String, current: ReviewSummaries): ReviewSummaries {
+    fun restoreSummaries(
+        name: String,
+        current: ReviewSummaries,
+    ): ReviewSummaries {
         val saved = saved(name) ?: return current
-        val restored = current.tree.summarizable.filter { current.text(it.id) == null && it.key.isNotEmpty() }
-            .mapNotNull { node -> saved[summaryKey(node.key)]?.let(Summary::decode)?.let { node.id to it } }.toMap(HashMap())
+        val restored =
+            current.tree.summarizable
+                .filter { current.text(it.id) == null && it.key.isNotEmpty() }
+                .mapNotNull { node -> saved[summaryKey(node.key)]?.let(Summary::decode)?.let { node.id to it } }
+                .toMap(HashMap())
         // Pre-order reversed visits children first, so a dropped child also drops every ancestor restored above it.
         for (node in current.tree.nodes.asReversed()) {
             if (node.id in restored && node.children.any { it !in restored && current.text(it) == null }) restored.remove(node.id)
         }
         if (restored.isEmpty()) return current
         thisLogger().debug("Restored ${restored.size} of ${current.tree.summarizable.size} $name from the review cache")
-        return ReviewSummaries(current.tree,
-            current.tree.nodes.mapNotNull { node -> current.summary(node.id)?.let { node.id to it } }.toMap() + restored,
-            current.cachedIds + restored.keys)
+        return ReviewSummaries(
+            current.tree,
+            current.tree.nodes
+                .mapNotNull { node -> current.summary(node.id)?.let { node.id to it } }
+                .toMap() + restored,
+            current.cachedIds + restored.keys,
+        )
     }
 
-    fun restoreReviewed(current: ReviewedFiles, sources: List<ReviewSource>, marks: ReviewedMarkStore?) {
+    fun restoreReviewed(
+        current: ReviewedFiles,
+        sources: List<ReviewSource>,
+        marks: ReviewedMarkStore?,
+    ) {
         if (marks != null) disk?.requestLegacyImport(marks)
-        val legacy = if (marks != null && !marks.isLegacyImported) {
-            ReviewDiskCache.legacyKeys(saved(ReviewDiskCache.LEGACY_REVIEWED).orEmpty())
-        } else emptySet()
+        val legacy =
+            if (marks != null && !marks.isLegacyImported) {
+                ReviewDiskCache.legacyKeys(saved(ReviewDiskCache.LEGACY_REVIEWED).orEmpty())
+            } else {
+                emptySet()
+            }
         current.restore(sources, marks?.keys(slot, legacy) ?: current.keys)
     }
 
     /** Apply only this operation so stale tabs cannot discard or resurrect unrelated marks. */
-    fun saveReviewed(keys: List<String>, reviewed: Boolean, marks: ReviewedMarkStore?) {
+    fun saveReviewed(
+        keys: List<String>,
+        reviewed: Boolean,
+        marks: ReviewedMarkStore?,
+    ) {
         if (slot.isNotEmpty()) marks?.set(slot, keys, reviewed, mergeLegacy = disk != null)
     }
 
-    fun restoreTopics(current: ReviewTopics, name: String = ReviewDiskCache.TOPICS): ReviewTopics {
+    fun restoreTopics(
+        current: ReviewTopics,
+        name: String = ReviewDiskCache.TOPICS,
+    ): ReviewTopics {
         val saved = saved(name) ?: return current
         var restored = current
         for (file in current.files) {
             if (file.path in restored.labels) continue
             val label = saved[topicKey(file)]?.let(::normalizeTopic) ?: continue
-            restored = runCatching { restored.assign(file.path, label) }
-                .onFailure { rethrowCancellation(it); LOG.debug("Saved topic for ${file.path} no longer applies", it) }
-                .getOrDefault(restored)
+            restored =
+                runCatching { restored.assign(file.path, label) }
+                    .onFailure {
+                        rethrowCancellation(it)
+                        LOG.debug("Saved topic for ${file.path} no longer applies", it)
+                    }.getOrDefault(restored)
         }
         return restored
     }
@@ -408,12 +508,24 @@ internal class ReviewCacheSession(private val disk: ReviewDiskCache?, private va
         groupingFilled: ReviewSummaries = ReviewSummaries(ReviewSummaryTree(emptyList())),
     ) {
         if (disk == null || slot.isEmpty()) return
-        fun texts(value: ReviewSummaries) = value.tree.nodes.mapNotNull { node -> value.summary(node.id)?.takeIf { node.key.isNotEmpty() }?.let { summaryKey(node.key) to it.encode() } }
+
+        fun texts(value: ReviewSummaries) =
+            value.tree.nodes.mapNotNull { node ->
+                value.summary(node.id)?.takeIf { node.key.isNotEmpty() }?.let {
+                    summaryKey(node.key) to
+                        it.encode()
+                }
+            }
+
         fun labels(value: ReviewTopics) = value.files.mapNotNull { file -> value.labels[file.path]?.let { topicKey(file) to it } }
-        val changed = listOf(
-            ReviewDiskCache.SUMMARIES to summaries, ReviewDiskCache.TOPICS to topics, ReviewDiskCache.FILLED to filled,
-            ReviewDiskCache.GROUPING to grouping, ReviewDiskCache.GROUPING_FILLED to groupingFilled,
-        ).filter { (name, value) -> lastSaved[name] !== value }
+        val changed =
+            listOf(
+                ReviewDiskCache.SUMMARIES to summaries,
+                ReviewDiskCache.TOPICS to topics,
+                ReviewDiskCache.FILLED to filled,
+                ReviewDiskCache.GROUPING to grouping,
+                ReviewDiskCache.GROUPING_FILLED to groupingFilled,
+            ).filter { (name, value) -> lastSaved[name] !== value }
         if (changed.isEmpty()) return
         disk.results(slot, save = true) { results ->
             for ((name, value) in changed) {
@@ -429,18 +541,28 @@ internal class ReviewCacheSession(private val disk: ReviewDiskCache?, private va
     }
 
     /** The current entries become the newest; the oldest entries of other snapshots go first once the slot is full. */
-    private fun merge(saved: LinkedHashMap<String, String>, current: List<Pair<String, String>>) {
-        current.forEach { (key, text) -> saved.remove(key); saved[key] = text }
+    private fun merge(
+        saved: LinkedHashMap<String, String>,
+        current: List<Pair<String, String>>,
+    ) {
+        current.forEach { (key, text) ->
+            saved.remove(key)
+            saved[key] = text
+        }
         val iterator = saved.entries.iterator()
         var excess = saved.size - maxOf(MAX_ENTRIES, current.size)
-        while (excess-- > 0) { iterator.next(); iterator.remove() }
+        while (excess-- > 0) {
+            iterator.next()
+            iterator.remove()
+        }
     }
 
     private fun topicKey(file: ReviewSource) =
         keys.getOrPut("topic\u0000${file.path}\u0000${file.fingerprint}") { reviewFingerprint("topic", file.path, file.fingerprint) }
 
     // Prompt and grounding rules changed. Invalidate generated prose without discarding topics or review marks.
-    private fun summaryKey(evidenceKey: String) = keys.getOrPut("summary\u0000$evidenceKey") { reviewFingerprint("summary-rules-3", evidenceKey) }
+    private fun summaryKey(evidenceKey: String) =
+        keys.getOrPut("summary\u0000$evidenceKey") { reviewFingerprint("summary-rules-3", evidenceKey) }
 
     companion object {
         /** Per kind and slot; enough for several snapshots of a large scope, while keeping each save small. */

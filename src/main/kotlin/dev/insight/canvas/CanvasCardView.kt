@@ -12,6 +12,7 @@ import dev.insight.InsightBundle
 import dev.insight.review.ui.LinkedTextNavigator
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomUnscaled
+import kotlinx.coroutines.CoroutineScope
 import java.awt.AlphaComposite
 import java.awt.BorderLayout
 import java.awt.Color
@@ -29,7 +30,6 @@ import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
-import kotlinx.coroutines.CoroutineScope
 
 /** What a card needs from the canvas it sits on. */
 internal interface CanvasCardHost {
@@ -38,33 +38,63 @@ internal interface CanvasCardHost {
     val controller: CanvasSessionController
     val scope: CoroutineScope
     val services: CanvasSessionServices
+
     /** What the cards' chats may do on this canvas. */
     val actions: CanvasActions
     val sourceListener: CanvasSourcePane.Listener
+
     /** Unified patches by absolute file path, for files opened from a diff; empty otherwise. */
     val diffs: Map<String, String>
     val zoom: Double
+
     /** Shows [component] in [base] (its own font by default) at the current zoom, now and after each zoom change. */
-    fun <T : JComponent> zoomFont(component: T, base: Font = component.font): T
+    fun <T : JComponent> zoomFont(
+        component: T,
+        base: Font = component.font,
+    ): T
+
     /** The card's size may have changed: lay out the canvas again. */
     fun cardResized()
+
     fun close(cardId: String)
+
     fun expandToFile(cardId: String)
+
     fun openSideBySide(cardId: String)
+
     fun attachFile(cardId: String)
+
     /** Opens the whole [file] from [cardId]'s usage list, listing its usage sites of [targetName] on that card. */
-    fun openUsageFile(cardId: String, file: CanvasUsageFile, targetName: String)
+    fun openUsageFile(
+        cardId: String,
+        file: CanvasUsageFile,
+        targetName: String,
+    )
+
     /** Scrolls card [cardId]'s source to 0-based document [line] and brings it into view. */
-    fun revealLine(cardId: String, line: Int)
+    fun revealLine(
+        cardId: String,
+        line: Int,
+    )
+
     /** Where links in [cardId]'s summary and chats lead: to the code on the canvas, the card itself first. */
     fun textNavigator(cardId: String): LinkedTextNavigator
+
     /** Summarizes the gaps of [cardId]'s source that have no summary yet. */
     fun summarizeGaps(cardId: String)
+
     /** Whether the gaps of [cardId] are being summarized. */
     fun summarizingGaps(cardId: String): Boolean
-    fun navigate(source: CanvasSource?, path: String, line: Int)
+
+    fun navigate(
+        source: CanvasSource?,
+        path: String,
+        line: Int,
+    )
+
     /** Moves keyboard focus back to the canvas surface. */
     fun focusCanvas()
+
     /** Anchors of open children inside [cardId]'s source, for highlighting and hibernation anchor caching. */
     fun childAnchors(cardId: String): List<CardAnchor> = model.children(cardId).filterNot { it.isDirectorySeed }.map { it.anchor }
 }
@@ -77,8 +107,10 @@ internal val CANVAS_BACKGROUND = JBColor(Color(0xE9, 0xEB, 0xEF), Color(0x1A, 0x
 
 /** A card's width at zoom 1: the default of the cards opened on the canvas. */
 internal const val CARD_WIDTH = 1030
+
 /** The tallest a card's source or diff grows at zoom 1 before it scrolls within the card. */
 internal const val CARD_SOURCE_MAX_HEIGHT = 640
+
 /** The root card's widest and narrowest width at zoom 1, its source following the file's longest lines between them. */
 internal const val ROOT_MAX_WIDTH = 1267
 internal const val ROOT_CHAT_MIN_WIDTH = 576
@@ -86,9 +118,15 @@ internal const val ROOT_CHAT_MIN_WIDTH = 576
 /** How wide a card is laid out on the canvas, at zoom 1. */
 internal sealed interface CanvasCardWidth {
     /** Always [width]. */
-    data class Fixed(val width: Int) : CanvasCardWidth
+    data class Fixed(
+        val width: Int,
+    ) : CanvasCardWidth
+
     /** As wide as its source and header want, at least [min] (room to chat) and with source lines cut to [max]. */
-    data class Content(val min: Int, val max: Int) : CanvasCardWidth
+    data class Content(
+        val min: Int,
+        val max: Int,
+    ) : CanvasCardWidth
 
     companion object {
         /** The root card follows its file's width; other cards share one width, so columns line up. */
@@ -107,13 +145,17 @@ internal class CanvasCardView(
     private val host: CanvasCardHost,
     initial: CanvasCard,
     materializeSource: Boolean = true,
-) : JPanel(StackLayout { zoomScaled(4, host.zoom) }), Disposable {
+) : JPanel(StackLayout { zoomScaled(4, host.zoom) }),
+    Disposable {
     var appearance = 1f
     private val isRoot = initial.kind == CardKind.ROOT
+
     /** How [layOut] sizes the card. */
     val widthPolicy: CanvasCardWidth = CanvasCardWidth.of(initial)
+
     /** Resizes the card by its right and bottom edges. */
     val resize = CanvasCardResize(this, host)
+
     /** Whether the reader is dragging one of the card's edges. */
     val resizing: Boolean get() = resize.active
 
@@ -135,8 +177,13 @@ internal class CanvasCardView(
     private var rendered = false
     var source: CanvasSource? = host.controller.source(id)
         private set
-    private val initialHibernated = !materializeSource && !isRoot && source != null && source!!.text.isNotEmpty() &&
-        !(initial.kind == CardKind.ATTACHMENT && initial.attachment?.imageBase64 != null)
+    private val initialHibernated =
+        !materializeSource &&
+            !isRoot &&
+            source != null &&
+            source!!.text.isNotEmpty() &&
+            !(initial.kind == CardKind.ATTACHMENT && initial.attachment?.imageBase64 != null)
+
     /** Whether this card's heavy `EditorEx` viewer is currently paused off-screen. */
     var hibernated: Boolean = initialHibernated
         private set
@@ -148,11 +195,16 @@ internal class CanvasCardView(
     private var cachedAnchorYs: Map<Int, Int> = emptyMap()
     private var wasShowingDiff = false
     private val hibernatedPlaceholder = HibernatedSourcePlaceholder()
+
     /** The card's source viewer; null when it has no source text or is hibernated. */
-    var sourcePane: CanvasSourcePane? = if (!initialHibernated) {
-        source?.takeIf { it.text.isNotEmpty() }?.let { CanvasSourcePane(host.project, id, it, host.sourceListener) }
-    } else null
+    var sourcePane: CanvasSourcePane? =
+        if (!initialHibernated) {
+            source?.takeIf { it.text.isNotEmpty() }?.let { CanvasSourcePane(host.project, id, it, host.sourceListener) }
+        } else {
+            null
+        }
         private set
+
     /** Whether this card currently owns keyboard and wheel navigation. */
     var focused = false
         set(value) {
@@ -161,6 +213,7 @@ internal class CanvasCardView(
             updateBorder()
             repaint()
         }
+
     /** Whether the card is drawn emphasised, after it was revealed. */
     var highlighted = false
         set(value) {
@@ -171,77 +224,127 @@ internal class CanvasCardView(
         }
 
     private val metaLabel = host.zoomFont(JLabel().apply { foreground = UIUtil.getContextHelpForeground() })
-    private val notice = host.zoomFont(wrappedText(source?.notice.orEmpty()).apply {
-        foreground = NOTICE
-        isVisible = !source?.notice.isNullOrBlank()
-    })
-    private val meta = JPanel(StackLayout { scaled(2) }).apply {
-        isOpaque = false
-        add(metaLabel)
-        add(notice)
-    }
+    private val notice =
+        host.zoomFont(
+            wrappedText(source?.notice.orEmpty()).apply {
+                foreground = NOTICE
+                isVisible = !source?.notice.isNullOrBlank()
+            },
+        )
+    private val meta =
+        JPanel(StackLayout { scaled(2) }).apply {
+            isOpaque = false
+            add(metaLabel)
+            add(notice)
+        }
 
     private val summaryText = host.linkedSummaryText(initial.id)
     internal val summaryStatus = host.zoomFont(JLabel().apply { foreground = UIUtil.getContextHelpForeground() })
     private val summaryRetry = host.zoomFont(ActionLink("Summarize") { requestSummary() })
-    private val workflows = CanvasCardWorkflows(
-        id, host.model, host.scope, source = { host.controller.source(id) },
-        summarize = { summarizeCanvasCard(host.project, host.services, it) },
-        findUsages = { host.controller.findUsages(it) },
-    )
+    private val workflows =
+        CanvasCardWorkflows(
+            id,
+            host.model,
+            host.scope,
+            source = { host.controller.source(id) },
+            summarize = { summarizeCanvasCard(host.project, host.services, it) },
+            findUsages = { host.controller.findUsages(it) },
+        )
     private var renderedSummaryPending = false
-    private val summary = CanvasFoldSection(host, id, CardSection.SUMMARY, "Summary", JPanel(StackLayout { scaled(2) }).apply {
-        isOpaque = false
-        add(summaryText)
-        add(summaryStatus)
-        add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply { isOpaque = false; add(summaryRetry) })
-    })
+    private val summary =
+        CanvasFoldSection(
+            host,
+            id,
+            CardSection.SUMMARY,
+            "Summary",
+            JPanel(StackLayout { scaled(2) }).apply {
+                isOpaque = false
+                add(summaryText)
+                add(summaryStatus)
+                add(
+                    JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
+                        isOpaque = false
+                        add(summaryRetry)
+                    },
+                )
+            },
+        )
 
-    private val usageSitesBody = JPanel(StackLayout { scaled(2) }).apply {
-        name = "canvas-usage-sites"
-        isOpaque = false
-    }
+    private val usageSitesBody =
+        JPanel(StackLayout { scaled(2) }).apply {
+            name = "canvas-usage-sites"
+            isOpaque = false
+        }
     private var shownSites: CardUsages? = null
-    private val usageSites = CanvasFoldSection(host, id, CardSection.USAGES, "Usages", usageSitesBody).apply {
-        isVisible = false
-        addToHeader(host.zoomFont(ActionLink("Clear") { host.model.setUsages(id, null) }.apply {
-            name = "canvas-clear-usage-sites"
-            toolTipText = "Remove this list of usage sites from the card"
-        }))
-    }
+    private val usageSites =
+        CanvasFoldSection(host, id, CardSection.USAGES, "Usages", usageSitesBody).apply {
+            isVisible = false
+            addToHeader(
+                host.zoomFont(
+                    ActionLink("Clear") { host.model.setUsages(id, null) }.apply {
+                        name = "canvas-clear-usage-sites"
+                        toolTipText = "Remove this list of usage sites from the card"
+                    },
+                ),
+            )
+        }
 
-    private val sourceBody = JPanel(BorderLayout()).apply {
-        isOpaque = false
-        add(when {
-            initialHibernated -> hibernatedPlaceholder
-            sourcePane != null -> sourcePane
-            else -> emptySourceLabel(initial)
-        })
-    }
+    private val sourceBody =
+        JPanel(BorderLayout()).apply {
+            isOpaque = false
+            add(
+                when {
+                    initialHibernated -> hibernatedPlaceholder
+                    sourcePane != null -> sourcePane
+                    else -> emptySourceLabel(initial)
+                },
+            )
+        }
+
     /** The changed hunks within the card's source; null when it shows no change from a diff. */
     var diffPane: CanvasDiffPane? = null
         private set
     private val sourceSection = CanvasSourceSection(host, id, canvasSourceTitle(initial), sourceBody)
-    private val titleLabel = host.zoomFont(CanvasTitleLabel(card.title, icon(card)),
-        UIUtil.getLabelFont().deriveFont(Font.BOLD))
-    private val openedByLabel = host.zoomFont(JLabel("LLM").apply {
-        name = "canvas-opened-by-llm"
-        toolTipText = "Opened by the LLM through chat tools"
-        foreground = ACCENT
-        isVisible = card.openedBy == CardOpenedBy.LLM
-    }, JBUI.Fonts.smallFont().deriveFont(Font.BOLD))
-    internal val usages = JPanel(StackLayout { scaled(2) }).apply {
-        name = "canvas-usages"
-        isOpaque = false
-        isVisible = false
-    }
+    private val titleLabel =
+        host.zoomFont(
+            CanvasTitleLabel(card.title, icon(card)),
+            UIUtil.getLabelFont().deriveFont(Font.BOLD),
+        )
+    private val openedByLabel =
+        host.zoomFont(
+            JLabel("LLM").apply {
+                name = "canvas-opened-by-llm"
+                toolTipText = "Opened by the LLM through chat tools"
+                foreground = ACCENT
+                isVisible = card.openedBy == CardOpenedBy.LLM
+            },
+            JBUI.Fonts.smallFont().deriveFont(Font.BOLD),
+        )
+    internal val usages =
+        JPanel(StackLayout { scaled(2) }).apply {
+            name = "canvas-usages"
+            isOpaque = false
+            isVisible = false
+        }
     val canFindUsages: Boolean
         get() = card.kind == CardKind.SYMBOL && !card.wholeFile && host.controller.canFindUsages(source?.node)
     private val canExpand: Boolean
-        get() = card.kind != CardKind.ATTACHMENT && !card.wholeFile && source?.file != null && !source?.text.isNullOrEmpty() &&
-            card.symbol?.kind != "FILE"
-    internal val header = CanvasCardHeader(host, id, titleLabel, openedByLabel, ::menuActions,
-        "Close this card and the cards opened from it", if (isRoot) null else ({ host.close(id) }))
+        get() =
+            card.kind != CardKind.ATTACHMENT &&
+                !card.wholeFile &&
+                source?.file != null &&
+                !source?.text.isNullOrEmpty() &&
+                card.symbol?.kind != "FILE"
+    internal val header =
+        CanvasCardHeader(
+            host,
+            id,
+            titleLabel,
+            openedByLabel,
+            ::menuActions,
+            "Close this card and the cards opened from it",
+            if (isRoot) null else ({ host.close(id) }),
+        )
 
     // The history section is created first, so the chat view can name it as messages arrive.
     private val historyBody = JPanel(BorderLayout()).apply { isOpaque = false }
@@ -286,51 +389,141 @@ internal class CanvasCardView(
     }
 
     /** The entries of the card's ⋯ menu (also on right-click), for its current state. */
-    fun menuActions(): List<CanvasCardAction> = buildList {
-        val what = if (isRoot) card.rootKind else "card"
-        if (isRoot) add(CanvasCardAction("canvas-summarize", summaryRetry.text, InsightBundle.message("canvas.card.summarize.description", what),
-            enabled = !workflows.summarizing && summarizedText().isNotBlank()) { requestSummary() })
-        if (canFindUsages) add(CanvasCardAction("canvas-find-usages", usagesLabel(), InsightBundle.message("canvas.card.find.usages.description"),
-            enabled = !workflows.searchingUsages) { showUsages() })
-        if (canExpand) add(CanvasCardAction("canvas-expand", InsightBundle.message("canvas.card.expand"), InsightBundle.message("canvas.card.expand.description")) {
-            host.expandToFile(id)
-        })
-        addAll(canvasGapActions(host, id, source, card.gapSummaries))
-        // The root heads every chain, so it has no chain of its own to open beside it.
-        if (!isRoot) add(CanvasCardAction("canvas-side-by-side", InsightBundle.message("canvas.card.side.by.side"), InsightBundle.message("canvas.card.side.by.side.description")) {
-            host.openSideBySide(id)
-        })
-        // A directory's listing is not a file to go to.
-        if (!card.isDirectoryRoot) add(CanvasCardAction("canvas-source", if (card.kind == CardKind.ATTACHMENT) InsightBundle.message("canvas.card.open.file") else InsightBundle.message("canvas.card.go.to.source"),
-            InsightBundle.message("canvas.card.go.to.source.description", card.location), enabled = card.filePath.isNotEmpty(), separated = isRoot) {
-            host.navigate(source, card.filePath, card.firstLine)
-        })
-        add(CanvasCardAction("canvas-attach-file", InsightBundle.message("canvas.card.attach.file"), InsightBundle.message("canvas.card.attach.file.description", what),
-            separated = true) { host.attachFile(id) })
-        add(CanvasCardAction("canvas-new-chat", InsightBundle.message("canvas.card.new.chat"), InsightBundle.message("canvas.card.new.chat.description", what)) { host.model.addChat(id) })
-        if (card.size != null) add(CanvasCardAction("canvas-reset-size", InsightBundle.message("canvas.card.reset.size"),
-            InsightBundle.message("canvas.card.reset.size.description", what)) { host.model.resize(id, null) })
-        if (!isRoot) add(CanvasCardAction("canvas-close-card", InsightBundle.message("canvas.card.close"), InsightBundle.message("canvas.card.close.description"), separated = true) {
-            host.close(id)
-        })
-    }
+    fun menuActions(): List<CanvasCardAction> =
+        buildList {
+            val what = if (isRoot) card.rootKind else "card"
+            if (isRoot) {
+                add(
+                    CanvasCardAction(
+                        "canvas-summarize",
+                        summaryRetry.text,
+                        InsightBundle.message("canvas.card.summarize.description", what),
+                        enabled = !workflows.summarizing && summarizedText().isNotBlank(),
+                    ) { requestSummary() },
+                )
+            }
+            if (canFindUsages) {
+                add(
+                    CanvasCardAction(
+                        "canvas-find-usages",
+                        usagesLabel(),
+                        InsightBundle.message("canvas.card.find.usages.description"),
+                        enabled = !workflows.searchingUsages,
+                    ) { showUsages() },
+                )
+            }
+            if (canExpand) {
+                add(
+                    CanvasCardAction(
+                        "canvas-expand",
+                        InsightBundle.message("canvas.card.expand"),
+                        InsightBundle.message("canvas.card.expand.description"),
+                    ) {
+                        host.expandToFile(id)
+                    },
+                )
+            }
+            addAll(canvasGapActions(host, id, source, card.gapSummaries))
+            // The root heads every chain, so it has no chain of its own to open beside it.
+            if (!isRoot) {
+                add(
+                    CanvasCardAction(
+                        "canvas-side-by-side",
+                        InsightBundle.message("canvas.card.side.by.side"),
+                        InsightBundle.message("canvas.card.side.by.side.description"),
+                    ) {
+                        host.openSideBySide(id)
+                    },
+                )
+            }
+            // A directory's listing is not a file to go to.
+            if (!card.isDirectoryRoot) {
+                add(
+                    CanvasCardAction(
+                        "canvas-source",
+                        if (card.kind ==
+                            CardKind.ATTACHMENT
+                        ) {
+                            InsightBundle.message("canvas.card.open.file")
+                        } else {
+                            InsightBundle.message("canvas.card.go.to.source")
+                        },
+                        InsightBundle.message("canvas.card.go.to.source.description", card.location),
+                        enabled = card.filePath.isNotEmpty(),
+                        separated = isRoot,
+                    ) {
+                        host.navigate(source, card.filePath, card.firstLine)
+                    },
+                )
+            }
+            add(
+                CanvasCardAction(
+                    "canvas-attach-file",
+                    InsightBundle.message("canvas.card.attach.file"),
+                    InsightBundle.message("canvas.card.attach.file.description", what),
+                    separated = true,
+                ) { host.attachFile(id) },
+            )
+            add(
+                CanvasCardAction(
+                    "canvas-new-chat",
+                    InsightBundle.message("canvas.card.new.chat"),
+                    InsightBundle.message("canvas.card.new.chat.description", what),
+                ) {
+                    host.model.addChat(id)
+                },
+            )
+            if (card.size != null) {
+                add(
+                    CanvasCardAction(
+                        "canvas-reset-size",
+                        InsightBundle.message("canvas.card.reset.size"),
+                        InsightBundle.message("canvas.card.reset.size.description", what),
+                    ) { host.model.resize(id, null) },
+                )
+            }
+            if (!isRoot) {
+                add(
+                    CanvasCardAction(
+                        "canvas-close-card",
+                        InsightBundle.message("canvas.card.close"),
+                        InsightBundle.message("canvas.card.close.description"),
+                        separated = true,
+                    ) {
+                        host.close(id)
+                    },
+                )
+            }
+        }
 
     /** The text a summary is written from: the card's snapshot, or the root file's source, which is not saved. */
     private fun summarizedText(): String = canvasCardSummaryText(card, source)
 
-    private fun usagesLabel() = when {
-        workflows.usagesLoaded -> if (usages.isVisible) InsightBundle.message("canvas.card.usages.hide") else InsightBundle.message("canvas.card.usages.show")
-        usages.isVisible -> InsightBundle.message("canvas.card.usages.retry")
-        else -> InsightBundle.message("canvas.card.usages.find")
-    }
+    private fun usagesLabel() =
+        when {
+            workflows.usagesLoaded ->
+                if (usages.isVisible) {
+                    InsightBundle.message(
+                        "canvas.card.usages.hide",
+                    )
+                } else {
+                    InsightBundle.message("canvas.card.usages.show")
+                }
+            usages.isVisible -> InsightBundle.message("canvas.card.usages.retry")
+            else -> InsightBundle.message("canvas.card.usages.find")
+        }
 
     /** Shows [next], the card's state in the model. */
     fun update(next: CanvasCard) {
         // The input already shows a typed draft; keystrokes need no card refresh or canvas layout.
-        val draftOnly = rendered && host.controller.source(id) === source && renderedSummaryPending == workflows.summarizing &&
-            card.activeChatId == next.activeChatId &&
-            card.copy(chats = next.chats) == next && card.chats.size == next.chats.size &&
-            card.chats.zip(next.chats).all { (a, b) -> a.copy(draft = b.draft) == b }
+        val draftOnly =
+            rendered &&
+                host.controller.source(id) === source &&
+                renderedSummaryPending == workflows.summarizing &&
+                card.activeChatId == next.activeChatId &&
+                card.copy(chats = next.chats) == next &&
+                card.chats.size == next.chats.size &&
+                card.chats.zip(next.chats).all { (a, b) -> a.copy(draft = b.draft) == b }
         card = next
         chat.update(next)
         if (draftOnly) return
@@ -343,8 +536,12 @@ internal class CanvasCardView(
             sourcePane?.let(Disposer::dispose)
             sourcePane = null
             source = fresh
-            val shouldHibernate = hibernated && !isRoot && fresh != null && fresh.text.isNotEmpty() &&
-                !(next.kind == CardKind.ATTACHMENT && next.attachment?.imageBase64 != null)
+            val shouldHibernate =
+                hibernated &&
+                    !isRoot &&
+                    fresh != null &&
+                    fresh.text.isNotEmpty() &&
+                    !(next.kind == CardKind.ATTACHMENT && next.attachment?.imageBase64 != null)
             if (shouldHibernate) {
                 hibernatedBaseHeight = estimateBaseSourceHeight(fresh!!.text)
                 savedScrollX = 0
@@ -360,8 +557,9 @@ internal class CanvasCardView(
             notice.isVisible = !fresh?.notice.isNullOrBlank()
         }
         if (sourceChanged || !rendered) {
-            if (!hibernated) showDiff(next)
-            else {
+            if (!hibernated) {
+                showDiff(next)
+            } else {
                 diffPane?.let(Disposer::dispose)
                 diffPane = null
                 sourceSection.setDiff(null, "")
@@ -392,19 +590,21 @@ internal class CanvasCardView(
         renderedSummaryPending = pending
         summaryText.markdown = next.summary.orEmpty()
         summaryText.isVisible = next.summary != null
-        summaryStatus.text = when {
-            pending -> "Summarizing…"
-            next.summaryError != null -> next.summaryError
-            next.summary == null && summarizedText().isBlank() -> "No source to summarize."
-            else -> ""
-        }
+        summaryStatus.text =
+            when {
+                pending -> "Summarizing…"
+                next.summaryError != null -> next.summaryError
+                next.summary == null && summarizedText().isBlank() -> "No source to summarize."
+                else -> ""
+            }
         summaryStatus.foreground = if (next.summaryError != null && !pending) NOTICE else UIUtil.getContextHelpForeground()
         summaryStatus.isVisible = summaryStatus.text.isNotEmpty()
-        summaryRetry.text = when {
-            next.summaryError != null -> "Retry"
-            next.summary != null -> "Summarize again"
-            else -> "Summarize"
-        }
+        summaryRetry.text =
+            when {
+                next.summaryError != null -> "Retry"
+                next.summary != null -> "Summarize again"
+                else -> "Summarize"
+            }
         summaryRetry.parent?.isVisible = !pending && summarizedText().isNotBlank()
         revalidate()
         repaint()
@@ -437,8 +637,12 @@ internal class CanvasCardView(
 
     /** Whether this card can release its heavy `EditorEx` viewer when off-screen. */
     val canHibernate: Boolean
-        get() = !isRoot && !busy && source != null && source!!.text.isNotEmpty() &&
-            !(card.kind == CardKind.ATTACHMENT && card.attachment?.imageBase64 != null)
+        get() =
+            !isRoot &&
+                !busy &&
+                source != null &&
+                source!!.text.isNotEmpty() &&
+                !(card.kind == CardKind.ATTACHMENT && card.attachment?.imageBase64 != null)
 
     /** Releases the heavy `EditorEx` viewers while preserving cached geometry, scroll state, and anchors. */
     fun hibernateSource() {
@@ -453,11 +657,12 @@ internal class CanvasCardView(
         hibernatedBaseHeight = pane?.preferredSize?.height?.let { zoomUnscaled(it, host.zoom).coerceIn(48, CARD_MAX_HEIGHT) }
             ?: estimateBaseSourceHeight(source!!.text)
         if (pane != null && sourceSection.body.isVisible && !sourceSection.showsDiff) {
-            cachedAnchorYs = host.childAnchors(id).associate { anchor ->
-                val y = pane.shownAnchorY(anchor.startOffset)
-                val inCardY = SwingUtilities.convertPoint(pane, 0, y, this).y
-                anchor.startOffset to zoomUnscaled(inCardY, host.zoom)
-            }
+            cachedAnchorYs =
+                host.childAnchors(id).associate { anchor ->
+                    val y = pane.shownAnchorY(anchor.startOffset)
+                    val inCardY = SwingUtilities.convertPoint(pane, 0, y, this).y
+                    anchor.startOffset to zoomUnscaled(inCardY, host.zoom)
+                }
         } else {
             cachedAnchorYs = emptyMap()
         }
@@ -486,7 +691,12 @@ internal class CanvasCardView(
         sourcePane = pane
         if (pane != null && fresh != null) {
             pane.showGapSummaries(fresh.shownGapSummaries(card.gapSummaries))
-            pane.showUsageSites(card.usages?.sites.orEmpty().map { it.line })
+            pane.showUsageSites(
+                card.usages
+                    ?.sites
+                    .orEmpty()
+                    .map { it.line },
+            )
             pane.highlightAnchors(host.childAnchors(id))
             pane.isVisible = CardSection.SOURCE !in card.folded
         }
@@ -504,6 +714,7 @@ internal class CanvasCardView(
                 val sx = savedScrollX
                 val sy = savedScrollY
                 val vp = pane.editor.scrollPane.viewport
+
                 fun restoreScroll() {
                     val sm = pane.editor.scrollingModel
                     sm.disableAnimation()
@@ -514,14 +725,19 @@ internal class CanvasCardView(
                         sm.enableAnimation()
                     }
                 }
-                if (vp.height > 0) restoreScroll()
-                else vp.addComponentListener(object : java.awt.event.ComponentAdapter() {
-                    override fun componentResized(e: java.awt.event.ComponentEvent) {
-                        if (vp.height <= 0 || pane.editor.isDisposed) return
-                        vp.removeComponentListener(this)
-                        restoreScroll()
-                    }
-                })
+                if (vp.height > 0) {
+                    restoreScroll()
+                } else {
+                    vp.addComponentListener(
+                        object : java.awt.event.ComponentAdapter() {
+                            override fun componentResized(e: java.awt.event.ComponentEvent) {
+                                if (vp.height <= 0 || pane.editor.isDisposed) return
+                                vp.removeComponentListener(this)
+                                restoreScroll()
+                            }
+                        },
+                    )
+                }
             }
         }
         revalidate()
@@ -530,15 +746,25 @@ internal class CanvasCardView(
     }
 
     /** Centers the source on [offset] once sized, or defers it until the card is materialized. */
-    fun scheduleInitialScroll(offset: Int, onScrolled: () -> Unit) {
+    fun scheduleInitialScroll(
+        offset: Int,
+        onScrolled: () -> Unit,
+    ) {
         pendingScrollLine = null
         val pane = sourcePane
-        if (pane != null) pane.centerOnceSized(offset, onScrolled)
-        else if (hibernated) pendingScrollOffset = offset
+        if (pane != null) {
+            pane.centerOnceSized(offset, onScrolled)
+        } else if (hibernated) {
+            pendingScrollOffset = offset
+        }
     }
 
     /** Highlights 0-based [line] and centers the source on [offset] once sized, or defers both until materialized. */
-    fun scheduleInitialLine(line: Int, offset: Int, onScrolled: () -> Unit) {
+    fun scheduleInitialLine(
+        line: Int,
+        offset: Int,
+        onScrolled: () -> Unit,
+    ) {
         val pane = sourcePane
         if (pane != null) {
             pendingScrollLine = null
@@ -552,7 +778,10 @@ internal class CanvasCardView(
         }
     }
 
-    private fun populateSourceBody(card: CanvasCard, fresh: CanvasSource?): CanvasSourcePane? {
+    private fun populateSourceBody(
+        card: CanvasCard,
+        fresh: CanvasSource?,
+    ): CanvasSourcePane? {
         sourceBody.removeAll()
         val pane = fresh?.takeIf { it.text.isNotEmpty() }?.let { CanvasSourcePane(host.project, id, it, host.sourceListener) }
         val image = card.attachment?.imageBase64
@@ -567,14 +796,19 @@ internal class CanvasCardView(
         return pane
     }
 
-    private fun emptySourceLabel(card: CanvasCard): JComponent = host.zoomFont(JLabel(when (card.kind) {
-        CardKind.ROOT -> if (card.isDirectoryRoot) "No project files." else "No source to show."
-        CardKind.SYMBOL -> "No source to show."
-        CardKind.ATTACHMENT -> "Use Open file to view this attachment in the IDE."
-        CardKind.SELECTION -> "No text."
-    }).apply {
-        foreground = UIUtil.getContextHelpForeground()
-    })
+    private fun emptySourceLabel(card: CanvasCard): JComponent =
+        host.zoomFont(
+            JLabel(
+                when (card.kind) {
+                    CardKind.ROOT -> if (card.isDirectoryRoot) "No project files." else "No source to show."
+                    CardKind.SYMBOL -> "No source to show."
+                    CardKind.ATTACHMENT -> "Use Open file to view this attachment in the IDE."
+                    CardKind.SELECTION -> "No text."
+                },
+            ).apply {
+                foreground = UIUtil.getContextHelpForeground()
+            },
+        )
 
     private inner class HibernatedSourcePlaceholder : JPanel(BorderLayout()) {
         var maxWidth: Int = Int.MAX_VALUE
@@ -584,14 +818,21 @@ internal class CanvasCardView(
             isOpaque = true
             background = UIUtil.getEditorPaneBackground()
             border = BorderFactory.createLineBorder(CANVAS_CARD_BORDER)
-            add(host.zoomFont(JLabel("Source paused off-screen — click to view", SwingConstants.CENTER).apply {
-                foreground = UIUtil.getContextHelpForeground()
-            }), BorderLayout.CENTER)
-            addMouseListener(object : MouseAdapter() {
-                override fun mouseClicked(e: MouseEvent) {
-                    if (SwingUtilities.isLeftMouseButton(e)) materializeSource()
-                }
-            })
+            add(
+                host.zoomFont(
+                    JLabel("Source paused off-screen — click to view", SwingConstants.CENTER).apply {
+                        foreground = UIUtil.getContextHelpForeground()
+                    },
+                ),
+                BorderLayout.CENTER,
+            )
+            addMouseListener(
+                object : MouseAdapter() {
+                    override fun mouseClicked(e: MouseEvent) {
+                        if (SwingUtilities.isLeftMouseButton(e)) materializeSource()
+                    }
+                },
+            )
             addMouseWheelListener(host.sourceListener::wheel)
         }
 
@@ -612,11 +853,15 @@ internal class CanvasCardView(
         if (usages == null) return
         usageSites.title.text = canvasUsageSitesTitle(usages)
         usages.sites.forEach { site ->
-            usageSitesBody.add(host.zoomFont(ActionLink(canvasUsageSiteLabel(site)) { host.revealLine(id, site.line) }.apply {
-                name = "canvas-usage-site"
-                toolTipText = "Scroll this card to line ${site.line + 1}"
-                border = JBUI.Borders.empty(1, 10, 1, 0)
-            }))
+            usageSitesBody.add(
+                host.zoomFont(
+                    ActionLink(canvasUsageSiteLabel(site)) { host.revealLine(id, site.line) }.apply {
+                        name = "canvas-usage-site"
+                        toolTipText = "Scroll this card to line ${site.line + 1}"
+                        border = JBUI.Borders.empty(1, 10, 1, 0)
+                    },
+                ),
+            )
         }
     }
 
@@ -640,39 +885,72 @@ internal class CanvasCardView(
         usages.isVisible = true
         val failure = result.exceptionOrNull()
         if (failure != null) {
-            usages.add(host.zoomFont(JLabel("Unable to find usages: ${failure.message ?: failure.javaClass.simpleName}").apply {
-                foreground = NOTICE
-            }))
+            usages.add(
+                host.zoomFont(
+                    JLabel("Unable to find usages: ${failure.message ?: failure.javaClass.simpleName}").apply {
+                        foreground = NOTICE
+                    },
+                ),
+            )
             return
         }
         val found = result.getOrThrow()
-        usages.add(JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0)).apply {
-            isOpaque = false
-            add(host.zoomFont(JLabel(
-                if (found.usages.isEmpty()) "No project usages found."
-                else canvasUsedByTitle(found)
-            ).apply { foreground = UIUtil.getContextHelpForeground() }))
-            add(host.zoomFont(ActionLink("Hide") { showUsages() }.apply { name = "canvas-hide-usages" }))
-        })
-        canvasUsageFiles(found.usages).forEach { file ->
-            usages.add(JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
-                name = "canvas-usage-file"
+        usages.add(
+            JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0)).apply {
                 isOpaque = false
-                border = JBUI.Borders.empty(1, 4, 1, 0)
-                add(host.zoomFont(ActionLink("${file.fileName} (${file.usages.size})") {
-                    host.openUsageFile(id, file, found.targetName)
-                }.apply {
-                    toolTipText = "Open ${file.path} with its usage sites listed on the card"
-                }))
-                add(host.zoomFont(JLabel(file.detail + file.directory.takeIf { it.isNotEmpty() }?.let { " · $it" }.orEmpty()).apply {
-                    foreground = UIUtil.getContextHelpForeground()
-                }))
-            })
+                add(
+                    host.zoomFont(
+                        JLabel(
+                            if (found.usages.isEmpty()) {
+                                "No project usages found."
+                            } else {
+                                canvasUsedByTitle(found)
+                            },
+                        ).apply { foreground = UIUtil.getContextHelpForeground() },
+                    ),
+                )
+                add(host.zoomFont(ActionLink("Hide") { showUsages() }.apply { name = "canvas-hide-usages" }))
+            },
+        )
+        canvasUsageFiles(found.usages).forEach { file ->
+            usages.add(
+                JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
+                    name = "canvas-usage-file"
+                    isOpaque = false
+                    border = JBUI.Borders.empty(1, 4, 1, 0)
+                    add(
+                        host.zoomFont(
+                            ActionLink("${file.fileName} (${file.usages.size})") {
+                                host.openUsageFile(id, file, found.targetName)
+                            }.apply {
+                                toolTipText = "Open ${file.path} with its usage sites listed on the card"
+                            },
+                        ),
+                    )
+                    add(
+                        host.zoomFont(
+                            JLabel(
+                                file.detail +
+                                    file.directory
+                                        .takeIf { it.isNotEmpty() }
+                                        ?.let { " · $it" }
+                                        .orEmpty(),
+                            ).apply {
+                                foreground = UIUtil.getContextHelpForeground()
+                            },
+                        ),
+                    )
+                },
+            )
         }
         if (found.truncated) {
-            usages.add(host.zoomFont(JLabel("More usages exist; showing ${found.usages.size} sites.").apply {
-                foreground = UIUtil.getContextHelpForeground()
-            }))
+            usages.add(
+                host.zoomFont(
+                    JLabel("More usages exist; showing ${found.usages.size} sites.").apply {
+                        foreground = UIUtil.getContextHelpForeground()
+                    },
+                ),
+            )
         }
     }
 
@@ -694,16 +972,20 @@ internal class CanvasCardView(
         val size = shownSize
         val maxHeight = scaled(CARD_SOURCE_MAX_HEIGHT)
         val userWidth = size?.width?.let { scaled(it.coerceIn(CARD_MIN_WIDTH, CARD_MAX_WIDTH)) }
-        val width = if (userWidth != null) userWidth.also { width -> bound(width - 2 * scaled(9), maxHeight) }
-        else when (val policy = widthPolicy) {
-            is CanvasCardWidth.Fixed -> scaled(policy.width).also { width -> bound(width - 2 * scaled(9), maxHeight) }
-            is CanvasCardWidth.Content -> {
-                bound(scaled(policy.max), maxHeight)
-                // Measured twice: the second time at its own width, after a zoom changed it.
-                setSize(contentWidth(policy).coerceAtLeast(1), maxOf(height, 1))
-                contentWidth(policy)
+        val width =
+            if (userWidth != null) {
+                userWidth.also { width -> bound(width - 2 * scaled(9), maxHeight) }
+            } else {
+                when (val policy = widthPolicy) {
+                    is CanvasCardWidth.Fixed -> scaled(policy.width).also { width -> bound(width - 2 * scaled(9), maxHeight) }
+                    is CanvasCardWidth.Content -> {
+                        bound(scaled(policy.max), maxHeight)
+                        // Measured twice: the second time at its own width, after a zoom changed it.
+                        setSize(contentWidth(policy).coerceAtLeast(1), maxOf(height, 1))
+                        contentWidth(policy)
+                    }
+                }
             }
-        }
         setSize(width, maxOf(height, 1))
         setSize(width, preferredSize.height)
         size?.height?.let { fitHeight(scaled(it.coerceIn(CARD_MIN_HEIGHT, CARD_MAX_HEIGHT)), maxHeight) }
@@ -714,7 +996,10 @@ internal class CanvasCardView(
      * Gives the shown viewer what [target] leaves after the card's other sections, measured at [autoMax]; measured
      * again once, since a shorter viewer may gain or lose a scroll bar.
      */
-    private fun fitHeight(target: Int, autoMax: Int) {
+    private fun fitHeight(
+        target: Int,
+        autoMax: Int,
+    ) {
         val viewer = shownViewer() ?: return
         repeat(2) {
             val chrome = height - viewer.preferredSize.height
@@ -729,15 +1014,19 @@ internal class CanvasCardView(
     /** The source or diff viewer the card shows, or null when it shows neither (folded, an image, no text). */
     private fun shownViewer(): JComponent? {
         if (!sourceSection.body.isVisible) return null
-        val viewer: JComponent = when {
-            hibernated -> hibernatedPlaceholder
-            sourceSection.showsDiff -> diffPane
-            else -> sourcePane
-        } ?: return null
+        val viewer: JComponent =
+            when {
+                hibernated -> hibernatedPlaceholder
+                sourceSection.showsDiff -> diffPane
+                else -> sourcePane
+            } ?: return null
         return viewer.takeIf { it.isVisible && SwingUtilities.isDescendingFrom(it, this) }
     }
 
-    private fun bound(width: Int, height: Int) {
+    private fun bound(
+        width: Int,
+        height: Int,
+    ) {
         sourcePane?.maxWidth = width
         diffPane?.maxWidth = width
         hibernatedPlaceholder.maxWidth = width
@@ -748,8 +1037,12 @@ internal class CanvasCardView(
 
     /** As wide as the source, its diff or the header want, and wide enough to chat in, even beside a short, narrow file. */
     private fun contentWidth(policy: CanvasCardWidth.Content): Int =
-        maxOf(sourcePane?.preferredSize?.width ?: 0, diffPane?.preferredSize?.width ?: 0, header.preferredSize.width,
-            scaled(policy.min)) + insets.left + insets.right
+        maxOf(
+            sourcePane?.preferredSize?.width ?: 0,
+            diffPane?.preferredSize?.width ?: 0,
+            header.preferredSize.width,
+            scaled(policy.min),
+        ) + insets.left + insets.right
 
     /** Sizes beyond fonts, at the current zoom. */
     fun applyZoom() {
@@ -761,19 +1054,29 @@ internal class CanvasCardView(
 
     private fun updateBorder() {
         val emphasized = focused || highlighted
-        val accent = when {
-            focused -> JBUI.CurrentTheme.Focus.focusColor()
-            highlighted -> ACCENT
-            else -> CANVAS_CARD_BORDER
-        }
+        val accent =
+            when {
+                focused -> JBUI.CurrentTheme.Focus.focusColor()
+                highlighted -> ACCENT
+                else -> CANVAS_CARD_BORDER
+            }
         val line = if (emphasized) scaled(2) else scaled(1)
         // Reserve the highlight width without thickening the normal outline.
-        border = BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(accent, line),
-            pixel(scaled(8) + scaled(2) - line))
+        border =
+            BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(accent, line),
+                pixel(scaled(8) + scaled(2) - line),
+            )
     }
 
-    val navigationEditor get() = if (hibernated || !sourceSection.body.isVisible) null
-        else if (sourceSection.showsDiff) diffPane?.editor else sourcePane?.editor
+    val navigationEditor get() =
+        if (hibernated || !sourceSection.body.isVisible) {
+            null
+        } else if (sourceSection.showsDiff) {
+            diffPane?.editor
+        } else {
+            sourcePane?.editor
+        }
 
     /** The y of [anchor]'s line in this card, or the header's middle when the source is folded or shows its diff. */
     fun anchorY(anchor: CardAnchor): Int {
@@ -783,13 +1086,18 @@ internal class CanvasCardView(
             val src = source ?: return headerMiddle()
             val totalLines = (src.text.count { it == '\n' } + 1).coerceAtLeast(1)
             val relLine = (anchor.line - src.firstLine).coerceIn(0, totalLines - 1)
-            val bodyTop = if (sourceBody.height > 0) SwingUtilities.convertPoint(sourceBody, 0, 0, this).y
-                else headerMiddle() + scaled(40)
+            val bodyTop =
+                if (sourceBody.height > 0) {
+                    SwingUtilities.convertPoint(sourceBody, 0, 0, this).y
+                } else {
+                    headerMiddle() + scaled(40)
+                }
             val bodyHeight = sourceBody.height.takeIf { it > 0 } ?: scaled(hibernatedBaseHeight).coerceAtLeast(1)
             return bodyTop + (bodyHeight.toDouble() * (relLine + 0.5) / totalLines).toInt()
         }
-        val pane = sourcePane?.takeIf { sourceSection.body.isVisible && !sourceSection.showsDiff }
-            ?: return headerMiddle()
+        val pane =
+            sourcePane?.takeIf { sourceSection.body.isVisible && !sourceSection.showsDiff }
+                ?: return headerMiddle()
         val y = pane.shownAnchorY(anchor.startOffset)
         return SwingUtilities.convertPoint(pane, 0, y, this).y
     }
@@ -807,11 +1115,12 @@ internal class CanvasCardView(
     private fun scaled(value: Int) = zoomScaled(value, host.zoom)
 
     /** The root shows its file's own icon; other files a plain file icon, and symbols their kind's. */
-    private fun icon(card: CanvasCard): Icon = when {
-        card.kind == CardKind.ROOT -> host.controller.rootFile.fileType.icon ?: AllIcons.FileTypes.Any_type
-        card.wholeFile -> AllIcons.FileTypes.Any_type
-        else -> kindIcon(card)
-    }
+    private fun icon(card: CanvasCard): Icon =
+        when {
+            card.kind == CardKind.ROOT -> host.controller.rootFile.fileType.icon ?: AllIcons.FileTypes.Any_type
+            card.wholeFile -> AllIcons.FileTypes.Any_type
+            else -> kindIcon(card)
+        }
 
     private companion object {
         val NOTICE = JBColor(Color(160, 95, 20), Color(214, 165, 90))
@@ -820,15 +1129,22 @@ internal class CanvasCardView(
         @Suppress("UseDPIAwareBorders")
         fun pixel(value: Int) = javax.swing.border.EmptyBorder(value, value, value, value)
 
-        fun kindIcon(card: CanvasCard): Icon = if (card.kind == CardKind.ATTACHMENT) AllIcons.FileTypes.Any_type else when (card.symbol?.kind?.takeIf { card.kind == CardKind.SYMBOL }) {
-            null -> AllIcons.Actions.Selectall
-            "CLASS" -> AllIcons.Nodes.Class
-            "FUNCTION" -> AllIcons.Nodes.Method
-            "PROPERTY" -> AllIcons.Nodes.Property
-            "VARIABLE", "PARAMETER" -> AllIcons.Nodes.Variable
-            "FILE" -> AllIcons.FileTypes.Any_type
-            else -> AllIcons.Nodes.Unknown
-        }
+        fun kindIcon(card: CanvasCard): Icon =
+            if (card.kind ==
+                CardKind.ATTACHMENT
+            ) {
+                AllIcons.FileTypes.Any_type
+            } else {
+                when (card.symbol?.kind?.takeIf { card.kind == CardKind.SYMBOL }) {
+                    null -> AllIcons.Actions.Selectall
+                    "CLASS" -> AllIcons.Nodes.Class
+                    "FUNCTION" -> AllIcons.Nodes.Method
+                    "PROPERTY" -> AllIcons.Nodes.Property
+                    "VARIABLE", "PARAMETER" -> AllIcons.Nodes.Variable
+                    "FILE" -> AllIcons.FileTypes.Any_type
+                    else -> AllIcons.Nodes.Unknown
+                }
+            }
     }
 }
 
@@ -836,18 +1152,34 @@ internal class CanvasCardView(
  * The gap entries of the ⋯ menu of card [cardId] showing [source]: summarize the gaps with no
  * summary among [summaries], and clear those shown. None for a source without gaps.
  */
-internal fun canvasGapActions(host: CanvasCardHost, cardId: String, source: CanvasSource?, summaries: List<GapSummary>): List<CanvasCardAction> {
+internal fun canvasGapActions(
+    host: CanvasCardHost,
+    cardId: String,
+    source: CanvasSource?,
+    summaries: List<GapSummary>,
+): List<CanvasCardAction> {
     if (source == null || source.gaps.isEmpty()) return emptyList()
     val running = host.summarizingGaps(cardId)
     val pending = source.unsummarizedGaps(summaries).size
     val shown = source.shownGapSummaries(summaries).isNotEmpty()
     return listOfNotNull(
-        CanvasCardAction("canvas-summarize-gaps", if (running) "Summarizing gaps…" else "Summarize gaps",
-            if (pending == 0) "Every gap of this source is summarized"
-            else "Summarize the code between the symbols of this source ($pending ${if (pending == 1) "gap" else "gaps"})",
-            enabled = !running && pending > 0, separated = true) { host.summarizeGaps(cardId) },
-        CanvasCardAction("canvas-clear-gaps", "Clear gap summaries", "Remove the gap summaries shown in this source",
-            enabled = !running) { host.model.clearGapSummaries(cardId) }.takeIf { shown },
+        CanvasCardAction(
+            "canvas-summarize-gaps",
+            if (running) "Summarizing gaps…" else "Summarize gaps",
+            if (pending == 0) {
+                "Every gap of this source is summarized"
+            } else {
+                "Summarize the code between the symbols of this source ($pending ${if (pending == 1) "gap" else "gaps"})"
+            },
+            enabled = !running && pending > 0,
+            separated = true,
+        ) { host.summarizeGaps(cardId) },
+        CanvasCardAction(
+            "canvas-clear-gaps",
+            "Clear gap summaries",
+            "Remove the gap summaries shown in this source",
+            enabled = !running,
+        ) { host.model.clearGapSummaries(cardId) }.takeIf { shown },
     )
 }
 
@@ -864,24 +1196,29 @@ internal class CanvasMoreCard(
         private set
     private var loading = false
     private val titleLabel = host.zoomFont(JLabel(), UIUtil.getLabelFont().deriveFont(Font.BOLD))
-    private val actionLink = host.zoomFont(ActionLink("") { trigger() }).apply {
-        name = "canvas-more-action"
-    }
+    private val actionLink =
+        host.zoomFont(ActionLink("") { trigger() }).apply {
+            name = "canvas-more-action"
+        }
 
     init {
         isOpaque = true
         background = UIUtil.getPanelBackground()
         name = "canvas-more-${initial.parentId}"
         add(titleLabel)
-        add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
-            isOpaque = false
-            add(actionLink)
-        })
-        addMouseListener(object : MouseAdapter() {
-            override fun mouseClicked(e: MouseEvent) {
-                if (SwingUtilities.isLeftMouseButton(e)) trigger()
-            }
-        })
+        add(
+            JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
+                isOpaque = false
+                add(actionLink)
+            },
+        )
+        addMouseListener(
+            object : MouseAdapter() {
+                override fun mouseClicked(e: MouseEvent) {
+                    if (SwingUtilities.isLeftMouseButton(e)) trigger()
+                }
+            },
+        )
         addMouseWheelListener(host.sourceListener::wheel)
         applyZoom(host.zoom)
         update(initial, CANVAS_LOAD_CHUNK, loading = false)
@@ -904,7 +1241,11 @@ internal class CanvasMoreCard(
         if (!loading) onLoad(branch.parentId)
     }
 
-    fun update(next: CanvasDeferredBranch, chunkSize: Int, loading: Boolean) {
+    fun update(
+        next: CanvasDeferredBranch,
+        chunkSize: Int,
+        loading: Boolean,
+    ) {
         this.branch = next
         this.loading = loading
         titleLabel.text = next.title()
@@ -919,10 +1260,11 @@ internal class CanvasMoreCard(
         val stroke = zoomScaled(1, zoom).toFloat().coerceAtLeast(1f)
         val dash = zoomScaled(4, zoom).toFloat().coerceAtLeast(2f)
         val pad = zoomScaled(10, zoom)
-        border = BorderFactory.createCompoundBorder(
-            BorderFactory.createDashedBorder(CANVAS_CARD_BORDER, stroke, dash, dash, false),
-            JBUI.Borders.empty(pad, pad, pad, pad),
-        )
+        border =
+            BorderFactory.createCompoundBorder(
+                BorderFactory.createDashedBorder(CANVAS_CARD_BORDER, stroke, dash, dash, false),
+                JBUI.Borders.empty(pad, pad, pad, pad),
+            )
     }
 
     fun layOut(zoom: Double) {

@@ -1,21 +1,19 @@
 package dev.insight.diff
 
-import com.intellij.util.ui.JBUI
-import dev.insight.core.openedEditors
-import dev.insight.agent.ChatProfile
-import dev.insight.settings.configuredChatBudget
 import com.intellij.openapi.application.EDT
+import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.editor.ex.EditorEx
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.fileEditor.TextEditor
-import com.intellij.openapi.editor.ex.EditorEx
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.platform.ide.progress.withBackgroundProgress
-import dev.insight.core.withFractionProgress
+import com.intellij.util.ui.JBUI
 import dev.insight.agent.ChatBackend
 import dev.insight.agent.ChatMessage
+import dev.insight.agent.ChatProfile
 import dev.insight.agent.ChatTool
 import dev.insight.agent.SourcePoint
 import dev.insight.agent.SourceSide
@@ -24,98 +22,109 @@ import dev.insight.agent.ToolInputException
 import dev.insight.agent.TraceFile
 import dev.insight.agent.projectContextTools
 import dev.insight.agent.tracedFileCompletion
-import dev.insight.chat.*
+import dev.insight.chat.ChatPanel
+import dev.insight.chat.ChatSession
+import dev.insight.chat.LlmChatBackend
+import dev.insight.chat.SourcePoints
+import dev.insight.chat.showProjectSource
+import dev.insight.context.CodeContext
 import dev.insight.context.ContextData
 import dev.insight.context.ContextKeys
-import dev.insight.context.ReviewDestination
-import dev.insight.context.CodeContext
 import dev.insight.context.ContextScopeKind
+import dev.insight.context.ReviewDestination
+import dev.insight.core.openedEditors
 import dev.insight.core.withCountProgress
+import dev.insight.core.withFractionProgress
+import dev.insight.decisions.configuredDecisions
+import dev.insight.diff.walk.WalkCanvasView
+import dev.insight.diff.walk.WalkOptions
+import dev.insight.diff.walk.WalkPhase
+import dev.insight.diff.walk.WalkScope
+import dev.insight.diff.walk.WalkStepKind
+import dev.insight.diff.walk.Walkthrough
+import dev.insight.diff.walk.WalkthroughWorkflow
+import dev.insight.diff.walk.sameChangeAs
+import dev.insight.diff.walk.scopedTo
+import dev.insight.diff.walk.ui.WalkRunChoice
+import dev.insight.diff.walk.ui.WalkthroughActions
+import dev.insight.diff.walk.ui.WalkthroughContent
+import dev.insight.diff.walk.ui.walkCoverageText
+import dev.insight.diff.walk.ui.walkHunkName
+import dev.insight.diff.walk.ui.walkProgressText
+import dev.insight.diff.walk.ui.walkStoryCount
+import dev.insight.diff.walk.ui.walkTileStats
+import dev.insight.diff.walk.walkCanvasChatPrompt
+import dev.insight.diff.walk.walkCardChatPrompt
+import dev.insight.diff.walk.walkChatTools
+import dev.insight.diff.walk.walkHunks
+import dev.insight.diff.walk.walkScopeHunks
 import dev.insight.llm.CompletionFn
 import dev.insight.review.CanvasTabKey
+import dev.insight.review.CapturedReviewContext
+import dev.insight.review.ChartPathSearch
 import dev.insight.review.ChatFocus
-import dev.insight.review.ReviewCommand
-import dev.insight.review.ReviewPipeline
-import dev.insight.review.reviewProgressTitle
-import dev.insight.review.ReviewDiskCache
-import dev.insight.review.ReviewedMarkStore
-import com.intellij.openapi.components.service
+import dev.insight.review.GROUPING_SUMMARIES_MISSING
 import dev.insight.review.ReviewCodeLocation
 import dev.insight.review.ReviewCodeNavigation
+import dev.insight.review.ReviewCommand
+import dev.insight.review.ReviewDiskCache
 import dev.insight.review.ReviewNote
-import dev.insight.review.CapturedReviewContext
+import dev.insight.review.ReviewPipeline
+import dev.insight.review.ReviewSummarySnapshot
+import dev.insight.review.ReviewSummaryTarget
 import dev.insight.review.ReviewVocabulary
-import dev.insight.review.WordScope
-import dev.insight.review.SummaryKind
-import dev.insight.review.GROUPING_SUMMARIES_MISSING
+import dev.insight.review.ReviewedMarkStore
 import dev.insight.review.TOPIC_SUMMARIES_MISSING
+import dev.insight.review.TreeBriefer
+import dev.insight.review.WordScope
 import dev.insight.review.chatFocus
 import dev.insight.review.current
 import dev.insight.review.groupingReply
+import dev.insight.review.reviewProgressTitle
 import dev.insight.review.summariesFocus
 import dev.insight.review.summariesReply
 import dev.insight.review.topicsReply
-import dev.insight.settings.configuredContextChars
-import dev.insight.settings.configuredContextCharsForOutput
-import dev.insight.settings.ChatSettings
-import java.awt.BorderLayout
-import javax.swing.JLabel
-import javax.swing.JPanel
-import kotlinx.coroutines.*
 import dev.insight.review.ui.CanvasState
+import dev.insight.review.ui.ChartSearchActions
 import dev.insight.review.ui.NOTES_CHANGED
 import dev.insight.review.ui.NoteCanvas
-import dev.insight.review.ui.ChartSearchActions
-import dev.insight.review.ChartPathSearch
-import dev.insight.review.TreeBriefer
-import dev.insight.review.ReviewSummarySnapshot
-import dev.insight.review.ReviewSummaryTarget
 import dev.insight.review.ui.ReviewContextSummaryLauncher
 import dev.insight.review.ui.ReviewTab
 import dev.insight.review.ui.ReviewTileStat
 import dev.insight.review.ui.ReviewViewOption
-import dev.insight.review.ui.summaryStats
-import dev.insight.review.ui.countStat
-import dev.insight.review.ui.tileCount
-import dev.insight.review.ui.topicStats
 import dev.insight.review.ui.SYMBOLS_CHANGED
 import dev.insight.review.ui.SourceCanvasActions
 import dev.insight.review.ui.SummaryCanvasActions
 import dev.insight.review.ui.TopicCanvasActions
 import dev.insight.review.ui.changeFlow
+import dev.insight.review.ui.countStat
 import dev.insight.review.ui.findReportSourceFileSuspending
 import dev.insight.review.ui.readPsiThen
 import dev.insight.review.ui.readVirtualFileTextSuspending
+import dev.insight.review.ui.summaryStats
+import dev.insight.review.ui.tileCount
+import dev.insight.review.ui.topicStats
 import dev.insight.review.wall.MAX_ADDED_FILE_BYTES
 import dev.insight.review.wall.WALL_CANVAS_CHAT
 import dev.insight.review.wall.WallChats
 import dev.insight.review.wall.WallScope
-import dev.insight.review.ui.viewTileId
-import dev.insight.decisions.configuredDecisions
-import dev.insight.diff.walk.WalkOptions
-import dev.insight.diff.walk.WalkScope
-import dev.insight.diff.walk.WalkStepKind
-import dev.insight.diff.walk.scopedTo
-import dev.insight.diff.walk.walkHunks
-import dev.insight.diff.walk.walkScopeHunks
-import dev.insight.diff.walk.ui.WalkRunChoice
-import dev.insight.diff.walk.WalkCanvasView
-import dev.insight.diff.walk.WalkPhase
-import dev.insight.diff.walk.Walkthrough
-import dev.insight.diff.walk.WalkthroughWorkflow
-import dev.insight.diff.walk.walkCanvasChatPrompt
-import dev.insight.diff.walk.walkCardChatPrompt
-import dev.insight.diff.walk.sameChangeAs
-import dev.insight.diff.walk.walkChatTools
-import dev.insight.diff.walk.ui.walkHunkName
-import dev.insight.diff.walk.ui.WalkthroughActions
-import dev.insight.diff.walk.ui.WalkthroughContent
-import dev.insight.diff.walk.ui.walkCoverageText
-import dev.insight.diff.walk.ui.walkProgressText
-import dev.insight.diff.walk.ui.walkStoryCount
-import dev.insight.diff.walk.ui.walkTileStats
+import dev.insight.settings.ChatSettings
+import dev.insight.settings.configuredChatBudget
+import dev.insight.settings.configuredContextChars
+import dev.insight.settings.configuredContextCharsForOutput
 import dev.insight.ui.notifyWorkbench
 import dev.insight.ui.runOnEdtWithWriteIntent
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.awt.BorderLayout
+import javax.swing.JLabel
 
 private val LOG = logger<DiffReviewTab>()
 
@@ -132,185 +141,306 @@ internal class DiffReviewTab(
     /** Opens a file of the change on a canvas session, with its related changed files. */
     private val openOnCanvas: ((path: String, line: Int?) -> Unit)? = null,
     cache: ReviewDiskCache? = null,
-) : ReviewTab<ReviewFile, DiffReviewState>(project, DiffReviewState(paths, cache, project.service<ReviewedMarkStore>()), focus,
-    ReviewVocabulary.DIFF) {
+) : ReviewTab<ReviewFile, DiffReviewState>(
+        project,
+        DiffReviewState(paths, cache, project.service<ReviewedMarkStore>()),
+        focus,
+        ReviewVocabulary.DIFF,
+    ) {
     private val sourcePoints = SourcePoints(project, "Diff chat")
     private val openDirectoryDiff: (List<ReviewFile>) -> Unit = { files -> showDirectoryDiff(project, files, ::diffSession) }
+
     /**
      * The Diffs wall's chats about single files, and under [WALL_CANVAS_CHAT] its own chat about all its diffs, kept for the
      * tab's life so they outlast the wall's layouts and scopes.
      */
-    private val wallChats = WallChats(project, scope, ::wallChatBackend, welcome = { path ->
-        if (path == WALL_CANVAS_CHAT) "Ask about the changes on the wall. Every diff it shows is in this chat's context; the rest of " +
-            "the change and other project files are read when a question needs them."
-        else "Ask about the changes in ${path.substringAfterLast('/')}. Its diff is in this chat's context; the rest of the change " +
-            "and other project files are read when a question needs them."
-    }, subject = { path -> if (path == WALL_CANVAS_CHAT) "the wall's changes" else path.substringAfterLast('/') })
+    private val wallChats =
+        WallChats(project, scope, ::wallChatBackend, welcome = { path ->
+            if (path == WALL_CANVAS_CHAT) {
+                "Ask about the changes on the wall. Every diff it shows is in this chat's context; the rest of " +
+                    "the change and other project files are read when a question needs them."
+            } else {
+                "Ask about the changes in ${path.substringAfterLast('/')}. Its diff is in this chat's context; the rest of the change " +
+                    "and other project files are read when a question needs them."
+            }
+        }, subject = { path -> if (path == WALL_CANVAS_CHAT) "the wall's changes" else path.substringAfterLast('/') })
+
     /**
      * The Walkthrough's chats about one hunk card and the hunks linked to it, by hunk id, and under [WALL_CANVAS_CHAT] its own
      * chat about every card on its canvas, kept for the tab's life so they outlast the page's runs and rebuilds.
      */
-    private val walkChats = WallChats(project, scope, ::walkChatBackend, welcome = { key ->
-        if (key == WALL_CANVAS_CHAT) "Ask about the changes on the canvas. The walkthrough's steps and every card on the canvas, with " +
-            "their links, are in this chat's context; the rest of the change and other project files are read when a question needs them."
-        else "Ask about this change. It, its steps and the changes linked to it are in this chat's context; the rest of the change " +
-            "and other project files are read when a question needs them."
-    }, subject = { key -> if (key == WALL_CANVAS_CHAT) "the walkthrough's canvas" else state.walkthroughOrPending.hunk(key)?.let(::walkHunkName) ?: key })
-    private val diffCards: DiffCanvasCards = DiffCanvasCards(showDiff, project,
-        openDirectoryDiff = openDirectoryDiff,
-        openMovesOnWall = { files -> openDiffsWall(files, "Moved code") },
-        metricActions = MetricCardActions(
-            removeWords = { state.hideWords(); renderCanvas() },
-            removeSemantic = { state.hideSemantic(); renderCanvas() },
-            chooseWordScope = ::chooseWordScope,
-            chooseWordView = ::chooseWordView,
-            removeMoves = { state.hideMoves(); renderCanvas() },
-        ),
-        openWallDiff = { file, line -> openWallDiff(project, file, line, ::diffSession) },
-        showAllChanges = { openDiffsWall(state.snapshot.files, ALL_CHANGES) },
-        wallChats = wallChats,
-        openWallOnCanvas = openOnCanvas,
-        openOnWall = ::openDiffsWall,
-        reviewDestinations = ::reviewDestinations,
-        diffSession = ::diffSession,
-        contextSummaryActions = contextSummaryActions,
-        wallLinks = DiffWallLinks(scope, { state.snapshot.files }, { state.summaries.tree }),
+    private val walkChats =
+        WallChats(project, scope, ::walkChatBackend, welcome = { key ->
+            if (key == WALL_CANVAS_CHAT) {
+                "Ask about the changes on the canvas. The walkthrough's steps and every card on the canvas, with " +
+                    "their links, are in this chat's context; the rest of the change and other project files are read when a question needs them."
+            } else {
+                "Ask about this change. It, its steps and the changes linked to it are in this chat's context; the rest of the change " +
+                    "and other project files are read when a question needs them."
+            }
+        }, subject = { key ->
+            if (key ==
+                WALL_CANVAS_CHAT
+            ) {
+                "the walkthrough's canvas"
+            } else {
+                state.walkthroughOrPending.hunk(key)?.let(::walkHunkName) ?: key
+            }
+        })
+    private val diffCards: DiffCanvasCards =
+        DiffCanvasCards(
+            showDiff,
+            project,
+            openDirectoryDiff = openDirectoryDiff,
+            openMovesOnWall = { files -> openDiffsWall(files, "Moved code") },
+            metricActions =
+                MetricCardActions(
+                    removeWords = {
+                        state.hideWords()
+                        renderCanvas()
+                    },
+                    removeSemantic = {
+                        state.hideSemantic()
+                        renderCanvas()
+                    },
+                    chooseWordScope = ::chooseWordScope,
+                    chooseWordView = ::chooseWordView,
+                    removeMoves = {
+                        state.hideMoves()
+                        renderCanvas()
+                    },
+                ),
+            openWallDiff = { file, line -> openWallDiff(project, file, line, ::diffSession) },
+            showAllChanges = { openDiffsWall(state.snapshot.files, ALL_CHANGES) },
+            wallChats = wallChats,
+            openWallOnCanvas = openOnCanvas,
+            openOnWall = ::openDiffsWall,
+            reviewDestinations = ::reviewDestinations,
+            diffSession = ::diffSession,
+            contextSummaryActions = contextSummaryActions,
+            wallLinks = DiffWallLinks(scope, { state.snapshot.files }, { state.summaries.tree }),
+        )
+
+    private fun createSummarizer(
+        complete: CompletionFn,
+        context: DiffReviewContext,
+    ) = diffSummarizer(
+        complete,
+        diffReviewTools(context).single {
+            it.definition.name == "read_diff_files"
+        },
+        maxContextChars = configuredContextChars(),
     )
-    private fun createSummarizer(complete: CompletionFn, context: DiffReviewContext) =
-        diffSummarizer(complete, diffReviewTools(context).single { it.definition.name == "read_diff_files" }, maxContextChars = configuredContextChars())
 
     /** Writes summaries with the same evidence and prompts as /summaries, for the entries a run asks for. */
-    protected override val summaryLauncher = ReviewContextSummaryLauncher(project, scope) {
-        val context = captureContext()
-        val files = state.snapshot.files
-        val rawComplete = this@DiffReviewTab.complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
-        val complete = tracedFileCompletion(files.map { TraceFile(it.path, patch = it.patch, before = it.before, after = it.after) }, rawComplete)
-        createSummarizer(complete, context)
-    }
+    protected override val summaryLauncher =
+        ReviewContextSummaryLauncher(project, scope) {
+            val context = captureContext()
+            val files = state.snapshot.files
+            val rawComplete =
+                this@DiffReviewTab.complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
+            val complete =
+                tracedFileCompletion(files.map { TraceFile(it.path, patch = it.patch, before = it.before, after = it.after) }, rawComplete)
+            createSummarizer(complete, context)
+        }
     private val fullFileSnapshots = java.util.IdentityHashMap<ReviewFile, com.intellij.openapi.vfs.VirtualFile>()
-    override val canvas: NoteCanvas = NoteCanvas(
-        showDiff,
-        { note -> state.removeNote(note.paths, note.symbol); renderCanvas() },
-        project = project,
-        reviewed = state.reviewed,
-        sourceActions = SourceCanvasActions(
-            openSymbol = { symbol ->
-                LocalFileSystem.getInstance().findFileByPath(symbol.absolutePath)?.let { file ->
-                    OpenFileDescriptor(project, file, symbol.offset).navigate(true)
-                }
+    override val canvas: NoteCanvas =
+        NoteCanvas(
+            showDiff,
+            { note ->
+                state.removeNote(note.paths, note.symbol)
+                renderCanvas()
             },
-            showDiffCard = { path ->
-                if (state.showDiff(path) != null) {
-                    renderCanvas()
-                    canvas.focusDiff(path)
-                }
-            },
-        ),
-        summaryActions = SummaryCanvasActions(
-            treeBriefer = { TreeBriefer.forProject(project, complete ?: ChatSettings.getInstance().deferredCompletion()) },
-            chartSearch = ChartSearchActions(scope) {
-                val tools = diffReviewTools(captureContext()).filter { it.definition.name in DIFF_CHART_SEARCH_TOOLS }
-                val search = {
-                    ChartPathSearch(this@DiffReviewTab.complete ?: ChatSettings.getInstance().deferredCompletion(),
-                        tools, "changed files of the diff under review")
-                }
-                search
-            },
-            summarize = { summarize() },
-            contextSummaryActions = contextSummaryActions,
-            removeSummaries = ::closeSummaryPage,
-            markReviewed = state::setReviewedPaths,
-            contextSummaries = summaryLauncher,
-            deleteOriginalSummaries = ::clearOriginalSummaries,
-            // The cited lines are those of the snapshot file, so its diff opens rather than the current one.
-            openLines = { node, lines -> (node.file as? ReviewFile)?.let { showDiffLines(project, it, lines, ::diffSession) } },
-            openWholeFile = open@{ source ->
-                val file = source as? ReviewFile ?: return@open
-                runOnEdtWithWriteIntent {
-                    val snapshot = fullFileSnapshots.getOrPut(file) { createFullFileSnapshot(file) }
-                    OpenFileDescriptor(project, snapshot).openedEditors(focus = true)
-                        .filterIsInstance<TextEditor>().forEach { opened ->
-                            val editor = opened.editor as? EditorEx ?: return@forEach
-                            ReviewCodeNavigation.useContext(editor.contentComponent, ::embeddedReviewContext)
-                            ReviewCodeNavigation.install(editor, project) { line, column ->
-                                val before = file.status == "deleted"
-                                ReviewCodeLocation(if (before) file.previousPath ?: file.path else file.path,
-                                    file.fullFileText.orEmpty(), line + 1, column,
-                                    file.absolutePath.takeUnless { before && file.previousPath != null },
-                                    if (before) SourceSide.BEFORE else SourceSide.AFTER, reviewFile = file)
-                            }
+            project = project,
+            reviewed = state.reviewed,
+            sourceActions =
+                SourceCanvasActions(
+                    openSymbol = { symbol ->
+                        LocalFileSystem.getInstance().findFileByPath(symbol.absolutePath)?.let { file ->
+                            OpenFileDescriptor(project, file, symbol.offset).navigate(true)
                         }
-                }
-            },
-            openDirectoryDiff = { files -> openDirectoryDiff(files.filterIsInstance<ReviewFile>()) },
-            openOnWall = { files, title -> openDiffsWall(files.filterIsInstance<ReviewFile>(), title) },
-            openOnCanvas = openOnCanvas?.let { open -> { node -> open(node.path, node.lines?.first) } },
-            explainNode = { node -> explain(node) },
-            chatNode = { node, summaries -> toChat(chatFocus(node, summaries)) },
-        ),
-        topicActions = TopicCanvasActions(
-            fillTopicSummaries = { if (canSummarize) session.send("/topic-summaries") },
-            generateTopics = { if (canSummarize) session.send("/topics") },
-            removeTopics = { state.hideTopics(); renderCanvas() },
-            beginTopicSummarySave = { beginTopicSummarySave(ReviewSummaryTarget.TOPICS) },
-        ),
-        groupingActions = TopicCanvasActions(
-            fillTopicSummaries = { if (canSummarize) session.send("/grouping-summaries") },
-            generateTopics = { if (canSummarize) session.send("/grouping") },
-            removeTopics = { state.hideGrouping(); renderCanvas() },
-            beginTopicSummarySave = { beginTopicSummarySave(ReviewSummaryTarget.GROUPING) },
-        ),
-        extension = diffCards,
-    )
+                    },
+                    showDiffCard = { path ->
+                        if (state.showDiff(path) != null) {
+                            renderCanvas()
+                            canvas.focusDiff(path)
+                        }
+                    },
+                ),
+            summaryActions =
+                SummaryCanvasActions(
+                    treeBriefer = { TreeBriefer.forProject(project, complete ?: ChatSettings.getInstance().deferredCompletion()) },
+                    chartSearch =
+                        ChartSearchActions(scope) {
+                            val tools = diffReviewTools(captureContext()).filter { it.definition.name in DIFF_CHART_SEARCH_TOOLS }
+                            val search = {
+                                ChartPathSearch(
+                                    this@DiffReviewTab.complete ?: ChatSettings.getInstance().deferredCompletion(),
+                                    tools,
+                                    "changed files of the diff under review",
+                                )
+                            }
+                            search
+                        },
+                    summarize = { summarize() },
+                    contextSummaryActions = contextSummaryActions,
+                    removeSummaries = ::closeSummaryPage,
+                    markReviewed = state::setReviewedPaths,
+                    contextSummaries = summaryLauncher,
+                    deleteOriginalSummaries = ::clearOriginalSummaries,
+                    // The cited lines are those of the snapshot file, so its diff opens rather than the current one.
+                    openLines = { node, lines -> (node.file as? ReviewFile)?.let { showDiffLines(project, it, lines, ::diffSession) } },
+                    openWholeFile = open@{ source ->
+                        val file = source as? ReviewFile ?: return@open
+                        runOnEdtWithWriteIntent {
+                            val snapshot = fullFileSnapshots.getOrPut(file) { createFullFileSnapshot(file) }
+                            OpenFileDescriptor(project, snapshot)
+                                .openedEditors(focus = true)
+                                .filterIsInstance<TextEditor>()
+                                .forEach { opened ->
+                                    val editor = opened.editor as? EditorEx ?: return@forEach
+                                    ReviewCodeNavigation.useContext(editor.contentComponent, ::embeddedReviewContext)
+                                    ReviewCodeNavigation.install(editor, project) { line, column ->
+                                        val before = file.status == "deleted"
+                                        ReviewCodeLocation(
+                                            if (before) file.previousPath ?: file.path else file.path,
+                                            file.fullFileText.orEmpty(),
+                                            line + 1,
+                                            column,
+                                            file.absolutePath.takeUnless { before && file.previousPath != null },
+                                            if (before) SourceSide.BEFORE else SourceSide.AFTER,
+                                            reviewFile = file,
+                                        )
+                                    }
+                                }
+                        }
+                    },
+                    openDirectoryDiff = { files -> openDirectoryDiff(files.filterIsInstance<ReviewFile>()) },
+                    openOnWall = { files, title -> openDiffsWall(files.filterIsInstance<ReviewFile>(), title) },
+                    openOnCanvas = openOnCanvas?.let { open -> { node -> open(node.path, node.lines?.first) } },
+                    explainNode = { node -> explain(node) },
+                    chatNode = { node, summaries -> toChat(chatFocus(node, summaries)) },
+                ),
+            topicActions =
+                TopicCanvasActions(
+                    fillTopicSummaries = { if (canSummarize) session.send("/topic-summaries") },
+                    generateTopics = { if (canSummarize) session.send("/topics") },
+                    removeTopics = {
+                        state.hideTopics()
+                        renderCanvas()
+                    },
+                    beginTopicSummarySave = { beginTopicSummarySave(ReviewSummaryTarget.TOPICS) },
+                ),
+            groupingActions =
+                TopicCanvasActions(
+                    fillTopicSummaries = { if (canSummarize) session.send("/grouping-summaries") },
+                    generateTopics = { if (canSummarize) session.send("/grouping") },
+                    removeTopics = {
+                        state.hideGrouping()
+                        renderCanvas()
+                    },
+                    beginTopicSummarySave = { beginTopicSummarySave(ReviewSummaryTarget.GROUPING) },
+                ),
+            extension = diffCards,
+        )
 
     private val scopeLabel = JLabel()
 
-    override fun viewOptions() = listOf(
-        ReviewViewOption(CanvasTabKey.Summaries, "Summaries",
-            "Read the change as summaries, from the whole change down to each file (/summaries)") { summaryStats(state.summaries) },
-        ReviewViewOption(CanvasTabKey.Hierarchy, "Hierarchy",
-            "Browse folders from broad to specific, with each file's summary"),
-        ReviewViewOption(CanvasTabKey.Document, "Document",
-            "Read each file in folder order alongside its summary and folder cards"),
-        ReviewViewOption(CanvasTabKey.Topics, "Topics",
-            "Read the change grouped by topic, broad to specific, with each file's summary (/topics)") { topicStats(state.topics, "topic") },
-        ReviewViewOption(CanvasTabKey.Grouping, "Grouping",
-            "Read the change grouped by shared change cause and affected code (/grouping)") { topicStats(state.grouping, "group") },
-        ReviewViewOption(CanvasTabKey.Charts, "Charts",
-            "Explore added or removed lines by directory and file, or compare changes on a radar"),
-        ReviewViewOption(CanvasTabKey.ErrorHandling, "Constructs",
-            "Find error handling, conditions, loops, returns, resources, async and other constructs across files with line ranges") { errorHandlingStats() },
-        ReviewViewOption(CanvasTabKey.Wall, ReviewVocabulary.DIFF.wallName,
-            "Lay out every changed file's raw diff as a movable block on one canvas") { listOf(countStat(state.snapshot.files.size, "file")) },
-        ReviewViewOption(CanvasTabKey.Words, "Words",
-            "Explore added and removed words and source constructs, line counts, and vocabulary balance") { lineStats() },
-        ReviewViewOption(CanvasTabKey.Semantic, "Metrics",
-            "Count code metrics from both sides of every changed file: totals and function complexity before and after") {
-            state.readySemantic?.let { listOf(countStat(it.declarations.size, "function counted", "functions counted")) }.orEmpty()
-        },
-        ReviewViewOption(CanvasTabKey.Moves, "Moves",
-            "Find code removed from one file and added to another, and chart where each file's code went") {
-            state.foundMoves?.let { listOf(countStat(it.blocks.size, "moved block")) }.orEmpty()
-        },
-        ReviewViewOption(CanvasTabKey.Walkthrough, "Walkthrough",
-            "Walk the change step by step as linked chains of diffs: what caused each change and what it leads to (/walkthrough)") {
-            walkTileStats(state.walkthrough)
-        },
-        ReviewViewOption(CanvasTabKey.ReportViewer, "Report viewer",
-            "Read Markdown or text files and agent reports with smart clickable project paths, line links, and context picker support") {
-            canvas.reportViewerStats()
-        },
-    )
+    override fun viewOptions() =
+        listOf(
+            ReviewViewOption(
+                CanvasTabKey.Summaries,
+                "Summaries",
+                "Read the change as summaries, from the whole change down to each file (/summaries)",
+            ) { summaryStats(state.summaries) },
+            ReviewViewOption(
+                CanvasTabKey.Hierarchy,
+                "Hierarchy",
+                "Browse folders from broad to specific, with each file's summary",
+            ),
+            ReviewViewOption(
+                CanvasTabKey.Document,
+                "Document",
+                "Read each file in folder order alongside its summary and folder cards",
+            ),
+            ReviewViewOption(
+                CanvasTabKey.Topics,
+                "Topics",
+                "Read the change grouped by topic, broad to specific, with each file's summary (/topics)",
+            ) { topicStats(state.topics, "topic") },
+            ReviewViewOption(
+                CanvasTabKey.Grouping,
+                "Grouping",
+                "Read the change grouped by shared change cause and affected code (/grouping)",
+            ) { topicStats(state.grouping, "group") },
+            ReviewViewOption(
+                CanvasTabKey.Charts,
+                "Charts",
+                "Explore added or removed lines by directory and file, or compare changes on a radar",
+            ),
+            ReviewViewOption(
+                CanvasTabKey.ErrorHandling,
+                "Constructs",
+                "Find error handling, conditions, loops, returns, resources, async and other constructs across files with line ranges",
+            ) { errorHandlingStats() },
+            ReviewViewOption(
+                CanvasTabKey.Wall,
+                ReviewVocabulary.DIFF.wallName,
+                "Lay out every changed file's raw diff as a movable block on one canvas",
+            ) { listOf(countStat(state.snapshot.files.size, "file")) },
+            ReviewViewOption(
+                CanvasTabKey.Words,
+                "Words",
+                "Explore added and removed words and source constructs, line counts, and vocabulary balance",
+            ) { lineStats() },
+            ReviewViewOption(
+                CanvasTabKey.Semantic,
+                "Metrics",
+                "Count code metrics from both sides of every changed file: totals and function complexity before and after",
+            ) {
+                state.readySemantic?.let { listOf(countStat(it.declarations.size, "function counted", "functions counted")) }.orEmpty()
+            },
+            ReviewViewOption(
+                CanvasTabKey.Moves,
+                "Moves",
+                "Find code removed from one file and added to another, and chart where each file's code went",
+            ) {
+                state.foundMoves?.let { listOf(countStat(it.blocks.size, "moved block")) }.orEmpty()
+            },
+            ReviewViewOption(
+                CanvasTabKey.Walkthrough,
+                "Walkthrough",
+                "Walk the change step by step as linked chains of diffs: what caused each change and what it leads to (/walkthrough)",
+            ) {
+                walkTileStats(state.walkthrough)
+            },
+            ReviewViewOption(
+                CanvasTabKey.ReportViewer,
+                "Report viewer",
+                "Read Markdown or text files and agent reports with smart clickable project paths, line links, and context picker support",
+            ) {
+                canvas.reportViewerStats()
+            },
+        )
 
     /** The changed lines, once the words have been counted for the current snapshot; counting is left to the charts. */
-    private fun lineStats(): List<ReviewTileStat> = state.countedWords?.lines?.let {
-        listOf(ReviewTileStat("+${tileCount(it.added)}", "added"), ReviewTileStat("−${tileCount(it.deleted)}", "deleted"))
-    }.orEmpty()
+    private fun lineStats(): List<ReviewTileStat> =
+        state.countedWords
+            ?.lines
+            ?.let {
+                listOf(ReviewTileStat("+${tileCount(it.added)}", "added"), ReviewTileStat("−${tileCount(it.deleted)}", "deleted"))
+            }.orEmpty()
 
     override fun sourceStats(): List<ReviewTileStat> {
         val files = state.snapshot.files
         val untracked = files.count { it.status == "untracked" }
-        return listOfNotNull(countStat(files.size, "file"), untracked.takeIf { it > 0 }?.let { countStat(it, "untracked included", "untracked included") })
+        return listOfNotNull(
+            countStat(files.size, "file"),
+            untracked
+                .takeIf {
+                    it > 0
+                }?.let { countStat(it, "untracked included", "untracked included") },
+        )
     }
 
     override fun openView(key: CanvasTabKey) {
@@ -324,165 +454,269 @@ internal class DiffReviewTab(
         }
     }
 
-    override val session = object : ChatSession(project, scope, backendFactory = { _ -> createBackend() },
-        onClear = sourcePoints::clear, welcome = if (focus != null)
-        "Ask about ${focus.label}. Its summaries and diff are in this chat's context; other project files are read when a " +
-            "question needs them." else
-        "Ask about ${if (paths == null) "the current changes" else "the selected files' changes"}, or type /summaries to read the change from the whole down to each file. " +
-            "Use /topics to read every diff as one document grouped by code topic, or /grouping to group by shared change cause. " +
-            "Use Explain on a summary, or /explain with a path, to learn how a change works and why.") {
-        override fun replyProgressTitle(text: String): String? =
-            reviewProgressTitle(text, "change", ReviewCommand.diff)
-                .takeUnless { ReviewCommand.parse(text, ReviewCommand.diff) == ReviewCommand.WALKTHROUGH }
-    }
-
-    private fun createBackend(): ChatBackend = object : ChatBackend {
-        override suspend fun reply(messages: List<ChatMessage>, onToolCall: suspend (ToolCallEvent) -> Unit): String {
-            val (context, snapshot, turnFocus) = withContext(Dispatchers.EDT) {
-                Triple(captureContext(), state.snapshot,
-                    focus?.current(state.snapshot.files.mapTo(hashSetOf()) { it.path }, state.summaries, state.topicSummaries, state.groupingSummaries))
-            }
-            val files = snapshot.files
-            val question = messages.lastOrNull()?.text.orEmpty()
-            val command = ReviewCommand.parse(question, ReviewCommand.diff)
-            if (command == ReviewCommand.WALKTHROUGH) {
-                val job = withContext(Dispatchers.EDT) {
-                    if (runningPipeline != ReviewPipeline.WALKTHROUGH) openWalkthrough()
-                    startWalkthrough(summariesFocus(question).ifEmpty { null })
-                } ?: return "There are no changed files to walk through."
-                try {
-                    job.join()
-                } catch (e: CancellationException) {
-                    job.cancel()
-                    throw e
-                }
-                return withContext(Dispatchers.EDT) { walkthroughReply() }
-            }
-            val rawComplete = this@DiffReviewTab.complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
-            val complete = tracedFileCompletion(files.map { TraceFile(it.path, patch = it.patch, before = it.before, after = it.after) }, rawComplete)
-            if (command == ReviewCommand.TOPICS) {
-                val run = withCountProgress("Classifying changed files…", "files classified") { onProgress ->
-                    diffTopicGenerator(complete, diffReviewTools(context).single { it.definition.name == "read_diff_files" }, contextCharsForOutput = configuredContextCharsForOutput(48_000))
-                        .run(context.startTopics(), summariesFocus(question), context::assignTopic, onToolCall, onProgress)
-                }
-                return topicsReply(run)
-            }
-            if (command == ReviewCommand.GROUPING) {
-                val run = withCountProgress("Grouping changed files…", "files grouped") { onProgress ->
-                    diffGroupingGenerator(complete, diffReviewTools(context).single { it.definition.name == "read_diff_files" }, contextCharsForOutput = configuredContextCharsForOutput(48_000))
-                        .run(context.startGrouping(), summariesFocus(question), context::assignGrouping, onToolCall, onProgress)
-                }
-                return groupingReply(run)
-            }
-            if (command == ReviewCommand.SUMMARIES || command == ReviewCommand.TOPIC_SUMMARIES || command == ReviewCommand.GROUPING_SUMMARIES) {
-                val topicSummaries = command == ReviewCommand.TOPIC_SUMMARIES
-                val groupingSummaries = command == ReviewCommand.GROUPING_SUMMARIES
-                // Code walks the tree and batches the requests; the model only writes text, without a chat history or tool loop.
-                val run = withCountProgress("Summarizing the change…", "summaries") { onProgress ->
-                    createSummarizer(complete, context)
-                        .run(when {
-                            topicSummaries -> context.startTopicSummaries()
-                            groupingSummaries -> context.startGroupingSummaries()
-                            else -> context.startSummaries()
-                        }, summariesFocus(question), when {
-                            topicSummaries -> context::summarizeTopics
-                            groupingSummaries -> context::summarizeGrouping
-                            else -> context::summarize
-                        }, onToolCall, onProgress)
-                }
-                return when {
-                    topicSummaries -> summariesReply(run, missing = TOPIC_SUMMARIES_MISSING)
-                    groupingSummaries -> summariesReply(run, missing = GROUPING_SUMMARIES_MISSING)
-                    else -> summariesReply(run)
-                }
-            }
-            val turn = chatTurn(messages, files, diff = true) ?: return "There are no changed files to explain."
-            // Reviews accumulate evidence for many rounds; evict in chunks so the request prefix stays cacheable.
-            val budget = configuredChatBudget(ChatProfile.REVIEW)
-            return LlmChatBackend(rawComplete,
-                chatTools(context) + turn.chartTools,
-                turn.prompt(diffReviewPrompt()) + diffFocusPrompt(files, turnFocus),
-                budget,
-                context = if (turnFocus == null) { { context.state(0, budget.snapshotChars) } }
-                    else { { withContext(Dispatchers.EDT) { focusState(snapshot, turnFocus) } } },
-                contextLabel = if (turnFocus == null) "Current diff snapshot" else "Current focus snapshot")
-                .reply(turn.request, onToolCall)
+    override val session =
+        object : ChatSession(
+            project,
+            scope,
+            backendFactory = { _ -> createBackend() },
+            onClear = sourcePoints::clear,
+            welcome =
+                if (focus != null) {
+                    "Ask about ${focus.label}. Its summaries and diff are in this chat's context; other project files are read when a " +
+                        "question needs them."
+                } else {
+                    "Ask about ${if (paths == null) "the current changes" else "the selected files' changes"}, " +
+                        "or type /summaries to read the change from the whole down to each file. " +
+                        "Use /topics to read every diff as one document grouped by code topic, or /grouping to " +
+                        "group by shared change cause. " +
+                        "Use Explain on a summary, or /explain with a path, to learn how a change works and why."
+                },
+        ) {
+            override fun replyProgressTitle(text: String): String? =
+                reviewProgressTitle(text, "change", ReviewCommand.diff)
+                    .takeUnless { ReviewCommand.parse(text, ReviewCommand.diff) == ReviewCommand.WALKTHROUGH }
         }
-    }
+
+    private fun createBackend(): ChatBackend =
+        object : ChatBackend {
+            override suspend fun reply(
+                messages: List<ChatMessage>,
+                onToolCall: suspend (ToolCallEvent) -> Unit,
+            ): String {
+                val (context, snapshot, turnFocus) =
+                    withContext(Dispatchers.EDT) {
+                        Triple(
+                            captureContext(),
+                            state.snapshot,
+                            focus?.current(
+                                state.snapshot.files.mapTo(hashSetOf()) { it.path },
+                                state.summaries,
+                                state.topicSummaries,
+                                state.groupingSummaries,
+                            ),
+                        )
+                    }
+                val files = snapshot.files
+                val question = messages.lastOrNull()?.text.orEmpty()
+                val command = ReviewCommand.parse(question, ReviewCommand.diff)
+                if (command == ReviewCommand.WALKTHROUGH) {
+                    val job =
+                        withContext(Dispatchers.EDT) {
+                            if (runningPipeline != ReviewPipeline.WALKTHROUGH) openWalkthrough()
+                            startWalkthrough(summariesFocus(question).ifEmpty { null })
+                        } ?: return "There are no changed files to walk through."
+                    try {
+                        job.join()
+                    } catch (e: CancellationException) {
+                        job.cancel()
+                        throw e
+                    }
+                    return withContext(Dispatchers.EDT) { walkthroughReply() }
+                }
+                val rawComplete =
+                    this@DiffReviewTab.complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
+                val complete =
+                    tracedFileCompletion(
+                        files.map { TraceFile(it.path, patch = it.patch, before = it.before, after = it.after) },
+                        rawComplete,
+                    )
+                if (command == ReviewCommand.TOPICS) {
+                    val run =
+                        withCountProgress("Classifying changed files…", "files classified") { onProgress ->
+                            diffTopicGenerator(
+                                complete,
+                                diffReviewTools(context).single {
+                                    it.definition.name == "read_diff_files"
+                                },
+                                contextCharsForOutput = configuredContextCharsForOutput(48_000),
+                            ).run(context.startTopics(), summariesFocus(question), context::assignTopic, onToolCall, onProgress)
+                        }
+                    return topicsReply(run)
+                }
+                if (command == ReviewCommand.GROUPING) {
+                    val run =
+                        withCountProgress("Grouping changed files…", "files grouped") { onProgress ->
+                            diffGroupingGenerator(
+                                complete,
+                                diffReviewTools(context).single {
+                                    it.definition.name == "read_diff_files"
+                                },
+                                contextCharsForOutput = configuredContextCharsForOutput(48_000),
+                            ).run(context.startGrouping(), summariesFocus(question), context::assignGrouping, onToolCall, onProgress)
+                        }
+                    return groupingReply(run)
+                }
+                if (command == ReviewCommand.SUMMARIES ||
+                    command == ReviewCommand.TOPIC_SUMMARIES ||
+                    command == ReviewCommand.GROUPING_SUMMARIES
+                ) {
+                    val topicSummaries = command == ReviewCommand.TOPIC_SUMMARIES
+                    val groupingSummaries = command == ReviewCommand.GROUPING_SUMMARIES
+                    // Code walks the tree and batches the requests; the model only writes text, without a chat history or tool loop.
+                    val run =
+                        withCountProgress("Summarizing the change…", "summaries") { onProgress ->
+                            createSummarizer(complete, context)
+                                .run(
+                                    when {
+                                        topicSummaries -> context.startTopicSummaries()
+                                        groupingSummaries -> context.startGroupingSummaries()
+                                        else -> context.startSummaries()
+                                    },
+                                    summariesFocus(question),
+                                    when {
+                                        topicSummaries -> context::summarizeTopics
+                                        groupingSummaries -> context::summarizeGrouping
+                                        else -> context::summarize
+                                    },
+                                    onToolCall,
+                                    onProgress,
+                                )
+                        }
+                    return when {
+                        topicSummaries -> summariesReply(run, missing = TOPIC_SUMMARIES_MISSING)
+                        groupingSummaries -> summariesReply(run, missing = GROUPING_SUMMARIES_MISSING)
+                        else -> summariesReply(run)
+                    }
+                }
+                val turn = chatTurn(messages, files, diff = true) ?: return "There are no changed files to explain."
+                // Reviews accumulate evidence for many rounds; evict in chunks so the request prefix stays cacheable.
+                val budget = configuredChatBudget(ChatProfile.REVIEW)
+                return LlmChatBackend(
+                    rawComplete,
+                    chatTools(context) + turn.chartTools,
+                    turn.prompt(diffReviewPrompt()) + diffFocusPrompt(files, turnFocus),
+                    budget,
+                    context =
+                        if (turnFocus == null) {
+                            { context.state(0, budget.snapshotChars) }
+                        } else {
+                            { withContext(Dispatchers.EDT) { focusState(snapshot, turnFocus) } }
+                        },
+                    contextLabel = if (turnFocus == null) "Current diff snapshot" else "Current focus snapshot",
+                ).reply(turn.request, onToolCall)
+            }
+        }
 
     /**
      * One turn of a Diffs wall chat about [path]: that file's diff and summary are pinned, and the rest of the change, both sides
      * of its files and current project files are read through tools. Canvas notes and source cards are not offered.
      */
-    private fun wallChatBackend(path: String): ChatBackend = if (path == WALL_CANVAS_CHAT) wallCanvasChatBackend() else object : ChatBackend {
-        override suspend fun reply(messages: List<ChatMessage>, onToolCall: suspend (ToolCallEvent) -> Unit): String {
-            val budget = configuredChatBudget(ChatProfile.FOCUSED)
-            val captured = withContext(Dispatchers.EDT) {
-                val comparison = state.snapshot.comparison.summary
-                val file = state.snapshot.files.firstOrNull { it.path == path }
-                if (file != null) {
-                    Triple(captureContext(), wallChatPrompt(file, state.summaries.fileTexts[path], comparison, budget.pinnedChars), false)
-                } else {
-                    Triple(captureContext(), comparison, true)
+    private fun wallChatBackend(path: String): ChatBackend =
+        if (path ==
+            WALL_CANVAS_CHAT
+        ) {
+            wallCanvasChatBackend()
+        } else {
+            object : ChatBackend {
+                override suspend fun reply(
+                    messages: List<ChatMessage>,
+                    onToolCall: suspend (ToolCallEvent) -> Unit,
+                ): String {
+                    val budget = configuredChatBudget(ChatProfile.FOCUSED)
+                    val captured =
+                        withContext(Dispatchers.EDT) {
+                            val comparison = state.snapshot.comparison.summary
+                            val file = state.snapshot.files.firstOrNull { it.path == path }
+                            if (file != null) {
+                                Triple(
+                                    captureContext(),
+                                    wallChatPrompt(file, state.summaries.fileTexts[path], comparison, budget.pinnedChars),
+                                    false,
+                                )
+                            } else {
+                                Triple(captureContext(), comparison, true)
+                            }
+                        }
+                    val (context, promptOrComparison, isAddedFile) = captured
+                    val prompt =
+                        if (!isAddedFile) {
+                            promptOrComparison
+                        } else {
+                            val addedFile =
+                                findReportSourceFileSuspending(project, path, null)
+                                    ?.takeIf { it.isValid && !it.isDirectory && !it.fileType.isBinary && it.length <= MAX_ADDED_FILE_BYTES }
+                                    ?: return "$path is no longer part of this change, so there is no diff to discuss."
+                            val text =
+                                readVirtualFileTextSuspending(addedFile)
+                                    ?: return "$path is no longer part of this change, so there is no diff to discuss."
+                            wallAddedSourceChatPrompt(path, text, promptOrComparison, budget.pinnedChars)
+                        }
+                    val complete =
+                        this@DiffReviewTab.complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
+                    return LlmChatBackend(complete, wallChatTools(context) + projectContextTools(project), prompt, budget)
+                        .reply(messages, onToolCall)
                 }
             }
-            val (context, promptOrComparison, isAddedFile) = captured
-            val prompt = if (!isAddedFile) promptOrComparison else {
-                val addedFile = findReportSourceFileSuspending(project, path, null)
-                    ?.takeIf { it.isValid && !it.isDirectory && !it.fileType.isBinary && it.length <= MAX_ADDED_FILE_BYTES }
-                    ?: return "$path is no longer part of this change, so there is no diff to discuss."
-                val text = readVirtualFileTextSuspending(addedFile)
-                    ?: return "$path is no longer part of this change, so there is no diff to discuss."
-                wallAddedSourceChatPrompt(path, text, promptOrComparison, budget.pinnedChars)
-            }
-            val complete = this@DiffReviewTab.complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
-            return LlmChatBackend(complete, wallChatTools(context) + projectContextTools(project), prompt, budget)
-                .reply(messages, onToolCall)
         }
-    }
 
     /**
      * One turn of the Diffs wall's own chat: the diffs of every file the wall shows when the question is asked are pinned, and the
      * same tools as a file's chat read the rest of the change, both sides of its files and current project files.
      */
-    private fun wallCanvasChatBackend(): ChatBackend = object : ChatBackend {
-        override suspend fun reply(messages: List<ChatMessage>, onToolCall: suspend (ToolCallEvent) -> Unit): String {
-            val (context, files, comparison) = withContext(Dispatchers.EDT) {
-                Triple(captureContext(), state.wallFiles, state.snapshot.comparison.summary)
+    private fun wallCanvasChatBackend(): ChatBackend =
+        object : ChatBackend {
+            override suspend fun reply(
+                messages: List<ChatMessage>,
+                onToolCall: suspend (ToolCallEvent) -> Unit,
+            ): String {
+                val (context, files, comparison) =
+                    withContext(Dispatchers.EDT) {
+                        Triple(captureContext(), state.wallFiles, state.snapshot.comparison.summary)
+                    }
+                if (files.isEmpty()) return "The wall shows no changed files, so there is no diff to discuss."
+                val complete =
+                    this@DiffReviewTab.complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
+                val budget = configuredChatBudget(ChatProfile.FOCUSED)
+                return LlmChatBackend(
+                    complete,
+                    wallChatTools(context) + projectContextTools(project),
+                    wallCanvasChatPrompt(files, comparison, budget.pinnedChars),
+                    budget,
+                ).reply(messages, onToolCall)
             }
-            if (files.isEmpty()) return "The wall shows no changed files, so there is no diff to discuss."
-            val complete = this@DiffReviewTab.complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
-            val budget = configuredChatBudget(ChatProfile.FOCUSED)
-            return LlmChatBackend(complete, wallChatTools(context) + projectContextTools(project),
-                wallCanvasChatPrompt(files, comparison, budget.pinnedChars), budget)
-                .reply(messages, onToolCall)
         }
-    }
 
     /**
      * One turn of a Walkthrough chat under [key]: a hunk card's chat pins that hunk, its steps and the hunks linked to it; the
      * canvas's own chat pins the steps and every card the canvas shows when the question is asked. Both read the rest of the
      * walkthrough, both sides of the changed files and current project files through read-only tools.
      */
-    private fun walkChatBackend(key: String): ChatBackend = object : ChatBackend {
-        override suspend fun reply(messages: List<ChatMessage>, onToolCall: suspend (ToolCallEvent) -> Unit): String {
-            val budget = configuredChatBudget(ChatProfile.FOCUSED)
-            // Only immutable state is captured on the EDT; the prompt is formatted off it, as a hunk may be huge.
-            val captured = withContext(Dispatchers.EDT) {
-                val view = if (key == WALL_CANVAS_CHAT) diffCards.walkthroughCanvasView() ?: WalkCanvasView(emptyList(), emptyList()) else null
-                WalkChatCapture(state.snapshot.files, state.shownWalkthrough, state.snapshot.comparison.summary, view)
+    private fun walkChatBackend(key: String): ChatBackend =
+        object : ChatBackend {
+            override suspend fun reply(
+                messages: List<ChatMessage>,
+                onToolCall: suspend (ToolCallEvent) -> Unit,
+            ): String {
+                val budget = configuredChatBudget(ChatProfile.FOCUSED)
+                // Only immutable state is captured on the EDT; the prompt is formatted off it, as a hunk may be huge.
+                val captured =
+                    withContext(Dispatchers.EDT) {
+                        val view =
+                            if (key ==
+                                WALL_CANVAS_CHAT
+                            ) {
+                                diffCards.walkthroughCanvasView() ?: WalkCanvasView(emptyList(), emptyList())
+                            } else {
+                                null
+                            }
+                        WalkChatCapture(state.snapshot.files, state.shownWalkthrough, state.snapshot.comparison.summary, view)
+                    }
+                val (files, walk, comparison, view) = captured
+                val prompt =
+                    withContext(Dispatchers.Default) {
+                        if (view != null) {
+                            walkCanvasChatPrompt(walk, view, comparison, budget.pinnedChars)
+                        } else {
+                            walkCardChatPrompt(walk, key, comparison, budget.pinnedChars)
+                        }
+                    } ?: return "This change is no longer part of the diff, so there is nothing to discuss about it."
+                val complete =
+                    this@DiffReviewTab.complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
+                val tools = walkChatTools(files, walk, projectContextTools(project))
+                return LlmChatBackend(complete, tools.tools, prompt, budget, registry = tools.registry)
+                    .reply(messages, onToolCall)
             }
-            val (files, walk, comparison, view) = captured
-            val prompt = withContext(Dispatchers.Default) {
-                if (view != null) walkCanvasChatPrompt(walk, view, comparison, budget.pinnedChars)
-                else walkCardChatPrompt(walk, key, comparison, budget.pinnedChars)
-            } ?: return "This change is no longer part of the diff, so there is nothing to discuss about it."
-            val complete = this@DiffReviewTab.complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
-            val tools = walkChatTools(files, walk, projectContextTools(project))
-            return LlmChatBackend(complete, tools.tools, prompt, budget, registry = tools.registry)
-                .reply(messages, onToolCall)
         }
-    }
 
     override val chat = ChatPanel(project, session, title = "Diff Chat", showFileTrace = true)
     override val chatInput get() = chat.input
@@ -490,11 +724,25 @@ internal class DiffReviewTab(
     init {
         minimumSize = JBUI.size(300, 200)
         chat.input.emptyText.text = "/summaries, /topics, /grouping, /walkthrough, /explain or ask about this tab's changes…"
-        add(tileArea(scopeLabel) { state.clearNotes(); renderCanvas() }, BorderLayout.CENTER)
-        diffCards.walkthroughActions = WalkthroughActions(run = { startWalkthrough(it, shownScope()) }, stop = { walkJob?.cancel() },
-            selectRun = ::selectWalkthrough,
-            removeRun = { key -> state.removeScopedWalkthrough(key); selectWalkthrough(null) },
-            openDiff = { file, line -> openWallDiff(project, file, line, ::diffSession) }, chats = walkChats)
+        add(
+            tileArea(scopeLabel) {
+                state.clearNotes()
+                renderCanvas()
+            },
+            BorderLayout.CENTER,
+        )
+        diffCards.walkthroughActions =
+            WalkthroughActions(
+                run = { startWalkthrough(it, shownScope()) },
+                stop = { walkJob?.cancel() },
+                selectRun = ::selectWalkthrough,
+                removeRun = { key ->
+                    state.removeScopedWalkthrough(key)
+                    selectWalkthrough(null)
+                },
+                openDiff = { file, line -> openWallDiff(project, file, line, ::diffSession) },
+                chats = walkChats,
+            )
         Disposer.register(this, chat)
         Disposer.register(this, canvas)
         Disposer.register(this, wallChats)
@@ -504,8 +752,16 @@ internal class DiffReviewTab(
         updateControls()
     }
 
-    private fun affectedBy(paths: Set<String>?): Boolean = paths == null || (paths.isNotEmpty() &&
-        (state.scopePaths == null || state.scopePaths.any { it in paths } || state.snapshot.files.any { it.absolutePath in paths }))
+    private fun affectedBy(paths: Set<String>?): Boolean =
+        paths == null ||
+            (
+                paths.isNotEmpty() &&
+                    (
+                        state.scopePaths == null ||
+                            state.scopePaths.any { it in paths } ||
+                            state.snapshot.files.any { it.absolutePath in paths }
+                    )
+            )
 
     /**
      * Only flags the tab stale when [affectedPaths] touch it, so actions using its data are disabled at once; cheap enough
@@ -517,7 +773,10 @@ internal class DiffReviewTab(
         return true
     }
 
-    fun invalidate(stop: Boolean, affectedPaths: Set<String>? = null) {
+    fun invalidate(
+        stop: Boolean,
+        affectedPaths: Set<String>? = null,
+    ) {
         if (!affectedBy(affectedPaths)) return
         if (stop) cancelInitialSnapshot()
         state.refreshing = true
@@ -532,18 +791,28 @@ internal class DiffReviewTab(
         val previousRevision = state.revision
         val previousNotes = state.notes.size
         // Hunk ids are positions in their files, so a hunk card's chats are kept only while their id names the same change.
-        val chattedHunks = walkChats.keys.filter { it != WALL_CANVAS_CHAT }.takeIf { it.isNotEmpty() }
-            ?.let { keys -> state.walkthroughOrPending.let { walk -> keys.associateWith(walk::hunk) } }
+        val chattedHunks =
+            walkChats.keys
+                .filter { it != WALL_CANVAS_CHAT }
+                .takeIf { it.isNotEmpty() }
+                ?.let { keys -> state.walkthroughOrPending.let { walk -> keys.associateWith(walk::hunk) } }
         state.update(snapshot)
         if (state.revision != previousRevision) {
-            stopRunningWork(session::stop); wallChats.stop(); walkChats.stop(); sourcePoints.clear(); fullFileSnapshots.clear()
+            stopRunningWork(session::stop)
+            wallChats.stop()
+            walkChats.stop()
+            sourcePoints.clear()
+            fullFileSnapshots.clear()
             if (chattedHunks != null) {
                 val walk = state.walkthroughOrPending
                 walkChats.retain { key ->
                     key !in chattedHunks || chattedHunks[key]?.let { before -> walk.hunk(key)?.let(before::sameChangeAs) } == true
                 }
             }
-            walkJob?.cancel(); walkJob = null; walkProgress = null; walkMessage = null
+            walkJob?.cancel()
+            walkJob = null
+            walkProgress = null
+            walkMessage = null
         }
         renderCanvas()
         updateControls()
@@ -572,12 +841,14 @@ internal class DiffReviewTab(
     override fun reviewDestinations(): Map<ReviewDestination, () -> Unit> {
         val destinations = super.reviewDestinations()
         if (ReviewDestination.WORDS !in destinations) return destinations
-        return destinations + (ReviewDestination.DIFF_OVERVIEW to {
-            if (!disposed && !state.refreshing) {
-                state.selectWordView(DiffWordView.OVERVIEW)
-                openWords()
+        return destinations + (
+            ReviewDestination.DIFF_OVERVIEW to {
+                if (!disposed && !state.refreshing) {
+                    state.selectWordView(DiffWordView.OVERVIEW)
+                    openWords()
+                }
             }
-        })
+        )
     }
 
     /** Counting parses both sides of every file, so it runs in a background read action and fills the card when done. */
@@ -595,6 +866,7 @@ internal class DiffReviewTab(
     }
 
     private var walkJob: Job? = null
+
     /** The scope key of the run in progress or that set [walkMessage]; null for the whole change. */
     private var walkRunKey: String? = null
     private var walkProgress: String? = null
@@ -615,27 +887,52 @@ internal class DiffReviewTab(
      * to. A pick walked before shows again; else a complete walkthrough of the whole change gives a first answer without the
      * model, and otherwise a scoped run starts.
      */
-    internal fun walkthroughOf(file: ReviewFile, context: CodeContext) {
+    internal fun walkthroughOf(
+        file: ReviewFile,
+        context: CodeContext,
+    ) {
         if (disposed) return
         val title = "Walkthrough of this part"
         if (state.refreshing) return notifyWorkbench(project, title, "The diff is refreshing. Retry after refresh completes.")
-        val current = state.snapshot.files.firstOrNull { it.path == file.path && it.fingerprint == file.fingerprint }
-            ?: return notifyWorkbench(project, title, "${file.path} is no longer part of this review's diff.")
+        val current =
+            state.snapshot.files.firstOrNull { it.path == file.path && it.fingerprint == file.fingerprint }
+                ?: return notifyWorkbench(project, title, "${file.path} is no longer part of this review's diff.")
         val before = context.side == SourceSide.BEFORE
         val hunks = walkScopeHunks(walkHunks(current), current.path, context.lines, before)
-        if (hunks.isEmpty()) return notifyWorkbench(project, title,
-            "${context.label} has no changed lines. Pick a changed line, a hunk or the file's diff.")
+        if (hunks.isEmpty()) {
+            return notifyWorkbench(
+                project,
+                title,
+                "${context.label} has no changed lines. Pick a changed line, a hunk or the file's diff.",
+            )
+        }
         val name = current.path.substringAfterLast('/')
         val label = if (context.kind == ContextScopeKind.FILE_DIFF) context.label else "${context.label} · $name"
-        val hint = context.lines.takeIf { context.kind in setOf(ContextScopeKind.SELECTION, ContextScopeKind.LINE, ContextScopeKind.SYMBOL) }
+        val hint =
+            context.lines.takeIf {
+                context.kind in
+                    setOf(
+                        ContextScopeKind.SELECTION,
+                        ContextScopeKind.LINE,
+                        ContextScopeKind.SYMBOL,
+                    )
+            }
         val scope = WalkScope(label, hunks.map { it.id }, path = current.path, lines = hint, before = before && hint != null)
         val known = state.scopedWalkthroughs[scope.key] != null
         var derived = false
         if (!known) {
-            val fromWhole = state.walkthrough?.takeIf { it.complete }?.scopedTo(scope)
-                ?.takeIf { walk -> walk.steps.any { it.kind != WalkStepKind.UNLINKED } }
-                ?.copy(warnings = listOf("Taken from the walkthrough of the whole change, up to ${scope.hops} links from the pick. " +
-                    "Rebuild for this part to trace it on its own."))
+            val fromWhole =
+                state.walkthrough
+                    ?.takeIf { it.complete }
+                    ?.scopedTo(scope)
+                    ?.takeIf { walk -> walk.steps.any { it.kind != WalkStepKind.UNLINKED } }
+                    ?.copy(
+                        warnings =
+                            listOf(
+                                "Taken from the walkthrough of the whole change, up to ${scope.hops} links from the pick. " +
+                                    "Rebuild for this part to trace it on its own.",
+                            ),
+                    )
             derived = fromWhole != null
             state.setScopedWalkthrough(state.revision, fromWhole ?: Walkthrough.pending(walkHunks(state.snapshot.files)).scopedTo(scope))
         }
@@ -666,13 +963,22 @@ internal class DiffReviewTab(
         val shown = state.shownWalkthrough
         val message = walkMessage?.takeIf { here }
         val built = if (key == null) state.walkthrough != null else shown.complete || shown.steps.isNotEmpty()
-        val runs = listOf(WalkRunChoice.WHOLE_CHANGE) + state.scopedWalkthroughs.values.mapNotNull { walk ->
-            walk.scope?.let { WalkRunChoice(it.key, it.label) }
-        }
-        return WalkthroughContent(shown, state.snapshot.files, running = active && here,
-            progress = walkProgress?.takeIf { here }, message = message,
+        val runs =
+            listOf(WalkRunChoice.WHOLE_CHANGE) +
+                state.scopedWalkthroughs.values.mapNotNull { walk ->
+                    walk.scope?.let { WalkRunChoice(it.key, it.label) }
+                }
+        return WalkthroughContent(
+            shown,
+            state.snapshot.files,
+            running = active && here,
+            progress = walkProgress?.takeIf { here },
+            message = message,
             canRun = !state.refreshing && state.snapshot.files.isNotEmpty() && !(active && !here),
-            built = built && message == null, runs = runs, summaries = summarySnapshot().files)
+            built = built && message == null,
+            runs = runs,
+            summaries = summarySnapshot().files,
+        )
     }
 
     /** Updates the page and tile after a run's update, without rebuilding the canvas. */
@@ -688,79 +994,119 @@ internal class DiffReviewTab(
      * configured model every hunk is listed as not linked. With a [walkScope] the run is scoped to that pick and its result
      * kept under the scope's key.
      */
-    internal fun startWalkthrough(focus: String? = null, walkScope: WalkScope? = null): Job? {
+    internal fun startWalkthrough(
+        focus: String? = null,
+        walkScope: WalkScope? = null,
+    ): Job? {
         walkJob?.takeIf { it.isActive }?.let { return it }
         if (disposed || state.refreshing || state.snapshot.files.isEmpty()) return null
         val snapshot = state.snapshot
         val files = snapshot.files
         val revision = state.revision
-        fun keep(walk: Walkthrough) = if (walkScope == null) state.setWalkthrough(revision, walk) else state.setScopedWalkthrough(revision, walk)
+
+        fun keep(walk: Walkthrough) =
+            if (walkScope ==
+                null
+            ) {
+                state.setWalkthrough(revision, walk)
+            } else {
+                state.setScopedWalkthrough(revision, walk)
+            }
         walkRunKey = walkScope?.key
         state.walkSelection = walkScope?.key
         walkMessage = null
         walkProgress = "Starting…"
-        val job = scope.launch(start = CoroutineStart.LAZY) {
-            val run = coroutineContext[Job]
-            fun current() = walkJob === run && !disposed && state.revision == revision
-            try {
-                val client = complete?.let { Result.success(it) } ?: withContext(Dispatchers.IO) {
-                    try {
-                        Result.success<CompletionFn>(ChatSettings.getInstance().createClient()::complete)
-                    } catch (e: IllegalArgumentException) {
-                        Result.failure(e)
-                    }
-                }
-                val raw = client.getOrElse { e ->
-                    if (current()) {
-                        walkMessage = "No assistant is configured (${e.message}). Every change is listed as not linked; " +
-                            "set up a model in Settings, then build the walkthrough."
-                        keep(Walkthrough.unlinked(files).let { walk -> walkScope?.let(walk::scopedTo) ?: walk })
-                    }
-                    return@launch
-                }
-                val decide = if (complete == null) configuredDecisions() else null
-                val traced = tracedFileCompletion(files.map { TraceFile(it.path, patch = it.patch, before = it.before, after = it.after) }, raw)
-                val options = (if (complete == null) WalkOptions(contextChars = configuredContextChars(WalkOptions().contextChars)) else WalkOptions())
-                    .let { if (walkScope == null) it else it.scoped() }
-                val workflow = WalkthroughWorkflow(traced, decide, projectContextTools(project), options)
-                val task = walkScope?.let { "Walking through ${it.label}" } ?: "Building diff walkthrough"
-                withBackgroundProgress(project, task, cancellable = true) {
-                    withFractionProgress { report ->
-                        withContext(Dispatchers.Default) {
-                            workflow.run(snapshot, focus, walkScope,
-                                onUpdate = { walkthrough -> withContext(Dispatchers.EDT) {
-                                    if (current() && keep(walkthrough)) walkthroughChanged()
-                                } },
-                                onProgress = { progress ->
-                                    val text = walkProgressText(progress)
-                                    report(
-                                        text,
-                                        when (progress.phase) {
-                                            WalkPhase.WALKING -> if (progress.total > 0) progress.handled.toDouble() / progress.total else null
-                                            WalkPhase.DONE -> 1.0
-                                            WalkPhase.TRIAGE, WalkPhase.VERIFYING -> null
-                                        },
-                                    )
-                                    withContext(Dispatchers.EDT) {
-                                        if (current()) { walkProgress = text; walkthroughChanged() }
-                                    }
-                                })
+        val job =
+            scope.launch(start = CoroutineStart.LAZY) {
+                val run = coroutineContext[Job]
+
+                fun current() = walkJob === run && !disposed && state.revision == revision
+                try {
+                    val client =
+                        complete?.let { Result.success(it) } ?: withContext(Dispatchers.IO) {
+                            try {
+                                Result.success<CompletionFn>(ChatSettings.getInstance().createClient()::complete)
+                            } catch (e: IllegalArgumentException) {
+                                Result.failure(e)
+                            }
+                        }
+                    val raw =
+                        client.getOrElse { e ->
+                            if (current()) {
+                                walkMessage = "No assistant is configured (${e.message}). Every change is listed as not linked; " +
+                                    "set up a model in Settings, then build the walkthrough."
+                                keep(Walkthrough.unlinked(files).let { walk -> walkScope?.let(walk::scopedTo) ?: walk })
+                            }
+                            return@launch
+                        }
+                    val decide = if (complete == null) configuredDecisions() else null
+                    val traced =
+                        tracedFileCompletion(files.map { TraceFile(it.path, patch = it.patch, before = it.before, after = it.after) }, raw)
+                    val options =
+                        (
+                            if (complete ==
+                                null
+                            ) {
+                                WalkOptions(contextChars = configuredContextChars(WalkOptions().contextChars))
+                            } else {
+                                WalkOptions()
+                            }
+                        ).let { if (walkScope == null) it else it.scoped() }
+                    val workflow = WalkthroughWorkflow(traced, decide, projectContextTools(project), options)
+                    val task = walkScope?.let { "Walking through ${it.label}" } ?: "Building diff walkthrough"
+                    withBackgroundProgress(project, task, cancellable = true) {
+                        withFractionProgress { report ->
+                            withContext(Dispatchers.Default) {
+                                workflow.run(
+                                    snapshot,
+                                    focus,
+                                    walkScope,
+                                    onUpdate = { walkthrough ->
+                                        withContext(Dispatchers.EDT) {
+                                            if (current() && keep(walkthrough)) walkthroughChanged()
+                                        }
+                                    },
+                                    onProgress = { progress ->
+                                        val text = walkProgressText(progress)
+                                        report(
+                                            text,
+                                            when (progress.phase) {
+                                                WalkPhase.WALKING ->
+                                                    if (progress.total >
+                                                        0
+                                                    ) {
+                                                        progress.handled.toDouble() / progress.total
+                                                    } else {
+                                                        null
+                                                    }
+                                                WalkPhase.DONE -> 1.0
+                                                WalkPhase.TRIAGE, WalkPhase.VERIFYING -> null
+                                            },
+                                        )
+                                        withContext(Dispatchers.EDT) {
+                                            if (current()) {
+                                                walkProgress = text
+                                                walkthroughChanged()
+                                            }
+                                        }
+                                    },
+                                )
+                            }
                         }
                     }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                LOG.warn("Walkthrough failed", e)
-                if (current()) walkMessage = "The walkthrough failed: ${e.message ?: e.javaClass.simpleName}"
-            } finally {
-                if (current()) {
-                    walkProgress = null
-                    walkJob = null
-                    walkthroughChanged()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    LOG.warn("Walkthrough failed", e)
+                    if (current()) walkMessage = "The walkthrough failed: ${e.message ?: e.javaClass.simpleName}"
+                } finally {
+                    if (current()) {
+                        walkProgress = null
+                        walkJob = null
+                        walkthroughChanged()
+                    }
                 }
             }
-        }
         walkJob = job
         job.start()
         walkthroughChanged()
@@ -784,7 +1130,10 @@ internal class DiffReviewTab(
      * Shows [files] as the Diffs wall, titled [title], and switches to it. The whole snapshot keeps following the change as it
      * refreshes; a subset keeps its paths, so files that leave the diff drop off the wall.
      */
-    fun openDiffsWall(files: List<ReviewFile>, title: String) {
+    fun openDiffsWall(
+        files: List<ReviewFile>,
+        title: String,
+    ) {
         if (disposed) return
         if (state.refreshing) {
             notifyWorkbench(project, "Open on Diffs wall", "The diff is refreshing. Retry after refresh completes.")
@@ -796,22 +1145,28 @@ internal class DiffReviewTab(
         showCanvas { canvas.focusWall() }
     }
 
-    internal fun diffSession(): ReviewDiffSession = ReviewDiffSession(
-        state.snapshot.files, ::openDiffsWall, reviewDestinations(), contextSummaryActions,
-        openCanvas = openOnCanvas?.let { open ->
-            { file, line ->
-                if (!disposed && !state.refreshing &&
-                    state.snapshot.files.any { it.path == file.path && it.fingerprint == file.fingerprint }
-                ) {
-                    open(file.path, line)
-                }
-            }
-        },
-        revealOnWall = { file, context ->
-            if (!disposed && !state.refreshing) diffCards.revealWallContext(file, context)
-        },
-        walkScope = ::walkthroughOf,
-    )
+    internal fun diffSession(): ReviewDiffSession =
+        ReviewDiffSession(
+            state.snapshot.files,
+            ::openDiffsWall,
+            reviewDestinations(),
+            contextSummaryActions,
+            openCanvas =
+                openOnCanvas?.let { open ->
+                    { file, line ->
+                        if (!disposed &&
+                            !state.refreshing &&
+                            state.snapshot.files.any { it.path == file.path && it.fingerprint == file.fingerprint }
+                        ) {
+                            open(file.path, line)
+                        }
+                    }
+                },
+            revealOnWall = { file, context ->
+                if (!disposed && !state.refreshing) diffCards.revealWallContext(file, context)
+            },
+            walkScope = ::walkthroughOf,
+        )
 
     override fun embeddedReviewContext(location: ReviewCodeLocation): ContextData {
         val data = super.embeddedReviewContext(location)
@@ -840,16 +1195,27 @@ internal class DiffReviewTab(
         if (wordsJob?.isActive == true && wordsTarget?.let { it.files === target.files && it.scope == target.scope } == true) return
         wordsJob?.cancel()
         wordsTarget = target
-        wordsJob = scope.launch {
-            val counted = withContext(Dispatchers.Default) {
-                val job = currentCoroutineContext().job
-                val scoped = if (target.scope.path.isEmpty()) target.files else target.files.filter { target.scope.contains(it.path) }
-                wordChanges(scoped) { job.ensureActive() }
+        wordsJob =
+            scope.launch {
+                val counted =
+                    withContext(Dispatchers.Default) {
+                        val job = currentCoroutineContext().job
+                        val scoped =
+                            if (target.scope.path.isEmpty()) {
+                                target.files
+                            } else {
+                                target.files.filter {
+                                    target.scope.contains(
+                                        it.path,
+                                    )
+                                }
+                            }
+                        wordChanges(scoped) { job.ensureActive() }
+                    }
+                if (wordsTarget?.let { it.files === target.files && it.scope == target.scope } == true) wordsTarget = null
+                val matched = state.wordsModel.setWordCount(target.files, target.scope, counted)
+                if (!disposed && state.wordsVisible && (matched || target.scope.path.isEmpty())) renderCanvas()
             }
-            if (wordsTarget?.let { it.files === target.files && it.scope == target.scope } == true) wordsTarget = null
-            val matched = state.wordsModel.setWordCount(target.files, target.scope, counted)
-            if (!disposed && state.wordsVisible && (matched || target.scope.path.isEmpty())) renderCanvas()
-        }
     }
 
     private var semanticJob: Job? = null
@@ -860,43 +1226,64 @@ internal class DiffReviewTab(
         if (!state.semanticWanted || !state.semanticPending || semanticCounting === files) return
         semanticJob?.cancel()
         semanticCounting = files
-        semanticJob = scope.launch {
-            val result = try {
-                SemanticResult.Ready(withContext(Dispatchers.Default) { countSemanticChanges(project, files) })
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                if (e is com.intellij.openapi.diagnostic.ControlFlowException || e is VirtualMachineError) throw e
-                LOG.warn("Semantic change analysis failed", e)
-                SemanticResult.Failed(e.message ?: e.javaClass.simpleName)
+        semanticJob =
+            scope.launch {
+                val result =
+                    try {
+                        SemanticResult.Ready(withContext(Dispatchers.Default) { countSemanticChanges(project, files) })
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        if (e is com.intellij.openapi.diagnostic.ControlFlowException || e is VirtualMachineError) throw e
+                        LOG.warn("Semantic change analysis failed", e)
+                        SemanticResult.Failed(e.message ?: e.javaClass.simpleName)
+                    }
+                if (semanticCounting === files) semanticCounting = null
+                if (!disposed && state.setSemantic(files, result)) renderCanvas()
             }
-            if (semanticCounting === files) semanticCounting = null
-            if (!disposed && state.setSemantic(files, result)) renderCanvas()
-        }
     }
 
     /**
      * The per-turn state of a focused chat: only the focused files, with their notes and source blocks. Their patches are
      * already pinned by [diffFocusPrompt], so none are repeated; the rest of the diff is left to the tools.
      */
-    private fun focusState(snapshot: ReviewSnapshot, focus: ChatFocus): String {
+    private fun focusState(
+        snapshot: ReviewSnapshot,
+        focus: ChatFocus,
+    ): String {
         val paths = focus.files.toSet()
-        return diffStateResult(snapshot.copy(files = snapshot.files.filter { it.path in paths }), state.scopePaths,
-            selectedPaths().filter { it in paths }, state.notes, 0, 0, state.sources.filter { it.range.path in paths })
+        return diffStateResult(
+            snapshot.copy(files = snapshot.files.filter { it.path in paths }),
+            state.scopePaths,
+            selectedPaths().filter { it in paths },
+            state.notes,
+            0,
+            0,
+            state.sources.filter { it.range.path in paths },
+        )
     }
 
     private fun updateControls() {
         updateViewTiles()
         val paths = state.scopePaths
-        scopeLabel.text = if (paths == null) "Scope: All changes · ${state.snapshot.files.size} files"
-            else "Scope: ${paths.size} files · ${state.snapshot.files.size} currently changed"
+        scopeLabel.text =
+            if (paths == null) {
+                "Scope: All changes · ${state.snapshot.files.size} files"
+            } else {
+                "Scope: ${paths.size} files · ${state.snapshot.files.size} currently changed"
+            }
         scopeLabel.text += " · ${state.snapshot.comparison.summary}"
         focus?.let { scopeLabel.text += " · Focus: ${it.label}" }
-        scopeLabel.toolTipText = state.snapshot.comparison.summary + "\n" + state.snapshot.comparison.request.repository.orEmpty() + "\n" +
+        scopeLabel.toolTipText = state.snapshot.comparison.summary + "\n" +
+            state.snapshot.comparison.request.repository
+                .orEmpty() + "\n" +
             (paths?.sorted()?.joinToString("\n") ?: "Follows all files in the selected diff.")
     }
 
-    override fun summariesChanged(snapshot: ReviewSummarySnapshot, refreshTileStats: Boolean) {
+    override fun summariesChanged(
+        snapshot: ReviewSummarySnapshot,
+        refreshTileStats: Boolean,
+    ) {
         super.summariesChanged(snapshot, refreshTileStats)
         diffCards.updateWallSummaries(snapshot.files)
         diffCards.updateWalkthroughSummaries(snapshot.files)
@@ -904,15 +1291,29 @@ internal class DiffReviewTab(
 
     override fun renderCanvas() {
         val snapshot = summarySnapshot()
-        diffCards.content = DiffCanvasContent(state.diffs,
-            words = if (state.wordsVisible) state.wordsModel.page(state.semantic) else null,
-            wordFiles = state.snapshot.files,
-            semantic = if (state.semanticVisible) state.semantic else null,
-            moves = if (state.movesVisible) state.moves else null,
-            wall = state.wallScope?.let { DiffsWallContent(it, state.wallFiles, snapshot.files) },
-            walkthrough = walkthroughContent())
-        canvas.showNotes(CanvasState(state.notes, state.sources, summariesCard(snapshot), topicsCard(), explanation = explanations.result, grouping = groupingCard(),
-            charts = chartsCard(snapshot), reportViewer = reportViewerCard(), errorHandling = errorHandlingCard()))
+        diffCards.content =
+            DiffCanvasContent(
+                state.diffs,
+                words = if (state.wordsVisible) state.wordsModel.page(state.semantic) else null,
+                wordFiles = state.snapshot.files,
+                semantic = if (state.semanticVisible) state.semantic else null,
+                moves = if (state.movesVisible) state.moves else null,
+                wall = state.wallScope?.let { DiffsWallContent(it, state.wallFiles, snapshot.files) },
+                walkthrough = walkthroughContent(),
+            )
+        canvas.showNotes(
+            CanvasState(
+                state.notes,
+                state.sources,
+                summariesCard(snapshot),
+                topicsCard(),
+                explanation = explanations.result,
+                grouping = groupingCard(),
+                charts = chartsCard(snapshot),
+                reportViewer = reportViewerCard(),
+                errorHandling = errorHandlingCard(),
+            ),
+        )
         countWords()
         countSemantic()
         canvas.highlight(selectedPaths().toSet())
@@ -920,8 +1321,7 @@ internal class DiffReviewTab(
     }
 
     /** Snapshot tools stay scoped; current project files remain readable for supporting context. */
-    internal fun chatTools(context: DiffReviewContext): List<ChatTool> =
-        diffChatTools(context) + projectContextTools(project)
+    internal fun chatTools(context: DiffReviewContext): List<ChatTool> = diffChatTools(context) + projectContextTools(project)
 
     /** Captured once per turn; subsequent calls cannot silently mix evidence from two diffs. */
     internal fun captureContext(): DiffReviewContext {
@@ -929,51 +1329,89 @@ internal class DiffReviewTab(
         val snapshot = state.snapshot
         val selected = selectedPaths().filter { path -> snapshot.files.any { it.path == path } }
         val live = this@DiffReviewTab.state
-        fun file(path: String) = snapshot.files.firstOrNull { it.path == path } ?: throw ToolInputException(
-            "$path has no diff in this snapshot. Use read_file or point_to_code for current project context.")
+
+        fun file(path: String) =
+            snapshot.files.firstOrNull { it.path == path } ?: throw ToolInputException(
+                "$path has no diff in this snapshot. Use read_file or point_to_code for current project context.",
+            )
         return object : CapturedReviewContext<ReviewFile>(live, capturedRevision, { disposed }, ::handleContextChange), DiffReviewContext {
-            override suspend fun pointToCode(point: SourcePoint): String = withContext(Dispatchers.EDT) {
-                current()
-                val sourceFile = snapshot.files.firstOrNull { it.path == point.path }
-                    ?: return@withContext showProjectSource(project, sourcePoints, point)
-                val source = when (point.side) {
-                    SourceSide.BEFORE -> sourceFile.before
-                    SourceSide.AFTER -> sourceFile.after
-                    else -> throw ToolInputException("side must be before or after")
-                } ?: throw ToolInputException("The ${point.side?.label} source is unavailable for ${point.path}.")
-                val side = requireNotNull(point.side)
-                val location = ReviewCodeLocation(
-                    if (side == SourceSide.BEFORE) sourceFile.previousPath ?: sourceFile.path else sourceFile.path,
-                    source, point.line, 0, side = side, reviewFile = sourceFile,
-                )
-                sourcePoints.show(point, source) { embeddedReviewContext(location) }
-            }
+            override suspend fun pointToCode(point: SourcePoint): String =
+                withContext(Dispatchers.EDT) {
+                    current()
+                    val sourceFile =
+                        snapshot.files.firstOrNull { it.path == point.path }
+                            ?: return@withContext showProjectSource(project, sourcePoints, point)
+                    val source =
+                        when (point.side) {
+                            SourceSide.BEFORE -> sourceFile.before
+                            SourceSide.AFTER -> sourceFile.after
+                            else -> throw ToolInputException("side must be before or after")
+                        } ?: throw ToolInputException("The ${point.side?.label} source is unavailable for ${point.path}.")
+                    val side = requireNotNull(point.side)
+                    val location =
+                        ReviewCodeLocation(
+                            if (side == SourceSide.BEFORE) sourceFile.previousPath ?: sourceFile.path else sourceFile.path,
+                            source,
+                            point.line,
+                            0,
+                            side = side,
+                            reviewFile = sourceFile,
+                        )
+                    sourcePoints.show(point, source) { embeddedReviewContext(location) }
+                }
 
-            override suspend fun state(offset: Int, patchBudget: Int): String = withContext(Dispatchers.EDT) {
-                current()
-                diffStateResult(snapshot, live.scopePaths, selected, live.notes, offset, patchBudget, live.sources)
-            }
+            override suspend fun state(
+                offset: Int,
+                patchBudget: Int,
+            ): String =
+                withContext(Dispatchers.EDT) {
+                    current()
+                    diffStateResult(snapshot, live.scopePaths, selected, live.notes, offset, patchBudget, live.sources)
+                }
 
-            override suspend fun read(paths: List<String>, offset: Int): String = withContext(Dispatchers.EDT) {
-                current()
-                val files = paths.distinct().map(::file)
-                if (offset > 0 && files.size != 1) throw ToolInputException("offset requires exactly one path")
-                if (offset > 0 && files.single().patch.length < offset) throw ToolInputException("Offset is outside this patch")
-                diffReadResult(files, offset)
-            }
+            override suspend fun read(
+                paths: List<String>,
+                offset: Int,
+            ): String =
+                withContext(Dispatchers.EDT) {
+                    current()
+                    val files = paths.distinct().map(::file)
+                    if (offset > 0 && files.size != 1) throw ToolInputException("offset requires exactly one path")
+                    if (offset > 0 && files.single().patch.length < offset) throw ToolInputException("Offset is outside this patch")
+                    diffReadResult(files, offset)
+                }
 
-            override suspend fun symbols(paths: List<String>, query: String, offset: Int): String {
-                withContext(Dispatchers.EDT) { current(); paths.forEach(::file) }
+            override suspend fun symbols(
+                paths: List<String>,
+                query: String,
+                offset: Int,
+            ): String {
+                withContext(Dispatchers.EDT) {
+                    current()
+                    paths.forEach(::file)
+                }
                 // Refresh outside the read action; build the symbols inside it, since a restarted read must not reuse parsed PSI.
                 diffSymbols(project, snapshot).refresh(paths)
-                return readPsiThen(project, ::current, SYMBOLS_CHANGED, { diffSymbols(project, snapshot).find(paths, query, offset) }) { it }
+                return readPsiThen(
+                    project,
+                    ::current,
+                    SYMBOLS_CHANGED,
+                    { diffSymbols(project, snapshot).find(paths, query, offset) },
+                ) { it }
             }
 
             override suspend fun addNotes(notes: List<ReviewNote>): String {
-                withContext(Dispatchers.EDT) { current(); notes.flatMap { it.paths }.forEach(::file) }
+                withContext(Dispatchers.EDT) {
+                    current()
+                    notes.flatMap { it.paths }.forEach(::file)
+                }
                 diffSymbols(project, snapshot).refresh(notes.filter { it.symbol != null }.flatMap { it.paths })
-                return readPsiThen(project, ::current, NOTES_CHANGED.takeIf { notes.any { it.symbol != null } },
-                    { diffSymbols(project, snapshot).resolve(notes) }) { resolved ->
+                return readPsiThen(
+                    project,
+                    ::current,
+                    NOTES_CHANGED.takeIf { notes.any { it.symbol != null } },
+                    { diffSymbols(project, snapshot).resolve(notes) },
+                ) { resolved ->
                     val added = live.addNotes(capturedRevision, resolved)
                     renderCanvas()
                     "Added ${added.size} note${if (added.size == 1) "" else "s"}." +
@@ -981,20 +1419,28 @@ internal class DiffReviewTab(
                 }
             }
 
-            override suspend fun summaries(offset: Int): String = withContext(Dispatchers.EDT) {
-                current()
-                changeSummariesJson(live.summaries, offset)
-            }
+            override suspend fun summaries(offset: Int): String =
+                withContext(Dispatchers.EDT) {
+                    current()
+                    changeSummariesJson(live.summaries, offset)
+                }
 
-            override suspend fun searchDiffs(search: DiffSearch): String = withContext(Dispatchers.EDT) {
-                current()
-                diffSearchResult(snapshot.files, search)
-            }
+            override suspend fun searchDiffs(search: DiffSearch): String =
+                withContext(Dispatchers.EDT) {
+                    current()
+                    diffSearchResult(snapshot.files, search)
+                }
 
-            override suspend fun readSource(path: String, side: SourceSide, start: Int, end: Int?): String = withContext(Dispatchers.EDT) {
-                current()
-                diffSourceResult(file(path), side, start, end)
-            }
+            override suspend fun readSource(
+                path: String,
+                side: SourceSide,
+                start: Int,
+                end: Int?,
+            ): String =
+                withContext(Dispatchers.EDT) {
+                    current()
+                    diffSourceResult(file(path), side, start, end)
+                }
         }
     }
 
@@ -1013,5 +1459,8 @@ internal class DiffReviewTab(
 
 /** What a Walkthrough chat turn reads on the EDT before its prompt is formatted off it; [view] only for the canvas's chat. */
 private data class WalkChatCapture(
-    val files: List<ReviewFile>, val walk: Walkthrough, val comparison: String, val view: WalkCanvasView?,
+    val files: List<ReviewFile>,
+    val walk: Walkthrough,
+    val comparison: String,
+    val view: WalkCanvasView?,
 )

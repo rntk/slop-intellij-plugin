@@ -11,7 +11,9 @@ import java.awt.event.MouseAdapter
 import javax.swing.JPanel
 
 /** A translucent control panel that absorbs pointer events to prevent canvas panning or scrolling. */
-internal open class FloatingPanel(layout: LayoutManager) : JPanel(layout) {
+internal open class FloatingPanel(
+    layout: LayoutManager,
+) : JPanel(layout) {
     init {
         isOpaque = false
         border = JBUI.Borders.empty(4, 8)

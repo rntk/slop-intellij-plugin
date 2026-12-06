@@ -17,7 +17,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** Tracks post-startup completion per project without calling internal `StartupManager.runAfterOpened`. */
 @Service(Service.Level.PROJECT)
-internal class ProjectOpenedSignal(private val project: Project) {
+internal class ProjectOpenedSignal(
+    private val project: Project,
+) {
     private val opened = AtomicBoolean(false)
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
 
@@ -28,7 +30,10 @@ internal class ProjectOpenedSignal(private val project: Project) {
         pending.forEach { it() }
     }
 
-    fun runAfterOpened(parent: Disposable, action: () -> Unit) {
+    fun runAfterOpened(
+        parent: Disposable,
+        action: () -> Unit,
+    ) {
         if (opened.get() || StartupManager.getInstance(project).postStartupActivityPassed()) {
             opened.set(true)
             action()
@@ -48,11 +53,14 @@ internal class ProjectOpenedActivity : ProjectActivity {
     override suspend fun execute(project: Project) {
         project.service<ProjectOpenedSignal>().markOpened()
         if (prunedThisSession.compareAndSet(false, true)) {
-            val activeHashes = ProjectManager.getInstance().openProjects
-                .asSequence()
-                .filter { !it.isDisposed }
-                .map { it.locationHash }
-                .toSet() + project.locationHash
+            val activeHashes =
+                ProjectManager
+                    .getInstance()
+                    .openProjects
+                    .asSequence()
+                    .filter { !it.isDisposed }
+                    .map { it.locationHash }
+                    .toSet() + project.locationHash
             withContext(Dispatchers.IO) {
                 InsightCachePruning.pruneSystemCaches(Path.of(PathManager.getSystemPath()), activeHashes)
             }

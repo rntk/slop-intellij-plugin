@@ -7,8 +7,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CanvasLoadingTest {
-    private fun card(id: String, parentId: String? = CANVAS_ROOT, title: String = id): CanvasCard =
-        CanvasCard(id, parentId, CardKind.SELECTION, CardAnchor(0, 1, 0), null, "$title.kt", 0, "code($id)")
+    private fun card(
+        id: String,
+        parentId: String? = CANVAS_ROOT,
+        title: String = id,
+    ): CanvasCard = CanvasCard(id, parentId, CardKind.SELECTION, CardAnchor(0, 1, 0), null, "$title.kt", 0, "code($id)")
 
     @Test
     fun `default thresholds are generous for normal graphs and safely ordered`() {
@@ -81,13 +84,14 @@ class CanvasLoadingTest {
 
     @Test
     fun `chain to load resolves unloaded ancestors root-first and skips loaded or missing targets`() {
-        val cards = listOf(
-            canvasRootCard("Root.kt"),
-            card("a"),
-            card("a1", "a"),
-            card("a2", "a1"),
-            card("orphan", "missing"),
-        )
+        val cards =
+            listOf(
+                canvasRootCard("Root.kt"),
+                card("a"),
+                card("a1", "a"),
+                card("a2", "a1"),
+                card("orphan", "missing"),
+            )
         val loaded = setOf(CANVAS_ROOT, "a")
         assertEquals(listOf("a1", "a2"), selectChainToLoad(cards, loaded, "a2").map { it.id })
         assertTrue(selectChainToLoad(cards, loaded, "a").isEmpty())
@@ -97,21 +101,23 @@ class CanvasLoadingTest {
 
     @Test
     fun `deferred branches partition unloaded subtrees and pending files under deepest loaded parents`() {
-        val cards = listOf(
-            canvasRootCard("Root.kt"),
-            card("a"),
-            card("b"),
-            card("a1", "a"),
-            card("a2", "a1"),
-            card("b1", "b"),
-        )
+        val cards =
+            listOf(
+                canvasRootCard("Root.kt"),
+                card("a"),
+                card("b"),
+                card("a1", "a"),
+                card("a2", "a1"),
+                card("b1", "b"),
+            )
         val loaded = setOf(CANVAS_ROOT, "a", "b")
-        val branches = deferredBranches(
-            cards,
-            loaded,
-            pendingByParent = mapOf("b" to 3, CANVAS_ROOT to 2),
-            directoryPending = 0,
-        )
+        val branches =
+            deferredBranches(
+                cards,
+                loaded,
+                pendingByParent = mapOf("b" to 3, CANVAS_ROOT to 2),
+                directoryPending = 0,
+            )
         assertEquals(
             listOf(
                 CanvasDeferredBranch(CANVAS_ROOT, deferredCards = 0, pendingFiles = 2, isDirectoryFiles = false),
@@ -134,37 +140,41 @@ class CanvasLoadingTest {
 
     @Test
     fun `editor planner skips hibernation under limit, protects pinned cards, uses hysteresis, and caps zoom-out`() {
-        val bounds = (0 until 10).map { i ->
-            CanvasCardBounds("c$i", x = i * 500, y = 0, width = 300, height = 200)
-        }
+        val bounds =
+            (0 until 10).map { i ->
+                CanvasCardBounds("c$i", x = i * 500, y = 0, width = 300, height = 200)
+            }
         val viewport = CanvasViewportRect(x = 0, y = 0, width = 600, height = 400)
 
         // Under limit: everything materializes, nothing hibernates.
-        val smallPlan = selectActiveEditorCards(bounds.take(5), viewport, materialized = emptySet(), pinned = setOf("c0"), limit = 5, target = 3)
+        val smallPlan =
+            selectActiveEditorCards(bounds.take(5), viewport, materialized = emptySet(), pinned = setOf("c0"), limit = 5, target = 3)
         assertEquals(setOf("c0", "c1", "c2", "c3", "c4"), smallPlan.materialize)
         assertTrue(smallPlan.hibernate.isEmpty())
 
         // Hysteresis: currently 4 active (<= limit 6), 1 more visible/prefetch card -> total 5 <= 6 -> no eviction.
-        val hysteresisPlan = selectActiveEditorCards(
-            bounds,
-            viewport,
-            materialized = setOf("c0", "c7", "c8", "c9"),
-            pinned = setOf("c0"),
-            limit = 6,
-            target = 4,
-        )
+        val hysteresisPlan =
+            selectActiveEditorCards(
+                bounds,
+                viewport,
+                materialized = setOf("c0", "c7", "c8", "c9"),
+                pinned = setOf("c0"),
+                limit = 6,
+                target = 4,
+            )
         assertTrue("c1" in hysteresisPlan.materialize)
         assertTrue(hysteresisPlan.hibernate.isEmpty())
 
         // Over limit: prunes farthest off-screen cards down to target while keeping pinned far card c9.
-        val prunePlan = selectActiveEditorCards(
-            bounds,
-            viewport,
-            materialized = setOf("c0", "c4", "c5", "c6", "c7", "c8", "c9"),
-            pinned = setOf("c0", "c9"),
-            limit = 6,
-            target = 4,
-        )
+        val prunePlan =
+            selectActiveEditorCards(
+                bounds,
+                viewport,
+                materialized = setOf("c0", "c4", "c5", "c6", "c7", "c8", "c9"),
+                pinned = setOf("c0", "c9"),
+                limit = 6,
+                target = 4,
+            )
         assertTrue("c1" in prunePlan.materialize)
         assertFalse("c9" in prunePlan.hibernate)
         assertFalse("c0" in prunePlan.hibernate)
@@ -172,14 +182,15 @@ class CanvasLoadingTest {
 
         // Extreme zoom-out where all 10 cards are visible: active editors stay capped at maxOf(limit=4, pinned=1) = 4.
         val giantViewport = CanvasViewportRect(-1000, -1000, 20_000, 10_000)
-        val zoomOutPlan = selectActiveEditorCards(
-            bounds,
-            giantViewport,
-            materialized = bounds.mapTo(hashSetOf()) { it.id },
-            pinned = setOf("c9"),
-            limit = 4,
-            target = 3,
-        )
+        val zoomOutPlan =
+            selectActiveEditorCards(
+                bounds,
+                giantViewport,
+                materialized = bounds.mapTo(hashSetOf()) { it.id },
+                pinned = setOf("c9"),
+                limit = 4,
+                target = 3,
+            )
         val finalActive = (bounds.map { it.id }.toSet() - zoomOutPlan.hibernate) + zoomOutPlan.materialize
         assertEquals(4, finalActive.size)
         assertTrue("c9" in finalActive)
@@ -187,15 +198,17 @@ class CanvasLoadingTest {
 
     @Test
     fun `extendFileConnectionForest connects batch files to existing loaded cards before standalone seeds`() {
-        val connections = listOf(
-            FileConnection("Existing.kt", "Linked.kt", 12, 0),
-            FileConnection("Linked.kt", "Deep.kt", 25, 0),
-        )
-        val added = extendFileConnectionForest(
-            existing = listOf("Existing.kt"),
-            batch = listOf("Deep.kt", "Linked.kt", "Standalone.kt"),
-            connections = connections,
-        )
+        val connections =
+            listOf(
+                FileConnection("Existing.kt", "Linked.kt", 12, 0),
+                FileConnection("Linked.kt", "Deep.kt", 25, 0),
+            )
+        val added =
+            extendFileConnectionForest(
+                existing = listOf("Existing.kt"),
+                batch = listOf("Deep.kt", "Linked.kt", "Standalone.kt"),
+                connections = connections,
+            )
         assertEquals(
             listOf(
                 ConnectedFile("Linked.kt", "Existing.kt", 12),

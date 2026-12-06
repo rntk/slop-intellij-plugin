@@ -4,9 +4,9 @@ import com.intellij.openapi.Disposable
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.ui.awt.RelativePoint
-import dev.insight.context.ContextOrigin
 import dev.insight.context.ContextData
 import dev.insight.context.ContextKeys
+import dev.insight.context.ContextOrigin
 import dev.insight.context.ContextSummaryActions
 import dev.insight.context.ReviewDestination
 import dev.insight.context.capturedSourcePick
@@ -18,10 +18,10 @@ import dev.insight.review.ui.openReportFile
 import dev.insight.review.wall.AddedWallSource
 import dev.insight.review.wall.WALL_LOAD_CHUNK
 import dev.insight.review.wall.WALL_MENU_KEY
+import dev.insight.review.wall.WallBlock
 import dev.insight.review.wall.WallCardStore
 import dev.insight.review.wall.WallChatText
 import dev.insight.review.wall.WallChats
-import dev.insight.review.wall.WallBlock
 import dev.insight.review.wall.WallHighlighter
 import dev.insight.review.wall.WallLabels
 import dev.insight.review.wall.WallLine
@@ -56,58 +56,73 @@ internal class CodeWallView(
     /** Number of source blocks loaded per chunk so large scopes stay responsive. */
     loadChunk: Int = WALL_LOAD_CHUNK,
 ) : Disposable {
-    private val store: WallCardStore<CodeFile> = WallCardStore(
-        isDiffWall = false,
-        addedSourceBadge = "outside scope",
-        buildBlock = ::codeWallBlock,
-        expandScopeBlock = ::codeWallExpandBlock,
-        allFiles = allFiles,
-        project = project,
-        summaryTree = summaryTree,
-        reviewDestinations = reviewDestinations,
-        summaryActions = summaryActions,
-        openOnWall = openOnWall?.let { open -> { srcs, title -> open(srcs.filterIsInstance<CodeFile>(), title) } },
-        openOnCanvas = null,
-        currentDisplayedBlock = { path -> view.blocks.firstOrNull { it.block.path == path }?.block },
-        onChanged = { view.show(it) },
-    )
-
-    val view: WallView = WallView(
-        CODE_WALL_LABELS,
-        openLine = ::openWallTarget,
-        showAll = showAllFiles,
-        chats = chats,
-        highlighter = codeWallHighlighter(project, store::scopeFileFor, store::addedSourceFor),
-        openOnCanvas = null,
-        onContext = project?.let { p -> { block, line, point -> showContext(p, block, line, point) } },
-        summarize = summaryActions?.let { actions -> { path -> actions.generate(path, SummaryKind.FILE) } },
-        cardWidthScale = 1.0,
-        links = WallLinkSupport(
+    private val store: WallCardStore<CodeFile> =
+        WallCardStore(
+            isDiffWall = false,
+            addedSourceBadge = "outside scope",
+            buildBlock = ::codeWallBlock,
+            expandScopeBlock = ::codeWallExpandBlock,
+            allFiles = allFiles,
             project = project,
-            coroutineScope = scope,
-            linkHost = store,
-            canSummarize = summaryActions?.let { actions ->
-                { path -> !store.isAddedSource(path) && actions.available(path, SummaryKind.FILE) }
-            },
-            onRemoveBlock = store::removeAdded,
-        ),
-        loadChunk = loadChunk,
-    ).also { Disposer.register(this, it) }
+            summaryTree = summaryTree,
+            reviewDestinations = reviewDestinations,
+            summaryActions = summaryActions,
+            openOnWall = openOnWall?.let { open -> { srcs, title -> open(srcs.filterIsInstance<CodeFile>(), title) } },
+            openOnCanvas = null,
+            currentDisplayedBlock = { path -> view.blocks.firstOrNull { it.block.path == path }?.block },
+            onChanged = { view.show(it) },
+        )
+
+    val view: WallView =
+        WallView(
+            CODE_WALL_LABELS,
+            openLine = ::openWallTarget,
+            showAll = showAllFiles,
+            chats = chats,
+            highlighter = codeWallHighlighter(project, store::scopeFileFor, store::addedSourceFor),
+            openOnCanvas = null,
+            onContext = project?.let { p -> { block, line, point -> showContext(p, block, line, point) } },
+            summarize = summaryActions?.let { actions -> { path -> actions.generate(path, SummaryKind.FILE) } },
+            cardWidthScale = 1.0,
+            links =
+                WallLinkSupport(
+                    project = project,
+                    coroutineScope = scope,
+                    linkHost = store,
+                    canSummarize =
+                        summaryActions?.let { actions ->
+                            { path -> !store.isAddedSource(path) && actions.available(path, SummaryKind.FILE) }
+                        },
+                    onRemoveBlock = store::removeAdded,
+                ),
+            loadChunk = loadChunk,
+        ).also { Disposer.register(this, it) }
     val card: JPanel get() = view.card
 
-    private fun openWallTarget(path: String, line: WallLine?) {
+    private fun openWallTarget(
+        path: String,
+        line: WallLine?,
+    ) {
         if (store.scopeFileFor(path) != null) {
             openFile(path, line?.new)
             return
         }
         val added = store.addedSourceFor(path) ?: return
         val p = project
-        if (p != null) openReportFile(p, added.path, line?.new?.let { it..it }, absolutePath = added.absolutePath)
-        else openFile(path, line?.new)
+        if (p != null) {
+            openReportFile(p, added.path, line?.new?.let { it..it }, absolutePath = added.absolutePath)
+        } else {
+            openFile(path, line?.new)
+        }
     }
 
     /** Opens the context picker for a right-click on [block]: the source scopes at the row, or only the file for the header. */
-    private fun showContext(project: Project, block: WallBlock, line: WallLine?, point: RelativePoint) {
+    private fun showContext(
+        project: Project,
+        block: WallBlock,
+        line: WallLine?,
+        point: RelativePoint,
+    ) {
         val file = store.scopeFileFor(block.path)
         val path = file?.path ?: store.addedSourceFor(block.path)?.path ?: return
         val abs = file?.absolutePath ?: store.addedSourceFor(block.path)?.absolutePath
@@ -142,14 +157,18 @@ internal fun codeWallHighlighter(
     val text = code?.text ?: source(block.path)?.text ?: return@WallHighlighter null
     val last = wallSideExtents(block.lines).second
     if (last == 0) return@WallHighlighter null
-    { WallSyntax.side(project, path, text, last)?.let { wallRowSpans(block.lines, null, it) } }
+    return@WallHighlighter {
+        WallSyntax.side(project, path, text, last)?.let { wallRowSpans(block.lines, null, it) }
+    }
 }
 
 /** The words and component names of the Code wall. */
-internal val CODE_WALL_LABELS = WallLabels(
-    id = "code-wall",
-    header = { title, count -> "${ReviewVocabulary.CODE.wallName} · $title · $count file${if (count == 1) "" else "s"}" },
-    controls = """<html>Drag a block to move it; drag the empty canvas, or middle-drag anywhere, to pan<br>
+internal val CODE_WALL_LABELS =
+    WallLabels(
+        id = "code-wall",
+        header = { title, count -> "${ReviewVocabulary.CODE.wallName} · $title · $count file${if (count == 1) "" else "s"}" },
+        controls =
+            """<html>Drag a block to move it; drag the empty canvas, or middle-drag anywhere, to pan<br>
         |Double-click a line, or press Enter on the active block, to open the file in the editor at that line<br>
         |${WALL_MENU_KEY}wheel or $WALL_MENU_KEY= / $WALL_MENU_KEY− zooms, ${WALL_MENU_KEY}0 resets to 100%, F or ${WALL_MENU_KEY}Shift+0 fits the whole wall<br>
         |Arrows, Page Up/Down, Space / Shift+Space and Home/End scroll; Shift scrolls sideways<br>
@@ -160,32 +179,34 @@ internal val CODE_WALL_LABELS = WallLabels(
         |Compact in a block's header, or C, caps a tall block; its source scrolls inside<br>
         |Summary in a block's header shows the file's summary above its source<br>
         |Chat on a block's right edge unfolds a chat about that file; Esc in it folds it again<br>
-        |Chat about these files, above the wall, opens a chat about every file it shows</html>""".trimMargin(),
-    showAll = "Show all files",
-    canvasChatLink = "Chat about these files",
-    canvasChatLinkTooltip = "Chat about every file on the wall",
-    emptyWall = "No source files in this scope",
-    emptyBlock = "Empty file",
-    hiddenLines = { count -> "⋯ $count more lines; double-click to open the file" },
-    expandTooltip = "Show the whole file (C)",
-    compactTooltip = "Cap the block's height; its source scrolls inside (C)",
-    bodyTooltip = "Hide this file's summary",
-    summaryTooltip = "Show this file's summary above its source",
-    chatTabTooltip = "Chat about this file",
-    fileChat = { path ->
-        WallChatText(
-            title = "Chat · ${path.substringAfterLast('/')}",
-            titleTooltip = "Ask about $path; the rest of the scope and project files are read when needed",
-            placeholder = "Ask about this file… (Enter sends)",
-            historyTooltip = "Earlier chats about this file",
-            newChatTooltip = "Start an independent chat about this file; earlier chats stay in the list",
-        )
-    },
-    canvasChat = WallChatText(
-        title = "Chat · all files on the wall",
-        titleTooltip = "Ask about every file on the wall; the rest of the scope and project files are read when needed",
-        placeholder = "Ask about these files… (Enter sends)",
-        historyTooltip = "Earlier chats about the wall's files",
-        newChatTooltip = "Start an independent chat about the wall's files; earlier chats stay in the list",
-    ),
-)
+        |Chat about these files, above the wall, opens a chat about every file it shows</html>
+            """.trimMargin(),
+        showAll = "Show all files",
+        canvasChatLink = "Chat about these files",
+        canvasChatLinkTooltip = "Chat about every file on the wall",
+        emptyWall = "No source files in this scope",
+        emptyBlock = "Empty file",
+        hiddenLines = { count -> "⋯ $count more lines; double-click to open the file" },
+        expandTooltip = "Show the whole file (C)",
+        compactTooltip = "Cap the block's height; its source scrolls inside (C)",
+        bodyTooltip = "Hide this file's summary",
+        summaryTooltip = "Show this file's summary above its source",
+        chatTabTooltip = "Chat about this file",
+        fileChat = { path ->
+            WallChatText(
+                title = "Chat · ${path.substringAfterLast('/')}",
+                titleTooltip = "Ask about $path; the rest of the scope and project files are read when needed",
+                placeholder = "Ask about this file… (Enter sends)",
+                historyTooltip = "Earlier chats about this file",
+                newChatTooltip = "Start an independent chat about this file; earlier chats stay in the list",
+            )
+        },
+        canvasChat =
+            WallChatText(
+                title = "Chat · all files on the wall",
+                titleTooltip = "Ask about every file on the wall; the rest of the scope and project files are read when needed",
+                placeholder = "Ask about these files… (Enter sends)",
+                historyTooltip = "Earlier chats about the wall's files",
+                newChatTooltip = "Start an independent chat about the wall's files; earlier chats stay in the list",
+            ),
+    )

@@ -13,7 +13,9 @@ import dev.insight.core.ProjectFileIgnore
  * data or a tooling directory (see [isExcludedPath]). Names such as `build` are judged by the project model, not by name.
  * Call inside a read action.
  */
-internal class ProjectContentFilter(private val project: Project) {
+internal class ProjectContentFilter(
+    private val project: Project,
+) {
     private val index = ProjectFileIndex.getInstance(project)
     private val ignore = ProjectFileIgnore(project)
 

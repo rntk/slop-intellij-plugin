@@ -21,8 +21,15 @@ class StorageViewTest {
     private val pref = item("pref", "Preference · ignore", StorageKind.PREFERENCE, null)
     private val settings = item("settings", "Insight Chat settings", StorageKind.SETTINGS, 512L, scope = StorageScope.IDE_WIDE)
     private val readOnly = item("ro", "Read-only", StorageKind.CACHE, 10L, deletable = false)
-    private val otherCache = item("other", "Project cache · x", StorageKind.CACHE, 8192L, scope = StorageScope.OTHER_PROJECT,
-        other = OtherProjectRef("x", null))
+    private val otherCache =
+        item(
+            "other",
+            "Project cache · x",
+            StorageKind.CACHE,
+            8192L,
+            scope = StorageScope.OTHER_PROJECT,
+            other = OtherProjectRef("x", null),
+        )
     private val all = listOf(cache, log, session, pref, settings, readOnly, otherCache)
 
     @Test fun `categories match scope and kind groups`() {
@@ -146,6 +153,19 @@ class StorageViewTest {
         deletable: Boolean = true,
         path: Path? = null,
         other: OtherProjectRef? = null,
-    ) = StoredDataItem(id, name, scope, kind, size, 1, null, path?.toString() ?: "loc-$id", path, "desc $id", "details $id",
-        if (deletable) StorageDelete {} else null, other)
+    ) = StoredDataItem(
+        id,
+        name,
+        scope,
+        kind,
+        size,
+        1,
+        null,
+        path?.toString() ?: "loc-$id",
+        path,
+        "desc $id",
+        "details $id",
+        if (deletable) StorageDelete {} else null,
+        other,
+    )
 }

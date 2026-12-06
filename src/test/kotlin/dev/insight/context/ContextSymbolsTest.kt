@@ -5,7 +5,8 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.agent.SourceSide
 
 class ContextSymbolsTest : BasePlatformTestCase() {
-    private val source = """
+    private val source =
+        """
         class Outer {
             int value;
 
@@ -16,7 +17,7 @@ class ContextSymbolsTest : BasePlatformTestCase() {
         }
 
         // trailing comment
-    """.trimIndent()
+        """.trimIndent()
 
     fun testEnclosingSymbolsListInnermostFirst() {
         val file = myFixture.configureByText("Outer.java", source)
@@ -44,18 +45,35 @@ class ContextSymbolsTest : BasePlatformTestCase() {
     }
 
     fun testRegistrySkipsFailingActionsAndForgetsDisposedOnes() {
-        val request = ContextRequest(project, CodeContext(ContextScopeKind.FILE, "File", "a", null, null, SourceSide.CURRENT, ""),
-            emptyList(), ContextOrigin.OTHER, ContextData(), null)
-        val ok = object : ContextAction {
-            override val id = "test.ok"; override val title = "Ok"; override val group = "Copy"
-            override fun isAvailable(request: ContextRequest) = true
-            override fun perform(request: ContextRequest) {}
-        }
-        val failing = object : ContextAction {
-            override val id = "test.failing"; override val title = "Failing"; override val group = "Copy"
-            override fun isAvailable(request: ContextRequest): Boolean = throw IllegalStateException("broken")
-            override fun perform(request: ContextRequest) {}
-        }
+        val request =
+            ContextRequest(
+                project,
+                CodeContext(ContextScopeKind.FILE, "File", "a", null, null, SourceSide.CURRENT, ""),
+                emptyList(),
+                ContextOrigin.OTHER,
+                ContextData(),
+                null,
+            )
+        val ok =
+            object : ContextAction {
+                override val id = "test.ok"
+                override val title = "Ok"
+                override val group = "Copy"
+
+                override fun isAvailable(request: ContextRequest) = true
+
+                override fun perform(request: ContextRequest) {}
+            }
+        val failing =
+            object : ContextAction {
+                override val id = "test.failing"
+                override val title = "Failing"
+                override val group = "Copy"
+
+                override fun isAvailable(request: ContextRequest): Boolean = throw IllegalStateException("broken")
+
+                override fun perform(request: ContextRequest) {}
+            }
         val registry = ContextActionRegistry.getInstance()
         val scope = Disposer.newDisposable()
         try {

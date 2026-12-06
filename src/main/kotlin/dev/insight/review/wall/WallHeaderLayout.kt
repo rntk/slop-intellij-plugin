@@ -3,13 +3,18 @@ package dev.insight.review.wall
 import java.awt.Point
 import java.awt.Rectangle
 
-/**
+/*
  * Where a wall card's header places its title, stats and switches, as a plain function of the header's text and text widths, so
  * painting and hit-testing read the same rectangles and a card's switches can be clicked before it is first painted.
  */
 
 /** A header switch: which one it is, the word it shows, where the word starts, and the rectangle that takes its clicks. */
-internal data class WallHeaderControl(val kind: Kind, val text: String, val textX: Float, val bounds: Rectangle) {
+internal data class WallHeaderControl(
+    val kind: Kind,
+    val text: String,
+    val textX: Float,
+    val bounds: Rectangle,
+) {
     enum class Kind { COMPACT, SUMMARY, VIEWED, MENU }
 }
 
@@ -69,7 +74,8 @@ internal fun wallHeaderLayout(
         val menuWidth = controlWidth(menu).toInt() + 2 * menuPadding
         val menuX = right - menuWidth
         if (menuX >= x) {
-            placed += WallHeaderControl(WallHeaderControl.Kind.MENU, menu, menuX + menuPadding, Rectangle(menuX.toInt(), top, menuWidth, height))
+            placed +=
+                WallHeaderControl(WallHeaderControl.Kind.MENU, menu, menuX + menuPadding, Rectangle(menuX.toInt(), top, menuWidth, height))
             right = menuX
         }
     }

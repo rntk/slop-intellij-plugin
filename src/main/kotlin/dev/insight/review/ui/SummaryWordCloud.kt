@@ -21,33 +21,41 @@ import kotlin.math.roundToInt
  * TF-IDF within a node's direct child summaries, or from a leaf's own source when it has no children, independently of
  * folding, filtering and other branches.
  */
-internal class SummaryWordWeights(private val summaries: ReviewSummaries) {
+internal class SummaryWordWeights(
+    private val summaries: ReviewSummaries,
+) {
     private val weights = mutableMapOf<Int, Map<String, Double>>()
 
-    operator fun get(id: Int): Map<String, Double> = weights.getOrPut(id) {
-        val node = summaries.tree[id]
-        val documents = if (node.children.isNotEmpty()) {
-            node.children.mapNotNull(summaries::text).map(::words)
-        } else {
-            val source = leafSource(node)
-            if (source.isBlank()) emptyList() else listOf(words(source))
+    operator fun get(id: Int): Map<String, Double> =
+        weights.getOrPut(id) {
+            val node = summaries.tree[id]
+            val documents =
+                if (node.children.isNotEmpty()) {
+                    node.children.mapNotNull(summaries::text).map(::words)
+                } else {
+                    val source = leafSource(node)
+                    if (source.isBlank()) emptyList() else listOf(words(source))
+                }
+            val counts = documents.flatten().groupingBy { it }.eachCount()
+            val documentCounts = documents.flatMap { it.toSet() }.groupingBy { it }.eachCount()
+            // Smoothing retains emphasis for words shared by all children, including when there is only one child.
+            counts.mapValues { (word, count) ->
+                ln(1.0 + count) * (1.0 + ln((documents.size + 1.0) / (documentCounts.getValue(word) + 1.0)))
+            }
         }
-        val counts = documents.flatten().groupingBy { it }.eachCount()
-        val documentCounts = documents.flatMap { it.toSet() }.groupingBy { it }.eachCount()
-        // Smoothing retains emphasis for words shared by all children, including when there is only one child.
-        counts.mapValues { (word, count) ->
-            ln(1.0 + count) * (1.0 + ln((documents.size + 1.0) / (documentCounts.getValue(word) + 1.0)))
-        }
-    }
 
-    private fun words(text: String): List<String> =
-        SummaryWord.split(text).filter { it.meaningful }.map { it.text.lowercase() }
+    private fun words(text: String): List<String> = SummaryWord.split(text).filter { it.meaningful }.map { it.text.lowercase() }
 
     private fun leafSource(node: SummaryNode): String {
         val file = node.file ?: return ""
         file.text?.let { text ->
             val range = node.lines ?: return text
-            val lines = text.replace("\r\n", "\n").replace('\r', '\n').removeSuffix("\n").split('\n')
+            val lines =
+                text
+                    .replace("\r\n", "\n")
+                    .replace('\r', '\n')
+                    .removeSuffix("\n")
+                    .split('\n')
             return range.filter { it - 1 in lines.indices }.joinToString("\n") { lines[it - 1] }
         }
         val diff = file as? PatchSource ?: return ""
@@ -62,7 +70,11 @@ private const val CLOUD_EMPHASIS = 0.8f
  * [text] as escaped HTML for a Swing label, with each weighted word sized as in [WrappedSummaryText]; null when no word
  * carries a weight, so the caller can keep its plain markup. Sizes are points derived from [baseSize].
  */
-internal fun cloudHtml(text: String, weights: Map<String, Double>, baseSize: Float): String? {
+internal fun cloudHtml(
+    text: String,
+    weights: Map<String, Double>,
+    baseSize: Float,
+): String? {
     val maximum = weights.values.maxOrNull() ?: return null
     val sized = SummaryWord.split(text).mapNotNull { word -> weights[word.text.lowercase()]?.let { word to it } }
     if (sized.isEmpty() || maximum <= 0.0) return null
@@ -71,8 +83,12 @@ internal fun cloudHtml(text: String, weights: Map<String, Double>, baseSize: Flo
     for ((word, weight) in sized) {
         html.append(XmlStringUtil.escapeString(text.substring(offset, word.start)))
         val size = (baseSize * (1f + CLOUD_EMPHASIS * (weight / maximum).toFloat())).roundToInt().coerceAtLeast(1)
-        html.append("<span style='font-size:").append(size).append("pt'>")
-            .append(XmlStringUtil.escapeString(text.substring(word.start, word.end))).append("</span>")
+        html
+            .append("<span style='font-size:")
+            .append(size)
+            .append("pt'>")
+            .append(XmlStringUtil.escapeString(text.substring(word.start, word.end)))
+            .append("</span>")
         offset = word.end
     }
     return html.append(XmlStringUtil.escapeString(text.substring(offset))).toString()
@@ -98,15 +114,22 @@ internal class WrappedSummaryText(
         putClientProperty("caretWidth", 0)
         // Setting text must never scroll an enclosing viewport to bring an off-screen note into view.
         (caret as? DefaultCaret)?.updatePolicy = DefaultCaret.NEVER_UPDATE
-        if (breakLongWords) editorKit = object : StyledEditorKit() {
-            override fun getViewFactory(): ViewFactory {
-                val standard = super.getViewFactory()
-                return ViewFactory { element ->
-                    if (element.name == AbstractDocument.ContentElementName) object : LabelView(element) {
-                        override fun getMinimumSpan(axis: Int): Float = if (axis == X_AXIS) 0f else super.getMinimumSpan(axis)
-                    } else standard.create(element)
+        if (breakLongWords) {
+            editorKit =
+                object : StyledEditorKit() {
+                    override fun getViewFactory(): ViewFactory {
+                        val standard = super.getViewFactory()
+                        return ViewFactory { element ->
+                            if (element.name == AbstractDocument.ContentElementName) {
+                                object : LabelView(element) {
+                                    override fun getMinimumSpan(axis: Int): Float = if (axis == X_AXIS) 0f else super.getMinimumSpan(axis)
+                                }
+                            } else {
+                                standard.create(element)
+                            }
+                        }
+                    }
                 }
-            }
         }
         font = baseFont
         text = value
@@ -139,16 +162,17 @@ internal class WrappedSummaryText(
     }
 
     /** Include enlarged words when the document reserves enough width to keep identifiers on one line. */
-    fun longestWordWidth(): Int = Regex("\\S+").findAll(text).maxOfOrNull { match ->
-        var width = 0
-        var offset = match.range.first
-        while (offset <= match.range.last) {
-            val element = styledDocument.getCharacterElement(offset)
-            val end = minOf(element.endOffset, match.range.last + 1)
-            val runFont = styledDocument.getFont(element.attributes)
-            width += getFontMetrics(runFont).stringWidth(text.substring(offset, end))
-            offset = end
-        }
-        width
-    } ?: 0
+    fun longestWordWidth(): Int =
+        Regex("\\S+").findAll(text).maxOfOrNull { match ->
+            var width = 0
+            var offset = match.range.first
+            while (offset <= match.range.last) {
+                val element = styledDocument.getCharacterElement(offset)
+                val end = minOf(element.endOffset, match.range.last + 1)
+                val runFont = styledDocument.getFont(element.attributes)
+                width += getFontMetrics(runFont).stringWidth(text.substring(offset, end))
+                offset = end
+            }
+            width
+        } ?: 0
 }

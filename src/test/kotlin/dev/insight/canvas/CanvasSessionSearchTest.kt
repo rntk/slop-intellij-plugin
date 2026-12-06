@@ -5,12 +5,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CanvasSessionSearchTest {
-    private val entries = listOf(
-        CanvasSessionEntry("recent", "src/CanvasSessionPanel.kt", "First exploration", 30, 2),
-        CanvasSessionEntry("other", "src/CanvasSessionPanel.kt/Other.kt", "CanvasSessionPanel.kt", 20, 1),
-        CanvasSessionEntry("older", "test/CanvasSessionPanelTest.kt", "Older exploration", 10, 4),
-        CanvasSessionEntry("windows", "src\\Main.kt", "Main", 5, 0),
-    )
+    private val entries =
+        listOf(
+            CanvasSessionEntry("recent", "src/CanvasSessionPanel.kt", "First exploration", 30, 2),
+            CanvasSessionEntry("other", "src/CanvasSessionPanel.kt/Other.kt", "CanvasSessionPanel.kt", 20, 1),
+            CanvasSessionEntry("older", "test/CanvasSessionPanelTest.kt", "Older exploration", 10, 4),
+            CanvasSessionEntry("windows", "src\\Main.kt", "Main", 5, 0),
+        )
 
     @Test fun `empty search lists every session in its original order`() {
         assertEquals(entries, filterCanvasSessions(entries, "  "))
@@ -38,16 +39,31 @@ class CanvasSessionSearchTest {
 }
 
 class CanvasCardSearchTest {
-    private fun symbol(id: String, name: String, path: String, container: String = "", summary: String? = null) =
-        CanvasCard(id, CANVAS_ROOT, CardKind.SYMBOL, CardAnchor(0, 1, 0), SymbolRef(path, name, "FUNCTION", container), path, 0,
-            "fun $name() {}", summary = summary)
-
-    private val cards = listOf(
-        symbol("load", "loadRoot", "src/CanvasSessionController.kt", "CanvasSessionController"),
-        symbol("show", "showCanvasSessions", "src/Sessions.kt", summary = "Lists saved sessions in the side panel."),
-        symbol("reveal", "reveal", "src/CanvasSessionPanel.kt", "CanvasSessionPanel"),
-        CanvasCard("sel", CANVAS_ROOT, CardKind.SELECTION, CardAnchor(0, 1, 0), null, "src/Main.kt", 3, "\n  val answer = 42\n}"),
+    private fun symbol(
+        id: String,
+        name: String,
+        path: String,
+        container: String = "",
+        summary: String? = null,
+    ) = CanvasCard(
+        id,
+        CANVAS_ROOT,
+        CardKind.SYMBOL,
+        CardAnchor(0, 1, 0),
+        SymbolRef(path, name, "FUNCTION", container),
+        path,
+        0,
+        "fun $name() {}",
+        summary = summary,
     )
+
+    private val cards =
+        listOf(
+            symbol("load", "loadRoot", "src/CanvasSessionController.kt", "CanvasSessionController"),
+            symbol("show", "showCanvasSessions", "src/Sessions.kt", summary = "Lists saved sessions in the side panel."),
+            symbol("reveal", "reveal", "src/CanvasSessionPanel.kt", "CanvasSessionPanel"),
+            CanvasCard("sel", CANVAS_ROOT, CardKind.SELECTION, CardAnchor(0, 1, 0), null, "src/Main.kt", 3, "\n  val answer = 42\n}"),
+        )
 
     @Test fun `empty search lists every card in opening order`() {
         assertEquals(cards, searchCanvasCards(cards, " "))

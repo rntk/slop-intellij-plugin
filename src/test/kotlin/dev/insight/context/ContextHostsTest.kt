@@ -2,8 +2,8 @@ package dev.insight.context
 
 import com.intellij.diff.DiffContentFactory
 import com.intellij.diff.contents.DocumentContent
-import com.intellij.openapi.editor.EditorFactory
 import com.intellij.diff.requests.SimpleDiffRequest
+import com.intellij.openapi.editor.EditorFactory
 import com.intellij.testFramework.TestActionEvent
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.agent.SourceSide
@@ -28,8 +28,18 @@ class ContextHostsTest : BasePlatformTestCase() {
 
     fun testDiffPickOnTheAfterSideHasSymbolHunkAndChange() {
         val pick = reviewDiffPick(project, ContextOrigin.DIFFS_WALL, file, 4, SourceSide.AFTER, listOf(file, other))
-        assertEquals(listOf(ContextScopeKind.LINE, ContextScopeKind.SYMBOL, ContextScopeKind.SYMBOL, ContextScopeKind.HUNK,
-            ContextScopeKind.FILE_DIFF, ContextScopeKind.FILE, ContextScopeKind.CHANGE), pick.candidates.map { it.kind })
+        assertEquals(
+            listOf(
+                ContextScopeKind.LINE,
+                ContextScopeKind.SYMBOL,
+                ContextScopeKind.SYMBOL,
+                ContextScopeKind.HUNK,
+                ContextScopeKind.FILE_DIFF,
+                ContextScopeKind.FILE,
+                ContextScopeKind.CHANGE,
+            ),
+            pick.candidates.map { it.kind },
+        )
         assertEquals("int y = 3;", pick.candidates[0].text.trim())
         assertEquals("run", pick.candidates[1].symbol!!.name)
         assertEquals(2..5, pick.candidates[1].lines)
@@ -44,12 +54,14 @@ class ContextHostsTest : BasePlatformTestCase() {
         var wall: List<ReviewFile>? = null
         var revealed: CodeContext? = null
         var walkthrough = false
-        val session = ReviewDiffSession(
-            listOf(file, other), { files, _ -> wall = files },
-            destinations = mapOf(ReviewDestination.WALKTHROUGH to { walkthrough = true }),
-            openCanvas = { opened, line -> canvas = opened to line },
-            revealOnWall = { _, context -> revealed = context },
-        )
+        val session =
+            ReviewDiffSession(
+                listOf(file, other),
+                { files, _ -> wall = files },
+                destinations = mapOf(ReviewDestination.WALKTHROUGH to { walkthrough = true }),
+                openCanvas = { opened, line -> canvas = opened to line },
+                revealOnWall = { _, context -> revealed = context },
+            )
         val diff = createDiffRequest(project, file) { session }
         val document = (diff.contents[1] as DocumentContent).document
         val factory = EditorFactory.getInstance()
@@ -122,8 +134,14 @@ class ContextHostsTest : BasePlatformTestCase() {
         myFixture.configureByText("A.java", after)
         val editor = myFixture.editor
         val factory = DiffContentFactory.getInstance()
-        val comparison = SimpleDiffRequest("A.java", factory.create(project, before), factory.create(project, editor.document),
-            "Base commit", "Other commit")
+        val comparison =
+            SimpleDiffRequest(
+                "A.java",
+                factory.create(project, before),
+                factory.create(project, editor.document),
+                "Base commit",
+                "Other commit",
+            )
         val pick = captureStandaloneDiffPick(project, TestActionEvent.createTestEvent(), editor, comparison) { null }!!.invoke()
         val evidence = pick.data[EDITOR_DIFF_SUMMARY]!!
         val captured = evidence.reviewFile()
@@ -150,8 +168,17 @@ class ContextHostsTest : BasePlatformTestCase() {
 
     fun testProjectDirectorySummaryRequiresDirectoryEvidence() {
         val source = myFixture.addFileToProject("src/A.kt", "val a = 1").virtualFile
-        val scope = CodeContext(ContextScopeKind.DIRECTORY, "Directory src", "src", source.parent.path, null,
-            SourceSide.CURRENT, "A.kt", files = emptyList())
+        val scope =
+            CodeContext(
+                ContextScopeKind.DIRECTORY,
+                "Directory src",
+                "src",
+                source.parent.path,
+                null,
+                SourceSide.CURRENT,
+                "A.kt",
+                files = emptyList(),
+            )
         val data = ContextData().put(ContextKeys.VIRTUAL_FILE, source)
         val request = ContextRequest(project, scope, listOf(scope), ContextOrigin.OTHER, data, null)
         assertFalse(ContextSummaryGeneration.canGenerate(request))

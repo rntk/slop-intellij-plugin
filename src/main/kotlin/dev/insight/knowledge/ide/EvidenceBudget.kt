@@ -4,7 +4,10 @@ package dev.insight.knowledge.ide
  * Splits [max] characters over texts of the given [lengths] fairly: short texts keep their whole length and the rest share
  * what remains equally. The result sums to at most [max] and never exceeds a text's own length.
  */
-internal fun allocateBudget(lengths: List<Int>, max: Int): List<Int> {
+internal fun allocateBudget(
+    lengths: List<Int>,
+    max: Int,
+): List<Int> {
     if (lengths.sum() <= max) return lengths
     val allocation = IntArray(lengths.size)
     var remaining = max.coerceAtLeast(0)
@@ -19,7 +22,10 @@ internal fun allocateBudget(lengths: List<Int>, max: Int): List<Int> {
 }
 
 /** [text] cut to at most [limit] characters, at a line end when that keeps over half of it, marked with an ellipsis. */
-internal fun capText(text: String, limit: Int): String {
+internal fun capText(
+    text: String,
+    limit: Int,
+): String {
     if (text.length <= limit) return text
     if (limit <= 0) return ""
     if (limit == 1) return "…"

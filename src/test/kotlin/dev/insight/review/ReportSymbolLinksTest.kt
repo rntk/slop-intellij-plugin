@@ -6,10 +6,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReportSymbolLinksTest {
-    private val index = ReportProjectIndex(
-        files = listOf("src/Foo.kt", "src/render.kt", "src/main/Worker.kt"),
-        reviewScopeFiles = setOf("src/Foo.kt"),
-    )
+    private val index =
+        ReportProjectIndex(
+            files = listOf("src/Foo.kt", "src/render.kt", "src/main/Worker.kt"),
+            reviewScopeFiles = setOf("src/Foo.kt"),
+        )
     private val symbols = SymbolNames.of(listOf("render", "scanSegment", "Foo", "Worker", "Foo"))
 
     private fun render(md: String) = renderMarkdownReport(md, index, ReportThemeColors.DEFAULT, mapSource = false, symbols = symbols)
@@ -41,19 +42,21 @@ class ReportSymbolLinksTest {
         assertEquals(setOf("src/Foo.kt"), link.symbolHints!!.scopeFiles)
     }
 
-
     @Test
     fun `symbol links carry a bounded file history, most recent first`() {
         val files = (1..200).map { "src/f$it.kt" }
         val many = ReportProjectIndex(files = files)
         val md = files.joinToString("\n\n") { "## Heading\n\n`$it` then `render`" }
-        val links = renderMarkdownReport(md, many, ReportThemeColors.DEFAULT, mapSource = false, symbols = symbols)
-            .links.filter { it.kind == ReportTargetKind.SYMBOL }
+        val links =
+            renderMarkdownReport(md, many, ReportThemeColors.DEFAULT, mapSource = false, symbols = symbols)
+                .links
+                .filter { it.kind == ReportTargetKind.SYMBOL }
         assertEquals(200, links.size)
         val last = links.last().symbolHints!!.files
         assertTrue(last.size <= 32)
         assertEquals(listOf("src/f200.kt", "src/f199.kt"), last.take(2))
     }
+
     @Test
     fun `contextual line references still bind to files`() {
         val rendered = render("`src/Foo.kt` at L12 calls `render`")
@@ -63,7 +66,14 @@ class ReportSymbolLinksTest {
 
     @Test
     fun `plain text reports link symbols too`() {
-        val rendered = renderPlainTextReport("at Worker.scanSegment(Worker.kt:12)", index, ReportThemeColors.DEFAULT, mapSource = false, symbols = symbols)
+        val rendered =
+            renderPlainTextReport(
+                "at Worker.scanSegment(Worker.kt:12)",
+                index,
+                ReportThemeColors.DEFAULT,
+                mapSource = false,
+                symbols = symbols,
+            )
         assertTrue(rendered.links.any { it.kind == ReportTargetKind.SYMBOL && it.symbol?.name == "scanSegment" })
     }
 

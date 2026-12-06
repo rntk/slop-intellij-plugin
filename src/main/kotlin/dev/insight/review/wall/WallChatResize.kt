@@ -54,18 +54,20 @@ internal fun wallChatResizeEdge(
     if (anchor == WallChatResizeAnchor.NONE || x !in 0 until width || y !in 0 until height || zone <= 0) return null
     val bottom = y >= height - zone
     return when (anchor) {
-        WallChatResizeAnchor.TOP_LEFT -> when {
-            x >= width - 2 * zone && y >= height - 2 * zone -> WallChatResizeEdge.BOTTOM_RIGHT
-            x >= width - zone -> WallChatResizeEdge.RIGHT
-            bottom -> WallChatResizeEdge.BOTTOM
-            else -> null
-        }
-        WallChatResizeAnchor.TOP_RIGHT -> when {
-            x < 2 * zone && y >= height - 2 * zone -> WallChatResizeEdge.BOTTOM_LEFT
-            x < zone -> WallChatResizeEdge.LEFT
-            bottom -> WallChatResizeEdge.BOTTOM
-            else -> null
-        }
+        WallChatResizeAnchor.TOP_LEFT ->
+            when {
+                x >= width - 2 * zone && y >= height - 2 * zone -> WallChatResizeEdge.BOTTOM_RIGHT
+                x >= width - zone -> WallChatResizeEdge.RIGHT
+                bottom -> WallChatResizeEdge.BOTTOM
+                else -> null
+            }
+        WallChatResizeAnchor.TOP_RIGHT ->
+            when {
+                x < 2 * zone && y >= height - 2 * zone -> WallChatResizeEdge.BOTTOM_LEFT
+                x < zone -> WallChatResizeEdge.LEFT
+                bottom -> WallChatResizeEdge.BOTTOM
+                else -> null
+            }
         WallChatResizeAnchor.NONE -> null
     }
 }
@@ -93,7 +95,12 @@ internal fun wallChatResizedSize(
 }
 
 /** Paints subtle diagonal grip lines in the active bottom resize corner of [WallChatPanel]. */
-internal fun paintWallChatResizeGrip(g2: Graphics2D, width: Int, height: Int, anchor: WallChatResizeAnchor) {
+internal fun paintWallChatResizeGrip(
+    g2: Graphics2D,
+    width: Int,
+    height: Int,
+    anchor: WallChatResizeAnchor,
+) {
     if (anchor == WallChatResizeAnchor.NONE) return
     val prevStroke = g2.stroke
     val prevColor = g2.color
@@ -144,6 +151,7 @@ internal class WallChatResizeHandler(
         wallChatResizeEdge(point.x, point.y, panel.width, panel.height, JBUI.scale(WALL_CHAT_RESIZE_ZONE), anchor())
 
     override fun mouseMoved(e: MouseEvent) = hover(e.point)
+
     override fun mouseEntered(e: MouseEvent) = hover(e.point)
 
     override fun mouseExited(e: MouseEvent) {
@@ -170,15 +178,16 @@ internal class WallChatResizeHandler(
         if (!moved && maxOf(kotlin.math.abs(dx), kotlin.math.abs(dy)) < JBUI.scale(2)) return
         moved = true
         val max = maxSize()
-        val next = wallChatResizedSize(
-            startWidth = startWidth,
-            startHeight = startHeight,
-            edge = dragged,
-            dx = dx,
-            dy = dy,
-            maxWidth = max.width,
-            maxHeight = max.height,
-        )
+        val next =
+            wallChatResizedSize(
+                startWidth = startWidth,
+                startHeight = startHeight,
+                edge = dragged,
+                dx = dx,
+                dy = dy,
+                maxWidth = max.width,
+                maxHeight = max.height,
+            )
         onResize(next)
         e.consume()
     }

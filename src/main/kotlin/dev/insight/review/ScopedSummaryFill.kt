@@ -13,25 +13,40 @@ internal class ScopedSummaryFill(
     private val changed: () -> Unit,
     private val failed: (Failure) -> Unit = {},
 ) {
-    data class Target(val path: String, val kind: SummaryKind) {
-        val label: String get() = when (kind) {
-            SummaryKind.ROOT -> "./"
-            SummaryKind.DIRECTORY -> "$path/"
-            else -> path
-        }
+    data class Target(
+        val path: String,
+        val kind: SummaryKind,
+    ) {
+        val label: String get() =
+            when (kind) {
+                SummaryKind.ROOT -> "./"
+                SummaryKind.DIRECTORY -> "$path/"
+                else -> path
+            }
 
-        fun includes(other: Target): Boolean = this == other ||
-            kind == SummaryKind.ROOT || kind == SummaryKind.DIRECTORY && other.path.startsWith("$path/")
+        fun includes(other: Target): Boolean =
+            this == other ||
+                kind == SummaryKind.ROOT ||
+                kind == SummaryKind.DIRECTORY &&
+                other.path.startsWith("$path/")
     }
 
-    data class Failure(val targets: Set<Target>, val missingCount: Int, val reason: String)
+    data class Failure(
+        val targets: Set<Target>,
+        val missingCount: Int,
+        val reason: String,
+    )
 
-    private class Request(val target: Target, val owned: Boolean)
+    private class Request(
+        val target: Target,
+        val owned: Boolean,
+    )
 
     private val queued = LinkedHashSet<Request>()
     private var running: Set<Request> = emptySet()
     private var runningFiles: Set<String> = emptySet()
     private var job: Job? = null
+
     /** Counts runs, so the late reports of a cancelled run are ignored. */
     private var runs = 0
 
@@ -40,21 +55,26 @@ internal class ScopedSummaryFill(
     /** Missing file summaries being filled or waiting within the requested scopes. */
     val pendingFiles: Set<String> get() {
         val current = summaries()
-        return runningFiles + queued.flatMap { request ->
-            val target = request.target
-            missingFiles(current, current.tree.scopeNode(target.path, target.kind))
-        }
+        return runningFiles +
+            queued.flatMap { request ->
+                val target = request.target
+                missingFiles(current, current.tree.scopeNode(target.path, target.kind))
+            }
     }
 
     /** Missing non-topic root, directory, and file node IDs currently pending or queued in [current]. */
     fun pendingIds(current: ReviewSummaries = summaries()): Set<Int> {
         if (!busy) return emptySet()
-        return current.tree.scopeNodes.asSequence()
+        return current.tree.scopeNodes
+            .asSequence()
             .filter { current.text(it.id) == null && isRequested(Target(it.path, it.kind)) }
             .mapTo(hashSetOf()) { it.id }
     }
 
-    fun pending(path: String, kind: SummaryKind): Boolean {
+    fun pending(
+        path: String,
+        kind: SummaryKind,
+    ): Boolean {
         val target = target(path, kind)
         return isRequested(target) &&
             summaries().tree.scopeNode(target.path, target.kind) != null
@@ -63,10 +83,16 @@ internal class ScopedSummaryFill(
     private fun isRequested(target: Target): Boolean =
         running.any { it.target.includes(target) } || queued.any { it.target.includes(target) }
 
-    fun canFill(path: String, kind: SummaryKind): Boolean = canRun() && !pending(path, kind) && missing(summaries(), target(path, kind)) != null
+    fun canFill(
+        path: String,
+        kind: SummaryKind,
+    ): Boolean = canRun() && !pending(path, kind) && missing(summaries(), target(path, kind)) != null
 
     /** Queues missing entries, coalescing overlapping scopes and serializing saves to the shared tree. */
-    fun request(path: String, kind: SummaryKind): Boolean {
+    fun request(
+        path: String,
+        kind: SummaryKind,
+    ): Boolean {
         if (pending(path, kind)) return true
         if (!canFill(path, kind)) return false
         val target = target(path, kind)
@@ -76,7 +102,10 @@ internal class ScopedSummaryFill(
     }
 
     /** Returns an EDT cancellation callback when this request adds new work. */
-    fun requestOwned(path: String, kind: SummaryKind): (() -> Unit)? {
+    fun requestOwned(
+        path: String,
+        kind: SummaryKind,
+    ): (() -> Unit)? {
         if (!canFill(path, kind)) return null
         val request = Request(target(path, kind), owned = true)
         enqueue(request)
@@ -134,6 +163,7 @@ internal class ScopedSummaryFill(
         val run = ++runs
         running = requests
         runningFiles = nodes.flatMapTo(linkedSetOf()) { missingFiles(start, it) }
+
         fun finish(result: Result<ReviewSummaryRun>) {
             if (run != runs || running !== requests) return
             job = null
@@ -154,36 +184,48 @@ internal class ScopedSummaryFill(
         }
         val label = targets.joinToString(limit = 3) { it.label }
         val request = ContextSummaryRequest("", ids, label = "Summarize · $label", progressTitle = "Summarizing $label")
-        val launched = try {
-            changed()
-            if (run != runs) return
-            launcher.launch(start, request, updated = { updated ->
-                if (run == runs && running === requests) { save(updated, ids); changed() }
-            }, done = ::finish)
-        } catch (e: CancellationException) {
-            if (run == runs && running === requests) {
-                job = null
-                running = emptySet()
-                runningFiles = emptySet()
+        val launched =
+            try {
                 changed()
+                if (run != runs) return
+                launcher.launch(start, request, updated = { updated ->
+                    if (run == runs && running === requests) {
+                        save(updated, ids)
+                        changed()
+                    }
+                }, done = ::finish)
+            } catch (e: CancellationException) {
+                if (run == runs && running === requests) {
+                    job = null
+                    running = emptySet()
+                    runningFiles = emptySet()
+                    changed()
+                }
+                throw e
+            } catch (e: Exception) {
+                if (run != runs || running !== requests) throw e
+                finish(Result.failure(e))
+                return
             }
-            throw e
-        } catch (e: Exception) {
-            if (run != runs || running !== requests) throw e
-            finish(Result.failure(e))
-            return
-        }
         // A launcher may report before it returns, and the next run may have started meanwhile.
         if (run == runs && running === requests) job = launched else launched.cancel()
     }
 
-    private fun target(path: String, kind: SummaryKind): Target =
-        Target(path, normalizeSummaryKind(path, kind))
+    private fun target(
+        path: String,
+        kind: SummaryKind,
+    ): Target = Target(path, normalizeSummaryKind(path, kind))
 
-    private fun missing(summaries: ReviewSummaries, target: Target): SummaryNode? =
-        summaries.tree.scopeNode(target.path, target.kind)?.takeIf { summaries.text(it.id) == null }
+    private fun missing(
+        summaries: ReviewSummaries,
+        target: Target,
+    ): SummaryNode? = summaries.tree.scopeNode(target.path, target.kind)?.takeIf { summaries.text(it.id) == null }
 
-    private fun missingFiles(summaries: ReviewSummaries, scope: SummaryNode?): List<String> = scope?.files.orEmpty().filter { path ->
-        summaries.tree.scopeNode(path, SummaryKind.FILE)?.let { summaries.text(it.id) == null } == true
-    }
+    private fun missingFiles(
+        summaries: ReviewSummaries,
+        scope: SummaryNode?,
+    ): List<String> =
+        scope?.files.orEmpty().filter { path ->
+            summaries.tree.scopeNode(path, SummaryKind.FILE)?.let { summaries.text(it.id) == null } == true
+        }
 }

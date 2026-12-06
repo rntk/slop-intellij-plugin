@@ -39,8 +39,12 @@ import java.util.concurrent.atomic.AtomicReference
  * project never touches the password safe.
  */
 @Service(Service.Level.PROJECT)
-class KnowledgeService(private val project: Project, private val scope: CoroutineScope) : Disposable {
+class KnowledgeService(
+    private val project: Project,
+    private val scope: CoroutineScope,
+) : Disposable {
     @Volatile private var base: KnowledgeBase? = null
+
     @Volatile private var directoryOverride: Path? = null
     private val running = AtomicReference<Job?>(null)
     private val reloadPending = AtomicBoolean(false)
@@ -49,16 +53,24 @@ class KnowledgeService(private val project: Project, private val scope: Coroutin
     @Volatile internal var reloadDelayMs = 100L
 
     init {
-        project.messageBus.connect(this).subscribe(VirtualFileManager.VFS_CHANGES, object : BulkFileListener {
-            override fun after(events: List<VFileEvent>) {
-                val ledger = ledgerPath() ?: return
-                if (events.any { touchesLedger(it, ledger) }) scheduleReload()
-            }
-        })
+        project.messageBus.connect(this).subscribe(
+            VirtualFileManager.VFS_CHANGES,
+            object : BulkFileListener {
+                override fun after(events: List<VFileEvent>) {
+                    val ledger = ledgerPath() ?: return
+                    if (events.any { touchesLedger(it, ledger) }) scheduleReload()
+                }
+            },
+        )
     }
 
     private fun ledgerPath(): String? =
-        directory()?.resolve(FileKnowledgeStore.LEDGER_FILE)?.toAbsolutePath()?.normalize()?.toString()?.replace('\\', '/')
+        directory()
+            ?.resolve(FileKnowledgeStore.LEDGER_FILE)
+            ?.toAbsolutePath()
+            ?.normalize()
+            ?.toString()
+            ?.replace('\\', '/')
 
     /**
      * Rereads the ledger in the background once the burst of events settles, if a base is loaded; an unloaded base reads
@@ -116,7 +128,9 @@ class KnowledgeService(private val project: Project, private val scope: Coroutin
     }
 
     /** Frees the slot if [job] holds it. */
-    fun end(job: Job) { running.compareAndSet(job, null) }
+    fun end(job: Job) {
+        running.compareAndSet(job, null)
+    }
 
     /** Wait for the current run, then exclude first loads until its storage has been removed. Call off EDT. */
     internal suspend fun resetLoaded(deleteStorage: (Path) -> Unit) {
@@ -131,7 +145,9 @@ class KnowledgeService(private val project: Project, private val scope: Coroutin
     }
 
     /** Cancels the running run, whoever started it. What it already recorded stays in the ledger. */
-    fun stop() { running.get()?.cancel() }
+    fun stop() {
+        running.get()?.cancel()
+    }
 
     override fun dispose() = stop()
 }
@@ -142,7 +158,10 @@ private val LOG = logger<KnowledgeService>()
  * Whether [event] creates, changes, deletes, moves or renames the file at [ledger] (an absolute path with `/`
  * separators), or a directory that contains it.
  */
-internal fun touchesLedger(event: VFileEvent, ledger: String): Boolean {
+internal fun touchesLedger(
+    event: VFileEvent,
+    ledger: String,
+): Boolean {
     fun hits(path: String) = pathCoversLedger(path, ledger)
     if (hits(event.path)) return true
     return when (event) {
@@ -153,5 +172,7 @@ internal fun touchesLedger(event: VFileEvent, ledger: String): Boolean {
 }
 
 /** Whether [path] is [ledger] itself or a directory above it. */
-internal fun pathCoversLedger(path: String, ledger: String): Boolean = path == ledger || ledger.startsWith(path.trimEnd('/') + "/")
-
+internal fun pathCoversLedger(
+    path: String,
+    ledger: String,
+): Boolean = path == ledger || ledger.startsWith(path.trimEnd('/') + "/")

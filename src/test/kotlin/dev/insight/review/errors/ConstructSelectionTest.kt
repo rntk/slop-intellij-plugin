@@ -5,7 +5,6 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ConstructSelectionTest {
-
     private val all = ErrorHandlingKind.entries.toSet()
 
     @Test
@@ -37,7 +36,10 @@ class ConstructSelectionTest {
         assertEquals("No constructs", constructSelectionSummary(emptySet()))
         assertEquals("Loop", constructSelectionSummary(setOf(ErrorHandlingKind.LOOP)))
         assertEquals("Resources", constructSelectionSummary(setOf(ErrorHandlingKind.RESOURCE_SCOPE)))
-        assertEquals("3 kinds", constructSelectionSummary(setOf(ErrorHandlingKind.LOOP, ErrorHandlingKind.RETURN, ErrorHandlingKind.TRY_CATCH)))
+        assertEquals(
+            "3 kinds",
+            constructSelectionSummary(setOf(ErrorHandlingKind.LOOP, ErrorHandlingKind.RETURN, ErrorHandlingKind.TRY_CATCH)),
+        )
     }
 
     @Test

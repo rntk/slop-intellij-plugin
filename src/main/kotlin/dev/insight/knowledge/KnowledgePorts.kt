@@ -1,6 +1,6 @@
 package dev.insight.knowledge
 
-/**
+/*
  * Ports between the pure knowledge workflows and the IDE. Workflows take these in their constructors;
  * `dev.insight.knowledge.ide` implements them with PSI, the call graph and the project index.
  */
@@ -18,12 +18,18 @@ data class Evidence(
 
 /** Reads evidence for anchors without exposing PSI. Implementations take their own read actions. */
 fun interface EvidenceProvider {
-    suspend fun evidence(anchors: List<Anchor>, maxChars: Int): List<Evidence>
+    suspend fun evidence(
+        anchors: List<Anchor>,
+        maxChars: Int,
+    ): List<Evidence>
 }
 
 /** Finds the code a piece of prose refers to: file and directory links, code-shaped symbol mentions. */
 fun interface ClaimAnchorer {
-    suspend fun anchors(text: String, docPath: String?): List<Anchor>
+    suspend fun anchors(
+        text: String,
+        docPath: String?,
+    ): List<Anchor>
 }
 
 /** One unit of distillation work: a part of the codebase a single worker owns. */
@@ -43,5 +49,9 @@ fun interface KnowledgePartitioner {
 
 /** Progress shared by knowledge runs: [done] of [total] units, with a short phase label. */
 fun interface KnowledgeProgress {
-    fun report(phase: String, done: Int, total: Int)
+    fun report(
+        phase: String,
+        done: Int,
+        total: Int,
+    )
 }

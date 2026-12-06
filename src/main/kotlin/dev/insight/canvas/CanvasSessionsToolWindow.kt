@@ -1,6 +1,5 @@
 package dev.insight.canvas
 
-import dev.insight.ui.childSupervisorScope
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.readAction
@@ -15,7 +14,6 @@ import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.SearchTextField
-import dev.insight.ui.labelListCellRenderer
 import com.intellij.ui.components.JBList
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.content.ContentFactory
@@ -23,6 +21,8 @@ import com.intellij.util.ui.JBUI
 import dev.insight.InsightBundle
 import dev.insight.callgraph.CallGraphService
 import dev.insight.knowledge.ide.ProjectPaths
+import dev.insight.ui.childSupervisorScope
+import dev.insight.ui.labelListCellRenderer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -45,40 +45,55 @@ private val LOG = logger<CanvasSessionsPanel>()
 
 internal const val CANVAS_SESSIONS_WINDOW = "Canvas Sessions"
 
-class CanvasSessionsToolWindowFactory : ToolWindowFactory, DumbAware {
-    override fun createToolWindowContent(project: Project, toolWindow: ToolWindow) {
+class CanvasSessionsToolWindowFactory :
+    ToolWindowFactory,
+    DumbAware {
+    override fun createToolWindowContent(
+        project: Project,
+        toolWindow: ToolWindow,
+    ) {
         val panel = CanvasSessionsPanel(project)
-        toolWindow.contentManager.addContent(ContentFactory.getInstance().createContent(panel, "", false).apply {
-            setDisposer(panel)
-            preferredFocusableComponent = panel.search.textEditor
-        })
+        toolWindow.contentManager.addContent(
+            ContentFactory.getInstance().createContent(panel, "", false).apply {
+                setDisposer(panel)
+                preferredFocusableComponent = panel.search.textEditor
+            },
+        )
     }
 }
 
 /** Project-wide saved sessions, with disk reads off the EDT and filename-only fuzzy filtering. */
-internal class CanvasSessionsPanel(private val project: Project) : JPanel(BorderLayout(JBUI.scale(4), JBUI.scale(4))), Disposable {
+internal class CanvasSessionsPanel(
+    private val project: Project,
+) : JPanel(BorderLayout(JBUI.scale(4), JBUI.scale(4))),
+    Disposable {
     private val store = CanvasSessionStore.forProject(project)
     private val scope = project.service<CallGraphService>().scope.childSupervisorScope()
-    internal val search = SearchTextField(false).apply {
-        textEditor.emptyText.text = "Filter by file name"
-        toolTipText = "Fuzzy search by root file name"
-    }
-    private val listModel = DefaultListModel<CanvasSessionEntry>()
-    private val list = JBList(listModel).apply {
-        selectionMode = ListSelectionModel.SINGLE_SELECTION
-        cellRenderer = labelListCellRenderer<CanvasSessionEntry> { entry ->
-            "${entry.rootPath} · ${canvasSessionLabel(entry)}"
+    internal val search =
+        SearchTextField(false).apply {
+            textEditor.emptyText.text = "Filter by file name"
+            toolTipText = "Fuzzy search by root file name"
         }
-    }
+    private val listModel = DefaultListModel<CanvasSessionEntry>()
+    private val list =
+        JBList(listModel).apply {
+            selectionMode = ListSelectionModel.SINGLE_SELECTION
+            cellRenderer =
+                labelListCellRenderer<CanvasSessionEntry> { entry ->
+                    "${entry.rootPath} · ${canvasSessionLabel(entry)}"
+                }
+        }
     private val status = JLabel()
-    private val open = JButton("Open session").apply {
-        isEnabled = false
-        addActionListener { openSelected() }
-    }
-    private val delete = JButton("Delete").apply {
-        isEnabled = false
-        addActionListener { deleteSelected() }
-    }
+    private val open =
+        JButton("Open session").apply {
+            isEnabled = false
+            addActionListener { openSelected() }
+        }
+    private val delete =
+        JButton("Delete").apply {
+            isEnabled = false
+            addActionListener { deleteSelected() }
+        }
     private var entries = emptyList<CanvasSessionEntry>()
     private var refreshing = false
     private var opening = false
@@ -86,43 +101,71 @@ internal class CanvasSessionsPanel(private val project: Project) : JPanel(Border
 
     init {
         border = JBUI.Borders.empty(8)
-        add(JPanel(BorderLayout(0, JBUI.scale(4))).apply {
-            add(search, BorderLayout.CENTER)
-            add(JButton("Refresh").apply { addActionListener { refresh() } }, BorderLayout.EAST)
-        }, BorderLayout.NORTH)
+        add(
+            JPanel(BorderLayout(0, JBUI.scale(4))).apply {
+                add(search, BorderLayout.CENTER)
+                add(JButton("Refresh").apply { addActionListener { refresh() } }, BorderLayout.EAST)
+            },
+            BorderLayout.NORTH,
+        )
         add(JBScrollPane(list), BorderLayout.CENTER)
-        add(JPanel(BorderLayout()).apply {
-            add(status, BorderLayout.CENTER)
-            add(JPanel(FlowLayout(FlowLayout.RIGHT, 0, 0)).apply { add(delete); add(open) }, BorderLayout.SOUTH)
-        }, BorderLayout.SOUTH)
-        search.addDocumentListener(object : DocumentAdapter() {
-            override fun textChanged(e: DocumentEvent) = filter()
-        })
+        add(
+            JPanel(BorderLayout()).apply {
+                add(status, BorderLayout.CENTER)
+                add(
+                    JPanel(FlowLayout(FlowLayout.RIGHT, 0, 0)).apply {
+                        add(delete)
+                        add(open)
+                    },
+                    BorderLayout.SOUTH,
+                )
+            },
+            BorderLayout.SOUTH,
+        )
+        search.addDocumentListener(
+            object : DocumentAdapter() {
+                override fun textChanged(e: DocumentEvent) = filter()
+            },
+        )
         search.textEditor.addActionListener { openSelected() }
         list.addListSelectionListener {
             open.isEnabled = list.selectedValue != null && !opening
             delete.isEnabled = list.selectedValue != null
         }
         list.inputMap.put(javax.swing.KeyStroke.getKeyStroke("DELETE"), "deleteSession")
-        list.actionMap.put("deleteSession", object : javax.swing.AbstractAction() {
-            override fun actionPerformed(e: java.awt.event.ActionEvent) = deleteSelected()
-        })
-        list.addMouseListener(object : MouseAdapter() {
-            override fun mouseClicked(e: MouseEvent) {
-                if (e.clickCount == 2 && javax.swing.SwingUtilities.isLeftMouseButton(e) &&
-                    list.locationToIndex(e.point).let { it >= 0 && list.getCellBounds(it, it).contains(e.point) }) openSelected()
-            }
-        })
+        list.actionMap.put(
+            "deleteSession",
+            object : javax.swing.AbstractAction() {
+                override fun actionPerformed(e: java.awt.event.ActionEvent) = deleteSelected()
+            },
+        )
+        list.addMouseListener(
+            object : MouseAdapter() {
+                override fun mouseClicked(e: MouseEvent) {
+                    if (e.clickCount == 2 &&
+                        javax.swing.SwingUtilities.isLeftMouseButton(e) &&
+                        list.locationToIndex(e.point).let { it >= 0 && list.getCellBounds(it, it).contains(e.point) }
+                    ) {
+                        openSelected()
+                    }
+                }
+            },
+        )
         list.inputMap.put(javax.swing.KeyStroke.getKeyStroke("ENTER"), "openSession")
-        list.actionMap.put("openSession", object : javax.swing.AbstractAction() {
-            override fun actionPerformed(e: java.awt.event.ActionEvent) = openSelected()
-        })
+        list.actionMap.put(
+            "openSession",
+            object : javax.swing.AbstractAction() {
+                override fun actionPerformed(e: java.awt.event.ActionEvent) = openSelected()
+            },
+        )
         addHierarchyListener { event ->
             if (event.changeFlags and HierarchyEvent.SHOWING_CHANGED.toLong() != 0L) {
                 if (isShowing) {
                     refresh()
                     refreshTimer.start()
-                } else refreshTimer.stop()
+                } else {
+                    refreshTimer.stop()
+                }
             }
         }
         refresh()
@@ -137,7 +180,9 @@ internal class CanvasSessionsPanel(private val project: Project) : JPanel(Border
                 if (saved != entries) {
                     entries = saved
                     filter()
-                } else if (entries.isEmpty()) filter()
+                } else if (entries.isEmpty()) {
+                    filter()
+                }
             } finally {
                 refreshing = false
             }
@@ -150,19 +195,31 @@ internal class CanvasSessionsPanel(private val project: Project) : JPanel(Border
         listModel.clear()
         filtered.forEach(listModel::addElement)
         val index = filtered.indexOfFirst { it.id == selected }
-        if (index >= 0) list.selectedIndex = index
-        else if (filtered.isNotEmpty()) list.selectedIndex = 0
+        if (index >= 0) {
+            list.selectedIndex = index
+        } else if (filtered.isNotEmpty()) {
+            list.selectedIndex = 0
+        }
         list.emptyText.text = if (entries.isEmpty()) "No saved canvas sessions" else "No matching file names"
         status.text = "${filtered.size} of ${entries.size} sessions"
     }
 
     private fun deleteSelected() {
         val entry = list.selectedValue ?: return
-        val cards = if (entry.cards == 1) InsightBundle.message("dialog.canvas.cards.one") else InsightBundle.message("dialog.canvas.cards.many", entry.cards.toString())
-        val confirmed = MessageDialogBuilder.yesNo(
-            InsightBundle.message("dialog.canvas.delete.title"),
-            InsightBundle.message("dialog.canvas.delete.of.message", entry.title, entry.rootPath, cards),
-        ).ask(project)
+        val cards =
+            if (entry.cards ==
+                1
+            ) {
+                InsightBundle.message("dialog.canvas.cards.one")
+            } else {
+                InsightBundle.message("dialog.canvas.cards.many", entry.cards.toString())
+            }
+        val confirmed =
+            MessageDialogBuilder
+                .yesNo(
+                    InsightBundle.message("dialog.canvas.delete.title"),
+                    InsightBundle.message("dialog.canvas.delete.of.message", entry.title, entry.rootPath, cards),
+                ).ask(project)
         if (!confirmed) return
         scope.launch(Dispatchers.EDT) {
             val failure = deleteCanvasSession(project, entry.id).failureMessage
@@ -183,16 +240,20 @@ internal class CanvasSessionsPanel(private val project: Project) : JPanel(Border
                     status.text = "Could not load session. Refresh the list and try again."
                     return@launch
                 }
-                val source = withContext(Dispatchers.IO) {
-                    readAction { ProjectPaths.findRelativeOrAbsolute(project, session.rootPath) }
-                        ?: ProjectPaths.resolveInRoots(session.rootPath, ProjectPaths.rootPaths(project))
-                            .firstNotNullOfOrNull { LocalFileSystem.getInstance().refreshAndFindFileByPath(it) }
-                }
-                status.text = when {
-                    source == null || source.isDirectory != session.directoryInitialized -> "Session source is no longer available: ${session.rootPath}"
-                    !showSavedCanvasSession(project, source, session) -> "This session could not be opened."
-                    else -> "Opened ${session.title}"
-                }
+                val source =
+                    withContext(Dispatchers.IO) {
+                        readAction { ProjectPaths.findRelativeOrAbsolute(project, session.rootPath) }
+                            ?: ProjectPaths
+                                .resolveInRoots(session.rootPath, ProjectPaths.rootPaths(project))
+                                .firstNotNullOfOrNull { LocalFileSystem.getInstance().refreshAndFindFileByPath(it) }
+                    }
+                status.text =
+                    when {
+                        source == null || source.isDirectory != session.directoryInitialized ->
+                            "Session source is no longer available: ${session.rootPath}"
+                        !showSavedCanvasSession(project, source, session) -> "This session could not be opened."
+                        else -> "Opened ${session.title}"
+                    }
             } catch (e: Throwable) {
                 if (e is CancellationException || e is ControlFlowException) throw e
                 LOG.warn("Could not open canvas session ${entry.id}", e)

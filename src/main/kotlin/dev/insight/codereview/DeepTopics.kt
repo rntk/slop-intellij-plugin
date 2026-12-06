@@ -21,7 +21,6 @@ import dev.insight.review.ReviewTopicGenerator
 import dev.insight.review.ReviewTopics
 import dev.insight.review.SourceOutline
 import dev.insight.review.Summary
-import dev.insight.review.SummaryKind
 import dev.insight.review.SummarySegment
 import dev.insight.review.TopicEvidence
 import dev.insight.review.buildSummaryTree
@@ -59,28 +58,31 @@ class DeepTopicSource internal constructor(
     }
 
     override val facts: List<String>
-        get() = listOfNotNull(
-            symbolKind?.unit,
-            if (lines.first == lines.last) "line ${lines.first}" else "lines ${lines.first}-${lines.last}",
-        )
+        get() =
+            listOfNotNull(
+                symbolKind?.unit,
+                if (lines.first == lines.last) "line ${lines.first}" else "lines ${lines.first}-${lines.last}",
+            )
 }
 
 /** Container declarations that decompose into their child members when they have any. */
-internal val DEEP_TOPIC_CONTAINER_KINDS = setOf(
-    RadarSymbolKind.CLASS,
-    RadarSymbolKind.INTERFACE,
-    RadarSymbolKind.ENUM,
-    RadarSymbolKind.STRUCT,
-    RadarSymbolKind.OBJECT,
-    RadarSymbolKind.IMPL,
-)
+internal val DEEP_TOPIC_CONTAINER_KINDS =
+    setOf(
+        RadarSymbolKind.CLASS,
+        RadarSymbolKind.INTERFACE,
+        RadarSymbolKind.ENUM,
+        RadarSymbolKind.STRUCT,
+        RadarSymbolKind.OBJECT,
+        RadarSymbolKind.IMPL,
+    )
 
 /** Callable declarations: a function/method is the smallest classified unit. */
-internal val DEEP_TOPIC_CALLABLE_KINDS = setOf(
-    RadarSymbolKind.FUNCTION,
-    RadarSymbolKind.CONSTRUCTOR,
-    RadarSymbolKind.TEST,
-)
+internal val DEEP_TOPIC_CALLABLE_KINDS =
+    setOf(
+        RadarSymbolKind.FUNCTION,
+        RadarSymbolKind.CONSTRUCTOR,
+        RadarSymbolKind.TEST,
+    )
 
 /**
  * Extracts granular [DeepTopicSource] atoms from [outline] for a single file.
@@ -143,7 +145,11 @@ internal fun extractDeepTopicUnitsFromOutline(
 
     val result = mutableListOf<DeepTopicSource>()
 
-    fun emitDeclaration(decl: OutlineDeclaration, owners: List<String>, explicitTarget: Boolean = false) {
+    fun emitDeclaration(
+        decl: OutlineDeclaration,
+        owners: List<String>,
+        explicitTarget: Boolean = false,
+    ) {
         val qName = (owners + decl.name).joinToString(".")
         when {
             decl.kind in DEEP_TOPIC_CALLABLE_KINDS -> {
@@ -188,20 +194,30 @@ private fun findTargetDeclaration(
     targetLines: IntRange,
     targetName: String?,
 ): Pair<List<String>, OutlineDeclaration>? {
-    data class Match(val owners: List<String>, val decl: OutlineDeclaration, val score: Int, val span: Int)
+    data class Match(
+        val owners: List<String>,
+        val decl: OutlineDeclaration,
+        val score: Int,
+        val span: Int,
+    )
 
     var best: Match? = null
-    fun visit(list: List<OutlineDeclaration>, owners: List<String>) {
+
+    fun visit(
+        list: List<OutlineDeclaration>,
+        owners: List<String>,
+    ) {
         for (decl in list) {
             val exactLines = decl.lines == targetLines
             val overlaps = decl.lines.first <= targetLines.last && decl.lines.last >= targetLines.first
             val nameMatches = targetName != null && decl.name == targetName
-            val score = when {
-                exactLines && nameMatches -> 4
-                overlaps && nameMatches -> 3
-                exactLines -> 2
-                else -> 0
-            }
+            val score =
+                when {
+                    exactLines && nameMatches -> 4
+                    overlaps && nameMatches -> 3
+                    exactLines -> 2
+                    else -> 0
+                }
             if (score > 0) {
                 val span = (decl.lines.last - decl.lines.first).coerceAtLeast(0)
                 val current = best
@@ -237,13 +253,28 @@ internal fun deepTopicExtraction(
     imports: List<DeepTopicImport> = emptyList(),
 ): DeepTopicExtraction {
     val all = extractDeepTopicUnitsFromOutline(file.path, file.absolutePath, file.text, outline, sourceFile = file)
-    val units = if (targetLines == null) all else extractDeepTopicUnitsFromOutline(
-        file.path, file.absolutePath, file.text, outline, sourceFile = file, targetLines = targetLines, targetName = targetName,
-    )
+    val units =
+        if (targetLines == null) {
+            all
+        } else {
+            extractDeepTopicUnitsFromOutline(
+                file.path,
+                file.absolutePath,
+                file.text,
+                outline,
+                sourceFile = file,
+                targetLines = targetLines,
+                targetName = targetName,
+            )
+        }
     val outlinedFiles = if (outline != null) setOf(file.absolutePath) else emptySet()
     // Without an outline, one fallback atom covers the whole file, imports included.
-    val importUnits = if (targetLines != null || outline == null) emptyList()
-    else deepTopicImportUnits(file, imports, all.map { it.lines })
+    val importUnits =
+        if (targetLines != null || outline == null) {
+            emptyList()
+        } else {
+            deepTopicImportUnits(file, imports, all.map { it.lines })
+        }
     return DeepTopicExtraction(units, mapOf(file.absolutePath to all), outlinedFiles, importUnits)
 }
 
@@ -256,42 +287,49 @@ internal suspend fun extractDeepTopicUnits(
     files: List<CodeFile>,
     targetLines: IntRange? = null,
     targetName: String? = null,
-): DeepTopicExtraction = withContext(Dispatchers.Default) {
-    val units = mutableListOf<DeepTopicSource>()
-    val fileUnits = HashMap<String, List<DeepTopicSource>>()
-    val outlinedFiles = HashSet<String>()
-    val imports = mutableListOf<DeepTopicSource>()
-    val fileTypeManager = FileTypeManager.getInstance()
-    for (file in files) {
-        currentCoroutineContext().ensureActive()
-        val name = file.path.substringAfterLast('/')
-        val type = fileTypeManager.getFileTypeByFileName(name)
-        val outline = readAction {
-            try {
-                codeStructure(project, name, type, file.text)?.outline
-            } catch (e: Throwable) {
-                if (e is ControlFlowException || e is CancellationException) throw e
-                LOG.warn("Could not parse PSI outline for ${file.path}", e)
-                null
-            }
+): DeepTopicExtraction =
+    withContext(Dispatchers.Default) {
+        val units = mutableListOf<DeepTopicSource>()
+        val fileUnits = HashMap<String, List<DeepTopicSource>>()
+        val outlinedFiles = HashSet<String>()
+        val imports = mutableListOf<DeepTopicSource>()
+        val fileTypeManager = FileTypeManager.getInstance()
+        for (file in files) {
+            currentCoroutineContext().ensureActive()
+            val name = file.path.substringAfterLast('/')
+            val type = fileTypeManager.getFileTypeByFileName(name)
+            val outline =
+                readAction {
+                    try {
+                        codeStructure(project, name, type, file.text)?.outline
+                    } catch (e: Throwable) {
+                        if (e is ControlFlowException || e is CancellationException) throw e
+                        LOG.warn("Could not parse PSI outline for ${file.path}", e)
+                        null
+                    }
+                }
+            val fileImports =
+                if (targetLines != null || outline == null) {
+                    emptyList()
+                } else {
+                    readAction {
+                        try {
+                            scanDeepTopicImports(project, file, type)
+                        } catch (e: Throwable) {
+                            if (e is ControlFlowException || e is CancellationException) throw e
+                            LOG.warn("Could not read the imports of ${file.path}", e)
+                            emptyList()
+                        }
+                    }
+                }
+            val extraction = deepTopicExtraction(file, outline, targetLines, targetName, fileImports)
+            units += extraction.units
+            fileUnits += extraction.fileUnits
+            outlinedFiles += extraction.outlinedFiles
+            imports += extraction.imports
         }
-        val fileImports = if (targetLines != null || outline == null) emptyList() else readAction {
-            try {
-                scanDeepTopicImports(project, file, type)
-            } catch (e: Throwable) {
-                if (e is ControlFlowException || e is CancellationException) throw e
-                LOG.warn("Could not read the imports of ${file.path}", e)
-                emptyList()
-            }
-        }
-        val extraction = deepTopicExtraction(file, outline, targetLines, targetName, fileImports)
-        units += extraction.units
-        fileUnits += extraction.fileUnits
-        outlinedFiles += extraction.outlinedFiles
-        imports += extraction.imports
+        DeepTopicExtraction(units, fileUnits, outlinedFiles, imports)
     }
-    DeepTopicExtraction(units, fileUnits, outlinedFiles, imports)
-}
 
 internal const val DEEP_TOPIC_CONCURRENCY = 4
 internal const val DEEP_TOPIC_TOOL_ROUNDS = 8
@@ -306,7 +344,10 @@ internal const val DEEP_TOPIC_HEAD_LINE_CHARS = 200
  * PSI kind, line range, numbered code (truncated if over [DEEP_TOPIC_MAX_CHARS]), and file head when the symbol starts
  * below line 1 (bounded by [DEEP_TOPIC_HEAD_MAX_CHARS], with `file_head_cut` set when shortened).
  */
-internal fun deepTopicEvidence(source: ReviewSource, offerTools: Boolean = true): TopicEvidence {
+internal fun deepTopicEvidence(
+    source: ReviewSource,
+    offerTools: Boolean = true,
+): TopicEvidence {
     val unit = source as DeepTopicSource
     val rawCode = unit.text.orEmpty()
     val codeLines = rawCode.split('\n')
@@ -330,13 +371,14 @@ internal fun deepTopicEvidence(source: ReviewSource, offerTools: Boolean = true)
         numbered.append(formatted)
     }
 
-    val fields = linkedMapOf<String, Any?>(
-        "path" to unit.filePath,
-        "symbol" to unit.qualifiedName,
-        "kind" to (unit.symbolKind?.unit ?: "file"),
-        "lines" to "${unit.lines.first}-${unit.lines.last}",
-        "code" to numbered.toString(),
-    )
+    val fields =
+        linkedMapOf<String, Any?>(
+            "path" to unit.filePath,
+            "symbol" to unit.qualifiedName,
+            "kind" to (unit.symbolKind?.unit ?: "file"),
+            "lines" to "${unit.lines.first}-${unit.lines.last}",
+            "code" to numbered.toString(),
+        )
     if (cutAtLine != null) fields["code_cut_at_line"] = cutAtLine
 
     val fileText = unit.fileText
@@ -364,7 +406,13 @@ private fun numberedHead(lines: List<String>): Pair<String, Boolean> {
     val head = StringBuilder()
     var cut = false
     for ((index, line) in lines.withIndex()) {
-        val shown = if (line.length > DEEP_TOPIC_HEAD_LINE_CHARS) { cut = true; line.take(DEEP_TOPIC_HEAD_LINE_CHARS) + "…" } else line
+        val shown =
+            if (line.length > DEEP_TOPIC_HEAD_LINE_CHARS) {
+                cut = true
+                line.take(DEEP_TOPIC_HEAD_LINE_CHARS) + "…"
+            } else {
+                line
+            }
         val formatted = "${(index + 1).toString().padStart(width)} | $shown"
         if (head.length + 1 + formatted.length > DEEP_TOPIC_HEAD_MAX_CHARS) return head.toString() to true
         if (head.isNotEmpty()) head.append('\n')
@@ -388,36 +436,52 @@ internal fun deepTopicGenerator(
     complete: CompletionFn,
     tools: List<ChatTool>,
     system: String = DEEP_TOPIC_SYSTEM,
-): ReviewTopicGenerator = ReviewTopicGenerator(
-    complete = complete,
-    readTool = null,
-    attempts = DEEP_TOPIC_ATTEMPTS,
-    system = system,
-    evidence = { source, _ -> deepTopicEvidence(source, offerTools = tools.isNotEmpty()) },
-    concurrency = DEEP_TOPIC_CONCURRENCY,
-    registry = tools.takeIf { it.isNotEmpty() }?.let { ToolRegistry().register(DEEP_TOPIC_TOOLS_TOPIC, it) },
-    maxToolRounds = DEEP_TOPIC_TOOL_ROUNDS,
-)
+): ReviewTopicGenerator =
+    ReviewTopicGenerator(
+        complete = complete,
+        readTool = null,
+        attempts = DEEP_TOPIC_ATTEMPTS,
+        system = system,
+        evidence = { source, _ -> deepTopicEvidence(source, offerTools = tools.isNotEmpty()) },
+        concurrency = DEEP_TOPIC_CONCURRENCY,
+        registry = tools.takeIf { it.isNotEmpty() }?.let { ToolRegistry().register(DEEP_TOPIC_TOOLS_TOPIC, it) },
+        maxToolRounds = DEEP_TOPIC_TOOL_ROUNDS,
+    )
 
 /** The reason an answer gives beside its topic, trimmed, or null. */
-internal fun deepTopicReason(answer: JsonObject): String? = answer.get("reason")
-    ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString?.trim()?.takeIf { it.isNotEmpty() }?.take(600)
+internal fun deepTopicReason(answer: JsonObject): String? =
+    answer
+        .get("reason")
+        ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
+        ?.asString
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?.take(600)
 
 /** Summaries for [units] whose only texts are the reasons the classification gave, keyed by unit path. */
-internal fun deepTopicReasons(units: List<ReviewSource>, reasons: Map<String, String>): ReviewSummaries =
-    deepTopicReasons(deepTopicReasonTree(units), reasons)
+internal fun deepTopicReasons(
+    units: List<ReviewSource>,
+    reasons: Map<String, String>,
+): ReviewSummaries = deepTopicReasons(deepTopicReasonTree(units), reasons)
 
 /** The summary tree of [units]; build it once per extraction and pass it to [deepTopicReasons] for each change of reasons. */
 internal fun deepTopicReasonTree(units: List<ReviewSource>): ReviewSummaryTree = buildSummaryTree(units, rootLabel = "Deep topics")
 
 /** Summaries over a prebuilt [tree] whose only texts are [reasons], keyed by unit path. */
-internal fun deepTopicReasons(tree: ReviewSummaryTree, reasons: Map<String, String>): ReviewSummaries {
-    val texts = tree.fileNodes.mapNotNull { node ->
-        reasons[node.path]?.let { node.id to Summary(listOf(SummarySegment(it))) }
-    }.toMap()
+internal fun deepTopicReasons(
+    tree: ReviewSummaryTree,
+    reasons: Map<String, String>,
+): ReviewSummaries {
+    val texts =
+        tree.fileNodes
+            .mapNotNull { node ->
+                reasons[node.path]?.let { node.id to Summary(listOf(SummarySegment(it))) }
+            }.toMap()
     return ReviewSummaries(tree, texts)
 }
 
 /** Topics for [units], keeping the labels of [previous] whose units are unchanged. */
-internal fun deepTopicsFor(units: List<ReviewSource>, previous: ReviewTopics?): ReviewTopics =
-    previous?.retainedIn(units) ?: ReviewTopics(units)
+internal fun deepTopicsFor(
+    units: List<ReviewSource>,
+    previous: ReviewTopics?,
+): ReviewTopics = previous?.retainedIn(units) ?: ReviewTopics(units)

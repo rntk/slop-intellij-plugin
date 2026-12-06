@@ -5,13 +5,19 @@ import dev.insight.codereview.codeFile
 import dev.insight.diff.ReviewFile
 import dev.insight.testing.runBlockingWithTimeout
 
+@Suppress("ktlint:standard:function-naming")
 class ErrorHandlingAnalyzerTest : BasePlatformTestCase() {
-    private fun scanCode(path: String, text: String): FileErrorHandling = runBlockingWithTimeout {
-        ErrorHandlingAnalyzer(project).analyze(listOf(codeFile(path, text))).files.single()
-    }
+    private fun scanCode(
+        path: String,
+        text: String,
+    ): FileErrorHandling =
+        runBlockingWithTimeout {
+            ErrorHandlingAnalyzer(project).analyze(listOf(codeFile(path, text))).files.single()
+        }
 
     fun `test Java error handling extraction`() {
-        val code = """
+        val code =
+            """
             package demo;
             import java.io.*;
 
@@ -27,7 +33,7 @@ class ErrorHandlingAnalyzerTest : BasePlatformTestCase() {
                     }
                 }
             }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
         val result = scanCode("src/demo/Service.java", code)
         assertNull(result.skippedReason)
@@ -40,7 +46,8 @@ class ErrorHandlingAnalyzerTest : BasePlatformTestCase() {
     }
 
     fun `test Kotlin error handling extraction`() {
-        val code = """
+        val code =
+            """
             package demo
 
             fun load(id: String?): Result<String> {
@@ -63,7 +70,7 @@ class ErrorHandlingAnalyzerTest : BasePlatformTestCase() {
                     throw e
                 }
             }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
         val result = scanCode("src/demo/Loader.kt", code)
         val byLabel = result.ranges.associateBy { it.label }
@@ -80,7 +87,8 @@ class ErrorHandlingAnalyzerTest : BasePlatformTestCase() {
     }
 
     fun `test Python error handling extraction`() {
-        val code = """
+        val code =
+            """
             def parse(raw):
                 assert raw is not None
                 try:
@@ -89,7 +97,7 @@ class ErrorHandlingAnalyzerTest : BasePlatformTestCase() {
                     return int(raw)
                 except ValueError as err:
                     raise RuntimeError("bad") from err
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
         val result = scanCode("src/parser.py", code)
         val items = result.ranges.map { Triple(it.startLine, it.kind, it.label) }
@@ -100,7 +108,8 @@ class ErrorHandlingAnalyzerTest : BasePlatformTestCase() {
     }
 
     fun `test Go error checks panics and recovers`() {
-        val code = """
+        val code =
+            """
             package main
 
             import (
@@ -123,7 +132,7 @@ class ErrorHandlingAnalyzerTest : BasePlatformTestCase() {
                 }
                 return nil
             }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
         val result = scanCode("cmd/main.go", code)
         val labels = result.ranges.map { it.label to it.kind }
@@ -136,7 +145,8 @@ class ErrorHandlingAnalyzerTest : BasePlatformTestCase() {
     }
 
     fun `test Rust Result Option panic and assert extraction`() {
-        val code = """
+        val code =
+            """
             fn process(input: Option<i32>) -> Result<i32, &'static str> {
                 assert_eq!(input.is_some(), true);
                 let Some(val_num) = input else {
@@ -154,7 +164,7 @@ class ErrorHandlingAnalyzerTest : BasePlatformTestCase() {
             }
 
             fn helper(x: i32) -> Result<i32, &'static str> { Ok(x) }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
         val result = scanCode("src/lib.rs", code)
         val labels = result.ranges.map { it.label to it.kind }
@@ -169,7 +179,8 @@ class ErrorHandlingAnalyzerTest : BasePlatformTestCase() {
     }
 
     fun `test JavaScript and TypeScript error handling extraction`() {
-        val code = """
+        val code =
+            """
             export async function fetchItem(id: string) {
                 try {
                     if (!id) {
@@ -182,7 +193,7 @@ class ErrorHandlingAnalyzerTest : BasePlatformTestCase() {
                     return Promise.reject(err);
                 }
             }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
         val result = scanCode("src/client.ts", code)
         val labels = result.ranges.map { it.label to it.kind }
@@ -193,16 +204,18 @@ class ErrorHandlingAnalyzerTest : BasePlatformTestCase() {
     }
 
     fun `test Diff Review marks changed lines and deleted file BEFORE side`() {
-        val beforeText = """
+        val beforeText =
+            """
             package demo;
             public class A {
                 void unchanged() {
                     try { work(); } catch (Exception e) {}
                 }
             }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
-        val afterText = """
+        val afterText =
+            """
             package demo;
             public class A {
                 void unchanged() {
@@ -212,9 +225,10 @@ class ErrorHandlingAnalyzerTest : BasePlatformTestCase() {
                     throw new IllegalStateException("new");
                 }
             }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
-        val patch = """
+        val patch =
+            """
             @@ -4,2 +4,5 @@
                      try { work(); } catch (Exception e) {}
                  }
@@ -222,7 +236,7 @@ class ErrorHandlingAnalyzerTest : BasePlatformTestCase() {
             +        throw new IllegalStateException("new");
             +    }
              }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
         val modified = ReviewFile("src/demo/A.java", "/p/src/demo/A.java", null, "modified", patch, "fp1", beforeText, afterText)
         val deleted = ReviewFile("src/demo/Gone.java", "/p/src/demo/Gone.java", null, "deleted", "", "fp2", before = beforeText, after = "")

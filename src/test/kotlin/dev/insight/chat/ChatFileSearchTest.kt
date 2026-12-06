@@ -1,8 +1,9 @@
 package dev.insight.chat
 
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
-import dev.insight.agent.ProjectFiles
 
 class ChatFileSearchTest {
     @Test fun `file names rank above directory matches and results are bounded`() {

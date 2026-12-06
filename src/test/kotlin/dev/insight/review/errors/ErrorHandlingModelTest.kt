@@ -32,21 +32,25 @@ class ErrorHandlingModelTest {
 
     @Test
     fun `ErrorHandlingReport filtered prunes empty files and respects kind and changedOnly`() {
-        val f1 = FileErrorHandling(
-            path = "src/a/One.kt",
-            absolutePath = "/p/src/a/One.kt",
-            ranges = listOf(
-                ErrorHandlingRange(5, 8, ErrorHandlingKind.TRY_CATCH, "try / catch", "try {", inDiff = false),
-                ErrorHandlingRange(12, 12, ErrorHandlingKind.THROW_RAISE, "throw", "throw x", inDiff = true),
-            ),
-        )
-        val f2 = FileErrorHandling(
-            path = "src/b/Two.go",
-            absolutePath = "/p/src/b/Two.go",
-            ranges = listOf(
-                ErrorHandlingRange(20, 22, ErrorHandlingKind.ERROR_CHECK, "if err != nil", "if err != nil {", inDiff = false),
-            ),
-        )
+        val f1 =
+            FileErrorHandling(
+                path = "src/a/One.kt",
+                absolutePath = "/p/src/a/One.kt",
+                ranges =
+                    listOf(
+                        ErrorHandlingRange(5, 8, ErrorHandlingKind.TRY_CATCH, "try / catch", "try {", inDiff = false),
+                        ErrorHandlingRange(12, 12, ErrorHandlingKind.THROW_RAISE, "throw", "throw x", inDiff = true),
+                    ),
+            )
+        val f2 =
+            FileErrorHandling(
+                path = "src/b/Two.go",
+                absolutePath = "/p/src/b/Two.go",
+                ranges =
+                    listOf(
+                        ErrorHandlingRange(20, 22, ErrorHandlingKind.ERROR_CHECK, "if err != nil", "if err != nil {", inDiff = false),
+                    ),
+            )
         val report = ErrorHandlingReport(listOf(f1, f2), totalFilesScanned = 3, unsupportedFiles = 1)
         assertEquals(3, report.totalRanges)
         assertEquals(2, report.filesWithErrors.size)
@@ -57,7 +61,14 @@ class ErrorHandlingModelTest {
 
         val changedOnly = report.filtered(changedOnly = true)
         assertEquals(1, changedOnly.totalRanges)
-        assertEquals(12, changedOnly.filesWithErrors.single().ranges.single().startLine)
+        assertEquals(
+            12,
+            changedOnly.filesWithErrors
+                .single()
+                .ranges
+                .single()
+                .startLine,
+        )
 
         val none = report.filtered(kinds = setOf(ErrorHandlingKind.PANIC_RECOVER), changedOnly = true)
         assertEquals(0, none.totalRanges)
@@ -66,16 +77,18 @@ class ErrorHandlingModelTest {
 
     @Test
     fun `buildErrorHandlingTree compacts single-child directories`() {
-        val f1 = FileErrorHandling(
-            path = "src/main/kotlin/a/One.kt",
-            absolutePath = "",
-            ranges = listOf(ErrorHandlingRange(1, 1, ErrorHandlingKind.THROW_RAISE, "throw", "throw")),
-        )
-        val f2 = FileErrorHandling(
-            path = "src/main/kotlin/b/Two.kt",
-            absolutePath = "",
-            ranges = listOf(ErrorHandlingRange(2, 2, ErrorHandlingKind.TRY_CATCH, "try", "try")),
-        )
+        val f1 =
+            FileErrorHandling(
+                path = "src/main/kotlin/a/One.kt",
+                absolutePath = "",
+                ranges = listOf(ErrorHandlingRange(1, 1, ErrorHandlingKind.THROW_RAISE, "throw", "throw")),
+            )
+        val f2 =
+            FileErrorHandling(
+                path = "src/main/kotlin/b/Two.kt",
+                absolutePath = "",
+                ranges = listOf(ErrorHandlingRange(2, 2, ErrorHandlingKind.TRY_CATCH, "try", "try")),
+            )
         val tree = buildErrorHandlingTree(listOf(f1, f2))
         assertEquals(1, tree.size)
         val rootDir = tree.single() as ErrorDirectoryNode
@@ -102,17 +115,18 @@ class ErrorHandlingModelTest {
 
     @Test
     fun `ErrorHandlingIgnore parses gitignore-style patterns, comments, and rejects invalid patterns`() {
-        val ignore = ErrorHandlingIgnore.parse(
-            """
-            # Ignore tests and legacy module
-            test/
-            *Test.kt, *.spec.ts
+        val ignore =
+            ErrorHandlingIgnore.parse(
+                """
+                # Ignore tests and legacy module
+                test/
+                *Test.kt, *.spec.ts
 
-            legacy-module/
-            **/__tests__/**
-            src/test/**
-            """.trimIndent(),
-        )
+                legacy-module/
+                **/__tests__/**
+                src/test/**
+                """.trimIndent(),
+            )
         assertFalse(ignore.isEmpty)
         assertEquals(6, ignore.size)
         assertTrue(ignore.isIgnored("test/Foo.kt"))
@@ -131,24 +145,28 @@ class ErrorHandlingModelTest {
 
     @Test
     fun `ErrorHandlingReport filtered excludes ignored files and composes with kind and changedOnly`() {
-        val prod = FileErrorHandling(
-            path = "core/src/Main.kt",
-            absolutePath = "/p/core/src/Main.kt",
-            ranges = listOf(
-                ErrorHandlingRange(5, 6, ErrorHandlingKind.TRY_CATCH, "try", "try {", inDiff = false),
-                ErrorHandlingRange(10, 10, ErrorHandlingKind.THROW_RAISE, "throw", "throw e", inDiff = true),
-            ),
-        )
-        val testFile = FileErrorHandling(
-            path = "core/src/test/MainTest.kt",
-            absolutePath = "/p/core/src/test/MainTest.kt",
-            ranges = listOf(ErrorHandlingRange(8, 8, ErrorHandlingKind.THROW_RAISE, "throw", "throw e", inDiff = true)),
-        )
-        val ignoredModule = FileErrorHandling(
-            path = "legacy-module/App.kt",
-            absolutePath = "/p/legacy-module/App.kt",
-            ranges = listOf(ErrorHandlingRange(12, 12, ErrorHandlingKind.TRY_CATCH, "try", "try {", inDiff = true)),
-        )
+        val prod =
+            FileErrorHandling(
+                path = "core/src/Main.kt",
+                absolutePath = "/p/core/src/Main.kt",
+                ranges =
+                    listOf(
+                        ErrorHandlingRange(5, 6, ErrorHandlingKind.TRY_CATCH, "try", "try {", inDiff = false),
+                        ErrorHandlingRange(10, 10, ErrorHandlingKind.THROW_RAISE, "throw", "throw e", inDiff = true),
+                    ),
+            )
+        val testFile =
+            FileErrorHandling(
+                path = "core/src/test/MainTest.kt",
+                absolutePath = "/p/core/src/test/MainTest.kt",
+                ranges = listOf(ErrorHandlingRange(8, 8, ErrorHandlingKind.THROW_RAISE, "throw", "throw e", inDiff = true)),
+            )
+        val ignoredModule =
+            FileErrorHandling(
+                path = "legacy-module/App.kt",
+                absolutePath = "/p/legacy-module/App.kt",
+                ranges = listOf(ErrorHandlingRange(12, 12, ErrorHandlingKind.TRY_CATCH, "try", "try {", inDiff = true)),
+            )
         val report = ErrorHandlingReport(listOf(prod, testFile, ignoredModule), totalFilesScanned = 3, unsupportedFiles = 0)
         val ignore = ErrorHandlingIgnore.parse("test/\nlegacy-module/")
 
@@ -156,38 +174,62 @@ class ErrorHandlingModelTest {
         assertEquals(2, filtered.totalRanges)
         assertEquals(listOf("core/src/Main.kt"), filtered.filesWithErrors.map { it.path })
 
-        val filteredKindAndDiff = report.filtered(
-            kinds = setOf(ErrorHandlingKind.THROW_RAISE),
-            changedOnly = true,
-            ignore = ignore,
-        )
+        val filteredKindAndDiff =
+            report.filtered(
+                kinds = setOf(ErrorHandlingKind.THROW_RAISE),
+                changedOnly = true,
+                ignore = ignore,
+            )
         assertEquals(1, filteredKindAndDiff.totalRanges)
-        assertEquals(10, filteredKindAndDiff.filesWithErrors.single().ranges.single().startLine)
+        assertEquals(
+            10,
+            filteredKindAndDiff.filesWithErrors
+                .single()
+                .ranges
+                .single()
+                .startLine,
+        )
     }
 
     @Test
     fun `ErrorHandlingReport filtered keeps ranges of every selected kind`() {
-        val a = FileErrorHandling(
-            path = "src/A.kt",
-            absolutePath = "/p/src/A.kt",
-            ranges = listOf(
-                ErrorHandlingRange(1, 3, ErrorHandlingKind.TRY_CATCH, "try", "try {"),
-                ErrorHandlingRange(5, 9, ErrorHandlingKind.LOOP, "for", "for (x in xs)"),
-                ErrorHandlingRange(11, 11, ErrorHandlingKind.RETURN, "return", "return x", inDiff = true),
-            ),
-        )
-        val b = FileErrorHandling(
-            path = "src/B.kt",
-            absolutePath = "/p/src/B.kt",
-            ranges = listOf(ErrorHandlingRange(2, 2, ErrorHandlingKind.ASYNC_AWAIT, "await", "await job")),
-        )
+        val a =
+            FileErrorHandling(
+                path = "src/A.kt",
+                absolutePath = "/p/src/A.kt",
+                ranges =
+                    listOf(
+                        ErrorHandlingRange(1, 3, ErrorHandlingKind.TRY_CATCH, "try", "try {"),
+                        ErrorHandlingRange(5, 9, ErrorHandlingKind.LOOP, "for", "for (x in xs)"),
+                        ErrorHandlingRange(11, 11, ErrorHandlingKind.RETURN, "return", "return x", inDiff = true),
+                    ),
+            )
+        val b =
+            FileErrorHandling(
+                path = "src/B.kt",
+                absolutePath = "/p/src/B.kt",
+                ranges = listOf(ErrorHandlingRange(2, 2, ErrorHandlingKind.ASYNC_AWAIT, "await", "await job")),
+            )
         val report = ErrorHandlingReport(listOf(a, b), totalFilesScanned = 2, unsupportedFiles = 0)
 
         val loopsAndReturns = report.filtered(kinds = setOf(ErrorHandlingKind.LOOP, ErrorHandlingKind.RETURN))
-        assertEquals(listOf(ErrorHandlingKind.LOOP, ErrorHandlingKind.RETURN), loopsAndReturns.files.single().ranges.map { it.kind })
+        assertEquals(
+            listOf(ErrorHandlingKind.LOOP, ErrorHandlingKind.RETURN),
+            loopsAndReturns.files
+                .single()
+                .ranges
+                .map { it.kind },
+        )
 
         val controlFlow = report.filtered(kinds = ConstructCategory.CONTROL_FLOW.kinds.toSet(), changedOnly = true)
-        assertEquals(11, controlFlow.files.single().ranges.single().startLine)
+        assertEquals(
+            11,
+            controlFlow.files
+                .single()
+                .ranges
+                .single()
+                .startLine,
+        )
 
         val defaults = report.filtered(kinds = ErrorHandlingKind.DEFAULT_SELECTION)
         assertEquals(listOf("src/A.kt"), defaults.files.map { it.path })

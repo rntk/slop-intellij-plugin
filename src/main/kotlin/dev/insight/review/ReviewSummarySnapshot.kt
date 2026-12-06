@@ -16,6 +16,7 @@ internal data class ReviewSummarySnapshot(
     val reading: ReviewSummaries get() = summaries.reading
     val fileTexts: Map<String, String> get() = summaries.fileTexts
     val nodeTexts: Map<String, String> get() = summaries.nodeTexts
+
     /** The per-file slice, for views that show files rather than the tree. */
     val files: FileSummaries by lazy { FileSummaries(fileTexts, pendingFiles) }
 
@@ -30,7 +31,9 @@ internal data class FileSummaries(
     val pending: Set<String> = emptySet(),
 ) {
     fun text(path: String): String? = texts[path]
+
     fun isPending(path: String): Boolean = text(path) == null && path in pending
+
     /** The file has a summary or one is on its way. */
     fun covers(path: String): Boolean = path in texts || path in pending
 }

@@ -12,8 +12,10 @@ class WalkChatTest {
     private val files = RenameFixture.files
     private val walk = WalkedFixture.finished
 
-    private fun call(name: String, args: String): String =
-        runBlockingWithTimeout { walkChatTools(files, walk).all.single { it.definition.name == name }.call(json(args)) }
+    private fun call(
+        name: String,
+        args: String,
+    ): String = runBlockingWithTimeout { walkChatTools(files, walk).all.single { it.definition.name == name }.call(json(args)) }
 
     @Test fun `a card's chat pins its hunk, steps, links and the linked hunks' rows`() {
         val prompt = walkCardChatPrompt(walk, WalkedFixture.DECL, "main..feature")!!
@@ -59,12 +61,23 @@ class WalkChatTest {
     @Test fun `the chat's tools only read`() {
         val tools = walkChatTools(files, walk)
         assertEquals("Only read_hunks goes with every turn", listOf(WalkToolNames.READ_HUNKS), tools.tools.map { it.definition.name })
-        assertEquals(listOf(WalkChatToolNames.READ_STEPS, WalkChatToolNames.READ_LINKS, WalkToolNames.LIST_HUNKS,
-            WalkToolNames.SEARCH_DIFF, WalkToolNames.READ_SNAPSHOT_SOURCE), tools.registry.tools.map { it.definition.name })
+        assertEquals(
+            listOf(
+                WalkChatToolNames.READ_STEPS,
+                WalkChatToolNames.READ_LINKS,
+                WalkToolNames.LIST_HUNKS,
+                WalkToolNames.SEARCH_DIFF,
+                WalkToolNames.READ_SNAPSHOT_SOURCE,
+            ),
+            tools.registry.tools.map { it.definition.name },
+        )
         val names = tools.all.map { it.definition.name }
         assertTrue(names.none { it in WalkToolNames.RECORDING })
-        assertTrue("The run's hunk readers see the built walkthrough", call(WalkToolNames.LIST_HUNKS, "{\"status\": \"covered\"}")
-            .let { it.contains(WalkedFixture.A) && it.contains("in S1") && !it.contains(WalkedFixture.DECL) })
+        assertTrue(
+            "The run's hunk readers see the built walkthrough",
+            call(WalkToolNames.LIST_HUNKS, "{\"status\": \"covered\"}")
+                .let { it.contains(WalkedFixture.A) && it.contains("in S1") && !it.contains(WalkedFixture.DECL) },
+        )
         assertTrue(call(WalkToolNames.SEARCH_DIFF, "{\"pattern\": \"loadUser\", \"side\": \"removed\"}").contains("4 hunks"))
     }
 
@@ -76,7 +89,11 @@ class WalkChatTest {
         val step = call(WalkChatToolNames.READ_STEPS, "{\"step_id\": \"S1\"}")
         assertTrue(step.contains("see src/A.kt:6"))
         assertTrue(step.contains("- ${WalkedFixture.B} [covered in S1]"))
-        assertTrue(runCatching { call(WalkChatToolNames.READ_STEPS, "{\"step_id\": \"S9\"}") }.exceptionOrNull()?.message!!.contains("Unknown step"))
+        assertTrue(
+            runCatching {
+                call(WalkChatToolNames.READ_STEPS, "{\"step_id\": \"S9\"}")
+            }.exceptionOrNull()?.message!!.contains("Unknown step"),
+        )
     }
 
     @Test fun `read_links shows each hunk's links as seen from it`() {
@@ -96,14 +113,34 @@ class WalkChatTest {
 
     /** A hub hunk linked to [fanOut] others with long reasons, each in its own file, all in one step with a long note. */
     private fun hub(fanOut: Int): Walkthrough {
-        fun hunk(path: String, rows: Int) = WalkHunk("$path#1", path, 1, "@@ -1,$rows +1,$rows @@",
-            "@@ -1,$rows +1,$rows @@\n" + (1..rows).joinToString("\n") { "+val v$it = $it" }, 1, rows, 1, rows, rows, 0, "modified")
+        fun hunk(
+            path: String,
+            rows: Int,
+        ) = WalkHunk(
+            "$path#1",
+            path,
+            1,
+            "@@ -1,$rows +1,$rows @@",
+            "@@ -1,$rows +1,$rows @@\n" + (1..rows).joinToString("\n") { "+val v$it = $it" },
+            1,
+            rows,
+            1,
+            rows,
+            rows,
+            0,
+            "modified",
+        )
         val center = hunk("src/Hub.kt", 5_000)
         val others = (1..fanOut).map { hunk("src/gen/Leaf$it.kt", 3) }
         val links = others.map { WalkLink(center.id, it.id, WalkRelation.CAUSES, "x".repeat(400), confidence = 0.9) }
         val step = WalkStep("S1", "Hub", "n".repeat(10_000), center.id, listOf(center.id) + others.map { it.id })
-        return Walkthrough(listOf(center) + others, listOf(step), links, complete = true,
-            warnings = List(fanOut) { "warning $it " + "w".repeat(200) })
+        return Walkthrough(
+            listOf(center) + others,
+            listOf(step),
+            links,
+            complete = true,
+            warnings = List(fanOut) { "warning $it " + "w".repeat(200) },
+        )
     }
 
     @Test fun `pinned metadata and omission notices stay within the budget`() {
@@ -130,7 +167,12 @@ class WalkChatTest {
             val page = runBlockingWithTimeout { tool.call(json("{\"ids\": [\"src/Hub.kt#1\"], \"offset\": $offset}")) }
             assertTrue(page.length <= 2_000)
             Regex("leads to (src/gen/Leaf\\d+\\.kt#1)").findAll(page).forEach { seen += it.groupValues[1] }
-            val next = Regex("and offset (\\d+)").find(page)?.groupValues?.get(1)?.toInt()
+            val next =
+                Regex("and offset (\\d+)")
+                    .find(page)
+                    ?.groupValues
+                    ?.get(1)
+                    ?.toInt()
             if (next != null) assertTrue(next > offset)
             offset = next
             assertTrue(++pages < 500)
@@ -151,14 +193,30 @@ class WalkChatTest {
 
     @Test fun `a hunk is the same change when only its line numbers moved`() {
         val hunk = walk.hunk(WalkedFixture.A)!!
-        val moved = hunk.copy(header = hunk.header.replace("-", "-9"), patch = hunk.patch.replaceFirst(hunk.header, hunk.header.replace("-", "-9")))
+        val moved =
+            hunk.copy(
+                header = hunk.header.replace("-", "-9"),
+                patch = hunk.patch.replaceFirst(hunk.header, hunk.header.replace("-", "-9")),
+            )
         assertTrue(hunk.sameChangeAs(moved))
         assertFalse(hunk.sameChangeAs(walk.hunk(WalkedFixture.B)!!))
         assertFalse(hunk.sameChangeAs(hunk.copy(patch = hunk.patch + "\n+extra")))
     }
 
     @Test fun `chats read each hunk's note in its step`() {
-        val noted = walk.copy(steps = walk.steps.map { if (it.id == "S1") it.copy(notes = mapOf(WalkedFixture.A to "Calls fetchUser with the id.")) else it })
+        val noted =
+            walk.copy(
+                steps =
+                    walk.steps.map {
+                        if (it.id ==
+                            "S1"
+                        ) {
+                            it.copy(notes = mapOf(WalkedFixture.A to "Calls fetchUser with the id."))
+                        } else {
+                            it
+                        }
+                    },
+            )
         val card = walkCardChatPrompt(noted, WalkedFixture.A, "")!!
         assertTrue(card, card.contains("This hunk's part in the step: Calls fetchUser with the id."))
         val canvas = walkCanvasChatPrompt(noted, WalkCanvasView(listOf(WalkedFixture.A), emptyList(), focused = null), "")

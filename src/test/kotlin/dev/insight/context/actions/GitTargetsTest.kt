@@ -13,12 +13,23 @@ import org.junit.Test
 class GitTargetsTest {
     @Test
     fun multiFileScopeTargetsEveryFileAcrossDirectories() {
-        val topic = CodeContext(ContextScopeKind.CHANGE, "Topic", null, null, null, SourceSide.CURRENT, "",
-            files = listOf("src/a/A.kt", "test/b/B.kt"))
+        val topic =
+            CodeContext(
+                ContextScopeKind.CHANGE,
+                "Topic",
+                null,
+                null,
+                null,
+                SourceSide.CURRENT,
+                "",
+                files = listOf("src/a/A.kt", "test/b/B.kt"),
+            )
         val linked = listOf(LinkedFile("src/a/A.kt", "/p/src/a/A.kt"), LinkedFile("test/b/B.kt", "/p/test/b/B.kt"))
 
-        assertEquals(listOf(GitTarget("src/a/A.kt", "/p/src/a/A.kt"), GitTarget("test/b/B.kt", "/p/test/b/B.kt")),
-            gitTargets(topic, linked, emptyList()))
+        assertEquals(
+            listOf(GitTarget("src/a/A.kt", "/p/src/a/A.kt"), GitTarget("test/b/B.kt", "/p/test/b/B.kt")),
+            gitTargets(topic, linked, emptyList()),
+        )
     }
 
     @Test

@@ -9,11 +9,12 @@ class ConstructSearchTest {
     private val catchRange = ErrorHandlingRange(2, 4, ErrorHandlingKind.TRY_CATCH, "catch IOException", "try {")
     private val throwRange = ErrorHandlingRange(6, 6, ErrorHandlingKind.THROW_RAISE, "throw", "throw IllegalStateException(msg)")
     private val file = FileErrorHandling("src/main/Loader.kt", "/p/src/main/Loader.kt", listOf(catchRange, throwRange))
-    private val testFile = FileErrorHandling(
-        "src/test/LoaderTest.kt",
-        "/p/src/test/LoaderTest.kt",
-        listOf(ErrorHandlingRange(1, 1, ErrorHandlingKind.THROW_RAISE, "throw", "throw AssertionError()")),
-    )
+    private val testFile =
+        FileErrorHandling(
+            "src/test/LoaderTest.kt",
+            "/p/src/test/LoaderTest.kt",
+            listOf(ErrorHandlingRange(1, 1, ErrorHandlingKind.THROW_RAISE, "throw", "throw AssertionError()")),
+        )
     private val source = "fun load() {\n  try {\n    read()\n  } catch (e: IOException) { log(e) }\n\n  throw IllegalStateException(msg)\n}"
 
     @Test
@@ -58,17 +59,21 @@ class ConstructSearchTest {
     fun `report filtered applies the search with source text per file side`() {
         val report = ErrorHandlingReport(listOf(file, testFile), totalFilesScanned = 2, unsupportedFiles = 0)
         val requested = mutableListOf<String>()
-        val sources = { path: String, _: ErrorHandlingSide -> requested += path; source.takeIf { path == file.path } }
+        val sources = { path: String, _: ErrorHandlingSide ->
+            requested += path
+            source.takeIf { path == file.path }
+        }
 
         val byCode = report.filtered(search = ConstructSearch("throw -test"), sourceText = sources)
         assertEquals(listOf(file.path), byCode.files.map { it.path })
         assertEquals(listOf(throwRange), byCode.files.single().ranges)
         assertTrue("Source is not read unless searched", requested.isEmpty())
 
-        val bySource = report.filtered(
-            search = ConstructSearch("read", setOf(ConstructSearchField.SOURCE)),
-            sourceText = sources,
-        )
+        val bySource =
+            report.filtered(
+                search = ConstructSearch("read", setOf(ConstructSearchField.SOURCE)),
+                sourceText = sources,
+            )
         assertEquals(listOf(catchRange), bySource.files.single().ranges)
         assertEquals("Source read once per file side", listOf(file.path, testFile.path), requested)
     }

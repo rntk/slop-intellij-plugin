@@ -1,8 +1,8 @@
 package dev.insight.review.ui
 
-import com.intellij.ui.components.JBCheckBox
 import com.intellij.openapi.util.Key
 import com.intellij.ui.ClientProperty
+import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.UIUtil
 import dev.insight.review.ReviewSummaries
@@ -19,12 +19,17 @@ import javax.swing.text.StyleConstants
 import javax.swing.text.StyledDocument
 
 /** Review dimming of one displayed summary version, read from its citations whenever it or the marks change. */
-internal class SummaryReviewSession(private val reviewed: ReviewedFiles) {
+internal class SummaryReviewSession(
+    private val reviewed: ReviewedFiles,
+) {
     private var content: ReviewSummaries? = null
     private var revision = -1
     private var dimming: ReviewDimming = emptyMap()
 
-    fun presentation(summaries: ReviewSummaries, toggle: (SummaryNode, Boolean) -> Unit): SummaryReviewPresentation {
+    fun presentation(
+        summaries: ReviewSummaries,
+        toggle: (SummaryNode, Boolean) -> Unit,
+    ): SummaryReviewPresentation {
         sync(summaries)
         return SummaryReviewPresentation(summaries, reviewed, { if (content === summaries) dimming else emptyMap() }, toggle)
     }
@@ -37,7 +42,11 @@ internal class SummaryReviewSession(private val reviewed: ReviewedFiles) {
         dimming = if (reviewed.keys.isEmpty()) emptyMap() else SummaryLinks(summaries).dimming(reviewed.keys)
     }
 
-    fun stop() { content = null; revision = -1; dimming = emptyMap() }
+    fun stop() {
+        content = null
+        revision = -1
+        dimming = emptyMap()
+    }
 }
 
 private val REVIEW_PRESENTATION_UPDATE = Key.create<() -> Unit>("insight.review.presentationUpdate")
@@ -49,7 +58,10 @@ internal fun updateReviewPresentation(component: JComponent) {
     if (component is JTextComponent) updateWordTracing(component, resetColors = true)
 }
 
-internal fun installReviewPresentationUpdate(component: JComponent, update: () -> Unit) {
+internal fun installReviewPresentationUpdate(
+    component: JComponent,
+    update: () -> Unit,
+) {
     ClientProperty.put(component, REVIEW_PRESENTATION_UPDATE, update)
 }
 
@@ -67,7 +79,10 @@ internal class SummaryReviewPresentation(
 
     fun isReviewed(node: SummaryNode): Boolean = reviewed.isReviewed(node)
 
-    fun control(node: SummaryNode, font: Font): JComponent? {
+    fun control(
+        node: SummaryNode,
+        font: Font,
+    ): JComponent? {
         if (node.files.isEmpty() || node.kind == SummaryKind.CHUNK) return null
         return JBCheckBox("Reviewed", reviewed.isReviewed(node)).apply {
             name = "reviewed:${node.identity}"
@@ -89,20 +104,30 @@ internal class SummaryReviewPresentation(
         }
     }
 
-    fun refresh(item: JMenuItem, node: SummaryNode) {
+    fun refresh(
+        item: JMenuItem,
+        node: SummaryNode,
+    ) {
         item.text = if (reviewed.isReviewed(node)) "Mark as not reviewed" else "Mark as reviewed"
     }
 
-    fun decorate(area: JTextComponent, node: SummaryNode) {
+    fun decorate(
+        area: JTextComponent,
+        node: SummaryNode,
+    ) {
         val doc = area.document as? StyledDocument ?: return
         val update = {
             clearForeground(doc)
             val attributes = SimpleAttributeSet().apply { StyleConstants.setForeground(this, UIUtil.getContextHelpForeground()) }
-            if (reviewed.isReviewed(node)) doc.setCharacterAttributes(0, doc.length, attributes, false)
-            else {
+            if (reviewed.isReviewed(node)) {
+                doc.setCharacterAttributes(0, doc.length, attributes, false)
+            } else {
                 val dimmed = dimming()[node.id].orEmpty()
-                for (word in SummaryWord.split(area.text)) if (word.index in dimmed)
-                    doc.setCharacterAttributes(word.start, word.end - word.start, attributes, false)
+                for (word in SummaryWord.split(area.text)) {
+                    if (word.index in dimmed) {
+                        doc.setCharacterAttributes(word.start, word.end - word.start, attributes, false)
+                    }
+                }
             }
         }
         installReviewPresentationUpdate(area, update)
@@ -124,10 +149,17 @@ internal class SummaryReviewPresentation(
         }
     }
 
-    fun body(identity: String, area: JComponent): JComponent {
+    fun body(
+        identity: String,
+        area: JComponent,
+    ): JComponent {
         val node = nodes[identity] ?: return area
         (area as? JTextComponent)?.let { decorate(it, node) }
         val control = control(node, area.font) ?: return area
-        return JPanel(VerticalLayout(3)).apply { isOpaque = false; add(control); add(area) }
+        return JPanel(VerticalLayout(3)).apply {
+            isOpaque = false
+            add(control)
+            add(area)
+        }
     }
 }

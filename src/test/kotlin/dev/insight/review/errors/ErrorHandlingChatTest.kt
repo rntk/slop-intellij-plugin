@@ -20,20 +20,22 @@ import org.junit.Test
 
 class ErrorHandlingChatTest {
     private val longText = (1..120).joinToString("\n") { "val line$it = $it" }
-    private val firstRange = ErrorHandlingRange(
-        startLine = 60,
-        endLine = 64,
-        kind = ErrorHandlingKind.TRY_CATCH,
-        label = "catch (IOException)",
-        summary = "try { read() } catch (IOException e) {}",
-    )
-    private val secondRange = ErrorHandlingRange(
-        startLine = 95,
-        endLine = 95,
-        kind = ErrorHandlingKind.THROW_RAISE,
-        label = "throw IllegalStateException",
-        summary = "throw IllegalStateException()",
-    )
+    private val firstRange =
+        ErrorHandlingRange(
+            startLine = 60,
+            endLine = 64,
+            kind = ErrorHandlingKind.TRY_CATCH,
+            label = "catch (IOException)",
+            summary = "try { read() } catch (IOException e) {}",
+        )
+    private val secondRange =
+        ErrorHandlingRange(
+            startLine = 95,
+            endLine = 95,
+            kind = ErrorHandlingKind.THROW_RAISE,
+            label = "throw IllegalStateException",
+            summary = "throw IllegalStateException()",
+        )
     private val file = FileErrorHandling("src/demo/Service.kt", "/p/src/demo/Service.kt", listOf(firstRange, secondRange))
     private val source = CodeFile(file.path, file.absolutePath, longText)
 
@@ -57,26 +59,28 @@ class ErrorHandlingChatTest {
     }
 
     @Test fun `occurrence prompt in diff mode includes side and touches_diff with before-side text`() {
-        val beforeRange = ErrorHandlingRange(
-            startLine = 2,
-            endLine = 2,
-            kind = ErrorHandlingKind.TRY_CATCH,
-            label = "catch (Exception)",
-            summary = "old handler",
-            side = ErrorHandlingSide.BEFORE,
-            inDiff = true,
-        )
+        val beforeRange =
+            ErrorHandlingRange(
+                startLine = 2,
+                endLine = 2,
+                kind = ErrorHandlingKind.TRY_CATCH,
+                label = "catch (Exception)",
+                summary = "old handler",
+                side = ErrorHandlingSide.BEFORE,
+                inDiff = true,
+            )
         val diffFile = FileErrorHandling("src/demo/Legacy.kt", "/p/src/demo/Legacy.kt", listOf(beforeRange))
-        val reviewFile = ReviewFile(
-            path = diffFile.path,
-            absolutePath = diffFile.absolutePath,
-            previousPath = null,
-            status = "modified",
-            patch = "",
-            fingerprint = "fp",
-            before = "fun old() {\n    try { a() } catch (e: Exception) {}\n}\n",
-            after = "fun old() {\n    a()\n}\n",
-        )
+        val reviewFile =
+            ReviewFile(
+                path = diffFile.path,
+                absolutePath = diffFile.absolutePath,
+                previousPath = null,
+                status = "modified",
+                patch = "",
+                fingerprint = "fp",
+                before = "fun old() {\n    try { a() } catch (e: Exception) {}\n}\n",
+                after = "fun old() {\n    a()\n}\n",
+            )
         val prompt = errorHandlingChatPrompt(ErrorChatTarget(ErrorChatScope.Occurrence(diffFile, beforeRange), reviewFile, isDiff = true))
         assertTrue(prompt.contains("review_mode: diff"))
         assertTrue(prompt.contains("side: BEFORE (removed/old version)"))
@@ -92,7 +96,8 @@ class ErrorHandlingChatTest {
         assertTrue(fullPrompt.contains("Source (lines 1-120 of 120):"))
         assertFalse(fullPrompt.contains("Source continues at line"))
 
-        val truncatedPrompt = errorHandlingChatPrompt(ErrorChatTarget(ErrorChatScope.File(file), source, isDiff = false), maxSourceChars = 350)
+        val truncatedPrompt =
+            errorHandlingChatPrompt(ErrorChatTarget(ErrorChatScope.File(file), source, isDiff = false), maxSourceChars = 350)
         assertTrue(truncatedPrompt.contains("Source continues at line"))
         assertTrue(truncatedPrompt.contains("call read_file with path \"src/demo/Service.kt\" and start_line"))
     }
@@ -105,40 +110,65 @@ class ErrorHandlingChatTest {
         assertTrue(filePrompt.contains("Source text unavailable in snapshot; use read_file with path \"src/demo/Service.kt\""))
     }
 
-    @Test fun `backend passes pinned snippet and extends context via list_files and read_file tools`() = runBlockingWithTimeout {
-        val listTool = object : ChatTool {
-            override val definition = LlmTool("list_files", "List project files", JsonParser.parseString("""{"type":"object"}""").asJsonObject)
-            override suspend fun call(arguments: JsonObject): String = "src/demo/Service.kt\nsrc/demo/Helper.kt"
-        }
-        val readTool = object : ChatTool {
-            override val definition = LlmTool("read_file", "Read project file", JsonParser.parseString("""{"type":"object"}""").asJsonObject)
-            override suspend fun call(arguments: JsonObject): String =
-                if (arguments["path"]?.asString == "src/demo/Helper.kt") "1| fun read(): String = throw IOException(\"boom\")"
-                else "not found"
-        }
+    @Test fun `backend passes pinned snippet and extends context via list_files and read_file tools`() =
+        runBlockingWithTimeout {
+            val listTool =
+                object : ChatTool {
+                    override val definition =
+                        LlmTool("list_files", "List project files", JsonParser.parseString("""{"type":"object"}""").asJsonObject)
 
-        val toolEvents = mutableListOf<ToolCallEvent>()
-        var round = 0
-        val backend = errorHandlingChatBackend(
-            target = ErrorChatTarget(ErrorChatScope.Occurrence(file, firstRange), source, isDiff = false),
-            complete = { request ->
-                round++
-                val system = request.messages.first { it.role == LlmRole.SYSTEM }.content
-                assertTrue(system.contains("src/demo/Service.kt"))
-                assertTrue(system.contains("> 60 | val line60 = 60"))
-                assertTrue(request.tools.any { it.name == "list_files" })
-                assertTrue(request.tools.any { it.name == "read_file" })
-                when (round) {
-                    1 -> Completion("", toolCalls = listOf(LlmToolCall("c1", "list_files", JsonObject())))
-                    2 -> Completion("", toolCalls = listOf(LlmToolCall("c2", "read_file", JsonParser.parseString("""{"path":"src/demo/Helper.kt"}""").asJsonObject)))
-                    else -> Completion("`read()` in `src/demo/Helper.kt:1` throws `IOException`, which is caught at `src/demo/Service.kt:60`.")
+                    override suspend fun call(arguments: JsonObject): String = "src/demo/Service.kt\nsrc/demo/Helper.kt"
                 }
-            },
-            tools = listOf(listTool, readTool),
-        )
+            val readTool =
+                object : ChatTool {
+                    override val definition =
+                        LlmTool("read_file", "Read project file", JsonParser.parseString("""{"type":"object"}""").asJsonObject)
 
-        val reply = backend.reply(listOf(ChatMessage(ChatRole.USER, "What throws IOException here?"))) { toolEvents += it }
-        assertEquals(listOf("list_files", "read_file"), toolEvents.map { it.name })
-        assertTrue(reply.contains("src/demo/Helper.kt:1"))
-    }
+                    override suspend fun call(arguments: JsonObject): String =
+                        if (arguments["path"]?.asString == "src/demo/Helper.kt") {
+                            "1| fun read(): String = throw IOException(\"boom\")"
+                        } else {
+                            "not found"
+                        }
+                }
+
+            val toolEvents = mutableListOf<ToolCallEvent>()
+            var round = 0
+            val backend =
+                errorHandlingChatBackend(
+                    target = ErrorChatTarget(ErrorChatScope.Occurrence(file, firstRange), source, isDiff = false),
+                    complete = { request ->
+                        round++
+                        val system = request.messages.first { it.role == LlmRole.SYSTEM }.content
+                        assertTrue(system.contains("src/demo/Service.kt"))
+                        assertTrue(system.contains("> 60 | val line60 = 60"))
+                        assertTrue(request.tools.any { it.name == "list_files" })
+                        assertTrue(request.tools.any { it.name == "read_file" })
+                        when (round) {
+                            1 -> Completion("", toolCalls = listOf(LlmToolCall("c1", "list_files", JsonObject())))
+                            2 ->
+                                Completion(
+                                    "",
+                                    toolCalls =
+                                        listOf(
+                                            LlmToolCall(
+                                                "c2",
+                                                "read_file",
+                                                JsonParser.parseString("""{"path":"src/demo/Helper.kt"}""").asJsonObject,
+                                            ),
+                                        ),
+                                )
+                            else ->
+                                Completion(
+                                    "`read()` in `src/demo/Helper.kt:1` throws `IOException`, which is caught at `src/demo/Service.kt:60`.",
+                                )
+                        }
+                    },
+                    tools = listOf(listTool, readTool),
+                )
+
+            val reply = backend.reply(listOf(ChatMessage(ChatRole.USER, "What throws IOException here?"))) { toolEvents += it }
+            assertEquals(listOf("list_files", "read_file"), toolEvents.map { it.name })
+            assertTrue(reply.contains("src/demo/Helper.kt:1"))
+        }
 }

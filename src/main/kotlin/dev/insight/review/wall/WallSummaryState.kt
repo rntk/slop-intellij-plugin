@@ -23,12 +23,18 @@ internal class WallSummaryState {
         opened.retainAll(summaries::covers)
     }
 
-    fun setOpened(paths: Collection<String>, show: Boolean) {
+    fun setOpened(
+        paths: Collection<String>,
+        show: Boolean,
+    ) {
         if (show) opened.addAll(paths) else opened.removeAll(paths.toSet())
     }
 
     /** The request may synchronously publish new content through [update]. */
-    fun toggle(path: String, request: () -> Boolean): Boolean {
+    fun toggle(
+        path: String,
+        request: () -> Boolean,
+    ): Boolean {
         if (opened.remove(path)) return false
         if (!covers(path) && !request()) return false
         opened += path

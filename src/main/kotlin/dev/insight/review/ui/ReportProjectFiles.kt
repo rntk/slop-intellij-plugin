@@ -16,9 +16,8 @@ import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.wm.StatusBar
-import dev.insight.core.openInTextEditor
-import dev.insight.agent.SourceSide
 import dev.insight.agent.ProjectDataPaths
+import dev.insight.agent.SourceSide
 import dev.insight.agent.codeScopeRoots
 import dev.insight.agent.findSourceFile
 import dev.insight.context.CodeContext
@@ -37,6 +36,7 @@ import dev.insight.context.reviewDiffPick
 import dev.insight.context.sourceScopes
 import dev.insight.context.symbolsForCapturedText
 import dev.insight.core.ProjectFileIgnore
+import dev.insight.core.openInTextEditor
 import dev.insight.core.readSynchronously
 import dev.insight.diff.ReviewFile
 import dev.insight.knowledge.ide.ProjectPaths
@@ -67,21 +67,23 @@ internal suspend fun collectProjectReportSnapshot(
     project: Project,
     reviewFiles: Collection<ReviewSource>,
     reportFileDir: String? = null,
-): ProjectReportSnapshot = withContext(Dispatchers.Default) {
-    val entries = readAction { collectProjectReportEntries(project, reviewFiles) }
-    val index = ReportProjectIndex(
-        contentRoots = entries.roots,
-        reportFileDir = reportFileDir,
-        fileEntries = entries.files,
-        directoryEntries = entries.directories,
-    )
-    val sortedReports = entries.reports
-        .mapTo(LinkedHashSet()) { entry ->
-            entry.absolutePath?.let(index::pathForAbsolute) ?: entry.path
-        }
-        .sortedWith(compareBy<String>({ it.count { c -> c == '/' } }, { it.lowercase() }, { it }))
-    ProjectReportSnapshot(index, sortedReports)
-}
+): ProjectReportSnapshot =
+    withContext(Dispatchers.Default) {
+        val entries = readAction { collectProjectReportEntries(project, reviewFiles) }
+        val index =
+            ReportProjectIndex(
+                contentRoots = entries.roots,
+                reportFileDir = reportFileDir,
+                fileEntries = entries.files,
+                directoryEntries = entries.directories,
+            )
+        val sortedReports =
+            entries.reports
+                .mapTo(LinkedHashSet()) { entry ->
+                    entry.absolutePath?.let(index::pathForAbsolute) ?: entry.path
+                }.sortedWith(compareBy<String>({ it.count { c -> c == '/' } }, { it.lowercase() }, { it }))
+        ProjectReportSnapshot(index, sortedReports)
+    }
 
 private class ProjectReportEntries(
     val roots: List<String>,
@@ -90,14 +92,18 @@ private class ProjectReportEntries(
     val reports: List<ReportIndexedEntry>,
 )
 
-private fun collectProjectReportEntries(project: Project, reviewFiles: Collection<ReviewSource>): ProjectReportEntries {
+private fun collectProjectReportEntries(
+    project: Project,
+    reviewFiles: Collection<ReviewSource>,
+): ProjectReportEntries {
     val roots = codeScopeRoots(project)
     val contentRoots = (roots.map { it.path } + ProjectPaths.rootPaths(project)).distinct()
     val rootPaths = contentRoots.mapNotNull(ReportProjectIndex::normalizeAbsPath).distinct()
 
-    fun isUnderKnownRoots(normAbs: String): Boolean = rootPaths.any { root ->
-        normAbs == root || (root == "/" && normAbs.startsWith("/")) || normAbs.startsWith("$root/")
-    }
+    fun isUnderKnownRoots(normAbs: String): Boolean =
+        rootPaths.any { root ->
+            normAbs == root || (root == "/" && normAbs.startsWith("/")) || normAbs.startsWith("$root/")
+        }
 
     val scopeByAbs = HashSet<String>()
     val scopeByRel = HashSet<String>()
@@ -117,7 +123,10 @@ private fun collectProjectReportEntries(project: Project, reviewFiles: Collectio
     fun relativeToRoots(file: VirtualFile): String? =
         roots.firstNotNullOfOrNull { VfsUtilCore.getRelativePath(file, it) }?.takeIf { it.isNotEmpty() }
 
-    fun isIgnored(file: VirtualFile, rel: String): Boolean {
+    fun isIgnored(
+        file: VirtualFile,
+        rel: String,
+    ): Boolean {
         if (ProjectDataPaths.isInternal(rel)) return true
         if (rel.split('/').any { it in IGNORED_DIR_NAMES }) return true
         return ignore.isIgnored(file)
@@ -153,7 +162,11 @@ private fun collectProjectReportEntries(project: Project, reviewFiles: Collectio
         if (shouldAddEntry) {
             val entry = ReportIndexedEntry(rf.path, normAbs, inReviewScope = true)
             fileEntries += entry
-            val ext = rf.path.substringAfterLast('/', "").substringAfterLast('.', "").lowercase()
+            val ext =
+                rf.path
+                    .substringAfterLast('/', "")
+                    .substringAfterLast('.', "")
+                    .lowercase()
             if (ext in REPORT_FILE_EXTENSIONS) reportEntries += entry
         }
     }
@@ -162,7 +175,11 @@ private fun collectProjectReportEntries(project: Project, reviewFiles: Collectio
 }
 
 /** Finds a project source file preferring an exact [absolutePath] across VFS/local roots before relative lookup. */
-internal fun findReportSourceFile(project: Project, path: String, absolutePath: String?): VirtualFile? {
+internal fun findReportSourceFile(
+    project: Project,
+    path: String,
+    absolutePath: String?,
+): VirtualFile? {
     val normAbs = absolutePath?.let(ReportProjectIndex::normalizeAbsPath)
     if (normAbs != null) {
         val roots = readSynchronously { codeScopeRoots(project) }
@@ -175,7 +192,11 @@ internal fun findReportSourceFile(project: Project, path: String, absolutePath: 
 }
 
 /** Non-blocking suspending variant of [findReportSourceFile] for coroutine callers. */
-internal suspend fun findReportSourceFileSuspending(project: Project, path: String, absolutePath: String?): VirtualFile? {
+internal suspend fun findReportSourceFileSuspending(
+    project: Project,
+    path: String,
+    absolutePath: String?,
+): VirtualFile? {
     val normAbs = absolutePath?.let(ReportProjectIndex::normalizeAbsPath)
     if (normAbs != null) {
         val roots = readAction { codeScopeRoots(project) }
@@ -187,13 +208,19 @@ internal suspend fun findReportSourceFileSuspending(project: Project, path: Stri
     return readAction { findSourceFile(project, path, absolutePath) }
 }
 
-private fun findExactSourceFile(roots: List<VirtualFile>, normAbs: String): VirtualFile? =
-    roots.firstNotNullOfOrNull { it.fileSystem.findFileByPath(normAbs) }?.takeIf { it.isValid && !it.isDirectory }
+private fun findExactSourceFile(
+    roots: List<VirtualFile>,
+    normAbs: String,
+): VirtualFile? = roots.firstNotNullOfOrNull { it.fileSystem.findFileByPath(normAbs) }?.takeIf { it.isValid && !it.isDirectory }
 
-private fun isPathUnderRoots(roots: List<VirtualFile>, normAbs: String): Boolean = roots.any { root ->
-    val rootAbs = ReportProjectIndex.normalizeAbsPath(root.path) ?: return@any false
-    normAbs == rootAbs || (rootAbs == "/" && normAbs.startsWith("/")) || normAbs.startsWith("$rootAbs/")
-}
+private fun isPathUnderRoots(
+    roots: List<VirtualFile>,
+    normAbs: String,
+): Boolean =
+    roots.any { root ->
+        val rootAbs = ReportProjectIndex.normalizeAbsPath(root.path) ?: return@any false
+        normAbs == rootAbs || (rootAbs == "/" && normAbs.startsWith("/")) || normAbs.startsWith("$rootAbs/")
+    }
 
 /**
  * Opens the project file at [path] in the IDE editor, optionally positioning the caret at 1-based [lines]/[column]
@@ -226,9 +253,10 @@ internal suspend fun openReportFileAsync(
     absolutePath: String? = null,
 ): Boolean {
     if (project.isDisposed) return false
-    val vf = withContext(Dispatchers.IO) {
-        if (project.isDisposed) null else findReportSourceFile(project, path, absolutePath)
-    }
+    val vf =
+        withContext(Dispatchers.IO) {
+            if (project.isDisposed) null else findReportSourceFile(project, path, absolutePath)
+        }
     return withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) {
         if (project.isDisposed) return@withContext false
         if (vf == null) {
@@ -253,8 +281,9 @@ internal fun openReportVirtualFile(
     }
     val lineIndex = (lines.first - 1).coerceAtLeast(0)
     val colIndex = ((column ?: 1) - 1).coerceAtLeast(0)
-    val editor = OpenFileDescriptor(project, vf, lineIndex, colIndex).openInTextEditor(focus = true)
-        ?: return false
+    val editor =
+        OpenFileDescriptor(project, vf, lineIndex, colIndex).openInTextEditor(focus = true)
+            ?: return false
     val document = editor.document
     if (document.lineCount > 0) {
         val first = lines.first.coerceIn(1, document.lineCount)
@@ -293,23 +322,46 @@ internal fun captureReportLinkContextPick(
         if (project.isDisposed) return@prepare null
         when (kind) {
             ReportTargetKind.EXTERNAL_URL, ReportTargetKind.SYMBOL -> null
-            ReportTargetKind.FILE -> buildFileContextPick(
-                project, path, lines, source, reviewFiles, summaryTree, reviewDestinations, actions,
-                openOnWall, openOnCanvas, absolutePath,
-            )
-            ReportTargetKind.DIRECTORY -> buildDirectoryContextPick(
-                project, path, reviewFiles, summaryTree, reviewDestinations, actions, openOnWall, absolutePath,
-            )
+            ReportTargetKind.FILE ->
+                buildFileContextPick(
+                    project,
+                    path,
+                    lines,
+                    source,
+                    reviewFiles,
+                    summaryTree,
+                    reviewDestinations,
+                    actions,
+                    openOnWall,
+                    openOnCanvas,
+                    absolutePath,
+                )
+            ReportTargetKind.DIRECTORY ->
+                buildDirectoryContextPick(
+                    project,
+                    path,
+                    reviewFiles,
+                    summaryTree,
+                    reviewDestinations,
+                    actions,
+                    openOnWall,
+                    absolutePath,
+                )
         }
     }
 }
 
-internal fun matchingReviewSource(reviewFiles: List<ReviewSource>, path: String, absolutePath: String?): ReviewSource? {
+internal fun matchingReviewSource(
+    reviewFiles: List<ReviewSource>,
+    path: String,
+    absolutePath: String?,
+): ReviewSource? {
     val normAbs = absolutePath?.let(ReportProjectIndex::normalizeAbsPath)
     if (normAbs != null) {
-        reviewFiles.firstOrNull { rf ->
-            rf.absolutePath.isNotBlank() && ReportProjectIndex.normalizeAbsPath(rf.absolutePath) == normAbs
-        }?.let { return it }
+        reviewFiles
+            .firstOrNull { rf ->
+                rf.absolutePath.isNotBlank() && ReportProjectIndex.normalizeAbsPath(rf.absolutePath) == normAbs
+            }?.let { return it }
     }
     return reviewFiles.firstOrNull { it.path == path }
 }
@@ -348,37 +400,42 @@ private fun buildFileContextPick(
             }
         }
         if (openOnCanvas != null) {
-            val baseNode = summaryTree?.scopeNode(reviewSource.path, SummaryKind.FILE)
-                ?: SummaryNode(
-                    id = -1,
-                    kind = SummaryKind.FILE,
-                    path = reviewSource.path,
-                    label = reviewSource.path.substringAfterLast('/'),
-                    parent = null,
-                    children = emptyList(),
-                    files = listOf(reviewSource.path),
-                    key = "file:${reviewSource.path}",
-                    identity = "file:${reviewSource.path}",
-                    file = reviewSource,
-                )
+            val baseNode =
+                summaryTree?.scopeNode(reviewSource.path, SummaryKind.FILE)
+                    ?: SummaryNode(
+                        id = -1,
+                        kind = SummaryKind.FILE,
+                        path = reviewSource.path,
+                        label = reviewSource.path.substringAfterLast('/'),
+                        parent = null,
+                        children = emptyList(),
+                        files = listOf(reviewSource.path),
+                        key = "file:${reviewSource.path}",
+                        identity = "file:${reviewSource.path}",
+                        file = reviewSource,
+                    )
             data.put(ContextKeys.OPEN_ON_CANVAS) { context ->
                 openOnCanvas(baseNode.copy(lines = context.lines ?: clamped))
             }
         }
         val pick = reviewDiffPick(project, ContextOrigin.OTHER, reviewSource, clamped?.first, side, allDiffs, data)
-        val scopes = if (clamped != null && clamped.first < clamped.last && lineBasis.isNotEmpty()) {
-            val selectionText = sliceLines(lineBasis, clamped)
-            val selectionScope = CodeContext(
-                ContextScopeKind.SELECTION,
-                "Lines ${clamped.first}-${clamped.last}",
-                reviewSource.path,
-                reviewSource.absolutePath,
-                clamped,
-                side,
-                capContext(selectionText),
-            )
-            listOf(selectionScope) + pick.candidates
-        } else pick.candidates
+        val scopes =
+            if (clamped != null && clamped.first < clamped.last && lineBasis.isNotEmpty()) {
+                val selectionText = sliceLines(lineBasis, clamped)
+                val selectionScope =
+                    CodeContext(
+                        ContextScopeKind.SELECTION,
+                        "Lines ${clamped.first}-${clamped.last}",
+                        reviewSource.path,
+                        reviewSource.absolutePath,
+                        clamped,
+                        side,
+                        capContext(selectionText),
+                    )
+                listOf(selectionScope) + pick.candidates
+            } else {
+                pick.candidates
+            }
         return ContextPick(ContextOrigin.OTHER, scopes, pick.data, if (clamped != null) 0 else defaultScopeIndex(scopes))
     }
 
@@ -397,23 +454,24 @@ private fun buildFileContextPick(
         }
     }
     val clamped = clampLineRange(lines, liveText)
-    val scopes = if (clamped == null) {
-        listOf(
-            CodeContext(
-                ContextScopeKind.FILE,
-                "File ${resolvedPath.substringAfterLast('/')}",
-                resolvedPath,
-                resolvedAbs,
-                null,
-                SourceSide.CURRENT,
-                capContext(liveText),
-            ),
-        )
-    } else {
-        val selection = clamped.takeIf { it.first < it.last }
-        val symbols = symbolsForCapturedText(project, resolvedPath, resolvedAbs, liveText, clamped.first)
-        sourceScopes(resolvedPath, resolvedAbs, liveText, clamped.first, selection, symbols, null)
-    }
+    val scopes =
+        if (clamped == null) {
+            listOf(
+                CodeContext(
+                    ContextScopeKind.FILE,
+                    "File ${resolvedPath.substringAfterLast('/')}",
+                    resolvedPath,
+                    resolvedAbs,
+                    null,
+                    SourceSide.CURRENT,
+                    capContext(liveText),
+                ),
+            )
+        } else {
+            val selection = clamped.takeIf { it.first < it.last }
+            val symbols = symbolsForCapturedText(project, resolvedPath, resolvedAbs, liveText, clamped.first)
+            sourceScopes(resolvedPath, resolvedAbs, liveText, clamped.first, selection, symbols, null)
+        }
     return ContextPick(ContextOrigin.OTHER, scopes, data, if (clamped != null) 0 else defaultScopeIndex(scopes))
 }
 
@@ -430,14 +488,15 @@ private fun buildDirectoryContextPick(
     val dir = findDirectoryVirtualFile(project, path, absolutePath)
     val normDirAbs = absolutePath?.let(ReportProjectIndex::normalizeAbsPath)?.trimEnd('/')
     val prefix = if (path.isEmpty()) "" else "$path/"
-    val scoped = reviewFiles.filter { rf ->
-        if (normDirAbs != null && rf.absolutePath.isNotBlank()) {
-            val rfAbs = ReportProjectIndex.normalizeAbsPath(rf.absolutePath)
-            rfAbs != null && (rfAbs == normDirAbs || rfAbs.startsWith("$normDirAbs/"))
-        } else {
-            path.isEmpty() || rf.path.startsWith(prefix)
+    val scoped =
+        reviewFiles.filter { rf ->
+            if (normDirAbs != null && rf.absolutePath.isNotBlank()) {
+                val rfAbs = ReportProjectIndex.normalizeAbsPath(rf.absolutePath)
+                rfAbs != null && (rfAbs == normDirAbs || rfAbs.startsWith("$normDirAbs/"))
+            } else {
+                path.isEmpty() || rf.path.startsWith(prefix)
+            }
         }
-    }
     if (scoped.isEmpty() && dir == null) return null
 
     val data = ContextData()
@@ -453,14 +512,16 @@ private fun buildDirectoryContextPick(
         val isCode = scoped.none { it is ReviewFile || it is PatchSource }
         openOnWall?.let { open ->
             when {
-                isDiff -> data.put(ContextKeys.OPEN_ON_DIFFS_WALL) { context ->
-                    val selected = scoped.filter { it.path in context.files.toSet() }
-                    if (selected.isNotEmpty()) open(selected, context.label)
-                }
-                isCode -> data.put(ContextKeys.OPEN_ON_CODE_WALL) { context ->
-                    val selected = scoped.filter { it.path in context.files.toSet() }
-                    if (selected.isNotEmpty()) open(selected, context.label)
-                }
+                isDiff ->
+                    data.put(ContextKeys.OPEN_ON_DIFFS_WALL) { context ->
+                        val selected = scoped.filter { it.path in context.files.toSet() }
+                        if (selected.isNotEmpty()) open(selected, context.label)
+                    }
+                isCode ->
+                    data.put(ContextKeys.OPEN_ON_CODE_WALL) { context ->
+                        val selected = scoped.filter { it.path in context.files.toSet() }
+                        if (selected.isNotEmpty()) open(selected, context.label)
+                    }
             }
         }
         val baseScope = directoryScope(path, scoped)
@@ -469,26 +530,29 @@ private fun buildDirectoryContextPick(
     }
 
     val virtualDir = dir ?: return null
-    val childrenPreview = readSynchronously {
-        virtualDir.children.joinToString("\n", limit = 250) { it.name + if (it.isDirectory) "/" else "" }
-    }
-    val scope = CodeContext(
-        ContextScopeKind.DIRECTORY,
-        "Directory ${path.ifEmpty { "." }}",
-        path,
-        virtualDir.path,
-        null,
-        SourceSide.CURRENT,
-        capContext(childrenPreview),
-        files = emptyList(),
-    )
+    val childrenPreview =
+        readSynchronously {
+            virtualDir.children.joinToString("\n", limit = 250) { it.name + if (it.isDirectory) "/" else "" }
+        }
+    val scope =
+        CodeContext(
+            ContextScopeKind.DIRECTORY,
+            "Directory ${path.ifEmpty { "." }}",
+            path,
+            virtualDir.path,
+            null,
+            SourceSide.CURRENT,
+            capContext(childrenPreview),
+            files = emptyList(),
+        )
     return ContextPick(ContextOrigin.OTHER, listOf(scope), data)
 }
 
 internal fun readVirtualFileText(file: VirtualFile): String? {
-    val (readable, cached) = readSynchronously {
-        readCachedDocumentText(file)
-    }
+    val (readable, cached) =
+        readSynchronously {
+            readCachedDocumentText(file)
+        }
     if (!readable) return null
     val text = cached ?: runCatching { VfsUtilCore.loadText(file) }.getOrNull() ?: return null
     return StringUtil.convertLineSeparators(text)
@@ -504,25 +568,36 @@ internal suspend fun readVirtualFileTextSuspending(file: VirtualFile): String? {
 
 private fun readCachedDocumentText(file: VirtualFile): Pair<Boolean, String?> {
     if (!file.isValid || file.isDirectory) return false to null
-    return true to FileDocumentManager.getInstance().getCachedDocument(file)?.immutableCharSequence?.toString()
+    return true to
+        FileDocumentManager
+            .getInstance()
+            .getCachedDocument(file)
+            ?.immutableCharSequence
+            ?.toString()
 }
 
 private fun findDirectoryVirtualFile(
     project: Project,
     relPath: String,
     absolutePath: String? = null,
-): VirtualFile? = readSynchronously {
-    if (absolutePath != null) {
-        codeScopeRoots(project).firstNotNullOfOrNull { it.fileSystem.findFileByPath(absolutePath) }
-            ?.takeIf { it.isValid && it.isDirectory }
-            ?.let { return@readSynchronously it }
+): VirtualFile? =
+    readSynchronously {
+        if (absolutePath != null) {
+            codeScopeRoots(project)
+                .firstNotNullOfOrNull { it.fileSystem.findFileByPath(absolutePath) }
+                ?.takeIf { it.isValid && it.isDirectory }
+                ?.let { return@readSynchronously it }
+        }
+        codeScopeRoots(project)
+            .firstNotNullOfOrNull { root ->
+                if (relPath.isEmpty()) root else root.findFileByRelativePath(relPath)
+            }?.takeIf { it.isValid && it.isDirectory }
     }
-    codeScopeRoots(project).firstNotNullOfOrNull { root ->
-        if (relPath.isEmpty()) root else root.findFileByRelativePath(relPath)
-    }?.takeIf { it.isValid && it.isDirectory }
-}
 
-private fun clampLineRange(lines: IntRange?, text: String): IntRange? {
+private fun clampLineRange(
+    lines: IntRange?,
+    text: String,
+): IntRange? {
     if (lines == null) return null
     val total = countLines(text)
     val first = lines.first.coerceIn(1, total)
@@ -537,7 +612,10 @@ private fun countLines(text: String): Int {
     return count
 }
 
-private fun sliceLines(text: String, range: IntRange): String {
+private fun sliceLines(
+    text: String,
+    range: IntRange,
+): String {
     val split = text.removeSuffix("\n").split('\n')
     val from = (range.first - 1).coerceIn(0, split.size)
     val to = range.last.coerceIn(from, split.size)

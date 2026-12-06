@@ -17,8 +17,14 @@ class CanvasTextLinksTest {
     @Test
     fun `a line only another card shows scrolls the nearest such card`() {
         val nearness = mapOf(CANVAS_ROOT to 2, "run" to 0, "bFile" to 1)
-        assertEquals(CanvasTextMove.Scroll("bFile", 80), canvasTextMove("run", "src/B.kt", 80, listOf(root, run, bFile), nearness::getValue))
-        assertEquals(CanvasTextMove.Scroll(CANVAS_ROOT, 5), canvasTextMove("run", "src/A.kt", 5, listOf(root, run, bFile), nearness::getValue))
+        assertEquals(
+            CanvasTextMove.Scroll("bFile", 80),
+            canvasTextMove("run", "src/B.kt", 80, listOf(root, run, bFile), nearness::getValue),
+        )
+        assertEquals(
+            CanvasTextMove.Scroll(CANVAS_ROOT, 5),
+            canvasTextMove("run", "src/A.kt", 5, listOf(root, run, bFile), nearness::getValue),
+        )
     }
 
     @Test
@@ -43,10 +49,46 @@ class CanvasTextLinksTest {
     fun `nearness prefers the context, then its children, then its chain`() {
         var next = 0
         val model = CanvasSessionModel(CanvasSession.new("src/A.kt", now = 0), clock = { 0 }, ids = { "c${++next}" })
-        val parent = model.open(CANVAS_ROOT, CardKind.SYMBOL, CardAnchor(0, 1, 0), "src/A.kt", 0, "fun f() {}", SymbolRef("src/A.kt", "f", "FUNCTION"))
-        val context = model.open(parent.id, CardKind.SYMBOL, CardAnchor(0, 1, 0), "src/B.kt", 0, "fun g() {}", SymbolRef("src/B.kt", "g", "FUNCTION"))
-        val child = model.open(context.id, CardKind.SYMBOL, CardAnchor(0, 1, 0), "src/C.kt", 0, "fun h() {}", SymbolRef("src/C.kt", "h", "FUNCTION"))
-        val other = model.open(CANVAS_ROOT, CardKind.SYMBOL, CardAnchor(5, 6, 0), "src/D.kt", 0, "fun k() {}", SymbolRef("src/D.kt", "k", "FUNCTION"))
+        val parent =
+            model.open(
+                CANVAS_ROOT,
+                CardKind.SYMBOL,
+                CardAnchor(0, 1, 0),
+                "src/A.kt",
+                0,
+                "fun f() {}",
+                SymbolRef("src/A.kt", "f", "FUNCTION"),
+            )
+        val context =
+            model.open(
+                parent.id,
+                CardKind.SYMBOL,
+                CardAnchor(0, 1, 0),
+                "src/B.kt",
+                0,
+                "fun g() {}",
+                SymbolRef("src/B.kt", "g", "FUNCTION"),
+            )
+        val child =
+            model.open(
+                context.id,
+                CardKind.SYMBOL,
+                CardAnchor(0, 1, 0),
+                "src/C.kt",
+                0,
+                "fun h() {}",
+                SymbolRef("src/C.kt", "h", "FUNCTION"),
+            )
+        val other =
+            model.open(
+                CANVAS_ROOT,
+                CardKind.SYMBOL,
+                CardAnchor(5, 6, 0),
+                "src/D.kt",
+                0,
+                "fun k() {}",
+                SymbolRef("src/D.kt", "k", "FUNCTION"),
+            )
         val near = { id: String -> canvasCardNearness(model.session, context.id, id) }
         val order = listOf(other.id, CANVAS_ROOT, parent.id, child.id, context.id).sortedBy(near)
         assertEquals(listOf(context.id, child.id, parent.id, CANVAS_ROOT, other.id), order)

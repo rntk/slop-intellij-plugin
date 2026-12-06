@@ -7,9 +7,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SymbolMentionsTest {
-    private val names = SymbolNames.of(listOf("scanSegment", "ReportLinkCollector", "render", "MAX_LINE", "run", "Foo", "id", "parse_line", "\$store"))
+    private val names =
+        SymbolNames.of(
+            listOf("scanSegment", "ReportLinkCollector", "render", "MAX_LINE", "run", "Foo", "id", "parse_line", "\$store"),
+        )
 
     private fun prose(text: String) = findSymbolMentions(text, names, code = false)
+
     private fun code(text: String) = findSymbolMentions(text, names, code = true)
 
     @Test

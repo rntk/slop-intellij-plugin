@@ -4,8 +4,8 @@ import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.review.ReviewPipeline
-import dev.insight.settings.PreferenceKeys
 import dev.insight.review.ReviewVocabulary
+import dev.insight.settings.PreferenceKeys
 import javax.swing.JPanel
 
 class ReviewStartScreenTest : BasePlatformTestCase() {
@@ -61,8 +61,10 @@ class ReviewStartScreenTest : BasePlatformTestCase() {
             assertFalse(groupingSummaries.isSelected)
             assertFalse(groupingSummaries.isEnabled)
             assertTrue(topicSummaries.isSelected)
-            assertEquals(setOf(ReviewPipeline.TOPICS, ReviewPipeline.TOPIC_SUMMARIES),
-                ReviewPipeline.parse(preferences.getValue(key)))
+            assertEquals(
+                setOf(ReviewPipeline.TOPICS, ReviewPipeline.TOPIC_SUMMARIES),
+                ReviewPipeline.parse(preferences.getValue(key)),
+            )
 
             topics.doClick()
             assertFalse(topicSummaries.isSelected)
@@ -74,7 +76,15 @@ class ReviewStartScreenTest : BasePlatformTestCase() {
         }
     }
 
-    private fun createScreen(vocabulary: ReviewVocabulary, pipelines: List<ReviewPipeline>) =
-        ReviewStartScreen(project, vocabulary, ReviewStartText("Review", "", "Source", "", "Files", ""),
-            JPanel(), JPanel(), pipelines) {}
+    private fun createScreen(
+        vocabulary: ReviewVocabulary,
+        pipelines: List<ReviewPipeline>,
+    ) = ReviewStartScreen(
+        project,
+        vocabulary,
+        ReviewStartText("Review", "", "Source", "", "Files", ""),
+        JPanel(),
+        JPanel(),
+        pipelines,
+    ) {}
 }

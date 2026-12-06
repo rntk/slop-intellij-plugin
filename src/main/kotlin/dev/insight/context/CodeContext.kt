@@ -18,7 +18,11 @@ enum class ContextScopeKind { CHANGE, FILE_DIFF, HUNK, SELECTION, LINE, SYMBOL, 
 enum class ContextOrigin { EDITOR, IDE_DIFF, DIFFS_WALL, CODE_WALL, OTHER }
 
 /** A declaration a context covers; [kind] is a lower-case symbol kind such as `function` or `class`. */
-data class ContextSymbol(val name: String, val qualifiedName: String?, val kind: String)
+data class ContextSymbol(
+    val name: String,
+    val qualifiedName: String?,
+    val kind: String,
+)
 
 /**
  * A piece of code the user picked: [text] is its source, or unified patch text when [isPatch]. [path] is project-relative and null
@@ -60,11 +64,26 @@ fun CodeContext.toMarkdown(): String {
         }
     }
     val sideNote = if (side == SourceSide.CURRENT) "" else " (${side.label})"
-    val language = if (isPatch) "diff" else path?.substringAfterLast('/')?.substringAfterLast('.', "")?.lowercase().orEmpty()
+    val language =
+        if (isPatch) {
+            "diff"
+        } else {
+            path
+                ?.substringAfterLast('/')
+                ?.substringAfterLast('.', "")
+                ?.lowercase()
+                .orEmpty()
+        }
     // A fence longer than any backtick run inside the text keeps the block intact.
     val fence = "`".repeat(maxOf(3, (Regex("`+").findAll(text).maxOfOrNull { it.value.length } ?: 0) + 1))
     return buildString {
-        append("**").append(label).append("** `").append(location()).append('`').append(sideNote).append('\n')
+        append("**")
+            .append(label)
+            .append("** `")
+            .append(location())
+            .append('`')
+            .append(sideNote)
+            .append('\n')
         append(fence).append(language).append('\n')
         append(text)
         if (!text.endsWith('\n')) append('\n')
@@ -73,13 +92,32 @@ fun CodeContext.toMarkdown(): String {
 }
 
 /** A typed key of [ContextData]; [name] is for debugging only, keys compare by identity. */
-class ContextKey<T : Any>(val name: String) {
+class ContextKey<T : Any>(
+    val name: String,
+) {
     override fun toString() = name
 }
 
 enum class ReviewDestination {
-    SUMMARIES, OUTLINE, HIERARCHY, DOCUMENT, EXPLORER, SPLIT, TREE, DIFF, TOPICS, DEEP_TOPICS, GROUPING, CHARTS, ERROR_HANDLING,
-    WORDS, DIFF_OVERVIEW, METRICS, MOVES, WALKTHROUGH, REPORT_VIEWER,
+    SUMMARIES,
+    OUTLINE,
+    HIERARCHY,
+    DOCUMENT,
+    EXPLORER,
+    SPLIT,
+    TREE,
+    DIFF,
+    TOPICS,
+    DEEP_TOPICS,
+    GROUPING,
+    CHARTS,
+    ERROR_HANDLING,
+    WORDS,
+    DIFF_OVERVIEW,
+    METRICS,
+    MOVES,
+    WALKTHROUGH,
+    REPORT_VIEWER,
 }
 
 /** Starts a missing file or directory summary in the review that owns a picker. */
@@ -118,7 +156,11 @@ internal class ContextSummaryActions(
 }
 
 /** A project file a picked text links to: [path] is project-relative, [lines] the 1-based range the link names, if any. */
-data class LinkedFile(val path: String, val absolutePath: String?, val lines: IntRange? = null)
+data class LinkedFile(
+    val path: String,
+    val absolutePath: String?,
+    val lines: IntRange? = null,
+)
 
 internal class ReportSelectionActions(
     val openChat: (String) -> Unit,
@@ -133,7 +175,10 @@ class ContextData {
     @Suppress("UNCHECKED_CAST")
     operator fun <T : Any> get(key: ContextKey<T>): T? = values[key] as T?
 
-    fun <T : Any> put(key: ContextKey<T>, value: T): ContextData = apply { values[key] = value }
+    fun <T : Any> put(
+        key: ContextKey<T>,
+        value: T,
+    ): ContextData = apply { values[key] = value }
 
     operator fun contains(key: ContextKey<*>) = key in values
 }
@@ -143,6 +188,7 @@ object ContextKeys {
     internal val SUMMARY_GENERATION = ContextKey<ContextSummaryActions>("summaryGeneration")
     internal val REPORT_SELECTION = ContextKey<ReportSelectionActions>("reportSelection")
     val REVIEW_FILE = ContextKey<ReviewFile>("reviewFile")
+
     /** The files a multi-file scope of linked targets covers, matched by [CodeContext.files]; actions open them all at once. */
     val LINKED_FILES = ContextKey<List<LinkedFile>>("linkedFiles")
     val OPEN_ON_DIFFS_WALL = ContextKey<(CodeContext) -> Unit>("openOnDiffsWall")
@@ -152,13 +198,16 @@ object ContextKeys {
     val VIRTUAL_FILE = ContextKey<VirtualFile>("virtualFile")
     val PSI_FILE = ContextKey<PsiFile>("psiFile")
     val EDITOR = ContextKey<Editor>("editor")
+
     /** The caret or click offset in [EDITOR]'s document. */
     val OFFSET = ContextKey<Int>("offset")
+
     /**
      * Opens the context's file in a host-managed canvas session, using host state such as the Diffs wall snapshot.
      * Review diff actions offer the canvas only when a host provides this.
      */
     val OPEN_ON_CANVAS = ContextKey<(CodeContext) -> Unit>("openOnCanvas")
+
     /** Walks through the picked part of a review's diff: what caused it and what it leads to. Diff review hosts provide it. */
     val WALK_SCOPE = ContextKey<(CodeContext) -> Unit>("walkScope")
 }

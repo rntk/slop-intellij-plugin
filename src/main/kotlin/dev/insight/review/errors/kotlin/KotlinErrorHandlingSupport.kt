@@ -38,64 +38,71 @@ class KotlinErrorHandlingSupport : ErrorHandlingLanguageSupport {
         if (file !is KtFile) return emptyList()
         val lines = LineMapper(file.text)
         val found = mutableListOf<ErrorHandlingRange>()
-        file.accept(object : PsiRecursiveElementWalkingVisitor() {
-            override fun visitElement(element: PsiElement) {
-                ProgressManager.checkCanceled()
-                when (element) {
-                    is KtTryExpression -> {
-                        found += errorRange(element, lines, ErrorHandlingKind.TRY_CATCH, "try / catch")
-                    }
-                    is KtThrowExpression -> {
-                        found += errorRange(element, lines, ErrorHandlingKind.THROW_RAISE, "throw")
-                    }
-                    is KtCallExpression -> inspectCall(element, lines, found)
-                    is KtIfExpression -> {
-                        if (!isElseIf(element)) {
-                            val label = if (element.`else` != null) "if / else" else "if"
-                            found += errorRange(element, lines, ErrorHandlingKind.CONDITION, label)
+        file.accept(
+            object : PsiRecursiveElementWalkingVisitor() {
+                override fun visitElement(element: PsiElement) {
+                    ProgressManager.checkCanceled()
+                    when (element) {
+                        is KtTryExpression -> {
+                            found += errorRange(element, lines, ErrorHandlingKind.TRY_CATCH, "try / catch")
+                        }
+                        is KtThrowExpression -> {
+                            found += errorRange(element, lines, ErrorHandlingKind.THROW_RAISE, "throw")
+                        }
+                        is KtCallExpression -> inspectCall(element, lines, found)
+                        is KtIfExpression -> {
+                            if (!isElseIf(element)) {
+                                val label = if (element.`else` != null) "if / else" else "if"
+                                found += errorRange(element, lines, ErrorHandlingKind.CONDITION, label)
+                            }
+                        }
+                        is KtWhenExpression -> {
+                            found += errorRange(element, lines, ErrorHandlingKind.SWITCH, "when")
+                        }
+                        is KtForExpression -> {
+                            found += errorRange(element, lines, ErrorHandlingKind.LOOP, "for")
+                        }
+                        is KtWhileExpression -> {
+                            found += errorRange(element, lines, ErrorHandlingKind.LOOP, "while")
+                        }
+                        is KtDoWhileExpression -> {
+                            found += errorRange(element, lines, ErrorHandlingKind.LOOP, "do-while")
+                        }
+                        is KtReturnExpression -> {
+                            val label = element.getLabelName()?.let { "return@$it" } ?: "return"
+                            found += errorRange(element, lines, ErrorHandlingKind.RETURN, label)
+                        }
+                        is KtBreakExpression -> {
+                            found += errorRange(element, lines, ErrorHandlingKind.JUMP, "break")
+                        }
+                        is KtContinueExpression -> {
+                            found += errorRange(element, lines, ErrorHandlingKind.JUMP, "continue")
+                        }
+                        is KtNamedFunction -> {
+                            if (element.hasModifier(KtTokens.SUSPEND_KEYWORD)) {
+                                found +=
+                                    errorRange(
+                                        element,
+                                        lines,
+                                        ErrorHandlingKind.ASYNC_AWAIT,
+                                        "suspend fun",
+                                        signatureRange(element),
+                                    )
+                            }
                         }
                     }
-                    is KtWhenExpression -> {
-                        found += errorRange(element, lines, ErrorHandlingKind.SWITCH, "when")
-                    }
-                    is KtForExpression -> {
-                        found += errorRange(element, lines, ErrorHandlingKind.LOOP, "for")
-                    }
-                    is KtWhileExpression -> {
-                        found += errorRange(element, lines, ErrorHandlingKind.LOOP, "while")
-                    }
-                    is KtDoWhileExpression -> {
-                        found += errorRange(element, lines, ErrorHandlingKind.LOOP, "do-while")
-                    }
-                    is KtReturnExpression -> {
-                        val label = element.getLabelName()?.let { "return@$it" } ?: "return"
-                        found += errorRange(element, lines, ErrorHandlingKind.RETURN, label)
-                    }
-                    is KtBreakExpression -> {
-                        found += errorRange(element, lines, ErrorHandlingKind.JUMP, "break")
-                    }
-                    is KtContinueExpression -> {
-                        found += errorRange(element, lines, ErrorHandlingKind.JUMP, "continue")
-                    }
-                    is KtNamedFunction -> {
-                        if (element.hasModifier(KtTokens.SUSPEND_KEYWORD)) {
-                            found += errorRange(
-                                element,
-                                lines,
-                                ErrorHandlingKind.ASYNC_AWAIT,
-                                "suspend fun",
-                                signatureRange(element),
-                            )
-                        }
-                    }
+                    super.visitElement(element)
                 }
-                super.visitElement(element)
-            }
-        })
+            },
+        )
         return found
     }
 
-    private fun inspectCall(call: KtCallExpression, lines: LineMapper, out: MutableList<ErrorHandlingRange>) {
+    private fun inspectCall(
+        call: KtCallExpression,
+        lines: LineMapper,
+        out: MutableList<ErrorHandlingRange>,
+    ) {
         val calleeName = (call.calleeExpression as? KtSimpleNameExpression)?.getReferencedName() ?: return
         val qualified = (call.parent as? KtQualifiedExpression)?.takeIf { it.selectorExpression === call }
         val receiverName = (qualified?.receiverExpression as? KtSimpleNameExpression)?.getReferencedName()
@@ -140,29 +147,32 @@ class KotlinErrorHandlingSupport : ErrorHandlingLanguageSupport {
     }
 
     companion object {
-        private val RESULT_METHODS = setOf(
-            "onFailure",
-            "recover",
-            "recoverCatching",
-            "getOrElse",
-            "getOrThrow",
-            "getOrNull",
-            "exceptionOrNull",
-        )
-        private val SPAWN_LOCK_CALLS = setOf(
-            "synchronized",
-            "launch",
-            "async",
-            "runBlocking",
-            "withContext",
-            "thread",
-        )
-        private val ASSERTION_CALLS = setOf(
-            "error",
-            "check",
-            "require",
-            "checkNotNull",
-            "requireNotNull",
-        )
+        private val RESULT_METHODS =
+            setOf(
+                "onFailure",
+                "recover",
+                "recoverCatching",
+                "getOrElse",
+                "getOrThrow",
+                "getOrNull",
+                "exceptionOrNull",
+            )
+        private val SPAWN_LOCK_CALLS =
+            setOf(
+                "synchronized",
+                "launch",
+                "async",
+                "runBlocking",
+                "withContext",
+                "thread",
+            )
+        private val ASSERTION_CALLS =
+            setOf(
+                "error",
+                "check",
+                "require",
+                "checkNotNull",
+                "requireNotNull",
+            )
     }
 }

@@ -56,88 +56,111 @@ internal class CanvasChatView(
     private val conversations = linkedMapOf<String, Pair<ChatSession, Disposable>>()
     private val chat: ChatSession get() = conversation(holder.activeChat)
     private var syncing = false
+
     /** One underlined chip per chat, like the Source and Diff tabs; the selected chat's chip also offers ×. */
-    private val tabs = JPanel(WrapLayout(FlowLayout.LEFT, JBUI.scale(10), 0)).apply {
-        isOpaque = false
-        name = "canvas-chat-tabs"
-    }
-    private val closeChat = canvasGlyphButton(host, "×", "Close the selected conversation and stop its reply", "canvas-close-chat") {
-        host.model.removeChat(cardId, holder.activeChatId)
-    }
-    private val transcript = ChatTranscriptPanel { scaled(8) }
-    private val transcriptScroll = object : JBScrollPane(transcript) {
-        override fun getPreferredSize(): Dimension {
-            if (width > 0) {
-                val innerW = maxOf(width - insets.left - insets.right, 0)
-                if (viewport.width != innerW) viewport.setSize(innerW, maxOf(viewport.height, 1))
-            }
-            val pref = transcript.preferredSize
-            val hBarH = if (!transcript.scrollableTracksViewportWidth) horizontalScrollBar.preferredSize.height else 0
-            return Dimension(
-                pref.width + insets.left + insets.right,
-                pref.height + hBarH + insets.top + insets.bottom,
-            )
+    private val tabs =
+        JPanel(WrapLayout(FlowLayout.LEFT, JBUI.scale(10), 0)).apply {
+            isOpaque = false
+            name = "canvas-chat-tabs"
         }
-    }.apply {
-        verticalScrollBarPolicy = JBScrollPane.VERTICAL_SCROLLBAR_NEVER
-        horizontalScrollBarPolicy = JBScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED
-        containWheel()
-        isOpaque = false
-        viewport.isOpaque = false
-        border = JBUI.Borders.empty()
-    }
-    private val busy = host.zoomFont(JLabel("Working…", AnimatedIcon.Default(), JLabel.LEFT).apply {
-        foreground = UIUtil.getContextHelpForeground()
-        isVisible = false
-    })
+    private val closeChat =
+        canvasGlyphButton(host, "×", "Close the selected conversation and stop its reply", "canvas-close-chat") {
+            host.model.removeChat(cardId, holder.activeChatId)
+        }
+    private val transcript = ChatTranscriptPanel { scaled(8) }
+    private val transcriptScroll =
+        object : JBScrollPane(transcript) {
+            override fun getPreferredSize(): Dimension {
+                if (width > 0) {
+                    val innerW = maxOf(width - insets.left - insets.right, 0)
+                    if (viewport.width != innerW) viewport.setSize(innerW, maxOf(viewport.height, 1))
+                }
+                val pref = transcript.preferredSize
+                val hBarH = if (!transcript.scrollableTracksViewportWidth) horizontalScrollBar.preferredSize.height else 0
+                return Dimension(
+                    pref.width + insets.left + insets.right,
+                    pref.height + hBarH + insets.top + insets.bottom,
+                )
+            }
+        }.apply {
+            verticalScrollBarPolicy = JBScrollPane.VERTICAL_SCROLLBAR_NEVER
+            horizontalScrollBarPolicy = JBScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED
+            containWheel()
+            isOpaque = false
+            viewport.isOpaque = false
+            border = JBUI.Borders.empty()
+        }
+    private val busy =
+        host.zoomFont(
+            JLabel("Working…", AnimatedIcon.Default(), JLabel.LEFT).apply {
+                foreground = UIUtil.getContextHelpForeground()
+                isVisible = false
+            },
+        )
 
     /** The body of the Chat section: the tabs, when there are several, then the selected tab's transcript. */
-    val history: JComponent = JPanel(StackLayout { scaled(6) }).apply {
-        isOpaque = false
-        add(tabs)
-        add(transcriptScroll)
-        add(busy)
-    }
-
-    val input = host.zoomFont(object : JBTextArea(initial.draft, 1, 0) {
-        // False while the superclass constructor sets the first font, before the placeholder exists.
-        private var built = true
-
-        // The placeholder follows the zoom with the text.
-        override fun setFont(font: Font?) {
-            super.setFont(font)
-            if (built && font != null) emptyText.setFont(font)
+    val history: JComponent =
+        JPanel(StackLayout { scaled(6) }).apply {
+            isOpaque = false
+            add(tabs)
+            add(transcriptScroll)
+            add(busy)
         }
-    }.apply {
-        lineWrap = true
-        wrapStyleWord = true
-        font = UIUtil.getLabelFont()
-        emptyText.text = placeholder
-        toolTipText = "Enter sends · Shift+Enter adds a line. ${CANVAS_WELCOME_TOOLS.trim()}"
-        border = BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(JBColor.border()), JBUI.Borders.empty(4, 6))
-    })
+
+    val input =
+        host.zoomFont(
+            object : JBTextArea(initial.draft, 1, 0) {
+                // False while the superclass constructor sets the first font, before the placeholder exists.
+                private var built = true
+
+                // The placeholder follows the zoom with the text.
+                override fun setFont(font: Font?) {
+                    super.setFont(font)
+                    if (built && font != null) emptyText.setFont(font)
+                }
+            }.apply {
+                lineWrap = true
+                wrapStyleWord = true
+                font = UIUtil.getLabelFont()
+                emptyText.text = placeholder
+                toolTipText = "Enter sends · Shift+Enter adds a line. ${CANVAS_WELCOME_TOOLS.trim()}"
+                border = BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(JBColor.border()), JBUI.Borders.empty(4, 6))
+            },
+        )
+
     /** Sends the draft, or stops the running reply. */
-    private val sendOrStop = host.zoomFont(ActionLink("Send") { if (chat.busy) chat.stop() else submit() }.apply {
-        name = "canvas-send"
-    })
+    private val sendOrStop =
+        host.zoomFont(
+            ActionLink("Send") { if (chat.busy) chat.stop() else submit() }.apply {
+                name = "canvas-send"
+            },
+        )
 
     /** The model the selected tab answers with; switching keeps the conversation. */
-    private val modelPicker = host.zoomFont(ChatModelPicker(host.project) { chat }.apply {
-        name = "canvas-chat-model"
-        horizontalAlignment = javax.swing.SwingConstants.LEFT
-        minimumSize = Dimension(0, preferredSize.height)
-    }, JBUI.Fonts.smallFont())
+    private val modelPicker =
+        host.zoomFont(
+            ChatModelPicker(host.project) { chat }.apply {
+                name = "canvas-chat-model"
+                horizontalAlignment = javax.swing.SwingConstants.LEFT
+                minimumSize = Dimension(0, preferredSize.height)
+            },
+            JBUI.Fonts.smallFont(),
+        )
 
     /** The input, with Send (Stop while a reply runs) beside it and the model below. */
-    val ask: JComponent = JPanel(BorderLayout(JBUI.scale(6), JBUI.scale(2))).apply {
-        isOpaque = false
-        add(input, BorderLayout.CENTER)
-        add(modelPicker, BorderLayout.SOUTH)
-        add(JPanel(BorderLayout()).apply {
+    val ask: JComponent =
+        JPanel(BorderLayout(JBUI.scale(6), JBUI.scale(2))).apply {
             isOpaque = false
-            add(sendOrStop, BorderLayout.SOUTH)
-        }, BorderLayout.EAST)
-    }
+            add(input, BorderLayout.CENTER)
+            add(modelPicker, BorderLayout.SOUTH)
+            add(
+                JPanel(BorderLayout()).apply {
+                    isOpaque = false
+                    add(sendOrStop, BorderLayout.SOUTH)
+                },
+                BorderLayout.EAST,
+            )
+        }
 
     init {
         section.body.let { it as JPanel }.add(history)
@@ -145,27 +168,39 @@ internal class CanvasChatView(
         input.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke("ENTER"), "canvas-send")
         input.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke("shift ENTER"), "insert-break")
         input.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke("ESCAPE"), "canvas-leave-input")
-        input.actionMap.put("canvas-send", object : AbstractAction() {
-            override fun actionPerformed(e: ActionEvent?) = submit()
-        })
-        input.actionMap.put("canvas-leave-input", object : AbstractAction() {
-            override fun actionPerformed(e: ActionEvent?) = host.focusCanvas()
-        })
-        input.document.addDocumentListener(object : DocumentListener {
-            override fun insertUpdate(e: DocumentEvent) = changed()
-            override fun removeUpdate(e: DocumentEvent) = changed()
-            override fun changedUpdate(e: DocumentEvent) = changed()
-            private var height = input.preferredSize.height
-            private fun changed() {
-                if (!syncing) host.model.setDraft(cardId, input.text, holder.activeChatId)
-                // Typing within a line keeps the size; lay out the canvas only when the input grows or shrinks.
-                val next = input.preferredSize.height
-                if (next != height) {
-                    height = next
-                    host.cardResized()
+        input.actionMap.put(
+            "canvas-send",
+            object : AbstractAction() {
+                override fun actionPerformed(e: ActionEvent?) = submit()
+            },
+        )
+        input.actionMap.put(
+            "canvas-leave-input",
+            object : AbstractAction() {
+                override fun actionPerformed(e: ActionEvent?) = host.focusCanvas()
+            },
+        )
+        input.document.addDocumentListener(
+            object : DocumentListener {
+                override fun insertUpdate(e: DocumentEvent) = changed()
+
+                override fun removeUpdate(e: DocumentEvent) = changed()
+
+                override fun changedUpdate(e: DocumentEvent) = changed()
+
+                private var height = input.preferredSize.height
+
+                private fun changed() {
+                    if (!syncing) host.model.setDraft(cardId, input.text, holder.activeChatId)
+                    // Typing within a line keeps the size; lay out the canvas only when the input grows or shrinks.
+                    val next = input.preferredSize.height
+                    if (next != height) {
+                        height = next
+                        host.cardResized()
+                    }
                 }
-            }
-        })
+            },
+        )
         sync()
     }
 
@@ -174,8 +209,10 @@ internal class CanvasChatView(
      * so nothing needs to be drawn again.
      */
     fun update(next: CanvasChatHolder): Boolean {
-        val draftOnly = holder.activeChatId == next.activeChatId && holder.chats.size == next.chats.size &&
-            holder.chats.zip(next.chats).all { (a, b) -> a.copy(draft = b.draft) == b }
+        val draftOnly =
+            holder.activeChatId == next.activeChatId &&
+                holder.chats.size == next.chats.size &&
+                holder.chats.zip(next.chats).all { (a, b) -> a.copy(draft = b.draft) == b }
         holder = next
         if (draftOnly) return false
         sync()
@@ -195,32 +232,48 @@ internal class CanvasChatView(
         send(text)
     }
 
-    private fun conversation(saved: CanvasChat): ChatSession = conversations.getOrPut(saved.id) {
-        val session = ChatSession(host.project, host.scope,
-            backendFactory = ChatBackendFactory { _ -> host.services.chatBackend(host.actions, cardId) },
-            welcome = welcome(), restored = saved.messages.toChatMessages())
-        session to session.subscribe {
-            host.model.setMessages(cardId, savedMessages(session.messages), saved.id)
-            if (holder.activeChatId == saved.id) render()
-        }
-    }.first
+    private fun conversation(saved: CanvasChat): ChatSession =
+        conversations
+            .getOrPut(saved.id) {
+                val session =
+                    ChatSession(
+                        host.project,
+                        host.scope,
+                        backendFactory = ChatBackendFactory { _ -> host.services.chatBackend(host.actions, cardId) },
+                        welcome = welcome(),
+                        restored = saved.messages.toChatMessages(),
+                    )
+                session to
+                    session.subscribe {
+                        host.model.setMessages(cardId, savedMessages(session.messages), saved.id)
+                        if (holder.activeChatId == saved.id) render()
+                    }
+            }.first
 
     private fun sync() {
         val removed = conversations.keys.filter { key -> holder.chats.none { it.id == key } }
-        removed.forEach { key -> conversations.remove(key)?.let { (session, subscription) ->
-            subscription.dispose()
-            session.discard()
-        } }
+        removed.forEach { key ->
+            conversations.remove(key)?.let { (session, subscription) ->
+                subscription.dispose()
+                session.discard()
+            }
+        }
         syncing = true
         try {
             tabs.removeAll()
             holder.chats.forEach { saved ->
                 val selected = saved.id == holder.activeChatId
-                tabs.add(host.zoomFont(JLabel(saved.title).apply {
-                    name = "canvas-chat-tab"
-                    foreground = if (selected) UIUtil.getLabelForeground() else UIUtil.getContextHelpForeground()
-                    border = if (selected) JBUI.Borders.customLineBottom(TAB_UNDERLINE) else JBUI.Borders.emptyBottom(1)
-                }, UIUtil.getLabelFont().deriveFont(Font.BOLD)).onLeftClick { if (!selected) host.model.selectChat(cardId, saved.id) })
+                tabs.add(
+                    host
+                        .zoomFont(
+                            JLabel(saved.title).apply {
+                                name = "canvas-chat-tab"
+                                foreground = if (selected) UIUtil.getLabelForeground() else UIUtil.getContextHelpForeground()
+                                border = if (selected) JBUI.Borders.customLineBottom(TAB_UNDERLINE) else JBUI.Borders.emptyBottom(1)
+                            },
+                            UIUtil.getLabelFont().deriveFont(Font.BOLD),
+                        ).onLeftClick { if (!selected) host.model.selectChat(cardId, saved.id) },
+                )
                 if (selected) tabs.add(closeChat)
             }
             tabs.isVisible = holder.chats.size > 1
@@ -236,47 +289,71 @@ internal class CanvasChatView(
         // The welcome notice repeats what the card shows; the input's placeholder and tooltip say it instead.
         val lines = canvasTranscript(chat.messages.drop(1))
         for (line in lines) {
-            transcript.add(when (line.kind) {
-                CanvasChatLineKind.TOOL -> host.zoomFont(JLabel("${line.label} · ${line.text}").apply {
-                    foreground = UIUtil.getContextHelpForeground()
-                    toolTipText = line.text
-                }, JBUI.Fonts.smallFont())
-                CanvasChatLineKind.NOTICE -> host.zoomFont(wrappedText(line.text).apply { foreground = UIUtil.getContextHelpForeground() })
-                CanvasChatLineKind.USER -> object : JPanel(StackLayout { scaled(2) }) {
-                    override fun paintComponent(g: Graphics) {
-                        super.paintComponent(g)
-                        val g2 = g.create() as Graphics2D
-                        try {
-                            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-                            val arc = scaled(8)
-                            g2.color = CHAT_USER_BUBBLE_BG
-                            g2.fillRoundRect(0, 0, width - 1, height - 1, arc, arc)
-                            g2.color = CHAT_USER_BUBBLE_BORDER
-                            g2.drawRoundRect(0, 0, width - 1, height - 1, arc, arc)
-                        } finally {
-                            g2.dispose()
+            transcript.add(
+                when (line.kind) {
+                    CanvasChatLineKind.TOOL ->
+                        host.zoomFont(
+                            JLabel("${line.label} · ${line.text}").apply {
+                                foreground = UIUtil.getContextHelpForeground()
+                                toolTipText = line.text
+                            },
+                            JBUI.Fonts.smallFont(),
+                        )
+                    CanvasChatLineKind.NOTICE ->
+                        host.zoomFont(
+                            wrappedText(line.text).apply { foreground = UIUtil.getContextHelpForeground() },
+                        )
+                    CanvasChatLineKind.USER ->
+                        object : JPanel(StackLayout { scaled(2) }) {
+                            override fun paintComponent(g: Graphics) {
+                                super.paintComponent(g)
+                                val g2 = g.create() as Graphics2D
+                                try {
+                                    g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+                                    val arc = scaled(8)
+                                    g2.color = CHAT_USER_BUBBLE_BG
+                                    g2.fillRoundRect(0, 0, width - 1, height - 1, arc, arc)
+                                    g2.color = CHAT_USER_BUBBLE_BORDER
+                                    g2.drawRoundRect(0, 0, width - 1, height - 1, arc, arc)
+                                } finally {
+                                    g2.dispose()
+                                }
+                            }
+                        }.apply {
+                            isOpaque = false
+                            border = pixelBorder(scaled(6), scaled(8), scaled(6), scaled(8))
+                            add(
+                                host.zoomFont(
+                                    JLabel(line.label).apply {
+                                        foreground = CHAT_USER_FG
+                                    },
+                                    JBUI.Fonts.smallFont().deriveFont(Font.BOLD),
+                                ),
+                            )
+                            add(host.linkedText(cardId).apply { markdown = line.text })
                         }
-                    }
-                }.apply {
-                    isOpaque = false
-                    border = pixelBorder(scaled(6), scaled(8), scaled(6), scaled(8))
-                    add(host.zoomFont(JLabel(line.label).apply {
-                        foreground = CHAT_USER_FG
-                    }, JBUI.Fonts.smallFont().deriveFont(Font.BOLD)))
-                    add(host.linkedText(cardId).apply { markdown = line.text })
-                }
-                else -> JPanel(StackLayout { scaled(2) }).apply {
-                    isOpaque = false
-                    add(JPanel(BorderLayout(scaled(4), 0)).apply {
-                        isOpaque = false
-                        add(host.zoomFont(JLabel(line.label).apply {
-                            foreground = UIUtil.getContextHelpForeground()
-                        }, JBUI.Fonts.smallFont().deriveFont(Font.BOLD)), BorderLayout.WEST)
-                        add(createCopyMessageButton(line.text, "canvas-chat"), BorderLayout.EAST)
-                    })
-                    add(host.linkedText(cardId).apply { markdown = line.text })
-                }
-            })
+                    else ->
+                        JPanel(StackLayout { scaled(2) }).apply {
+                            isOpaque = false
+                            add(
+                                JPanel(BorderLayout(scaled(4), 0)).apply {
+                                    isOpaque = false
+                                    add(
+                                        host.zoomFont(
+                                            JLabel(line.label).apply {
+                                                foreground = UIUtil.getContextHelpForeground()
+                                            },
+                                            JBUI.Fonts.smallFont().deriveFont(Font.BOLD),
+                                        ),
+                                        BorderLayout.WEST,
+                                    )
+                                    add(createCopyMessageButton(line.text, "canvas-chat"), BorderLayout.EAST)
+                                },
+                            )
+                            add(host.linkedText(cardId).apply { markdown = line.text })
+                        }
+                },
+            )
         }
         val count = lines.count { it.kind == CanvasChatLineKind.USER || it.kind == CanvasChatLineKind.ASSISTANT }
         section.title.text = if (count == 0) "Chat" else "Chat · $count ${if (count == 1) "message" else "messages"}"
@@ -310,17 +387,27 @@ internal class CanvasChatView(
 }
 
 /** A titled part of card [cardId] that folds with its toggle or title as saved in the model. */
-internal open class CanvasFoldSection(private val host: CanvasCardHost, private val cardId: String, val section: CardSection,
-    title: String, val body: JComponent) : JPanel(StackLayout { zoomScaled(4, host.zoom) }) {
+internal open class CanvasFoldSection(
+    private val host: CanvasCardHost,
+    private val cardId: String,
+    val section: CardSection,
+    title: String,
+    val body: JComponent,
+) : JPanel(StackLayout { zoomScaled(4, host.zoom) }) {
     private val toggle = canvasFoldToggle(host, cardId, section)
-    val title: JLabel = host.zoomFont(JLabel(title).apply { foreground = UIUtil.getContextHelpForeground() },
-        UIUtil.getLabelFont().deriveFont(Font.BOLD))
+    val title: JLabel =
+        host.zoomFont(
+            JLabel(title).apply { foreground = UIUtil.getContextHelpForeground() },
+            UIUtil.getLabelFont().deriveFont(Font.BOLD),
+        )
+
     /** The toggle and title, in one row. */
-    protected val header = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
-        isOpaque = false
-        add(toggle)
-        add(this@CanvasFoldSection.title.onLeftClick { titleClicked() })
-    }
+    protected val header =
+        JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
+            isOpaque = false
+            add(toggle)
+            add(this@CanvasFoldSection.title.onLeftClick { titleClicked() })
+        }
 
     init {
         isOpaque = false
@@ -348,12 +435,24 @@ internal open class CanvasFoldSection(private val host: CanvasCardHost, private 
  * becomes a tab beside a Diff tab and the section shows one of them at a time, so the card grows by only one. Clicking
  * the shown tab folds the section; clicking the other shows it, unfolded. The source is shown first.
  */
-internal class CanvasSourceSection(private val host: CanvasCardHost, private val cardId: String, title: String,
-    private var source: JComponent) : CanvasFoldSection(host, cardId, CardSection.SOURCE, title,
-        JPanel(BorderLayout()).apply { isOpaque = false }) {
-    val diffTab: JLabel = host.zoomFont(JLabel().apply { isVisible = false }, UIUtil.getLabelFont().deriveFont(Font.BOLD))
-        .onLeftClick { if (showsDiff) host.model.toggleFolded(cardId, section) else select(diff = true) }
+internal class CanvasSourceSection(
+    private val host: CanvasCardHost,
+    private val cardId: String,
+    title: String,
+    private var source: JComponent,
+) : CanvasFoldSection(
+        host,
+        cardId,
+        CardSection.SOURCE,
+        title,
+        JPanel(BorderLayout()).apply { isOpaque = false },
+    ) {
+    val diffTab: JLabel =
+        host
+            .zoomFont(JLabel().apply { isVisible = false }, UIUtil.getLabelFont().deriveFont(Font.BOLD))
+            .onLeftClick { if (showsDiff) host.model.toggleFolded(cardId, section) else select(diff = true) }
     private var diff: JComponent? = null
+
     /** Whether the Diff tab is shown rather than the source. */
     var showsDiff = false
         private set
@@ -364,7 +463,10 @@ internal class CanvasSourceSection(private val host: CanvasCardHost, private val
     }
 
     /** Offers [component] in a Diff tab titled [tabTitle]; null removes the tab and shows the source. */
-    fun setDiff(component: JComponent?, tabTitle: String) {
+    fun setDiff(
+        component: JComponent?,
+        tabTitle: String,
+    ) {
         diff = component
         diffTab.text = tabTitle
         if (component == null) showsDiff = false
@@ -372,7 +474,11 @@ internal class CanvasSourceSection(private val host: CanvasCardHost, private val
     }
 
     /** Shows [component] as the source from now on, with [diff] (titled [tabTitle]) in the Diff tab as [setDiff] does. */
-    fun setSource(component: JComponent, diff: JComponent?, tabTitle: String) {
+    fun setSource(
+        component: JComponent,
+        diff: JComponent?,
+        tabTitle: String,
+    ) {
         source = component
         setDiff(diff, tabTitle)
     }
@@ -411,11 +517,12 @@ internal class CanvasSourceSection(private val host: CanvasCardHost, private val
         diffTab.isVisible = tabbed
         listOf(title to !showsDiff, diffTab to showsDiff).forEach { (tab, selected) ->
             tab.foreground = if (tabbed && selected) UIUtil.getLabelForeground() else UIUtil.getContextHelpForeground()
-            tab.border = when {
-                !tabbed -> null
-                selected -> JBUI.Borders.customLineBottom(TAB_UNDERLINE)
-                else -> JBUI.Borders.emptyBottom(1)
-            }
+            tab.border =
+                when {
+                    !tabbed -> null
+                    selected -> JBUI.Borders.customLineBottom(TAB_UNDERLINE)
+                    else -> JBUI.Borders.emptyBottom(1)
+                }
         }
     }
 
@@ -425,10 +532,17 @@ internal class CanvasSourceSection(private val host: CanvasCardHost, private val
 }
 
 /** The ▾ toggle that folds [section] of card [cardId]. */
-internal fun canvasFoldToggle(host: CanvasCardHost, cardId: String, section: CardSection): JLabel =
-    host.zoomFont(JLabel(canvasFoldGlyph(true)).apply {
-        toolTipText = "Fold or unfold"
-        name = "canvas-fold-${section.name.lowercase()}"
-    }).onLeftClick { host.model.toggleFolded(cardId, section) }
+internal fun canvasFoldToggle(
+    host: CanvasCardHost,
+    cardId: String,
+    section: CardSection,
+): JLabel =
+    host
+        .zoomFont(
+            JLabel(canvasFoldGlyph(true)).apply {
+                toolTipText = "Fold or unfold"
+                name = "canvas-fold-${section.name.lowercase()}"
+            },
+        ).onLeftClick { host.model.toggleFolded(cardId, section) }
 
 internal fun canvasFoldGlyph(open: Boolean) = if (open) "▾" else "▸"

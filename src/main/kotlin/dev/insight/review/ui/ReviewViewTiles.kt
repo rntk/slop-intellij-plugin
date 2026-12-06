@@ -21,27 +21,35 @@ internal class ReviewViewOption(
 
 /** The tile that opens the Start page, where the tab's source is chosen. */
 internal const val SOURCE_TILE = "source"
+
 /** The tile that shows the tab's chat in the side panel. */
 internal const val CHAT_TILE = "chat"
 
 /** The stable id of the tile of the view on [key]'s page: "view-summaries", "view-words", … */
-internal fun viewTileId(key: CanvasTabKey): String = when (key) {
-    CanvasTabKey.Summaries -> "view-summaries"
-    CanvasTabKey.Hierarchy -> "view-hierarchy"
-    CanvasTabKey.Document -> "view-document"
-    CanvasTabKey.Charts -> "view-charts"
-    CanvasTabKey.ReportViewer -> "view-report-viewer"
-    CanvasTabKey.ErrorHandling -> "view-error-handling"
-    CanvasTabKey.Topics -> "view-topics"
-    CanvasTabKey.DeepTopics -> "view-deep-topics"
-    CanvasTabKey.Grouping -> "view-grouping"
-    CanvasTabKey.Wall -> "view-wall"
-    CanvasTabKey.Words -> "view-words"
-    CanvasTabKey.Semantic -> "view-metrics"
-    CanvasTabKey.Moves -> "view-moves"
-    CanvasTabKey.Walkthrough -> "view-walkthrough"
-    else -> "view-" + key.toString().lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
-}
+internal fun viewTileId(key: CanvasTabKey): String =
+    when (key) {
+        CanvasTabKey.Summaries -> "view-summaries"
+        CanvasTabKey.Hierarchy -> "view-hierarchy"
+        CanvasTabKey.Document -> "view-document"
+        CanvasTabKey.Charts -> "view-charts"
+        CanvasTabKey.ReportViewer -> "view-report-viewer"
+        CanvasTabKey.ErrorHandling -> "view-error-handling"
+        CanvasTabKey.Topics -> "view-topics"
+        CanvasTabKey.DeepTopics -> "view-deep-topics"
+        CanvasTabKey.Grouping -> "view-grouping"
+        CanvasTabKey.Wall -> "view-wall"
+        CanvasTabKey.Words -> "view-words"
+        CanvasTabKey.Semantic -> "view-metrics"
+        CanvasTabKey.Moves -> "view-moves"
+        CanvasTabKey.Walkthrough -> "view-walkthrough"
+        else ->
+            "view-" +
+                key
+                    .toString()
+                    .lowercase()
+                    .replace(Regex("[^a-z0-9]+"), "-")
+                    .trim('-')
+    }
 
 /*
  * The stats on the hub's tiles; see [ReviewTab.scheduleTileRefresh]. They are read on the EDT from values a review already
@@ -52,8 +60,11 @@ internal fun viewTileId(key: CanvasTabKey): String = when (key) {
 internal fun tileCount(value: Number): String = String.format(Locale.US, "%,d", value)
 
 /** [count] with [one] or [many] as its label. */
-internal fun countStat(count: Int, one: String, many: String = "${one}s"): ReviewTileStat =
-    ReviewTileStat(tileCount(count), if (count == 1) one else many)
+internal fun countStat(
+    count: Int,
+    one: String,
+    many: String = "${one}s",
+): ReviewTileStat = ReviewTileStat(tileCount(count), if (count == 1) one else many)
 
 /** "written / total" summary nodes; nothing while the tree has no nodes. */
 internal fun summaryStats(summaries: ReviewSummaries): List<ReviewTileStat> {
@@ -64,18 +75,32 @@ internal fun summaryStats(summaries: ReviewSummaries): List<ReviewTileStat> {
 }
 
 /** The distinct labels of [topics], called [label] ("topic" | "group"), and the files they classify; nothing before the first. */
-internal fun topicStats(topics: ReviewTopics, label: String): List<ReviewTileStat> {
+internal fun topicStats(
+    topics: ReviewTopics,
+    label: String,
+): List<ReviewTileStat> {
     if (topics.labels.isEmpty()) return emptyList()
     val classified = topics.labels.size
-    return listOf(countStat(topics.labels.values.distinct().size, label),
-        ReviewTileStat("${tileCount(classified)} / ${tileCount(topics.files.size)}", "files classified"))
+    return listOf(
+        countStat(
+            topics.labels.values
+                .distinct()
+                .size,
+            label,
+        ),
+        ReviewTileStat("${tileCount(classified)} / ${tileCount(topics.files.size)}", "files classified"),
+    )
 }
 
 /** The messages of a chat, and whether it is replying now; nothing for an empty, idle chat. */
-internal fun chatStats(messages: Int, busy: Boolean): List<ReviewTileStat> = buildList {
-    if (messages > 0) add(countStat(messages, "message"))
-    if (busy) add(ReviewTileStat("…", "replying"))
-}
+internal fun chatStats(
+    messages: Int,
+    busy: Boolean,
+): List<ReviewTileStat> =
+    buildList {
+        if (messages > 0) add(countStat(messages, "message"))
+        if (busy) add(ReviewTileStat("…", "replying"))
+    }
 
 /** How long a review tab waits after a change before it updates its tiles' stats, so a burst of changes updates them once. */
 internal const val TILE_REFRESH_MS = 200

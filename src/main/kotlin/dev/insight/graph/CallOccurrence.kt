@@ -1,6 +1,7 @@
 package dev.insight.graph
 
 enum class CallOperation { INVOKE, CALLABLE_REFERENCE }
+
 enum class ResolutionStatus { RESOLVED, AMBIGUOUS, UNRESOLVED }
 
 /** PSI-free source evidence. [targets] are candidates, never a claim about the concrete runtime implementation. */
@@ -31,22 +32,26 @@ data class CallOccurrence(
     /** With no [targets], declarations sharing the member name, project first; none is established as the callee. */
     val choices: List<Int> = emptyList(),
 ) {
-    val status: ResolutionStatus get() = when (targets.size) {
-        0 -> ResolutionStatus.UNRESOLVED
-        1 -> ResolutionStatus.RESOLVED
-        else -> ResolutionStatus.AMBIGUOUS
-    }
+    val status: ResolutionStatus get() =
+        when (targets.size) {
+            0 -> ResolutionStatus.UNRESOLVED
+            1 -> ResolutionStatus.RESOLVED
+            else -> ResolutionStatus.AMBIGUOUS
+        }
     val displayTargets: List<Int> get() = targets.ifEmpty { heldBy.ifEmpty { listOfNotNull(unresolvedTarget) } }
-    val explanation: String get() = if (byName && targets.isNotEmpty())
-        "The receiver's type is unknown; the IDE matched ${targets.size} declaration(s) by member name, as Go to Declaration does. " +
-            "The runtime target may differ."
-    else if (targets.isEmpty() && choices.isNotEmpty())
-        "The receiver's type is unknown and ${choices.size} declarations share this member name. Pick one to continue; the runtime target may be none of them."
-    else if (targets.isEmpty() && heldBy.isNotEmpty())
-        "Calls a callable value; the function it holds is assigned elsewhere. Follow the binding to see where it is set."
-    else when (status) {
-        ResolutionStatus.UNRESOLVED -> unresolvedReason ?: "Implementation unknown: the IDE did not provide a target declaration."
-        ResolutionStatus.AMBIGUOUS -> "The IDE returned ${targets.size} candidate declarations; runtime dispatch may vary."
-        ResolutionStatus.RESOLVED -> "The IDE resolved a target declaration; runtime dispatch may vary."
-    }
+    val explanation: String get() =
+        if (byName && targets.isNotEmpty()) {
+            "The receiver's type is unknown; the IDE matched ${targets.size} declaration(s) by member name, as Go to Declaration does. " +
+                "The runtime target may differ."
+        } else if (targets.isEmpty() && choices.isNotEmpty()) {
+            "The receiver's type is unknown and ${choices.size} declarations share this member name. Pick one to continue; the runtime target may be none of them."
+        } else if (targets.isEmpty() && heldBy.isNotEmpty()) {
+            "Calls a callable value; the function it holds is assigned elsewhere. Follow the binding to see where it is set."
+        } else {
+            when (status) {
+                ResolutionStatus.UNRESOLVED -> unresolvedReason ?: "Implementation unknown: the IDE did not provide a target declaration."
+                ResolutionStatus.AMBIGUOUS -> "The IDE returned ${targets.size} candidate declarations; runtime dispatch may vary."
+                ResolutionStatus.RESOLVED -> "The IDE resolved a target declaration; runtime dispatch may vary."
+            }
+        }
 }

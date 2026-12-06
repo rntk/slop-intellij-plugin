@@ -1,9 +1,11 @@
 package dev.insight.review.ui
 
-import com.intellij.openapi.editor.colors.EditorColorsManager
 import com.intellij.ide.ui.UISettings
+import com.intellij.openapi.editor.colors.EditorColorsManager
 import com.intellij.openapi.editor.colors.EditorFontType
 import com.intellij.openapi.project.Project
+import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.UIUtil
 import dev.insight.agent.SourceSide
 import dev.insight.diff.ReviewFile
 import dev.insight.review.ReviewCodeLocation
@@ -11,8 +13,6 @@ import dev.insight.review.ReviewCodeNavigation
 import dev.insight.review.ReviewSource
 import dev.insight.review.wall.WallSpan
 import dev.insight.review.wall.wallSegments
-import com.intellij.util.ui.JBUI
-import com.intellij.util.ui.UIUtil
 import java.awt.Dimension
 import java.awt.Font
 import java.awt.FontMetrics
@@ -45,20 +45,44 @@ internal class SourceTextView(
     private var numberWidth = 0
     private var styledFonts: Pair<Font, MutableMap<Int, Font>>? = null
     val lineCount: Int get() = lineStarts.size
+
     /** Syntax-highlighted spans per 0-based row (4-space tab-expanded columns), or null for plain text. */
     var syntaxSpans: List<List<WallSpan>>? = null
-        set(value) { if (field !== value) { field = value; repaint() } }
+        set(value) {
+            if (field !== value) {
+                field = value
+                repaint()
+            }
+        }
     var highlightedLines: Set<Int> = emptySet()
-        set(value) { if (field != value) { field = value; repaint() } }
+        set(value) {
+            if (field != value) {
+                field = value
+                repaint()
+            }
+        }
+
     /** Line ranges filled behind the text, such as the declarations of a hovered topic. */
     var bands: List<LineBand> = emptyList()
-        set(value) { if (field != value) { field = value; repaint() } }
+        set(value) {
+            if (field != value) {
+                field = value
+                repaint()
+            }
+        }
+
     /** Line ranges marked by a bar in the left padding, such as each classified declaration's extent. */
     var marks: List<LineBand> = emptyList()
-        set(value) { if (field != value) { field = value; repaint() } }
+        set(value) {
+            if (field != value) {
+                field = value
+                repaint()
+            }
+        }
 
     /** The top of [line]'s row, in this view's pixels; rows are [rowHeight] tall. */
     fun lineTop(line: Int): Int = pad + (line - firstLine) * lineHeight
+
     val rowHeight: Int get() = lineHeight
 
     init {
@@ -69,12 +93,20 @@ internal class SourceTextView(
         for (index in source.indices) if (source[index] == '\n' && line < count) lineStarts[line++] = index + 1
         refreshMetrics()
         if (hoverLine != null) {
-            val listener = object : MouseAdapter() {
-                override fun mouseEntered(e: MouseEvent) = update(e)
-                override fun mouseMoved(e: MouseEvent) = update(e)
-                override fun mouseExited(e: MouseEvent) { hoverLine.invoke(null) }
-                private fun update(e: MouseEvent) { hoverLine.invoke(lineAt(e.y)) }
-            }
+            val listener =
+                object : MouseAdapter() {
+                    override fun mouseEntered(e: MouseEvent) = update(e)
+
+                    override fun mouseMoved(e: MouseEvent) = update(e)
+
+                    override fun mouseExited(e: MouseEvent) {
+                        hoverLine.invoke(null)
+                    }
+
+                    private fun update(e: MouseEvent) {
+                        hoverLine.invoke(lineAt(e.y))
+                    }
+                }
             addMouseListener(listener)
             addMouseMotionListener(listener)
         }
@@ -106,7 +138,10 @@ internal class SourceTextView(
      * The lines whose width can be the widest: every line of a short file, else the [MEASURED_LINES] longest once tabs are
      * expanded. Editor fonts are monospaced, so measuring each line of a huge file would only repeat the character count.
      */
-    private fun measuredLines(source: String, count: Int): List<Int> {
+    private fun measuredLines(
+        source: String,
+        count: Int,
+    ): List<Int> {
         if (count <= MEASURED_LINES) return (0 until count).toList()
         val lengths = IntArray(count)
         for (index in 0 until count) {
@@ -119,10 +154,12 @@ internal class SourceTextView(
     }
 
     /** Snapshot line at this pixel, excluding the padding and empty rows. */
-    internal fun lineAt(y: Int): Int? =
-        if (y < pad || y >= pad + lineCount * lineHeight) null else firstLine + (y - pad) / lineHeight
+    internal fun lineAt(y: Int): Int? = if (y < pad || y >= pad + lineCount * lineHeight) null else firstLine + (y - pad) / lineHeight
 
-    fun enableNavigation(project: Project?, source: ReviewSource) {
+    fun enableNavigation(
+        project: Project?,
+        source: ReviewSource,
+    ) {
         enableNavigation(project, source.path, source.text, source.absolutePath)
     }
 
@@ -136,11 +173,15 @@ internal class SourceTextView(
     ) {
         ReviewCodeNavigation.install(this, project) { point ->
             val row = lineAt(point.y)
-            val column = row?.let {
-                ReviewCodeNavigation.columnAt(line(it - firstLine), point.x - numberWidth - 3 * pad, metrics::stringWidth)
+            val column =
+                row?.let {
+                    ReviewCodeNavigation.columnAt(line(it - firstLine), point.x - numberWidth - 3 * pad, metrics::stringWidth)
+                }
+            if (row == null || column == null || fullText == null) {
+                null
+            } else {
+                ReviewCodeLocation(path, fullText, row, column, absolutePath, side, reviewFile)
             }
-            if (row == null || column == null || fullText == null) null
-            else ReviewCodeLocation(path, fullText, row, column, absolutePath, side, reviewFile)
         }
     }
 
@@ -198,10 +239,18 @@ internal class SourceTextView(
                     drawHighlightedLine(g2, painted, textX.toFloat(), baseline.toFloat(), lineSpans)
                 }
             }
-        } finally { g2.dispose() }
+        } finally {
+            g2.dispose()
+        }
     }
 
-    private fun drawHighlightedLine(g2: Graphics2D, text: String, x: Float, baseline: Float, spans: List<WallSpan>) {
+    private fun drawHighlightedLine(
+        g2: Graphics2D,
+        text: String,
+        x: Float,
+        baseline: Float,
+        spans: List<WallSpan>,
+    ) {
         val base = g2.font
         val plainColor = scheme.defaultForeground
         val fonts = styledFonts?.takeIf { it.first == base }?.second ?: mutableMapOf<Int, Font>().also { styledFonts = base to it }
@@ -217,7 +266,10 @@ internal class SourceTextView(
     }
 
     /** Lines [lines] of a [SourceTextView] painted in [color]. */
-    data class LineBand(val lines: IntRange, val color: java.awt.Color)
+    data class LineBand(
+        val lines: IntRange,
+        val color: java.awt.Color,
+    )
 
     companion object {
         /** Lines measured for the view's width; a longer file measures only its longest lines. */

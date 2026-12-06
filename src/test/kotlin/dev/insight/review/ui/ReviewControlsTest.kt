@@ -2,8 +2,12 @@ package dev.insight.review.ui
 
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
-import java.awt.image.BufferedImage
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
 import java.awt.event.ItemEvent
+import java.awt.image.BufferedImage
 import javax.swing.JButton
 import javax.swing.JCheckBox
 import javax.swing.JComboBox
@@ -11,10 +15,6 @@ import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JScrollPane
 import javax.swing.plaf.basic.BasicComboPopup
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
-import org.junit.Test
 
 class ReviewControlsTest {
     private fun paint(component: JComponent) {
@@ -22,7 +22,11 @@ class ReviewControlsTest {
         component.doLayout()
         val image = BufferedImage(component.width.coerceAtLeast(1), component.height.coerceAtLeast(1), BufferedImage.TYPE_INT_ARGB)
         val g = image.createGraphics()
-        try { component.paint(g) } finally { g.dispose() }
+        try {
+            component.paint(g)
+        } finally {
+            g.dispose()
+        }
     }
 
     @Test
@@ -93,7 +97,11 @@ class ReviewControlsTest {
 
         val narrow = combo.preferredSize.width
         var rendered = 0
-        combo.renderer = javax.swing.ListCellRenderer { _, value, _, _, _ -> rendered++; JLabel("Option $value is long") }
+        combo.renderer =
+            javax.swing.ListCellRenderer { _, value, _, _, _ ->
+                rendered++
+                JLabel("Option $value is long")
+            }
         assertTrue(combo.preferredSize.width > narrow)
         paint(combo)
         assertTrue(rendered > 0)
@@ -135,9 +143,10 @@ class ReviewControlsTest {
     @Test
     fun `view selector exposes a named pill combo box`() {
         val picked = mutableListOf<String>()
-        val selector = viewSelector("words-view", listOf("ONE", "TWO"), "ONE", 4, JBUI.Fonts.smallFont(), { it.lowercase() }, { "tip $it" }) {
-            picked += it
-        }
+        val selector =
+            viewSelector("words-view", listOf("ONE", "TWO"), "ONE", 4, JBUI.Fonts.smallFont(), { it.lowercase() }, { "tip $it" }) {
+                picked += it
+            }
         val combo = (selector as java.awt.Container).components.filterIsInstance<JComboBox<*>>().single { it.name == "words-view" }
         assertTrue(combo is PillComboBox<*>)
         assertEquals("tip ONE", combo.toolTipText)

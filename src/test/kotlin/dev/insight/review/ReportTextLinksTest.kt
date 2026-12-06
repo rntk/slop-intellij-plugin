@@ -9,14 +9,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReportTextLinksTest {
-    private val index = ReportProjectIndex(
-        files = listOf("src/Foo.kt", "src/main/Worker.kt", "test/Worker.kt"),
-        reviewScopeFiles = setOf("src/Foo.kt"),
-    )
+    private val index =
+        ReportProjectIndex(
+            files = listOf("src/Foo.kt", "src/main/Worker.kt", "test/Worker.kt"),
+            reviewScopeFiles = setOf("src/Foo.kt"),
+        )
     private val symbols = SymbolNames.of(listOf("render", "scanSegment"))
 
-    private fun spans(text: String, defaultFile: String? = null) =
-        findReportTextLinks(text, index, symbols, defaultFile).map { text.substring(it.start, it.end) to it.link.kind }
+    private fun spans(
+        text: String,
+        defaultFile: String? = null,
+    ) = findReportTextLinks(text, index, symbols, defaultFile).map { text.substring(it.start, it.end) to it.link.kind }
 
     @Test
     fun `links are spans of the plain text itself`() {
@@ -65,7 +68,9 @@ class ReportTextLinksTest {
         assertEquals("src/main/Worker.kt", summaryPreferredFile(candidates, null, setOf("src/main/Worker.kt"), emptySet()))
         assertEquals("test/Worker.kt", summaryPreferredFile(candidates, null, emptySet(), setOf("test/Worker.kt")))
         assertNull(summaryPreferredFile(candidates, null, emptySet(), candidates.toSet()))
-        assertEquals(listOf("test/Worker.kt", "src/main/Worker.kt"),
-            summaryRankFiles(candidates, null, setOf("test/Worker.kt"), emptySet()))
+        assertEquals(
+            listOf("test/Worker.kt", "src/main/Worker.kt"),
+            summaryRankFiles(candidates, null, setOf("test/Worker.kt"), emptySet()),
+        )
     }
 }

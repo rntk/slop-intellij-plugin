@@ -1,12 +1,12 @@
 package dev.insight.review.ui
 
-import dev.insight.ui.keyboardReachable
-import dev.insight.ui.paintFocusRing
 import com.intellij.icons.AllIcons
 import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.ui.keyboardReachable
+import dev.insight.ui.paintFocusRing
 import java.awt.BasicStroke
 import java.awt.BorderLayout
 import java.awt.Color
@@ -31,13 +31,16 @@ import javax.swing.JToggleButton
 
 internal const val TREE_CONTROL_HEIGHT_DP = 24
 
-private fun withAlpha(color: Color, alpha: Int): Color =
-    Color(color.red, color.green, color.blue, alpha.coerceIn(0, 255))
+private fun withAlpha(
+    color: Color,
+    alpha: Int,
+): Color = Color(color.red, color.green, color.blue, alpha.coerceIn(0, 255))
 
-private fun configurePillGraphics(g: Graphics): Graphics2D = (g.create() as Graphics2D).apply {
-    setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-    setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
-}
+private fun configurePillGraphics(g: Graphics): Graphics2D =
+    (g.create() as Graphics2D).apply {
+        setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+        setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
+    }
 
 /**
  * Compact rounded pill toggle for Tree board layers (`Preview`, `Summary card`, `Inline`, `Topics`).
@@ -72,17 +75,19 @@ internal class PillToggleButton(
         iconTextGap = JBUI.scale(4)
         border = JBUI.Borders.empty(0, 9)
         cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-        addMouseListener(object : MouseAdapter() {
-            override fun mouseEntered(e: MouseEvent) {
-                hovered = true
-                repaint()
-            }
+        addMouseListener(
+            object : MouseAdapter() {
+                override fun mouseEntered(e: MouseEvent) {
+                    hovered = true
+                    repaint()
+                }
 
-            override fun mouseExited(e: MouseEvent) {
-                hovered = false
-                repaint()
-            }
-        })
+                override fun mouseExited(e: MouseEvent) {
+                    hovered = false
+                    repaint()
+                }
+            },
+        )
     }
 
     override fun getPreferredSize(): Dimension {
@@ -155,20 +160,23 @@ internal class ToolbarIconButton(
         border = JBUI.Borders.empty(0, 4)
         cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
         addActionListener { onClick() }
-        addMouseListener(object : MouseAdapter() {
-            override fun mouseEntered(e: MouseEvent) {
-                hovered = true
-                repaint()
-            }
+        addMouseListener(
+            object : MouseAdapter() {
+                override fun mouseEntered(e: MouseEvent) {
+                    hovered = true
+                    repaint()
+                }
 
-            override fun mouseExited(e: MouseEvent) {
-                hovered = false
-                repaint()
-            }
-        })
+                override fun mouseExited(e: MouseEvent) {
+                    hovered = false
+                    repaint()
+                }
+            },
+        )
     }
 
     override fun getPreferredSize(): Dimension = Dimension(JBUI.scale(TREE_CONTROL_HEIGHT_DP), JBUI.scale(TREE_CONTROL_HEIGHT_DP))
+
     override fun getMinimumSize(): Dimension = preferredSize
 
     override fun paintComponent(g: Graphics) {
@@ -177,8 +185,12 @@ internal class ToolbarIconButton(
             try {
                 val arc = JBUI.scale(8).toDouble()
                 val rect = RoundRectangle2D.Double(1.0, 1.0, width - 2.0, height - 2.0, arc, arc)
-                g2.color = if (model.isPressed) JBUI.CurrentTheme.ActionButton.pressedBackground()
-                else JBUI.CurrentTheme.ActionButton.hoverBackground()
+                g2.color =
+                    if (model.isPressed) {
+                        JBUI.CurrentTheme.ActionButton.pressedBackground()
+                    } else {
+                        JBUI.CurrentTheme.ActionButton.hoverBackground()
+                    }
                 g2.fill(rect)
             } finally {
                 g2.dispose()
@@ -222,16 +234,17 @@ internal class SegmentedPillControl<T>(
         isOpaque = false
         border = JBUI.Borders.empty(2)
         for (item in items) {
-            val btn = SegmentButton(item).apply {
-                addActionListener {
-                    if (selected != item.value) {
-                        selected = item.value
-                        onSelect(item.value)
-                    } else {
-                        isSelected = true
+            val btn =
+                SegmentButton(item).apply {
+                    addActionListener {
+                        if (selected != item.value) {
+                            selected = item.value
+                            onSelect(item.value)
+                        } else {
+                            isSelected = true
+                        }
                     }
                 }
-            }
             buttons[item.value] = btn
             add(btn)
         }
@@ -269,7 +282,9 @@ internal class SegmentedPillControl<T>(
         super.paintComponent(g)
     }
 
-    private inner class SegmentButton(segment: Segment<T>) : JToggleButton(segment.label) {
+    private inner class SegmentButton(
+        segment: Segment<T>,
+    ) : JToggleButton(segment.label) {
         private var hovered = false
 
         init {
@@ -282,17 +297,19 @@ internal class SegmentedPillControl<T>(
             isBorderPainted = false
             border = JBUI.Borders.empty(0, 8)
             cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-            addMouseListener(object : MouseAdapter() {
-                override fun mouseEntered(e: MouseEvent) {
-                    hovered = true
-                    repaint()
-                }
+            addMouseListener(
+                object : MouseAdapter() {
+                    override fun mouseEntered(e: MouseEvent) {
+                        hovered = true
+                        repaint()
+                    }
 
-                override fun mouseExited(e: MouseEvent) {
-                    hovered = false
-                    repaint()
-                }
-            })
+                    override fun mouseExited(e: MouseEvent) {
+                        hovered = false
+                        repaint()
+                    }
+                },
+            )
         }
 
         override fun getPreferredSize(): Dimension {
@@ -337,6 +354,7 @@ internal class SegmentedPillControl<T>(
 /** Subtle vertical hairline separating control clusters in the Tree toolbar or HUDs. */
 internal class ToolbarDivider : JComponent() {
     override fun getPreferredSize(): Dimension = Dimension(JBUI.scale(9), JBUI.scale(TREE_CONTROL_HEIGHT_DP))
+
     override fun getMinimumSize(): Dimension = preferredSize
 
     override fun paintComponent(g: Graphics) {
@@ -364,14 +382,20 @@ internal open class FloatingCanvasHud(
     init {
         isOpaque = false
         border = JBUI.Borders.empty(3, 6)
-        val blocker = object : MouseAdapter() {
-            override fun mousePressed(e: MouseEvent) = e.consume()
-            override fun mouseReleased(e: MouseEvent) = e.consume()
-            override fun mouseClicked(e: MouseEvent) = e.consume()
-            override fun mouseMoved(e: MouseEvent) = e.consume()
-            override fun mouseDragged(e: MouseEvent) = e.consume()
-            override fun mouseWheelMoved(e: MouseWheelEvent) = e.consume()
-        }
+        val blocker =
+            object : MouseAdapter() {
+                override fun mousePressed(e: MouseEvent) = e.consume()
+
+                override fun mouseReleased(e: MouseEvent) = e.consume()
+
+                override fun mouseClicked(e: MouseEvent) = e.consume()
+
+                override fun mouseMoved(e: MouseEvent) = e.consume()
+
+                override fun mouseDragged(e: MouseEvent) = e.consume()
+
+                override fun mouseWheelMoved(e: MouseWheelEvent) = e.consume()
+            }
         addMouseListener(blocker)
         addMouseMotionListener(blocker)
         addMouseWheelListener(blocker)
@@ -405,25 +429,27 @@ internal class FocusModeChip(
     exitButton: JButton,
     private val accentProvider: () -> Color = { JBUI.CurrentTheme.Focus.focusColor() },
 ) : FloatingCanvasHud(
-    layout = BorderLayout(JBUI.scale(6), 0),
-    bgProvider = { defaultBg },
-    borderProvider = { withAlpha(accentProvider(), 150) },
-) {
-    private val textLabel = JLabel().apply {
-        font = JBFont.small().asBold()
-        foreground = UIUtil.getLabelForeground()
-    }
+        layout = BorderLayout(JBUI.scale(6), 0),
+        bgProvider = { defaultBg },
+        borderProvider = { withAlpha(accentProvider(), 150) },
+    ) {
+    private val textLabel =
+        JLabel().apply {
+            font = JBFont.small().asBold()
+            foreground = UIUtil.getLabelForeground()
+        }
 
     init {
         isVisible = false
         border = JBUI.Borders.empty(3, 8, 3, 6)
         add(JLabel(AllIcons.General.Filter), BorderLayout.WEST)
         add(textLabel, BorderLayout.CENTER)
-        val trailing = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
-            isOpaque = false
-            add(ToolbarDivider())
-            add(exitButton)
-        }
+        val trailing =
+            JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
+                isOpaque = false
+                add(ToolbarDivider())
+                add(exitButton)
+            }
         add(trailing, BorderLayout.EAST)
     }
 

@@ -39,8 +39,11 @@ fun parseDocClaims(markdown: String): List<DocClaim> = DocParser(markdown.lines(
  * start a sentence (a capital, digit, link, code span, quote or bracket) follow. Backtick spans and Markdown link targets are
  * opaque, and abbreviations such as "e.g." or "U.S." and dots inside file names never end a sentence.
  */
-fun splitSentences(text: String): List<String> = sentenceSpans(text).map { text.substring(it.first, it.last + 1).trim() }
-    .filter { s -> s.any { it.isLetterOrDigit() } }.map { it.replace(WS, " ") }
+fun splitSentences(text: String): List<String> =
+    sentenceSpans(text)
+        .map { text.substring(it.first, it.last + 1).trim() }
+        .filter { s -> s.any { it.isLetterOrDigit() } }
+        .map { it.replace(WS, " ") }
 
 private val WS = Regex("\\s+")
 
@@ -78,7 +81,12 @@ private const val CLOSERS = ")]\"'*_”’"
 private val ABBREVIATIONS = setOf("vs", "cf", "viz", "approx", "incl", "resp", "fig", "mr", "mrs", "ms", "dr", "st", "eg", "ie")
 private val DOTTED_INITIALS = Regex("^\\p{L}(\\.\\p{L})+$")
 
-private fun endsSentence(text: String, dot: Int, after: Int, atEnd: Boolean): Boolean {
+private fun endsSentence(
+    text: String,
+    dot: Int,
+    after: Int,
+    atEnd: Boolean,
+): Boolean {
     if (text[dot] == '.' && !(dot + 1 < text.length && text[dot + 1] in "!?.")) {
         var s = dot
         while (s > 0 && !text[s - 1].isWhitespace() && text[s - 1] !in "([\"") s--
@@ -109,22 +117,46 @@ private fun opaqueMask(text: String): BooleanArray {
                 if (text[j] == '`') {
                     var r = 1
                     while (j + r < n && text[j + r] == '`') r++
-                    if (r == run) { close = j + r; break }
+                    if (r == run) {
+                        close = j + r
+                        break
+                    }
                     j += r
-                } else j++
+                } else {
+                    j++
+                }
             }
-            if (close > 0) { for (m in i until close) mask[m] = true; i = close } else i += run
+            if (close > 0) {
+                for (m in i until close) mask[m] = true
+                i = close
+            } else {
+                i += run
+            }
         } else if (c == ']' && i + 1 < n && text[i + 1] == '(') {
             var depth = 0
             var j = i + 1
             var close = -1
             while (j < n) {
-                if (text[j] == '(') depth++
-                else if (text[j] == ')') { depth--; if (depth == 0) { close = j; break } }
+                if (text[j] == '(') {
+                    depth++
+                } else if (text[j] == ')') {
+                    depth--
+                    if (depth == 0) {
+                        close = j
+                        break
+                    }
+                }
                 j++
             }
-            if (close > 0) { for (m in i..close) mask[m] = true; i = close + 1 } else i++
-        } else i++
+            if (close > 0) {
+                for (m in i..close) mask[m] = true
+                i = close + 1
+            } else {
+                i++
+            }
+        } else {
+            i++
+        }
     }
     return mask
 }
@@ -136,7 +168,9 @@ private val FENCE = Regex("^\\s{0,3}(`{3,}|~{3,})")
 private val QUOTE = Regex("^\\s*>+\\s?")
 private val ENTRY_LEAD = Regex("(?i)^\\**entry points?\\b.*:\\**$")
 
-private class DocParser(private val lines: List<String>) {
+private class DocParser(
+    private val lines: List<String>,
+) {
     private val claims = mutableListOf<DocClaim>()
     private var section: String? = null
     private var entryMode = false
@@ -150,11 +184,27 @@ private class DocParser(private val lines: List<String>) {
             val no = index + 1
             var line = raw.trimEnd('\r')
             fence?.let { open ->
-                if (FENCE.find(line)?.groupValues?.get(1)?.let { it[0] == open[0] && it.length >= open.length } == true) fence = null
+                if (FENCE
+                        .find(line)
+                        ?.groupValues
+                        ?.get(1)
+                        ?.let { it[0] == open[0] && it.length >= open.length } == true
+                ) {
+                    fence = null
+                }
                 return@forEachIndexed
             }
-            if (!inComment) FENCE.find(line)?.let { flush(); fence = it.groupValues[1]; return@forEachIndexed }
-            if (!inComment && line.isBlank()) { flush(); return@forEachIndexed }
+            if (!inComment) {
+                FENCE.find(line)?.let {
+                    flush()
+                    fence = it.groupValues[1]
+                    return@forEachIndexed
+                }
+            }
+            if (!inComment && line.isBlank()) {
+                flush()
+                return@forEachIndexed
+            }
             // Remove comments while retaining surrounding prose and its source line.
             val visible = StringBuilder()
             var i = 0
@@ -173,7 +223,11 @@ private class DocParser(private val lines: List<String>) {
                     var end = i + 1
                     while (end < line.length && line[end] == '`') end++
                     val count = end - i
-                    if (codeTicks == 0) codeTicks = count else if (codeTicks == count) codeTicks = 0
+                    if (codeTicks == 0) {
+                        codeTicks = count
+                    } else if (codeTicks == count) {
+                        codeTicks = 0
+                    }
                     visible.append(line, i, end)
                     i = end
                 } else {
@@ -189,8 +243,14 @@ private class DocParser(private val lines: List<String>) {
                 entryMode = title.contains("entry point", ignoreCase = true)
                 return@forEachIndexed
             }
-            if (RULE.matches(line)) { flush(); return@forEachIndexed }
-            if (line.trimStart().startsWith("|")) { flush(); return@forEachIndexed }
+            if (RULE.matches(line)) {
+                flush()
+                return@forEachIndexed
+            }
+            if (line.trimStart().startsWith("|")) {
+                flush()
+                return@forEachIndexed
+            }
             line = line.replace(QUOTE, "")
             val item = LIST_ITEM.find(line)
             if (item != null) {
@@ -215,7 +275,10 @@ private class DocParser(private val lines: List<String>) {
         if (pieces.isEmpty()) return
         val text = pieces.joinToString(" ") { it.second }
         if (!isItem) {
-            if (ENTRY_LEAD.matches(text.trim())) { entryMode = true; return }
+            if (ENTRY_LEAD.matches(text.trim())) {
+                entryMode = true
+                return
+            }
             entryMode = false
         }
         if (isItem && entryMode) {
@@ -224,7 +287,11 @@ private class DocParser(private val lines: List<String>) {
         }
         val offsets = IntArray(pieces.size)
         var at = 0
-        pieces.forEachIndexed { i, p -> offsets[i] = at; at += p.second.length + 1 }
+        pieces.forEachIndexed { i, p ->
+            offsets[i] = at
+            at += p.second.length + 1
+        }
+
         fun lineAt(offset: Int): Int {
             var idx = 0
             for (i in pieces.indices) if (offsets[i] <= offset) idx = i

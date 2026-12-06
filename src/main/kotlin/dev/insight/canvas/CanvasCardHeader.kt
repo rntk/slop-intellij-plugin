@@ -22,25 +22,38 @@ internal data class CanvasCardAction(
 )
 
 /** The ⋯ menu of [actions], also shown on right-click. */
-internal fun canvasActionMenu(actions: List<CanvasCardAction>): JPopupMenu = JPopupMenu().apply {
-    actions.forEachIndexed { index, action ->
-        if (action.separated && index > 0) addSeparator()
-        add(JMenuItem(action.label).apply {
-            name = action.name
-            toolTipText = action.tooltip
-            isEnabled = action.enabled
-            addActionListener { action.run() }
-        })
+internal fun canvasActionMenu(actions: List<CanvasCardAction>): JPopupMenu =
+    JPopupMenu().apply {
+        actions.forEachIndexed { index, action ->
+            if (action.separated && index > 0) addSeparator()
+            add(
+                JMenuItem(action.label).apply {
+                    name = action.name
+                    toolTipText = action.tooltip
+                    isEnabled = action.enabled
+                    addActionListener { action.run() }
+                },
+            )
+        }
     }
-}
 
 /** A glyph button that scales with the surrounding text. */
-internal fun canvasGlyphButton(host: CanvasCardHost, glyph: String, tooltip: String, name: String, action: (JComponent) -> Unit): JLabel =
-    host.zoomFont(JLabel(glyph).apply {
-        this.name = name
-        toolTipText = tooltip
-        foreground = UIUtil.getContextHelpForeground()
-    }, UIUtil.getLabelFont().deriveFont(Font.BOLD)).let { label -> label.onLeftClick { action(label) } }
+internal fun canvasGlyphButton(
+    host: CanvasCardHost,
+    glyph: String,
+    tooltip: String,
+    name: String,
+    action: (JComponent) -> Unit,
+): JLabel =
+    host
+        .zoomFont(
+            JLabel(glyph).apply {
+                this.name = name
+                toolTipText = tooltip
+                foreground = UIUtil.getContextHelpForeground()
+            },
+            UIUtil.getLabelFont().deriveFont(Font.BOLD),
+        ).let { label -> label.onLeftClick { action(label) } }
 
 /**
  * Card header with a meta toggle, [title], optional [badge], action menu and optional close button.
@@ -62,21 +75,30 @@ internal class CanvasCardHeader(
     init {
         isOpaque = false
         add(metaToggle, BorderLayout.WEST)
-        add(JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
-            isOpaque = false
-            add(title, BorderLayout.CENTER)
-            badge?.let { add(it, BorderLayout.EAST) }
-        }, BorderLayout.CENTER)
-        add(JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(6), 0)).apply {
-            isOpaque = false
-            add(menuButton)
-            closeButton?.let(::add)
-        }, BorderLayout.EAST)
+        add(
+            JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
+                isOpaque = false
+                add(title, BorderLayout.CENTER)
+                badge?.let { add(it, BorderLayout.EAST) }
+            },
+            BorderLayout.CENTER,
+        )
+        add(
+            JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(6), 0)).apply {
+                isOpaque = false
+                add(menuButton)
+                closeButton?.let(::add)
+            },
+            BorderLayout.EAST,
+        )
     }
 
     /** The menu's current entries. */
     fun menuActions(): List<CanvasCardAction> = actions()
 
-    fun showMenu(invoker: JComponent = menuButton, x: Int = 0, y: Int = invoker.height) =
-        canvasActionMenu(actions()).show(invoker, x, y)
+    fun showMenu(
+        invoker: JComponent = menuButton,
+        x: Int = 0,
+        y: Int = invoker.height,
+    ) = canvasActionMenu(actions()).show(invoker, x, y)
 }

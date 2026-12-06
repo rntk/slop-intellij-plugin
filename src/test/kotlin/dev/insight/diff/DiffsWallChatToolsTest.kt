@@ -12,12 +12,27 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DiffsWallChatToolsTest {
-    private val a = ReviewFile("src/a.kt", "/p/src/a.kt", null, "modified",
-        "@@ -1,3 +1,3 @@ class A\n fun keep() = loadUser()\n-fun old() = loadUser(1)\n+fun new() = loadUser(2)\n", "a",
-        before = "fun keep() = loadUser()\nfun old() = loadUser(1)\nfun tail() = 0\n",
-        after = "fun keep() = loadUser()\nfun new() = loadUser(2)\nfun tail() = 0\n")
-    private val b = ReviewFile("src/b.kt", "/p/src/b.kt", null, "added", "@@ -0,0 +1,2 @@\n+val user = loadUser()\n+    indented()\n", "b",
-        after = "val user = loadUser()\n    indented()\n")
+    private val a =
+        ReviewFile(
+            "src/a.kt",
+            "/p/src/a.kt",
+            null,
+            "modified",
+            "@@ -1,3 +1,3 @@ class A\n fun keep() = loadUser()\n-fun old() = loadUser(1)\n+fun new() = loadUser(2)\n",
+            "a",
+            before = "fun keep() = loadUser()\nfun old() = loadUser(1)\nfun tail() = 0\n",
+            after = "fun keep() = loadUser()\nfun new() = loadUser(2)\nfun tail() = 0\n",
+        )
+    private val b =
+        ReviewFile(
+            "src/b.kt",
+            "/p/src/b.kt",
+            null,
+            "added",
+            "@@ -0,0 +1,2 @@\n+val user = loadUser()\n+    indented()\n",
+            "b",
+            after = "val user = loadUser()\n    indented()\n",
+        )
 
     private fun json(text: String): JsonObject = JsonParser.parseString(text).asJsonObject
 
@@ -38,14 +53,19 @@ class DiffsWallChatToolsTest {
 
     @Test
     fun searchFiltersByLineKindPathAndRegexAndPages() {
-        assertEquals(listOf("added"), json(diffSearchResult(listOf(a, b), DiffSearch("loadUser", paths = listOf("src/a.kt"), lines = DiffSearchLines.ADDED)))
-            .getAsJsonArray("matches").map { it.asJsonObject["kind"].asString })
+        assertEquals(
+            listOf("added"),
+            json(diffSearchResult(listOf(a, b), DiffSearch("loadUser", paths = listOf("src/a.kt"), lines = DiffSearchLines.ADDED)))
+                .getAsJsonArray("matches")
+                .map { it.asJsonObject["kind"].asString },
+        )
         assertEquals(2, json(diffSearchResult(listOf(a), DiffSearch("loadUser\\(\\d\\)", regex = true)))["total_matches"].asInt)
         // Markers and hunk headers are not file text.
         assertEquals(0, json(diffSearchResult(listOf(a), DiffSearch("+fun")))["total_matches"].asInt)
         assertEquals(0, json(diffSearchResult(listOf(a), DiffSearch("class A")))["total_matches"].asInt)
 
-        val many = ReviewFile("m.kt", "/m.kt", null, "modified", "@@ -0,0 +1,120 @@\n" + (1..120).joinToString("\n") { "+hit $it" } + "\n", "m")
+        val many =
+            ReviewFile("m.kt", "/m.kt", null, "modified", "@@ -0,0 +1,120 @@\n" + (1..120).joinToString("\n") { "+hit $it" } + "\n", "m")
         val first = json(diffSearchResult(listOf(many), DiffSearch("hit")))
         assertEquals(SEARCH_PAGE, first.getAsJsonArray("matches").size())
         val next = first["next_offset"].asInt
@@ -102,24 +122,53 @@ class DiffsWallChatToolsTest {
     }
 
     @Test
-    fun toolsReadAndSearchTheChangeButLeaveTheCanvasAlone() = runBlockingWithTimeout {
-        val searched = mutableListOf<DiffSearch>()
-        val context = object : DiffReviewContext {
-            override suspend fun state(offset: Int, patchBudget: Int) = "{}"
-            override suspend fun read(paths: List<String>, offset: Int) = "{}"
-            override suspend fun searchDiffs(search: DiffSearch): String { searched += search; return "{}" }
-            override suspend fun readSource(path: String, side: SourceSide, start: Int, end: Int?) = "$path $side $start $end"
-            override suspend fun addNotes(notes: List<dev.insight.review.ReviewNote>) = error("not offered")
-            override suspend fun showSource(range: dev.insight.review.ReviewSourceRange) = error("not offered")
+    fun toolsReadAndSearchTheChangeButLeaveTheCanvasAlone() =
+        runBlockingWithTimeout {
+            val searched = mutableListOf<DiffSearch>()
+            val context =
+                object : DiffReviewContext {
+                    override suspend fun state(
+                        offset: Int,
+                        patchBudget: Int,
+                    ) = "{}"
+
+                    override suspend fun read(
+                        paths: List<String>,
+                        offset: Int,
+                    ) = "{}"
+
+                    override suspend fun searchDiffs(search: DiffSearch): String {
+                        searched += search
+                        return "{}"
+                    }
+
+                    override suspend fun readSource(
+                        path: String,
+                        side: SourceSide,
+                        start: Int,
+                        end: Int?,
+                    ) = "$path $side $start $end"
+
+                    override suspend fun addNotes(notes: List<dev.insight.review.ReviewNote>) = error("not offered")
+
+                    override suspend fun showSource(range: dev.insight.review.ReviewSourceRange) = error("not offered")
+                }
+            val tools = wallChatTools(context).associateBy { it.definition.name }
+            assertEquals(
+                setOf("point_to_code", "get_current_diff", "read_diff_files", "search_diff", "read_diff_source", "get_change_summaries"),
+                tools.keys,
+            )
+            tools.getValue("search_diff").call(json("""{"query":"user","lines":"removed","paths":["src/a.kt"]}"""))
+            assertEquals(DiffSearch("user", paths = listOf("src/a.kt"), lines = DiffSearchLines.REMOVED), searched.single())
+            assertEquals(
+                "src/a.kt BEFORE 4 null",
+                tools.getValue("read_diff_source").call(json("""{"path":"src/a.kt","side":"before","start_line":4}""")),
+            )
+            assertThrows(ToolInputException::class.java) {
+                runBlockingWithTimeout { tools.getValue("search_diff").call(json("""{"query":"x","lines":"some"}""")) }
+            }
+            Unit
         }
-        val tools = wallChatTools(context).associateBy { it.definition.name }
-        assertEquals(setOf("point_to_code", "get_current_diff", "read_diff_files", "search_diff", "read_diff_source", "get_change_summaries"), tools.keys)
-        tools.getValue("search_diff").call(json("""{"query":"user","lines":"removed","paths":["src/a.kt"]}"""))
-        assertEquals(DiffSearch("user", paths = listOf("src/a.kt"), lines = DiffSearchLines.REMOVED), searched.single())
-        assertEquals("src/a.kt BEFORE 4 null", tools.getValue("read_diff_source").call(json("""{"path":"src/a.kt","side":"before","start_line":4}""")))
-        assertThrows(ToolInputException::class.java) { runBlockingWithTimeout { tools.getValue("search_diff").call(json("""{"query":"x","lines":"some"}""")) } }
-        Unit
-    }
 
     @Test
     fun theWallsOwnChatPinsEveryDiffWithinItsBudget() {

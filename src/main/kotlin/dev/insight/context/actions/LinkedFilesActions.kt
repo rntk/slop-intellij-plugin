@@ -2,7 +2,6 @@ package dev.insight.context.actions
 
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.vfs.VirtualFile
-import dev.insight.core.openInTextEditor
 import dev.insight.InsightBundle
 import dev.insight.agent.findSourceFile
 import dev.insight.canvas.CanvasLinkedFile
@@ -12,6 +11,7 @@ import dev.insight.context.ContextKeys
 import dev.insight.context.ContextRequest
 import dev.insight.context.ContextScopeKind
 import dev.insight.context.LinkedFile
+import dev.insight.core.openInTextEditor
 import dev.insight.core.readSynchronously
 
 /** The most editors one action opens, so a long report does not flood the editor tabs. */

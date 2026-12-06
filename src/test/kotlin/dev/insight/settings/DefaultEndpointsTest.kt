@@ -34,7 +34,9 @@ class DefaultEndpointsTest {
         assertThrows(IllegalArgumentException::class.java) { ChatSettings.decisionsClient("", "bad\nkey") }
         assertThrows(IllegalArgumentException::class.java) { ChatSettings.decisionsClient("http://decisions.example", "secret") }
         assertThrows(IllegalArgumentException::class.java) { ChatSettings.decisionsClient("decisions.example:18989", "secret") }
-        assertThrows(IllegalArgumentException::class.java) { ChatSettings.decisionsClient("http://decisions.example/v1/systemone", "secret") }
+        assertThrows(
+            IllegalArgumentException::class.java,
+        ) { ChatSettings.decisionsClient("http://decisions.example/v1/systemone", "secret") }
         ChatSettings.decisionsClient("http://decisions.example", null)
         ChatSettings.decisionsClient("https://decisions.example", "secret")
     }
@@ -52,7 +54,11 @@ class DefaultEndpointsTest {
         try {
             val hostPort = "127.0.0.1:${server.address.port}"
             val request = DecisionRequest("state", mapOf("q" to DecisionQuestion.Noul("Question?")))
-            fun post(url: String, key: String?) {
+
+            fun post(
+                url: String,
+                key: String?,
+            ) {
                 val client = ChatSettings.decisionsClient(url, key, Duration.ofSeconds(5), maxRetries = 0)
                 assertThrows(DecisionApiException::class.java) { runBlockingWithTimeout { client.evaluate(request) } }
             }
@@ -64,6 +70,8 @@ class DefaultEndpointsTest {
             post("http://$hostPort/v1/systemone", null)
             post("http://$hostPort/v1", null)
             assertEquals(listOf("Bearer local", "Bearer local", "Bearer local"), received)
-        } finally { server.stop(0) }
+        } finally {
+            server.stop(0)
+        }
     }
 }

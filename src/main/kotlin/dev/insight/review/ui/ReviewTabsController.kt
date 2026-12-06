@@ -61,18 +61,22 @@ internal class ReviewTabsController<T : ReviewTab<*, *>>(
     private var disposed = false
     private var readyToOpenCanvas = startupReady
     private var selectingFromCanvas = false
+
     /** Pending chat activations, which preserve the open editor view. */
     private var chatActivations = 0
-    private val tabs = JBTabsFactory.createTabs(project, this).apply {
-        presentation.isHideTabs = false
-        presentation.setSingleRow(true).setSupportsCompression(false).setTabLabelActionsAutoHide(false)
-    }
+    private val tabs =
+        JBTabsFactory.createTabs(project, this).apply {
+            presentation.isHideTabs = false
+            presentation.setSingleRow(true).setSupportsCompression(false).setTabLabelActionsAutoHide(false)
+        }
     private val reviewTabs = mutableListOf<T>()
     private val frozenTabs = mutableSetOf<T>()
     private var nextTab = 1
     val component: JComponent get() = tabs.component
+
     /** Every open tab, in the order they were added. */
     val all: List<T> get() = reviewTabs
+
     /** The tabs that follow the Start page's live source. */
     val live: List<T> get() = reviewTabs.filterNot(frozenTabs::contains)
     val selectedLive: T? get() = selected?.takeUnless(frozenTabs::contains) ?: live.firstOrNull()
@@ -88,37 +92,54 @@ internal class ReviewTabsController<T : ReviewTab<*, *>>(
     init {
         Disposer.register(parent, this)
         hub.showTabs(tabs.component)
-        tabs.addListener(object : TabsListener {
-            override fun selectionChanged(oldSelection: TabInfo?, newSelection: TabInfo?) {
-                showSelectedChat()
-                hub.showOverview(tabOf(newSelection)?.overviewSummary())
-                tabOf(newSelection)?.highlight(selectedPaths().toSet())
-            }
-        }, this)
+        tabs.addListener(
+            object : TabsListener {
+                override fun selectionChanged(
+                    oldSelection: TabInfo?,
+                    newSelection: TabInfo?,
+                ) {
+                    showSelectedChat()
+                    hub.showOverview(tabOf(newSelection)?.overviewSummary())
+                    tabOf(newSelection)?.highlight(selectedPaths().toSet())
+                }
+            },
+            this,
+        )
         // Clicking a tab label only selects it; its tiles open the views. A double-click renames it.
-        tabs.addTabMouseListener(object : MouseAdapter() {
-            override fun mouseClicked(e: MouseEvent) {
-                if (e.button != MouseEvent.BUTTON1 || e.clickCount != 2) return
-                val info = tabs.findInfo(e) ?: return
-                val renamed = Messages.showInputDialog(
-                    project,
-                    InsightBundle.message("dialog.review.tab.rename.prompt"),
-                    InsightBundle.message("dialog.review.tab.rename.title"),
-                    null, info.text, null)?.trim()?.takeIf { it.isNotEmpty() } ?: return
-                info.setText(renamed)
-                updateTabTooltip(info)
-                showSelectedChat()
-                tabOf(info)?.rename(renamed)
-            }
-        })
-        project.messageBus.connect(this).subscribe(ToolWindowManagerListener.TOPIC, object : ToolWindowManagerListener {
-            override fun toolWindowShown(toolWindow: ToolWindow) {
-                if (toolWindow.id != toolWindowId || disposed || selectingFromCanvas || chatActivations > 0) return
-                // Not a request for the chat: the stripe button or the Tools action leads to the hub, and the panel stays hidden.
-                if (readyToOpenCanvas) openDefault(true)
-                toolWindow.hide()
-            }
-        })
+        tabs.addTabMouseListener(
+            object : MouseAdapter() {
+                override fun mouseClicked(e: MouseEvent) {
+                    if (e.button != MouseEvent.BUTTON1 || e.clickCount != 2) return
+                    val info = tabs.findInfo(e) ?: return
+                    val renamed =
+                        Messages
+                            .showInputDialog(
+                                project,
+                                InsightBundle.message("dialog.review.tab.rename.prompt"),
+                                InsightBundle.message("dialog.review.tab.rename.title"),
+                                null,
+                                info.text,
+                                null,
+                            )?.trim()
+                            ?.takeIf { it.isNotEmpty() } ?: return
+                    info.setText(renamed)
+                    updateTabTooltip(info)
+                    showSelectedChat()
+                    tabOf(info)?.rename(renamed)
+                }
+            },
+        )
+        project.messageBus.connect(this).subscribe(
+            ToolWindowManagerListener.TOPIC,
+            object : ToolWindowManagerListener {
+                override fun toolWindowShown(toolWindow: ToolWindow) {
+                    if (toolWindow.id != toolWindowId || disposed || selectingFromCanvas || chatActivations > 0) return
+                    // Not a request for the chat: the stripe button or the Tools action leads to the hub, and the panel stays hidden.
+                    if (readyToOpenCanvas) openDefault(true)
+                    toolWindow.hide()
+                }
+            },
+        )
         if (!readyToOpenCanvas) {
             project.service<ProjectOpenedSignal>().runAfterOpened(this) {
                 ApplicationManager.getApplication().invokeLater({
@@ -148,12 +169,23 @@ internal class ReviewTabsController<T : ReviewTab<*, *>>(
      * Opens a new tab with the scope [paths] whose chat is focused on [focus], and shows its chat. The canvas stays
      * where it is, so To Chat from a summary does not replace the view it was chosen from.
      */
-    fun openChat(focus: ChatFocus, paths: Set<String>?) = openChat(focus, paths, null)
+    fun openChat(
+        focus: ChatFocus,
+        paths: Set<String>?,
+    ) = openChat(focus, paths, null)
 
-    private fun openChat(focus: ChatFocus, paths: Set<String>?, frozen: FrozenReview<T>?) {
+    private fun openChat(
+        focus: ChatFocus,
+        paths: Set<String>?,
+        frozen: FrozenReview<T>?,
+    ) {
         if (disposed) return
         selectingFromCanvas = true
-        try { add(paths, focus, frozen) } finally { selectingFromCanvas = false }
+        try {
+            add(paths, focus, frozen)
+        } finally {
+            selectingFromCanvas = false
+        }
         activateChat()
     }
 
@@ -163,7 +195,11 @@ internal class ReviewTabsController<T : ReviewTab<*, *>>(
         tabs.tabs.firstOrNull { it.component === tab }?.let { info ->
             if (tabs.selectedInfo !== info) {
                 selectingFromCanvas = true
-                try { tabs.select(info, false) } finally { selectingFromCanvas = false }
+                try {
+                    tabs.select(info, false)
+                } finally {
+                    selectingFromCanvas = false
+                }
             }
         }
         showSelectedChat()
@@ -175,31 +211,50 @@ internal class ReviewTabsController<T : ReviewTab<*, *>>(
         ToolWindowManager.getInstance(project).getToolWindow(toolWindowId)?.let { window ->
             // Activation may show the window asynchronously, after the tab-selection guard has been released.
             chatActivations++
-            try { window.activate { chatActivations--; pages.selectChat() } }
-            catch (e: Exception) { chatActivations--; throw e }
+            try {
+                window.activate {
+                    chatActivations--
+                    pages.selectChat()
+                }
+            } catch (e: Exception) {
+                chatActivations--
+                throw e
+            }
         }
         pages.selectChat()
     }
 
-    private class FrozenReview<T>(val name: String, val create: (ChatFocus?, (ChatFocus) -> Unit) -> T, val prepare: (T) -> Unit)
+    private class FrozenReview<T>(
+        val name: String,
+        val create: (ChatFocus?, (ChatFocus) -> Unit) -> T,
+        val prepare: (T) -> Unit,
+    )
 
     fun add(paths: Set<String>? = null) {
         add(paths, null, null)
     }
 
     /** A regular closable review tab whose evidence stays independent from the panel's live source. */
-    fun addFrozen(name: String, create: (ChatFocus?, (ChatFocus) -> Unit) -> T, prepare: (T) -> Unit): T =
-        add(null, null, FrozenReview(name, create, prepare))
+    fun addFrozen(
+        name: String,
+        create: (ChatFocus?, (ChatFocus) -> Unit) -> T,
+        prepare: (T) -> Unit,
+    ): T = add(null, null, FrozenReview(name, create, prepare))
 
-    private fun add(paths: Set<String>?, focus: ChatFocus?, frozen: FrozenReview<T>?): T {
+    private fun add(
+        paths: Set<String>?,
+        focus: ChatFocus?,
+        frozen: FrozenReview<T>?,
+    ): T {
         val number = nextTab++
-        val name = when {
-            focus != null -> chatFocusTabName(focus)
-            frozen != null -> frozen.name
-            number == 1 -> firstName
-            paths == null -> "Review $number"
-            else -> "Selection $number"
-        }
+        val name =
+            when {
+                focus != null -> chatFocusTabName(focus)
+                frozen != null -> frozen.name
+                number == 1 -> firstName
+                paths == null -> "Review $number"
+                else -> "Selection $number"
+            }
         val toChat: (ChatFocus) -> Unit = { openChat(it, paths, frozen) }
         val tab = frozen?.create?.invoke(focus, toChat) ?: create(paths, focus, toChat)
         Disposer.register(parent, tab)
@@ -214,15 +269,29 @@ internal class ReviewTabsController<T : ReviewTab<*, *>>(
         tab.onCanvasSelected = {
             if (!disposed && tab in reviewTabs && tabs.selectedInfo !== info) {
                 selectingFromCanvas = true
-                try { tabs.select(info, false) } finally { selectingFromCanvas = false }
+                try {
+                    tabs.select(info, false)
+                } finally {
+                    selectingFromCanvas = false
+                }
             }
         }
-        info.setTabLabelActions(DefaultActionGroup(object : DumbAwareAction(
-            InsightBundle.message("action.inline.close.tab"), InsightBundle.message("action.inline.close.tab.description"), AllIcons.Actions.Close,
-        ) {
-            override fun getActionUpdateThread() = ActionUpdateThread.EDT
-            override fun actionPerformed(e: AnActionEvent) { close(info) }
-        }), actionPlace)
+        info.setTabLabelActions(
+            DefaultActionGroup(
+                object : DumbAwareAction(
+                    InsightBundle.message("action.inline.close.tab"),
+                    InsightBundle.message("action.inline.close.tab.description"),
+                    AllIcons.Actions.Close,
+                ) {
+                    override fun getActionUpdateThread() = ActionUpdateThread.EDT
+
+                    override fun actionPerformed(e: AnActionEvent) {
+                        close(info)
+                    }
+                },
+            ),
+            actionPlace,
+        )
         tabs.addTab(info)
         updateTabTooltip(info)
         tabs.select(info, false)
@@ -247,41 +316,70 @@ internal class ReviewTabsController<T : ReviewTab<*, *>>(
         showSelectedChat()
     }
 
-    private fun showSelectedChat() { pages.showChat(selected?.chat, selected?.chatInput, tabs.selectedInfo?.text.orEmpty()) }
+    private fun showSelectedChat() {
+        pages.showChat(selected?.chat, selected?.chatInput, tabs.selectedInfo?.text.orEmpty())
+    }
 
     /**
      * The To Chat action of a file tree: a new tab focused on the selected [entries], scoped like the selected tab. When
      * the selection is outside that tab, [outside] is reported.
      */
-    fun toChatAction(description: String, enabled: () -> Boolean, entries: () -> List<String>, outside: () -> Unit): AnAction =
+    fun toChatAction(
+        description: String,
+        enabled: () -> Boolean,
+        entries: () -> List<String>,
+        outside: () -> Unit,
+    ): AnAction =
         object : DumbAwareAction(InsightBundle.message("action.inline.to.chat"), description, AllIcons.Toolwindows.ToolWindowMessages) {
             override fun getActionUpdateThread() = ActionUpdateThread.EDT
-            override fun update(e: AnActionEvent) { e.presentation.isEnabled = enabled() && entries().isNotEmpty() }
+
+            override fun update(e: AnActionEvent) {
+                e.presentation.isEnabled = enabled() && entries().isNotEmpty()
+            }
+
             override fun actionPerformed(e: AnActionEvent) {
                 val tab = selectedLive ?: return
                 tab.focusOn(entries())?.let { openChat(it, tab.state.scopePaths) } ?: outside()
             }
         }
 
-    override fun dispose() { disposed = true }
+    override fun dispose() {
+        disposed = true
+    }
 }
 
 /** The paths of the [F] files beneath the selected nodes of a file tree. */
 internal inline fun <reified F : dev.insight.review.ReviewSource> Tree.selectedFilePaths(): List<String> =
-    selectionPaths.orEmpty().flatMap { path ->
-        val node = path.lastPathComponent as DefaultMutableTreeNode
-        node.depthFirstEnumeration().toList().mapNotNull { (it as DefaultMutableTreeNode).userObject as? F }.map { it.path }
-    }.distinct()
+    selectionPaths
+        .orEmpty()
+        .flatMap { path ->
+            val node = path.lastPathComponent as DefaultMutableTreeNode
+            node
+                .depthFirstEnumeration()
+                .toList()
+                .mapNotNull { (it as DefaultMutableTreeNode).userObject as? F }
+                .map { it.path }
+        }.distinct()
 
 /** Opens the selected file of a file tree on double-click and Enter, where Enter on a folder folds or unfolds it instead. */
-internal fun Tree.openFilesOnActivate(actionKey: String, openSelected: () -> Boolean) {
-    addMouseListener(object : MouseAdapter() {
-        override fun mouseClicked(e: MouseEvent) { if (e.clickCount == 2) openSelected() }
-    })
+internal fun Tree.openFilesOnActivate(
+    actionKey: String,
+    openSelected: () -> Boolean,
+) {
+    addMouseListener(
+        object : MouseAdapter() {
+            override fun mouseClicked(e: MouseEvent) {
+                if (e.clickCount == 2) openSelected()
+            }
+        },
+    )
     getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke("ENTER"), actionKey)
-    actionMap.put(actionKey, object : AbstractAction() {
-        override fun actionPerformed(e: ActionEvent?) {
-            if (!openSelected()) selectionPath?.let { if (isExpanded(it)) collapsePath(it) else expandPath(it) }
-        }
-    })
+    actionMap.put(
+        actionKey,
+        object : AbstractAction() {
+            override fun actionPerformed(e: ActionEvent?) {
+                if (!openSelected()) selectionPath?.let { if (isExpanded(it)) collapsePath(it) else expandPath(it) }
+            }
+        },
+    )
 }

@@ -6,10 +6,22 @@ import kotlin.math.roundToInt
 internal class CanvasMotion(
     private val durationNanos: Long = 220_000_000L,
 ) {
-    private data class Move(val from: CanvasPlacement, val to: CanvasPlacement, val started: Long, val appeared: Long?)
+    private data class Move(
+        val from: CanvasPlacement,
+        val to: CanvasPlacement,
+        val started: Long,
+        val appeared: Long?,
+    )
+
     private val moves = HashMap<String, Move>()
 
-    fun target(id: String, to: CanvasPlacement, now: Long, animate: Boolean, lift: Int = 12) {
+    fun target(
+        id: String,
+        to: CanvasPlacement,
+        now: Long,
+        animate: Boolean,
+        lift: Int = 12,
+    ) {
         val old = moves[id]
         if (!animate) {
             moves[id] = Move(to, to, now - durationNanos, null)
@@ -20,7 +32,10 @@ internal class CanvasMotion(
         }
     }
 
-    fun position(id: String, now: Long): CanvasPlacement {
+    fun position(
+        id: String,
+        now: Long,
+    ): CanvasPlacement {
         val move = moves.getValue(id)
         val t = progress(move.started, now)
         val eased = 1 - (1 - t) * (1 - t) * (1 - t)
@@ -30,9 +45,25 @@ internal class CanvasMotion(
         )
     }
 
-    fun opacity(id: String, now: Long): Float = moves[id]?.appeared?.let { progress(it, now).toFloat() } ?: 1f
-    fun active(now: Long) = moves.values.any { progress(it.started, now) < 1 || (it.appeared?.let { start -> progress(start, now) < 1 } == true) }
-    fun retain(ids: Set<String>) { moves.keys.retainAll(ids) }
+    fun opacity(
+        id: String,
+        now: Long,
+    ): Float = moves[id]?.appeared?.let { progress(it, now).toFloat() } ?: 1f
+
+    fun active(now: Long) =
+        moves.values.any {
+            progress(it.started, now) < 1 ||
+                (it.appeared?.let { start -> progress(start, now) < 1 } == true)
+        }
+
+    fun retain(ids: Set<String>) {
+        moves.keys.retainAll(ids)
+    }
+
     fun clear() = moves.clear()
-    private fun progress(start: Long, now: Long) = ((now - start).toDouble() / durationNanos).coerceIn(0.0, 1.0)
+
+    private fun progress(
+        start: Long,
+        now: Long,
+    ) = ((now - start).toDouble() / durationNanos).coerceIn(0.0, 1.0)
 }

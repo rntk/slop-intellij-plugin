@@ -4,7 +4,9 @@ import com.intellij.openapi.util.TextRange
 import com.intellij.psi.PsiElement
 
 /** Maps character offsets in [text] to 1-based line numbers via binary search. */
-class LineMapper(text: CharSequence) {
+class LineMapper(
+    text: CharSequence,
+) {
     private val starts: IntArray
     private val length = text.length
 
@@ -47,18 +49,28 @@ fun errorRange(
     val (startLine, endLine) = lines.rangeLines(textRange)
     val elementStart = element.textRange.startOffset
     val text = element.text
-    val shown = if (textRange == element.textRange) text
-    else text.substring(
-        (textRange.startOffset - elementStart).coerceIn(0, text.length),
-        (textRange.endOffset - elementStart).coerceIn(0, text.length),
-    )
-    val firstLine = shown.lineSequence()
-        .map { it.trim() }
-        .firstOrNull { it.isNotEmpty() }
-        .orEmpty()
-        .replace(WHITESPACE, " ")
-    val summary = if (firstLine.length <= MAX_SUMMARY_CHARS) firstLine
-    else firstLine.take(MAX_SUMMARY_CHARS - 1).trimEnd() + "…"
+    val shown =
+        if (textRange == element.textRange) {
+            text
+        } else {
+            text.substring(
+                (textRange.startOffset - elementStart).coerceIn(0, text.length),
+                (textRange.endOffset - elementStart).coerceIn(0, text.length),
+            )
+        }
+    val firstLine =
+        shown
+            .lineSequence()
+            .map { it.trim() }
+            .firstOrNull { it.isNotEmpty() }
+            .orEmpty()
+            .replace(WHITESPACE, " ")
+    val summary =
+        if (firstLine.length <= MAX_SUMMARY_CHARS) {
+            firstLine
+        } else {
+            firstLine.take(MAX_SUMMARY_CHARS - 1).trimEnd() + "…"
+        }
     return ErrorHandlingRange(
         startLine = startLine,
         endLine = endLine,

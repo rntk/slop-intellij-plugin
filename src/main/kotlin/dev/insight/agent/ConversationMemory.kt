@@ -6,7 +6,11 @@ import dev.insight.llm.LlmMessage
  * Earlier turns as the model sees them: recent [turns] as user/assistant pairs and a [digest] of the [foldedTurns].
  * The digest is in the system prompt, preserving it through eviction and keeping roles alternating.
  */
-data class ConversationHistory(val digest: String?, val turns: List<LlmMessage>, val foldedTurns: Int) {
+data class ConversationHistory(
+    val digest: String?,
+    val turns: List<LlmMessage>,
+    val foldedTurns: Int,
+) {
     companion object {
         val EMPTY = ConversationHistory(null, emptyList(), 0)
     }
@@ -17,7 +21,11 @@ data class ConversationHistory(val digest: String?, val turns: List<LlmMessage>,
  * Recent turns are retained within [historyChars] and [maxMessages] where possible; the newest is clipped rather than dropped.
  * Older turns fold into a bounded digest that favors the first turn and names tools used for targeted re-reading.
  */
-fun conversationHistory(earlier: List<ChatMessage>, historyChars: Int, maxMessages: Int = 40): ConversationHistory {
+fun conversationHistory(
+    earlier: List<ChatMessage>,
+    historyChars: Int,
+    maxMessages: Int = 40,
+): ConversationHistory {
     require(historyChars >= 0 && maxMessages >= 0) { "History budgets must not be negative" }
     val turns = conversationTurns(earlier)
     if (turns.isEmpty() || historyChars == 0 || maxMessages == 0) return ConversationHistory(null, emptyList(), turns.size)
@@ -30,7 +38,11 @@ fun conversationHistory(earlier: List<ChatMessage>, historyChars: Int, maxMessag
 }
 
 /** One user question and what followed it, up to the next question. */
-internal class ConversationTurn(val question: String, val answer: String?, val tools: List<ToolCallEvent>) {
+internal class ConversationTurn(
+    val question: String,
+    val answer: String?,
+    val tools: List<ToolCallEvent>,
+) {
     val messages: List<LlmMessage> get() = listOf(LlmMessage.user(question), LlmMessage.assistant(answer ?: NO_REPLY))
 }
 
@@ -40,6 +52,7 @@ internal fun conversationTurns(messages: List<ChatMessage>): List<ConversationTu
     var question: String? = null
     val answers = mutableListOf<String>()
     val tools = mutableListOf<ToolCallEvent>()
+
     fun close() {
         val text = question?.trim().orEmpty()
         if (text.isNotEmpty()) turns += ConversationTurn(text, answers.joinToString("\n\n").trim().ifEmpty { null }, tools.toList())
@@ -49,7 +62,10 @@ internal fun conversationTurns(messages: List<ChatMessage>): List<ConversationTu
     }
     for (message in messages) {
         when (message.role) {
-            ChatRole.USER -> { close(); question = message.text }
+            ChatRole.USER -> {
+                close()
+                question = message.text
+            }
             ChatRole.ASSISTANT -> if (question != null && message.text.isNotBlank()) answers += message.text.trim()
             ChatRole.TOOL -> if (question != null) message.toolCall?.let { tools += it }
             ChatRole.NOTICE -> {}
@@ -63,23 +79,49 @@ internal fun conversationTurns(messages: List<ChatMessage>): List<ConversationTu
  * The folded turns in [maxChars]: a numbered entry per turn with its question, the start of its answer and the tools it used.
  * When entries run over, middle entries go first, then their texts shrink. A final cut truncates any remaining overflow.
  */
-internal fun digest(turns: List<ConversationTurn>, maxChars: Int): String {
-    fun render(entries: List<IndexedValue<ConversationTurn>>, scale: Double): String = buildString {
-        append("Earlier in this conversation (").append(turns.size).append(if (turns.size == 1) " turn" else " turns")
-        append(", condensed; the full text is gone, so ask or re-read files when a detail matters):")
-        var previous = -1
-        for ((index, turn) in entries) {
-            if (index != previous + 1) append("\n(").append(index - previous - 1).append(" turns omitted)")
-            previous = index
-            val first = index == 0
-            append('\n').append(index + 1).append(". Asked: ").append(clip(turn.question, ((if (first) FIRST_QUESTION_CHARS else QUESTION_CHARS) * scale).toInt()))
-            turn.answer?.let { append("\n   Answered: ").append(clip(it, ((if (first) FIRST_ANSWER_CHARS else ANSWER_CHARS) * scale).toInt())) }
-                ?: append("\n   (no reply)")
-            val reads = turn.tools.filter { !it.failed }.map { toolLabel(it) }.distinct()
-            if (reads.isNotEmpty()) append("\n   Read: ").append(reads.take(MAX_TOOLS_PER_TURN).joinToString(", "))
-                .append(if (reads.size > MAX_TOOLS_PER_TURN) " and ${reads.size - MAX_TOOLS_PER_TURN} more" else "")
+internal fun digest(
+    turns: List<ConversationTurn>,
+    maxChars: Int,
+): String {
+    fun render(
+        entries: List<IndexedValue<ConversationTurn>>,
+        scale: Double,
+    ): String =
+        buildString {
+            append("Earlier in this conversation (").append(turns.size).append(if (turns.size == 1) " turn" else " turns")
+            append(", condensed; the full text is gone, so ask or re-read files when a detail matters):")
+            var previous = -1
+            for ((index, turn) in entries) {
+                if (index != previous + 1) append("\n(").append(index - previous - 1).append(" turns omitted)")
+                previous = index
+                val first = index == 0
+                append('\n').append(index + 1).append(". Asked: ").append(
+                    clip(
+                        turn.question,
+                        (
+                            (if (first) FIRST_QUESTION_CHARS else QUESTION_CHARS) *
+                                scale
+                        ).toInt(),
+                    ),
+                )
+                turn.answer?.let {
+                    append(
+                        "\n   Answered: ",
+                    ).append(clip(it, ((if (first) FIRST_ANSWER_CHARS else ANSWER_CHARS) * scale).toInt()))
+                }
+                    ?: append("\n   (no reply)")
+                val reads =
+                    turn.tools
+                        .filter { !it.failed }
+                        .map { toolLabel(it) }
+                        .distinct()
+                if (reads.isNotEmpty()) {
+                    append("\n   Read: ")
+                        .append(reads.take(MAX_TOOLS_PER_TURN).joinToString(", "))
+                        .append(if (reads.size > MAX_TOOLS_PER_TURN) " and ${reads.size - MAX_TOOLS_PER_TURN} more" else "")
+                }
+            }
         }
-    }
     var entries = turns.withIndex().toList()
     var text = render(entries, 1.0)
     while (text.length > maxChars && entries.size > 2) {
@@ -95,12 +137,20 @@ internal fun digest(turns: List<ConversationTurn>, maxChars: Int): String {
 }
 
 private fun toolLabel(event: ToolCallEvent): String {
-    val argument = event.arguments.entrySet().firstOrNull()?.value?.let { if (it.isJsonPrimitive) it.asString else it.toString() }
+    val argument =
+        event.arguments
+            .entrySet()
+            .firstOrNull()
+            ?.value
+            ?.let { if (it.isJsonPrimitive) it.asString else it.toString() }
     return if (argument == null) event.name else "${event.name}(${clip(argument, ARGUMENT_CHARS)})"
 }
 
 /** The first [max] characters on one line, cut at a word, with an ellipsis when something was left out. */
-private fun clip(text: String, max: Int): String {
+private fun clip(
+    text: String,
+    max: Int,
+): String {
     val flat = text.replace(Regex("\\s+"), " ").trim()
     if (flat.length <= max) return flat
     val cut = flat.take(max.coerceAtLeast(1))

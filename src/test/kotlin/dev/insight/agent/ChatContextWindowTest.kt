@@ -1,21 +1,38 @@
 package dev.insight.agent
 
-import dev.insight.chat.LlmChatBackend
 import com.google.gson.JsonObject
-import dev.insight.llm.*
+import dev.insight.chat.LlmChatBackend
+import dev.insight.llm.Completion
+import dev.insight.llm.CompletionRequest
+import dev.insight.llm.LlmApiException
+import dev.insight.llm.LlmJson
+import dev.insight.llm.LlmMessage
+import dev.insight.llm.LlmRole
+import dev.insight.llm.LlmTool
+import dev.insight.llm.LlmToolCall
 import dev.insight.testing.runBlockingWithTimeout
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatContextWindowTest {
     private val system = LlmMessage.system("System")
     private val question = LlmMessage.user("Current question")
     private val old = listOf(LlmMessage.user("Old question"), LlmMessage.assistant("Old answer"))
+
     private fun request(messages: List<LlmMessage>) = CompletionRequest(messages)
-    private fun round(id: String, text: String = "result") = listOf(
+
+    private fun round(
+        id: String,
+        text: String = "result",
+    ) = listOf(
         LlmMessage.assistant("checking", listOf(LlmToolCall(id, "echo", JsonObject())), "reasoning"),
         LlmMessage.tool(id, text),
     )
+
     private fun overflow() = LlmApiException(400, """{"error":{"code":"context_length_exceeded"}}""", null)
 
     @Test fun `history budget evicts whole turns and emits one cumulative notice`() {
@@ -36,10 +53,16 @@ class ChatContextWindowTest {
 
     @Test fun `parallel calls and all results are evicted as one round`() {
         val window = ChatContextWindow(listOf(system, question), 64_000, 24_000)
-        val first = listOf(
-            LlmMessage.assistant("", listOf(LlmToolCall("a", "echo", JsonObject()), LlmToolCall("b", "echo", JsonObject())), "old reasoning"),
-            LlmMessage.tool("a", "A"), LlmMessage.tool("b", "B"),
-        )
+        val first =
+            listOf(
+                LlmMessage.assistant(
+                    "",
+                    listOf(LlmToolCall("a", "echo", JsonObject()), LlmToolCall("b", "echo", JsonObject())),
+                    "old reasoning",
+                ),
+                LlmMessage.tool("a", "A"),
+                LlmMessage.tool("b", "B"),
+            )
         val latest = round("c")
         window.addRound(first)
         window.addRound(latest)
@@ -53,11 +76,17 @@ class ChatContextWindowTest {
 
     @Test fun `request budget counts schemas arguments reasoning and results`() {
         val tool = LlmTool("echo", "schema ".repeat(100), JsonObject())
+
         fun withTools(messages: List<LlmMessage>) = CompletionRequest(messages, tools = listOf(tool))
-        val largeRound = listOf(
-            LlmMessage.assistant("", listOf(LlmToolCall("a", "echo", JsonObject().apply { addProperty("text", "x".repeat(2000)) })), "r".repeat(2000)),
-            LlmMessage.tool("a", "t".repeat(2000)),
-        )
+        val largeRound =
+            listOf(
+                LlmMessage.assistant(
+                    "",
+                    listOf(LlmToolCall("a", "echo", JsonObject().apply { addProperty("text", "x".repeat(2000)) })),
+                    "r".repeat(2000),
+                ),
+                LlmMessage.tool("a", "t".repeat(2000)),
+            )
         val latest = round("b")
         val window = ChatContextWindow(listOf(system) + old + question, 2500, 24_000)
         window.addRound(largeRound)
@@ -79,9 +108,10 @@ class ChatContextWindowTest {
     }
 
     @Test fun `eviction target frees headroom so later rounds keep the same prefix`() {
-        fun window(target: Double) = ChatContextWindow(listOf(system, question), 1500, 24_000, evictionTarget = target).apply {
-            for (i in 1..6) addRound(round("r$i", "x".repeat(200)))
-        }
+        fun window(target: Double) =
+            ChatContextWindow(listOf(system, question), 1500, 24_000, evictionTarget = target).apply {
+                for (i in 1..6) addRound(round("r$i", "x".repeat(200)))
+            }
         val exact = window(1.0)
         val chunked = window(0.5)
         val exactKept = exact.fit(::request)
@@ -145,17 +175,24 @@ class ChatContextWindowTest {
 
     @Test fun `tombstone remembers all omitted parallel tool names and parameters`() {
         val window = ChatContextWindow(listOf(system, question), 64_000, 24_000)
-        val calls = listOf(
-            LlmToolCall("read", "read_file", JsonObject().apply {
-                addProperty("path", "src/main.kt")
-                addProperty("start_line", 10)
-                addProperty("end_line", 30)
-            }),
-            LlmToolCall("search", "search", JsonObject().apply { addProperty("query", "context overflow") }),
-            LlmToolCall("list", "list_files", JsonObject()),
+        val calls =
+            listOf(
+                LlmToolCall(
+                    "read",
+                    "read_file",
+                    JsonObject().apply {
+                        addProperty("path", "src/main.kt")
+                        addProperty("start_line", 10)
+                        addProperty("end_line", 30)
+                    },
+                ),
+                LlmToolCall("search", "search", JsonObject().apply { addProperty("query", "context overflow") }),
+                LlmToolCall("list", "list_files", JsonObject()),
+            )
+        window.addRound(
+            listOf(LlmMessage.assistant("", calls, "private reasoning")) +
+                calls.map { LlmMessage.tool(it.id!!, "private result") },
         )
-        window.addRound(listOf(LlmMessage.assistant("", calls, "private reasoning")) +
-            calls.map { LlmMessage.tool(it.id!!, "private result") })
         window.addRound(round("latest"))
         assertTrue(window.shrink(window.fit(::request)))
         val kept = window.fit(::request).messages
@@ -170,11 +207,24 @@ class ChatContextWindowTest {
     }
 
     @Test fun `history eviction also remembers tools from the removed turn`() {
-        val past = round("past").let { messages ->
-            listOf(messages.first().copy(toolCalls = listOf(LlmToolCall("past", "read_file", JsonObject().apply {
-                addProperty("path", "past.kt")
-            }))), messages.last())
-        }
+        val past =
+            round("past").let { messages ->
+                listOf(
+                    messages.first().copy(
+                        toolCalls =
+                            listOf(
+                                LlmToolCall(
+                                    "past",
+                                    "read_file",
+                                    JsonObject().apply {
+                                        addProperty("path", "past.kt")
+                                    },
+                                ),
+                            ),
+                    ),
+                    messages.last(),
+                )
+            }
         val window = ChatContextWindow(listOf(system, LlmMessage.user("Past question")) + past + question, 64_000, 0)
         val kept = window.fit(::request).messages
         assertEquals(2, kept.size)
@@ -184,12 +234,23 @@ class ChatContextWindowTest {
     @Test fun `call summaries stay bounded and retain the most recently omitted parameters`() {
         val window = ChatContextWindow(listOf(system, question), 8000, 24_000)
         repeat(20) { index ->
-            window.addRound(listOf(
-                LlmMessage.assistant("", listOf(LlmToolCall("$index", "search", JsonObject().apply {
-                    addProperty("query", "query-$index-" + "x".repeat(5000))
-                }))),
-                LlmMessage.tool("$index", "result"),
-            ))
+            window.addRound(
+                listOf(
+                    LlmMessage.assistant(
+                        "",
+                        listOf(
+                            LlmToolCall(
+                                "$index",
+                                "search",
+                                JsonObject().apply {
+                                    addProperty("query", "query-$index-" + "x".repeat(5000))
+                                },
+                            ),
+                        ),
+                    ),
+                    LlmMessage.tool("$index", "result"),
+                ),
+            )
         }
         val kept = window.fit(::request).messages
         val notice = kept[1].content
@@ -202,53 +263,88 @@ class ChatContextWindowTest {
         assertEquals(1, Regex("Context omitted").findAll(notice).count())
     }
 
-    @Test fun `overflow retry removes whole history and counts requests`() = runBlockingWithTimeout {
-        val requests = mutableListOf<CompletionRequest>()
-        val runner = ToolChatRunner({ candidate ->
-            requests += candidate
-            if (requests.size == 1) throw overflow()
-            Completion("Answer")
-        }, emptyList())
-        val result = runner.run(listOf(system) + old + question)
-        assertEquals(2, result.requestCount)
-        assertEquals(listOf(system) + old + question, requests[0].messages)
-        assertEquals(2, requests[1].messages.size)
-        assertTrue(requests[1].messages.last().content.contains("1 earlier conversation turns"))
-    }
-
-    @Test fun `overflow retry does not reexecute tools and preserves the transcript`() = runBlockingWithTimeout {
-        var executions = 0
-        val tool = object : ChatTool {
-            override val definition = LlmTool("echo", "Echo", JsonObject())
-            override suspend fun call(arguments: JsonObject): String { executions++; return "result" }
+    @Test fun `overflow retry removes whole history and counts requests`() =
+        runBlockingWithTimeout {
+            val requests = mutableListOf<CompletionRequest>()
+            val runner =
+                ToolChatRunner({ candidate ->
+                    requests += candidate
+                    if (requests.size == 1) throw overflow()
+                    Completion("Answer")
+                }, emptyList())
+            val result = runner.run(listOf(system) + old + question)
+            assertEquals(2, result.requestCount)
+            assertEquals(listOf(system) + old + question, requests[0].messages)
+            assertEquals(2, requests[1].messages.size)
+            assertTrue(
+                requests[1]
+                    .messages
+                    .last()
+                    .content
+                    .contains("1 earlier conversation turns"),
+            )
         }
-        val requests = mutableListOf<CompletionRequest>()
-        val events = mutableListOf<ToolCallEvent>()
-        val runner = ToolChatRunner({ candidate ->
-            requests += candidate
-            when (requests.size) {
-                1 -> Completion("", toolCalls = round("a").first().toolCalls)
-                2 -> Completion("", toolCalls = round("b").first().toolCalls)
-                3 -> throw overflow()
-                else -> Completion("Answer")
-            }
-        }, listOf(tool))
-        val result = runner.run(listOf(system, question)) { events += it }
-        assertEquals(4, result.requestCount)
-        assertEquals(2, executions)
-        assertEquals(2, events.size)
-        assertEquals(4, result.transcript.size)
-        assertEquals(listOf("b"), requests.last().messages.filter { it.role == LlmRole.TOOL }.map { it.toolCallId })
-        assertTrue(requests.last().messages[1].content.contains("1 earlier tool rounds"))
-    }
+
+    @Test fun `overflow retry does not reexecute tools and preserves the transcript`() =
+        runBlockingWithTimeout {
+            var executions = 0
+            val tool =
+                object : ChatTool {
+                    override val definition = LlmTool("echo", "Echo", JsonObject())
+
+                    override suspend fun call(arguments: JsonObject): String {
+                        executions++
+                        return "result"
+                    }
+                }
+            val requests = mutableListOf<CompletionRequest>()
+            val events = mutableListOf<ToolCallEvent>()
+            val runner =
+                ToolChatRunner({ candidate ->
+                    requests += candidate
+                    when (requests.size) {
+                        1 -> Completion("", toolCalls = round("a").first().toolCalls)
+                        2 -> Completion("", toolCalls = round("b").first().toolCalls)
+                        3 -> throw overflow()
+                        else -> Completion("Answer")
+                    }
+                }, listOf(tool))
+            val result = runner.run(listOf(system, question)) { events += it }
+            assertEquals(4, result.requestCount)
+            assertEquals(2, executions)
+            assertEquals(2, events.size)
+            assertEquals(4, result.transcript.size)
+            assertEquals(
+                listOf("b"),
+                requests
+                    .last()
+                    .messages
+                    .filter { it.role == LlmRole.TOOL }
+                    .map { it.toolCallId },
+            )
+            assertTrue(
+                requests
+                    .last()
+                    .messages[1]
+                    .content
+                    .contains("1 earlier tool rounds"),
+            )
+        }
 
     @Test fun `unrelated errors and overflow with no removable data are not retried`() {
         for (error in listOf(LlmApiException(400, "invalid schema", null), overflow())) {
             var requests = 0
-            val runner = ToolChatRunner({ requests++; throw error }, emptyList())
-            assertSame(error, assertThrows(LlmApiException::class.java) {
-                runBlockingWithTimeout { runner.run(listOf(system, question)) }
-            })
+            val runner =
+                ToolChatRunner({
+                    requests++
+                    throw error
+                }, emptyList())
+            assertSame(
+                error,
+                assertThrows(LlmApiException::class.java) {
+                    runBlockingWithTimeout { runner.run(listOf(system, question)) }
+                },
+            )
             assertEquals(1, requests)
         }
     }
@@ -256,21 +352,45 @@ class ChatContextWindowTest {
     @Test fun `overflow retries are bounded`() {
         var requests = 0
         val error = overflow()
-        val runner = ToolChatRunner({ requests++; throw error }, emptyList(), maxContextRetries = 1)
-        assertSame(error, assertThrows(LlmApiException::class.java) {
-            runBlockingWithTimeout { runner.run(listOf(system) + old + old + question) }
-        })
+        val runner =
+            ToolChatRunner({
+                requests++
+                throw error
+            }, emptyList(), maxContextRetries = 1)
+        assertSame(
+            error,
+            assertThrows(LlmApiException::class.java) {
+                runBlockingWithTimeout { runner.run(listOf(system) + old + old + question) }
+            },
+        )
         assertEquals(2, requests)
     }
 
-    @Test fun `backend folds history beyond its budget into a digest in the system prompt`() = runBlockingWithTimeout {
-        var sent: CompletionRequest? = null
-        val budget = ChatBudget.of(ChatProfile.ASSISTANT, 4_000).copy(historyChars = 400)
-        val backend = LlmChatBackend({ sent = it; Completion("Answer") }, emptyList(), "System", budget)
-        backend.reply(listOf(ChatMessage(ChatRole.USER, "Old"), ChatMessage(ChatRole.ASSISTANT, "Answer"), ChatMessage(ChatRole.USER, "Current")))
-        assertEquals(2, sent!!.messages.size)
-        assertTrue(sent.messages.first().content.startsWith("System\n\nEarlier in this conversation (1 turn"))
-        assertTrue(sent.messages.first().content.contains("Asked: Old"))
-        assertEquals("Current", sent.messages.last().content)
-    }
+    @Test fun `backend folds history beyond its budget into a digest in the system prompt`() =
+        runBlockingWithTimeout {
+            var sent: CompletionRequest? = null
+            val budget = ChatBudget.of(ChatProfile.ASSISTANT, 4_000).copy(historyChars = 400)
+            val backend =
+                LlmChatBackend({
+                    sent = it
+                    Completion("Answer")
+                }, emptyList(), "System", budget)
+            backend.reply(
+                listOf(ChatMessage(ChatRole.USER, "Old"), ChatMessage(ChatRole.ASSISTANT, "Answer"), ChatMessage(ChatRole.USER, "Current")),
+            )
+            assertEquals(2, sent!!.messages.size)
+            assertTrue(
+                sent.messages
+                    .first()
+                    .content
+                    .startsWith("System\n\nEarlier in this conversation (1 turn"),
+            )
+            assertTrue(
+                sent.messages
+                    .first()
+                    .content
+                    .contains("Asked: Old"),
+            )
+            assertEquals("Current", sent.messages.last().content)
+        }
 }

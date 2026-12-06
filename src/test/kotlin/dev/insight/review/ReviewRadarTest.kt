@@ -7,18 +7,29 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReviewRadarTest {
-    private fun diff(path: String, added: Int, removed: Int) = ReviewFile(path, "/repo/$path", null, "modified",
-        "diff --git a/$path b/$path\n--- a/$path\n+++ b/$path\n@@ -1 +1 @@\n" + "-old\n".repeat(removed) + "+new\n".repeat(added) + " same\n",
-        "$path:$added:$removed")
+    private fun diff(
+        path: String,
+        added: Int,
+        removed: Int,
+    ) = ReviewFile(
+        path,
+        "/repo/$path",
+        null,
+        "modified",
+        "diff --git a/$path b/$path\n--- a/$path\n+++ b/$path\n@@ -1 +1 @@\n" + "-old\n".repeat(removed) + "+new\n".repeat(added) +
+            " same\n",
+        "$path:$added:$removed",
+    )
 
     @Test
     fun symbolCountsAggregateAcrossSummaryAndTopicLevels() {
         val symbols = RadarSymbols(mapOf(RadarSymbolKind.FUNCTION to 2, RadarSymbolKind.CONSTANT to 1, RadarSymbolKind.COMMENT to 3))
-        val files = listOf(
-            CodeFile("src/a.kt", "/repo/src/a.kt", "a\n", symbolCounts = symbols),
-            CodeFile("src/b.kt", "/repo/src/b.kt", "b\n", symbolCounts = symbols),
-            CodeFile("notes.txt", "/repo/notes.txt", "notes\n"),
-        )
+        val files =
+            listOf(
+                CodeFile("src/a.kt", "/repo/src/a.kt", "a\n", symbolCounts = symbols),
+                CodeFile("src/b.kt", "/repo/src/b.kt", "b\n", symbolCounts = symbols),
+                CodeFile("notes.txt", "/repo/notes.txt", "notes\n"),
+            )
         val tree = buildSummaryTree(files)
         val summary = summaryRadar(tree, 1)
         assertTrue(RadarSeries.FUNCTIONS in summary.series)
@@ -37,10 +48,19 @@ class ReviewRadarTest {
 
     @Test
     fun symbolCappingKeepsTheLargestSymbolCounts() {
-        val axes = (1..5).map {
-            RadarAxis("a$it", "a$it", "a$it", emptyList(), RadarLines(source = 100 - it,
-                symbols = RadarSymbols(mapOf(RadarSymbolKind.FUNCTION to it))))
-        }
+        val axes =
+            (1..5).map {
+                RadarAxis(
+                    "a$it",
+                    "a$it",
+                    "a$it",
+                    emptyList(),
+                    RadarLines(
+                        source = 100 - it,
+                        symbols = RadarSymbols(mapOf(RadarSymbolKind.FUNCTION to it)),
+                    ),
+                )
+            }
         val result = capped(axes, 3, listOf(RadarSeries.FUNCTIONS))
         assertEquals(listOf("a4", "a5", "Other (3)"), result.map { it.label })
         assertEquals(15, result.sumOf { it.lines.symbols[RadarSymbolKind.FUNCTION] })
@@ -60,8 +80,14 @@ class ReviewRadarTest {
 
     @Test
     fun summaryLevelsSumFoldersAndKeepShallowFiles() {
-        val files = listOf(diff("src/app/a.kt", 1, 0), diff("src/app/b.kt", 2, 1), diff("src/lib/c.kt", 4, 0), diff("docs/d.md", 0, 5),
-            diff("README.md", 1, 1))
+        val files =
+            listOf(
+                diff("src/app/a.kt", 1, 0),
+                diff("src/app/b.kt", 2, 1),
+                diff("src/lib/c.kt", 4, 0),
+                diff("docs/d.md", 0, 5),
+                diff("README.md", 1, 1),
+            )
         val tree = buildSummaryTree(files)
         val top = summaryRadar(tree, 1)
         assertEquals(listOf(RadarSeries.ADDED, RadarSeries.REMOVED), top.series)
@@ -90,7 +116,12 @@ class ReviewRadarTest {
         val outline = topicOutline(topics)
         val broad = topicRadar(outline, 0)
         assertEquals(listOf("Model", "UI", "Awaiting topic"), broad.axes.map { it.label })
-        assertEquals(3, broad.axes.single { it.label == "UI" }.lines.added)
+        assertEquals(
+            3,
+            broad.axes
+                .single { it.label == "UI" }
+                .lines.added,
+        )
         val every = topicRadar(outline, outline.depth)
         assertEquals(files.map { it.path }.toSet(), every.axes.mapNotNull { it.path }.toSet())
     }

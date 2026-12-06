@@ -24,12 +24,14 @@ internal class AskInChatAction : ContextAction {
     override fun isAvailable(request: ContextRequest) = !request.isReportSelectionText()
 
     override fun perform(request: ContextRequest) {
-        val window = ToolWindowManager.getInstance(request.project).getToolWindow(CHAT_TOOL_WINDOW)
-            ?: return report(request.project, InsightBundle.message("context.action.chat.unavailable"))
+        val window =
+            ToolWindowManager.getInstance(request.project).getToolWindow(CHAT_TOOL_WINDOW)
+                ?: return report(request.project, InsightBundle.message("context.action.chat.unavailable"))
         val markdown = request.context.toMarkdown()
         window.activate {
-            val panel = window.contentManager.contents.firstNotNullOfOrNull { it.component as? ChatPanel }
-                ?: return@activate report(request.project, InsightBundle.message("context.action.chat.unavailable"))
+            val panel =
+                window.contentManager.contents.firstNotNullOfOrNull { it.component as? ChatPanel }
+                    ?: return@activate report(request.project, InsightBundle.message("context.action.chat.unavailable"))
             panel.input.text = appendToChatInput(panel.input.text, markdown)
             panel.input.caretPosition = panel.input.document.length
             panel.input.requestFocusInWindow()
@@ -77,5 +79,4 @@ internal class CopyAsMarkdownAction : ContextAction {
 }
 
 /** The selected report text itself, rather than another scope of a report selection picker such as its linked files. */
-private fun ContextRequest.isReportSelectionText() =
-    ContextKeys.REPORT_SELECTION in data && context.kind == ContextScopeKind.SELECTION
+private fun ContextRequest.isReportSelectionText() = ContextKeys.REPORT_SELECTION in data && context.kind == ContextScopeKind.SELECTION

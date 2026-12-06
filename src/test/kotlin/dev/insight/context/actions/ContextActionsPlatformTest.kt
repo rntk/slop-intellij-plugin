@@ -8,24 +8,25 @@ import dev.insight.codereview.CodeFile
 import dev.insight.context.CodeContext
 import dev.insight.context.ContextAction
 import dev.insight.context.ContextActionRegistry
+import dev.insight.context.ContextData
 import dev.insight.context.ContextKeys
 import dev.insight.context.ContextOrigin
+import dev.insight.context.ContextPick
 import dev.insight.context.ContextRequest
 import dev.insight.context.ContextScopeKind
 import dev.insight.context.ContextSummaryActions
-import dev.insight.context.ContextData
 import dev.insight.context.ReviewDestination
-import dev.insight.context.ContextPick
 import dev.insight.context.captureEditorPick
-import dev.insight.context.toMarkdown
 import dev.insight.context.directoryScope
+import dev.insight.context.toMarkdown
 import dev.insight.diff.ReviewFile
 import dev.insight.review.SummaryKind
 import java.awt.datatransfer.DataFlavor
 
 /** The built-in context actions registered through the extension point, run through [ContextAction.perform]. */
 class ContextActionsPlatformTest : BasePlatformTestCase() {
-    private val source = """
+    private val source =
+        """
         class Outer {
             int value;
 
@@ -34,14 +35,18 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
                 value = y;
             }
         }
-    """.trimIndent()
+        """.trimIndent()
 
     private fun pick(): ContextPick {
         val file = myFixture.configureByText("Outer.java", source)
         return captureEditorPick(project, ContextOrigin.EDITOR, myFixture.editor, file.virtualFile)()
     }
 
-    private fun request(pick: ContextPick, kind: ContextScopeKind, symbolName: String? = null): ContextRequest {
+    private fun request(
+        pick: ContextPick,
+        kind: ContextScopeKind,
+        symbolName: String? = null,
+    ): ContextRequest {
         val context = pick.candidates.first { it.kind == kind && (symbolName == null || it.symbol?.name == symbolName) }
         return ContextRequest(project, context, pick.candidates, pick.origin, pick.data, null)
     }
@@ -51,9 +56,31 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
     fun testEveryBuiltInActionIsRegisteredWithAUniqueId() {
         val ids = ContextAction.EP_NAME.extensionList.map { it.id }
         assertEquals(ids.toSet().size, ids.size)
-        assertTrue(ids.toString(), ids.containsAll(listOf("open.editor", "open.diff", "explore.canvas", "explore.callGraph", "explore.flowChart",
-            "explore.sideBySide", "explore.summaryTree", "explore.summarizeFile", "explore.summarizeFileDiff", "explore.summarizeDirectory",
-            "ask.chat", "ask.reportSelection", "edit.deleteReportSelection", "open.linkedEditors", "explore.linkedCanvas", "copy.markdown", "git.stage", "git.commit")))
+        assertTrue(
+            ids.toString(),
+            ids.containsAll(
+                listOf(
+                    "open.editor",
+                    "open.diff",
+                    "explore.canvas",
+                    "explore.callGraph",
+                    "explore.flowChart",
+                    "explore.sideBySide",
+                    "explore.summaryTree",
+                    "explore.summarizeFile",
+                    "explore.summarizeFileDiff",
+                    "explore.summarizeDirectory",
+                    "ask.chat",
+                    "ask.reportSelection",
+                    "edit.deleteReportSelection",
+                    "open.linkedEditors",
+                    "explore.linkedCanvas",
+                    "copy.markdown",
+                    "git.stage",
+                    "git.commit",
+                ),
+            ),
+        )
         for (action in ContextAction.EP_NAME.extensionList) {
             assertTrue(action.id, action.title.isNotBlank() && !action.title.startsWith("!"))
             assertTrue(action.id, action.group in listOf("Open", "Explore", "Ask", "Edit", "Copy", "Review views"))
@@ -63,17 +90,39 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
     fun testRegistryOffersTheActionsOfAFunctionSymbol() {
         val request = request(pick(), ContextScopeKind.SYMBOL, "render")
         val ids = ContextActionRegistry.getInstance().actions(request).map { it.id }
-        assertEquals(setOf("open.editor", "explore.canvas", "explore.codeWall", "explore.callGraph", "explore.flowChart", "explore.sideBySide",
-            "explore.deepTopics", "explore.codeHeatmap", "explore.summarizeFile", "ask.chat", "copy.markdown"),
-            ids.toSet())
+        assertEquals(
+            setOf(
+                "open.editor",
+                "explore.canvas",
+                "explore.codeWall",
+                "explore.callGraph",
+                "explore.flowChart",
+                "explore.sideBySide",
+                "explore.deepTopics",
+                "explore.codeHeatmap",
+                "explore.summarizeFile",
+                "ask.chat",
+                "copy.markdown",
+            ),
+            ids.toSet(),
+        )
     }
 
     fun testSummaryGenerationUsesTheOwningReviewAndSelectedScope() {
         val requested = mutableListOf<Pair<String, SummaryKind>>()
-        val data = ContextData().put(ContextKeys.SUMMARY_GENERATION, ContextSummaryActions(
-            { path, kind -> (path to kind) !in requested }, { path, kind -> requested.add(path to kind) },
-        ))
-        fun summarize(context: CodeContext, expected: String) {
+        val data =
+            ContextData().put(
+                ContextKeys.SUMMARY_GENERATION,
+                ContextSummaryActions(
+                    { path, kind -> (path to kind) !in requested },
+                    { path, kind -> requested.add(path to kind) },
+                ),
+            )
+
+        fun summarize(
+            context: CodeContext,
+            expected: String,
+        ) {
             val request = ContextRequest(project, context, listOf(context), ContextOrigin.OTHER, data, null)
             val actions = ContextActionRegistry.getInstance().actions(request).filter { it.id.startsWith("explore.summarize") }
             assertEquals(listOf(expected), actions.map { it.id })
@@ -115,10 +164,21 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
         actions.forEach { assertFalse(it.isAvailable(original)) }
         val opened = mutableListOf<ReviewDestination>()
         val destinations = listOf(ReviewDestination.TREE, ReviewDestination.TOPICS, ReviewDestination.WORDS)
-        val data = ContextData().put(ContextKeys.REVIEW_DESTINATIONS,
-            destinations.associateWith { destination -> { opened.add(destination); Unit } })
+        val data =
+            ContextData().put(
+                ContextKeys.REVIEW_DESTINATIONS,
+                destinations.associateWith { destination ->
+                    {
+                        opened.add(destination)
+                        Unit
+                    }
+                },
+            )
         val request = ContextRequest(project, original.context, original.candidates, original.origin, data, null)
-        actions.forEach { assertTrue(it.isAvailable(request)); it.perform(request) }
+        actions.forEach {
+            assertTrue(it.isAvailable(request))
+            it.perform(request)
+        }
         assertEquals(destinations, opened)
         assertFalse(SessionMovesAction().isAvailable(request))
     }

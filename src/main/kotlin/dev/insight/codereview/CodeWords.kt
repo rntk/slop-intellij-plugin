@@ -3,16 +3,28 @@ package dev.insight.codereview
 import dev.insight.review.reviewWordTokens
 
 /** How often a word occurs in the source in scope, and how often in each file it occurs in. */
-internal data class CodeWord(val word: String, val count: Int, val files: Map<String, Int>)
+internal data class CodeWord(
+    val word: String,
+    val count: Int,
+    val files: Map<String, Int>,
+)
 
 /** The most frequent [words] of the source files; [totalWords] counts every word, not only the listed ones. */
-internal data class CodeWords(val words: List<CodeWord>, val totalWords: Int, val distinctWords: Int)
+internal data class CodeWords(
+    val words: List<CodeWord>,
+    val totalWords: Int,
+    val distinctWords: Int,
+)
 
 /**
  * Counts the words of every file, keeping the most frequent [limit]. A second pass counts the files of those words only,
  * so a large scope does not hold a count for every word in every file. [checkCanceled] is called between files.
  */
-internal fun codeWords(files: List<CodeFile>, limit: Int = 300, checkCanceled: () -> Unit = {}): CodeWords {
+internal fun codeWords(
+    files: List<CodeFile>,
+    limit: Int = 300,
+    checkCanceled: () -> Unit = {},
+): CodeWords {
     val counts = hashMapOf<String, IntArray>()
     var total = 0
     files.forEach { file ->
@@ -22,8 +34,11 @@ internal fun codeWords(files: List<CodeFile>, limit: Int = 300, checkCanceled: (
             total++
         }
     }
-    val top = counts.entries.sortedWith(compareByDescending<Map.Entry<String, IntArray>> { it.value[0] }.thenBy { it.key })
-        .take(limit).map { it.key }
+    val top =
+        counts.entries
+            .sortedWith(compareByDescending<Map.Entry<String, IntArray>> { it.value[0] }.thenBy { it.key })
+            .take(limit)
+            .map { it.key }
     val wanted = top.toHashSet()
     val byFile = top.associateWithTo(hashMapOf()) { linkedMapOf<String, Int>() }
     files.forEach { file ->

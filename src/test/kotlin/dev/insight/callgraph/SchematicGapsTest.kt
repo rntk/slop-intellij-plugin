@@ -7,50 +7,82 @@ import dev.insight.llm.CompletionRequest
 import dev.insight.llm.FinishReason
 import dev.insight.llm.LlmToolCall
 import dev.insight.testing.runBlockingWithTimeout
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class SchematicGapsTest {
     private val source = GapSource("Example.kt", listOf("package demo", "val timeout = 10", "fun run() = timeout"), "PSI property: timeout")
+
     private fun args(text: String) = JsonParser.parseString(text).asJsonObject
 
     @Test
-    fun `tools read and search only the file snapshot using numbered lines`() = runBlockingWithTimeout {
-        val tools = gapTools(source).associateBy { it.definition.name }
-        assertEquals("2: val timeout = 10", tools.getValue("read_file").call(args("""{"first":2,"last":2}""")))
-        assertEquals("2: val timeout = 10\n3: fun run() = timeout", tools.getValue("search_file").call(args("""{"query":"TIMEOUT"}""")))
-        assertEquals("No matches.", tools.getValue("search_file").call(args("""{"query":"missing"}""")))
-        for (range in listOf("""{"first":0,"last":1}""", """{"first":3,"last":2}""", """{"first":1,"last":4}""")) {
-            try {
-                tools.getValue("read_file").call(args(range))
-                fail("Invalid ranges must be rejected")
-            } catch (_: ToolInputException) { }
+    fun `tools read and search only the file snapshot using numbered lines`() =
+        runBlockingWithTimeout {
+            val tools = gapTools(source).associateBy { it.definition.name }
+            assertEquals("2: val timeout = 10", tools.getValue("read_file").call(args("""{"first":2,"last":2}""")))
+            assertEquals("2: val timeout = 10\n3: fun run() = timeout", tools.getValue("search_file").call(args("""{"query":"TIMEOUT"}""")))
+            assertEquals("No matches.", tools.getValue("search_file").call(args("""{"query":"missing"}""")))
+            for (range in listOf("""{"first":0,"last":1}""", """{"first":3,"last":2}""", """{"first":1,"last":4}""")) {
+                try {
+                    tools.getValue("read_file").call(args(range))
+                    fail("Invalid ranges must be rejected")
+                } catch (_: ToolInputException) {
+                }
+            }
         }
-    }
 
     @Test
-    fun `summary gets range and IDE facts and can request more context`() = runBlockingWithTimeout {
-        val requests = mutableListOf<CompletionRequest>()
-        val workflow = SchematicGapWorkflow { request ->
-            requests += request
-            if (requests.size == 1) Completion("", toolCalls = listOf(
-                LlmToolCall("read", "read_file", args("""{"first":3,"last":3}""")),
-            )) else Completion("Sets the timeout used by run.", finishReason = FinishReason.COMPLETE)
+    fun `summary gets range and IDE facts and can request more context`() =
+        runBlockingWithTimeout {
+            val requests = mutableListOf<CompletionRequest>()
+            val workflow =
+                SchematicGapWorkflow { request ->
+                    requests += request
+                    if (requests.size == 1) {
+                        Completion(
+                            "",
+                            toolCalls =
+                                listOf(
+                                    LlmToolCall("read", "read_file", args("""{"first":3,"last":3}""")),
+                                ),
+                        )
+                    } else {
+                        Completion("Sets the timeout used by run.", finishReason = FinishReason.COMPLETE)
+                    }
+                }
+            assertEquals("Sets the timeout used by run.", workflow.summarize(source, GapUnit(1, 1)))
+            assertTrue(
+                requests
+                    .first()
+                    .messages
+                    .first()
+                    .content
+                    .orEmpty()
+                    .contains("Do not include a title or heading"),
+            )
+            val prompt =
+                requests
+                    .first()
+                    .messages
+                    .last()
+                    .content
+                    .orEmpty()
+            assertTrue(prompt.contains("first-line=\"2\" last-line=\"2\""))
+            assertTrue(prompt.contains("2: val timeout = 10"))
+            assertTrue(prompt.contains(source.facts))
+            assertTrue(requests.last().messages.any { it.content?.contains("3: fun run() = timeout") == true })
         }
-        assertEquals("Sets the timeout used by run.", workflow.summarize(source, GapUnit(1, 1)))
-        assertTrue(requests.first().messages.first().content.orEmpty().contains("Do not include a title or heading"))
-        val prompt = requests.first().messages.last().content.orEmpty()
-        assertTrue(prompt.contains("first-line=\"2\" last-line=\"2\""))
-        assertTrue(prompt.contains("2: val timeout = 10"))
-        assertTrue(prompt.contains(source.facts))
-        assertTrue(requests.last().messages.any { it.content?.contains("3: fun run() = timeout") == true })
-    }
 
     @Test
-    fun `blank gaps never call completion`() = runBlockingWithTimeout {
-        val workflow = SchematicGapWorkflow { error("Completion must not run") }
-        assertNull(workflow.summarize(GapSource("Test.java", listOf(" ", ""), ""), GapUnit(0, 1)))
-    }
+    fun `blank gaps never call completion`() =
+        runBlockingWithTimeout {
+            val workflow = SchematicGapWorkflow { error("Completion must not run") }
+            assertNull(workflow.summarize(GapSource("Test.java", listOf(" ", ""), ""), GapUnit(0, 1)))
+        }
 
     @Test
     fun `prompt leaves out folded bodies and names headers and symbols read separately`() {
@@ -68,14 +100,19 @@ class SchematicGapsTest {
     }
 
     @Test
-    fun `short meaningful and unclassified punctuation gaps still call completion`() = runBlockingWithTimeout {
-        var calls = 0
-        val workflow = SchematicGapWorkflow { calls++; Completion("Summary", finishReason = FinishReason.COMPLETE) }
-        for (text in listOf("return", "// important explanation", "#[serde(default)]", "{}", "}", "x++")) {
-            assertEquals("Summary", workflow.summarize(GapSource("Test", listOf(text), ""), GapUnit(0, 0)))
+    fun `short meaningful and unclassified punctuation gaps still call completion`() =
+        runBlockingWithTimeout {
+            var calls = 0
+            val workflow =
+                SchematicGapWorkflow {
+                    calls++
+                    Completion("Summary", finishReason = FinishReason.COMPLETE)
+                }
+            for (text in listOf("return", "// important explanation", "#[serde(default)]", "{}", "}", "x++")) {
+                assertEquals("Summary", workflow.summarize(GapSource("Test", listOf(text), ""), GapUnit(0, 0)))
+            }
+            assertEquals(6, calls)
         }
-        assertEquals(6, calls)
-    }
 
     @Test
     fun `prompt escapes embedded markup and separates bounded boundary source`() {
@@ -104,11 +141,13 @@ class SchematicGapsTest {
     }
 
     @Test
-    fun `cut off summaries are not accepted`() = runBlockingWithTimeout {
-        val workflow = SchematicGapWorkflow { Completion("Incomplete", finishReason = FinishReason.TRUNCATED) }
-        try {
-            workflow.summarize(source, GapUnit(1, 1))
-            fail("A truncated summary must stay retryable")
-        } catch (_: IllegalStateException) { }
-    }
+    fun `cut off summaries are not accepted`() =
+        runBlockingWithTimeout {
+            val workflow = SchematicGapWorkflow { Completion("Incomplete", finishReason = FinishReason.TRUNCATED) }
+            try {
+                workflow.summarize(source, GapUnit(1, 1))
+                fail("A truncated summary must stay retryable")
+            } catch (_: IllegalStateException) {
+            }
+        }
 }

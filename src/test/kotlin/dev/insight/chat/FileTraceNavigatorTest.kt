@@ -10,6 +10,7 @@ import com.intellij.testFramework.FileEditorManagerTestCase
 import dev.insight.agent.TraceDocument
 import dev.insight.agent.TraceKey
 
+@Suppress("ktlint:standard:function-naming")
 class FileTraceNavigatorTest : FileEditorManagerTestCase() {
     fun `test navigation acquires read access from an unlocked EDT callback`() {
         val source = myFixture.addFileToProject("src/read.txt", "first\nsecond\nthird\n").virtualFile
@@ -19,7 +20,9 @@ class FileTraceNavigatorTest : FileEditorManagerTestCase() {
         for (kind in listOf("Source", "Before")) {
             val trace = TraceDocument(TraceKey("src/read.txt", kind), "first\nsecond\nthird\n")
             // Platform tests normally hold a write-intent lock; real Swing callbacks may not.
-            IdeEventQueue.getInstance().threadingSupport
+            IdeEventQueue
+                .getInstance()
+                .threadingSupport
                 .releaseTheAcquiredWriteIntentLockThenExecuteActionAndTakeWriteIntentLockBack {
                     application.assertIsDispatchThread()
                     assertFalse("The link callback has no implicit read access", application.isReadAccessAllowed)

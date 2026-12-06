@@ -50,14 +50,26 @@ import kotlin.math.roundToInt
  * anchor, and the space a sticky file header takes above a focused block.
  */
 internal abstract class ZoomableDocumentPanel : JPanel(null) {
-    abstract fun zoomAnchor(x: Double, y: Double): DeepTopicsZoomAnchor?
-    abstract fun resolveZoomAnchor(anchor: DeepTopicsZoomAnchor, fallbackX: Double): Point2D.Double?
+    abstract fun zoomAnchor(
+        x: Double,
+        y: Double,
+    ): DeepTopicsZoomAnchor?
+
+    abstract fun resolveZoomAnchor(
+        anchor: DeepTopicsZoomAnchor,
+        fallbackX: Double,
+    ): Point2D.Double?
+
     abstract fun focusTopInset(file: Int): Int
+
     /** Set by the navigation. The lookup receives the current panel so it can run again after a zoom rebuild. */
     var focusBlock: ((targetIn: (ZoomableDocumentPanel) -> DocumentFocusTarget?) -> Unit)? = null
 }
 
-internal data class DocumentFocusTarget(val file: Int, val bounds: Rectangle)
+internal data class DocumentFocusTarget(
+    val file: Int,
+    val bounds: Rectangle,
+)
 
 /**
  * Zoom, keyboard scrolling and a jump in/out memory for the Deep topics Document view. Clicking a topic card or a code block
@@ -84,23 +96,31 @@ internal class DeepTopicsDocumentNavigation(
     private var backButton: JButton? = null
     private var zoomLabel: JLabel? = null
     private var glide: Timer? = null
+
     /** Invalidates placements queued by an older rebuild. */
     private var version = 0
+
     /** True while this navigation rebuilds the card, so [attach] can tell its own rebuilds from outside refreshes. */
     private var rebuilding = false
     private var overlay: DocumentZoomOverlay? = null
     private var wheel: WheelZoom? = null
     private var motion: Motion? = null
+
     /** Allows instant moves in headless tests; null animates only while the view is showing. */
     internal var animated: Boolean? = null
 
     val hasReturnPoint: Boolean get() = viewReturn.hasReturnPoint
     private val shortcuts = mutableListOf<DumbAwareAction>()
+
     /** Keys a host view adds, such as jumping between hits; installed with the navigation keys. */
     private val extraKeys = mutableListOf<Triple<String, List<String>, () -> Unit>>()
 
     /** Binds [strokes] to [action] while the document has focus, like the navigation keys. */
-    fun addKey(name: String, strokes: List<String>, action: () -> Unit) {
+    fun addKey(
+        name: String,
+        strokes: List<String>,
+        action: () -> Unit,
+    ) {
         val key = Triple(name, strokes, action)
         extraKeys += key
         installKeys(host, listOf(key))
@@ -113,27 +133,45 @@ internal class DeepTopicsDocumentNavigation(
     }
 
     /** A reader's spot: [viewportPoint] shows [viewPoint] (view pixels at [zoom]), tied to its file line and column. */
-    private class Anchor(val viewportPoint: Point, val viewPoint: Point2D.Double, val zoom: Double, val content: DeepTopicsZoomAnchor?)
+    private class Anchor(
+        val viewportPoint: Point,
+        val viewPoint: Point2D.Double,
+        val zoom: Double,
+        val content: DeepTopicsZoomAnchor?,
+    )
 
     /** Ctrl/⌘+wheel in progress: [view] is what the overlay shows, scaled from the snapshot [from] of the real layout. */
-    private inner class WheelZoom(var from: DocumentZoomSnapshot) {
+    private inner class WheelZoom(
+        var from: DocumentZoomSnapshot,
+    ) {
         var view = from.view
+
         /** The pointer in the scroll pane's viewport. */
         var point = Point()
+
         /** The bitmap before the latest rebuild, fading out over [from]. */
         var previous: DocumentZoomSnapshot? = null
         var fade = 0.0
         var fadeStarted = 0L
         var rebuilding = false
         var settled = false
-        val settle = Timer(WHEEL_SETTLE_MS) { settled = true; advanceWheel() }.apply { isRepeats = false }
-        val fadeTimer = Timer(1000 / 60) { wheelFadeFrame((System.nanoTime() - fadeStarted) / 1e6 / WHEEL_FADE_MS) }
-            .apply { isCoalesce = true }
+        val settle =
+            Timer(WHEEL_SETTLE_MS) {
+                settled = true
+                advanceWheel()
+            }.apply { isRepeats = false }
+        val fadeTimer =
+            Timer(1000 / 60) { wheelFadeFrame((System.nanoTime() - fadeStarted) / 1e6 / WHEEL_FADE_MS) }
+                .apply { isCoalesce = true }
     }
 
     /** A rebuild played as a transition from the bitmap [from] to the rebuilt layout's [to]. */
-    private inner class Motion(val from: DocumentZoomSnapshot, val duration: Double) {
+    private inner class Motion(
+        val from: DocumentZoomSnapshot,
+        val duration: Double,
+    ) {
         var to: DocumentZoomSnapshot? = null
+
         /** Zooms end where the old bitmap, scaled around the anchor, lands; [to] is rebased to appear there. */
         var toView: DocumentZoomView? = null
         var started = System.nanoTime()
@@ -142,17 +180,23 @@ internal class DeepTopicsDocumentNavigation(
 
     /** `Back | − 100% + | 100%`, as on the other document views. */
     fun controls(): JComponent {
-        val back = PillButton("Back", "deep-topics-back",
-            "Return to the view before the last topic jump; press again to jump back in (Esc / Backspace)",
-            icon = AllIcons.Actions.Back) { back() }.apply { isEnabled = viewReturn.hasReturnPoint }
-        val label = object : JLabel(percent(wheel?.view?.zoom ?: zoom), SwingConstants.CENTER) {
-            override fun getPreferredSize(): Dimension = Dimension(JBUI.scale(44), JBUI.scale(TREE_CONTROL_HEIGHT_DP))
-            override fun getMinimumSize(): Dimension = preferredSize
-        }.apply {
-            name = "deep-topics-zoom-level"
-            font = JBFont.small()
-            foreground = UIUtil.getLabelForeground()
-        }
+        val back =
+            PillButton(
+                "Back",
+                "deep-topics-back",
+                "Return to the view before the last topic jump; press again to jump back in (Esc / Backspace)",
+                icon = AllIcons.Actions.Back,
+            ) { back() }.apply { isEnabled = viewReturn.hasReturnPoint }
+        val label =
+            object : JLabel(percent(wheel?.view?.zoom ?: zoom), SwingConstants.CENTER) {
+                override fun getPreferredSize(): Dimension = Dimension(JBUI.scale(44), JBUI.scale(TREE_CONTROL_HEIGHT_DP))
+
+                override fun getMinimumSize(): Dimension = preferredSize
+            }.apply {
+                name = "deep-topics-zoom-level"
+                font = JBFont.small()
+                foreground = UIUtil.getLabelForeground()
+            }
         backButton = back
         zoomLabel = label
         return pillToolbarRow(
@@ -166,9 +210,11 @@ internal class DeepTopicsDocumentNavigation(
                     zoomTo(zoom * DeepTopicsZoom.STEP)
                 }.apply { isEnabled = zoom < DeepTopicsZoom.MAX },
             ),
-            listOf(PillButton("100%", "deep-topics-zoom-reset", "Reset zoom (Ctrl/⌘ + 0)") { zoomTo(1.0) }.apply {
-                isEnabled = zoom != 1.0
-            }),
+            listOf(
+                PillButton("100%", "deep-topics-zoom-reset", "Reset zoom (Ctrl/⌘ + 0)") { zoomTo(1.0) }.apply {
+                    isEnabled = zoom != 1.0
+                },
+            ),
         ).apply { (layout as FlowLayout).alignment = FlowLayout.RIGHT }
     }
 
@@ -189,11 +235,12 @@ internal class DeepTopicsDocumentNavigation(
         if (panel != null) {
             panel.isFocusable = true
             // The host keeps focus when zoom replaces the document. Leave existing mouse targets in place.
-            val focus = object : MouseAdapter() {
-                override fun mousePressed(e: MouseEvent) {
-                    if (SwingUtilities.isLeftMouseButton(e)) host.requestFocusInWindow()
+            val focus =
+                object : MouseAdapter() {
+                    override fun mousePressed(e: MouseEvent) {
+                        if (SwingUtilities.isLeftMouseButton(e)) host.requestFocusInWindow()
+                    }
                 }
-            }
             (listOf<Component>(panel) + descendants(panel).filter { it.mouseListeners.isNotEmpty() }).forEach { it.addMouseListener(focus) }
         }
     }
@@ -217,17 +264,24 @@ internal class DeepTopicsDocumentNavigation(
         finishWheel()
         val target = viewReturn.swap(current() ?: return) ?: return
         backButton?.isEnabled = viewReturn.hasReturnPoint
-        if (abs(target.zoom - zoom) < ZOOM_EPSILON) { animateTo(target.x, target.y); return }
+        if (abs(target.zoom - zoom) < ZOOM_EPSILON) {
+            animateTo(target.x, target.y)
+            return
+        }
         transition(target.zoom, null, Point(target.x, target.y)) { place(target.x, target.y) }
     }
 
     /** Zooms to [DeepTopicsZoom.FOCUS] and scrolls to the beginning of [span]'s code and card, remembering the way back. */
-    fun focusTopic(span: DeepTopicSpan) = focus { panel ->
-        (panel as? DeepTopicsDocumentPanel)?.topicBounds(span.key)?.let { DocumentFocusTarget(span.file, it) }
-    }
+    fun focusTopic(span: DeepTopicSpan) =
+        focus { panel ->
+            (panel as? DeepTopicsDocumentPanel)?.topicBounds(span.key)?.let { DocumentFocusTarget(span.file, it) }
+        }
 
     /** Zooms to [DeepTopicsZoom.FOCUS] and scrolls to the beginning of [atom]'s code block in [file], remembering the way back. */
-    fun focusCode(file: Int, atom: DeepTopicSource) = focus { panel ->
+    fun focusCode(
+        file: Int,
+        atom: DeepTopicSource,
+    ) = focus { panel ->
         (panel as? DeepTopicsDocumentPanel)?.codeBounds(file, atom.path)?.let { DocumentFocusTarget(file, it) }
     }
 
@@ -239,7 +293,10 @@ internal class DeepTopicsDocumentNavigation(
         viewReturn.capture(current() ?: return)
         backButton?.isEnabled = true
         val next = DeepTopicsZoom.FOCUS
-        if (abs(next - zoom) < FOCUS_EPSILON) { focusTarget(targetIn)?.let { animateTo(it.x, it.y) }; return }
+        if (abs(next - zoom) < FOCUS_EPSILON) {
+            focusTarget(targetIn)?.let { animateTo(it.x, it.y) }
+            return
+        }
         transition(next, null, scroll.viewport.viewPosition) { focusTarget(targetIn)?.let { place(it.x, it.y) } }
     }
 
@@ -247,10 +304,16 @@ internal class DeepTopicsDocumentNavigation(
      * Zooms keeping the content under [anchor] (a point in the viewport) where it is: by default the pointer when it is over
      * the document, else the viewport's center.
      */
-    fun zoomTo(requested: Double, anchor: Point? = null) {
+    fun zoomTo(
+        requested: Double,
+        anchor: Point? = null,
+    ) {
         finishWheel()
         val next = DeepTopicsZoom.clamp(requested)
-        if (abs(next - zoom) < ZOOM_EPSILON) { zoomLabel?.text = percent(zoom); return }
+        if (abs(next - zoom) < ZOOM_EPSILON) {
+            zoomLabel?.text = percent(zoom)
+            return
+        }
         val viewport = scroll?.viewport ?: return
         val point = anchor ?: pointerIn(viewport) ?: Point(viewport.extentSize.width / 2, viewport.extentSize.height / 2)
         val spot = anchorAt(point, viewPoint(point))
@@ -269,8 +332,17 @@ internal class DeepTopicsDocumentNavigation(
         stopMotion()
         // Successive presses continue from where the running glide is heading.
         val from = target ?: viewport.viewPosition
-        val (x, y) = DeepTopicsZoom.keyScroll(key, from.x, from.y, JBUI.scale(KEY_STEP),
-            viewport.extentSize.width, viewport.extentSize.height, view.width, view.height)
+        val (x, y) =
+            DeepTopicsZoom.keyScroll(
+                key,
+                from.x,
+                from.y,
+                JBUI.scale(KEY_STEP),
+                viewport.extentSize.width,
+                viewport.extentSize.height,
+                view.width,
+                view.height,
+            )
         animateTo(x, y)
     }
 
@@ -285,21 +357,32 @@ internal class DeepTopicsDocumentNavigation(
     }
 
     /** The content at [viewPoint] (view pixels at the current zoom), shown at [viewportPoint]. */
-    private fun anchorAt(viewportPoint: Point, viewPoint: Point2D.Double): Anchor {
+    private fun anchorAt(
+        viewportPoint: Point,
+        viewPoint: Point2D.Double,
+    ): Anchor {
         val view = scroll?.viewport?.view
         val panel = panel
-        val content = if (view != null && panel != null) {
-            val origin = SwingUtilities.convertPoint(panel, 0, 0, view)
-            panel.zoomAnchor(viewPoint.x - origin.x, viewPoint.y - origin.y)
-        } else null
+        val content =
+            if (view != null && panel != null) {
+                val origin = SwingUtilities.convertPoint(panel, 0, 0, view)
+                panel.zoomAnchor(viewPoint.x - origin.x, viewPoint.y - origin.y)
+            } else {
+                null
+            }
         return Anchor(Point(viewportPoint), viewPoint, zoom, content)
     }
 
     /** A uniform guess of [anchor]'s scroll offset at [next], restored by the rebuilt card before [place] corrects it. */
-    private fun estimate(anchor: Anchor, next: Double): Point {
+    private fun estimate(
+        anchor: Anchor,
+        next: Double,
+    ): Point {
         val ratio = next / anchor.zoom
-        return Point((anchor.viewPoint.x * ratio - anchor.viewportPoint.x).roundToInt().coerceAtLeast(0),
-            (anchor.viewPoint.y * ratio - anchor.viewportPoint.y).roundToInt().coerceAtLeast(0))
+        return Point(
+            (anchor.viewPoint.x * ratio - anchor.viewportPoint.x).roundToInt().coerceAtLeast(0),
+            (anchor.viewPoint.y * ratio - anchor.viewportPoint.y).roundToInt().coerceAtLeast(0),
+        )
     }
 
     /** Scrolls the rebuilt, laid-out document so [anchor]'s content is back under the same viewport point. */
@@ -308,12 +391,15 @@ internal class DeepTopicsDocumentNavigation(
         val view = viewport.view ?: return
         val ratio = zoom / anchor.zoom
         val panel = panel
-        val resolved = if (panel != null && anchor.content != null) {
-            val origin = SwingUtilities.convertPoint(panel, 0, 0, view)
-            panel.resolveZoomAnchor(anchor.content, anchor.viewPoint.x * ratio - origin.x)?.let {
-                Point2D.Double(it.x + origin.x, it.y + origin.y)
+        val resolved =
+            if (panel != null && anchor.content != null) {
+                val origin = SwingUtilities.convertPoint(panel, 0, 0, view)
+                panel.resolveZoomAnchor(anchor.content, anchor.viewPoint.x * ratio - origin.x)?.let {
+                    Point2D.Double(it.x + origin.x, it.y + origin.y)
+                }
+            } else {
+                null
             }
-        } else null
         val x = resolved?.x ?: (anchor.viewPoint.x * ratio)
         val y = resolved?.y ?: (anchor.viewPoint.y * ratio)
         place((x - anchor.viewportPoint.x).roundToInt(), (y - anchor.viewportPoint.y).roundToInt())
@@ -326,11 +412,17 @@ internal class DeepTopicsDocumentNavigation(
         val view = viewport.view ?: return null
         val target = targetIn(panel) ?: return null
         val rect = SwingUtilities.convertRectangle(panel, target.bounds, view)
-        val (x, y) = DeepTopicsZoom.focusScroll(
-            rect.x, rect.y, rect.x + rect.width,
-            viewport.extentSize.width, viewport.extentSize.height, view.width, view.height,
-            topInset = panel.focusTopInset(target.file),
-        )
+        val (x, y) =
+            DeepTopicsZoom.focusScroll(
+                rect.x,
+                rect.y,
+                rect.x + rect.width,
+                viewport.extentSize.width,
+                viewport.extentSize.height,
+                view.width,
+                view.height,
+                topInset = panel.focusTopInset(target.file),
+            )
         return Point(x, y)
     }
 
@@ -338,14 +430,22 @@ internal class DeepTopicsDocumentNavigation(
      * Rebuilds the card at [next], lays it out and runs [placement] now and once more after queued layout, since the card
      * restores its remembered scroll ([estimate]) on its first usable layout.
      */
-    private fun rebuildAt(next: Double, estimate: Point, placement: () -> Unit) {
+    private fun rebuildAt(
+        next: Double,
+        estimate: Point,
+        placement: () -> Unit,
+    ) {
         stopGlide()
         zoom = next
         val queued = ++version
         rememberScroll(estimate)
         val restoreFocus = focusOwner().let { it !== host && SwingUtilities.isDescendingFrom(it, host) }
         rebuilding = true
-        try { rebuild() } finally { rebuilding = false }
+        try {
+            rebuild()
+        } finally {
+            rebuilding = false
+        }
         if (restoreFocus) host.requestFocusInWindow()
         layoutHost()
         placement()
@@ -371,7 +471,13 @@ internal class DeepTopicsDocumentNavigation(
      * Rebuilds at [next] once and plays the move on bitmaps of the views before and after. With a [zoomAnchor] (in the
      * layered pane), the old bitmap scales around it and the new layout fades in where it actually lands.
      */
-    private fun transition(next: Double, zoomAnchor: Point?, estimate: Point, duration: Double = NAVIGATION_MOTION_MS, placement: () -> Unit) {
+    private fun transition(
+        next: Double,
+        zoomAnchor: Point?,
+        estimate: Point,
+        duration: Double = NAVIGATION_MOTION_MS,
+        placement: () -> Unit,
+    ) {
         val from = if (isAnimated()) shownSnapshot() else null
         stopMotion()
         rebuildAt(next, estimate, placement)
@@ -383,8 +489,14 @@ internal class DeepTopicsDocumentNavigation(
         val queued = version
         SwingUtilities.invokeLater {
             if (this.motion !== motion || queued != version) return@invokeLater
-            val to = liveSnapshot() ?: run { stopMotion(); return@invokeLater }
-            if (zoomAnchor == null) motion.to = to else {
+            val to =
+                liveSnapshot() ?: run {
+                    stopMotion()
+                    return@invokeLater
+                }
+            if (zoomAnchor == null) {
+                motion.to = to
+            } else {
                 val target = documentZoomAround(from.view, zoomAnchor, next)
                 motion.toView = target
                 motion.to = documentZoomRebase(to, to.view, target)
@@ -395,11 +507,20 @@ internal class DeepTopicsDocumentNavigation(
     }
 
     internal fun motionFrame(progress: Double) {
-        if (wheel != null) { wheelFadeFrame(progress); return }
+        if (wheel != null) {
+            wheelFadeFrame(progress)
+            return
+        }
         val motion = motion ?: return
-        if (animated == null && !host.isShowing) { stopMotion(); return }
+        if (animated == null && !host.isShowing) {
+            stopMotion()
+            return
+        }
         val to = motion.to ?: return
-        if (progress >= 1.0) { stopMotion(); return }
+        if (progress >= 1.0) {
+            stopMotion()
+            return
+        }
         val t = easeDocumentZoom(progress)
         showOverlay(motion.from, to, documentZoomViewAt(motion.from.view, motion.toView ?: to.view, t), t)
     }
@@ -408,15 +529,26 @@ internal class DeepTopicsDocumentNavigation(
 
     // Ctrl/⌘+wheel
 
-    private fun wheelZoom(factor: Double, point: Point) {
-        if (!isAnimated() || layeredPane() == null) { zoomTo(zoom * factor, point); return }
-        val wheel = wheel ?: run {
-            stopMotion()
-            stopGlide()
-            // Wheel frames scale a bitmap of the real layout, so the gesture starts from what is laid out now.
-            val from = liveSnapshot() ?: run { zoomTo(zoom * factor, point); return }
-            WheelZoom(from).also { wheel = it }
+    private fun wheelZoom(
+        factor: Double,
+        point: Point,
+    ) {
+        if (!isAnimated() || layeredPane() == null) {
+            zoomTo(zoom * factor, point)
+            return
         }
+        val wheel =
+            wheel ?: run {
+                stopMotion()
+                stopGlide()
+                // Wheel frames scale a bitmap of the real layout, so the gesture starts from what is laid out now.
+                val from =
+                    liveSnapshot() ?: run {
+                        zoomTo(zoom * factor, point)
+                        return
+                    }
+                WheelZoom(from).also { wheel = it }
+            }
         val next = DeepTopicsZoom.clamp(wheel.view.zoom * factor)
         wheel.point = Point(point)
         wheel.settled = false
@@ -429,8 +561,11 @@ internal class DeepTopicsDocumentNavigation(
 
     private fun showWheel(wheel: WheelZoom) {
         val previous = wheel.previous
-        if (previous == null) showOverlay(wheel.from, null, wheel.view, 0.0)
-        else showOverlay(previous, wheel.from, wheel.view, wheel.fade)
+        if (previous == null) {
+            showOverlay(wheel.from, null, wheel.view, 0.0)
+        } else {
+            showOverlay(previous, wheel.from, wheel.view, wheel.fade)
+        }
     }
 
     private fun wheelDrift(wheel: WheelZoom) = abs(ln(wheel.view.zoom / zoom))
@@ -450,10 +585,13 @@ internal class DeepTopicsDocumentNavigation(
     private fun wheelAnchor(wheel: WheelZoom): Anchor {
         val host = hostPoint(wheel.point) ?: return anchorAt(wheel.point, viewPoint(wheel.point))
         val view = wheel.view
-        return anchorAt(wheel.point, Point2D.Double(
-            (view.content.x + (host.x - view.screen.x) / view.zoom) * zoom,
-            (view.content.y + (host.y - view.screen.y) / view.zoom) * zoom,
-        ))
+        return anchorAt(
+            wheel.point,
+            Point2D.Double(
+                (view.content.x + (host.x - view.screen.x) / view.zoom) * zoom,
+                (view.content.y + (host.y - view.screen.y) / view.zoom) * zoom,
+            ),
+        )
     }
 
     private fun rebuildWheel(wheel: WheelZoom) {
@@ -465,10 +603,21 @@ internal class DeepTopicsDocumentNavigation(
         // Runs after the rebuild has been placed.
         SwingUtilities.invokeLater {
             if (this.wheel !== wheel) return@invokeLater
-            if (queued != version) { stopWheel(); return@invokeLater }
-            val fresh = liveSnapshot() ?: run { stopWheel(); return@invokeLater }
+            if (queued != version) {
+                stopWheel()
+                return@invokeLater
+            }
+            val fresh =
+                liveSnapshot() ?: run {
+                    stopWheel()
+                    return@invokeLater
+                }
             val shown = wheel.view
-            val pointer = hostPoint(wheel.point) ?: run { stopWheel(); return@invokeLater }
+            val pointer =
+                hostPoint(wheel.point) ?: run {
+                    stopWheel()
+                    return@invokeLater
+                }
             // Steps taken during the rebuild continue from the new layout; the old bitmap fades out where it is.
             val view = documentZoomAround(fresh.view, pointer, shown.zoom)
             wheel.previous = documentZoomRebase(wheel.from, shown, view)
@@ -516,7 +665,10 @@ internal class DeepTopicsDocumentNavigation(
     }
 
     private fun stopWheel() {
-        wheel?.let { it.settle.stop(); it.fadeTimer.stop() }
+        wheel?.let {
+            it.settle.stop()
+            it.fadeTimer.stop()
+        }
         wheel = null
         zoomLabel?.text = percent(zoom)
         if (motion == null) detachOverlay()
@@ -529,7 +681,10 @@ internal class DeepTopicsDocumentNavigation(
     }
 
     private fun stopAll() {
-        wheel?.let { it.settle.stop(); it.fadeTimer.stop() }
+        wheel?.let {
+            it.settle.stop()
+            it.fadeTimer.stop()
+        }
         wheel = null
         stopMotion()
         stopGlide()
@@ -557,7 +712,12 @@ internal class DeepTopicsDocumentNavigation(
     private fun shownSnapshot(): DocumentZoomSnapshot? =
         overlay?.takeIf { it.view != null && it.parent != null }?.snapshot(host) ?: liveSnapshot()
 
-    private fun showOverlay(from: DocumentZoomSnapshot, to: DocumentZoomSnapshot?, view: DocumentZoomView, fade: Double) {
+    private fun showOverlay(
+        from: DocumentZoomSnapshot,
+        to: DocumentZoomSnapshot?,
+        view: DocumentZoomView,
+        fade: Double,
+    ) {
         val layered = layeredPane() ?: return
         val fill = (scroll?.viewport?.view)?.let(::background) ?: UIUtil.getPanelBackground()
         val overlay = overlay ?: DocumentZoomOverlay(fill).also { overlay = it }
@@ -578,19 +738,29 @@ internal class DeepTopicsDocumentNavigation(
 
     private var target: Point? = null
 
-    private fun animateTo(x: Int, y: Int) {
+    private fun animateTo(
+        x: Int,
+        y: Int,
+    ) {
         stopGlide()
         val viewport = scroll?.viewport ?: return
         val from = viewport.viewPosition
-        if (!isAnimated() || from == Point(x, y)) { place(x, y); return }
+        if (!isAnimated() || from == Point(x, y)) {
+            place(x, y)
+            return
+        }
         target = Point(x, y)
         val started = System.nanoTime()
-        glide = Timer(1000 / 60) {
-            val t = (System.nanoTime() - started) / 1e6 / GLIDE_MS
-            val e = DeepTopicsZoom.ease(t)
-            place(from.x + ((x - from.x) * e).roundToInt(), from.y + ((y - from.y) * e).roundToInt())
-            if (t >= 1.0) stopGlide()
-        }.apply { isCoalesce = true; start() }
+        glide =
+            Timer(1000 / 60) {
+                val t = (System.nanoTime() - started) / 1e6 / GLIDE_MS
+                val e = DeepTopicsZoom.ease(t)
+                place(from.x + ((x - from.x) * e).roundToInt(), from.y + ((y - from.y) * e).roundToInt())
+                if (t >= 1.0) stopGlide()
+            }.apply {
+                isCoalesce = true
+                start()
+            }
     }
 
     private fun stopGlide() {
@@ -600,15 +770,19 @@ internal class DeepTopicsDocumentNavigation(
     }
 
     /** Scrolls the current view, which may have been rebuilt since a glide started, to [x], [y] within its bounds. */
-    private fun place(x: Int, y: Int) {
+    private fun place(
+        x: Int,
+        y: Int,
+    ) {
         val viewport = scroll?.viewport ?: return
         val view = viewport.view ?: return
         val width = maxOf(view.width, view.preferredSize.width)
         val height = maxOf(view.height, view.preferredSize.height)
-        val point = Point(
-            x.coerceIn(0, (width - viewport.extentSize.width).coerceAtLeast(0)),
-            y.coerceIn(0, (height - viewport.extentSize.height).coerceAtLeast(0)),
-        )
+        val point =
+            Point(
+                x.coerceIn(0, (width - viewport.extentSize.width).coerceAtLeast(0)),
+                y.coerceIn(0, (height - viewport.extentSize.height).coerceAtLeast(0)),
+            )
         viewport.viewPosition = point
     }
 
@@ -642,34 +816,58 @@ internal class DeepTopicsDocumentNavigation(
         return owner !is JTextComponent && (owner === host || SwingUtilities.isDescendingFrom(owner, host))
     }
 
-    private fun installKeys(component: JComponent, only: List<Triple<String, List<String>, () -> Unit>>? = null) {
-        fun bind(name: String, strokes: List<String>, enabled: () -> Boolean = { true }, action: () -> Unit) {
+    private fun installKeys(
+        component: JComponent,
+        only: List<Triple<String, List<String>, () -> Unit>>? = null,
+    ) {
+        fun bind(
+            name: String,
+            strokes: List<String>,
+            enabled: () -> Boolean = { true },
+            action: () -> Unit,
+        ) {
             val keys = strokes.map { KeyStroke.getKeyStroke(it) }
             for (key in keys) {
                 component.getInputMap(JComponent.WHEN_FOCUSED).put(key, name)
                 component.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(key, name)
             }
-            component.actionMap.put(name, object : AbstractAction() {
-                override fun isEnabled() = acceptsKeys() && enabled()
-                override fun actionPerformed(e: ActionEvent) = action()
-            })
+            component.actionMap.put(
+                name,
+                object : AbstractAction() {
+                    override fun isEnabled() = acceptsKeys() && enabled()
+
+                    override fun actionPerformed(e: ActionEvent) = action()
+                },
+            )
             if (component === host) {
                 // The IDE resolves local shortcuts before its global editor and tool window shortcuts.
-                val shortcut = object : DumbAwareAction() {
-                    override fun getActionUpdateThread() = ActionUpdateThread.EDT
-                    override fun update(e: AnActionEvent) { e.presentation.isEnabled = acceptsKeys() && enabled() }
-                    override fun actionPerformed(e: AnActionEvent) = action()
-                }
+                val shortcut =
+                    object : DumbAwareAction() {
+                        override fun getActionUpdateThread() = ActionUpdateThread.EDT
+
+                        override fun update(e: AnActionEvent) {
+                            e.presentation.isEnabled = acceptsKeys() && enabled()
+                        }
+
+                        override fun actionPerformed(e: AnActionEvent) = action()
+                    }
                 shortcut.registerCustomShortcutSet(CustomShortcutSet(*keys.map { KeyboardShortcut(it, null) }.toTypedArray()), host)
                 shortcuts += shortcut
             }
         }
         for ((name, strokes, action) in only ?: extraKeys) bind(name, strokes, action = action)
         if (only != null) return
-        val keys = mapOf(
-            DeepTopicsKey.UP to "UP", DeepTopicsKey.DOWN to "DOWN", DeepTopicsKey.LEFT to "LEFT", DeepTopicsKey.RIGHT to "RIGHT",
-            DeepTopicsKey.PAGE_UP to "PAGE_UP", DeepTopicsKey.PAGE_DOWN to "PAGE_DOWN", DeepTopicsKey.HOME to "HOME", DeepTopicsKey.END to "END",
-        )
+        val keys =
+            mapOf(
+                DeepTopicsKey.UP to "UP",
+                DeepTopicsKey.DOWN to "DOWN",
+                DeepTopicsKey.LEFT to "LEFT",
+                DeepTopicsKey.RIGHT to "RIGHT",
+                DeepTopicsKey.PAGE_UP to "PAGE_UP",
+                DeepTopicsKey.PAGE_DOWN to "PAGE_DOWN",
+                DeepTopicsKey.HOME to "HOME",
+                DeepTopicsKey.END to "END",
+            )
         for ((key, stroke) in keys) bind("deep-topics-${key.name.lowercase()}", listOf(stroke)) { navigate(key) }
         bind("deep-topics-back", listOf("ESCAPE", "BACK_SPACE"), enabled = { hasReturnPoint }) { back() }
         bind("deep-topics-zoom-in", listOf("ctrl EQUALS", "ctrl PLUS", "ctrl ADD", "meta EQUALS", "meta PLUS", "meta ADD")) {
@@ -692,12 +890,14 @@ internal class DeepTopicsDocumentNavigation(
         const val ZOOM_MOTION_MS = 160.0
         const val WHEEL_SETTLE_MS = 140
         const val WHEEL_FADE_MS = 90.0
+
         /** The wheel bitmap may scale this far from the real layout before the document is rebuilt mid-gesture. */
         const val WHEEL_REBUILD_RATIO = 1.5
         const val WHEEL_STEP = 1.15
         const val MAX_WHEEL_ROTATION = 3.0
         const val KEY_STEP = 48
         const val ZOOM_EPSILON = 1e-6
+
         /** A jump that would change the zoom by less than this only glides. */
         const val FOCUS_EPSILON = 0.05
     }

@@ -7,10 +7,18 @@ import dev.insight.callgraph.GapUnit
  * file (or the root file's), and the [hash] of those lines when it was written, so a summary of code that changed since
  * is no longer shown.
  */
-data class GapSummary(val first: Int, val last: Int, val hash: Int, val text: String)
+data class GapSummary(
+    val first: Int,
+    val last: Int,
+    val hash: Int,
+    val text: String,
+)
 
 /** The hash of 0-based document lines [first]..[last] of this source's text, or null when they are not all shown. */
-fun CanvasSource.gapHash(first: Int, last: Int): Int? {
+fun CanvasSource.gapHash(
+    first: Int,
+    last: Int,
+): Int? {
     val lines = text.split('\n')
     val from = first - firstLine
     val to = last - firstLine
@@ -32,5 +40,7 @@ fun CanvasSource.unsummarizedGaps(summaries: List<GapSummary>): List<GapUnit> {
 }
 
 /** [summaries] with [added] in place of any summary overlapping its lines. */
-fun withGapSummary(summaries: List<GapSummary>, added: GapSummary): List<GapSummary> =
-    (summaries.filter { it.last < added.first || it.first > added.last } + added).sortedBy { it.first }
+fun withGapSummary(
+    summaries: List<GapSummary>,
+    added: GapSummary,
+): List<GapSummary> = (summaries.filter { it.last < added.first || it.first > added.last } + added).sortedBy { it.first }

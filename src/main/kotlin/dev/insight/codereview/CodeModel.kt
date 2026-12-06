@@ -40,18 +40,23 @@ class CodeFile(
         return text.substring(lineStarts[first - 1], end)
     }
 
-    override val facts: List<String> get() = listOfNotNull(
-        "${count(lineCount)} ${if (lineCount == 1) "line" else "lines"}",
-        chunks.takeIf { it.isNotEmpty() }?.let { "${count(it.size)} parts" },
-    )
+    override val facts: List<String> get() =
+        listOfNotNull(
+            "${count(lineCount)} ${if (lineCount == 1) "line" else "lines"}",
+            chunks.takeIf { it.isNotEmpty() }?.let { "${count(it.size)} parts" },
+        )
 
     override fun equals(other: Any?): Boolean = other is CodeFile && other.path == path && other.fingerprint == fingerprint
+
     override fun hashCode(): Int = 31 * path.hashCode() + fingerprint.hashCode()
+
     // Swing tree renderers call toString before applying their custom label.
     override fun toString(): String = path.substringAfterLast('/')
 }
 
-enum class SkipReason(val label: String) {
+enum class SkipReason(
+    val label: String,
+) {
     BINARY("binary"),
     TOO_LARGE("too large"),
     MINIFIED("minified"),
@@ -60,13 +65,21 @@ enum class SkipReason(val label: String) {
     LIMIT("over the scope limit"),
 }
 
-data class SkippedFile(val path: String, val reason: SkipReason)
+data class SkippedFile(
+    val path: String,
+    val reason: SkipReason,
+)
 
 /**
  * A start directory, or with [entry] an entry file whose dependencies make up the scope. [path] is project-relative, "" for
  * the project root. [excludes] are [CodeExclusions] patterns of files and folders left out; the start itself is never left out.
  */
-data class CodeScope(val path: String, val absolutePath: String, val entry: Boolean = false, val excludes: List<String> = emptyList()) {
+data class CodeScope(
+    val path: String,
+    val absolutePath: String,
+    val entry: Boolean = false,
+    val excludes: List<String> = emptyList(),
+) {
     val displayName: String get() = if (entry) "$path and its dependencies" else path.ifEmpty { "Project root" }
     internal val exclusions: CodeExclusions by lazy { CodeExclusions(excludes, if (entry) "" else path) }
 }
@@ -95,10 +108,12 @@ data class CodeSnapshot(
     val excludedCount: Int = 0,
 ) {
     val byPath: Map<String, CodeFile> by lazy { files.associateBy { it.path } }
+
     /** The folder paths are shown below: the start directory, or for an entry file the deepest folder holding every file. */
     val baseFolder: String by lazy { if (scope.entry) commonFolder(files.map { it.path } + scope.path) else scope.path }
     val totalChars: Long by lazy { files.sumOf { it.text.length.toLong() } }
     val totalLines: Long by lazy { files.sumOf { it.lineCount.toLong() } }
+
     /** Files split into parts. */
     val chunkedFiles: Int by lazy { files.count { it.chunks.isNotEmpty() } }
     val partCount: Int by lazy { files.sumOf { it.chunks.size } }

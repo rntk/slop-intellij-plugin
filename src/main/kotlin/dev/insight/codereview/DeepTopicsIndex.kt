@@ -48,31 +48,44 @@ internal data class DeepTopicEntry(
 )
 
 /** The saved atoms of one file; [filePath] is the scope path the atoms were extracted with. */
-internal data class DeepTopicFileEntries(val filePath: String, val entries: List<DeepTopicEntry>)
+internal data class DeepTopicFileEntries(
+    val filePath: String,
+    val entries: List<DeepTopicEntry>,
+)
 
 /** Hash of the atom's own code, independent of the scope path it was classified under. */
-internal fun deepTopicHash(unit: DeepTopicSource): String =
-    unit.indexHash
+internal fun deepTopicHash(unit: DeepTopicSource): String = unit.indexHash
 
 /** A current atom and its saved entry; [stale] when the atom's code changed since it was classified. */
-internal data class DeepTopicMatch(val unit: DeepTopicSource, val entry: DeepTopicEntry, val stale: Boolean)
+internal data class DeepTopicMatch(
+    val unit: DeepTopicSource,
+    val entry: DeepTopicEntry,
+    val stale: Boolean,
+)
 
 /**
  * Pairs current [units] with saved [entries]. Unchanged atoms match by hash first; the rest match a remaining entry with
  * the same name and kind, nearest by line, and are stale. Each entry matches at most one atom.
  */
-internal fun matchDeepTopics(units: List<DeepTopicSource>, entries: List<DeepTopicEntry>): List<DeepTopicMatch> {
+internal fun matchDeepTopics(
+    units: List<DeepTopicSource>,
+    entries: List<DeepTopicEntry>,
+): List<DeepTopicMatch> {
     if (entries.isEmpty()) return emptyList()
     val byHash = entries.indices.groupBy { entries[it].hash to entries[it].qualifiedName }.mapValues { ArrayDeque(it.value) }
     val used = BooleanArray(entries.size)
-    val fresh = units.associateWith { unit ->
-        byHash[deepTopicHash(unit) to unit.qualifiedName]?.removeFirstOrNull()?.let {
-            used[it] = true
-            entries[it]
+    val fresh =
+        units.associateWith { unit ->
+            byHash[deepTopicHash(unit) to unit.qualifiedName]?.removeFirstOrNull()?.let {
+                used[it] = true
+                entries[it]
+            }
         }
-    }
-    val remaining = entries.filterIndexed { index, _ -> !used[index] }
-        .groupBy { it.qualifiedName to it.kind }.mapValues { it.value.toMutableList() }
+    val remaining =
+        entries
+            .filterIndexed { index, _ -> !used[index] }
+            .groupBy { it.qualifiedName to it.kind }
+            .mapValues { it.value.toMutableList() }
     return units.mapNotNull { unit ->
         fresh[unit]?.let { return@mapNotNull DeepTopicMatch(unit, it, stale = false) }
         val candidates = remaining[unit.qualifiedName to unit.symbolKind?.name] ?: return@mapNotNull null
@@ -103,14 +116,18 @@ internal class DeepTopicsIndexCore(
     }
 
     fun restore(units: List<DeepTopicSource>): Map<String, DeepTopicEntry> =
-        units.groupBy { it.absolutePath }.flatMap { (absolutePath, fileUnits) ->
-            matchDeepTopics(fileUnits, entries(absolutePath)?.entries.orEmpty()).filterNot { it.stale }.map { it.unit.path to it.entry }
-        }.toMap()
+        units
+            .groupBy { it.absolutePath }
+            .flatMap { (absolutePath, fileUnits) ->
+                matchDeepTopics(fileUnits, entries(absolutePath)?.entries.orEmpty()).filterNot { it.stale }.map { it.unit.path to it.entry }
+            }.toMap()
 
     /** Applies a background mutation only to the generation its view started with. */
     @Synchronized
-    fun mutate(expectedGeneration: Long, change: () -> Set<String>): Set<String> =
-        if (generation == expectedGeneration) change() else emptySet()
+    fun mutate(
+        expectedGeneration: Long,
+        change: () -> Set<String>,
+    ): Set<String> = if (generation == expectedGeneration) change() else emptySet()
 
     /** Saves an answer and prunes entries for declarations missing from a complete file snapshot. */
     @Synchronized
@@ -127,15 +144,25 @@ internal class DeepTopicsIndexCore(
         val matches = matchDeepTopics(candidates, before)
         val matched = matches.firstOrNull { it.unit === unit }?.entry
         val previousReason = matched?.reason.takeIf { matched?.topic == topic && matched.hash == deepTopicHash(unit) }
-        val retained = if (!pruneMissing) before else {
-            val matchedEntries = Collections.newSetFromMap(IdentityHashMap<DeepTopicEntry, Boolean>())
-            matches.mapTo(matchedEntries) { it.entry }
-            // Explicit targets can include declarations omitted by the whole-file outline, such as properties.
-            before.filter { it in matchedEntries || it.kind !in OUTLINED_KINDS }
-        }
-        val after = retained.filterNot { it === matched } + DeepTopicEntry(
-            unit.qualifiedName, unit.symbolKind?.name, deepTopicHash(unit), topic, reason ?: previousReason, unit.firstLine,
-        )
+        val retained =
+            if (!pruneMissing) {
+                before
+            } else {
+                val matchedEntries = Collections.newSetFromMap(IdentityHashMap<DeepTopicEntry, Boolean>())
+                matches.mapTo(matchedEntries) { it.entry }
+                // Explicit targets can include declarations omitted by the whole-file outline, such as properties.
+                before.filter { it in matchedEntries || it.kind !in OUTLINED_KINDS }
+            }
+        val after =
+            retained.filterNot { it === matched } +
+                DeepTopicEntry(
+                    unit.qualifiedName,
+                    unit.symbolKind?.name,
+                    deepTopicHash(unit),
+                    topic,
+                    reason ?: previousReason,
+                    unit.firstLine,
+                )
         return update(key, unit.filePath, before, after)
     }
 
@@ -146,10 +173,11 @@ internal class DeepTopicsIndexCore(
         wholeFiles: Set<String> = emptySet(),
         fileUnits: (String) -> List<DeepTopicSource> = { emptyList() },
     ): Set<String> {
-        val changed = wholeFiles.filterTo(mutableSetOf()) { path ->
-            val before = entries(path) ?: return@filterTo false
-            update(path, before.filePath, before.entries, emptyList())
-        }
+        val changed =
+            wholeFiles.filterTo(mutableSetOf()) { path ->
+                val before = entries(path) ?: return@filterTo false
+                update(path, before.filePath, before.entries, emptyList())
+            }
         for ((path, selected) in units.groupBy { it.absolutePath }) {
             if (path in wholeFiles) continue
             val before = entries(path) ?: continue
@@ -171,7 +199,12 @@ internal class DeepTopicsIndexCore(
         misses.clear()
     }
 
-    private fun update(path: String, filePath: String, before: List<DeepTopicEntry>, entries: List<DeepTopicEntry>): Boolean {
+    private fun update(
+        path: String,
+        filePath: String,
+        before: List<DeepTopicEntry>,
+        entries: List<DeepTopicEntry>,
+    ): Boolean {
         val after = entries.sortedWith(compareBy({ it.line }, { it.qualifiedName }))
         if (after == before) return false
         val value = after.takeIf { it.isNotEmpty() }?.let { DeepTopicFileEntries(filePath, it) }
@@ -180,7 +213,10 @@ internal class DeepTopicsIndexCore(
         return true
     }
 
-    private fun remember(path: String, value: DeepTopicFileEntries?) {
+    private fun remember(
+        path: String,
+        value: DeepTopicFileEntries?,
+    ) {
         if (value != null) {
             misses.remove(path)
             files[path] = value
@@ -197,36 +233,49 @@ internal class DeepTopicsIndexCore(
     }
 }
 
-internal fun deepTopicEntriesToJson(value: DeepTopicFileEntries): JsonElement = JsonObject().apply {
-    addProperty("filePath", value.filePath)
-    add("entries", JsonArray().apply {
-        for (entry in value.entries) add(JsonObject().apply {
-            addProperty("name", entry.qualifiedName)
-            entry.kind?.let { addProperty("kind", it) }
-            addProperty("hash", entry.hash)
-            addProperty("topic", entry.topic)
-            entry.reason?.let { addProperty("reason", it) }
-            addProperty("line", entry.line)
-        })
-    })
-}
-
-internal fun deepTopicEntriesFromJson(json: JsonElement?): DeepTopicFileEntries? = runCatching {
-    val root = json?.takeIf { it.isJsonObject }?.asJsonObject ?: return null
-    fun JsonObject.string(name: String) = get(name)?.takeIf { it.isJsonPrimitive }?.asString
-    val entries = root.getAsJsonArray("entries")?.mapNotNull { element ->
-        val item = element.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
-        DeepTopicEntry(
-            qualifiedName = item.string("name") ?: return@mapNotNull null,
-            kind = item.string("kind"),
-            hash = item.string("hash") ?: return@mapNotNull null,
-            topic = item.string("topic")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null,
-            reason = item.string("reason"),
-            line = item.get("line")?.takeIf { it.isJsonPrimitive }?.asInt ?: 1,
+internal fun deepTopicEntriesToJson(value: DeepTopicFileEntries): JsonElement =
+    JsonObject().apply {
+        addProperty("filePath", value.filePath)
+        add(
+            "entries",
+            JsonArray().apply {
+                for (entry in value.entries) {
+                    add(
+                        JsonObject().apply {
+                            addProperty("name", entry.qualifiedName)
+                            entry.kind?.let { addProperty("kind", it) }
+                            addProperty("hash", entry.hash)
+                            addProperty("topic", entry.topic)
+                            entry.reason?.let { addProperty("reason", it) }
+                            addProperty("line", entry.line)
+                        },
+                    )
+                }
+            },
         )
-    }.orEmpty()
-    DeepTopicFileEntries(root.string("filePath").orEmpty(), entries)
-}.getOrNull()
+    }
+
+internal fun deepTopicEntriesFromJson(json: JsonElement?): DeepTopicFileEntries? =
+    runCatching {
+        val root = json?.takeIf { it.isJsonObject }?.asJsonObject ?: return null
+
+        fun JsonObject.string(name: String) = get(name)?.takeIf { it.isJsonPrimitive }?.asString
+        val entries =
+            root
+                .getAsJsonArray("entries")
+                ?.mapNotNull { element ->
+                    val item = element.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
+                    DeepTopicEntry(
+                        qualifiedName = item.string("name") ?: return@mapNotNull null,
+                        kind = item.string("kind"),
+                        hash = item.string("hash") ?: return@mapNotNull null,
+                        topic = item.string("topic")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null,
+                        reason = item.string("reason"),
+                        line = item.get("line")?.takeIf { it.isJsonPrimitive }?.asInt ?: 1,
+                    )
+                }.orEmpty()
+        DeepTopicFileEntries(root.string("filePath").orEmpty(), entries)
+    }.getOrNull()
 
 /**
  * Project store of classified Deep topics, so a file's topics outlive the view that classified them and show in its
@@ -234,47 +283,64 @@ internal fun deepTopicEntriesFromJson(json: JsonElement?): DeepTopicFileEntries?
  * [DeepTopicsStorageContributor].
  */
 @Service(Service.Level.PROJECT)
-internal class DeepTopicsIndex(private val project: Project, private val scope: CoroutineScope) {
+internal class DeepTopicsIndex(
+    private val project: Project,
+    private val scope: CoroutineScope,
+) {
     private val disk = ReviewDiskCache(InsightPaths.deepTopicsDir(InsightPaths.systemDir(), project.locationHash))
     private val dirty = HashMap<String, DeepTopicFileEntries?>()
     private val writeRequested = Channel<Unit>(Channel.CONFLATED)
     private val clearListeners = CopyOnWriteArrayList<() -> Unit>()
 
-    val core = DeepTopicsIndexCore(
-        load = { path -> if (path in dirty) dirty[path] else deepTopicEntriesFromJson(disk.read(CATEGORY, path, FORMAT)) },
-        save = { path, value ->
-            dirty[path] = value
-            writeRequested.trySend(Unit)
-        },
-    )
+    val core =
+        DeepTopicsIndexCore(
+            load = { path -> if (path in dirty) dirty[path] else deepTopicEntriesFromJson(disk.read(CATEGORY, path, FORMAT)) },
+            save = { path, value ->
+                dirty[path] = value
+                writeRequested.trySend(Unit)
+            },
+        )
 
     init {
-        VirtualFileManager.getInstance().addAsyncFileListener(scope, AsyncFileListener { events ->
-            val removed = HashSet<String>()
-            // Descendants that have had topics saved are already known to the persistent VFS.
-            fun collect(file: VirtualFile, oldPath: String) {
-                ProgressManager.checkCanceled()
-                if (!file.isDirectory) removed += oldPath
-                else if (file is NewVirtualFile) {
-                    for (child in file.iterInDbChildren()) collect(child, "$oldPath/${child.name}")
+        VirtualFileManager.getInstance().addAsyncFileListener(
+            scope,
+            AsyncFileListener { events ->
+                val removed = HashSet<String>()
+
+                // Descendants that have had topics saved are already known to the persistent VFS.
+                fun collect(
+                    file: VirtualFile,
+                    oldPath: String,
+                ) {
+                    ProgressManager.checkCanceled()
+                    if (!file.isDirectory) {
+                        removed += oldPath
+                    } else if (file is NewVirtualFile) {
+                        for (child in file.iterInDbChildren()) collect(child, "$oldPath/${child.name}")
+                    }
                 }
-            }
-            for (event in events) {
-                val file = event.file?.takeIf { it.isInLocalFileSystem } ?: continue
-                val oldPath = when (event) {
-                    is VFileDeleteEvent -> event.path
-                    is VFileMoveEvent -> event.oldPath
-                    is VFilePropertyChangeEvent -> if (event.isRename) event.oldPath else continue
-                    else -> continue
+                for (event in events) {
+                    val file = event.file?.takeIf { it.isInLocalFileSystem } ?: continue
+                    val oldPath =
+                        when (event) {
+                            is VFileDeleteEvent -> event.path
+                            is VFileMoveEvent -> event.oldPath
+                            is VFilePropertyChangeEvent -> if (event.isRename) event.oldPath else continue
+                            else -> continue
+                        }
+                    collect(file, oldPath)
                 }
-                collect(file, oldPath)
-            }
-            if (removed.isEmpty()) null else object : AsyncFileListener.ChangeApplier {
-                override fun afterVfsChange() {
-                    scope.launch(Dispatchers.IO) { core.remove(emptyList(), wholeFiles = removed) }
+                if (removed.isEmpty()) {
+                    null
+                } else {
+                    object : AsyncFileListener.ChangeApplier {
+                        override fun afterVfsChange() {
+                            scope.launch(Dispatchers.IO) { core.remove(emptyList(), wholeFiles = removed) }
+                        }
+                    }
                 }
-            }
-        })
+            },
+        )
         scope.launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
             try {
                 for (request in writeRequested) {
@@ -326,24 +392,29 @@ internal class DeepTopicsIndex(private val project: Project, private val scope: 
         refreshEditors(paths = null)
     }
 
-    internal fun flush() = disk.serialized {
-        val pending = synchronized(core) { dirty.toMap() }
-        for ((path, value) in pending) {
-            if (value == null) disk.delete(CATEGORY, path)
-            else disk.write(CATEGORY, path, FORMAT, deepTopicEntriesToJson(value))
-            synchronized(core) {
-                if (dirty[path] === value) dirty.remove(path)
+    internal fun flush() =
+        disk.serialized {
+            val pending = synchronized(core) { dirty.toMap() }
+            for ((path, value) in pending) {
+                if (value == null) {
+                    disk.delete(CATEGORY, path)
+                } else {
+                    disk.write(CATEGORY, path, FORMAT, deepTopicEntriesToJson(value))
+                }
+                synchronized(core) {
+                    if (dirty[path] === value) dirty.remove(path)
+                }
             }
         }
-    }
 
     /** Recomputes the code vision of open editors showing [paths], or all open editors when [paths] is `null`. */
     private suspend fun refreshEditors(paths: Set<String>?) {
         if ((paths != null && paths.isEmpty()) || project.isDisposed) return
         try {
-            val open = FileEditorManager.getInstance(project).openFiles.let { files ->
-                if (paths == null) files.toList() else files.filter { it.path in paths }
-            }
+            val open =
+                FileEditorManager.getInstance(project).openFiles.let { files ->
+                    if (paths == null) files.toList() else files.filter { it.path in paths }
+                }
             if (open.isEmpty()) return
             val psiFiles = readAction { open.filter { it.isValid }.mapNotNull { PsiManager.getInstance(project).findFile(it) } }
             withContext(Dispatchers.EDT) {
@@ -357,6 +428,7 @@ internal class DeepTopicsIndex(private val project: Project, private val scope: 
 
     companion object {
         private const val CATEGORY = "deep-topics"
+
         /** Bump when [DeepTopicEntry] or [deepTopicHash] change. */
         private const val FORMAT = "1"
         private const val WRITE_BATCH_MS = 300L

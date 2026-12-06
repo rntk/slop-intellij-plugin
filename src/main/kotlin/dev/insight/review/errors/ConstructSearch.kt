@@ -3,7 +3,10 @@ package dev.insight.review.errors
 import dev.insight.review.ui.fuzzyMatches
 
 /** Parts of an occurrence that the Constructs search box can look in. */
-enum class ConstructSearchField(val label: String, val description: String) {
+enum class ConstructSearchField(
+    val label: String,
+    val description: String,
+) {
     CONSTRUCT("Construct", "Kind and label, e.g. Try / Catch, catch, throws"),
     CODE("Code line", "The first code line shown in the list"),
     SOURCE("Source", "All source lines the occurrence spans"),
@@ -33,23 +36,29 @@ data class ConstructSearch(
     val needsSource: Boolean get() = !isEmpty && ConstructSearchField.SOURCE in fields
 
     /** Whether [range] in [file] matches; [sourceLines] gives the 0-based lines of the file side the range lives on. */
-    fun matches(file: FileErrorHandling, range: ErrorHandlingRange, sourceLines: List<String>? = null): Boolean {
+    fun matches(
+        file: FileErrorHandling,
+        range: ErrorHandlingRange,
+        sourceLines: List<String>? = null,
+    ): Boolean {
         if (isEmpty) return true
-        val text = buildString {
-            for (field in fields) {
-                when (field) {
-                    ConstructSearchField.CONSTRUCT -> append(range.kind.label).append(' ').append(range.label)
-                    ConstructSearchField.CODE -> append(range.summary)
-                    ConstructSearchField.SOURCE -> sourceLines?.let { lines ->
-                        val from = (range.startLine - 1).coerceIn(0, lines.size)
-                        val to = range.endLine.coerceIn(from, lines.size)
-                        lines.subList(from, to).joinToString("\n", transform = String::trim).let(::append)
+        val text =
+            buildString {
+                for (field in fields) {
+                    when (field) {
+                        ConstructSearchField.CONSTRUCT -> append(range.kind.label).append(' ').append(range.label)
+                        ConstructSearchField.CODE -> append(range.summary)
+                        ConstructSearchField.SOURCE ->
+                            sourceLines?.let { lines ->
+                                val from = (range.startLine - 1).coerceIn(0, lines.size)
+                                val to = range.endLine.coerceIn(from, lines.size)
+                                lines.subList(from, to).joinToString("\n", transform = String::trim).let(::append)
+                            }
+                        ConstructSearchField.PATH -> append(file.path)
                     }
-                    ConstructSearchField.PATH -> append(file.path)
+                    append('\n')
                 }
-                append('\n')
             }
-        }
         if (exclude.isNotEmpty()) {
             val lower = text.lowercase()
             if (exclude.any { it in lower }) return false
@@ -63,5 +72,4 @@ data class ConstructSearch(
 }
 
 /** Splits [text] into lines the way [ConstructSearch.matches] expects, or null when there is no text. */
-fun searchSourceLines(text: String?): List<String>? =
-    text?.replace("\r\n", "\n")?.replace('\r', '\n')?.split('\n')
+fun searchSourceLines(text: String?): List<String>? = text?.replace("\r\n", "\n")?.replace('\r', '\n')?.split('\n')

@@ -37,7 +37,11 @@ internal class ChatContextWindow(
         require(question.role == LlmRole.USER) { "The conversation must end with a user message" }
         require(evictionTarget > 0 && evictionTarget <= 1) { "Eviction target must be in (0, 1]" }
         val turns = historyTurns(messages.drop(system.size).dropLast(1))
-        history = recentTurns(turns, maxHistoryChars, maxHistoryMessages) { rememberCalls(it); omittedTurns++ }.toMutableList()
+        history =
+            recentTurns(turns, maxHistoryChars, maxHistoryMessages) {
+                rememberCalls(it)
+                omittedTurns++
+            }.toMutableList()
     }
 
     fun addRound(messages: List<LlmMessage>) {
@@ -65,35 +69,60 @@ internal class ChatContextWindow(
     }
 
     private fun messages(): List<LlmMessage> {
-        val notice = if (omittedTurns + omittedRounds == 0) "" else buildString {
-            append("\n\n[Context omitted to fit the window: $omittedTurns earlier conversation turns, $omittedRounds earlier tool rounds.")
-            if (omittedCalls.isNotEmpty()) {
-                append(" Omitted tool calls (results unavailable): ")
-                append(omittedCalls.joinToString("; "))
-                append('.')
+        val notice =
+            if (omittedTurns + omittedRounds == 0) {
+                ""
+            } else {
+                buildString {
+                    append(
+                        "\n\n[Context omitted to fit the window: $omittedTurns earlier conversation turns, $omittedRounds earlier tool rounds.",
+                    )
+                    if (omittedCalls.isNotEmpty()) {
+                        append(" Omitted tool calls (results unavailable): ")
+                        append(omittedCalls.joinToString("; "))
+                        append('.')
+                    }
+                    if (forgottenCalls > 0) append(" $forgottenCalls older call summaries omitted.")
+                    append(']')
+                }
             }
-            if (forgottenCalls > 0) append(" $forgottenCalls older call summaries omitted.")
-            append(']')
-        }
         // Attach the single notice to the current user message: no extra system messages or orphan
         // tool messages, and templates requiring alternating user/assistant turns still work.
         return system + history.flatten() + question.copy(content = question.content + notice) + rounds.flatten()
     }
 
-    private fun dropOldest(): Boolean = when {
-        history.size > 1 -> { rememberCalls(history.removeAt(0)); omittedTurns++; true }
-        rounds.size > 1 -> { rememberCalls(rounds.removeAt(0)); omittedRounds++; true }
-        history.isNotEmpty() -> { rememberCalls(history.removeAt(0)); omittedTurns++; true }
-        else -> false
-    }
+    private fun dropOldest(): Boolean =
+        when {
+            history.size > 1 -> {
+                rememberCalls(history.removeAt(0))
+                omittedTurns++
+                true
+            }
+            rounds.size > 1 -> {
+                rememberCalls(rounds.removeAt(0))
+                omittedRounds++
+                true
+            }
+            history.isNotEmpty() -> {
+                rememberCalls(history.removeAt(0))
+                omittedTurns++
+                true
+            }
+            else -> false
+        }
 
     private fun rememberCalls(messages: List<LlmMessage>) {
         for (call in messages.flatMap { it.toolCalls }) {
             // Keep identifiers and arguments, never result bodies or reasoning. Summaries are plain
             // text, so clipping large argument objects cannot create malformed protocol messages.
-            val arguments = if (call.arguments.size() == 0) "" else call.arguments.toString().let {
-                if (it.length <= MAX_ARGUMENT_CHARS) it else it.take(MAX_ARGUMENT_CHARS - 1) + "…"
-            }
+            val arguments =
+                if (call.arguments.size() == 0) {
+                    ""
+                } else {
+                    call.arguments.toString().let {
+                        if (it.length <= MAX_ARGUMENT_CHARS) it else it.take(MAX_ARGUMENT_CHARS - 1) + "…"
+                    }
+                }
             omittedCalls.addLast("${call.name.take(64)}($arguments)")
             while (omittedCalls.sumOf { it.length + 2 } > MAX_CALL_SUMMARY_CHARS) {
                 omittedCalls.removeFirst()
@@ -123,6 +152,7 @@ internal fun recentTurns(
 ): List<List<LlmMessage>> {
     if (maxChars <= 0 || maxMessages <= 0) return emptyList<List<LlmMessage>>().also { turns.forEach(onDrop) }
     val kept = turns.toMutableList()
+
     fun chars() = kept.sumOf { turn -> turn.sumOf { it.content.length.toLong() } }
     while (kept.size > 1 && (chars() > maxChars || kept.sumOf { it.size } > maxMessages)) onDrop(kept.removeAt(0))
     if (kept.isNotEmpty() && chars() > maxChars) kept[0] = clipTurn(kept[0], maxChars)
@@ -133,14 +163,22 @@ internal fun recentTurns(
  * Clips message text so [turn] roughly fits [maxChars], keeping the start of each message. Later
  * messages are served first, but every message keeps up to [MIN_CLIPPED_CHARS] so none becomes empty.
  */
-private fun clipTurn(turn: List<LlmMessage>, maxChars: Int): List<LlmMessage> {
+private fun clipTurn(
+    turn: List<LlmMessage>,
+    maxChars: Int,
+): List<LlmMessage> {
     var remaining = maxChars
-    return turn.asReversed().map { message ->
-        val keep = maxOf(remaining, minOf(message.content.length, MIN_CLIPPED_CHARS))
-        remaining = (remaining - minOf(keep, message.content.length)).coerceAtLeast(0)
-        if (message.content.length <= keep) message
-        else message.copy(content = message.content.take(keep) + "\n[Truncated ${message.content.length - keep} characters.]")
-    }.asReversed()
+    return turn
+        .asReversed()
+        .map { message ->
+            val keep = maxOf(remaining, minOf(message.content.length, MIN_CLIPPED_CHARS))
+            remaining = (remaining - minOf(keep, message.content.length)).coerceAtLeast(0)
+            if (message.content.length <= keep) {
+                message
+            } else {
+                message.copy(content = message.content.take(keep) + "\n[Truncated ${message.content.length - keep} characters.]")
+            }
+        }.asReversed()
 }
 
 private const val MIN_CLIPPED_CHARS = 200
@@ -160,8 +198,14 @@ internal fun LlmApiException.isContextOverflow(): Boolean {
     if (statusCode !in setOf(400, 413, 422)) return false
     val detail = responseBody.lowercase()
     return listOf(
-        "context_length_exceeded", "model_context_window_exceeded", "exceeds the available context size",
-        "maximum context length", "context window exceeded", "context size exceeded",
-        "exceeds the context", "too many tokens", "prompt is too long",
+        "context_length_exceeded",
+        "model_context_window_exceeded",
+        "exceeds the available context size",
+        "maximum context length",
+        "context window exceeded",
+        "context size exceeded",
+        "exceeds the context",
+        "too many tokens",
+        "prompt is too long",
     ).any { it in detail }
 }

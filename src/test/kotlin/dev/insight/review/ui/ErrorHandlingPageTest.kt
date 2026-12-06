@@ -1,5 +1,6 @@
 package dev.insight.review.ui
 
+import com.google.gson.JsonParser
 import com.intellij.diff.impl.DiffSettingsHolder
 import com.intellij.diff.tools.fragmented.UnifiedDiffTool
 import com.intellij.diff.tools.fragmented.UnifiedDiffViewer
@@ -12,13 +13,15 @@ import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.ui.CheckedTreeNode
+import dev.insight.agent.SourceSide
+import dev.insight.agent.projectContextTools
 import dev.insight.codereview.CodeReviewTab
 import dev.insight.codereview.codeFile
 import dev.insight.codereview.codeSnapshot
-import dev.insight.agent.ChatRole
-import dev.insight.agent.SourceSide
-import dev.insight.agent.projectContextTools
 import dev.insight.context.ContextData
+import dev.insight.context.ContextKeys
+import dev.insight.context.ContextScopeKind
 import dev.insight.decisions.DecisionAnswer
 import dev.insight.decisions.DecisionRequest
 import dev.insight.decisions.DecisionResponse
@@ -27,13 +30,9 @@ import dev.insight.diff.DiffFileEditor
 import dev.insight.diff.DiffReviewTab
 import dev.insight.diff.ReviewFile
 import dev.insight.diff.ReviewSnapshot
-import dev.insight.context.ContextKeys
-import dev.insight.context.ContextScopeKind
 import dev.insight.llm.Completion
 import dev.insight.llm.LlmRole
 import dev.insight.llm.LlmToolCall
-import com.google.gson.JsonParser
-import dev.insight.review.errors.ErrorChatScope
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSummaries
@@ -41,18 +40,18 @@ import dev.insight.review.ReviewTopics
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.SummaryNode
 import dev.insight.review.buildSummaryTree
-import com.intellij.ui.CheckedTreeNode
 import dev.insight.review.errors.CategoryCheckState
 import dev.insight.review.errors.ConstructCategory
-import dev.insight.review.errors.ErrorHandlingAnalyzer
-import dev.insight.review.errors.categoryCheckState
 import dev.insight.review.errors.ConstructSearchField
+import dev.insight.review.errors.ErrorChatScope
+import dev.insight.review.errors.ErrorHandlingAnalyzer
 import dev.insight.review.errors.ErrorHandlingKind
 import dev.insight.review.errors.ErrorHandlingRange
 import dev.insight.review.errors.ErrorHandlingReport
 import dev.insight.review.errors.ErrorHandlingResult
 import dev.insight.review.errors.ErrorHandlingSide
 import dev.insight.review.errors.FileErrorHandling
+import dev.insight.review.errors.categoryCheckState
 import dev.insight.review.errors.errorSiteSources
 import dev.insight.settings.PreferenceKeys
 import dev.insight.testing.runBlockingWithTimeout
@@ -72,9 +71,11 @@ import javax.swing.JScrollPane
 import javax.swing.SwingUtilities
 import javax.swing.tree.TreePath
 
+@Suppress("ktlint:standard:function-naming")
 class ErrorHandlingPageTest : BasePlatformTestCase() {
     fun `test code review tree filtering stepping and snippet mode`() {
-        val javaSource = """
+        val javaSource =
+            """
             package demo;
             public class Alpha {
                 void first() {
@@ -85,28 +86,31 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                     }
                 }
             }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
-        val ktSource = """
+        val ktSource =
+            """
             package demo
             fun beta(x: String?) {
                 requireNotNull(x)
             }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
-        val files = listOf(
-            codeFile("src/demo/Alpha.java", javaSource),
-            codeFile("src/demo/Beta.kt", ktSource),
-        )
+        val files =
+            listOf(
+                codeFile("src/demo/Alpha.java", javaSource),
+                codeFile("src/demo/Beta.kt", ktSource),
+            )
         val report = runBlockingWithTimeout { ErrorHandlingAnalyzer(project).analyze(files) }
         assertEquals(3, report.totalRanges)
 
         var opened: Pair<String, Int>? = null
-        val page = ErrorHandlingPage(
-            project = project,
-            onClose = {},
-            onOpenInEditor = { path, line -> opened = path to line },
-        )
+        val page =
+            ErrorHandlingPage(
+                project = project,
+                onClose = {},
+                onOpenInEditor = { path, line -> opened = path to line },
+            )
         try {
             ApplicationManager.getApplication().invokeAndWait {
                 assertEquals("Previous occurrence", page.prevButton.accessibleContext.accessibleName)
@@ -119,14 +123,22 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                 val occurrence = page.tree.selectionPath
                 val fileRow = occurrence.parentPath
                 val folderRow = fileRow.parentPath
+
                 fun actions(path: javax.swing.tree.TreePath) =
-                    page.treeContextMenu(path)?.components?.filterIsInstance<JMenuItem>()?.map { it.text }
+                    page
+                        .treeContextMenu(path)
+                        ?.components
+                        ?.filterIsInstance<JMenuItem>()
+                        ?.map { it.text }
                 assertEquals(listOf("Context…", "Chat about file", "Ignore file \"Alpha.java\""), actions(fileRow))
                 assertEquals(listOf("Ignore folder \"src/demo\""), actions(folderRow))
                 assertEquals(
                     listOf(
-                        "Context…", "Chat about occurrence", "Chat about file",
-                        "Ask: score this occurrence…", "Chats: ask the LLM about this occurrence…",
+                        "Context…",
+                        "Chat about occurrence",
+                        "Chat about file",
+                        "Ask: score this occurrence…",
+                        "Chats: ask the LLM about this occurrence…",
                     ),
                     actions(occurrence),
                 )
@@ -164,7 +176,13 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                 page.setSearch("runtimeex")
                 assertEquals(1, page.itemCount())
                 assertEquals(ErrorHandlingKind.THROW_RAISE, page.currentItem()?.range?.kind)
-                assertEquals("runtimeex", page.currentExport().second.search?.query)
+                assertEquals(
+                    "runtimeex",
+                    page
+                        .currentExport()
+                        .second.search
+                        ?.query,
+                )
                 page.setSearch("step", setOf(ConstructSearchField.CODE))
                 assertEquals(0, page.itemCount())
                 assertEquals("No occurrences match the search", page.tree.emptyText.text)
@@ -174,7 +192,11 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                 assertEquals("In: Source", page.searchFieldsButton.text)
                 assertEquals(
                     listOf(false, false, true, false),
-                    page.searchFieldsMenu().components.filterIsInstance<JCheckBoxMenuItem>().map { it.isSelected },
+                    page
+                        .searchFieldsMenu()
+                        .components
+                        .filterIsInstance<JCheckBoxMenuItem>()
+                        .map { it.isSelected },
                 )
                 page.setSearch("-alpha", ConstructSearchField.DEFAULT)
                 assertEquals(1, page.itemCount())
@@ -194,16 +216,18 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
     }
 
     fun `test diff review changedOnly filter and diff mode`() {
-        val before = """
+        val before =
+            """
             package demo;
             public class Diffed {
                 void old() {
                     try { a(); } catch (Exception e) {}
                 }
             }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
-        val after = """
+        val after =
+            """
             package demo;
             public class Diffed {
                 void old() {
@@ -213,9 +237,10 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                     throw new IllegalArgumentException("bad");
                 }
             }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
-        val patch = """
+        val patch =
+            """
             @@ -4,2 +4,5 @@
                      try { a(); } catch (Exception e) {}
                  }
@@ -223,7 +248,7 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
             +        throw new IllegalArgumentException("bad");
             +    }
              }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
         val reviewFile = ReviewFile("src/demo/Diffed.java", "/p/src/demo/Diffed.java", null, "modified", patch, "fp", before, after)
         val report = runBlockingWithTimeout { ErrorHandlingAnalyzer(project).analyze(listOf(reviewFile)) }
@@ -249,7 +274,12 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                 assertEquals(SourceSide.AFTER, scopes.first().side)
                 assertTrue(scopes.any { it.kind == ContextScopeKind.FILE_DIFF })
 
-                val removed = report.files.single().ranges.first().copy(side = ErrorHandlingSide.BEFORE)
+                val removed =
+                    report.files
+                        .single()
+                        .ranges
+                        .first()
+                        .copy(side = ErrorHandlingSide.BEFORE)
                 val removedLines = removed.startLine..removed.endLine
                 val removedScopes = errorOccurrencePickerScopes(project, reviewFile, removed, ContextData())
                 assertEquals(SourceSide.BEFORE, removedScopes.first().side)
@@ -269,9 +299,10 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
         val after = (1..80).joinToString("\n") { "// line $it" }
         val before = "// removed line\n$after"
         val file = ReviewFile(path, "/p/$path", null, "modified", "", "fp", before, after)
-        val ranges = listOf(10, 65).map {
-            ErrorHandlingRange(it, it, ErrorHandlingKind.THROW_RAISE, "Throw", "", inDiff = true)
-        }
+        val ranges =
+            listOf(10, 65).map {
+                ErrorHandlingRange(it, it, ErrorHandlingKind.THROW_RAISE, "Throw", "", inDiff = true)
+            }
         val report = ErrorHandlingReport(listOf(FileErrorHandling(path, "/p/$path", ranges)), 1, 0)
         val page = ErrorHandlingPage(project = project, onClose = {}, onOpenInEditor = { _, _ -> })
         val settings = DiffSettingsHolder.DiffSettings.getSettings()
@@ -289,12 +320,25 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                     val viewer = diff.panel.activeViewer as DiffViewerBase
                     viewer.rediff(true)
                     val editor = if (viewer is UnifiedDiffViewer) viewer.editor else diff.editors(Side.RIGHT).single()
+
                     fun assertAt(line: Int) {
                         val actual = editor.caretModel.logicalPosition.line
-                        val sourceLine = if (viewer is UnifiedDiffViewer) viewer.transferLineFromOnesideStrict(Side.RIGHT, actual) else actual
+                        val sourceLine =
+                            if (viewer is UnifiedDiffViewer) {
+                                viewer.transferLineFromOnesideStrict(
+                                    Side.RIGHT,
+                                    actual,
+                                )
+                            } else {
+                                actual
+                            }
                         assertEquals(line - 1, sourceLine)
                     }
-                    fun select(path: TreePath, line: Int) {
+
+                    fun select(
+                        path: TreePath,
+                        line: Int,
+                    ) {
                         page.tree.selectionPath = path
                         assertEquals(path, page.tree.selectionPath)
                         assertAt(line)
@@ -356,13 +400,15 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
     }
 
     fun `test ignore list filters tree, validates patterns, and skips ignored files when asking Decisions API`() {
-        val prodSource = """
+        val prodSource =
+            """
             package demo
             fun prod() {
                 throw IllegalStateException("prod")
             }
-        """.trimIndent() + "\n"
-        val testSource = """
+            """.trimIndent() + "\n"
+        val testSource =
+            """
             package demo
             fun testCase() {
                 try {
@@ -371,41 +417,47 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                     throw RuntimeException(e)
                 }
             }
-        """.trimIndent() + "\n"
-        val moduleSource = """
+            """.trimIndent() + "\n"
+        val moduleSource =
+            """
             package legacy
             fun legacyFn(x: String?) {
                 requireNotNull(x)
             }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
-        val files = listOf(
-            codeFile("app/src/main/Prod.kt", prodSource),
-            codeFile("app/src/test/ProdTest.kt", testSource),
-            codeFile("legacy-module/src/Legacy.kt", moduleSource),
-        )
+        val files =
+            listOf(
+                codeFile("app/src/main/Prod.kt", prodSource),
+                codeFile("app/src/test/ProdTest.kt", testSource),
+                codeFile("legacy-module/src/Legacy.kt", moduleSource),
+            )
         val report = runBlockingWithTimeout { ErrorHandlingAnalyzer(project).analyze(files) }
         assertEquals(4, report.totalRanges)
 
         val askedFiles = mutableListOf<String>()
-        val page = ErrorHandlingPage(
-            project = project,
-            onClose = {},
-            onOpenInEditor = { _, _ -> },
-            decisions = {
-                { request: DecisionRequest ->
-                    for (question in request.questions.values) {
-                        val file = question.instructions.asJsonObject.getAsJsonObject("site")["file"].asString
-                        synchronized(askedFiles) { askedFiles += file }
+        val page =
+            ErrorHandlingPage(
+                project = project,
+                onClose = {},
+                onOpenInEditor = { _, _ -> },
+                decisions = {
+                    { request: DecisionRequest ->
+                        for (question in request.questions.values) {
+                            val file =
+                                question.instructions.asJsonObject
+                                    .getAsJsonObject("site")["file"]
+                                    .asString
+                            synchronized(askedFiles) { askedFiles += file }
+                        }
+                        DecisionResponse(
+                            "test",
+                            request.questions.keys.associateWith { DecisionAnswer.Noul(0.95) },
+                            DecisionUsage(1, 1),
+                        )
                     }
-                    DecisionResponse(
-                        "test",
-                        request.questions.keys.associateWith { DecisionAnswer.Noul(0.95) },
-                        DecisionUsage(1, 1),
-                    )
-                }
-            },
-        )
+                },
+            )
         try {
             ApplicationManager.getApplication().invokeAndWait {
                 page.show(ErrorHandlingCard(files, ErrorHandlingResult.Ready(report), isDiff = false, revision = 1))
@@ -484,12 +536,13 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
         val total = report.totalRanges
         assertTrue(total > 0)
 
-        val page = ErrorHandlingPage(
-            project = project,
-            onClose = {},
-            onOpenInEditor = { _, _ -> },
-            completion = { { _ -> Completion("""{"topic":"Log and continue > I/O","reason":"r"}""") } },
-        )
+        val page =
+            ErrorHandlingPage(
+                project = project,
+                onClose = {},
+                onOpenInEditor = { _, _ -> },
+                completion = { { _ -> Completion("""{"topic":"Log and continue > I/O","reason":"r"}""") } },
+            )
         try {
             ApplicationManager.getApplication().invokeAndWait {
                 page.show(ErrorHandlingCard(files, ErrorHandlingResult.Ready(report), isDiff = false, revision = 1))
@@ -524,13 +577,14 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
         assertTrue(sites.size >= 4)
 
         var wallOpened: Pair<List<ReviewSource>, String>? = null
-        val pick = errorTopicContextPick(
-            project = project,
-            label = "Log and continue",
-            sites = sites,
-            sourcesByPath = files.associateBy { it.path },
-            openOnWall = { selected, title -> wallOpened = selected to title },
-        )!!
+        val pick =
+            errorTopicContextPick(
+                project = project,
+                label = "Log and continue",
+                sites = sites,
+                sourcesByPath = files.associateBy { it.path },
+                openOnWall = { selected, title -> wallOpened = selected to title },
+            )!!
 
         val scope = pick.candidates.single()
         assertEquals(ContextScopeKind.CHANGE, scope.kind)
@@ -552,13 +606,14 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
         val sites = errorSiteSources(report, files.associateBy { it.path })
 
         var wallOpened: Pair<List<ReviewSource>, String>? = null
-        val pick = errorTopicContextPick(
-            project = project,
-            label = "Log and continue",
-            sites = sites,
-            sourcesByPath = files.associateBy { it.path },
-            openOnWall = { selected, title -> wallOpened = selected to title },
-        )!!
+        val pick =
+            errorTopicContextPick(
+                project = project,
+                label = "Log and continue",
+                sites = sites,
+                sourcesByPath = files.associateBy { it.path },
+                openOnWall = { selected, title -> wallOpened = selected to title },
+            )!!
 
         val scope = pick.candidates.single()
         assertEquals(ContextScopeKind.CHANGE, scope.kind)
@@ -570,20 +625,22 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
 
     fun `test errorTopicContextPick for single error site`() {
         val code = codeFile("src/demo/Alpha.kt", TOPICS_SOURCE)
-        val diff = ReviewFile("src/demo/Alpha.kt", "/repo/src/demo/Alpha.kt", null, "added", "", "fpAlpha", before = null, after = TOPICS_SOURCE)
+        val diff =
+            ReviewFile("src/demo/Alpha.kt", "/repo/src/demo/Alpha.kt", null, "added", "", "fpAlpha", before = null, after = TOPICS_SOURCE)
         val codeReport = runBlockingWithTimeout { ErrorHandlingAnalyzer(project).analyze(listOf(code)) }
         val codeSite = errorSiteSources(codeReport, mapOf(code.path to code)).first()
 
         var canvasNode: SummaryNode? = null
         var codeWallOpened: Pair<List<ReviewSource>, String>? = null
-        val codePick = errorTopicContextPick(
-            project = project,
-            label = codeSite.path,
-            sites = listOf(codeSite),
-            sourcesByPath = mapOf(code.path to code),
-            openOnCanvas = { canvasNode = it },
-            openOnWall = { selected, title -> codeWallOpened = selected to title },
-        )!!
+        val codePick =
+            errorTopicContextPick(
+                project = project,
+                label = codeSite.path,
+                sites = listOf(codeSite),
+                sourcesByPath = mapOf(code.path to code),
+                openOnCanvas = { canvasNode = it },
+                openOnWall = { selected, title -> codeWallOpened = selected to title },
+            )!!
 
         val firstScope = codePick.candidates.first()
         assertEquals(ContextScopeKind.SELECTION, firstScope.kind)
@@ -598,13 +655,14 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
         val diffReport = runBlockingWithTimeout { ErrorHandlingAnalyzer(project).analyze(listOf(diff)) }
         val diffSite = errorSiteSources(diffReport, mapOf(diff.path to diff)).first()
         var diffsWallOpened: Pair<List<ReviewSource>, String>? = null
-        val diffPick = errorTopicContextPick(
-            project = project,
-            label = diffSite.path,
-            sites = listOf(diffSite),
-            sourcesByPath = mapOf(diff.path to diff),
-            openOnWall = { selected, title -> diffsWallOpened = selected to title },
-        )!!
+        val diffPick =
+            errorTopicContextPick(
+                project = project,
+                label = diffSite.path,
+                sites = listOf(diffSite),
+                sourcesByPath = mapOf(diff.path to diff),
+                openOnWall = { selected, title -> diffsWallOpened = selected to title },
+            )!!
         assertEquals(ContextScopeKind.SELECTION, diffPick.candidates.first().kind)
         assertTrue(diffPick.candidates.any { it.kind == ContextScopeKind.FILE_DIFF })
         diffPick.data[ContextKeys.OPEN_ON_DIFFS_WALL]!!.invoke(diffPick.candidates.first())
@@ -617,12 +675,13 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
         val total = report.totalRanges
         assertTrue(total > 0)
 
-        val page = ErrorHandlingPage(
-            project = project,
-            onClose = {},
-            onOpenInEditor = { _, _ -> },
-            completion = { { _ -> Completion("""{"topic":"Log and continue > I/O","reason":"r"}""") } },
-        )
+        val page =
+            ErrorHandlingPage(
+                project = project,
+                onClose = {},
+                onOpenInEditor = { _, _ -> },
+                completion = { { _ -> Completion("""{"topic":"Log and continue > I/O","reason":"r"}""") } },
+            )
         try {
             ApplicationManager.getApplication().invokeAndWait {
                 page.show(ErrorHandlingCard(files, ErrorHandlingResult.Ready(report), isDiff = false, revision = 1))
@@ -657,16 +716,19 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
     fun `test NoteCanvas Topics view installs Context menu across Hierarchy Document and Radar modes`() {
         val files = listOf(codeFile("src/demo/Alpha.kt", TOPICS_SOURCE), codeFile("src/demo/Beta.kt", TOPICS_SOURCE))
         val topics = ReviewTopics(files, mapOf("src/demo/Alpha.kt" to "Errors > Catch", "src/demo/Beta.kt" to "Errors > Catch"))
-        val canvas = NoteCanvas(
-            {},
-            {},
-            project = project,
-            vocabulary = ReviewVocabulary.CODE,
-            summaryActions = SummaryCanvasActions(openOnCanvas = {}),
-        ).apply { setSize(1200, 800) }
+        val canvas =
+            NoteCanvas(
+                {},
+                {},
+                project = project,
+                vocabulary = ReviewVocabulary.CODE,
+                summaryActions = SummaryCanvasActions(openOnCanvas = {}),
+            ).apply { setSize(1200, 800) }
         try {
             ApplicationManager.getApplication().invokeAndWait {
-                canvas.showNotes(CanvasState(emptyList(), topics = TopicsCard(topics, ReviewSummaries(buildSummaryTree(files)), canRun = true)))
+                canvas.showNotes(
+                    CanvasState(emptyList(), topics = TopicsCard(topics, ReviewSummaries(buildSummaryTree(files)), canRun = true)),
+                )
                 assertHasContextMenu(descendants(canvas).filterIsInstance<JComponent>().first { it.name?.startsWith("topic:0:") == true })
                 assertHasContextMenu(descendants(canvas).filterIsInstance<JComponent>().first { it.name?.startsWith("file:") == true })
 
@@ -689,10 +751,11 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
     fun `test Context action prepares scopes after it moves into the displayed menu`() {
         val captured = codeFile("src/demo/Alpha.kt", TOPICS_SOURCE)
         val prepared = AtomicBoolean()
-        val source = object : ReviewSource by captured {
-            override val text: String?
-                get() = captured.text.also { prepared.set(true) }
-        }
+        val source =
+            object : ReviewSource by captured {
+                override val text: String?
+                    get() = captured.text.also { prepared.set(true) }
+            }
         ApplicationManager.getApplication().invokeAndWait {
             val owner = JLabel("Topic")
             installSummaryEntryMenu(owner) {
@@ -730,6 +793,7 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
         val topic = descendants(tab).filterIsInstance<JComponent>().first { it.name?.startsWith("topic:0:") == true }
         val scroll = SwingUtilities.getAncestorOfClass(JScrollPane::class.java, topic) as JScrollPane
         scroll.setSize(1100, 200)
+
         fun layout(container: Container) {
             container.doLayout()
             container.components.filterIsInstance<Container>().forEach(::layout)
@@ -754,7 +818,8 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
     }
 
     fun `test docked chat opens for occurrence and file and uses project read and list tools`() {
-        val mainSource = """
+        val mainSource =
+            """
             package demo
             fun callHelper() {
                 try {
@@ -763,13 +828,14 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                     throw IllegalStateException(e)
                 }
             }
-        """.trimIndent() + "\n"
-        val helperSource = """
+            """.trimIndent() + "\n"
+        val helperSource =
+            """
             package demo
             fun loadData(): String {
                 throw java.io.IOException("disk error")
             }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
         myFixture.addFileToProject("src/demo/Main.kt", mainSource)
         myFixture.addFileToProject("src/demo/Helper.kt", helperSource)
 
@@ -779,23 +845,39 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
 
         val seenSystemPrompts = mutableListOf<String>()
         var round = 0
-        val page = ErrorHandlingPage(
-            project = project,
-            onClose = {},
-            onOpenInEditor = { _, _ -> },
-            completion = {
-                { request ->
-                    seenSystemPrompts += request.messages.first { it.role == LlmRole.SYSTEM }.content
-                    round++
-                    when (round) {
-                        1 -> Completion("", toolCalls = listOf(LlmToolCall("t1", "list_files", JsonParser.parseString("{}").asJsonObject)))
-                        2 -> Completion("", toolCalls = listOf(LlmToolCall("t2", "read_file", JsonParser.parseString("""{"path":"src/demo/Helper.kt"}""").asJsonObject)))
-                        else -> Completion("`loadData()` in `src/demo/Helper.kt:3` throws `IOException`.")
+        val page =
+            ErrorHandlingPage(
+                project = project,
+                onClose = {},
+                onOpenInEditor = { _, _ -> },
+                completion = {
+                    { request ->
+                        seenSystemPrompts += request.messages.first { it.role == LlmRole.SYSTEM }.content
+                        round++
+                        when (round) {
+                            1 ->
+                                Completion(
+                                    "",
+                                    toolCalls = listOf(LlmToolCall("t1", "list_files", JsonParser.parseString("{}").asJsonObject)),
+                                )
+                            2 ->
+                                Completion(
+                                    "",
+                                    toolCalls =
+                                        listOf(
+                                            LlmToolCall(
+                                                "t2",
+                                                "read_file",
+                                                JsonParser.parseString("""{"path":"src/demo/Helper.kt"}""").asJsonObject,
+                                            ),
+                                        ),
+                                )
+                            else -> Completion("`loadData()` in `src/demo/Helper.kt:3` throws `IOException`.")
+                        }
                     }
-                }
-            },
-            chatTools = { projectContextTools(project) },
-        )
+                },
+                chatTools = { projectContextTools(project) },
+            )
         try {
             lateinit var occurrenceKey: String
             lateinit var fileKey: String
@@ -841,7 +923,12 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                 ApplicationManager.getApplication().invokeAndWait {
                     PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
                     val win = page.chatWindow(occurrenceKey)
-                    val texts = win?.let(::descendants)?.filterIsInstance<javax.swing.JEditorPane>()?.map { it.text }.orEmpty()
+                    val texts =
+                        win
+                            ?.let(::descendants)
+                            ?.filterIsInstance<javax.swing.JEditorPane>()
+                            ?.map { it.text }
+                            .orEmpty()
                     replyFound = texts.any { it.contains("Helper.kt") && it.contains("IOException") }
                 }
                 if (!replyFound) Thread.sleep(25)
@@ -855,7 +942,8 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
     }
 
     fun `test exportButton lifecycle and exportMenu copies filtered and Ask-ranked locations`() {
-        val alphaSource = """
+        val alphaSource =
+            """
             package demo
             fun alpha(x: String?) {
                 try {
@@ -865,35 +953,42 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                 }
                 requireNotNull(x)
             }
-        """.trimIndent() + "\n"
-        val betaSource = """
+            """.trimIndent() + "\n"
+        val betaSource =
+            """
             package demo
             fun beta() {
                 throw IllegalStateException("bad")
             }
-        """.trimIndent() + "\n"
-        val files = listOf(
-            codeFile("src/demo/Alpha.kt", alphaSource),
-            codeFile("src/demo/Beta.kt", betaSource),
-        )
+            """.trimIndent() + "\n"
+        val files =
+            listOf(
+                codeFile("src/demo/Alpha.kt", alphaSource),
+                codeFile("src/demo/Beta.kt", betaSource),
+            )
         val report = runBlockingWithTimeout { ErrorHandlingAnalyzer(project).analyze(files) }
         assertEquals(4, report.totalRanges)
 
-        val page = ErrorHandlingPage(
-            project = project,
-            onClose = {},
-            onOpenInEditor = { _, _ -> },
-            decisions = {
-                { request: DecisionRequest ->
-                    val answers = request.questions.entries.associate { (id, q) ->
-                        val construct = q.instructions.asJsonObject.getAsJsonObject("site")["construct"].asString
-                        val prob = if (construct.startsWith(ErrorHandlingKind.TRY_CATCH.label)) 0.90 else 0.40
-                        id to DecisionAnswer.Noul(prob)
+        val page =
+            ErrorHandlingPage(
+                project = project,
+                onClose = {},
+                onOpenInEditor = { _, _ -> },
+                decisions = {
+                    { request: DecisionRequest ->
+                        val answers =
+                            request.questions.entries.associate { (id, q) ->
+                                val construct =
+                                    q.instructions.asJsonObject
+                                        .getAsJsonObject("site")["construct"]
+                                        .asString
+                                val prob = if (construct.startsWith(ErrorHandlingKind.TRY_CATCH.label)) 0.90 else 0.40
+                                id to DecisionAnswer.Noul(prob)
+                            }
+                        DecisionResponse("test", answers, DecisionUsage(1, 1))
                     }
-                    DecisionResponse("test", answers, DecisionUsage(1, 1))
-                }
-            },
-        )
+                },
+            )
         try {
             ApplicationManager.getApplication().invokeAndWait {
                 assertFalse(page.exportButton.isEnabled)
@@ -904,7 +999,14 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                 page.show(ErrorHandlingCard(files, ErrorHandlingResult.Failed("boom"), isDiff = false, revision = 2))
                 assertFalse(page.exportButton.isEnabled)
 
-                page.show(ErrorHandlingCard(files, ErrorHandlingResult.Ready(ErrorHandlingReport(emptyList(), 2, 0)), isDiff = false, revision = 3))
+                page.show(
+                    ErrorHandlingCard(
+                        files,
+                        ErrorHandlingResult.Ready(ErrorHandlingReport(emptyList(), 2, 0)),
+                        isDiff = false,
+                        revision = 3,
+                    ),
+                )
                 assertFalse(page.exportButton.isEnabled)
 
                 page.show(ErrorHandlingCard(files, ErrorHandlingResult.Ready(report), isDiff = false, revision = 4))
@@ -926,9 +1028,15 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                 assertTrue(page.exportButton.isEnabled)
 
                 fun clickExport(text: String) {
-                    val item = page.exportMenu().components.filterIsInstance<JMenuItem>().single { it.text == text }
+                    val item =
+                        page
+                            .exportMenu()
+                            .components
+                            .filterIsInstance<JMenuItem>()
+                            .single { it.text == text }
                     item.doClick()
                 }
+
                 fun clipboard(): String = CopyPasteManager.getInstance().getContents<String>(DataFlavor.stringFlavor) ?: ""
 
                 clickExport("Copy as Paths & lines")
@@ -960,7 +1068,12 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
 
             ApplicationManager.getApplication().invokeAndWait {
                 assertTrue(page.exportButton.isEnabled)
-                val mdItem = page.exportMenu().components.filterIsInstance<JMenuItem>().single { it.text == "Copy as Markdown" }
+                val mdItem =
+                    page
+                        .exportMenu()
+                        .components
+                        .filterIsInstance<JMenuItem>()
+                        .single { it.text == "Copy as Markdown" }
                 mdItem.doClick()
                 val md = CopyPasteManager.getInstance().getContents<String>(DataFlavor.stringFlavor) ?: ""
                 assertTrue(md, md.contains("- Question: \"Is this a try/catch?\" (threshold ≥ 70%, ranked by score)"))
@@ -978,7 +1091,8 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
     }
 
     fun `test ErrorTopicsTab Export submenu copies only the selected topic sites with topic heading`() {
-        val alphaSource = """
+        val alphaSource =
+            """
             package demo
             fun alpha() {
                 try {
@@ -987,28 +1101,40 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                     println(e)
                 }
             }
-        """.trimIndent() + "\n"
-        val betaSource = """
+            """.trimIndent() + "\n"
+        val betaSource =
+            """
             package demo
             fun beta(x: String?) {
                 requireNotNull(x)
             }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
         val files = listOf(codeFile("src/demo/Alpha.kt", alphaSource), codeFile("src/demo/Beta.kt", betaSource))
         val report = runBlockingWithTimeout { ErrorHandlingAnalyzer(project).analyze(files) }
         assertEquals(2, report.totalRanges)
 
-        val page = ErrorHandlingPage(
-            project = project,
-            onClose = {},
-            onOpenInEditor = { _, _ -> },
-            completion = {
-                { request ->
-                    val topic = if (request.messages.any { it.content.contains("Alpha.kt") }) "Swallowed > I/O" else "Guarded > Precondition"
-                    Completion("""{"topic":"$topic","reason":"r"}""")
-                }
-            },
-        )
+        val page =
+            ErrorHandlingPage(
+                project = project,
+                onClose = {},
+                onOpenInEditor = { _, _ -> },
+                completion = {
+                    { request ->
+                        val topic =
+                            if (request.messages.any {
+                                    it.content.contains(
+                                        "Alpha.kt",
+                                    )
+                                }
+                            ) {
+                                "Swallowed > I/O"
+                            } else {
+                                "Guarded > Precondition"
+                            }
+                        Completion("""{"topic":"$topic","reason":"r"}""")
+                    }
+                },
+            )
         try {
             ApplicationManager.getApplication().invokeAndWait {
                 page.show(ErrorHandlingCard(files, ErrorHandlingResult.Ready(report), isDiff = false, revision = 1))
@@ -1053,18 +1179,19 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
         val answered = ErrorHandlingRange(2, 2, ErrorHandlingKind.ASSERTION, "assertion", "")
         val failed = ErrorHandlingRange(3, 3, ErrorHandlingKind.RETURN, "return", "")
         val report = ErrorHandlingReport(listOf(FileErrorHandling(path, "/p/$path", listOf(answered, failed))), 1, 0)
-        val page = ErrorHandlingPage(
-            project = null,
-            onClose = {},
-            onOpenInEditor = { _, _ -> },
-            completion = {
-                { request ->
-                    val prompt = request.messages.first { it.role == LlmRole.SYSTEM }.content
-                    if ("lines: 3-3\n" in prompt) throw IOException("Request failed")
-                    Completion("Neighbor count: ${if ("total_occurrences_in_file: 2\n" in prompt) 2 else 1}")
-                }
-            },
-        )
+        val page =
+            ErrorHandlingPage(
+                project = null,
+                onClose = {},
+                onOpenInEditor = { _, _ -> },
+                completion = {
+                    { request ->
+                        val prompt = request.messages.first { it.role == LlmRole.SYSTEM }.content
+                        if ("lines: 3-3\n" in prompt) throw IOException("Request failed")
+                        Completion("Neighbor count: ${if ("total_occurrences_in_file: 2\n" in prompt) 2 else 1}")
+                    }
+                },
+            )
         try {
             ApplicationManager.getApplication().invokeAndWait {
                 page.show(ErrorHandlingCard(files, ErrorHandlingResult.Ready(report), isDiff = false, revision = 1))
@@ -1103,13 +1230,14 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
     fun `test construct chooser defaults to error handling and filters by categories and kinds`() {
         val path = "src/Mixed.kt"
         val text = (1..40).joinToString("\n") { "// line $it" }
-        val ranges = listOf(
-            ErrorHandlingRange(2, 4, ErrorHandlingKind.TRY_CATCH, "try", ""),
-            ErrorHandlingRange(6, 9, ErrorHandlingKind.LOOP, "for", ""),
-            ErrorHandlingRange(11, 11, ErrorHandlingKind.RETURN, "return", ""),
-            ErrorHandlingRange(13, 15, ErrorHandlingKind.CONDITION, "if", ""),
-            ErrorHandlingRange(17, 17, ErrorHandlingKind.ASYNC_AWAIT, "await", ""),
-        )
+        val ranges =
+            listOf(
+                ErrorHandlingRange(2, 4, ErrorHandlingKind.TRY_CATCH, "try", ""),
+                ErrorHandlingRange(6, 9, ErrorHandlingKind.LOOP, "for", ""),
+                ErrorHandlingRange(11, 11, ErrorHandlingKind.RETURN, "return", ""),
+                ErrorHandlingRange(13, 15, ErrorHandlingKind.CONDITION, "if", ""),
+                ErrorHandlingRange(17, 17, ErrorHandlingKind.ASYNC_AWAIT, "await", ""),
+            )
         val report = ErrorHandlingReport(listOf(FileErrorHandling(path, "/p/$path", ranges)), 1, 0)
         val page = ErrorHandlingPage(project = null, onClose = {}, onOpenInEditor = { _, _ -> })
         try {
@@ -1130,8 +1258,10 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                 assertTrue(page.kindChooser.selection.containsAll(ConstructCategory.CONTROL_FLOW.kinds))
                 assertEquals("Error handling, Control flow", page.kindFilterButton.text)
                 assertEquals(4, page.itemCount())
-                val loopNode = (0 until controlFlow.childCount).map { controlFlow.getChildAt(it) as CheckedTreeNode }
-                    .single { it.userObject == ErrorHandlingKind.LOOP }
+                val loopNode =
+                    (0 until controlFlow.childCount)
+                        .map { controlFlow.getChildAt(it) as CheckedTreeNode }
+                        .single { it.userObject == ErrorHandlingKind.LOOP }
                 assertTrue(loopNode.isChecked)
 
                 // Unchecking one kind leaves the category partial; unchecking the category clears its kinds.
@@ -1149,7 +1279,11 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                 assertEquals("3 kinds", page.kindFilterButton.text)
                 assertEquals(
                     listOf(ErrorHandlingKind.LOOP, ErrorHandlingKind.RETURN, ErrorHandlingKind.ASYNC_AWAIT),
-                    (0 until page.itemCount()).map { page.step(1); page.currentItem()!!.range.kind }.sortedBy { it.ordinal },
+                    (0 until page.itemCount())
+                        .map {
+                            page.step(1)
+                            page.currentItem()!!.range.kind
+                        }.sortedBy { it.ordinal },
                 )
                 assertEquals(1, page.kindChooser.counts?.get(ErrorHandlingKind.LOOP))
                 assertEquals(0, page.kindChooser.counts?.get(ErrorHandlingKind.SWITCH) ?: 0)
@@ -1181,27 +1315,28 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
         val report = ErrorHandlingReport(listOf(FileErrorHandling(path, "/p/$path", listOf(first, second))), 1, 0)
         val scoredConstructs = mutableListOf<String>()
         val chatPrompts = mutableListOf<String>()
-        val page = ErrorHandlingPage(
-            project = null,
-            onClose = {},
-            onOpenInEditor = { _, _ -> },
-            decisions = {
-                { request: DecisionRequest ->
-                    for (question in request.questions.values) {
-                        val site = question.instructions.asJsonObject.getAsJsonObject("site")
-                        synchronized(scoredConstructs) { scoredConstructs += site["construct"].asString }
+        val page =
+            ErrorHandlingPage(
+                project = null,
+                onClose = {},
+                onOpenInEditor = { _, _ -> },
+                decisions = {
+                    { request: DecisionRequest ->
+                        for (question in request.questions.values) {
+                            val site = question.instructions.asJsonObject.getAsJsonObject("site")
+                            synchronized(scoredConstructs) { scoredConstructs += site["construct"].asString }
+                        }
+                        DecisionResponse("test", request.questions.keys.associateWith { DecisionAnswer.Noul(0.2) }, DecisionUsage(1, 1))
                     }
-                    DecisionResponse("test", request.questions.keys.associateWith { DecisionAnswer.Noul(0.2) }, DecisionUsage(1, 1))
-                }
-            },
-            completion = {
-                { request ->
-                    val prompt = request.messages.first { it.role == LlmRole.SYSTEM }.content
-                    synchronized(chatPrompts) { chatPrompts += prompt }
-                    Completion("Answer for ${if ("lines: 2-2\n" in prompt) "assertion" else "return"}")
-                }
-            },
-        )
+                },
+                completion = {
+                    { request ->
+                        val prompt = request.messages.first { it.role == LlmRole.SYSTEM }.content
+                        synchronized(chatPrompts) { chatPrompts += prompt }
+                        Completion("Answer for ${if ("lines: 2-2\n" in prompt) "assertion" else "return"}")
+                    }
+                },
+            )
         try {
             ApplicationManager.getApplication().invokeAndWait {
                 page.show(ErrorHandlingCard(files, ErrorHandlingResult.Ready(report), isDiff = false, revision = 1))
@@ -1263,7 +1398,8 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
     }
 
     private companion object {
-        val TOPICS_SOURCE = """
+        val TOPICS_SOURCE =
+            """
             package demo
             fun alpha() {
                 try {
@@ -1273,6 +1409,6 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                 }
                 requireNotNull(null as String?)
             }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
     }
 }

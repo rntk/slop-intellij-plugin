@@ -1,13 +1,10 @@
 package dev.insight.diff
 
-import dev.insight.review.summarize
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummariesMode
 import dev.insight.review.SummaryKind
 import dev.insight.review.buildSummaryTree
-import java.awt.Component
-import java.awt.Container
-import javax.swing.JLabel
+import dev.insight.review.summarize
 import dev.insight.review.ui.CanvasState
 import dev.insight.review.ui.ChangeSummariesViewState
 import dev.insight.review.ui.NoteCanvas
@@ -16,31 +13,45 @@ import dev.insight.review.ui.SummariesCard
 import dev.insight.review.ui.SummaryContext
 import dev.insight.review.ui.SummaryLinks
 import dev.insight.review.ui.SummaryWord
-import dev.insight.review.ui.summaryNodeTitle
 import dev.insight.review.ui.levelsBelow
 import dev.insight.review.ui.selectSummariesMode
-import org.junit.Assert.*
+import dev.insight.review.ui.summaryNodeTitle
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.awt.Component
+import java.awt.Container
+import javax.swing.JLabel
 
 class SummaryMergedFoldersTest {
     private fun file(path: String) = ReviewFile(path, "/repo/$path", null, "modified", "-old\n+new\n", "1")
+
     private val files get() = listOf("src/main/kotlin/dev/insight/a.kt", "src/main/kotlin/dev/insight/b.kt", "README.md").map(::file)
 
     private fun summaries(): ReviewSummaries {
         val tree = buildSummaryTree(files)
         val leaves = tree.nodes.filter { it.children.isEmpty() }.associate { it.id to "Summary of ${it.identity}." }
         val insight = tree.nodes.single { it.path == "src/main/kotlin/dev/insight" }
-        return ReviewSummaries(tree).summarize(leaves).summarize(mapOf(insight.id to "Insight folder."))
+        return ReviewSummaries(tree)
+            .summarize(leaves)
+            .summarize(mapOf(insight.id to "Insight folder."))
             .summarize(mapOf(tree.root.id to "Everything."))
     }
 
     @Test
     fun testChainOfSingleFoldersShowsAsItsLastFolder() {
         val tree = summaries().tree
+
         fun node(path: String) = tree.nodes.single { it.kind == SummaryKind.DIRECTORY && it.path == path }
         val insight = node("src/main/kotlin/dev/insight")
         // The tree keeps every folder; only the display merges them.
-        assertEquals(listOf(true, true, true, true), listOf("src", "src/main", "src/main/kotlin", "src/main/kotlin/dev").map { tree.isMerged(node(it).id) })
+        assertEquals(
+            listOf(true, true, true, true),
+            listOf("src", "src/main", "src/main/kotlin", "src/main/kotlin/dev").map {
+                tree.isMerged(node(it).id)
+            },
+        )
         assertFalse(tree.isMerged(insight.id))
         assertEquals(insight, tree.shown(node("src").id))
         assertEquals(listOf("directory:src/main/kotlin/dev/insight", "file:README.md"), tree.shownChildren(tree.root).map { it.identity })
@@ -56,16 +67,27 @@ class SummaryMergedFoldersTest {
     fun testOutlineShowsOneEntryAndOneSummaryForTheChain() {
         val summaries = summaries()
         val canvas = NoteCanvas({}, {}).apply { setSize(1600, 900) }
+
         fun rows() = descendants(canvas).mapNotNull { it.name }.filter { it.startsWith("summary:") }
         try {
             canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true)))
             selectSummariesMode(descendants(canvas), "outline")
-            assertEquals(listOf("summary:root", "summary:directory:src/main/kotlin/dev/insight",
-                "summary:file:src/main/kotlin/dev/insight/a.kt", "summary:file:src/main/kotlin/dev/insight/b.kt", "summary:file:README.md"), rows())
+            assertEquals(
+                listOf(
+                    "summary:root",
+                    "summary:directory:src/main/kotlin/dev/insight",
+                    "summary:file:src/main/kotlin/dev/insight/a.kt",
+                    "summary:file:src/main/kotlin/dev/insight/b.kt",
+                    "summary:file:README.md",
+                ),
+                rows(),
+            )
             val name = descendants(canvas).single { it.name == "summary-name:directory:src/main/kotlin/dev/insight" } as JLabel
             assertTrue(name.text, name.text.startsWith("src/main/kotlin/dev/insight/ · folder"))
             assertEquals(1, descendants(canvas).filterIsInstance<javax.swing.text.JTextComponent>().count { it.text == "Insight folder." })
-        } finally { canvas.dispose() }
+        } finally {
+            canvas.dispose()
+        }
     }
 
     @Test
@@ -79,7 +101,10 @@ class SummaryMergedFoldersTest {
         val word = SummaryWord.split(summaries.text(tree.root.id)!!).first()
         val context = SummaryContext(tree.root.identity, summaries.text(tree.root.id)!!, word, listOf(word), word.text)
         val candidates = SummaryLinks(summaries).search(tree.root.id, context).matches
-        assertEquals(listOf(insight.id to 1), candidates.filter { tree[it.id].kind == SummaryKind.DIRECTORY }.map { it.id to it.levelsBelow })
+        assertEquals(
+            listOf(insight.id to 1),
+            candidates.filter { tree[it.id].kind == SummaryKind.DIRECTORY }.map { it.id to it.levelsBelow },
+        )
     }
 
     @Test
@@ -89,13 +114,15 @@ class SummaryMergedFoldersTest {
         val ancestor = tree.nodes.single { it.path == "src" }
         // Regeneration can give an ancestor a summary distinct from the terminal folder's.
         val changed = initial.summarize(mapOf(ancestor.id to "Zebrafish migration."), reuseSingleChildren = false)
-        val canvas = NoteCanvas({}, {}).apply {
-            setSize(1600, 900)
-            summariesView.mode = ReviewSummariesMode.HIERARCHY
-            summariesView.update(tree)
-            summariesView.selectLevel(0, tree)
-            summariesView.fuzzy = "zebrafish"
-        }
+        val canvas =
+            NoteCanvas({}, {}).apply {
+                setSize(1600, 900)
+                summariesView.mode = ReviewSummariesMode.HIERARCHY
+                summariesView.update(tree)
+                summariesView.selectLevel(0, tree)
+                summariesView.fuzzy = "zebrafish"
+            }
+
         fun rows() = descendants(canvas).mapNotNull { it.name }.filter { it.startsWith("summary:") }
         try {
             canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(initial, false, true)))
@@ -104,14 +131,20 @@ class SummaryMergedFoldersTest {
             canvas.updateSummaries(SummariesCard(changed, false, true))
             assertEquals(listOf("summary:directory:src/main/kotlin/dev/insight"), rows())
             assertFalse(descendants(canvas).any { it.name == "no-matches" })
-        } finally { canvas.dispose() }
+        } finally {
+            canvas.dispose()
+        }
     }
 
     @Test
     fun testExplorerRefreshNormalizesMergedAndNewlyUnmergedBreadcrumbs() {
         val initial = buildSummaryTree(listOf(file("src/a.kt"), file("src/nested/b.kt"), file("README.md")))
         val merged = buildSummaryTree(listOf(file("src/nested/b.kt"), file("README.md")))
-        val state = ChangeSummariesViewState().apply { update(initial); browse("directory:src", initial) }
+        val state =
+            ChangeSummariesViewState().apply {
+                update(initial)
+                browse("directory:src", initial)
+            }
         state.update(merged)
         assertEquals(listOf("root", "directory:src/nested"), state.explorerBreadcrumbs(merged).map { it.identity })
         assertEquals(listOf("file:src/nested/b.kt"), state.explorerEntries(ReviewSummaries(merged)).map { it.identity })
@@ -140,24 +173,27 @@ class SummaryMergedFoldersTest {
         val tree = initial.tree
         val ancestor = tree.nodes.single { it.path == "src" }
         val changed = initial.summarize(mapOf(ancestor.id to "Zebrafish migration."), reuseSingleChildren = false)
-        val state = ChangeSummariesViewState(filtering = true).apply {
-            update(tree)
-            fuzzy = "zebrafish"
-            crumbs += SearchCrumb("root", "related", setOf("root", ancestor.identity))
-        }
+        val state =
+            ChangeSummariesViewState(filtering = true).apply {
+                update(tree)
+                fuzzy = "zebrafish"
+                crumbs += SearchCrumb("root", "related", setOf("root", ancestor.identity))
+            }
         assertTrue(state.shownNodes(changed)!!.isEmpty())
         state.crumbs.clear()
         state.crumbs += SearchCrumb("root", "related", setOf("root", ancestor.identity, tree.shown(ancestor.id).identity))
         assertEquals(setOf("root", tree.shown(ancestor.id).identity), state.shownNodes(changed))
     }
 
-    private fun descendants(container: Container): List<Component> = container.components.flatMap {
-        listOf(it) + if (it is Container) descendants(it) else emptyList()
-    }
+    private fun descendants(container: Container): List<Component> =
+        container.components.flatMap {
+            listOf(it) + if (it is Container) descendants(it) else emptyList()
+        }
 
     @Test
     fun testRootAbsorbsFoldersThatAreItsOnlyEntry() {
         val tree = buildSummaryTree(listOf(file("src/main/a.kt"), file("src/main/sub/b.kt")))
+
         fun node(path: String) = tree.nodes.single { it.kind == SummaryKind.DIRECTORY && it.path == path }
         val main = node("src/main")
         val sub = node("src/main/sub")

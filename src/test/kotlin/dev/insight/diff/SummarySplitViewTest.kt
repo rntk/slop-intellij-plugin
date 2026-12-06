@@ -11,20 +11,6 @@ import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ReviewedFiles
 import dev.insight.review.SourceChunk
 import dev.insight.review.buildSummaryTree
-import java.awt.Component
-import java.awt.Container
-import java.awt.event.MouseEvent
-import java.awt.event.MouseWheelEvent
-import javax.swing.JCheckBox
-import javax.swing.JComboBox
-import javax.swing.JComponent
-import javax.swing.JMenuItem
-import javax.swing.JScrollPane
-import dev.insight.ui.FirstSizeSplitter
-import javax.swing.JTextPane
-import javax.swing.ScrollPaneConstants
-import javax.swing.SwingUtilities
-import javax.swing.event.PopupMenuEvent
 import dev.insight.review.ui.CanvasState
 import dev.insight.review.ui.ChangeSummariesViewState
 import dev.insight.review.ui.ChangeSummaryActions
@@ -36,33 +22,66 @@ import dev.insight.review.ui.SummaryCanvasActions
 import dev.insight.review.ui.SummaryTextDialog
 import dev.insight.review.ui.WrappedSummaryText
 import dev.insight.review.ui.selectionMenu
+import dev.insight.ui.FirstSizeSplitter
 import dev.insight.ui.zoomScaled
+import java.awt.Component
+import java.awt.Container
+import java.awt.event.MouseEvent
+import java.awt.event.MouseWheelEvent
+import javax.swing.JCheckBox
+import javax.swing.JComboBox
+import javax.swing.JComponent
+import javax.swing.JMenuItem
+import javax.swing.JScrollPane
+import javax.swing.JTextPane
+import javax.swing.ScrollPaneConstants
+import javax.swing.SwingUtilities
+import javax.swing.event.PopupMenuEvent
 
 class SummarySplitViewTest : BasePlatformTestCase() {
     private fun file(path: String) = ReviewFile(path, "/repo/$path", null, "modified", "-old\n+new\n", "1")
+
     private val files get() = listOf("src/a.kt", "src/nested/b.kt", "docs/readme.md").map(::file)
 
     fun testChunkedFileMenuHasNoFoldAction() {
         val tree = buildSummaryTree(listOf(file("big.kt")), chunks = { listOf(SourceChunk(0, 1..2, "part")) })
-        val canvas = NoteCanvas({}, {}).apply { setSize(1600, 900); summariesView.mode = ReviewSummariesMode.SPLIT }
+        val canvas =
+            NoteCanvas({}, {}).apply {
+                setSize(1600, 900)
+                summariesView.mode = ReviewSummariesMode.SPLIT
+            }
         try {
             canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(ReviewSummaries(tree), false, false)))
             val row = descendants(canvas).filterIsInstance<JComponent>().single { it.name == "summary-tree:file:big.kt" }
-            val actions = row.componentPopupMenu.components.filterIsInstance<JMenuItem>().map { it.text }
+            val actions =
+                row.componentPopupMenu.components
+                    .filterIsInstance<JMenuItem>()
+                    .map { it.text }
             assertTrue("Open diff" in actions)
             assertFalse(actions.any { it == "Fold" || it == "Unfold" })
-        } finally { canvas.dispose() }
+        } finally {
+            canvas.dispose()
+        }
     }
 
     fun testSoftWrapExpandsAlignedRowsAndCanBeTurnedOff() {
         val tree = buildSummaryTree(files)
         val long = "A summary whose words continue on the next line. ".repeat(20)
         val summaries = ReviewSummaries(tree, tree.nodes.associate { it.id to if (it.path == "src/a.kt") long else "Short summary." })
-        val canvas = NoteCanvas({}, {}).apply { setSize(1600, 900); summariesView.mode = ReviewSummariesMode.SPLIT }
+        val canvas =
+            NoteCanvas({}, {}).apply {
+                setSize(1600, 900)
+                summariesView.mode = ReviewSummariesMode.SPLIT
+            }
+
         fun named(name: String) = descendants(canvas).single { it.name == name } as JComponent
+
         fun checkbox() = named("summaries-soft-wrap") as JCheckBox
+
         fun area() = descendants(named("summary:file:src/a.kt")).filterIsInstance<WrappedSummaryText>().single()
+
         fun layout() = repeat(4) { layoutTree(canvas) }
+
         fun assertAligned() {
             val rows = descendants(named("summary-split-summaries")).filter { it.name?.startsWith("summary:") == true }
             var bottom = 0
@@ -89,13 +108,18 @@ class SummarySplitViewTest : BasePlatformTestCase() {
             assertEquals(long, area().text)
             assertTrue(area().modelToView2D(0).y < area().modelToView2D(long.length - 1).y)
             assertTrue(named("summary:file:src/a.kt").height > originalHeight * 2)
-            assertTrue("the reading pane also grows for multiline summaries",
-                named("summary-split-panels").preferredSize.height > originalPanelHeight)
+            assertTrue(
+                "the reading pane also grows for multiline summaries",
+                named("summary-split-panels").preferredSize.height > originalPanelHeight,
+            )
             assertAligned()
             val name = named("summary-name:file:src/a.kt")
             val summaryRow = named("summary:file:src/a.kt")
-            assertTrue("filename stays beside the first line", SwingUtilities.convertPoint(name, 0, 0, canvas).y -
-                SwingUtilities.convertPoint(summaryRow, 0, 0, canvas).y < originalHeight)
+            assertTrue(
+                "filename stays beside the first line",
+                SwingUtilities.convertPoint(name, 0, 0, canvas).y -
+                    SwingUtilities.convertPoint(summaryRow, 0, 0, canvas).y < originalHeight,
+            )
             area().select(0, long.length)
             assertEquals("wrapping preserves copied text and tracing offsets", long, area().selectedText)
 
@@ -118,21 +142,26 @@ class SummarySplitViewTest : BasePlatformTestCase() {
             assertEquals(originalHeight, named("summary:file:src/a.kt").height)
             assertEquals(area().modelToView2D(0).y, area().modelToView2D(long.length - 1).y)
             assertAligned()
-        } finally { canvas.dispose() }
+        } finally {
+            canvas.dispose()
+        }
     }
 
     fun testSoftWrapRemeasuresOnResizeAndKeepsScrolledRowsAlignedWithTagsCloud() {
         val tree = buildSummaryTree((1..24).map { file("src/longFileName$it.kt") })
         val long = "Important summary words. ".repeat(12) + "LongIdentifier".repeat(30)
         val summaries = ReviewSummaries(tree, tree.nodes.associate { it.id to long })
-        val canvas = NoteCanvas({}, {}).apply {
-            setSize(1600, 900)
-            summariesView.mode = ReviewSummariesMode.SPLIT
-            summariesView.softWrap = true
-            summariesView.tagsCloud = true
-            summariesView.selectLevel(ChangeSummariesViewState.branchLevels(tree), tree)
-        }
+        val canvas =
+            NoteCanvas({}, {}).apply {
+                setSize(1600, 900)
+                summariesView.mode = ReviewSummariesMode.SPLIT
+                summariesView.softWrap = true
+                summariesView.tagsCloud = true
+                summariesView.selectLevel(ChangeSummariesViewState.branchLevels(tree), tree)
+            }
+
         fun named(name: String) = descendants(canvas).single { it.name == name } as JComponent
+
         fun layout() = repeat(5) { layoutTree(canvas) }
         try {
             canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true)))
@@ -140,6 +169,7 @@ class SummarySplitViewTest : BasePlatformTestCase() {
             val left = named("summary-split-tree-scroll") as JScrollPane
             val right = named("summary-split-summary-scroll") as JScrollPane
             val panels = named("summary-split-panels") as FirstSizeSplitter
+
             fun assertAlignedAndWithinViewport() {
                 assertEquals(right.viewport.viewPosition.y, left.viewport.viewPosition.y)
                 assertEquals("wrapped summaries fit the viewport", right.viewport.width, right.viewport.view.width)
@@ -148,8 +178,11 @@ class SummarySplitViewTest : BasePlatformTestCase() {
                     val treeRow = named("summary-tree:${node.identity}")
                     val summaryRow = named("summary:${node.identity}")
                     assertEquals(node.identity, treeRow.height, summaryRow.height)
-                    assertEquals(node.identity, SwingUtilities.convertPoint(treeRow, 0, 0, canvas).y,
-                        SwingUtilities.convertPoint(summaryRow, 0, 0, canvas).y)
+                    assertEquals(
+                        node.identity,
+                        SwingUtilities.convertPoint(treeRow, 0, 0, canvas).y,
+                        SwingUtilities.convertPoint(summaryRow, 0, 0, canvas).y,
+                    )
                     val area = descendants(summaryRow).filterIsInstance<WrappedSummaryText>().single()
                     assertTrue("text fits within its row", area.y + area.height <= summaryRow.height)
                     assertTrue("long identifiers wrap", area.modelToView2D(long.length - 1).maxX <= area.width + 1)
@@ -169,17 +202,40 @@ class SummarySplitViewTest : BasePlatformTestCase() {
             layout()
             assertEquals("widening shrinks the rows again", wideHeight, named("summary:root").height)
             assertAlignedAndWithinViewport()
-        } finally { canvas.dispose() }
+        } finally {
+            canvas.dispose()
+        }
     }
 
     fun testTreeAndOneLineSummariesShareRowsHoverAndFolding() {
         val tree = buildSummaryTree(files)
         val long = "A long summary that stays on one line however wide it gets, never wrapping. ".repeat(12).trim()
-        val summaries = ReviewSummaries(tree, tree.nodes.associate { it.id to if (it.path == "src/a.kt") long else "Summary of ${it.identity}." })
-        val canvas = NoteCanvas({}, {}).apply { setSize(1600, 900); summariesView.mode = ReviewSummariesMode.SPLIT }
+        val summaries =
+            ReviewSummaries(
+                tree,
+                tree.nodes.associate {
+                    it.id to
+                        if (it.path == "src/a.kt") long else "Summary of ${it.identity}."
+                },
+            )
+        val canvas =
+            NoteCanvas({}, {}).apply {
+                setSize(1600, 900)
+                summariesView.mode = ReviewSummariesMode.SPLIT
+            }
+
         fun named(name: String) = descendants(canvas).single { it.name == name } as JComponent
-        fun treeRows() = descendants(canvas).mapNotNull { it.name }.filter { it.startsWith("summary-tree:") }.map { it.removePrefix("summary-tree:") }
-        fun summaryRows() = descendants(canvas).mapNotNull { it.name }.filter { it.startsWith("summary:") }.map { it.removePrefix("summary:") }
+
+        fun treeRows() =
+            descendants(canvas)
+                .mapNotNull {
+                    it.name
+                }.filter { it.startsWith("summary-tree:") }
+                .map { it.removePrefix("summary-tree:") }
+
+        fun summaryRows() =
+            descendants(canvas).mapNotNull { it.name }.filter { it.startsWith("summary:") }.map { it.removePrefix("summary:") }
+
         fun click(component: Component) {
             component.dispatchEvent(MouseEvent(component, MouseEvent.MOUSE_CLICKED, 0, 0, 2, 2, 1, false, MouseEvent.BUTTON1))
             layoutTree(canvas)
@@ -187,8 +243,16 @@ class SummarySplitViewTest : BasePlatformTestCase() {
         try {
             canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true)))
             layoutTree(canvas)
-            val all = listOf("root", "directory:src", "file:src/a.kt", "directory:src/nested", "file:src/nested/b.kt", "directory:src", "file:docs/readme.md")
-                .filter { identity -> tree.nodes.any { it.identity == identity } }
+            val all =
+                listOf(
+                    "root",
+                    "directory:src",
+                    "file:src/a.kt",
+                    "directory:src/nested",
+                    "file:src/nested/b.kt",
+                    "directory:src",
+                    "file:docs/readme.md",
+                ).filter { identity -> tree.nodes.any { it.identity == identity } }
             assertEquals(treeRows(), summaryRows())
             assertTrue(treeRows().containsAll(listOf("root", "file:src/a.kt", "file:docs/readme.md")))
             assertTrue(all.size <= treeRows().size)
@@ -247,36 +311,49 @@ class SummarySplitViewTest : BasePlatformTestCase() {
             assertTrue("directory:src" in treeRows())
             assertTrue(treeRows().none { it.startsWith("file:src/") || it.startsWith("directory:src/") })
             click(named("summary-name:directory:src"))
-            PlatformTestUtil.waitWithEventsDispatching("Unfold the folder after the double-click interval",
-                { "file:src/a.kt" in summaryRows() }, 5)
+            PlatformTestUtil.waitWithEventsDispatching(
+                "Unfold the folder after the double-click interval",
+                { "file:src/a.kt" in summaryRows() },
+                5,
+            )
             assertTrue("file:src/a.kt" in summaryRows())
             assertEquals(treeRows(), summaryRows())
-        } finally { canvas.dispose() }
+        } finally {
+            canvas.dispose()
+        }
     }
 
     fun testSummariesWithLineBreaksStayOnOneLine() {
         val tree = buildSummaryTree(files)
         val text = "First sentence.\r\nSecond sentence.\u2028Third sentence.\u2029Last sentence on the same line."
         val summaries = ReviewSummaries(tree, mapOf(tree.root.id to text))
-        val canvas = NoteCanvas({}, {}).apply { setSize(1600, 900); summariesView.mode = ReviewSummariesMode.SPLIT }
+        val canvas =
+            NoteCanvas({}, {}).apply {
+                setSize(1600, 900)
+                summariesView.mode = ReviewSummariesMode.SPLIT
+            }
         try {
             canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true)))
             layoutTree(canvas)
             val area = descendants(canvas).filterIsInstance<WrappedSummaryText>().single()
             assertEquals(text.map { if (it in "\r\n\u2028\u2029") ' ' else it }.joinToString(""), area.text)
             assertEquals(area.modelToView2D(0).y, area.modelToView2D(text.length - 1).y)
-        } finally { canvas.dispose() }
+        } finally {
+            canvas.dispose()
+        }
     }
 
     fun testBothPanelsKeepRowsAlignedWhileScrollingAndResizingWithTagsCloud() {
         val tree = buildSummaryTree((1..80).map { file("src/${"longFileName".repeat(8)}$it.kt") })
         val summaries = ReviewSummaries(tree, tree.nodes.associate { it.id to "Summary words. ".repeat(40) })
-        val canvas = NoteCanvas({}, {}).apply {
-            setSize(1600, 900)
-            summariesView.mode = ReviewSummariesMode.SPLIT
-            summariesView.tagsCloud = true
-            summariesView.selectLevel(ChangeSummariesViewState.branchLevels(tree), tree)
-        }
+        val canvas =
+            NoteCanvas({}, {}).apply {
+                setSize(1600, 900)
+                summariesView.mode = ReviewSummariesMode.SPLIT
+                summariesView.tagsCloud = true
+                summariesView.selectLevel(ChangeSummariesViewState.branchLevels(tree), tree)
+            }
+
         fun named(name: String) = descendants(canvas).single { it.name == name } as JComponent
         try {
             canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true)))
@@ -289,8 +366,21 @@ class SummarySplitViewTest : BasePlatformTestCase() {
             assertEquals(right.viewport.viewPosition.y, left.viewport.viewPosition.y)
             right.verticalScrollBar.value = 400
             assertEquals(400, right.viewport.viewPosition.y)
-            left.dispatchEvent(MouseWheelEvent(left, MouseEvent.MOUSE_WHEEL, 0, 0, 2, 2, 0, false,
-                MouseWheelEvent.WHEEL_UNIT_SCROLL, 3, 1))
+            left.dispatchEvent(
+                MouseWheelEvent(
+                    left,
+                    MouseEvent.MOUSE_WHEEL,
+                    0,
+                    0,
+                    2,
+                    2,
+                    0,
+                    false,
+                    MouseWheelEvent.WHEEL_UNIT_SCROLL,
+                    3,
+                    1,
+                ),
+            )
             assertTrue("wheel over the tree scrolls down", right.viewport.viewPosition.y > 400)
             assertEquals(right.viewport.viewPosition.y, left.viewport.viewPosition.y)
             assertEquals("ordinary wheel keeps the tree's horizontal position", 0, left.viewport.viewPosition.x)
@@ -303,25 +393,39 @@ class SummarySplitViewTest : BasePlatformTestCase() {
             for (node in tree.nodes.filterNot { tree.isHidden(it.id) }) {
                 val treeRow = named("summary-tree:${node.identity}")
                 val summaryRow = named("summary:${node.identity}")
-                assertEquals(node.identity, SwingUtilities.convertPoint(treeRow, 0, 0, canvas).y,
-                    SwingUtilities.convertPoint(summaryRow, 0, 0, canvas).y)
+                assertEquals(
+                    node.identity,
+                    SwingUtilities.convertPoint(treeRow, 0, 0, canvas).y,
+                    SwingUtilities.convertPoint(summaryRow, 0, 0, canvas).y,
+                )
                 assertEquals(node.identity, treeRow.height, summaryRow.height)
             }
             for (area in descendants(right).filterIsInstance<WrappedSummaryText>()) {
                 assertEquals(area.modelToView2D(0).y, area.modelToView2D(area.text.length - 1).y)
             }
-        } finally { canvas.dispose() }
+        } finally {
+            canvas.dispose()
+        }
     }
 
     fun testEveryUnfoldedEntryHasASummaryBeyondTheOtherViewsRowLimit() {
-        val tree = buildSummaryTree((1..HierarchyColumnsPanel.MAX_ROWS + 1).map { file("file$it.kt") },
-            maxChildren = HierarchyColumnsPanel.MAX_ROWS + 1)
-        val state = ChangeSummariesViewState().apply {
-            mode = ReviewSummariesMode.SPLIT
-            selectLevel(ChangeSummariesViewState.branchLevels(tree), tree)
-        }
-        val split = ChangeSummarySplitPanel(SummariesCard(ReviewSummaries(tree), false, true), state, 1.0,
-            ChangeSummaryActions({}, {}, {}, {}))
+        val tree =
+            buildSummaryTree(
+                (1..HierarchyColumnsPanel.MAX_ROWS + 1).map { file("file$it.kt") },
+                maxChildren = HierarchyColumnsPanel.MAX_ROWS + 1,
+            )
+        val state =
+            ChangeSummariesViewState().apply {
+                mode = ReviewSummariesMode.SPLIT
+                selectLevel(ChangeSummariesViewState.branchLevels(tree), tree)
+            }
+        val split =
+            ChangeSummarySplitPanel(
+                SummariesCard(ReviewSummaries(tree), false, true),
+                state,
+                1.0,
+                ChangeSummaryActions({}, {}, {}, {}),
+            )
         assertEquals(tree.nodes.size, split.summariesColumn.componentCount)
         assertTrue(split.summariesColumn.components.any { it.name == "summary:${tree.nodes.last().identity}" })
     }
@@ -330,13 +434,20 @@ class SummarySplitViewTest : BasePlatformTestCase() {
         val tree = buildSummaryTree(files)
         val node = tree.nodes.single { it.identity == "directory:src" }
         val reviewed = ReviewedFiles().apply { restore(files) }
-        val canvas = NoteCanvas({}, {}, reviewed = reviewed).apply { setSize(1600, 900); summariesView.mode = ReviewSummariesMode.SPLIT }
+        val canvas =
+            NoteCanvas({}, {}, reviewed = reviewed).apply {
+                setSize(1600, 900)
+                summariesView.mode = ReviewSummariesMode.SPLIT
+            }
         try {
             canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(ReviewSummaries(tree), false, true)))
             val row = descendants(canvas).single { it.name == "summary-tree:${node.identity}" } as JComponent
             val menu = row.componentPopupMenu
+
             fun item() = menu.components.filterIsInstance<JMenuItem>().single { it.name == "reviewed-menu:${node.identity}" }
+
             fun open() = menu.popupMenuListeners.forEach { it.popupMenuWillBecomeVisible(PopupMenuEvent(menu)) }
+
             fun checkbox() = descendants(canvas).filterIsInstance<JCheckBox>().single { it.name == "reviewed:${node.identity}" }
             assertEquals("Mark as reviewed", item().text)
             item().doClick()
@@ -350,40 +461,58 @@ class SummarySplitViewTest : BasePlatformTestCase() {
             checkbox().doClick()
             open()
             assertEquals("Mark as not reviewed", item().text)
-        } finally { canvas.dispose() }
+        } finally {
+            canvas.dispose()
+        }
     }
 
     fun testClickOpensACompactReaderWithOriginalParagraphsAndWrapping() {
         val tree = buildSummaryTree(files)
-        val original = "A readable summary with words that should wrap naturally. ".repeat(20) +
-            "\n\n- First detail\n- Second detail\n" + "LongIdentifier".repeat(40)
+        val original =
+            "A readable summary with words that should wrap naturally. ".repeat(20) +
+                "\n\n- First detail\n- Second detail\n" + "LongIdentifier".repeat(40)
         val summaries = ReviewSummaries(tree, tree.nodes.associate { it.id to original })
-        val canvas = NoteCanvas({}, {}).apply { setSize(1600, 900); summariesView.mode = ReviewSummariesMode.SPLIT }
+        val canvas =
+            NoteCanvas({}, {}).apply {
+                setSize(1600, 900)
+                summariesView.mode = ReviewSummariesMode.SPLIT
+            }
         var dialogs = 0
         try {
             canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true)))
             layoutTree(canvas)
             for (identity in listOf("root", "file:src/a.kt")) {
-                UiInterceptors.register(object : UiInterceptors.UiInterceptor<SummaryTextDialog>(SummaryTextDialog::class.java) {
-                    override fun doIntercept(dialog: SummaryTextDialog) {
-                        try {
-                            val scroll = dialog.createCenterPanel().let { it as? JScrollPane ?: descendants(it).single { c -> c.name == "summary-reader-scroll" } as JScrollPane }
-                            val area = scroll.viewport.view as JTextPane
-                            assertEquals(original, area.text)
-                            assertFalse(area.isEditable)
-                            assertTrue(area.scrollableTracksViewportWidth)
-                            assertEquals(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER, scroll.horizontalScrollBarPolicy)
-                            assertTrue(scroll.preferredSize.width <= 700)
-                            assertTrue(scroll.preferredSize.height <= 450)
-                            scroll.setSize(scroll.preferredSize)
-                            repeat(3) { layoutTree(scroll) }
-                            assertTrue("Prose wraps to multiple lines", area.modelToView2D(0).y < area.modelToView2D(250).y)
-                            assertTrue("Long summaries scroll vertically", area.preferredSize.height > scroll.viewport.height)
-                            assertTrue("Long identifiers wrap inside the reader", area.modelToView2D(area.document.length - 1).maxX <= area.width)
-                            dialogs++
-                        } finally { dialog.close(0) }
-                    }
-                })
+                UiInterceptors.register(
+                    object : UiInterceptors.UiInterceptor<SummaryTextDialog>(SummaryTextDialog::class.java) {
+                        override fun doIntercept(dialog: SummaryTextDialog) {
+                            try {
+                                val scroll =
+                                    dialog.createCenterPanel().let {
+                                        it as? JScrollPane
+                                            ?: descendants(it).single { c -> c.name == "summary-reader-scroll" } as JScrollPane
+                                    }
+                                val area = scroll.viewport.view as JTextPane
+                                assertEquals(original, area.text)
+                                assertFalse(area.isEditable)
+                                assertTrue(area.scrollableTracksViewportWidth)
+                                assertEquals(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER, scroll.horizontalScrollBarPolicy)
+                                assertTrue(scroll.preferredSize.width <= 700)
+                                assertTrue(scroll.preferredSize.height <= 450)
+                                scroll.setSize(scroll.preferredSize)
+                                repeat(3) { layoutTree(scroll) }
+                                assertTrue("Prose wraps to multiple lines", area.modelToView2D(0).y < area.modelToView2D(250).y)
+                                assertTrue("Long summaries scroll vertically", area.preferredSize.height > scroll.viewport.height)
+                                assertTrue(
+                                    "Long identifiers wrap inside the reader",
+                                    area.modelToView2D(area.document.length - 1).maxX <= area.width,
+                                )
+                                dialogs++
+                            } finally {
+                                dialog.close(0)
+                            }
+                        }
+                    },
+                )
                 val row = descendants(canvas).single { it.name == "summary:$identity" } as Container
                 val area = descendants(row).filterIsInstance<WrappedSummaryText>().single()
                 area.dispatchEvent(MouseEvent(area, MouseEvent.MOUSE_CLICKED, 0, 0, 5, 5, 1, false, MouseEvent.BUTTON1))
@@ -391,30 +520,45 @@ class SummarySplitViewTest : BasePlatformTestCase() {
                 PlatformTestUtil.waitWithEventsDispatching("Open summary reader", { dialogs == expected }, 5)
             }
             assertNull("Reading a summary does not select or fold its tree entry", canvas.summariesView.selected)
-        } finally { UiInterceptors.clear(); canvas.dispose() }
+        } finally {
+            UiInterceptors.clear()
+            canvas.dispose()
+        }
     }
 
     fun testReaderShowsTheDiffOfAFileBeneathItsSummaryAndNothingForAFolder() {
         val tree = buildSummaryTree(files.map { it.copy(before = "old\n", after = "new\n") })
         val summaries = ReviewSummaries(tree, tree.nodes.associate { it.id to "Summary of ${it.identity}." })
-        val canvas = NoteCanvas({}, {}, project = project).apply { setSize(1600, 900); summariesView.mode = ReviewSummariesMode.SPLIT }
+        val canvas =
+            NoteCanvas({}, {}, project = project).apply {
+                setSize(1600, 900)
+                summariesView.mode = ReviewSummariesMode.SPLIT
+            }
         val viewers = mutableMapOf<String, List<String>>()
         val heights = mutableMapOf<String, Pair<Int, Int>>()
         try {
             canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true)))
             layoutTree(canvas)
             for (identity in listOf("file:src/a.kt", "directory:src")) {
-                UiInterceptors.register(object : UiInterceptors.UiInterceptor<SummaryTextDialog>(SummaryTextDialog::class.java) {
-                    override fun doIntercept(dialog: SummaryTextDialog) {
-                        try {
-                            val panel = dialog.createCenterPanel()
-                            panel.setSize(panel.preferredSize); repeat(3) { layoutTree(panel) }
-                            descendants(panel).firstOrNull { it.name == "summary-reader-scroll" }?.let { heights[identity] = it.height to panel.height }
-                            viewers[identity] = descendants(panel).mapNotNull { it.name } +
-                                descendants(panel).filterIsInstance<DiffFileEditor>().map { "diff:${it.file.path}" }
-                        } finally { dialog.close(0) }
-                    }
-                })
+                UiInterceptors.register(
+                    object : UiInterceptors.UiInterceptor<SummaryTextDialog>(SummaryTextDialog::class.java) {
+                        override fun doIntercept(dialog: SummaryTextDialog) {
+                            try {
+                                val panel = dialog.createCenterPanel()
+                                panel.setSize(panel.preferredSize)
+                                repeat(3) { layoutTree(panel) }
+                                descendants(panel).firstOrNull { it.name == "summary-reader-scroll" }?.let {
+                                    heights[identity] =
+                                        it.height to panel.height
+                                }
+                                viewers[identity] = descendants(panel).mapNotNull { it.name } +
+                                    descendants(panel).filterIsInstance<DiffFileEditor>().map { "diff:${it.file.path}" }
+                            } finally {
+                                dialog.close(0)
+                            }
+                        }
+                    },
+                )
                 val row = descendants(canvas).single { it.name == "summary:$identity" } as Container
                 val area = descendants(row).filterIsInstance<WrappedSummaryText>().single()
                 area.dispatchEvent(MouseEvent(area, MouseEvent.MOUSE_CLICKED, 0, 0, 5, 5, 1, false, MouseEvent.BUTTON1))
@@ -422,10 +566,16 @@ class SummarySplitViewTest : BasePlatformTestCase() {
             }
             val file = viewers.getValue("file:src/a.kt")
             assertTrue("The summary stays on top", "summary-reader-scroll" in file)
-            assertTrue("The viewer leaves the summary room to be read: ${heights["file:src/a.kt"]}", heights.getValue("file:src/a.kt").first >= 120)
+            assertTrue(
+                "The viewer leaves the summary room to be read: ${heights["file:src/a.kt"]}",
+                heights.getValue("file:src/a.kt").first >= 120,
+            )
             assertTrue("The diff is shown beneath it, in the same window", "diff:src/a.kt" in file && "summary-reader-source" in file)
             assertFalse("A folder has no single diff to show", viewers.getValue("directory:src").any { it.startsWith("diff:") })
-        } finally { UiInterceptors.clear(); canvas.dispose() }
+        } finally {
+            UiInterceptors.clear()
+            canvas.dispose()
+        }
     }
 
     fun testDoubleClickAndContextMenusNavigateInDiffAndCodeReviews() {
@@ -436,24 +586,52 @@ class SummarySplitViewTest : BasePlatformTestCase() {
             val whole = mutableListOf<String>()
             val folders = mutableListOf<List<PatchSource>>()
             val summaries = ReviewSummaries(tree, tree.nodes.associate { it.id to "Summary of ${it.identity}." })
-            val canvas = NoteCanvas({}, {}, vocabulary = vocabulary,
-                summaryActions = SummaryCanvasActions(openNode = { opened += it.identity },
-                    openWholeFile = { whole += it.path },
-                    openDirectoryDiff = if (vocabulary == ReviewVocabulary.DIFF) ({ folders += it }) else null))
-                .apply { setSize(1600, 900); summariesView.mode = ReviewSummariesMode.SPLIT }
+            val canvas =
+                NoteCanvas(
+                    {},
+                    {},
+                    vocabulary = vocabulary,
+                    summaryActions =
+                        SummaryCanvasActions(
+                            openNode = { opened += it.identity },
+                            openWholeFile = { whole += it.path },
+                            openDirectoryDiff = if (vocabulary == ReviewVocabulary.DIFF) ({ folders += it }) else null,
+                        ),
+                ).apply {
+                    setSize(1600, 900)
+                    summariesView.mode = ReviewSummariesMode.SPLIT
+                }
             var dialogOpened = false
             val interception = Disposer.newDisposable()
-            UiInterceptors.registerPossible(interception,
+            UiInterceptors.registerPossible(
+                interception,
                 object : UiInterceptors.UiInterceptor<SummaryTextDialog>(SummaryTextDialog::class.java) {
-                    override fun doIntercept(dialog: SummaryTextDialog) { dialogOpened = true; dialog.close(0) }
-                })
+                    override fun doIntercept(dialog: SummaryTextDialog) {
+                        dialogOpened = true
+                        dialog.close(0)
+                    }
+                },
+            )
             try {
                 canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true)))
                 layoutTree(canvas)
                 val row = descendants(canvas).single { it.name == "summary:file:src/a.kt" } as Container
                 val area = descendants(row).filterIsInstance<WrappedSummaryText>().single()
-                for (clicks in 1..2) area.dispatchEvent(MouseEvent(area, MouseEvent.MOUSE_CLICKED, 0, 0, 5, 5,
-                    clicks, false, MouseEvent.BUTTON1))
+                for (clicks in 1..2) {
+                    area.dispatchEvent(
+                        MouseEvent(
+                            area,
+                            MouseEvent.MOUSE_CLICKED,
+                            0,
+                            0,
+                            5,
+                            5,
+                            clicks,
+                            false,
+                            MouseEvent.BUTTON1,
+                        ),
+                    )
+                }
                 assertEquals(listOf("file:src/a.kt"), opened)
                 PlatformTestUtil.waitForAlarm(650)
                 assertFalse("Double-click cancels the reader", dialogOpened)
@@ -468,11 +646,28 @@ class SummarySplitViewTest : BasePlatformTestCase() {
                 if (vocabulary == ReviewVocabulary.DIFF) {
                     val folderRow = descendants(canvas).single { it.name == "summary:directory:src" } as Container
                     val folderText = descendants(folderRow).filterIsInstance<WrappedSummaryText>().single()
-                    for (clicks in 1..2) folderText.dispatchEvent(MouseEvent(folderText, MouseEvent.MOUSE_CLICKED, 0, 0,
-                        5, 5, clicks, false, MouseEvent.BUTTON1))
+                    for (clicks in 1..2) {
+                        folderText.dispatchEvent(
+                            MouseEvent(
+                                folderText,
+                                MouseEvent.MOUSE_CLICKED,
+                                0,
+                                0,
+                                5,
+                                5,
+                                clicks,
+                                false,
+                                MouseEvent.BUTTON1,
+                            ),
+                        )
+                    }
                     assertEquals(setOf("src/a.kt", "src/nested/b.kt"), folders.single().map { it.path }.toSet())
                 }
-            } finally { Disposer.dispose(interception); UiInterceptors.clear(); canvas.dispose() }
+            } finally {
+                Disposer.dispose(interception)
+                UiInterceptors.clear()
+                canvas.dispose()
+            }
         }
     }
 
@@ -480,12 +675,14 @@ class SummarySplitViewTest : BasePlatformTestCase() {
         for (wrap in listOf(false, true)) {
             val tree = buildSummaryTree((1..80).map { file("src/pkg${it % 7}/longFileName$it.kt") })
             val summaries = ReviewSummaries(tree, tree.nodes.associate { it.id to "Important summary words. ".repeat(12) })
-            val canvas = NoteCanvas({}, {}).apply {
-                setSize(1600, 900)
-                summariesView.mode = ReviewSummariesMode.SPLIT
-                summariesView.softWrap = wrap
-                summariesView.selectLevel(ChangeSummariesViewState.branchLevels(tree), tree)
-            }
+            val canvas =
+                NoteCanvas({}, {}).apply {
+                    setSize(1600, 900)
+                    summariesView.mode = ReviewSummariesMode.SPLIT
+                    summariesView.softWrap = wrap
+                    summariesView.selectLevel(ChangeSummariesViewState.branchLevels(tree), tree)
+                }
+
             fun named(name: String) = descendants(canvas).single { it.name == name } as JComponent
             try {
                 canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true)))
@@ -498,22 +695,34 @@ class SummarySplitViewTest : BasePlatformTestCase() {
                 assertEquals("wrap=$wrap: the tree is as tall as the summaries", right.viewport.view.height, left.viewport.view.height)
                 assertEquals(right.viewport.viewPosition.y, left.viewport.viewPosition.y)
                 val row = descendants(named("summary-split-tree")).filter { it.name?.startsWith("summary-tree:") == true }.maxBy { it.y }
-                assertTrue("wrap=$wrap: the last file is visible beside its summary",
-                    row.y >= left.viewport.viewRect.y && row.y + row.height <= left.viewport.viewRect.let { it.y + it.height })
-            } finally { canvas.dispose() }
+                assertTrue(
+                    "wrap=$wrap: the last file is visible beside its summary",
+                    row.y >= left.viewport.viewRect.y && row.y + row.height <= left.viewport.viewRect.let { it.y + it.height },
+                )
+            } finally {
+                canvas.dispose()
+            }
         }
     }
 
-    private fun descendants(component: Container): List<Component> = component.components.flatMap {
-        listOf(it) + if (it is Container) descendants(it) else emptyList()
-    }
+    private fun descendants(component: Container): List<Component> =
+        component.components.flatMap {
+            listOf(it) + if (it is Container) descendants(it) else emptyList()
+        }
 
     fun testOpenFolderWithOneFileLeavesItsSummaryToTheFile() {
         val tree = buildSummaryTree(files)
         val summaries = ReviewSummaries(tree, tree.nodes.associate { it.id to "Summary of ${it.identity}." })
-        val canvas = NoteCanvas({}, {}).apply { setSize(1600, 900); summariesView.mode = ReviewSummariesMode.SPLIT }
+        val canvas =
+            NoteCanvas({}, {}).apply {
+                setSize(1600, 900)
+                summariesView.mode = ReviewSummariesMode.SPLIT
+            }
+
         fun named(name: String) = descendants(canvas).single { it.name == name } as JComponent
+
         fun text(identity: String) = descendants(named("summary:$identity")).filterIsInstance<WrappedSummaryText>().singleOrNull()?.text
+
         fun show() {
             canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true)))
             repeat(4) { layoutTree(canvas) }
@@ -529,7 +738,9 @@ class SummarySplitViewTest : BasePlatformTestCase() {
             canvas.summariesView.expanded -= "directory:src/nested"
             show()
             assertEquals("a folded folder shows its summary", "Summary of directory:src/nested.", text("directory:src/nested"))
-        } finally { canvas.dispose() }
+        } finally {
+            canvas.dispose()
+        }
     }
 
     fun testSplitIsDefaultAndFirstInSummariesModeSelector() {
@@ -546,20 +757,31 @@ class SummarySplitViewTest : BasePlatformTestCase() {
                 assertEquals(ReviewSummariesMode.SPLIT, selector.getItemAt(0))
                 assertEquals(0, selector.selectedIndex)
                 assertEquals(ReviewSummariesMode.SPLIT, selector.selectedItem)
-            } finally { canvas.dispose() }
+            } finally {
+                canvas.dispose()
+            }
         }
     }
 
     fun testSplitRowsKeepConfiguredVerticalGapBetweenRows() {
         val tree = buildSummaryTree(files)
         val long = "A summary that wraps across multiple lines when soft wrap is enabled. ".repeat(6)
-        val summaries = ReviewSummaries(tree, tree.nodes.associate { it.id to if (it.path == "src/a.kt") long else "Summary of ${it.identity}." })
+        val summaries =
+            ReviewSummaries(
+                tree,
+                tree.nodes.associate {
+                    it.id to
+                        if (it.path == "src/a.kt") long else "Summary of ${it.identity}."
+                },
+            )
         for (wrap in listOf(false, true)) {
-            val canvas = NoteCanvas({}, {}).apply {
-                setSize(1600, 900)
-                summariesView.mode = ReviewSummariesMode.SPLIT
-                summariesView.softWrap = wrap
-            }
+            val canvas =
+                NoteCanvas({}, {}).apply {
+                    setSize(1600, 900)
+                    summariesView.mode = ReviewSummariesMode.SPLIT
+                    summariesView.softWrap = wrap
+                }
+
             fun named(name: String) = descendants(canvas).single { it.name == name } as JComponent
             try {
                 canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true)))
@@ -580,11 +802,19 @@ class SummarySplitViewTest : BasePlatformTestCase() {
                 val lastSummary = summaryRows.last()
                 assertEquals("wrap=$wrap column preferred heights", treeColumn.preferredSize.height, summaryColumn.preferredSize.height)
                 assertEquals("wrap=$wrap last row bottoms match", lastTree.y + lastTree.height, lastSummary.y + lastSummary.height)
-                assertEquals("wrap=$wrap tree bottom vs preferred",
-                    lastTree.y + lastTree.height + treeColumn.insets.bottom, treeColumn.preferredSize.height)
-                assertEquals("wrap=$wrap summary bottom vs preferred",
-                    lastSummary.y + lastSummary.height + summaryColumn.insets.bottom, summaryColumn.preferredSize.height)
-            } finally { canvas.dispose() }
+                assertEquals(
+                    "wrap=$wrap tree bottom vs preferred",
+                    lastTree.y + lastTree.height + treeColumn.insets.bottom,
+                    treeColumn.preferredSize.height,
+                )
+                assertEquals(
+                    "wrap=$wrap summary bottom vs preferred",
+                    lastSummary.y + lastSummary.height + summaryColumn.insets.bottom,
+                    summaryColumn.preferredSize.height,
+                )
+            } finally {
+                canvas.dispose()
+            }
         }
     }
 

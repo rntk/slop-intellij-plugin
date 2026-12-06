@@ -34,24 +34,33 @@ internal data class ReportLink(
 }
 
 /** One matched span `[start, end)` inside a single text segment, mapped to its [link]. */
-internal data class LineLinkMatch(val start: Int, val end: Int, val link: ReportLink)
+internal data class LineLinkMatch(
+    val start: Int,
+    val end: Int,
+    val link: ReportLink,
+)
 
 /** Parsed line range (1-based, inclusive) and optional 1-based column from a suffix such as `:L10-L20` or `:42:5`. */
-internal data class ParsedLineSpec(val lines: IntRange, val column: Int? = null)
+internal data class ParsedLineSpec(
+    val lines: IntRange,
+    val column: Int? = null,
+)
 
 /**
  * Tracks contextual files and directories across headings, list hierarchies, and table rows so relative paths and
  * bare line references (`L42-L50`, `lines 10-20`, `at L151`) bind accurately without bleeding across unrelated entries.
  */
-internal class ReportLinkContext(private val defaultFile: String? = null) {
+internal class ReportLinkContext(
+    private val defaultFile: String? = null,
+) {
     private companion object {
         /** Enough history to disambiguate and rank, bounded so long reports keep per-link costs constant. */
         const val MAX_RECENT_FILES = 64
     }
 
-
     val sectionDirs: MutableSet<String> = linkedSetOf()
     val sectionFiles: MutableSet<String> = linkedSetOf()
+
     /** The last [MAX_RECENT_FILES] files resolved unambiguously, oldest first. */
     val recentFiles: LinkedHashSet<String> = linkedSetOf()
     val lineDirs: MutableSet<String> = linkedSetOf()
@@ -122,7 +131,10 @@ internal class ReportLinkContext(private val defaultFile: String? = null) {
         }
     }
 
-    fun recordResolvedFile(candidates: List<String>, inListItem: Boolean) {
+    fun recordResolvedFile(
+        candidates: List<String>,
+        inListItem: Boolean,
+    ) {
         if (candidates.isEmpty()) return
         val distinct = candidates.distinct()
         explicitActiveFiles = distinct
@@ -139,7 +151,10 @@ internal class ReportLinkContext(private val defaultFile: String? = null) {
         }
     }
 
-    fun recordResolvedDir(candidates: List<String>, inHeading: Boolean) {
+    fun recordResolvedDir(
+        candidates: List<String>,
+        inHeading: Boolean,
+    ) {
         if (candidates.isEmpty()) return
         lineDirs.addAll(candidates)
         if (inHeading || candidates.size == 1) {
@@ -176,13 +191,15 @@ internal class ReportProjectIndex(
     )
 
     // Keep caller root order (matching codeScopeRoots) so nested modules strip against outer roots first.
-    private val normalizedRoots: List<String> = (listOfNotNull(projectRoot) + contentRoots)
-        .mapNotNull { normalizeRoot(it) }
-        .distinct()
+    private val normalizedRoots: List<String> =
+        (listOfNotNull(projectRoot) + contentRoots)
+            .mapNotNull { normalizeRoot(it) }
+            .distinct()
 
-    private val rootNames: Set<String> = normalizedRoots
-        .mapNotNull { it.substringAfterLast('/', "").takeIf(String::isNotEmpty) }
-        .toSet()
+    private val rootNames: Set<String> =
+        normalizedRoots
+            .mapNotNull { it.substringAfterLast('/', "").takeIf(String::isNotEmpty) }
+            .toSet()
 
     val reviewScopeFiles: Set<String>
 
@@ -260,9 +277,12 @@ internal class ReportProjectIndex(
                 parentAbs = parentAbs?.substringBeforeLast('/', "")?.takeIf { it.isNotEmpty() }
             }
         }
-        val resolvedDirs = if (extraRootDirs.isEmpty()) resolvedDirsBase else {
-            resolvedDirsBase + disambiguateEntries(extraRootDirs)
-        }
+        val resolvedDirs =
+            if (extraRootDirs.isEmpty()) {
+                resolvedDirsBase
+            } else {
+                resolvedDirsBase + disambiguateEntries(extraRootDirs)
+            }
 
         val scopeSet = LinkedHashSet<String>()
         for (file in resolvedFiles) {
@@ -356,9 +376,15 @@ internal class ReportProjectIndex(
         val cleaned = cleanCandidatePath(rawPath) ?: return emptyList()
 
         if (isAbsolutePath(cleaned)) {
-            val (matchedLocalRoot, localHits) = resolveAbsolute(
-                cleaned, exactFiles, lowerFiles, exactAbsFiles, lowerAbsFiles, fileAbsByKey,
-            )
+            val (matchedLocalRoot, localHits) =
+                resolveAbsolute(
+                    cleaned,
+                    exactFiles,
+                    lowerFiles,
+                    exactAbsFiles,
+                    lowerAbsFiles,
+                    fileAbsByKey,
+                )
             if (localHits != null) return disambiguate(localHits, context)
             if (!matchedLocalRoot) {
                 resolveForeignAbsoluteSuffix(cleaned, exactFiles, lowerFiles)?.let { return disambiguate(it, context) }
@@ -368,10 +394,11 @@ internal class ReportProjectIndex(
 
         val stripped = stripLeadingDotSegments(cleaned) ?: return emptyList()
         if ('/' !in cleaned) {
-            val hasValidExtension = '.' in stripped &&
-                stripped.substringBeforeLast('.').isNotEmpty() &&
-                stripped.substringAfterLast('.').isNotEmpty() &&
-                stripped.any { it in 'a'..'z' || it in 'A'..'Z' }
+            val hasValidExtension =
+                '.' in stripped &&
+                    stripped.substringBeforeLast('.').isNotEmpty() &&
+                    stripped.substringAfterLast('.').isNotEmpty() &&
+                    stripped.any { it in 'a'..'z' || it in 'A'..'Z' }
             if (!hasValidExtension) {
                 if (!allowExtensionlessBare) return emptyList()
                 if (requireExactCaseForExtensionless) {
@@ -437,9 +464,15 @@ internal class ReportProjectIndex(
         if (cleaned.isEmpty()) return emptyList()
 
         if (isAbsolutePath(cleaned)) {
-            val (matchedLocalRoot, localHits) = resolveAbsolute(
-                cleaned, exactDirs, lowerDirs, exactAbsDirs, lowerAbsDirs, dirAbsByKey,
-            )
+            val (matchedLocalRoot, localHits) =
+                resolveAbsolute(
+                    cleaned,
+                    exactDirs,
+                    lowerDirs,
+                    exactAbsDirs,
+                    lowerAbsDirs,
+                    dirAbsByKey,
+                )
             if (localHits != null) return disambiguate(localHits, context)
             if (!matchedLocalRoot) {
                 resolveForeignAbsoluteSuffix(cleaned, exactDirs, lowerDirs)?.let { return disambiguate(it, context) }
@@ -475,7 +508,11 @@ internal class ReportProjectIndex(
         val suffix = if ('/' in stripped) "/$stripped" else "/$base"
         val exactMatches = dirsByName[base].orEmpty().filter { it == stripped || it.endsWith(suffix) }
         if (exactMatches.isNotEmpty()) return disambiguate(exactMatches, context)
-        val lowerMatches = lowerDirsByName[base.lowercase()].orEmpty().filter { it.equals(stripped, ignoreCase = true) || it.endsWith(suffix, ignoreCase = true) }
+        val lowerMatches =
+            lowerDirsByName[base.lowercase()].orEmpty().filter {
+                it.equals(stripped, ignoreCase = true) ||
+                    it.endsWith(suffix, ignoreCase = true)
+            }
         if (lowerMatches.isNotEmpty()) return disambiguate(lowerMatches, context)
         return emptyList()
     }
@@ -498,12 +535,12 @@ internal class ReportProjectIndex(
             if (norm.startsWith(prefix, ignoreCase = winDrive)) {
                 val rel = norm.substring(prefix.length).trim('/')
                 if (rel.isNotEmpty()) {
-                    val hits = lookupExactOrLower(rel, exact, lower)
-                        ?.filter { key ->
-                            val keyAbs = keyToAbs[key]
-                            keyAbs == null || keyAbs.equals(norm, ignoreCase = winDrive)
-                        }
-                        ?.takeIf { it.isNotEmpty() }
+                    val hits =
+                        lookupExactOrLower(rel, exact, lower)
+                            ?.filter { key ->
+                                val keyAbs = keyToAbs[key]
+                                keyAbs == null || keyAbs.equals(norm, ignoreCase = winDrive)
+                            }?.takeIf { it.isNotEmpty() }
                     if (hits != null) return true to hits
                 }
                 return true to null
@@ -539,33 +576,48 @@ internal class ReportProjectIndex(
         return lower[key.lowercase()]?.takeIf { it.isNotEmpty() }
     }
 
-    private fun disambiguate(matches: List<String>, context: ReportLinkContext): List<String> {
+    private fun disambiguate(
+        matches: List<String>,
+        context: ReportLinkContext,
+    ): List<String> {
         if (matches.size <= 1) return matches
         var current = matches.distinct()
+
         fun narrow(predicate: (String) -> Boolean) {
             val subset = current.filter(predicate)
             if (subset.isNotEmpty()) current = subset
         }
         if (context.lineDirs.isNotEmpty()) narrow { path -> context.lineDirs.any { dir -> matchesDirContext(path, dir) } }
-        if (current.size > 1 && context.sectionDirs.isNotEmpty()) narrow { path -> context.sectionDirs.any { dir -> matchesDirContext(path, dir) } }
+        if (current.size > 1 &&
+            context.sectionDirs.isNotEmpty()
+        ) {
+            narrow { path -> context.sectionDirs.any { dir -> matchesDirContext(path, dir) } }
+        }
         if (current.size > 1 && context.sectionFiles.isNotEmpty()) narrow { path -> path in context.sectionFiles }
         if (current.size > 1 && context.recentFiles.isNotEmpty()) narrow { path -> path in context.recentFiles }
         if (current.size > 1 && reviewScopeFiles.isNotEmpty()) narrow { path -> path in reviewScopeFiles }
         return current.sortedWith(baseCandidateComparator(reviewScopeFiles))
     }
 
-    private fun matchesDirContext(key: String, dirKey: String): Boolean {
+    private fun matchesDirContext(
+        key: String,
+        dirKey: String,
+    ): Boolean {
         if (isUnderDir(key, dirKey)) return true
         val dirAbs = dirAbsByKey[dirKey] ?: return false
         val targetAbs = fileAbsByKey[key] ?: dirAbsByKey[key] ?: return false
         return isUnderDir(targetAbs, dirAbs)
     }
 
-    private fun isWithinNormalizedRoot(absPath: String): Boolean = normalizedRoots.any { root ->
-        if (root == "/") absPath.startsWith("/")
-        else absPath.equals(root, ignoreCase = isWindowsDrive(root)) ||
-            absPath.startsWith("$root/", ignoreCase = isWindowsDrive(root))
-    }
+    private fun isWithinNormalizedRoot(absPath: String): Boolean =
+        normalizedRoots.any { root ->
+            if (root == "/") {
+                absPath.startsWith("/")
+            } else {
+                absPath.equals(root, ignoreCase = isWindowsDrive(root)) ||
+                    absPath.startsWith("$root/", ignoreCase = isWindowsDrive(root))
+            }
+        }
 
     private fun disambiguateEntries(entries: List<ReportIndexedEntry>): List<ResolvedEntry> {
         val grouped = LinkedHashMap<String, LinkedHashMap<String?, Boolean>>()
@@ -598,28 +650,31 @@ internal class ReportProjectIndex(
         for ((rel, byAbs) in grouped) {
             if (byAbs.size <= 1) continue
             val relSegCount = rel.split('/').size
-            val items = byAbs.entries.map { (abs, inScope) ->
-                val nonNullAbs = abs.orEmpty()
-                val absSegs = nonNullAbs.trimStart('/').split('/').filter { it.isNotEmpty() }
-                val rootSegs = if (absSegs.size > relSegCount) absSegs.dropLast(relSegCount) else absSegs.dropLast(1)
-                Triple(abs, inScope, rootSegs)
-            }
+            val items =
+                byAbs.entries.map { (abs, inScope) ->
+                    val nonNullAbs = abs.orEmpty()
+                    val absSegs = nonNullAbs.trimStart('/').split('/').filter { it.isNotEmpty() }
+                    val rootSegs = if (absSegs.size > relSegCount) absSegs.dropLast(relSegCount) else absSegs.dropLast(1)
+                    Triple(abs, inScope, rootSegs)
+                }
             val maxPrefix = items.maxOfOrNull { it.third.size } ?: 0
             var chosen: List<String>? = null
             for (k in 1..maxPrefix) {
-                val candidates = items.map { (_, _, rootSegs) ->
-                    val prefix = if (k >= rootSegs.size) rootSegs else rootSegs.subList(rootSegs.size - k, rootSegs.size)
-                    if (prefix.isEmpty()) rel else "${prefix.joinToString("/")}/$rel"
-                }
+                val candidates =
+                    items.map { (_, _, rootSegs) ->
+                        val prefix = if (k >= rootSegs.size) rootSegs else rootSegs.subList(rootSegs.size - k, rootSegs.size)
+                        if (prefix.isEmpty()) rel else "${prefix.joinToString("/")}/$rel"
+                    }
                 if (candidates.distinct().size == candidates.size && candidates.none { it in occupiedKeys }) {
                     chosen = candidates
                     break
                 }
             }
-            val finalKeys = chosen ?: items.mapIndexed { idx, (abs, _, _) ->
-                val fallback = abs?.trimStart('/')?.takeIf { it.isNotEmpty() && it !in occupiedKeys }
-                fallback ?: "root-${idx + 1}/$rel"
-            }
+            val finalKeys =
+                chosen ?: items.mapIndexed { idx, (abs, _, _) ->
+                    val fallback = abs?.trimStart('/')?.takeIf { it.isNotEmpty() && it !in occupiedKeys }
+                    fallback ?: "root-${idx + 1}/$rel"
+                }
             items.forEachIndexed { idx, (abs, inScope, _) ->
                 val key = finalKeys[idx]
                 occupiedKeys += key
@@ -635,10 +690,13 @@ internal class ReportProjectIndex(
         private val INVALID_PERCENT = Regex("%(?![0-9A-Fa-f]{2})")
 
         private fun isWindowsDrive(path: String): Boolean = WINDOWS_DRIVE.containsMatchIn(path)
+
         private fun isAbsolutePath(path: String): Boolean = path.startsWith("/") || isWindowsDrive(path)
 
-        private fun isUnderDir(path: String, dir: String): Boolean =
-            path == dir || path.startsWith("$dir/")
+        private fun isUnderDir(
+            path: String,
+            dir: String,
+        ): Boolean = path == dir || path.startsWith("$dir/")
 
         private fun baseCandidateComparator(scopeFiles: Set<String>): Comparator<String> =
             compareBy<String>({ it !in scopeFiles }, { it.length }, { it })
@@ -652,7 +710,13 @@ internal class ReportProjectIndex(
         internal fun normalizeAbsPath(raw: String): String? = normalizeRoot(raw)
 
         private fun normalizeRelPath(raw: String): String? {
-            val cleaned = raw.trim().replace('\\', '/').replace(Regex("/+"), "/").removePrefix("./").trim('/')
+            val cleaned =
+                raw
+                    .trim()
+                    .replace('\\', '/')
+                    .replace(Regex("/+"), "/")
+                    .removePrefix("./")
+                    .trim('/')
             return cleaned.takeIf { it.isNotEmpty() && it != "." }
         }
 
@@ -677,7 +741,10 @@ internal class ReportProjectIndex(
         }
 
         /** Resolves [relative] against [baseDir] (both forward-slash project-relative), returning null if `..` escapes root. */
-        fun resolveRelativePath(baseDir: String, relative: String): String? {
+        fun resolveRelativePath(
+            baseDir: String,
+            relative: String,
+        ): String? {
             val stack = ArrayDeque<String>()
             if (baseDir.isNotEmpty()) {
                 for (part in baseDir.split('/')) {
@@ -748,8 +815,11 @@ internal class ReportLinkCollector(
         val strippedPath = ReportProjectIndex.stripFileUri(pathPart)
         val decodedPath = if (isFileUri) strippedPath else ReportProjectIndex.decodePercentEncoded(strippedPath)
         val pathCandidates = if (decodedPath != strippedPath) listOf(decodedPath, strippedPath) else listOf(decodedPath)
-        val prefersDir = decodedPath.endsWith("/") || decodedPath.endsWith("/*") ||
-            strippedPath.endsWith("/") || strippedPath.endsWith("/*")
+        val prefersDir =
+            decodedPath.endsWith("/") ||
+                decodedPath.endsWith("/*") ||
+                strippedPath.endsWith("/") ||
+                strippedPath.endsWith("/*")
         if (prefersDir && parsedSpec == null) {
             for (candidate in pathCandidates) {
                 val dirs = index.resolveDirectory(candidate, explicitMarkdownLink = true, context)
@@ -801,9 +871,10 @@ internal class ReportLinkCollector(
                 if (urlMatch != null) {
                     val trimmedUrl = trimTrailingPunctuation(urlMatch.value)
                     val end = cursor + trimmedUrl.length
-                    val link = register { id ->
-                        ReportLink(id, trimmedUrl, ReportTargetKind.EXTERNAL_URL, externalUrl = trimmedUrl)
-                    }
+                    val link =
+                        register { id ->
+                            ReportLink(id, trimmedUrl, ReportTargetKind.EXTERNAL_URL, externalUrl = trimmedUrl)
+                        }
                     matches += LineLinkMatch(cursor, end, link)
                     cursor = end
                     continue
@@ -812,37 +883,47 @@ internal class ReportLinkCollector(
 
             val tokenMatch = tryMatchPathToken(segment, cursor)
             if (tokenMatch != null) {
-                val resolved = resolvePathCandidate(
-                    segment,
-                    tokenMatch.start,
-                    tokenMatch.rawToken,
-                    tokenMatch.end,
-                    inBackticks,
-                    inHeading,
-                    inListItem,
-                )
+                val resolved =
+                    resolvePathCandidate(
+                        segment,
+                        tokenMatch.start,
+                        tokenMatch.rawToken,
+                        tokenMatch.end,
+                        inBackticks,
+                        inHeading,
+                        inListItem,
+                    )
                 if (resolved.isNotEmpty()) {
                     matches.addAll(resolved)
                     cursor = resolved.last().end
                     continue
                 }
-                val nextPos = (if (allowContextualLines) tryEmitContextualLine(segment, cursor, matches) else null)
-                    ?: tryEmitSymbol(segment, cursor, inBackticks, matches)
+                val nextPos =
+                    (if (allowContextualLines) tryEmitContextualLine(segment, cursor, matches) else null)
+                        ?: tryEmitSymbol(segment, cursor, inBackticks, matches)
                 cursor = nextPos ?: tokenMatch.end
                 continue
             }
 
-            val nextPos = (if (allowContextualLines) tryEmitContextualLine(segment, cursor, matches) else null)
-                ?: tryEmitSymbol(segment, cursor, inBackticks, matches)
+            val nextPos =
+                (if (allowContextualLines) tryEmitContextualLine(segment, cursor, matches) else null)
+                    ?: tryEmitSymbol(segment, cursor, inBackticks, matches)
             cursor = nextPos ?: (cursor + 1)
         }
 
         return matches
     }
 
-    private data class RawPathToken(val start: Int, val end: Int, val rawToken: String)
+    private data class RawPathToken(
+        val start: Int,
+        val end: Int,
+        val rawToken: String,
+    )
 
-    private fun tryMatchPathToken(segment: String, pos: Int): RawPathToken? {
+    private fun tryMatchPathToken(
+        segment: String,
+        pos: Int,
+    ): RawPathToken? {
         if (pos > 0 && segment[pos - 1] in PATH_LEFT_FORBIDDEN) {
             // Allow `./` or `../` only if not glued onto a word character.
             return null
@@ -889,7 +970,8 @@ internal class ReportLinkCollector(
         }
 
         // Reject if immediately followed by an identifier character or call parens (unless a line spec consumed it).
-        if (parsedSpec == null && pathEnd < segment.length &&
+        if (parsedSpec == null &&
+            pathEnd < segment.length &&
             (segment[pathEnd].isLetterOrDigit() || segment[pathEnd] == '_' || segment[pathEnd] == '(')
         ) {
             return emptyList()
@@ -897,7 +979,14 @@ internal class ReportLinkCollector(
 
         val prefersDir = tokenToResolve.endsWith("/") || tokenToResolve.endsWith("\\") || tokenToResolve.endsWith("/*")
         if (prefersDir && parsedSpec == null) {
-            val dirs = index.resolveDirectory(tokenToResolve, explicitMarkdownLink = false, context, allowBareName = inHeading && inBackticks)
+            val dirs =
+                index.resolveDirectory(
+                    tokenToResolve,
+                    explicitMarkdownLink = false,
+                    context,
+                    allowBareName =
+                        inHeading && inBackticks,
+                )
             if (dirs.isNotEmpty()) {
                 context.recordResolvedDir(dirs, inHeading)
                 val link = register { id -> ReportLink(id, segment.substring(tokenStart, pathEnd), ReportTargetKind.DIRECTORY, dirs) }
@@ -906,19 +995,21 @@ internal class ReportLinkCollector(
             return emptyList()
         }
 
-        val files = index.resolveFile(
-            tokenToResolve,
-            context,
-            allowExtensionlessBare = inBackticks && '/' !in tokenToResolve,
-            requireExactCaseForExtensionless = true,
-        )
+        val files =
+            index.resolveFile(
+                tokenToResolve,
+                context,
+                allowExtensionlessBare = inBackticks && '/' !in tokenToResolve,
+                requireExactCaseForExtensionless = true,
+            )
         if (files.isNotEmpty()) {
             context.recordResolvedFile(files, inListItem)
             val results = mutableListOf<LineLinkMatch>()
             val primaryDisplay = segment.substring(tokenStart, pathEnd)
-            val primaryLink = register { id ->
-                ReportLink(id, primaryDisplay, ReportTargetKind.FILE, files, parsedSpec?.lines, parsedSpec?.column)
-            }
+            val primaryLink =
+                register { id ->
+                    ReportLink(id, primaryDisplay, ReportTargetKind.FILE, files, parsedSpec?.lines, parsedSpec?.column)
+                }
             results += LineLinkMatch(tokenStart, pathEnd, primaryLink)
 
             if (parsedSpec != null) {
@@ -932,9 +1023,10 @@ internal class ReportLinkCollector(
                     val range = minOf(startLine, endLine)..maxOf(startLine, endLine)
                     val spanStart = rangeGroup.range.first
                     val spanEnd = cont.range.last + 1
-                    val link = register { id ->
-                        ReportLink(id, segment.substring(spanStart, spanEnd), ReportTargetKind.FILE, files, range)
-                    }
+                    val link =
+                        register { id ->
+                            ReportLink(id, segment.substring(spanStart, spanEnd), ReportTargetKind.FILE, files, range)
+                        }
                     results += LineLinkMatch(spanStart, spanEnd, link)
                     pos = spanEnd
                 }
@@ -943,7 +1035,14 @@ internal class ReportLinkCollector(
         }
 
         if (parsedSpec == null) {
-            val dirs = index.resolveDirectory(tokenToResolve, explicitMarkdownLink = false, context, allowBareName = inHeading && inBackticks)
+            val dirs =
+                index.resolveDirectory(
+                    tokenToResolve,
+                    explicitMarkdownLink = false,
+                    context,
+                    allowBareName =
+                        inHeading && inBackticks,
+                )
             if (dirs.isNotEmpty()) {
                 context.recordResolvedDir(dirs, inHeading)
                 val link = register { id -> ReportLink(id, segment.substring(tokenStart, pathEnd), ReportTargetKind.DIRECTORY, dirs) }
@@ -953,40 +1052,66 @@ internal class ReportLinkCollector(
         return emptyList()
     }
 
-    private fun tryEmitContextualLine(segment: String, pos: Int, matches: MutableList<LineLinkMatch>): Int? {
+    private fun tryEmitContextualLine(
+        segment: String,
+        pos: Int,
+        matches: MutableList<LineLinkMatch>,
+    ): Int? {
         val active = context.activeFiles
         if (active.isEmpty()) return null
         val ctxMatch = tryMatchContextualLine(segment, pos) ?: return null
-        val link = register { id ->
-            ReportLink(
-                id = id,
-                displayText = ctxMatch.displayText,
-                kind = ReportTargetKind.FILE,
-                candidates = active,
-                lines = ctxMatch.lines,
-                contextual = true,
-            )
-        }
+        val link =
+            register { id ->
+                ReportLink(
+                    id = id,
+                    displayText = ctxMatch.displayText,
+                    kind = ReportTargetKind.FILE,
+                    candidates = active,
+                    lines = ctxMatch.lines,
+                    contextual = true,
+                )
+            }
         matches += LineLinkMatch(ctxMatch.start, ctxMatch.end, link)
         return ctxMatch.end
     }
 
     /** Links a declared code name at [pos], carrying the files the report referred to so far for ranking its declarations. */
-    private fun tryEmitSymbol(segment: String, pos: Int, inCode: Boolean, matches: MutableList<LineLinkMatch>): Int? {
+    private fun tryEmitSymbol(
+        segment: String,
+        pos: Int,
+        inCode: Boolean,
+        matches: MutableList<LineLinkMatch>,
+    ): Int? {
         val mention = matchSymbolMention(segment, pos, symbols, inCode) ?: return null
-        val files = (context.activeFiles.asSequence() + context.recentFiles.toList().asReversed() + context.sectionFiles)
-            .distinct().take(MAX_SYMBOL_HINT_FILES).toList()
+        val files =
+            (context.activeFiles.asSequence() + context.recentFiles.toList().asReversed() + context.sectionFiles)
+                .distinct()
+                .take(MAX_SYMBOL_HINT_FILES)
+                .toList()
         val hints = SymbolHints(files, index.reviewScopeFiles)
-        val link = register { id ->
-            ReportLink(id, segment.substring(mention.start, mention.end), ReportTargetKind.SYMBOL, symbol = mention, symbolHints = hints)
-        }
+        val link =
+            register { id ->
+                ReportLink(
+                    id,
+                    segment.substring(mention.start, mention.end),
+                    ReportTargetKind.SYMBOL,
+                    symbol = mention,
+                    symbolHints = hints,
+                )
+            }
         matches += LineLinkMatch(mention.start, mention.end, link)
         return mention.end
     }
 
-    private data class AttachedSpecMatch(val end: Int, val spec: ParsedLineSpec)
+    private data class AttachedSpecMatch(
+        val end: Int,
+        val spec: ParsedLineSpec,
+    )
 
-    private fun matchAttachedLineSpec(segment: String, pos: Int): AttachedSpecMatch? {
+    private fun matchAttachedLineSpec(
+        segment: String,
+        pos: Int,
+    ): AttachedSpecMatch? {
         if (pos >= segment.length) return null
         val c = segment[pos]
         if (c == ':' || c == '#') {
@@ -1002,9 +1127,17 @@ internal class ReportLinkCollector(
         return null
     }
 
-    private data class ContextualMatch(val start: Int, val end: Int, val displayText: String, val lines: IntRange)
+    private data class ContextualMatch(
+        val start: Int,
+        val end: Int,
+        val displayText: String,
+        val lines: IntRange,
+    )
 
-    private fun tryMatchContextualLine(segment: String, pos: Int): ContextualMatch? {
+    private fun tryMatchContextualLine(
+        segment: String,
+        pos: Int,
+    ): ContextualMatch? {
         if (pos > 0 && segment[pos - 1] in CONTEXTUAL_LEFT_FORBIDDEN) return null
         val lMatch = CONTEXTUAL_L_REF.matchAt(segment, pos)
         if (lMatch != null) {
@@ -1028,6 +1161,7 @@ internal class ReportLinkCollector(
 
     companion object {
         private const val MAX_LINE_NUMBER = 1_000_000
+
         /** Files carried to a symbol link for ranking; ranking only weighs the most recent ones. */
         private const val MAX_SYMBOL_HINT_FILES = 24
         private val PATH_LEFT_FORBIDDEN = (('a'..'z') + ('A'..'Z') + ('0'..'9') + listOf('_', '$', '@')).toSet()
@@ -1038,20 +1172,23 @@ internal class ReportLinkCollector(
         private val HTTP_URL_PREFIX = Regex("https?://[^\\s<>()\\[\\]\"'`]+", RegexOption.IGNORE_CASE)
         private val FILE_URI_TOKEN = Regex("file://(?:/+[A-Za-z]:)?[^\\s<>()\\[\\]\"'`:#]+", RegexOption.IGNORE_CASE)
         private val PATH_TOKEN = Regex("(?:[A-Za-z]:[/\\\\])?[A-Za-z0-9_.\\-/\\\\~]+")
-        private val COLON_OR_HASH_SPEC = Regex(
-            "(?::L?\\d{1,6}(?::\\d{1,6})?(?:\\s*[-–]\\s*L?\\d{1,6}(?::\\d{1,6})?)?|#L\\d{1,6}(?:C\\d{1,6})?(?:-L?\\d{1,6}(?:C\\d{1,6})?)?)(?![A-Za-z0-9_])",
-        )
+        private val COLON_OR_HASH_SPEC =
+            Regex(
+                "(?::L?\\d{1,6}(?::\\d{1,6})?(?:\\s*[-–]\\s*L?\\d{1,6}(?::\\d{1,6})?)?|#L\\d{1,6}(?:C\\d{1,6})?(?:-L?\\d{1,6}(?:C\\d{1,6})?)?)(?![A-Za-z0-9_])",
+            )
         private val PAREN_SPEC = Regex("\\(\\d{1,6}(?:,\\s*\\d{1,6}|\\s*[-–]\\s*\\d{1,6})?\\)(?![A-Za-z0-9_])")
         private val CONTINUATION_RANGE = Regex(",\\s*(L?(\\d{1,6})(?:\\s*[-–]\\s*L?(\\d{1,6}))?)(?![A-Za-z0-9_])")
 
         private val CONTEXTUAL_L_REF = Regex("L(\\d{1,6})(?:\\s*[-–]\\s*L?(\\d{1,6}))?(?![A-Za-z0-9_])")
         private val CONTEXTUAL_WORD_REF = Regex("[Ll]ines?\\s+(\\d{1,6})(?:\\s*(?:[-–]|to|through)\\s*(\\d{1,6}))?(?![A-Za-z0-9_])")
 
-        private val SPEC_COLON_OR_HASH = Regex(
-            "^[:#]L?(\\d{1,6})(?:[:C](\\d{1,6}))?(?:\\s*[-–]\\s*L?(\\d{1,6})(?:[:C](\\d{1,6}))?)?$",
-        )
+        private val SPEC_COLON_OR_HASH =
+            Regex(
+                "^[:#]L?(\\d{1,6})(?:[:C](\\d{1,6}))?(?:\\s*[-–]\\s*L?(\\d{1,6})(?:[:C](\\d{1,6}))?)?$",
+            )
         private val SPEC_PAREN = Regex("^\\((\\d{1,6})(?:,\\s*(\\d{1,6})|\\s*[-–]\\s*(\\d{1,6}))?\\)$")
-        private val TARGET_TRAILING_SPEC = Regex("(#L\\d{1,6}(?:C\\d{1,6})?(?:-L?\\d{1,6}(?:C\\d{1,6})?)?|:L?\\d{1,6}(?::\\d{1,6})?(?:-L?\\d{1,6}(?::\\d{1,6})?)?)$")
+        private val TARGET_TRAILING_SPEC =
+            Regex("(#L\\d{1,6}(?:C\\d{1,6})?(?:-L?\\d{1,6}(?:C\\d{1,6})?)?|:L?\\d{1,6}(?::\\d{1,6})?(?:-L?\\d{1,6}(?::\\d{1,6})?)?)$")
 
         /** Parses line specifications such as `:L256-L337`, `:42:10`, `#L42-L58`, or `(42, 10)`. */
         fun parseLineSpec(raw: String): ParsedLineSpec? {

@@ -7,7 +7,8 @@ import dev.insight.agent.SourceSide
 
 /** The scopes of the regular editor entry: selection, line, enclosing symbols and file at the caret. */
 class EditorPickTest : BasePlatformTestCase() {
-    private val source = """
+    private val source =
+        """
         class Outer {
             int value;
 
@@ -16,7 +17,7 @@ class EditorPickTest : BasePlatformTestCase() {
                 value = y;
             }
         }
-    """.trimIndent()
+        """.trimIndent()
 
     private fun pick(): ContextPick {
         val file = myFixture.configureByText("Outer.java", source)
@@ -25,7 +26,17 @@ class EditorPickTest : BasePlatformTestCase() {
 
     fun testCaretGivesLineSymbolsAndFileNarrowToWide() {
         val pick = pick()
-        assertEquals(listOf(ContextScopeKind.LINE, ContextScopeKind.SYMBOL, ContextScopeKind.SYMBOL, ContextScopeKind.FILE), pick.candidates.map { it.kind })
+        assertEquals(
+            listOf(
+                ContextScopeKind.LINE,
+                ContextScopeKind.SYMBOL,
+                ContextScopeKind.SYMBOL,
+                ContextScopeKind.FILE,
+            ),
+            pick.candidates.map {
+                it.kind
+            },
+        )
         assertEquals(listOf("Line 5", "Function render", "Class Outer"), pick.candidates.take(3).map { it.label })
         assertEquals("int y = x + 1;", pick.candidates[0].text.trim())
         assertEquals(4..7, pick.candidates[1].lines)

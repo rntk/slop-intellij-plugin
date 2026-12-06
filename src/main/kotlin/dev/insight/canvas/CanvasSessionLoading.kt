@@ -14,7 +14,11 @@ internal class CanvasSessionLoading(
 ) {
     private val restoreLock = Mutex()
 
-    suspend fun load(onDirectory: () -> Unit, onCard: (Int, Int) -> Unit, onFile: (Int, Int) -> Unit): CanvasSource =
+    suspend fun load(
+        onDirectory: () -> Unit,
+        onCard: (Int, Int) -> Unit,
+        onFile: (Int, Int) -> Unit,
+    ): CanvasSource =
         restoreLock.withLock {
             val root = controller.loadRoot()
             val initializeDirectory = directory && !model.session.directoryInitialized
@@ -39,25 +43,28 @@ internal class CanvasSessionLoading(
         onCard: (Int, Int) -> Unit,
         onFile: (Int, Int) -> Unit,
         mount: (List<CanvasCard>) -> Unit,
-    ): String? = restoreLock.withLock {
-        val deferred = presentation.nextChunk(branchParentId)
-        if (deferred.isNotEmpty()) {
-            controller.restoreCards(deferred, onCard)
-            mount(presentation.accept(deferred))
-        }
-        val left = chunkSize - deferred.size
-        if (left <= 0) return@withLock null
-        if (directory && controller.pendingDirectoryCount > 0 &&
-            (branchParentId == null || branchParentId == CANVAS_ROOT)) {
-            controller.loadMoreDirectoryFiles(left, onFile)
+    ): String? =
+        restoreLock.withLock {
+            val deferred = presentation.nextChunk(branchParentId)
+            if (deferred.isNotEmpty()) {
+                controller.restoreCards(deferred, onCard)
+                mount(presentation.accept(deferred))
+            }
+            val left = chunkSize - deferred.size
+            if (left <= 0) return@withLock null
+            if (directory &&
+                controller.pendingDirectoryCount > 0 &&
+                (branchParentId == null || branchParentId == CANVAS_ROOT)
+            ) {
+                controller.loadMoreDirectoryFiles(left, onFile)
+                save()
+                return@withLock null
+            }
+            if (controller.pendingLinkedFiles.isEmpty()) return@withLock null
+            val result = controller.loadMorePendingFiles(left, branchParentId, presentation.loadedIds.toSet(), onFile)
             save()
-            return@withLock null
+            formatPendingLoadNotice(result)
         }
-        if (controller.pendingLinkedFiles.isEmpty()) return@withLock null
-        val result = controller.loadMorePendingFiles(left, branchParentId, presentation.loadedIds.toSet(), onFile)
-        save()
-        formatPendingLoadNotice(result)
-    }
 
     suspend fun loadChain(
         cardId: String,

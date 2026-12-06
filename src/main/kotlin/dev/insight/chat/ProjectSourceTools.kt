@@ -23,23 +23,38 @@ import kotlinx.coroutines.withContext
  */
 fun projectTools(project: Project): List<ChatTool> = projectTools(project, SourcePoints(project, "Project chat"))
 
-internal fun projectTools(project: Project, sourcePoints: SourcePoints): List<ChatTool> {
+internal fun projectTools(
+    project: Project,
+    sourcePoints: SourcePoints,
+): List<ChatTool> {
     val files = ProjectFiles(project)
-    return projectContextTools(project) + listOf(openFileTool(files), sourcePointTool { point ->
-        showProjectSource(project, sourcePoints, point)
-    })
+    return projectContextTools(project) +
+        listOf(
+            openFileTool(files),
+            sourcePointTool { point ->
+                showProjectSource(project, sourcePoints, point)
+            },
+        )
 }
 
 /** Shared by project chat and review chats when a location is outside the captured snapshot. */
-internal suspend fun showProjectSource(project: Project, sourcePoints: SourcePoints, point: SourcePoint): String {
-    if (point.side == SourceSide.BEFORE) throw ToolInputException(
-        "${point.path} has no before-side in this snapshot. Omit side to show current project content.")
-    val files = ProjectFiles(project)
-    val (file, path) = readAction {
-        val file = files.resolve(point.path)
-        if (file.isDirectory) throw ToolInputException("${point.path} is a directory; use list_files.")
-        file to files.display(file)
+internal suspend fun showProjectSource(
+    project: Project,
+    sourcePoints: SourcePoints,
+    point: SourcePoint,
+): String {
+    if (point.side == SourceSide.BEFORE) {
+        throw ToolInputException(
+            "${point.path} has no before-side in this snapshot. Omit side to show current project content.",
+        )
     }
+    val files = ProjectFiles(project)
+    val (file, path) =
+        readAction {
+            val file = files.resolve(point.path)
+            if (file.isDirectory) throw ToolInputException("${point.path} is a directory; use list_files.")
+            file to files.display(file)
+        }
     val text = files.text(file) ?: throw ToolInputException("${point.path} is binary or too large to read.")
     currentCoroutineContext()[FileTraceContext]?.trace?.register(listOf(TraceFile(path, project = text)))
     val location = point.copy(path = path, side = null)

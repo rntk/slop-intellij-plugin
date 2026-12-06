@@ -24,10 +24,16 @@ internal suspend fun refreshLocalFiles(absolutePaths: Collection<String>): Map<S
         buildMap(distinct.size) {
             for (raw in distinct) {
                 val path = normalized.getValue(raw)
-                val file = if (path.isEmpty()) null else {
-                    cached[raw]?.takeIf { it.isValid }
-                        ?: run { coroutineContext.ensureActive(); files.refreshAndFindFileByPath(path) }
-                }
+                val file =
+                    if (path.isEmpty()) {
+                        null
+                    } else {
+                        cached[raw]?.takeIf { it.isValid }
+                            ?: run {
+                                coroutineContext.ensureActive()
+                                files.refreshAndFindFileByPath(path)
+                            }
+                    }
                 put(raw, file?.takeIf { it.isValid && !it.isDirectory })
             }
         }

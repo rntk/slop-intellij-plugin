@@ -24,7 +24,9 @@ data class EvidenceLine(
 }
 
 /** A block of consecutive lines a summary cites. */
-data class LineMatch(val lines: List<EvidenceLine>)
+data class LineMatch(
+    val lines: List<EvidenceLine>,
+)
 
 /**
  * What a segment of a file's summary cites in the file: [blocks] holds the lines of each citation, [lines] all of them.
@@ -44,10 +46,11 @@ data class LineTrace(
     /** "Foo.kt:12–14" or "Foo.kt:12–14, removed 9–10", for the status line. */
     val label: String get() {
         val name = path.substringAfterLast('/')
-        val parts = listOfNotNull(
-            after.takeIf { it.isNotEmpty() }?.let { span(it) },
-            before.takeIf { it.isNotEmpty() }?.let { "removed ${span(it)}" },
-        )
+        val parts =
+            listOfNotNull(
+                after.takeIf { it.isNotEmpty() }?.let { span(it) },
+                before.takeIf { it.isNotEmpty() }?.let { "removed ${span(it)}" },
+            )
         return if (parts.isEmpty()) name else "$name:${parts.joinToString(", ")}"
     }
 
@@ -57,11 +60,16 @@ data class LineTrace(
 private val HUNK = Regex("""^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@""")
 
 /** The lines of every hunk of [patch]; headers and "\ No newline" notes are not lines of the file. */
-internal fun patchLines(patch: String, inPatch: Boolean = false): List<EvidenceLine> =
-    indexedPatchLines(patch, inPatch).map { it.second }
+internal fun patchLines(
+    patch: String,
+    inPatch: Boolean = false,
+): List<EvidenceLine> = indexedPatchLines(patch, inPatch).map { it.second }
 
 /** Each patch row and the evidence line it opens at. */
-private fun indexedPatchLines(patch: String, inPatch: Boolean): List<Pair<Int, EvidenceLine>> {
+private fun indexedPatchLines(
+    patch: String,
+    inPatch: Boolean,
+): List<Pair<Int, EvidenceLine>> {
     val lines = mutableListOf<Pair<Int, EvidenceLine>>()
     var old = 0
     var new = 0
@@ -77,13 +85,18 @@ private fun indexedPatchLines(patch: String, inPatch: Boolean): List<Pair<Int, E
         if (hunk < 0 || line.startsWith("\\")) continue
         val marker = line.firstOrNull()?.takeIf { it == '+' || it == '-' } ?: ' '
         val text = if (line.isEmpty()) "" else line.substring(1)
-        val (side, number) = when (marker) {
-            '+' -> LineSide.AFTER to new++
-            '-' -> LineSide.BEFORE to old++
-            else -> LineSide.AFTER to new++.also { old++ }
-        }
-        val evidence = if (inPatch) EvidenceLine(LineSide.AFTER, index + 1, text, marker, hunk, diff = true)
-            else EvidenceLine(side, number, text, marker, hunk, diff = true)
+        val (side, number) =
+            when (marker) {
+                '+' -> LineSide.AFTER to new++
+                '-' -> LineSide.BEFORE to old++
+                else -> LineSide.AFTER to new++.also { old++ }
+            }
+        val evidence =
+            if (inPatch) {
+                EvidenceLine(LineSide.AFTER, index + 1, text, marker, hunk, diff = true)
+            } else {
+                EvidenceLine(side, number, text, marker, hunk, diff = true)
+            }
         lines += (index + 1) to evidence
     }
     // A trailing newline leaves an empty context line that is not in the file.
@@ -91,22 +104,32 @@ private fun indexedPatchLines(patch: String, inPatch: Boolean): List<Pair<Int, E
     return lines
 }
 
-
 /**
  * Resolve each citation against the same evidence. Source rows are file line numbers. Diff rows are patch line numbers
  * even when the evidence opens on one side of the diff.
  */
-internal fun citedLineBlocks(node: SummaryNode, rows: List<SummarySource.Rows>): List<LineMatch> {
+internal fun citedLineBlocks(
+    node: SummaryNode,
+    rows: List<SummarySource.Rows>,
+): List<LineMatch> {
     if (rows.isEmpty()) return emptyList()
     val file = node.file ?: return emptyList()
     file.text?.let { text ->
-        val lines = text.replace("\r\n", "\n").replace('\r', '\n').removeSuffix("\n").split('\n')
+        val lines =
+            text
+                .replace("\r\n", "\n")
+                .replace('\r', '\n')
+                .removeSuffix("\n")
+                .split('\n')
         val available = node.lines ?: 1..lines.size
         return rows.mapNotNull { row ->
             val first = maxOf(row.first, available.first, 1)
             val last = minOf(row.last, available.last, lines.size)
-            if (first > last) null
-            else LineMatch((first..last).map { EvidenceLine(LineSide.AFTER, it, lines[it - 1]) })
+            if (first > last) {
+                null
+            } else {
+                LineMatch((first..last).map { EvidenceLine(LineSide.AFTER, it, lines[it - 1]) })
+            }
         }
     }
     val diff = file as? PatchSource ?: return emptyList()
@@ -114,8 +137,13 @@ internal fun citedLineBlocks(node: SummaryNode, rows: List<SummarySource.Rows>):
     return rows.mapNotNull { row ->
         val match = lines.binarySearchBy(row.first) { it.first }
         val start = if (match >= 0) match else -match - 1
-        val evidence = lines.subList(start, lines.size).asSequence()
-            .takeWhile { it.first <= row.last }.map { it.second }.toList()
+        val evidence =
+            lines
+                .subList(start, lines.size)
+                .asSequence()
+                .takeWhile { it.first <= row.last }
+                .map { it.second }
+                .toList()
         evidence.takeIf { it.isNotEmpty() }?.let(::LineMatch)
     }
 }

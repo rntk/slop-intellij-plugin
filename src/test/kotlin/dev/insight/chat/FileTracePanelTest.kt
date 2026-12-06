@@ -18,10 +18,10 @@ import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
 import dev.insight.llm.LlmMessage
 import dev.insight.llm.LlmToolCall
+import dev.insight.testing.runBlockingWithTimeout
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import dev.insight.testing.runBlockingWithTimeout
 import java.awt.Component
 import java.awt.Container
 import java.awt.GraphicsEnvironment
@@ -34,10 +34,12 @@ import javax.swing.JTable
 import javax.swing.JTextArea
 import javax.swing.SwingUtilities
 
+@Suppress("ktlint:standard:function-naming")
 class FileTracePanelTest : BasePlatformTestCase() {
-    private fun controls(container: Container): List<Component> = container.components.flatMap {
-        listOf(it) + if (it is Container) controls(it) else emptyList()
-    }
+    private fun controls(container: Container): List<Component> =
+        container.components.flatMap {
+            listOf(it) + if (it is Container) controls(it) else emptyList()
+        }
 
     private fun layout(container: Container) {
         container.doLayout()
@@ -48,12 +50,17 @@ class FileTracePanelTest : BasePlatformTestCase() {
         val source = (1..200).joinToString("\n") { "Line $it " + "source content ".repeat(20) }
         val trace = FileTrace("Inspect files")
         trace.register((1..80).map { TraceFile("src/File$it.kt", source = source) })
-        val files = JsonArray().apply {
-            (1..80).forEach { index -> add(JsonObject().apply {
-                addProperty("path", "src/File$index.kt")
-                addProperty("code", source)
-            }) }
-        }
+        val files =
+            JsonArray().apply {
+                (1..80).forEach { index ->
+                    add(
+                        JsonObject().apply {
+                            addProperty("path", "src/File$index.kt")
+                            addProperty("code", source)
+                        },
+                    )
+                }
+            }
         runBlockingWithTimeout {
             val data = JsonObject().apply { add("files", files) }
             trace.complete(CompletionRequest(listOf(LlmMessage.user(data.toString())))) { Completion("Answer") }
@@ -86,10 +93,19 @@ class FileTracePanelTest : BasePlatformTestCase() {
         val trace = FileTrace("Read ranges")
         trace.register(listOf(TraceFile("z.kt", source = "one\ntwo\nthree\nfour\nfive"), TraceFile("a.kt", source = "alpha")))
         runBlockingWithTimeout {
-            trace.complete(CompletionRequest(listOf(LlmMessage.tool("read", """{"ranges":[
+            trace.complete(
+                CompletionRequest(
+                    listOf(
+                        LlmMessage.tool(
+                            "read",
+                            """{"ranges":[
                 {"path":"z.kt","text":"1| one\n2| two\n4| fo"},
                 {"path":"a.kt","text":"1| alpha"}
-            ]}""")))) { Completion("Answer") }
+            ]}""",
+                        ),
+                    ),
+                ),
+            ) { Completion("Answer") }
         }
         val opened = mutableListOf<Pair<TraceKey, IntRange>>()
         val panel = FileTracePanel(project) { document, lines -> opened += document.key to lines }
@@ -126,16 +142,20 @@ class FileTracePanelTest : BasePlatformTestCase() {
 
     fun `test Files tab combines accepted reads by turn and clears with chat`() {
         val scope = CoroutineScope(SupervisorJob())
-        val session = ChatSession(project, scope, backendFactory = { _ ->
-            object : ChatBackend {
-                override suspend fun reply(messages: List<ChatMessage>, onToolCall: suspend (ToolCallEvent) -> Unit): String {
-                    val complete = tracedFileCompletion(listOf(TraceFile("a.kt", source = "first\nsecond\n"))) { Completion("Answer") }
-                    complete(CompletionRequest(listOf(LlmMessage.user("""{"path":"a.kt","excerpt":"first"}"""))))
-                    complete(CompletionRequest(listOf(LlmMessage.user("No source in final context"))))
-                    return "Answer"
+        val session =
+            ChatSession(project, scope, backendFactory = { _ ->
+                object : ChatBackend {
+                    override suspend fun reply(
+                        messages: List<ChatMessage>,
+                        onToolCall: suspend (ToolCallEvent) -> Unit,
+                    ): String {
+                        val complete = tracedFileCompletion(listOf(TraceFile("a.kt", source = "first\nsecond\n"))) { Completion("Answer") }
+                        complete(CompletionRequest(listOf(LlmMessage.user("""{"path":"a.kt","excerpt":"first"}"""))))
+                        complete(CompletionRequest(listOf(LlmMessage.user("No source in final context"))))
+                        return "Answer"
+                    }
                 }
-            }
-        })
+            })
         val panel = ChatPanel(project, session, showFileTrace = true)
         try {
             session.send("Explain first")
@@ -171,21 +191,44 @@ class FileTracePanelTest : BasePlatformTestCase() {
     fun `test project tool output is visible in chat and read ranges appear in Files`() {
         myFixture.addFileToProject("flows/AGENTS.md", "Keep it brief.\nUse a couple of links.")
         val scope = CoroutineScope(SupervisorJob())
-        val session = ChatSession(project, scope, backendFactory = { _ ->
-            var round = 0
-            LlmChatBackend({
-                when (round++) {
-                    0 -> Completion("", toolCalls = listOf(LlmToolCall("read", "read_file", JsonObject().apply {
-                        addProperty("path", "flows/AGENTS.md")
-                        addProperty("end_line", 200)
-                    })))
-                    1 -> Completion("", toolCalls = listOf(LlmToolCall("missing", "read_file", JsonObject().apply {
-                        addProperty("path", "missing.md")
-                    })))
-                    else -> Completion("Done")
-                }
-            }, projectContextTools(project), projectChatSystemPrompt())
-        })
+        val session =
+            ChatSession(project, scope, backendFactory = { _ ->
+                var round = 0
+                LlmChatBackend({
+                    when (round++) {
+                        0 ->
+                            Completion(
+                                "",
+                                toolCalls =
+                                    listOf(
+                                        LlmToolCall(
+                                            "read",
+                                            "read_file",
+                                            JsonObject().apply {
+                                                addProperty("path", "flows/AGENTS.md")
+                                                addProperty("end_line", 200)
+                                            },
+                                        ),
+                                    ),
+                            )
+                        1 ->
+                            Completion(
+                                "",
+                                toolCalls =
+                                    listOf(
+                                        LlmToolCall(
+                                            "missing",
+                                            "read_file",
+                                            JsonObject().apply {
+                                                addProperty("path", "missing.md")
+                                            },
+                                        ),
+                                    ),
+                            )
+                        else -> Completion("Done")
+                    }
+                }, projectContextTools(project), projectChatSystemPrompt())
+            })
         val panel = ChatPanel(project, session, showFileTrace = true)
         try {
             session.send("Check the rules")
@@ -204,7 +247,13 @@ class FileTracePanelTest : BasePlatformTestCase() {
             assertEquals("1–2", table.getValueAt(row, 3))
             val missing = (0 until table.rowCount).single { table.getValueAt(it, 0) == "missing.md" }
             assertEquals("Unknown", table.getValueAt(missing, 2))
-            assertEquals(3, session.fileTraces.single().snapshot().requests.size)
+            assertEquals(
+                3,
+                session.fileTraces
+                    .single()
+                    .snapshot()
+                    .requests.size,
+            )
         } finally {
             panel.dispose()
             session.discard()

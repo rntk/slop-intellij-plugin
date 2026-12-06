@@ -2,40 +2,60 @@ package dev.insight.review
 
 import dev.insight.review.SummarySource.Claim
 import dev.insight.review.SummarySource.Rows
-import org.junit.Assert.*
-import org.junit.Test
-import org.junit.Rule
-import org.junit.rules.TemporaryFolder
 import dev.insight.review.ui.SegmentRef
 import dev.insight.review.ui.SummaryLinks
 import dev.insight.review.ui.SummaryWord
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class SummaryCitationsTest {
     @get:Rule val temp = TemporaryFolder()
-    private data class Source(override val path: String) : ReviewSource {
+
+    private data class Source(
+        override val path: String,
+    ) : ReviewSource {
         override val absolutePath get() = "/repo/$path"
         override val text get() = "line\n"
         override val fingerprint get() = "1"
         override val facts get() = emptyList<String>()
     }
 
-    private fun part(text: String, vararg sources: SummarySource) = SummarySegment(text, sources.toList())
+    private fun part(
+        text: String,
+        vararg sources: SummarySource,
+    ) = SummarySegment(text, sources.toList())
+
     private fun leaf(text: String) = Summary(listOf(part(text, Rows(1, 1))))
 
     @Test fun `shifted chunks and their groups are invalidated on refresh and disk restoration`() {
         val files = listOf(Source("big.kt"))
-        fun tree(shift: Int) = buildSummaryTree(files, chunks = {
-            List(20) { index ->
-                val offset = if (index >= 7) shift else 0
-                SourceChunk(index, (index * 10 + 1 + offset)..(index * 10 + 10 + offset), "content-$index")
-            }
-        })
+
+        fun tree(shift: Int) =
+            buildSummaryTree(files, chunks = {
+                List(20) { index ->
+                    val offset = if (index >= 7) shift else 0
+                    SourceChunk(index, (index * 10 + 1 + offset)..(index * 10 + 10 + offset), "content-$index")
+                }
+            })
         val original = tree(0)
-        val written = ReviewSummaries(original).summarize(original.nodes.associate { node ->
-            node.id to if (node.children.isEmpty()) Summary(listOf(part("Reads data.", Rows(node.lines!!.first, node.lines.last))))
-                else Summary(listOf(part("Reads data.", Claim(0, 0))))
-        }, reuseSingleChildren = false)
+        val written =
+            ReviewSummaries(original).summarize(
+                original.nodes.associate { node ->
+                    node.id to
+                        if (node.children.isEmpty()) {
+                            Summary(listOf(part("Reads data.", Rows(node.lines!!.first, node.lines.last))))
+                        } else {
+                            Summary(listOf(part("Reads data.", Claim(0, 0))))
+                        }
+                },
+                reuseSingleChildren = false,
+            )
         val directory = temp.root.toPath().resolve("cache")
+
         fun session() = ReviewCacheSession(ReviewDiskCache(directory), "code", null).apply { load("scope") }
         session().save(written, ReviewTopics(files), ReviewSummaries(original))
 
@@ -77,11 +97,23 @@ class SummaryCitationsTest {
     }
 
     @Test fun `joining repairs sentence seams without moving text between segments`() {
-        val sentences = Summary.of(listOf(part("Splits segments.", Rows(1, 1)), part("Modified joins", Rows(2, 2)), part("; keeps", Rows(3, 3)),
-            part("citations.", Rows(4, 4)), part(", matches", Rows(5, 5)), part("rows, e.g.", Rows(6, 6)), part(", ranges.", Rows(7, 7))))!!
+        val sentences =
+            Summary.of(
+                listOf(
+                    part("Splits segments.", Rows(1, 1)),
+                    part("Modified joins", Rows(2, 2)),
+                    part("; keeps", Rows(3, 3)),
+                    part("citations.", Rows(4, 4)),
+                    part(", matches", Rows(5, 5)),
+                    part("rows, e.g.", Rows(6, 6)),
+                    part(", ranges.", Rows(7, 7)),
+                ),
+            )!!
         assertEquals("Splits segments. Modified joins; keeps citations, matches rows, e.g., ranges.", sentences.text)
-        assertEquals(listOf("Splits segments.", " Modified joins", "; keeps", " citations", ", matches", " rows, e.g.", ", ranges."),
-            sentences.segments.map { it.text })
+        assertEquals(
+            listOf("Splits segments.", " Modified joins", "; keeps", " citations", ", matches", " rows, e.g.", ", ranges."),
+            sentences.segments.map { it.text },
+        )
         assertEquals((1..7).map { listOf(Rows(it, it)) }, sentences.segments.map { it.sources })
         // A decimal split across segments and text that already carries its space stay as written.
         assertEquals("Version 1.5 adds retries.", Summary.of(listOf(part("Version 1."), part("5 adds retries.")))!!.text)
@@ -92,7 +124,12 @@ class SummaryCitationsTest {
         val tree = buildSummaryTree(listOf(Source("lib/a.kt")))
         val file = tree.nodes.single { it.kind == SummaryKind.FILE }
         val lib = tree.nodes.single { it.path == "lib" }
-        val written = ReviewSummaries(tree).summarize(mapOf(file.id to Summary(listOf(part("Reads", Rows(1, 1)), part(" and "), part("writes.", Rows(1, 1))))))
+        val written =
+            ReviewSummaries(tree).summarize(
+                mapOf(
+                    file.id to Summary(listOf(part("Reads", Rows(1, 1)), part(" and "), part("writes.", Rows(1, 1)))),
+                ),
+            )
         assertEquals(listOf(listOf(Claim(0, 0)), emptyList(), listOf(Claim(0, 2))), written.summary(lib.id)!!.segments.map { it.sources })
         assertEquals(written.summary(lib.id), written.retainedIn(buildSummaryTree(listOf(Source("lib/a.kt")))).summary(lib.id))
     }
@@ -104,29 +141,68 @@ class SummaryCitationsTest {
         val storage = tree.nodes.single { it.identity == "topic:storage" }
         val groups = storage.children.map(tree::get)
         assertEquals(listOf(SummaryKind.GROUP, SummaryKind.GROUP), groups.map { it.kind })
-        val summaries = ReviewSummaries(tree)
-            .summarize(tree.nodes.filter { it.kind == SummaryKind.FILE }.associate { it.id to leaf("File ${it.path}.") })
-            .summarize(groups.associate { group -> group.id to Summary(listOf(part("Group.", *group.children.indices.map { Claim(it, 0) }.toTypedArray()))) })
-            .summarize(mapOf(storage.id to Summary(listOf(part("Stores data.", Claim(0, 0), Claim(1, 0))))))
+        val summaries =
+            ReviewSummaries(tree)
+                .summarize(tree.nodes.filter { it.kind == SummaryKind.FILE }.associate { it.id to leaf("File ${it.path}.") })
+                .summarize(
+                    groups.associate { group ->
+                        group.id to
+                            Summary(
+                                listOf(
+                                    part(
+                                        "Group.",
+                                        *group.children.indices
+                                            .map { Claim(it, 0) }
+                                            .toTypedArray(),
+                                    ),
+                                ),
+                            )
+                    },
+                ).summarize(mapOf(storage.id to Summary(listOf(part("Stores data.", Claim(0, 0), Claim(1, 0))))))
         val reading = topicReadingSummaries(summaries, ReviewSummaries(buildSummaryTree(emptyList())))
         val readingStorage = reading.tree.nodes.single { it.identity == storage.identity }
         assertEquals(9, readingStorage.children.size)
-        assertEquals((0 until 9).map { Claim(it, 0) }, reading.summary(readingStorage.id)!!.segments.single().sources)
+        assertEquals(
+            (0 until 9).map { Claim(it, 0) },
+            reading
+                .summary(readingStorage.id)!!
+                .segments
+                .single()
+                .sources,
+        )
         // A file reads its own summary and cites its lines.
-        assertEquals(listOf(Rows(1, 1)), reading.summary(readingStorage.children.first())!!.segments.single().sources)
+        assertEquals(
+            listOf(Rows(1, 1)),
+            reading
+                .summary(readingStorage.children.first())!!
+                .segments
+                .single()
+                .sources,
+        )
     }
 
     @Test fun `seeding a topic from the folder with the same files moves its citations to the matching children`() {
         val files = listOf(Source("lib/b.kt"), Source("lib/a.kt"))
         val folders = buildSummaryTree(files)
         val lib = folders.nodes.single { it.path == "lib" }
-        val shared = ReviewSummaries(folders)
-            .summarize(folders.nodes.filter { it.kind == SummaryKind.FILE }.associate { it.id to leaf("File ${it.path}.") })
-            .summarize(mapOf(lib.id to Summary(listOf(part("Only b.", Claim(lib.children.indexOfFirst { folders[it].path == "lib/b.kt" }, 0))))))
+        val shared =
+            ReviewSummaries(folders)
+                .summarize(folders.nodes.filter { it.kind == SummaryKind.FILE }.associate { it.id to leaf("File ${it.path}.") })
+                .summarize(
+                    mapOf(
+                        lib.id to Summary(listOf(part("Only b.", Claim(lib.children.indexOfFirst { folders[it].path == "lib/b.kt" }, 0)))),
+                    ),
+                )
         val topicTree = buildTopicSummaryTree(ReviewTopics(files, files.associate { it.path to "Lib" }))
         val seeded = seedTopicSummaries(ReviewSummaries(topicTree), shared)
         val topic = topicTree.nodes.single { it.identity == "topic:lib" }
-        val claim = seeded.summary(topic.id)!!.segments.single().sources.single() as Claim
+        val claim =
+            seeded
+                .summary(topic.id)!!
+                .segments
+                .single()
+                .sources
+                .single() as Claim
         assertEquals("lib/b.kt", topicTree[topic.children[claim.child]].path)
     }
 
@@ -135,19 +211,33 @@ class SummaryCitationsTest {
         val folders = buildSummaryTree(files)
         val sub = folders.nodes.single { it.path == "lib/sub" }
         val lib = folders.nodes.single { it.path == "lib" }
-        val shared = ReviewSummaries(folders)
-            .summarize(folders.nodes.filter { it.kind == SummaryKind.FILE }.associate { it.id to leaf("File ${it.path}.") })
-            .summarize(mapOf(sub.id to Summary(listOf(part("Sub a and b.", Claim(0, 0), Claim(1, 0))))))
-            .summarize(mapOf(lib.id to Summary(listOf(
-                part("Sub work", Claim(0, 0)),
-                part(" and "),
-                part("c work.", Claim(1, 0)),
-            ))))
-        val topicTree = buildTopicSummaryTree(ReviewTopics(files, mapOf(
-            "lib/sub/a.kt" to "Lib",
-            "lib/sub/b.kt" to "Lib > Sub",
-            "lib/c.kt" to "Lib",
-        )))
+        val shared =
+            ReviewSummaries(folders)
+                .summarize(folders.nodes.filter { it.kind == SummaryKind.FILE }.associate { it.id to leaf("File ${it.path}.") })
+                .summarize(mapOf(sub.id to Summary(listOf(part("Sub a and b.", Claim(0, 0), Claim(1, 0))))))
+                .summarize(
+                    mapOf(
+                        lib.id to
+                            Summary(
+                                listOf(
+                                    part("Sub work", Claim(0, 0)),
+                                    part(" and "),
+                                    part("c work.", Claim(1, 0)),
+                                ),
+                            ),
+                    ),
+                )
+        val topicTree =
+            buildTopicSummaryTree(
+                ReviewTopics(
+                    files,
+                    mapOf(
+                        "lib/sub/a.kt" to "Lib",
+                        "lib/sub/b.kt" to "Lib > Sub",
+                        "lib/c.kt" to "Lib",
+                    ),
+                ),
+            )
         val seeded = seedTopicSummaries(ReviewSummaries(topicTree), shared)
         val topic = topicTree.nodes.single { it.identity == "topic:lib" }
         val seededSummary = seeded.summary(topic.id)!!
@@ -161,13 +251,22 @@ class SummaryCitationsTest {
         val readingTopic = reading.tree.nodes.single { it.identity == topic.identity }
         val links = SummaryLinks(reading)
         val subClaim = SegmentRef(readingTopic.id, 0)
-        assertEquals(setOf("lib/sub/a.kt", "lib/sub/b.kt"), links.descendants(listOf(subClaim))
-            .filter { reading.tree[it.id].kind == SummaryKind.FILE }.map { reading.tree[it.id].path }.toSet())
+        assertEquals(
+            setOf("lib/sub/a.kt", "lib/sub/b.kt"),
+            links
+                .descendants(listOf(subClaim))
+                .filter { reading.tree[it.id].kind == SummaryKind.FILE }
+                .map { reading.tree[it.id].path }
+                .toSet(),
+        )
+
         fun dimmed(vararg paths: String): String {
             val reviewed = files.filter { it.path in paths }.mapTo(hashSetOf(), ReviewedFiles::key)
             val words = links.dimming(reviewed)[readingTopic.id].orEmpty()
-            return SummaryWord.split(reading.text(readingTopic.id)!!)
-                .filter { it.index in words }.joinToString(" ") { it.text }
+            return SummaryWord
+                .split(reading.text(readingTopic.id)!!)
+                .filter { it.index in words }
+                .joinToString(" ") { it.text }
         }
         assertEquals("c work", dimmed("lib/c.kt"))
         assertEquals("c work", dimmed("lib/c.kt", "lib/sub/a.kt"))
@@ -183,7 +282,14 @@ class SummaryCitationsTest {
         val seeded = seedTopicSummaries(ReviewSummaries(topicTree), shared)
         assertTrue(seeded.complete)
         for (node in topicTree.nodes.filter { it.isTopicBranch }) {
-            assertEquals(listOf(Claim(0, 0)), seeded.summary(node.id)!!.segments.single().sources)
+            assertEquals(
+                listOf(Claim(0, 0)),
+                seeded
+                    .summary(node.id)!!
+                    .segments
+                    .single()
+                    .sources,
+            )
         }
         val reading = topicReadingSummaries(seeded, shared)
         val root = SegmentRef(reading.tree.root.id, 0)
@@ -214,21 +320,34 @@ class SummaryCitationsTest {
         val folders = buildSummaryTree(files, chunks = chunks)
         val file = folders.nodes.single { it.path == "a.kt" && it.kind == SummaryKind.FILE }
         val other = folders.nodes.single { it.path == "b.kt" }
-        val shared = ReviewSummaries(folders)
-            .summarize(mapOf(
-                file.children[0] to leaf("Reads data."),
-                file.children[1] to Summary(listOf(part("Writes data.", Rows(2, 2)))),
-                other.id to leaf("Draws controls."),
-            ))
-            .summarize(mapOf(file.id to Summary(listOf(part("Reads", Claim(0, 0)), part(" and "), part("writes.", Claim(1, 0))))))
-            .summarize(mapOf(folders.root.id to Summary(listOf(part("Stores data.", Claim(0, 0), Claim(0, 2)),
-                part(" Draws controls.", Claim(1, 0))))))
+        val shared =
+            ReviewSummaries(folders)
+                .summarize(
+                    mapOf(
+                        file.children[0] to leaf("Reads data."),
+                        file.children[1] to Summary(listOf(part("Writes data.", Rows(2, 2)))),
+                        other.id to leaf("Draws controls."),
+                    ),
+                ).summarize(mapOf(file.id to Summary(listOf(part("Reads", Claim(0, 0)), part(" and "), part("writes.", Claim(1, 0))))))
+                .summarize(
+                    mapOf(
+                        folders.root.id to
+                            Summary(
+                                listOf(
+                                    part("Stores data.", Claim(0, 0), Claim(0, 2)),
+                                    part(" Draws controls.", Claim(1, 0)),
+                                ),
+                            ),
+                    ),
+                )
         val tree = buildTopicSummaryTree(ReviewTopics(files, mapOf("a.kt" to "Storage > Reads", "b.kt" to "UI")), chunks)
         val seeded = seedTopicSummaries(ReviewSummaries(tree), shared)
         assertTrue(seeded.complete)
         for (node in tree.nodes.filter { it.identity in setOf("topic:storage", "topic:storage > reads") }) {
-            assertEquals(listOf(listOf(Claim(0, 0)), emptyList(), listOf(Claim(0, 2))),
-                seeded.summary(node.id)!!.segments.map { it.sources })
+            assertEquals(
+                listOf(listOf(Claim(0, 0)), emptyList(), listOf(Claim(0, 2))),
+                seeded.summary(node.id)!!.segments.map { it.sources },
+            )
         }
 
         val reading = topicReadingSummaries(seeded, shared)
@@ -242,15 +361,24 @@ class SummaryCitationsTest {
         assertTrue(SegmentRef(reading.tree.root.id, 0) in links.ancestors(listOf(SegmentRef(readingFile.id, 0))))
         assertTrue(links.dimming(emptySet())[reading.tree.root.id].isNullOrEmpty())
         val dimmed = links.dimming(setOf(ReviewedFiles.key(files[0])))[reading.tree.root.id].orEmpty()
-        assertEquals(listOf("Stores", "data"), SummaryWord.split(reading.text(reading.tree.root.id)!!)
-            .filter { it.index in dimmed }.map { it.text })
+        assertEquals(
+            listOf("Stores", "data"),
+            SummaryWord
+                .split(reading.text(reading.tree.root.id)!!)
+                .filter { it.index in dimmed }
+                .map { it.text },
+        )
     }
 
     private fun linkedTree(): ReviewSummaries {
         val tree = buildSummaryTree(listOf("app/a.kt", "app/b.kt", "docs/c.kt", "docs/d.kt").map(::Source))
         val app = tree.nodes.single { it.path == "app" }
         val docs = tree.nodes.single { it.path == "docs" }
-        val texts = tree.nodes.filter { it.kind == SummaryKind.FILE }.associate { it.id to leaf("Reads data.") }.toMutableMap()
+        val texts =
+            tree.nodes
+                .filter { it.kind == SummaryKind.FILE }
+                .associate { it.id to leaf("Reads data.") }
+                .toMutableMap()
         texts[app.id] = Summary(listOf(part("Reads data", Claim(0, 0), Claim(1, 0)), part(" and "), part("validates it.", Claim(1, 0))))
         texts[docs.id] = Summary(listOf(part("Documents reads.", Claim(0, 0))))
         texts[tree.root.id] = Summary(listOf(part("Reads data", Claim(0, 0)), part(" with "), part("documentation.", Claim(1, 0))))
@@ -265,9 +393,21 @@ class SummaryCitationsTest {
         val docs = tree.nodes.single { it.path == "docs" }
         val updated = initial.summarize(mapOf(file.id to leaf("Validates data before reading.")), reuseSingleChildren = false)
         assertEquals(initial.text(app.id), updated.text(app.id))
-        assertTrue(updated.summary(app.id)!!.segments[0].sources.isEmpty())
+        assertTrue(
+            updated
+                .summary(app.id)!!
+                .segments[0]
+                .sources
+                .isEmpty(),
+        )
         assertEquals(listOf(Claim(1, 0)), updated.summary(app.id)!!.segments[2].sources)
-        assertTrue(updated.summary(tree.root.id)!!.segments[0].sources.isEmpty())
+        assertTrue(
+            updated
+                .summary(tree.root.id)!!
+                .segments[0]
+                .sources
+                .isEmpty(),
+        )
         assertEquals(listOf(Claim(1, 0)), updated.summary(tree.root.id)!!.segments[2].sources)
         assertEquals(initial.summary(docs.id), updated.summary(docs.id))
         assertTrue(SummaryLinks(updated).below(SegmentRef(app.id, 0)).isEmpty())
@@ -281,10 +421,28 @@ class SummaryCitationsTest {
         val start = initial.without(setOf(file.id))
         assertNull(start.summary(file.id))
         assertEquals(initial.text(app.id), start.text(app.id))
-        assertTrue(start.summary(app.id)!!.segments[0].sources.isEmpty())
-        assertTrue(start.summary(tree.root.id)!!.segments[0].sources.isEmpty())
+        assertTrue(
+            start
+                .summary(app.id)!!
+                .segments[0]
+                .sources
+                .isEmpty(),
+        )
+        assertTrue(
+            start
+                .summary(tree.root.id)!!
+                .segments[0]
+                .sources
+                .isEmpty(),
+        )
         val updated = start.summarize(mapOf(file.id to leaf("Validates data before reading.")), reuseSingleChildren = false)
-        assertTrue(updated.summary(app.id)!!.segments[0].sources.isEmpty())
+        assertTrue(
+            updated
+                .summary(app.id)!!
+                .segments[0]
+                .sources
+                .isEmpty(),
+        )
     }
 
     @Test fun `fresh parent citations and unchanged child summaries stay linked`() {

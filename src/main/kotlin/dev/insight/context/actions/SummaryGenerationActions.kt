@@ -22,9 +22,10 @@ internal abstract class SummaryGenerationAction(
     private fun ContextRequest.targetPath(): String? =
         if (kind == SummaryKind.FILE) data[ContextKeys.REVIEW_FILE]?.path ?: context.path else context.path
 
-    private fun ContextRequest.reviewActions() = data[ContextKeys.SUMMARY_GENERATION]?.takeIf { actions ->
-        data[ContextKeys.REVIEW_FILE]?.let(actions.matchesDiff) != false
-    }
+    private fun ContextRequest.reviewActions() =
+        data[ContextKeys.SUMMARY_GENERATION]?.takeIf { actions ->
+            data[ContextKeys.REVIEW_FILE]?.let(actions.matchesDiff) != false
+        }
 
     override fun isAvailable(request: ContextRequest): Boolean {
         val path = request.targetPath() ?: return false
@@ -36,8 +37,11 @@ internal abstract class SummaryGenerationAction(
     override fun perform(request: ContextRequest) {
         if (!isAvailable(request)) return
         val review = request.reviewActions()
-        if (review != null) review.generate(request.targetPath() ?: return, kind)
-        else ContextSummaryGeneration.generate(request)
+        if (review != null) {
+            review.generate(request.targetPath() ?: return, kind)
+        } else {
+            ContextSummaryGeneration.generate(request)
+        }
     }
 }
 
@@ -46,14 +50,29 @@ private fun ContextRequest.isFileContext() =
 
 private fun ContextRequest.isDiffContext() = ContextKeys.REVIEW_FILE in data || EDITOR_DIFF_SUMMARY in data || context.isPatch
 
-internal class SummarizeFileContextAction : SummaryGenerationAction(
-    "explore.summarizeFile", "context.action.summarize.file", SummaryKind.FILE, { it.isFileContext() && !it.isDiffContext() },
-)
+internal class SummarizeFileContextAction :
+    SummaryGenerationAction(
+        "explore.summarizeFile",
+        "context.action.summarize.file",
+        SummaryKind.FILE,
+        { it.isFileContext() && !it.isDiffContext() },
+    )
 
-internal class SummarizeFileDiffContextAction : SummaryGenerationAction(
-    "explore.summarizeFileDiff", "context.action.summarize.file.diff", SummaryKind.FILE, { it.isFileContext() && it.isDiffContext() },
-)
+internal class SummarizeFileDiffContextAction :
+    SummaryGenerationAction(
+        "explore.summarizeFileDiff",
+        "context.action.summarize.file.diff",
+        SummaryKind.FILE,
+        { it.isFileContext() && it.isDiffContext() },
+    )
 
-internal class SummarizeDirectoryContextAction : SummaryGenerationAction(
-    "explore.summarizeDirectory", "context.action.summarize.directory", SummaryKind.DIRECTORY, { it.context.kind == ContextScopeKind.DIRECTORY },
-)
+internal class SummarizeDirectoryContextAction :
+    SummaryGenerationAction(
+        "explore.summarizeDirectory",
+        "context.action.summarize.directory",
+        SummaryKind.DIRECTORY,
+        {
+            it.context.kind ==
+                ContextScopeKind.DIRECTORY
+        },
+    )

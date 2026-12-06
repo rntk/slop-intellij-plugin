@@ -2,10 +2,10 @@ package dev.insight.canvas
 
 import com.intellij.testFramework.PlatformTestUtil
 import dev.insight.testing.runBlockingWithTimeout
-import java.awt.Container
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import java.awt.Container
 
 internal fun relayout(container: Container) {
     container.doLayout()

@@ -17,14 +17,19 @@ class ReviewedMarkStore : PersistentStateComponent<ReviewedMarkStore.SavedState>
 
     class SavedState {
         var scopes: MutableList<Scope> = mutableListOf()
+
         /** Whether the marks once kept in the review cache have been imported; the cache is regenerable afterwards. */
         var legacyImported: Boolean = false
+
         /** Scopes edited during a pending migration and the keys explicitly unmarked in them. */
         var pendingRemovals: MutableList<Scope> = mutableListOf()
     }
 
     /** Saved scopes and the marks across them. */
-    data class Summary(val scopes: Int, val marks: Int)
+    data class Summary(
+        val scopes: Int,
+        val marks: Int,
+    )
 
     companion object {
         const val STATE_NAME = "InsightReviewedMarks"
@@ -41,7 +46,10 @@ class ReviewedMarkStore : PersistentStateComponent<ReviewedMarkStore.SavedState>
     fun keys(slot: String): Set<String> = keys(slot, emptySet())
 
     @Synchronized
-    internal fun keys(slot: String, legacy: Set<String>): Set<String> {
+    internal fun keys(
+        slot: String,
+        legacy: Set<String>,
+    ): Set<String> {
         if (slot.isEmpty()) return emptySet()
         val fingerprint = reviewFingerprint(slot)
         val saved = scopes[fingerprint]
@@ -53,10 +61,19 @@ class ReviewedMarkStore : PersistentStateComponent<ReviewedMarkStore.SavedState>
         }
     }
 
-    fun set(slot: String, keys: List<String>, reviewed: Boolean) = set(slot, keys, reviewed, mergeLegacy = false)
+    fun set(
+        slot: String,
+        keys: List<String>,
+        reviewed: Boolean,
+    ) = set(slot, keys, reviewed, mergeLegacy = false)
 
     @Synchronized
-    internal fun set(slot: String, keys: List<String>, reviewed: Boolean, mergeLegacy: Boolean) {
+    internal fun set(
+        slot: String,
+        keys: List<String>,
+        reviewed: Boolean,
+        mergeLegacy: Boolean,
+    ) {
         if (slot.isEmpty() || keys.isEmpty()) return
         val fingerprint = reviewFingerprint(slot)
         val trackLegacy = mergeLegacy && !legacyImported && (fingerprint !in scopes || fingerprint in pendingRemovals)
@@ -77,8 +94,11 @@ class ReviewedMarkStore : PersistentStateComponent<ReviewedMarkStore.SavedState>
         if (legacyImported) return
         for ((scope, keys) in legacy) {
             val removed = pendingRemovals[scope]
-            if (removed != null) scopes.getValue(scope).addAll(keys - removed)
-            else if (keys.isNotEmpty()) scopes.putIfAbsent(scope, LinkedHashSet(keys))
+            if (removed != null) {
+                scopes.getValue(scope).addAll(keys - removed)
+            } else if (keys.isNotEmpty()) {
+                scopes.putIfAbsent(scope, LinkedHashSet(keys))
+            }
         }
         pendingRemovals.clear()
         legacyImported = true
@@ -96,11 +116,12 @@ class ReviewedMarkStore : PersistentStateComponent<ReviewedMarkStore.SavedState>
     }
 
     @Synchronized
-    override fun getState(): SavedState = SavedState().apply {
-        legacyImported = this@ReviewedMarkStore.legacyImported
-        scopes = savedScopes(this@ReviewedMarkStore.scopes)
-        pendingRemovals = savedScopes(this@ReviewedMarkStore.pendingRemovals)
-    }
+    override fun getState(): SavedState =
+        SavedState().apply {
+            legacyImported = this@ReviewedMarkStore.legacyImported
+            scopes = savedScopes(this@ReviewedMarkStore.scopes)
+            pendingRemovals = savedScopes(this@ReviewedMarkStore.pendingRemovals)
+        }
 
     @Synchronized
     override fun loadState(state: SavedState) {
@@ -110,12 +131,20 @@ class ReviewedMarkStore : PersistentStateComponent<ReviewedMarkStore.SavedState>
         state.scopes.forEach { scope ->
             if (scope.slot.isNotEmpty()) scopes.getOrPut(scope.slot) { LinkedHashSet() }.addAll(scope.keys)
         }
-        if (!legacyImported) state.pendingRemovals.forEach { scope ->
-            if (scope.slot in scopes) pendingRemovals.getOrPut(scope.slot) { LinkedHashSet() }.addAll(scope.keys)
+        if (!legacyImported) {
+            state.pendingRemovals.forEach { scope ->
+                if (scope.slot in scopes) pendingRemovals.getOrPut(scope.slot) { LinkedHashSet() }.addAll(scope.keys)
+            }
         }
     }
 
-    private fun savedScopes(values: Map<String, Set<String>>) = values.entries.sortedBy { it.key }.map { (slot, keys) ->
-        Scope().apply { this.slot = slot; this.keys = keys.sorted().toMutableList() }
-    }.toMutableList()
+    private fun savedScopes(values: Map<String, Set<String>>) =
+        values.entries
+            .sortedBy { it.key }
+            .map { (slot, keys) ->
+                Scope().apply {
+                    this.slot = slot
+                    this.keys = keys.sorted().toMutableList()
+                }
+            }.toMutableList()
 }

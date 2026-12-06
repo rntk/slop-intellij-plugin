@@ -1,6 +1,5 @@
 package dev.insight.diff
 
-import dev.insight.review.summarize
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopics
 import dev.insight.review.SummaryLevel
@@ -11,12 +10,18 @@ import dev.insight.review.chatFocus
 import dev.insight.review.chatFocusPrompt
 import dev.insight.review.chatFocusTabName
 import dev.insight.review.current
+import dev.insight.review.summarize
 import dev.insight.review.topicReadingSummaries
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class ChatFocusTest {
     private fun file(path: String) = ReviewFile(path, "/repo/$path", null, "modified", "-old\n+new\n", "1")
+
     private val paths = listOf("src/app/Cache.kt", "src/app/Store.kt", "docs/README.md")
     private val tree = buildSummaryTree(paths.map(::file))
     private val summaries = ReviewSummaries(tree).summarize(tree.nodes.associate { it.id to "Summary of ${it.identity}." })
@@ -25,7 +30,10 @@ class ChatFocusTest {
         val focus = chatFocus(listOf("src/app"), paths, summaries)!!
         assertEquals("src/app/", focus.label)
         assertEquals(listOf("src/app/Cache.kt", "src/app/Store.kt"), focus.files)
-        assertEquals(listOf("Summary of root.", "Summary of directory:src.", "Summary of directory:src/app."), focus.context.map { it.text })
+        assertEquals(
+            listOf("Summary of root.", "Summary of directory:src.", "Summary of directory:src/app."),
+            focus.context.map { it.text },
+        )
         assertEquals("Chat: app", chatFocusTabName(focus))
     }
 
@@ -64,7 +72,11 @@ class ChatFocusTest {
     @Test fun `evidence is not built for files after the budget runs out`() {
         val focus = chatFocus(listOf(""), paths, summaries)!!
         val built = mutableListOf<String>()
-        val prompt = chatFocusPrompt(focus, "code", "read_code", maxChars = 5) { path, _ -> built += path; "source of $path" }
+        val prompt =
+            chatFocusPrompt(focus, "code", "read_code", maxChars = 5) { path, _ ->
+                built += path
+                "source of $path"
+            }
         assertEquals(listOf(focus.files.first()), built)
         assertTrue(prompt, focus.files.all { "- $it" in prompt })
     }
@@ -92,10 +104,11 @@ class ChatFocusTest {
         val live = ReviewSummaries(buildSummaryTree(livePaths.map(::file)))
         val current = focus.current(livePaths, live, ReviewSummaries(tree))
         val built = mutableListOf<String>()
-        val prompt = chatFocusPrompt(current, "change", "read_diff_files", maxChars = 1) { path, _ ->
-            built += path
-            "patch of $path"
-        }
+        val prompt =
+            chatFocusPrompt(current, "change", "read_diff_files", maxChars = 1) { path, _ ->
+                built += path
+                "patch of $path"
+            }
         assertEquals(listOf("src/app/Store.kt"), built)
         assertEquals(listOf("src/app/Cache.kt"), current.unavailableFiles)
         assertFalse(prompt, "Summary of" in prompt)
@@ -108,7 +121,11 @@ class ChatFocusTest {
         val focus = chatFocus(listOf("src/app/Cache.kt"), paths, summaries)!!
         val live = ReviewSummaries(buildSummaryTree(listOf(file("docs/README.md"))))
         val current = focus.current(setOf("docs/README.md"), live, ReviewSummaries(tree))
-        val prompt = chatFocusPrompt(current, "code", "read_code") { _, _ -> fail("Removed files must not be rendered"); null }
+        val prompt =
+            chatFocusPrompt(current, "code", "read_code") { _, _ ->
+                fail("Removed files must not be rendered")
+                null
+            }
         assertTrue(prompt, "The focus no longer has files in this tab's current scope." in prompt)
         assertTrue(prompt, "The focused summary entry no longer exists" in prompt)
         assertFalse(prompt, "read with read_code" in prompt)
@@ -117,9 +134,10 @@ class ChatFocusTest {
 
     @Test fun `missing evidence is unavailable and does not prevent rendering later files`() {
         val focus = chatFocus(listOf("src/app"), paths, summaries)!!
-        val prompt = chatFocusPrompt(focus, "code", "read_code") { path, _ ->
-            if (path == "src/app/Cache.kt") null else "source of $path"
-        }
+        val prompt =
+            chatFocusPrompt(focus, "code", "read_code") { path, _ ->
+                if (path == "src/app/Cache.kt") null else "source of $path"
+            }
         assertTrue(prompt, "source of src/app/Store.kt" in prompt)
         assertTrue(prompt, "the snapshot tools cannot read these focused files:\n- src/app/Cache.kt" in prompt)
         assertFalse(prompt, "read with read_code" in prompt)
@@ -128,29 +146,47 @@ class ChatFocusTest {
     @Test fun `a topic file keeps live topic ancestry and uses the shared file summary`() {
         val topics = ReviewTopics(paths.map(::file), paths.associateWith { "Storage > Wallet" })
         val topicTree = buildTopicSummaryTree(topics)
-        val topicSummaries = ReviewSummaries(topicTree).summarize(
-            topicTree.nodes.associate { it.id to "Topic ${it.identity}" }, reuseSingleChildren = false)
+        val topicSummaries =
+            ReviewSummaries(topicTree).summarize(
+                topicTree.nodes.associate { it.id to "Topic ${it.identity}" },
+                reuseSingleChildren = false,
+            )
         val reading = topicReadingSummaries(topicSummaries, summaries)
         val focus = chatFocus(reading.tree.nodes.single { it.path == "src/app/Cache.kt" }, reading)
         val regenerated = summaries.summarize(tree.nodes.associate { it.id to "New ${it.identity}" })
         val current = focus.current(paths.toSet(), regenerated, topicSummaries)
-        assertEquals(listOf("Topic topic-root", "Topic topic:storage", "Topic topic:storage > wallet", "New file:src/app/Cache.kt"),
-            current.context.map { it.text })
+        assertEquals(
+            listOf("Topic topic-root", "Topic topic:storage", "Topic topic:storage > wallet", "New file:src/app/Cache.kt"),
+            current.context.map { it.text },
+        )
     }
 
     @Test fun `a grouping focus resolves against the grouping tree even when topics share its identities`() {
         val files = paths.map(::file)
         val topicTree = buildTopicSummaryTree(ReviewTopics(files, paths.associateWith { "Storage > Wallet" }))
         val groupingTree = buildTopicSummaryTree(ReviewTopics(files, paths.associateWith { "Storage > Wallet" })).asGrouping()
-        val topicSummaries = ReviewSummaries(topicTree).summarize(topicTree.nodes.associate { it.id to "Topic ${it.identity}" }, reuseSingleChildren = false)
-        val groupingSummaries = ReviewSummaries(groupingTree).summarize(groupingTree.nodes.associate { it.id to "Group ${it.identity}" }, reuseSingleChildren = false)
+        val topicSummaries =
+            ReviewSummaries(topicTree).summarize(
+                topicTree.nodes.associate {
+                    it.id to "Topic ${it.identity}"
+                },
+                reuseSingleChildren = false,
+            )
+        val groupingSummaries =
+            ReviewSummaries(groupingTree).summarize(
+                groupingTree.nodes.associate {
+                    it.id to "Group ${it.identity}"
+                },
+                reuseSingleChildren = false,
+            )
         listOf(groupingTree.root, groupingTree.nodes.single { it.identity == "topic:storage" }).forEach { node ->
             val current = chatFocus(node, groupingSummaries).current(paths.toSet(), summaries, topicSummaries, groupingSummaries)
             assertTrue(current.context.map { it.text }.toString(), current.context.all { it.text.startsWith("Group ") })
             assertFalse(current.summaryUnavailable)
         }
-        val fromTopics = chatFocus(topicTree.nodes.single { it.identity == "topic:storage" }, topicSummaries)
-            .current(paths.toSet(), summaries, topicSummaries, groupingSummaries)
+        val fromTopics =
+            chatFocus(topicTree.nodes.single { it.identity == "topic:storage" }, topicSummaries)
+                .current(paths.toSet(), summaries, topicSummaries, groupingSummaries)
         assertTrue(fromTopics.context.all { it.text.startsWith("Topic ") })
     }
 }

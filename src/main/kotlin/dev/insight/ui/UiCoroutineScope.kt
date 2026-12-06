@@ -13,7 +13,9 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 
 @Service(Service.Level.PROJECT)
-internal class ProjectUiCoroutineScope(val scope: CoroutineScope) : Disposable {
+internal class ProjectUiCoroutineScope(
+    val scope: CoroutineScope,
+) : Disposable {
     override fun dispose() {}
 }
 
@@ -21,10 +23,15 @@ internal class ProjectUiCoroutineScope(val scope: CoroutineScope) : Disposable {
 internal fun projectDisposable(project: Project): Disposable = project.service<ProjectUiCoroutineScope>()
 
 @Service(Service.Level.APP)
-internal class ApplicationUiCoroutineScope(val scope: CoroutineScope)
+internal class ApplicationUiCoroutineScope(
+    val scope: CoroutineScope,
+)
 
 /** Creates an EDT scope that the component can cancel on disposal. */
-internal fun uiCoroutineScope(project: Project?, parent: CoroutineScope? = null): CoroutineScope {
+internal fun uiCoroutineScope(
+    project: Project?,
+    parent: CoroutineScope? = null,
+): CoroutineScope {
     val owner = parent ?: project?.service<ProjectUiCoroutineScope>()?.scope ?: service<ApplicationUiCoroutineScope>().scope
     return owner.childSupervisorScope(Dispatchers.EDT)
 }

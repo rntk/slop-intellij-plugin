@@ -3,24 +3,19 @@ package dev.insight.diff
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.ui.components.ActionLink
 import com.intellij.util.ui.UIUtil
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ReviewSummaries
-import dev.insight.review.Summary
-import dev.insight.review.SummarySegment
-import dev.insight.review.SummarySource
-import dev.insight.review.summarize
 import dev.insight.review.ReviewSummariesMode
 import dev.insight.review.ReviewTopics
 import dev.insight.review.ReviewedFiles
+import dev.insight.review.Summary
 import dev.insight.review.SummaryKind
+import dev.insight.review.SummarySegment
+import dev.insight.review.SummarySource
 import dev.insight.review.buildSummaryTree
-import java.awt.Component
-import java.awt.Container
-import java.awt.Font
-import javax.swing.JCheckBox
-import javax.swing.JLabel
-import javax.swing.text.StyleConstants
+import dev.insight.review.summarize
 import dev.insight.review.ui.CanvasState
 import dev.insight.review.ui.ChangeTopicActions
 import dev.insight.review.ui.ChangeTopicHierarchyPanel
@@ -37,17 +32,25 @@ import dev.insight.review.ui.TopicsCard
 import dev.insight.review.ui.WrappedSummaryText
 import dev.insight.review.wall.WallScope
 import dev.insight.review.wall.WallView
-import com.intellij.ui.components.ActionLink
+import java.awt.Component
+import java.awt.Container
+import java.awt.Font
 import java.awt.event.ActionEvent
+import javax.swing.JCheckBox
+import javax.swing.JLabel
 import javax.swing.KeyStroke
+import javax.swing.text.StyleConstants
 
 class SummaryReviewViewTest : BasePlatformTestCase() {
-    private val files = listOf("src/a.kt", "src/b.kt", "docs/readme.md").map {
-        ReviewFile(it, "/repo/$it", null, "modified", "patch", "1")
-    }
-    private fun descendants(root: Container): List<Component> = root.components.flatMap {
-        listOf(it) + ((it as? Container)?.let(::descendants) ?: emptyList())
-    }
+    private val files =
+        listOf("src/a.kt", "src/b.kt", "docs/readme.md").map {
+            ReviewFile(it, "/repo/$it", null, "modified", "patch", "1")
+        }
+
+    private fun descendants(root: Container): List<Component> =
+        root.components.flatMap {
+            listOf(it) + ((it as? Container)?.let(::descendants) ?: emptyList())
+        }
 
     // Tree renders claim occurrences; its branch and diff interactions are covered by SummaryTreeViewTest.
     fun testReviewControlsDimFilesInEverySummaryModeAndCanUnmark() {
@@ -57,14 +60,22 @@ class SummaryReviewViewTest : BasePlatformTestCase() {
             val node = tree.nodes.single { it.path == "docs/readme.md" }
             val texts = tree.nodes.associate { it.id to "Summary for ${it.path.ifEmpty { "root" }}" }
             val summaries = ReviewSummaries(tree, texts)
-            val canvas = NoteCanvas({}, {}, reviewed = state.reviewed, summaryActions = SummaryCanvasActions(markReviewed = state::setReviewedPaths)).apply {
-                setSize(1600, 900)
-                summariesView.mode = mode
-                if (mode == ReviewSummariesMode.EXPLORER) summariesView.browse("directory:docs", tree)
-            }
+            val canvas =
+                NoteCanvas(
+                    {},
+                    {},
+                    reviewed = state.reviewed,
+                    summaryActions = SummaryCanvasActions(markReviewed = state::setReviewedPaths),
+                ).apply {
+                    setSize(1600, 900)
+                    summariesView.mode = mode
+                    if (mode == ReviewSummariesMode.EXPLORER) summariesView.browse("directory:docs", tree)
+                }
             try {
                 canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true)))
+
                 fun control() = descendants(canvas).filterIsInstance<JCheckBox>().single { it.name == "reviewed:${node.identity}" }
+
                 fun area() = descendants(canvas).filterIsInstance<WrappedSummaryText>().single { it.text == texts[node.id] }
                 assertFalse(control().isSelected)
                 val live = control()
@@ -72,13 +83,24 @@ class SummaryReviewViewTest : BasePlatformTestCase() {
                 assertSame("$mode: a toggle restyles the live card, keeping its reading position", live, control())
                 assertTrue(state.reviewed.isReviewed(node))
                 assertTrue(control().isSelected)
-                assertEquals(UIUtil.getContextHelpForeground(), StyleConstants.getForeground(area().styledDocument.getCharacterElement(0).attributes))
+                assertEquals(
+                    UIUtil.getContextHelpForeground(),
+                    StyleConstants.getForeground(area().styledDocument.getCharacterElement(0).attributes),
+                )
                 assertEquals(texts[node.id], area().text)
                 control().doClick()
                 assertFalse(state.reviewed.isReviewed(node))
                 assertFalse(control().isSelected)
-                assertFalse(area().styledDocument.getCharacterElement(0).attributes.isDefined(StyleConstants.Foreground))
-            } finally { canvas.dispose() }
+                assertFalse(
+                    area()
+                        .styledDocument
+                        .getCharacterElement(0)
+                        .attributes
+                        .isDefined(StyleConstants.Foreground),
+                )
+            } finally {
+                canvas.dispose()
+            }
         }
     }
 
@@ -108,15 +130,30 @@ class SummaryReviewViewTest : BasePlatformTestCase() {
         val card = TopicsCard(topics, summaries, true)
         val reading = card.reading
         val node = reading.tree.nodes.single { it.path == files[0].path && it.kind == SummaryKind.FILE }
-        val reviewed = ReviewedFiles().apply { restore(files); set(node.files, true) }
+        val reviewed =
+            ReviewedFiles().apply {
+                restore(files)
+                set(node.files, true)
+            }
         for (mode in ChangeTopicsMode.entries) {
             val state = ChangeTopicsViewState(mode = mode)
             val review = SummaryReviewPresentation(reading, reviewed, emptyMap()) { entry, value -> reviewed.set(entry.files, value) }
             val actions = ChangeTopicActions({}, {}, review = review)
-            val panel = if (mode == ChangeTopicsMode.DOCUMENT) ChangeTopicsPanel(card, state, 1800, 1.0, actions)
-                else ChangeTopicHierarchyPanel(card, state, 1800, 1.0, actions)
-            val area = descendants(panel).filterIsInstance<WrappedSummaryText>().single { it.text == summaries.text(tree.nodes.single { it.path == files[0].path }.id) }
-            assertEquals(UIUtil.getContextHelpForeground(), StyleConstants.getForeground(area.styledDocument.getCharacterElement(0).attributes))
+            val panel =
+                if (mode == ChangeTopicsMode.DOCUMENT) {
+                    ChangeTopicsPanel(card, state, 1800, 1.0, actions)
+                } else {
+                    ChangeTopicHierarchyPanel(card, state, 1800, 1.0, actions)
+                }
+            val area =
+                descendants(panel).filterIsInstance<WrappedSummaryText>().single {
+                    it.text ==
+                        summaries.text(tree.nodes.single { it.path == files[0].path }.id)
+                }
+            assertEquals(
+                UIUtil.getContextHelpForeground(),
+                StyleConstants.getForeground(area.styledDocument.getCharacterElement(0).attributes),
+            )
             assertTrue(descendants(panel).filterIsInstance<JCheckBox>().single { it.name == "reviewed:${node.identity}" }.isSelected)
         }
     }
@@ -126,23 +163,37 @@ class SummaryReviewViewTest : BasePlatformTestCase() {
         val src = tree.nodes.single { it.path == "src" }
         val a = tree.nodes.single { it.path == "src/a.kt" }
         val b = tree.nodes.single { it.path == "src/b.kt" }
-        val summaries = ReviewSummaries(tree)
-            .summarize(tree.nodes.filter { it.children.isEmpty() }
-                .associate { it.id to Summary(listOf(SummarySegment("Edits ${it.path}.", listOf(SummarySource.Rows(1, 1))))) })
-            .summarize(mapOf(src.id to Summary(listOf(
-                SummarySegment("Caching", listOf(SummarySource.Claim(0, 0))), SummarySegment(" and "),
-                SummarySegment("retries", listOf(SummarySource.Claim(1, 0))),
-            ))))
+        val summaries =
+            ReviewSummaries(tree)
+                .summarize(
+                    tree.nodes
+                        .filter { it.children.isEmpty() }
+                        .associate { it.id to Summary(listOf(SummarySegment("Edits ${it.path}.", listOf(SummarySource.Rows(1, 1))))) },
+                ).summarize(
+                    mapOf(
+                        src.id to
+                            Summary(
+                                listOf(
+                                    SummarySegment("Caching", listOf(SummarySource.Claim(0, 0))),
+                                    SummarySegment(" and "),
+                                    SummarySegment("retries", listOf(SummarySource.Claim(1, 0))),
+                                ),
+                            ),
+                    ),
+                )
         val reviewed = ReviewedFiles().apply { restore(files) }
         val session = SummaryReviewSession(reviewed)
+
         fun dimmed(value: ReviewSummaries): List<String> {
             val presentation = session.presentation(value) { _, _ -> }
             val area = javax.swing.JTextPane().apply { text = value.text(src.id) }
             presentation.decorate(area, src)
             val doc = area.styledDocument
-            return SummaryWord.split(area.text).filter { word ->
-                doc.getCharacterElement(word.start).attributes.isDefined(StyleConstants.Foreground)
-            }.map { it.text }
+            return SummaryWord
+                .split(area.text)
+                .filter { word ->
+                    doc.getCharacterElement(word.start).attributes.isDefined(StyleConstants.Foreground)
+                }.map { it.text }
         }
         assertEquals(emptyList<String>(), dimmed(summaries))
         reviewed.set(listOf(a.path), true)
@@ -162,12 +213,20 @@ class SummaryReviewViewTest : BasePlatformTestCase() {
             val summaries = ReviewSummaries(tree, tree.nodes.associate { it.id to "Summary for ${it.path}" })
             val reviewedPath = "docs/readme.md"
             state.setReviewedPaths(listOf(reviewedPath), true)
-            val canvas = NoteCanvas({}, {}, reviewed = state.reviewed, summaryActions = SummaryCanvasActions(markReviewed = state::setReviewedPaths)).apply {
-                setSize(1600, 900)
-            }
+            val canvas =
+                NoteCanvas(
+                    {},
+                    {},
+                    reviewed = state.reviewed,
+                    summaryActions = SummaryCanvasActions(markReviewed = state::setReviewedPaths),
+                ).apply {
+                    setSize(1600, 900)
+                }
             try {
                 canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true, pages = setOf(page))))
+
                 fun toggle() = descendants(canvas).filterIsInstance<JCheckBox>().single { it.name == "summaries-show-only-unviewed" }
+
                 fun hasFile(path: String): Boolean {
                     val controlName = if (page == CanvasTabKey.Document) "file:$path" else "reviewed:file:$path"
                     return descendants(canvas).any { it.name == controlName }
@@ -181,7 +240,9 @@ class SummaryReviewViewTest : BasePlatformTestCase() {
                 toggle().doClick()
                 assertFalse("$page should clear the toggle", toggle().isSelected)
                 assertTrue("$page should show the reviewed file again", hasFile(reviewedPath))
-            } finally { canvas.dispose() }
+            } finally {
+                canvas.dispose()
+            }
         }
     }
 
@@ -197,25 +258,48 @@ class SummaryReviewViewTest : BasePlatformTestCase() {
             for (mode in ChangeTopicsMode.entries) {
                 val state = DiffReviewState().apply { update(ReviewSnapshot(files, emptyList())) }
                 val card = TopicsCard(topics, summaries, canRun = true)
-                val canvas = NoteCanvas({}, {}, reviewed = state.reviewed, summaryActions = SummaryCanvasActions(markReviewed = state::setReviewedPaths)).apply {
-                    setSize(1600, 900)
-                    if (isGrouping) { groupingView.mode = mode; groupingTreeView.treeLevel = 100 } else { topicsView.mode = mode; topicsTreeView.treeLevel = 100 }
-                }
+                val canvas =
+                    NoteCanvas(
+                        {},
+                        {},
+                        reviewed = state.reviewed,
+                        summaryActions = SummaryCanvasActions(markReviewed = state::setReviewedPaths),
+                    ).apply {
+                        setSize(1600, 900)
+                        if (isGrouping) {
+                            groupingView.mode = mode
+                            groupingTreeView.treeLevel = 100
+                        } else {
+                            topicsView.mode = mode
+                            topicsTreeView.treeLevel =
+                                100
+                        }
+                    }
                 try {
                     state.setReviewedPaths(listOf("docs/readme.md"), true)
                     canvas.showNotes(
-                        if (isGrouping) CanvasState(emptyList(), grouping = card)
-                        else CanvasState(emptyList(), topics = card)
+                        if (isGrouping) {
+                            CanvasState(emptyList(), grouping = card)
+                        } else {
+                            CanvasState(emptyList(), topics = card)
+                        },
                     )
+
                     fun toggle() = descendants(canvas).filterIsInstance<JCheckBox>().single { it.name == "topics-show-only-unviewed" }
-                    fun hasTopic(identity: String) = descendants(canvas).any { it.name?.contains(identity) == true ||
-                        it.name == "summary-tree:topic-tree/topic:${identity.lowercase()}" }
-                    fun hasFile(path: String) = when (mode) {
-                        ChangeTopicsMode.DOCUMENT -> descendants(canvas).any { it.name == "file:$path" }
-                        ChangeTopicsMode.HIERARCHY -> descendants(canvas).any { it.name == "reviewed:file:$path" }
-                        ChangeTopicsMode.TREE -> descendants(canvas).any { it.name == "summary-tree:topic-tree/file:$path" }
-                        ChangeTopicsMode.RADAR -> true
-                    }
+
+                    fun hasTopic(identity: String) =
+                        descendants(canvas).any {
+                            it.name?.contains(identity) == true ||
+                                it.name == "summary-tree:topic-tree/topic:${identity.lowercase()}"
+                        }
+
+                    fun hasFile(path: String) =
+                        when (mode) {
+                            ChangeTopicsMode.DOCUMENT -> descendants(canvas).any { it.name == "file:$path" }
+                            ChangeTopicsMode.HIERARCHY -> descendants(canvas).any { it.name == "reviewed:file:$path" }
+                            ChangeTopicsMode.TREE -> descendants(canvas).any { it.name == "summary-tree:topic-tree/file:$path" }
+                            ChangeTopicsMode.RADAR -> true
+                        }
 
                     toggle().doClick()
                     assertTrue(toggle().isSelected)
@@ -235,12 +319,19 @@ class SummaryReviewViewTest : BasePlatformTestCase() {
 
                     state.setReviewedPaths(listOf("src/a.kt", "src/b.kt"), true)
                     canvas.showNotes(
-                        if (isGrouping) CanvasState(emptyList(), grouping = card)
-                        else CanvasState(emptyList(), topics = card)
+                        if (isGrouping) {
+                            CanvasState(emptyList(), grouping = card)
+                        } else {
+                            CanvasState(emptyList(), topics = card)
+                        },
                     )
-                    assertEquals("No unviewed files.",
-                        descendants(canvas).filterIsInstance<JLabel>().single { it.name == "topics-no-matches" }.text)
-                } finally { canvas.dispose() }
+                    assertEquals(
+                        "No unviewed files.",
+                        descendants(canvas).filterIsInstance<JLabel>().single { it.name == "topics-no-matches" }.text,
+                    )
+                } finally {
+                    canvas.dispose()
+                }
             }
         }
     }
@@ -249,46 +340,63 @@ class SummaryReviewViewTest : BasePlatformTestCase() {
         val state = DiffReviewState().apply { update(ReviewSnapshot(files, emptyList())) }
         val tree = state.summaries.tree
         val summaries = ReviewSummaries(tree, tree.nodes.associate { it.id to "Summary for ${it.path.ifEmpty { "root" }}" })
-        val canvas = NoteCanvas({}, {}, reviewed = state.reviewed, summaryActions = SummaryCanvasActions(markReviewed = state::setReviewedPaths)).apply {
-            setSize(1600, 900)
-        }
+        val canvas =
+            NoteCanvas(
+                {},
+                {},
+                reviewed = state.reviewed,
+                summaryActions = SummaryCanvasActions(markReviewed = state::setReviewedPaths),
+            ).apply {
+                setSize(1600, 900)
+            }
         try {
             state.setReviewedPaths(listOf("src/a.kt"), true)
-            canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true, pages = setOf(CanvasTabKey.Hierarchy))))
+            canvas.showNotes(
+                CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true, pages = setOf(CanvasTabKey.Hierarchy))),
+            )
             descendants(canvas).filterIsInstance<JCheckBox>().single { it.name == "summaries-show-diffs" }.doClick()
             descendants(canvas).filterIsInstance<JCheckBox>().single { it.name == "summaries-show-only-unviewed" }.doClick()
 
             val srcCard = descendants(canvas).single { it.name == "node:directory:src" }
             srcCard.dispatchEvent(java.awt.event.MouseEvent(srcCard, java.awt.event.MouseEvent.MOUSE_ENTERED, 0, 0, 2, 2, 0, false))
-            fun previewedPaths() = descendants(canvas).mapNotNull { it.name?.takeIf { name -> name.startsWith("hierarchy-preview:") } }
-                .map { it.removePrefix("hierarchy-preview:") }
+
+            fun previewedPaths() =
+                descendants(canvas)
+                    .mapNotNull { it.name?.takeIf { name -> name.startsWith("hierarchy-preview:") } }
+                    .map { it.removePrefix("hierarchy-preview:") }
 
             assertEquals(listOf("src/b.kt"), previewedPaths())
 
             descendants(canvas).filterIsInstance<JCheckBox>().single { it.name == "reviewed:file:src/b.kt" }.doClick()
             assertEquals(emptyList<String>(), previewedPaths())
-        } finally { canvas.dispose() }
+        } finally {
+            canvas.dispose()
+        }
     }
 
     fun testDiffsWallAndSummariesSyncViewedStateAndUnviewedFilter() {
         val state = DiffReviewState().apply { update(ReviewSnapshot(files, emptyList())) }
         val tree = state.summaries.tree
         val summaries = ReviewSummaries(tree, tree.nodes.associate { it.id to "Summary for ${it.path.ifEmpty { "root" }}" })
-        val diffCards = DiffCanvasCards(open = {}, project = project).apply {
-            content = DiffCanvasContent(wall = DiffsWallContent(WallScope(null, "All changes"), files))
-        }
-        val canvas = NoteCanvas(
-            open = {},
-            remove = {},
-            project = project,
-            reviewed = state.reviewed,
-            summaryActions = SummaryCanvasActions(markReviewed = state::setReviewedPaths),
-            extension = diffCards,
-        ).apply {
-            setSize(1600, 900)
-        }
+        val diffCards =
+            DiffCanvasCards(open = {}, project = project).apply {
+                content = DiffCanvasContent(wall = DiffsWallContent(WallScope(null, "All changes"), files))
+            }
+        val canvas =
+            NoteCanvas(
+                open = {},
+                remove = {},
+                project = project,
+                reviewed = state.reviewed,
+                summaryActions = SummaryCanvasActions(markReviewed = state::setReviewedPaths),
+                extension = diffCards,
+            ).apply {
+                setSize(1600, 900)
+            }
         try {
-            canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true, pages = setOf(CanvasTabKey.Summaries))))
+            canvas.showNotes(
+                CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true, pages = setOf(CanvasTabKey.Summaries))),
+            )
             canvas.selectPage(CanvasTabKey.Wall)
             PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
 

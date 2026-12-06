@@ -19,17 +19,28 @@ import dev.insight.graph.FlowStart
 import dev.insight.graph.RelationKind
 import dev.insight.graph.SymbolKind
 
+@Suppress("ktlint:standard:function-naming")
 class FlowChartChatTest : BasePlatformTestCase() {
-    private val graph = CallGraph(
-        (0..9).map { CallGraphNode(it, "function$it", "Example", "Example.kt:${it + 1}", 0, true, filePath = "/project/Example.kt") },
-        setOf(CallGraphEdge(0, 1), CallGraphEdge(1, 2)), false,
-    )
+    private val graph =
+        CallGraph(
+            (0..9).map { CallGraphNode(it, "function$it", "Example", "Example.kt:${it + 1}", 0, true, filePath = "/project/Example.kt") },
+            setOf(CallGraphEdge(0, 1), CallGraphEdge(1, 2)),
+            false,
+        )
 
-    private fun canvas() = FlowChartCanvas({}, {}).apply {
-        show(FlowSource(graph.edges.groupBy { it.caller }, graph.edges.groupBy { it.callee }.mapValues { (_, edges) -> edges.map { it.caller } }) {
-            FlowCard(graph.nodes[it].name)
-        })
-    }
+    private fun canvas() =
+        FlowChartCanvas({}, {}).apply {
+            show(
+                FlowSource(
+                    graph.edges.groupBy { it.caller },
+                    graph.edges.groupBy { it.callee }.mapValues { (_, edges) ->
+                        edges.map { it.caller }
+                    },
+                ) {
+                    FlowCard(graph.nodes[it].name)
+                },
+            )
+        }
 
     fun `test details expose hidden relationships and expansion reports progress`() {
         val details = JsonParser.parseString(chartNodeDetails(graph, 1, 1, 1, 0)).asJsonObject
@@ -43,25 +54,42 @@ class FlowChartChatTest : BasePlatformTestCase() {
     }
 
     fun `test details omit library and non-function neighbours before pagination`() {
-        val graph = graph.copy(
-            nodes = graph.nodes.map {
-                when (it.id) {
-                    3 -> it.copy(inProject = false)
-                    4 -> it.copy(kind = SymbolKind.PROPERTY)
-                    else -> it
-                }
-            },
-            edges = linkedSetOf(CallGraphEdge(1, 3), CallGraphEdge(4, 1),
-                CallGraphEdge(1, 5, RelationKind.REFERENCE)) + graph.edges,
-        )
+        val graph =
+            graph.copy(
+                nodes =
+                    graph.nodes.map {
+                        when (it.id) {
+                            3 -> it.copy(inProject = false)
+                            4 -> it.copy(kind = SymbolKind.PROPERTY)
+                            else -> it
+                        }
+                    },
+                edges =
+                    linkedSetOf(
+                        CallGraphEdge(1, 3),
+                        CallGraphEdge(4, 1),
+                        CallGraphEdge(1, 5, RelationKind.REFERENCE),
+                    ) + graph.edges,
+            )
         val details = JsonParser.parseString(chartNodeDetails(graph, 1, 1, 1, 0)).asJsonObject
         assertEquals(2, details["relationships_total"].asInt)
-        assertEquals(listOf(0, 2), details["relationships"].asJsonArray.map {
-            it.asJsonObject["node"].asJsonObject["node_id"].asInt
-        })
+        assertEquals(
+            listOf(0, 2),
+            details["relationships"].asJsonArray.map {
+                it.asJsonObject["node"].asJsonObject["node_id"].asInt
+            },
+        )
         val next = JsonParser.parseString(chartNodeDetails(graph, 1, 1, 1, 1)).asJsonObject
         assertEquals(2, next["relationships_total"].asInt)
-        assertEquals(2, next["relationships"].asJsonArray.single().asJsonObject["node"].asJsonObject["node_id"].asInt)
+        assertEquals(
+            2,
+            next["relationships"]
+                .asJsonArray
+                .single()
+                .asJsonObject["node"]
+                .asJsonObject["node_id"]
+                .asInt,
+        )
         assertFalse(next.has("next_offset"))
     }
 
@@ -77,7 +105,11 @@ class FlowChartChatTest : BasePlatformTestCase() {
 
     fun `test chart changes are idempotent and search preserves the scene`() {
         val canvas = canvas()
-        fun apply(action: String, vararg nodes: Int) = applyChartChatAction(graph, canvas, 1, action, 1, nodes.toList())
+
+        fun apply(
+            action: String,
+            vararg nodes: Int,
+        ) = applyChartChatAction(graph, canvas, 1, action, 1, nodes.toList())
         apply("add_chart_nodes", 0)
         apply("add_chart_nodes", 0)
         assertEquals(1, canvas.board.starts.size)
@@ -100,22 +132,49 @@ class FlowChartChatTest : BasePlatformTestCase() {
     }
 
     fun `test added functions continue visible steps and only unconnected ones become columns`() {
-        val graph = CallGraph(
-            (0..6).map { CallGraphNode(it, "function$it", "Example", "Example.kt:${it + 1}", 0, true, filePath = "/project/Example.kt") },
-            setOf(CallGraphEdge(0, 1), CallGraphEdge(1, 2), CallGraphEdge(3, 0), CallGraphEdge(4, 5)), false,
-        )
-        val canvas = FlowChartCanvas({}, {}).apply {
-            show(FlowSource(graph.edges.groupBy { it.caller }, graph.edges.groupBy { it.callee }.mapValues { (_, edges) -> edges.map { it.caller } }) {
-                FlowCard(graph.nodes[it].name)
-            })
-        }
-        fun add(vararg nodes: Int) = JsonParser.parseString(applyChartChatAction(graph, canvas, 1, "add_chart_nodes", 1, nodes.toList()))
-            .asJsonObject["placements"].asJsonArray.map { it.asJsonObject }
+        val graph =
+            CallGraph(
+                (0..6).map {
+                    CallGraphNode(
+                        it,
+                        "function$it",
+                        "Example",
+                        "Example.kt:${it + 1}",
+                        0,
+                        true,
+                        filePath = "/project/Example.kt",
+                    )
+                },
+                setOf(CallGraphEdge(0, 1), CallGraphEdge(1, 2), CallGraphEdge(3, 0), CallGraphEdge(4, 5)),
+                false,
+            )
+        val canvas =
+            FlowChartCanvas({}, {}).apply {
+                show(
+                    FlowSource(
+                        graph.edges.groupBy { it.caller },
+                        graph.edges.groupBy { it.callee }.mapValues { (_, edges) ->
+                            edges.map { it.caller }
+                        },
+                    ) {
+                        FlowCard(graph.nodes[it].name)
+                    },
+                )
+            }
+
+        fun add(vararg nodes: Int) =
+            JsonParser
+                .parseString(applyChartChatAction(graph, canvas, 1, "add_chart_nodes", 1, nodes.toList()))
+                .asJsonObject["placements"]
+                .asJsonArray
+                .map { it.asJsonObject }
         add(0)
         val placed = add(2, 3, 6, 5, 4)
         assertEquals(listOf(0, 6, 4), canvas.board.starts.map { it.node })
-        assertEquals(listOf("in_calls_of", "in_callers_of", "new_column", "revealed_by_batch", "new_column"),
-            placed.map { it["placement"].asString })
+        assertEquals(
+            listOf("in_calls_of", "in_callers_of", "new_column", "revealed_by_batch", "new_column"),
+            placed.map { it["placement"].asString },
+        )
         assertEquals(1, placed[0]["via_node_id"].asInt)
         assertEquals(0, placed[1]["via_node_id"].asInt)
         assertTrue(1 in canvas.board.openCalls && 0 in canvas.board.openCallers)
@@ -137,23 +196,42 @@ class FlowChartChatTest : BasePlatformTestCase() {
         assertEquals(2, json["calls"].asJsonArray.size())
         val next = JsonParser.parseString(chartChatState(7, graph, canvas, 8)).asJsonObject
         assertEquals(2, next["steps"].asJsonArray.size())
-        assertEquals("problem", next["steps"].asJsonArray.last().asJsonObject["scene_role"].asString)
-        assertEquals("1", next["steps"].asJsonArray.last().asJsonObject["badge"].asString)
+        assertEquals(
+            "problem",
+            next["steps"]
+                .asJsonArray
+                .last()
+                .asJsonObject["scene_role"]
+                .asString,
+        )
+        assertEquals(
+            "1",
+            next["steps"]
+                .asJsonArray
+                .last()
+                .asJsonObject["badge"]
+                .asString,
+        )
     }
 
     fun `test scenes validate as a whole before changing the chart`() {
         val canvas = canvas()
-        fun scene(vararg links: SceneLink, nodes: List<Int> = listOf(0)) =
-            ChartScene(nodes = nodes.map { SceneNode(it, SceneRole.FOCUS) }, links = links.toList())
+
+        fun scene(
+            vararg links: SceneLink,
+            nodes: List<Int> = listOf(0),
+        ) = ChartScene(nodes = nodes.map { SceneNode(it, SceneRole.FOCUS) }, links = links.toList())
         assertThrows(ToolInputException::class.java) { applyChartScene(graph, canvas, 2, 1, scene()) }
         assertThrows(ToolInputException::class.java) { applyChartScene(graph, canvas, 1, 1, scene(nodes = listOf(0, 99))) }
-        val unbacked = org.junit.Assert.assertThrows(ToolInputException::class.java) {
-            applyChartScene(graph, canvas, 1, 1, scene(SceneLink(0, 2, SceneLinkKind.CALL)))
-        }
+        val unbacked =
+            org.junit.Assert.assertThrows(ToolInputException::class.java) {
+                applyChartScene(graph, canvas, 1, 1, scene(SceneLink(0, 2, SceneLinkKind.CALL)))
+            }
         assertTrue(unbacked.message!!.contains("kind data/event/callback/async"))
-        val reversed = org.junit.Assert.assertThrows(ToolInputException::class.java) {
-            applyChartScene(graph, canvas, 1, 1, scene(SceneLink(1, 0, SceneLinkKind.CALL)))
-        }
+        val reversed =
+            org.junit.Assert.assertThrows(ToolInputException::class.java) {
+                applyChartScene(graph, canvas, 1, 1, scene(SceneLink(1, 0, SceneLinkKind.CALL)))
+            }
         assertTrue(reversed.message!!.contains("swap from and to"))
         val big = CallGraph((0..40).map { CallGraphNode(it, "f$it", "Example", "Example.kt:$it", 0, true) }, emptySet(), false)
         assertThrows(ToolInputException::class.java) {
@@ -168,43 +246,101 @@ class FlowChartChatTest : BasePlatformTestCase() {
     fun `test scene places hidden functions reports roles and replaces the previous scene`() {
         val canvas = canvas()
         var checkpoints = 0
-        val result = JsonParser.parseString(applyChartScene(graph, canvas, 1, 1, ChartScene("Request path",
-            listOf(SceneNode(2, SceneRole.SINK, "2"), SceneNode(0, SceneRole.FOCUS, "1")),
-            listOf(SceneLink(0, 1, SceneLinkKind.CALL), SceneLink(1, 2, SceneLinkKind.DATA, "payload")),
-            listOf(SceneNote(2, "Writes Example.kt:3")), dimOthers = true)) { checkpoints++ }).asJsonObject
+        val result =
+            JsonParser
+                .parseString(
+                    applyChartScene(
+                        graph,
+                        canvas,
+                        1,
+                        1,
+                        ChartScene(
+                            "Request path",
+                            listOf(SceneNode(2, SceneRole.SINK, "2"), SceneNode(0, SceneRole.FOCUS, "1")),
+                            listOf(SceneLink(0, 1, SceneLinkKind.CALL), SceneLink(1, 2, SceneLinkKind.DATA, "payload")),
+                            listOf(SceneNote(2, "Writes Example.kt:3")),
+                            dimOthers = true,
+                        ),
+                    ) { checkpoints++ },
+                ).asJsonObject
         assertEquals(1, checkpoints)
         assertEquals(listOf(1), result["implicit_context_nodes"].asJsonArray.map { it.asInt })
-        assertEquals(setOf(0, 1, 2), canvas.chart!!.steps.map { it.node }.toSet())
+        assertEquals(
+            setOf(0, 1, 2),
+            canvas.chart!!
+                .steps
+                .map { it.node }
+                .toSet(),
+        )
         assertEquals(0, result["not_visible"].asJsonArray.size())
-        assertEquals(listOf("static in-project call", EXPLANATION_EVIDENCE),
-            result["links"].asJsonArray.map { it.asJsonObject["evidence"].asString })
+        assertEquals(
+            listOf("static in-project call", EXPLANATION_EVIDENCE),
+            result["links"].asJsonArray.map { it.asJsonObject["evidence"].asString },
+        )
         assertEquals(0, canvas.selectedNode)
         val state = JsonParser.parseString(chartChatState(1, graph, canvas, 0)).asJsonObject
         val scene = state["scene"].asJsonObject
         assertEquals("Request path", scene["title"].asString)
         assertTrue(scene["dim_others"].asBoolean)
-        assertEquals(mapOf(2 to "sink", 0 to "focus", 1 to "context"), scene["nodes"].asJsonArray.associate {
-            it.asJsonObject["node_id"].asInt to it.asJsonObject["role"].asString })
+        assertEquals(
+            mapOf(2 to "sink", 0 to "focus", 1 to "context"),
+            scene["nodes"].asJsonArray.associate {
+                it.asJsonObject["node_id"].asInt to it.asJsonObject["role"].asString
+            },
+        )
         assertEquals(listOf("call", "data"), scene["links"].asJsonArray.map { it.asJsonObject["kind"].asString })
         assertTrue(scene["links"].asJsonArray.all { it.asJsonObject["visible"].asBoolean })
         val steps = state["steps"].asJsonArray.map { it.asJsonObject }.associateBy { it["node_id"].asInt }
         assertEquals("Writes Example.kt:3", steps.getValue(2)["assistant_note"].asString)
         assertEquals("2", steps.getValue(2)["badge"].asString)
-        val noted = canvas.geometry!!.cards.getValue(2).bounds.height
+        val noted =
+            canvas.geometry!!
+                .cards
+                .getValue(2)
+                .bounds.height
         canvas.size = canvas.preferredSize
         val image = java.awt.image.BufferedImage(canvas.width, canvas.height, java.awt.image.BufferedImage.TYPE_INT_ARGB)
-        image.createGraphics().let { g -> try { canvas.paint(g) } finally { g.dispose() } }
+        image.createGraphics().let { g ->
+            try {
+                canvas.paint(g)
+            } finally {
+                g.dispose()
+            }
+        }
 
-        val next = JsonParser.parseString(applyChartScene(graph, canvas, 1, 1,
-            ChartScene(nodes = listOf(SceneNode(1, SceneRole.PROBLEM))))).asJsonObject
+        val next =
+            JsonParser
+                .parseString(
+                    applyChartScene(
+                        graph,
+                        canvas,
+                        1,
+                        1,
+                        ChartScene(nodes = listOf(SceneNode(1, SceneRole.PROBLEM))),
+                    ),
+                ).asJsonObject
         assertTrue(next["replaced_previous_scene"].asBoolean)
         assertEquals(setOf(1), canvas.scene.roles.keys)
         assertTrue(canvas.scene.links.isEmpty() && canvas.scene.notes.isEmpty())
-        assertTrue(canvas.geometry!!.cards.getValue(2).bounds.height < noted)
+        assertTrue(
+            canvas.geometry!!
+                .cards
+                .getValue(2)
+                .bounds.height < noted,
+        )
         assertEquals(1, canvas.selectedNode)
 
-        applyChartScene(graph, canvas, 1, 1, ChartScene(nodes = listOf(SceneNode(0, SceneRole.FOCUS)),
-            links = listOf(SceneLink(0, 1, SceneLinkKind.CALL)), notes = listOf(SceneNote(0, "note"))))
+        applyChartScene(
+            graph,
+            canvas,
+            1,
+            1,
+            ChartScene(
+                nodes = listOf(SceneNode(0, SceneRole.FOCUS)),
+                links = listOf(SceneLink(0, 1, SceneLinkKind.CALL)),
+                notes = listOf(SceneNote(0, "note")),
+            ),
+        )
         canvas.remap { it }
         assertEquals(setOf(0, 1), canvas.scene.roles.keys)
         assertTrue(canvas.scene.links.isEmpty() && canvas.scene.notes.isEmpty())
@@ -216,7 +352,16 @@ class FlowChartChatTest : BasePlatformTestCase() {
         applyChartChatAction(graph, canvas, 1, "add_chart_nodes", 1, listOf(0), restore::checkpoint)
         assertFalse(restore.available)
         restore.begin()
-        assertThrows(ToolInputException::class.java) { applyChartScene(graph, canvas, 1, 1, ChartScene(nodes = listOf(SceneNode(99, SceneRole.FOCUS))), beforeChange = restore::checkpoint) }
+        assertThrows(ToolInputException::class.java) {
+            applyChartScene(
+                graph,
+                canvas,
+                1,
+                1,
+                ChartScene(nodes = listOf(SceneNode(99, SceneRole.FOCUS))),
+                beforeChange = restore::checkpoint,
+            )
+        }
         assertFalse(restore.available)
         val before = canvas.board
         applyChartChatAction(graph, canvas, 1, "add_chart_nodes", 1, listOf(9), restore::checkpoint)
@@ -233,14 +378,35 @@ class FlowChartChatTest : BasePlatformTestCase() {
     }
 
     fun `test trace path finds shortest static paths and reverse hints`() {
-        val graph = CallGraph((0..7).map { CallGraphNode(it, "f$it", "Example", "Example.kt:$it", 0, true) },
-            setOf(CallGraphEdge(0, 1), CallGraphEdge(1, 2), CallGraphEdge(0, 3), CallGraphEdge(3, 2), CallGraphEdge(0, 4),
-                CallGraphEdge(4, 5), CallGraphEdge(5, 2), CallGraphEdge(6, 0), CallGraphEdge(2, 0, RelationKind.REFERENCE),
-                CallGraphEdge(1, 1)), false)
-        fun trace(from: Int, to: Int, paths: Int = 3, depth: Int = 8) =
-            JsonParser.parseString(chartTracePath(graph, 1, 1, from, to, paths, depth, mapOf(0 to 1))).asJsonObject
-        fun ids(json: com.google.gson.JsonObject) = json["paths"].asJsonArray.map { path ->
-            path.asJsonObject["nodes"].asJsonArray.map { it.asJsonObject["node_id"].asInt } }
+        val graph =
+            CallGraph(
+                (0..7).map { CallGraphNode(it, "f$it", "Example", "Example.kt:$it", 0, true) },
+                setOf(
+                    CallGraphEdge(0, 1),
+                    CallGraphEdge(1, 2),
+                    CallGraphEdge(0, 3),
+                    CallGraphEdge(3, 2),
+                    CallGraphEdge(0, 4),
+                    CallGraphEdge(4, 5),
+                    CallGraphEdge(5, 2),
+                    CallGraphEdge(6, 0),
+                    CallGraphEdge(2, 0, RelationKind.REFERENCE),
+                    CallGraphEdge(1, 1),
+                ),
+                false,
+            )
+
+        fun trace(
+            from: Int,
+            to: Int,
+            paths: Int = 3,
+            depth: Int = 8,
+        ) = JsonParser.parseString(chartTracePath(graph, 1, 1, from, to, paths, depth, mapOf(0 to 1))).asJsonObject
+
+        fun ids(json: com.google.gson.JsonObject) =
+            json["paths"].asJsonArray.map { path ->
+                path.asJsonObject["nodes"].asJsonArray.map { it.asJsonObject["node_id"].asInt }
+            }
         assertEquals(listOf(listOf(0, 1, 2), listOf(0, 3, 2), listOf(0, 4, 5, 2)), ids(trace(0, 2)))
         assertEquals(listOf(listOf(0, 1, 2), listOf(0, 3, 2)), ids(trace(0, 2, paths = 2)))
         assertEquals(2, ids(trace(0, 2, depth = 2)).size)
@@ -256,11 +422,31 @@ class FlowChartChatTest : BasePlatformTestCase() {
     }
 
     fun `test reachability reports entry points callers and rule effects`() {
-        val graph = CallGraph((0..6).map { CallGraphNode(it, "f$it", "Example", "Example.kt:$it", 0, it != 5) },
-            setOf(CallGraphEdge(0, 1), CallGraphEdge(1, 2), CallGraphEdge(3, 2), CallGraphEdge(4, 3), CallGraphEdge(5, 2),
-                CallGraphEdge(2, 6)), false)
-        val json = JsonParser.parseString(chartReachability(graph, 1, 1, 2, { it == 0 || it == 4 },
-            { if (it == 2) setOf("storage") to setOf("storage", "network") else null })).asJsonObject
+        val graph =
+            CallGraph(
+                (0..6).map { CallGraphNode(it, "f$it", "Example", "Example.kt:$it", 0, it != 5) },
+                setOf(
+                    CallGraphEdge(0, 1),
+                    CallGraphEdge(1, 2),
+                    CallGraphEdge(3, 2),
+                    CallGraphEdge(4, 3),
+                    CallGraphEdge(5, 2),
+                    CallGraphEdge(2, 6),
+                ),
+                false,
+            )
+        val json =
+            JsonParser
+                .parseString(
+                    chartReachability(
+                        graph,
+                        1,
+                        1,
+                        2,
+                        { it == 0 || it == 4 },
+                        { if (it == 2) setOf("storage") to setOf("storage", "network") else null },
+                    ),
+                ).asJsonObject
         assertEquals(2, json["direct_callers"].asInt)
         assertEquals(1, json["direct_callees"].asInt)
         assertEquals(4, json["transitive_callers"].asInt)
@@ -277,18 +463,35 @@ class FlowChartChatTest : BasePlatformTestCase() {
         assertThrows(ToolInputException::class.java) { chartReachability(graph, 1, 1, 5, null, null) }
     }
 
-    private fun beat(caption: String, vararg nodes: Int, links: List<SceneLink> = emptyList()) =
-        StoryBeat(caption, ChartScene(caption, nodes.map { SceneNode(it, SceneRole.FOCUS, "$it") }, links, dimOthers = true))
+    private fun beat(
+        caption: String,
+        vararg nodes: Int,
+        links: List<SceneLink> = emptyList(),
+    ) = StoryBeat(caption, ChartScene(caption, nodes.map { SceneNode(it, SceneRole.FOCUS, "$it") }, links, dimOthers = true))
 
     fun `test story validates every beat and one bad beat rejects the whole story`() {
         val canvas = canvas()
         applyChartScene(graph, canvas, 1, 1, ChartScene(nodes = listOf(SceneNode(0, SceneRole.SOURCE))))
         val before = canvas.saveState()
         var checkpoints = 0
-        for (beats in listOf(listOf(beat("only", 0)), List(9) { beat("many", 0) },
-            listOf(beat("ok", 0), beat("unknown", 99)), listOf(beat("ok", 0), beat("unbacked", 0, links = listOf(SceneLink(0, 2, SceneLinkKind.CALL)))))) {
-            val error = org.junit.Assert.assertThrows(ToolInputException::class.java) { presentChartStory(graph, canvas, 1, 1, "Tour", beats) { checkpoints++ } }
-            if (beats.size == 2) assertTrue(error.message!!, error.message!!.startsWith("beats[1].scene: ") && error.message!!.contains("No beat was shown"))
+        for (beats in listOf(
+            listOf(beat("only", 0)),
+            List(9) { beat("many", 0) },
+            listOf(beat("ok", 0), beat("unknown", 99)),
+            listOf(beat("ok", 0), beat("unbacked", 0, links = listOf(SceneLink(0, 2, SceneLinkKind.CALL)))),
+        )) {
+            val error =
+                org.junit.Assert.assertThrows(ToolInputException::class.java) {
+                    presentChartStory(graph, canvas, 1, 1, "Tour", beats) { checkpoints++ }
+                }
+            if (beats.size ==
+                2
+            ) {
+                assertTrue(
+                    error.message!!,
+                    error.message!!.startsWith("beats[1].scene: ") && error.message!!.contains("No beat was shown"),
+                )
+            }
         }
         assertThrows(ToolInputException::class.java) { presentChartStory(graph, canvas, 2, 1, "Tour", listOf(beat("a", 0), beat("b", 1))) }
         assertEquals(0, checkpoints)
@@ -303,8 +506,18 @@ class FlowChartChatTest : BasePlatformTestCase() {
         assertNull(canvas.chart!!.step(1))
         var changes = 0
         canvas.onStoryChange = { changes++ }
-        val result = JsonParser.parseString(presentChartStory(graph, canvas, 1, 1, "Request path",
-            listOf(beat("Entry", 0), beat("Load", 1, links = listOf(SceneLink(0, 1, SceneLinkKind.CALL))), beat("Store", 2)))).asJsonObject
+        val result =
+            JsonParser
+                .parseString(
+                    presentChartStory(
+                        graph,
+                        canvas,
+                        1,
+                        1,
+                        "Request path",
+                        listOf(beat("Entry", 0), beat("Load", 1, links = listOf(SceneLink(0, 1, SceneLinkKind.CALL))), beat("Store", 2)),
+                    ),
+                ).asJsonObject
         assertEquals(3, result["beats_total"].asInt)
         assertEquals(1, changes)
         assertEquals(0, canvas.story!!.index)
@@ -315,11 +528,21 @@ class FlowChartChatTest : BasePlatformTestCase() {
         assertEquals(2, changes)
         assertEquals("Load", canvas.scene.title)
         assertEquals(setOf(1, 0), canvas.scene.roles.keys)
-        assertEquals(SceneRole.CONTEXT, canvas.scene.roles.getValue(0).role)
+        assertEquals(
+            SceneRole.CONTEXT,
+            canvas.scene.roles
+                .getValue(0)
+                .role,
+        )
         assertNotNull(canvas.chart!!.step(1))
         assertEquals(1, canvas.selectedNode)
         // Page Down steps only while a story is open.
-        val pageDown = canvas.actionMap[canvas.getInputMap(javax.swing.JComponent.WHEN_FOCUSED)[javax.swing.KeyStroke.getKeyStroke("PAGE_DOWN")]]
+        val pageDown =
+            canvas.actionMap[
+                canvas.getInputMap(
+                    javax.swing.JComponent.WHEN_FOCUSED,
+                )[javax.swing.KeyStroke.getKeyStroke("PAGE_DOWN")],
+            ]
         assertTrue(pageDown.isEnabled)
         pageDown.actionPerformed(null)
         assertEquals(2, canvas.story!!.index)
@@ -333,7 +556,13 @@ class FlowChartChatTest : BasePlatformTestCase() {
         assertEquals(listOf("Entry", "Load", "Store"), story["captions"].asJsonArray.map { it.asString })
         canvas.size = canvas.preferredSize
         val image = java.awt.image.BufferedImage(canvas.width, canvas.height, java.awt.image.BufferedImage.TYPE_INT_ARGB)
-        image.createGraphics().let { g -> try { canvas.paint(g) } finally { g.dispose() } }
+        image.createGraphics().let { g ->
+            try {
+                canvas.paint(g)
+            } finally {
+                g.dispose()
+            }
+        }
         canvas.closeStory()
         assertNull(canvas.story)
         assertFalse(pageDown.isEnabled)
@@ -343,10 +572,18 @@ class FlowChartChatTest : BasePlatformTestCase() {
 
     fun `test story closes on show scene clear scene rebuild and clear and undo restores the pre-story chart`() {
         val canvas = canvas()
-        fun present(checkpoint: () -> Unit = {}) = presentChartStory(graph, canvas, 1, 1, "Tour", listOf(beat("a", 0), beat("b", 1), beat("c", 2)), beforeChange = checkpoint)
+
+        fun present(
+            checkpoint: () -> Unit = {
+            },
+        ) = presentChartStory(graph, canvas, 1, 1, "Tour", listOf(beat("a", 0), beat("b", 1), beat("c", 2)), beforeChange = checkpoint)
         present()
-        assertTrue(JsonParser.parseString(applyChartScene(graph, canvas, 1, 1, ChartScene(nodes = listOf(SceneNode(1, SceneRole.FOCUS)))))
-            .asJsonObject["closed_story"].asBoolean)
+        assertTrue(
+            JsonParser
+                .parseString(applyChartScene(graph, canvas, 1, 1, ChartScene(nodes = listOf(SceneNode(1, SceneRole.FOCUS)))))
+                .asJsonObject["closed_story"]
+                .asBoolean,
+        )
         assertNull(canvas.story)
         present()
         clearChartScene(canvas, 1, 1)
@@ -438,20 +675,56 @@ class FlowChartChatTest : BasePlatformTestCase() {
     fun `test groups validate their functions count toward the cap and are reported in state`() {
         val canvas = canvas()
         assertThrows(ToolInputException::class.java) {
-            applyChartScene(graph, canvas, 1, 1, ChartScene(nodes = listOf(SceneNode(0, SceneRole.FOCUS)), groups = listOf(SceneGroup("Load", listOf(1, 99)))))
+            applyChartScene(
+                graph,
+                canvas,
+                1,
+                1,
+                ChartScene(nodes = listOf(SceneNode(0, SceneRole.FOCUS)), groups = listOf(SceneGroup("Load", listOf(1, 99)))),
+            )
         }
         val big = CallGraph((0..40).map { CallGraphNode(it, "f$it", "Example", "Example.kt:$it", 0, true) }, emptySet(), false)
-        val capped = org.junit.Assert.assertThrows(ToolInputException::class.java) {
-            applyChartScene(big, canvas, 1, 1, ChartScene(nodes = (0..20).map { SceneNode(it, SceneRole.CONTEXT) },
-                groups = listOf(SceneGroup("Rest", (21..30).toList()))))
-        }
+        val capped =
+            org.junit.Assert.assertThrows(ToolInputException::class.java) {
+                applyChartScene(
+                    big,
+                    canvas,
+                    1,
+                    1,
+                    ChartScene(
+                        nodes = (0..20).map { SceneNode(it, SceneRole.CONTEXT) },
+                        groups = listOf(SceneGroup("Rest", (21..30).toList())),
+                    ),
+                )
+            }
         assertTrue(capped.message!!, capped.message!!.contains("group"))
         assertTrue(canvas.board.starts.isEmpty())
-        val result = JsonParser.parseString(applyChartScene(graph, canvas, 1, 1, ChartScene(nodes = listOf(SceneNode(0, SceneRole.FOCUS)),
-            groups = listOf(SceneGroup("Intake", listOf(0, 1), SceneGroupKind.STAGE), SceneGroup("Store", listOf(2)))))).asJsonObject
+        val result =
+            JsonParser
+                .parseString(
+                    applyChartScene(
+                        graph,
+                        canvas,
+                        1,
+                        1,
+                        ChartScene(
+                            nodes = listOf(SceneNode(0, SceneRole.FOCUS)),
+                            groups = listOf(SceneGroup("Intake", listOf(0, 1), SceneGroupKind.STAGE), SceneGroup("Store", listOf(2))),
+                        ),
+                    ),
+                ).asJsonObject
         assertEquals(listOf(1, 2), result["implicit_context_nodes"].asJsonArray.map { it.asInt })
         assertEquals(2, result["applied"].asJsonObject["groups"].asInt)
-        val groups = JsonParser.parseString(chartChatState(1, graph, canvas, 0)).asJsonObject["scene"].asJsonObject["groups"].asJsonArray.map { it.asJsonObject }
+        val groups =
+            JsonParser
+                .parseString(
+                    chartChatState(1, graph, canvas, 0),
+                ).asJsonObject["scene"]
+                .asJsonObject["groups"]
+                .asJsonArray
+                .map {
+                    it.asJsonObject
+                }
         assertEquals(listOf("Intake", "Store"), groups.map { it["label"].asString })
         assertEquals("stage", groups[0]["kind"].asString)
         assertFalse(groups[1].has("kind"))
@@ -463,36 +736,108 @@ class FlowChartChatTest : BasePlatformTestCase() {
     fun `test database and network externals are grounded in rule effects when they are known`() {
         val canvas = canvas()
         val effects = mapOf(1 to setOf("storage"), 2 to setOf("network", "throws"))
-        fun scene(kind: ExternalKind, vararg nodes: Int) = ChartScene(nodes = listOf(SceneNode(0, SceneRole.FOCUS)),
-            externals = listOf(SceneExternal("ext", kind, "System", nodes.map { ExternalLink(it, ExternalDirection.OUT) })))
-        val rejected = org.junit.Assert.assertThrows(ToolInputException::class.java) {
-            applyChartScene(graph, canvas, 1, 1, scene(ExternalKind.DATABASE, 1, 2), effects = { effects[it].orEmpty() })
-        }
-        assertTrue(rejected.message!!, rejected.message!!.contains("function 2") && rejected.message!!.contains("storage") &&
-            rejected.message!!.contains("suggest_externals"))
+
+        fun scene(
+            kind: ExternalKind,
+            vararg nodes: Int,
+        ) = ChartScene(
+            nodes = listOf(SceneNode(0, SceneRole.FOCUS)),
+            externals = listOf(SceneExternal("ext", kind, "System", nodes.map { ExternalLink(it, ExternalDirection.OUT) })),
+        )
+        val rejected =
+            org.junit.Assert.assertThrows(ToolInputException::class.java) {
+                applyChartScene(graph, canvas, 1, 1, scene(ExternalKind.DATABASE, 1, 2), effects = { effects[it].orEmpty() })
+            }
+        assertTrue(
+            rejected.message!!,
+            rejected.message!!.contains("function 2") &&
+                rejected.message!!.contains("storage") &&
+                rejected.message!!.contains("suggest_externals"),
+        )
         assertTrue(canvas.board.starts.isEmpty())
         assertThrows(ToolInputException::class.java) {
             applyChartScene(graph, canvas, 1, 1, scene(ExternalKind.NETWORK, 1), effects = { effects[it].orEmpty() })
         }
-        fun evidence(json: String) = JsonParser.parseString(json).asJsonObject["externals"].asJsonArray.single().asJsonObject["evidence"].asString
-        assertEquals(EXTERNAL_VERIFIED, evidence(applyChartScene(graph, canvas, 1, 1, scene(ExternalKind.DATABASE, 1), effects = { effects[it].orEmpty() })))
-        assertTrue(canvas.scene.externals.single().verified)
+
+        fun evidence(json: String) =
+            JsonParser
+                .parseString(json)
+                .asJsonObject["externals"]
+                .asJsonArray
+                .single()
+                .asJsonObject["evidence"]
+                .asString
+        assertEquals(
+            EXTERNAL_VERIFIED,
+            evidence(
+                applyChartScene(graph, canvas, 1, 1, scene(ExternalKind.DATABASE, 1), effects = {
+                    effects[it].orEmpty()
+                }),
+            ),
+        )
+        assertTrue(
+            canvas.scene.externals
+                .single()
+                .verified,
+        )
         assertEquals(setOf(0, 1), canvas.scene.roles.keys)
         // Unknown effects: accepted and marked as an explanation; other kinds are always explanations.
         assertEquals(EXTERNAL_UNVERIFIED, evidence(applyChartScene(graph, canvas, 1, 1, scene(ExternalKind.DATABASE, 2))))
-        assertEquals(EXTERNAL_UNVERIFIED, evidence(applyChartScene(graph, canvas, 1, 1, scene(ExternalKind.DATABASE, 2), effects = { null })))
-        assertEquals(EXTERNAL_UNVERIFIED, evidence(applyChartScene(graph, canvas, 1, 1, scene(ExternalKind.QUEUE, 2), effects = { effects[it].orEmpty() })))
-        val state = JsonParser.parseString(chartChatState(1, graph, canvas, 0)).asJsonObject["scene"].asJsonObject["externals"].asJsonArray.single().asJsonObject
+        assertEquals(
+            EXTERNAL_UNVERIFIED,
+            evidence(applyChartScene(graph, canvas, 1, 1, scene(ExternalKind.DATABASE, 2), effects = { null })),
+        )
+        assertEquals(
+            EXTERNAL_UNVERIFIED,
+            evidence(
+                applyChartScene(graph, canvas, 1, 1, scene(ExternalKind.QUEUE, 2), effects = {
+                    effects[it].orEmpty()
+                }),
+            ),
+        )
+        val state =
+            JsonParser
+                .parseString(
+                    chartChatState(1, graph, canvas, 0),
+                ).asJsonObject["scene"]
+                .asJsonObject["externals"]
+                .asJsonArray
+                .single()
+                .asJsonObject
         assertEquals("queue", state["kind"].asString)
         assertEquals(EXTERNAL_UNVERIFIED, state["evidence"].asString)
-        assertEquals("out", state["connected"].asJsonArray.single().asJsonObject["direction"].asString)
+        assertEquals(
+            "out",
+            state["connected"]
+                .asJsonArray
+                .single()
+                .asJsonObject["direction"]
+                .asString,
+        )
     }
 
     fun `test suggest externals reports effects imports and the callees that carry reached effects`() {
-        val effects = mapOf(0 to RuleEffects(emptySet(), setOf("storage")), 1 to RuleEffects(emptySet(), setOf("storage")),
-            2 to RuleEffects(setOf("storage", "throws"), setOf("storage"), mapOf("storage" to listOf("java.sql.Connection"))))
-        val json = JsonParser.parseString(chartExternalEffects(graph, 1, 1, listOf(0, 2, 5), { if (it == 5) null else effects[it] ?: RuleEffects(emptySet(), emptySet()) }))
-            .asJsonObject["nodes"].asJsonArray.map { it.asJsonObject }
+        val effects =
+            mapOf(
+                0 to RuleEffects(emptySet(), setOf("storage")),
+                1 to RuleEffects(emptySet(), setOf("storage")),
+                2 to RuleEffects(setOf("storage", "throws"), setOf("storage"), mapOf("storage" to listOf("java.sql.Connection"))),
+            )
+        val json =
+            JsonParser
+                .parseString(
+                    chartExternalEffects(graph, 1, 1, listOf(0, 2, 5), {
+                        if (it ==
+                            5
+                        ) {
+                            null
+                        } else {
+                            effects[it] ?: RuleEffects(emptySet(), emptySet())
+                        }
+                    }),
+                ).asJsonObject["nodes"]
+                .asJsonArray
+                .map { it.asJsonObject }
         val storage = json[0]["effects"].asJsonObject["storage"].asJsonObject
         assertTrue(storage["present"].asBoolean)
         assertFalse(storage["own"].asBoolean)
@@ -501,7 +846,13 @@ class FlowChartChatTest : BasePlatformTestCase() {
         assertEquals(listOf("java.sql.Connection"), own["storage"].asJsonObject["imports"].asJsonArray.map { it.asString })
         assertTrue(own["throws"].asBoolean)
         assertFalse(own["network"].asJsonObject["present"].asBoolean)
-        assertTrue(json[1]["grounds_externals"].asJsonArray.single().asString.startsWith("database"))
+        assertTrue(
+            json[1]["grounds_externals"]
+                .asJsonArray
+                .single()
+                .asString
+                .startsWith("database"),
+        )
         assertTrue(json[2]["effects"].asString.startsWith("unavailable"))
         assertThrows(ToolInputException::class.java) { chartExternalEffects(graph, 1, 1, listOf(99), { null }) }
     }
@@ -512,37 +863,71 @@ class FlowChartChatTest : BasePlatformTestCase() {
         val scene = ChartScene(nodes = listOf(SceneNode(2, SceneRole.SINK)), snippets = listOf(SceneSnippet(2, 11, 12, "the write")))
         assertThrows(ToolInputException::class.java) { applyChartScene(graph, canvas, 1, 1, scene) }
         for (range in listOf(9 to 10, 12 to 14)) {
-            val error = org.junit.Assert.assertThrows(ToolInputException::class.java) {
-                captureSnippets(scene.copy(snippets = listOf(SceneSnippet(2, range.first, range.second)))) { declaration }
-            }
+            val error =
+                org.junit.Assert.assertThrows(ToolInputException::class.java) {
+                    captureSnippets(scene.copy(snippets = listOf(SceneSnippet(2, range.first, range.second)))) { declaration }
+                }
             assertTrue(error.message!!, error.message!!.contains("src/Example.kt:10-13"))
         }
         assertThrows(ToolInputException::class.java) { captureSnippets(scene) { null } }
         val captured = captureSnippets(scene) { declaration }
         assertEquals(listOf("    if (ready)", "        save()"), captured.snippets.single().lines)
         assertEquals("src/Example.kt", captured.snippets.single().path)
-        val result = JsonParser.parseString(applyChartScene(graph, canvas, 1, 1, captured)).asJsonObject["snippets"].asJsonArray.single().asJsonObject
+        val result =
+            JsonParser
+                .parseString(
+                    applyChartScene(graph, canvas, 1, 1, captured),
+                ).asJsonObject["snippets"]
+                .asJsonArray
+                .single()
+                .asJsonObject
         assertEquals("    if (ready)\n        save()", result["text"].asString)
         assertEquals(64, result["content_hash"].asString.length)
-        val state = JsonParser.parseString(chartChatState(1, graph, canvas, 0)).asJsonObject["scene"].asJsonObject["snippets"].asJsonArray.single().asJsonObject
+        val state =
+            JsonParser
+                .parseString(
+                    chartChatState(1, graph, canvas, 0),
+                ).asJsonObject["scene"]
+                .asJsonObject["snippets"]
+                .asJsonArray
+                .single()
+                .asJsonObject
         assertEquals(11, state["start_line"].asInt)
         assertTrue(state["visible"].asBoolean)
 
-        val grouped = StoryBeat("Stages", ChartScene(nodes = listOf(SceneNode(0, SceneRole.FOCUS)), groups = listOf(SceneGroup("All", listOf(0, 1)))))
-        val stored = StoryBeat("Store", captured.copy(externals = listOf(SceneExternal("db", ExternalKind.DATABASE, "DB", listOf(ExternalLink(2, ExternalDirection.OUT))))))
-        val error = org.junit.Assert.assertThrows(ToolInputException::class.java) {
-            presentChartStory(graph, canvas, 1, 1, "Tour", listOf(grouped, stored), effects = { emptySet() })
-        }
+        val grouped =
+            StoryBeat("Stages", ChartScene(nodes = listOf(SceneNode(0, SceneRole.FOCUS)), groups = listOf(SceneGroup("All", listOf(0, 1)))))
+        val stored =
+            StoryBeat(
+                "Store",
+                captured.copy(
+                    externals = listOf(SceneExternal("db", ExternalKind.DATABASE, "DB", listOf(ExternalLink(2, ExternalDirection.OUT)))),
+                ),
+            )
+        val error =
+            org.junit.Assert.assertThrows(ToolInputException::class.java) {
+                presentChartStory(graph, canvas, 1, 1, "Tour", listOf(grouped, stored), effects = { emptySet() })
+            }
         assertTrue(error.message!!, error.message!!.startsWith("beats[1].scene: externals[0]"))
         assertNull(canvas.story)
         presentChartStory(graph, canvas, 1, 1, "Tour", listOf(grouped, stored), effects = { if (it == 2) setOf("storage") else emptySet() })
         assertEquals(1, canvas.scene.groups.size)
         assertTrue(canvas.stepStory(1))
-        assertTrue(canvas.scene.externals.single().verified)
+        assertTrue(
+            canvas.scene.externals
+                .single()
+                .verified,
+        )
         assertEquals(1, canvas.scene.snippets.size)
         canvas.size = canvas.preferredSize
         val image = java.awt.image.BufferedImage(canvas.width, canvas.height, java.awt.image.BufferedImage.TYPE_INT_ARGB)
-        image.createGraphics().let { g -> try { canvas.paint(g) } finally { g.dispose() } }
+        image.createGraphics().let { g ->
+            try {
+                canvas.paint(g)
+            } finally {
+                g.dispose()
+            }
+        }
     }
 
     fun `test collapse calls and callers update board and report removed node ids`() {
@@ -580,24 +965,28 @@ class FlowChartChatTest : BasePlatformTestCase() {
         canvas.add(FlowStart(0))
         assertEquals(1, canvas.board.starts.size)
 
-        val scene = ChartScene(
-            title = "Pipeline",
-            nodes = listOf(
-                SceneNode(0, SceneRole.TRANSFORM, "1"),
-                SceneNode(1, SceneRole.DECISION, "2"),
-                SceneNode(2, SceneRole.ORCHESTRATOR, "3"),
-            ),
-            links = listOf(
-                SceneLink(0, 1, SceneLinkKind.CALL, label = "step1", payload = "req"),
-                SceneLink(1, 2, SceneLinkKind.CALL, label = "step2", payload = "decision_res"),
-            ),
-            columns = listOf(
-                SceneColumn(0, "Input Stage", "Entry point"),
-                SceneColumn(2, "Output Stage", "Sink point"),
-            ),
-            resetBoard = true,
-            camera = SceneCamera.FIT_SCENE,
-        )
+        val scene =
+            ChartScene(
+                title = "Pipeline",
+                nodes =
+                    listOf(
+                        SceneNode(0, SceneRole.TRANSFORM, "1"),
+                        SceneNode(1, SceneRole.DECISION, "2"),
+                        SceneNode(2, SceneRole.ORCHESTRATOR, "3"),
+                    ),
+                links =
+                    listOf(
+                        SceneLink(0, 1, SceneLinkKind.CALL, label = "step1", payload = "req"),
+                        SceneLink(1, 2, SceneLinkKind.CALL, label = "step2", payload = "decision_res"),
+                    ),
+                columns =
+                    listOf(
+                        SceneColumn(0, "Input Stage", "Entry point"),
+                        SceneColumn(2, "Output Stage", "Sink point"),
+                    ),
+                resetBoard = true,
+                camera = SceneCamera.FIT_SCENE,
+            )
 
         val appliedJson = JsonParser.parseString(applyChartScene(graph, canvas, 1, 1, scene)).asJsonObject
         assertTrue(appliedJson["ok"].asBoolean)
@@ -640,7 +1029,7 @@ class FlowChartChatTest : BasePlatformTestCase() {
         assertEquals(0, canvas.story!!.index)
         assertNull(openChartBeat(canvas, 1, 1, 2, firstStoryId))
         assertEquals(1, canvas.story!!.index)
-        assertEquals( firstStoryId, canvas.story!!.id)
+        assertEquals(firstStoryId, canvas.story!!.id)
         assertEquals(setOf(1), canvas.scene.roles.keys)
 
         // Presenting a replacement story in the same graph revision invalidates beat references from the first story.
@@ -669,9 +1058,30 @@ class FlowChartChatTest : BasePlatformTestCase() {
     fun `test find nodes with semantic filters`() {
         val semantics: (Int) -> NodeSemanticInfo? = { id ->
             when (id) {
-                0 -> NodeSemanticInfo(summaryLabel = "HTTP Controller", summaryDescription = "Handles incoming web orders", role = "source", ownEffects = setOf("network"), entryPoint = true)
-                1 -> NodeSemanticInfo(summaryLabel = "Order Validator", summaryDescription = "Validates inventory and price", role = "decision", reachedEffects = setOf("storage"), entryPoint = false)
-                2 -> NodeSemanticInfo(summaryLabel = "Database Writer", summaryDescription = "Persists order records", role = "sink", ownEffects = setOf("storage", "throws"), entryPoint = false)
+                0 ->
+                    NodeSemanticInfo(
+                        summaryLabel = "HTTP Controller",
+                        summaryDescription = "Handles incoming web orders",
+                        role = "source",
+                        ownEffects = setOf("network"),
+                        entryPoint = true,
+                    )
+                1 ->
+                    NodeSemanticInfo(
+                        summaryLabel = "Order Validator",
+                        summaryDescription = "Validates inventory and price",
+                        role = "decision",
+                        reachedEffects = setOf("storage"),
+                        entryPoint = false,
+                    )
+                2 ->
+                    NodeSemanticInfo(
+                        summaryLabel = "Database Writer",
+                        summaryDescription = "Persists order records",
+                        role = "sink",
+                        ownEffects = setOf("storage", "throws"),
+                        entryPoint = false,
+                    )
                 else -> null
             }
         }
@@ -711,15 +1121,28 @@ class FlowChartChatTest : BasePlatformTestCase() {
         val graphWithInherits = graph.copy(edges = graph.edges + CallGraphEdge(0, 3, RelationKind.INHERITS))
 
         val semantics: (Int) -> NodeSemanticInfo? = { id ->
-            if (id == 0) NodeSemanticInfo("Root Handler", "Root description", "orchestrator", ownEffects = setOf("network"), entryPoint = true) else null
+            if (id ==
+                0
+            ) {
+                NodeSemanticInfo("Root Handler", "Root description", "orchestrator", ownEffects = setOf("network"), entryPoint = true)
+            } else {
+                null
+            }
         }
 
-        val json = JsonParser.parseString(chartFunctionOutline(
-            graphWithInherits, 1, 1, listOf(0),
-            callSites = callSites,
-            regions = listOf(region),
-            semantics = semantics
-        )).asJsonObject
+        val json =
+            JsonParser
+                .parseString(
+                    chartFunctionOutline(
+                        graphWithInherits,
+                        1,
+                        1,
+                        listOf(0),
+                        callSites = callSites,
+                        regions = listOf(region),
+                        semantics = semantics,
+                    ),
+                ).asJsonObject
 
         val fn = json["functions"].asJsonArray[0].asJsonObject
         assertEquals(0, fn["node_id"].asInt)
@@ -760,13 +1183,15 @@ class FlowChartChatTest : BasePlatformTestCase() {
     }
 
     fun `test flow catalog returns flows with spine nodes and reached effects and entry points`() {
-        val flows = listOf(
-            CatalogFlow("flow-order", "Process Order", "Order processing pipeline", 0, listOf(0, 1, 2)),
-            CatalogFlow("flow-audit", "Audit Log", "Auditing flow", 1, listOf(1, 2)),
-        )
-        val entryPoints = listOf(
-            MapEntryPoint(0, "Order API", "HTTP", "OrderController.kt"),
-        )
+        val flows =
+            listOf(
+                CatalogFlow("flow-order", "Process Order", "Order processing pipeline", 0, listOf(0, 1, 2)),
+                CatalogFlow("flow-audit", "Audit Log", "Auditing flow", 1, listOf(1, 2)),
+            )
+        val entryPoints =
+            listOf(
+                MapEntryPoint(0, "Order API", "HTTP", "OrderController.kt"),
+            )
         val semantics: (Int) -> NodeSemanticInfo? = { id ->
             when (id) {
                 0 -> NodeSemanticInfo("Order Entry", "Entry", "source", ownEffects = setOf("network"), entryPoint = true)
@@ -776,10 +1201,20 @@ class FlowChartChatTest : BasePlatformTestCase() {
             }
         }
 
-        val json = JsonParser.parseString(chartFlowCatalog(
-            graph, 1, 1, query = null, offset = 0,
-            flows = flows, entryPoints = entryPoints, semantics = semantics
-        )).asJsonObject
+        val json =
+            JsonParser
+                .parseString(
+                    chartFlowCatalog(
+                        graph,
+                        1,
+                        1,
+                        query = null,
+                        offset = 0,
+                        flows = flows,
+                        entryPoints = entryPoints,
+                        semantics = semantics,
+                    ),
+                ).asJsonObject
 
         assertEquals(2, json["flows_total"].asInt)
         val catalogFlows = json["flows"].asJsonArray
@@ -803,10 +1238,20 @@ class FlowChartChatTest : BasePlatformTestCase() {
         assertEquals("Order API", epList[0].asJsonObject["title"].asString)
         assertEquals("HTTP", epList[0].asJsonObject["kind"].asString)
 
-        val filtered = JsonParser.parseString(chartFlowCatalog(
-            graph, 1, 1, query = "audit", offset = 0,
-            flows = flows, entryPoints = entryPoints, semantics = semantics
-        )).asJsonObject
+        val filtered =
+            JsonParser
+                .parseString(
+                    chartFlowCatalog(
+                        graph,
+                        1,
+                        1,
+                        query = "audit",
+                        offset = 0,
+                        flows = flows,
+                        entryPoints = entryPoints,
+                        semantics = semantics,
+                    ),
+                ).asJsonObject
         assertEquals(1, filtered["flows_total"].asInt)
         assertEquals("flow-audit", filtered["flows"].asJsonArray[0].asJsonObject["id"].asString)
 

@@ -15,16 +15,20 @@ import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummariesMode
 import dev.insight.review.SummaryKind
 import dev.insight.review.buildSummaryTree
-import java.awt.Component
-import java.awt.Container
 import dev.insight.review.ui.CanvasState
 import dev.insight.review.ui.NoteCanvas
 import dev.insight.review.ui.SummariesCard
 import dev.insight.review.ui.SummaryCanvasActions
+import java.awt.Component
+import java.awt.Container
 
 class SummaryNavigationTest : BasePlatformTestCase() {
-    private fun file(path: String, status: String = "modified", before: String? = "old\n", after: String? = "new\n") =
-        ReviewFile(path, "/repo/$path", null, status, "@@ -1 +1 @@\n-old\n+new\n", path, before, after, "base revision", "target revision")
+    private fun file(
+        path: String,
+        status: String = "modified",
+        before: String? = "old\n",
+        after: String? = "new\n",
+    ) = ReviewFile(path, "/repo/$path", null, status, "@@ -1 +1 @@\n-old\n+new\n", path, before, after, "base revision", "target revision")
 
     // Tree renders claim occurrences; its branch and diff interactions are covered by SummaryTreeViewTest.
     fun testAllSummaryLayoutsOpenWholeFilesAndDirectoryChangesWithinTheTreeScope() {
@@ -35,33 +39,52 @@ class SummaryNavigationTest : BasePlatformTestCase() {
         for (mode in ReviewSummariesMode.entries.filter { it != ReviewSummariesMode.DIFF && it != ReviewSummariesMode.TREE }) {
             val opened = mutableListOf<PatchSource>()
             val directories = mutableListOf<List<PatchSource>>()
-            val canvas = NoteCanvas({}, {}, summaryActions = SummaryCanvasActions(openWholeFile = { opened += it }, openDirectoryDiff = { directories += it }))
-                .apply {
-                    setSize(1600, 900); summariesView.mode = mode
+            val canvas =
+                NoteCanvas(
+                    {},
+                    {},
+                    summaryActions =
+                        SummaryCanvasActions(openWholeFile = { opened += it }, openDirectoryDiff = {
+                            directories +=
+                                it
+                        }),
+                ).apply {
+                    setSize(1600, 900)
+                    summariesView.mode = mode
                     if (mode == ReviewSummariesMode.EXPLORER) summariesView.browse(folder.identity, tree)
                 }
             try {
                 canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, running = false, canRun = false)))
+
                 fun named(name: String) = descendants(canvas).single { it.name == name } as Container
-                val fileHeader = named(when (mode) {
-                    ReviewSummariesMode.OUTLINE, ReviewSummariesMode.EXPLORER -> "summary-header:file:src/a.kt"
-                    ReviewSummariesMode.SPLIT -> "summary-tree:file:src/a.kt"
-                    else -> "file:src/a.kt"
-                })
+                val fileHeader =
+                    named(
+                        when (mode) {
+                            ReviewSummariesMode.OUTLINE, ReviewSummariesMode.EXPLORER -> "summary-header:file:src/a.kt"
+                            ReviewSummariesMode.SPLIT -> "summary-tree:file:src/a.kt"
+                            else -> "file:src/a.kt"
+                        },
+                    )
                 actions(fileHeader).single { it.text == "Open file" }.doClick()
                 assertEquals(listOf(files[0]), opened)
-                if (mode == ReviewSummariesMode.EXPLORER)
+                if (mode == ReviewSummariesMode.EXPLORER) {
                     (descendants(canvas).single { it.name == "summary-explorer-back" } as javax.swing.JButton).doClick()
-                val folderHeader = named(when (mode) {
-                    ReviewSummariesMode.OUTLINE, ReviewSummariesMode.EXPLORER -> "summary-header:${folder.identity}"
-                    ReviewSummariesMode.SPLIT -> "summary-tree:${folder.identity}"
-                    else -> "node:${folder.identity}"
-                })
+                }
+                val folderHeader =
+                    named(
+                        when (mode) {
+                            ReviewSummariesMode.OUTLINE, ReviewSummariesMode.EXPLORER -> "summary-header:${folder.identity}"
+                            ReviewSummariesMode.SPLIT -> "summary-tree:${folder.identity}"
+                            else -> "node:${folder.identity}"
+                        },
+                    )
                 actions(folderHeader).single { it.text == if (mode == ReviewSummariesMode.SPLIT) "Open diff" else "View diff" }.doClick()
                 assertEquals(folder.files, directories.single().map { it.path })
                 assertEquals(setOf("src/a.kt", "src/nested/b.kt"), directories.single().map { it.path }.toSet())
                 assertSame(files[0], directories.single().single { it.path == "src/a.kt" })
-            } finally { canvas.dispose() }
+            } finally {
+                canvas.dispose()
+            }
         }
     }
 
@@ -69,13 +92,19 @@ class SummaryNavigationTest : BasePlatformTestCase() {
         val unavailable = file("src/binary.bin", before = null, after = null)
         val tree = buildSummaryTree(listOf(unavailable))
         for (mode in ReviewSummariesMode.entries.filter { it != ReviewSummariesMode.DIFF && it != ReviewSummariesMode.TREE }) {
-            val canvas = NoteCanvas({}, {}, summaryActions = SummaryCanvasActions(openWholeFile = { fail("No full text") }, openDirectoryDiff = {}))
-                .apply { setSize(1600, 900); summariesView.mode = mode }
+            val canvas =
+                NoteCanvas({}, {}, summaryActions = SummaryCanvasActions(openWholeFile = { fail("No full text") }, openDirectoryDiff = {}))
+                    .apply {
+                        setSize(1600, 900)
+                        summariesView.mode = mode
+                    }
             try {
                 canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(ReviewSummaries(tree), false, false)))
                 assertTrue(actions(canvas).none { it.text == "Open file" })
                 assertTrue(actions(canvas).any { it.text == if (mode == ReviewSummariesMode.SPLIT) "Open diff" else "View diff" })
-            } finally { canvas.dispose() }
+            } finally {
+                canvas.dispose()
+            }
         }
     }
 
@@ -95,7 +124,8 @@ class SummaryNavigationTest : BasePlatformTestCase() {
     }
 
     fun testDirectoryDiffChainKeepsEverySnapshotAndSupportsUnavailableContent() {
-        val files = listOf(file("src/a.kt"), file("src/removed.kt", "deleted", after = ""), file("src/binary.bin", before = null, after = null))
+        val files =
+            listOf(file("src/a.kt"), file("src/removed.kt", "deleted", after = ""), file("src/binary.bin", before = null, after = null))
         val chain = createDirectoryDiffChain(project, files)
         val producers = chain.listSelection.list
         assertEquals(files.map { it.path }, producers.map { it.name })
@@ -132,11 +162,17 @@ class SummaryNavigationTest : BasePlatformTestCase() {
     }
 
     private fun links(container: Container) = descendants(container).filterIsInstance<ActionLink>()
+
     /** Entry actions: links in most views, the tree row's context menu in the split view. */
-    private fun actions(container: Container): List<javax.swing.AbstractButton> = links(container) +
-        (listOf(container) + descendants(container)).mapNotNull { (it as? javax.swing.JComponent)?.componentPopupMenu }.distinct()
-            .flatMap { it.components.filterIsInstance<javax.swing.JMenuItem>() }
-    private fun descendants(container: Container): List<Component> = container.components.flatMap {
-        listOf(it) + if (it is Container) descendants(it) else emptyList()
-    }
+    private fun actions(container: Container): List<javax.swing.AbstractButton> =
+        links(container) +
+            (listOf(container) + descendants(container))
+                .mapNotNull { (it as? javax.swing.JComponent)?.componentPopupMenu }
+                .distinct()
+                .flatMap { it.components.filterIsInstance<javax.swing.JMenuItem>() }
+
+    private fun descendants(container: Container): List<Component> =
+        container.components.flatMap {
+            listOf(it) + if (it is Container) descendants(it) else emptyList()
+        }
 }

@@ -15,20 +15,28 @@ import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.KeyStroke
 
+@Suppress("ktlint:standard:function-naming")
 class ChatFilePickerTest : BasePlatformTestCase() {
-    private fun controls(container: Container): List<Component> = container.components.flatMap {
-        listOf(it) + if (it is Container) controls(it) else emptyList()
-    }
+    private fun controls(container: Container): List<Component> =
+        container.components.flatMap {
+            listOf(it) + if (it is Container) controls(it) else emptyList()
+        }
 
-    private fun key(component: JComponent, stroke: String) {
+    private fun key(
+        component: JComponent,
+        stroke: String,
+    ) {
         val name = component.getInputMap(JComponent.WHEN_FOCUSED).get(KeyStroke.getKeyStroke(stroke))
         component.actionMap.get(name).actionPerformed(ActionEvent(component, 0, name.toString()))
     }
 
-    private fun awaitResults(list: JBList<*>, expected: String) {
+    private fun awaitResults(
+        list: JBList<*>,
+        expected: String,
+    ) {
         PlatformTestUtil.waitWithEventsDispatching("File search should find $expected", {
             (0 until list.model.size).any { list.model.getElementAt(it) == expected }
-        }, 5 /* seconds */)
+        }, 5)
     }
 
     fun `test button and at sign insert paths in regular and chart chats`() {
@@ -59,7 +67,7 @@ class ChatFilePickerTest : BasePlatformTestCase() {
                 panel.input.text = "Compare  with this"
                 panel.input.caretPosition = 8
                 panel.input.replaceSelection("@")
-                PlatformTestUtil.waitWithEventsDispatching("@ should open search", { picker.isVisible }, 5 /* seconds */)
+                PlatformTestUtil.waitWithEventsDispatching("@ should open search", { picker.isVisible }, 5)
                 query.text = "PanelTest"
                 awaitResults(list, "test/ChatPanelTest.kt")
                 key(query, "ENTER")
@@ -97,7 +105,10 @@ class ChatFilePickerTest : BasePlatformTestCase() {
 
             picker.open()
             query.text = "nothing-matches-this"
-            PlatformTestUtil.waitWithEventsDispatching("Search should report no results", { list.emptyText.text == "No matching project files" }, 5 /* seconds */)
+            PlatformTestUtil.waitWithEventsDispatching("Search should report no results", {
+                list.emptyText.text ==
+                    "No matching project files"
+            }, 5)
             key(query, "ENTER")
             assertTrue(picker.isVisible)
             controls(picker).filterIsInstance<JButton>().single().doClick()
@@ -113,7 +124,7 @@ class ChatFilePickerTest : BasePlatformTestCase() {
             panel.input.text = "Ask "
             panel.input.caretPosition = 4
             panel.input.replaceSelection("@")
-            PlatformTestUtil.waitWithEventsDispatching("@ should open search", { picker.isVisible }, 5 /* seconds */)
+            PlatformTestUtil.waitWithEventsDispatching("@ should open search", { picker.isVisible }, 5)
             key(panel.input, "ESCAPE")
             assertFalse(picker.isVisible)
             assertEquals("Ask @", panel.input.text)
@@ -146,7 +157,9 @@ class ChatFilePickerTest : BasePlatformTestCase() {
             runWriteAction { file.delete(this) }
             picker.open()
             query.text = "Renamed"
-            PlatformTestUtil.waitWithEventsDispatching("Deleted file should disappear", { list.emptyText.text == "No matching project files" }, 5 /* seconds */)
+            PlatformTestUtil.waitWithEventsDispatching("Deleted file should disappear", {
+                list.emptyText.text == "No matching project files"
+            }, 5)
             assertEquals(0, list.model.size)
         } finally {
             panel.dispose()

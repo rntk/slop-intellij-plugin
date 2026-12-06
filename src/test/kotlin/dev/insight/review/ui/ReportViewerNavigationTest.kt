@@ -3,6 +3,13 @@ package dev.insight.review.ui
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.ui.components.JBList
 import com.intellij.ui.components.JBTextField
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
 import java.awt.BorderLayout
 import java.awt.Dimension
 import java.awt.Point
@@ -14,14 +21,16 @@ import javax.swing.JEditorPane
 import javax.swing.JPanel
 import javax.swing.JScrollPane
 import javax.swing.KeyStroke
-import org.junit.Assert.*
-import org.junit.Test
 
 class ReportViewerNavigationTest {
     @Test
     fun testReaderKeysMoveBothAxesAndKeepOuterScrollStillAtEdges() {
         val fixture = Fixture()
-        fun press(stroke: String, owner: java.awt.Component = fixture.pane) {
+
+        fun press(
+            stroke: String,
+            owner: java.awt.Component = fixture.pane,
+        ) {
             fixture.navigation.navigate(owner, KeyStroke.getKeyStroke(stroke))
             assertEquals("$stroke must keep outer scroll still", Point(), fixture.outer.viewport.viewPosition)
         }
@@ -154,14 +163,15 @@ class ReportViewerNavigationTest {
         val comboEditor = editableCombo.editor.editorComponent
         val button = JButton("Open")
         val checkBox = JCheckBox("Raw text")
-        val toolbar = JPanel().apply {
-            add(filterField)
-            add(list)
-            add(combo)
-            add(editableCombo)
-            add(button)
-            add(checkBox)
-        }
+        val toolbar =
+            JPanel().apply {
+                add(filterField)
+                add(list)
+                add(combo)
+                add(editableCombo)
+                add(button)
+                add(checkBox)
+            }
         fixture.card.add(toolbar, BorderLayout.NORTH)
 
         assertTrue(fixture.navigation.accepts(fixture.pane))
@@ -177,14 +187,33 @@ class ReportViewerNavigationTest {
         fixture.pane.getInputMap(JComponent.WHEN_FOCUSED).put(altShiftK, "report-context-picker")
         assertEquals("report-context-picker", fixture.pane.getInputMap(JComponent.WHEN_FOCUSED).get(altShiftK))
 
-        val strokes = listOf(
-            "UP", "KP_UP", "DOWN", "KP_DOWN",
-            "LEFT", "KP_LEFT", "RIGHT", "KP_RIGHT",
-            "shift UP", "shift DOWN", "shift LEFT", "shift RIGHT",
-            "PAGE_UP", "PAGE_DOWN", "SPACE", "shift SPACE",
-            "shift PAGE_UP", "shift PAGE_DOWN",
-            "HOME", "END", "ctrl HOME", "ctrl END", "meta HOME", "meta END",
-        )
+        val strokes =
+            listOf(
+                "UP",
+                "KP_UP",
+                "DOWN",
+                "KP_DOWN",
+                "LEFT",
+                "KP_LEFT",
+                "RIGHT",
+                "KP_RIGHT",
+                "shift UP",
+                "shift DOWN",
+                "shift LEFT",
+                "shift RIGHT",
+                "PAGE_UP",
+                "PAGE_DOWN",
+                "SPACE",
+                "shift SPACE",
+                "shift PAGE_UP",
+                "shift PAGE_DOWN",
+                "HOME",
+                "END",
+                "ctrl HOME",
+                "ctrl END",
+                "meta HOME",
+                "meta END",
+            )
         for (stroke in strokes) {
             val ks = KeyStroke.getKeyStroke(stroke)
             val key = fixture.pane.getInputMap(JComponent.WHEN_FOCUSED).get(ks)
@@ -194,23 +223,29 @@ class ReportViewerNavigationTest {
         }
     }
 
-    private class Fixture(bodyWidth: Int = 1000, bodyHeight: Int = 1000) {
+    private class Fixture(
+        bodyWidth: Int = 1000,
+        bodyHeight: Int = 1000,
+    ) {
         val card = JPanel(BorderLayout())
-        val pane = JEditorPane().apply {
-            name = REPORT_VIEWER_PANE_NAME
-            isEditable = false
-        }
-        val body = JScrollPane(pane).apply {
-            name = REPORT_VIEWER_SCROLL_NAME
-            viewport.extentSize = Dimension(300, 200)
-            viewport.viewSize = Dimension(bodyWidth, bodyHeight)
-            verticalScrollBar.unitIncrement = 16
-            horizontalScrollBar.unitIncrement = 16
-        }
-        val outer = JScrollPane(card).apply {
-            viewport.extentSize = Dimension(600, 400)
-            viewport.viewSize = Dimension(2000, 2000)
-        }
+        val pane =
+            JEditorPane().apply {
+                name = REPORT_VIEWER_PANE_NAME
+                isEditable = false
+            }
+        val body =
+            JScrollPane(pane).apply {
+                name = REPORT_VIEWER_SCROLL_NAME
+                viewport.extentSize = Dimension(300, 200)
+                viewport.viewSize = Dimension(bodyWidth, bodyHeight)
+                verticalScrollBar.unitIncrement = 16
+                horizontalScrollBar.unitIncrement = 16
+            }
+        val outer =
+            JScrollPane(card).apply {
+                viewport.extentSize = Dimension(600, 400)
+                viewport.viewSize = Dimension(2000, 2000)
+            }
         val navigation: ReportViewerNavigation
 
         init {

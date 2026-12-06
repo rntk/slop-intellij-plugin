@@ -6,11 +6,11 @@ import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
 import com.intellij.platform.ide.progress.withBackgroundProgress
-import dev.insight.core.withTextProgress
 import com.intellij.psi.PsiElement
 import com.intellij.psi.SmartPointerManager
 import com.intellij.psi.SmartPsiElementPointer
 import com.intellij.psi.util.PsiModificationTracker
+import dev.insight.core.withTextProgress
 import dev.insight.graph.CallDirection
 import dev.insight.graph.CallGraph
 import dev.insight.graph.CallGraphResult
@@ -33,7 +33,8 @@ data class CallGraphRequest(
 /** PSI changes in languages covered by the call graph extensions. */
 internal fun callGraphCodeStamp(project: Project): Long {
     val supports = CallGraphLanguageSupport.EP_NAME.extensionList
-    return PsiModificationTracker.getInstance(project)
+    return PsiModificationTracker
+        .getInstance(project)
         .forLanguages { language -> supports.any { it.supportsLanguage(language) } }
         .modificationCount
 }
@@ -46,8 +47,13 @@ internal fun callGraphCodeStamp(project: Project): Long {
  * so after [attempts] builds the last result is returned with the stamp from before it ran: it is stale, and callers
  * that compare stamps rebuild instead of reusing it. [build] and [pause] carry cancellation.
  */
-internal suspend fun <T> buildAtStableStamp(stamp: () -> Long, pause: suspend () -> Unit, retrying: () -> Unit = {},
-    attempts: Int = 3, build: suspend () -> T): Pair<Long, T> {
+internal suspend fun <T> buildAtStableStamp(
+    stamp: () -> Long,
+    pause: suspend () -> Unit,
+    retrying: () -> Unit = {},
+    attempts: Int = 3,
+    build: suspend () -> T,
+): Pair<Long, T> {
     require(attempts > 0)
     var built = 0
     while (true) {
@@ -66,58 +72,68 @@ internal suspend fun <T> buildAtStableStamp(stamp: () -> Long, pause: suspend ()
 }
 
 @Service(Service.Level.PROJECT)
-class CallGraphService(private val project: Project, val scope: CoroutineScope) {
+class CallGraphService(
+    private val project: Project,
+    val scope: CoroutineScope,
+) {
     private val log = logger<CallGraphService>()
+
     /** The last application graph and the [codeStamp] it was built at. */
     @Volatile private var latestProject: Pair<Long, CallGraphResult>? = null
+
     /** Incremental resolution snapshot from the last consistent application graph build. */
     @Volatile private var latestSnapshot: ProjectGraphSnapshot? = null
+
     /** Serializes application graph builds, so concurrent callers of [currentProject] share one build. */
     private val building = Mutex()
 
     /** Builds a fresh application graph, after any build already running. */
     suspend fun buildProject(): CallGraphResult = building.withLock { buildProjectLocked() }
 
-    private suspend fun buildProjectLocked(): CallGraphResult = withBackgroundProgress(project, "Building application graph") {
-        withContext(Dispatchers.Default) {
-            val started = System.nanoTime()
-            var stage = "Waiting for project indexes"
-            log.info("Building application graph for ${project.name}")
-            try {
-                withTextProgress(stage) { report ->
-                    var builtSnapshot: ProjectGraphSnapshot? = null
-                    val (stamp, result) = buildAtStableStamp(::codeStamp, pause = { delay(SETTLE_MS) }, retrying = {
-                        stage = "Code changed during the build; waiting for edits to settle"
-                        report(stage)
-                        log.info(stage)
-                    }) {
-                        ProjectGraphAnalyzer.buildInSteps(
-                            project,
-                            progress = {
-                                stage = it
-                                report(it)
-                                log.debug(it)
-                            },
-                            previous = latestSnapshot,
-                            onSnapshot = { builtSnapshot = it },
+    private suspend fun buildProjectLocked(): CallGraphResult =
+        withBackgroundProgress(project, "Building application graph") {
+            withContext(Dispatchers.Default) {
+                val started = System.nanoTime()
+                var stage = "Waiting for project indexes"
+                log.info("Building application graph for ${project.name}")
+                try {
+                    withTextProgress(stage) { report ->
+                        var builtSnapshot: ProjectGraphSnapshot? = null
+                        val (stamp, result) =
+                            buildAtStableStamp(::codeStamp, pause = { delay(SETTLE_MS) }, retrying = {
+                                stage = "Code changed during the build; waiting for edits to settle"
+                                report(stage)
+                                log.info(stage)
+                            }) {
+                                ProjectGraphAnalyzer.buildInSteps(
+                                    project,
+                                    progress = {
+                                        stage = it
+                                        report(it)
+                                        log.debug(it)
+                                    },
+                                    previous = latestSnapshot,
+                                    onSnapshot = { builtSnapshot = it },
+                                )
+                            }
+                        latestProject = stamp to result
+                        if (codeStamp() == stamp) latestSnapshot = builtSnapshot
+                        result
+                    }.also {
+                        log.info(
+                            "Built application graph: ${it.graph.nodes.size} symbols, ${it.graph.edges.size} edges in ${(System.nanoTime() - started) / 1_000_000} ms",
                         )
                     }
-                    latestProject = stamp to result
-                    if (codeStamp() == stamp) latestSnapshot = builtSnapshot
-                    result
-                }.also {
-                    log.info("Built application graph: ${it.graph.nodes.size} symbols, ${it.graph.edges.size} edges in ${(System.nanoTime() - started) / 1_000_000} ms")
+                } catch (e: Exception) {
+                    if (e is CancellationException || e is ControlFlowException) {
+                        log.info("Application graph interrupted at: $stage")
+                    } else {
+                        log.warn("Application graph failed at: $stage", e)
+                    }
+                    throw e
                 }
-            } catch (e: Exception) {
-                if (e is CancellationException || e is ControlFlowException) {
-                    log.info("Application graph interrupted at: $stage")
-                } else {
-                    log.warn("Application graph failed at: $stage", e)
-                }
-                throw e
             }
         }
-    }
 
     /**
      * The last application graph while no code changed since it was built, otherwise a fresh one. Callers arriving during
@@ -144,34 +160,47 @@ class CallGraphService(private val project: Project, val scope: CoroutineScope) 
      * Explores the graph in the background. Each expansion runs in its own read action that waits
      * for indexing, so typing and indexing are not blocked for the whole search.
      */
-    suspend fun build(root: SmartPsiElementPointer<PsiElement>, request: CallGraphRequest): CallGraphResult? =
+    suspend fun build(
+        root: SmartPsiElementPointer<PsiElement>,
+        request: CallGraphRequest,
+    ): CallGraphResult? =
         withBackgroundProgress(project, "Building call graph") {
             withContext(Dispatchers.Default) {
                 val tracker = PsiModificationTracker.getInstance(project)
-                val (stamp, result) = buildAtStableStamp(tracker::getModificationCount, pause = { delay(SETTLE_MS) }) {
-                    explore(root, request)
-                }
+                val (stamp, result) =
+                    buildAtStableStamp(tracker::getModificationCount, pause = { delay(SETTLE_MS) }) {
+                        explore(root, request)
+                    }
                 if (result == null || result.graph.truncated || tracker.modificationCount == stamp) return@withContext result
                 CallGraphResult(result.graph.copy(truncated = true), result.pointers, result.occurrences)
             }
         }
 
-    private suspend fun explore(root: SmartPsiElementPointer<PsiElement>, request: CallGraphRequest): CallGraphResult? {
+    private suspend fun explore(
+        root: SmartPsiElementPointer<PsiElement>,
+        request: CallGraphRequest,
+    ): CallGraphResult? {
         val element = smartReadAction(project) { root.element?.takeIf { it.isValid } } ?: return null
-        val exploration = exploreCalls(
-            element, request.direction, request.depth, request.maxNodes,
-            callers = { smartReadAction(project) { CallGraphAnalyzer.callers(it, request.maxNodes) } },
-            callees = { smartReadAction(project) { CallGraphAnalyzer.callees(it, request.includeLibraries) } },
-            expandable = { smartReadAction(project) { CallGraphAnalyzer.isInProject(project, it) } },
-        )
+        val exploration =
+            exploreCalls(
+                element,
+                request.direction,
+                request.depth,
+                request.maxNodes,
+                callers = { smartReadAction(project) { CallGraphAnalyzer.callers(it, request.maxNodes) } },
+                callees = { smartReadAction(project) { CallGraphAnalyzer.callees(it, request.includeLibraries) } },
+                expandable = { smartReadAction(project) { CallGraphAnalyzer.isInProject(project, it) } },
+            )
         return smartReadAction(project) {
             val pointerManager = SmartPointerManager.getInstance(project)
-            val nodes = exploration.items.mapIndexed { id, item ->
-                CallGraphAnalyzer.describe(project, item, id, exploration.levels[id])
-            }
-            val pointers = exploration.items.map { item ->
-                item.takeIf { it.isValid }?.let(pointerManager::createSmartPsiElementPointer)
-            }
+            val nodes =
+                exploration.items.mapIndexed { id, item ->
+                    CallGraphAnalyzer.describe(project, item, id, exploration.levels[id])
+                }
+            val pointers =
+                exploration.items.map { item ->
+                    item.takeIf { it.isValid }?.let(pointerManager::createSmartPsiElementPointer)
+                }
             CallGraphResult(CallGraph(nodes, exploration.edges, exploration.truncated || pointers.any { it == null }), pointers)
         }
     }

@@ -63,34 +63,65 @@ class ErrorHandlingTopicsTest {
         assertTrue(errorTopicsFor(errorSiteSources(report, mapOf(source.path to edited)), labeled).labels.isEmpty())
     }
 
-    @Test fun `generator reads the project with the given tools and keeps the reason`() = runBlockingWithTimeout {
-        val sites = errorSiteSources(report, mapOf(source.path to source))
-        var topics = ReviewTopics(sites)
-        val reads = mutableListOf<String>()
-        val reader = object : ChatTool {
-            override val definition = LlmTool("read_file", "Read", JsonParser.parseString("""{"type":"object"}""").asJsonObject)
-            override suspend fun call(arguments: JsonObject): String { reads += arguments["path"].asString; return "class IOFailure" }
+    @Test fun `generator reads the project with the given tools and keeps the reason`() =
+        runBlockingWithTimeout {
+            val sites = errorSiteSources(report, mapOf(source.path to source))
+            var topics = ReviewTopics(sites)
+            val reads = mutableListOf<String>()
+            val reader =
+                object : ChatTool {
+                    override val definition = LlmTool("read_file", "Read", JsonParser.parseString("""{"type":"object"}""").asJsonObject)
+
+                    override suspend fun call(arguments: JsonObject): String {
+                        reads += arguments["path"].asString
+                        return "class IOFailure"
+                    }
+                }
+            val reasons = HashMap<String, String>()
+            var calls = 0
+            val run =
+                errorTopicGenerator({ request ->
+                    calls++
+                    val input =
+                        request.messages
+                            .firstOrNull { it.role == dev.insight.llm.LlmRole.USER }
+                            ?.content
+                            .orEmpty()
+                    if (request.messages.last().role != dev.insight.llm.LlmRole.TOOL) {
+                        assertTrue(request.tools.any { it.name == "read_file" })
+                        assertTrue(input.contains("catch (IOException)") || input.contains("throw IllegalStateException"))
+                        Completion(
+                            "",
+                            toolCalls =
+                                listOf(
+                                    LlmToolCall(
+                                        "r$calls",
+                                        "read_file",
+                                        JsonParser.parseString("""{"path":"src/a/Other.kt"}""").asJsonObject,
+                                    ),
+                                ),
+                        )
+                    } else {
+                        Completion("""{"topic":"Log and continue > I/O > Settings","reason":"Logs and goes on."}""")
+                    }
+                }, listOf(reader), system = "classify").run(
+                    topics,
+                    "",
+                    { path, label -> topics.assign(path, label).also { topics = it } },
+                    onAnswer = { path, answer -> errorTopicReason(answer)?.let { reasons[path] = it } },
+                )
+            assertTrue(run.topics.complete)
+            assertEquals(listOf("src/a/Other.kt", "src/a/Other.kt"), reads)
+            assertEquals(
+                setOf("Log and continue > I/O > Settings"),
+                run.topics.labels.values
+                    .toSet(),
+            )
+            assertEquals("Logs and goes on.", reasons[sites[1].path])
+            val summaries = errorTopicReasons(sites, reasons)
+            assertEquals("Logs and goes on.", summaries.fileTexts[sites[0].path])
+            assertFalse(topicOutline(run.topics).nodes.isEmpty())
         }
-        val reasons = HashMap<String, String>()
-        var calls = 0
-        val run = errorTopicGenerator({ request ->
-            calls++
-            val input = request.messages.firstOrNull { it.role == dev.insight.llm.LlmRole.USER }?.content.orEmpty()
-            if (request.messages.last().role != dev.insight.llm.LlmRole.TOOL) {
-                assertTrue(request.tools.any { it.name == "read_file" })
-                assertTrue(input.contains("catch (IOException)") || input.contains("throw IllegalStateException"))
-                Completion("", toolCalls = listOf(LlmToolCall("r$calls", "read_file", JsonParser.parseString("""{"path":"src/a/Other.kt"}""").asJsonObject)))
-            } else Completion("""{"topic":"Log and continue > I/O > Settings","reason":"Logs and goes on."}""")
-        }, listOf(reader), system = "classify").run(topics, "", { path, label -> topics.assign(path, label).also { topics = it } },
-            onAnswer = { path, answer -> errorTopicReason(answer)?.let { reasons[path] = it } })
-        assertTrue(run.topics.complete)
-        assertEquals(listOf("src/a/Other.kt", "src/a/Other.kt"), reads)
-        assertEquals(setOf("Log and continue > I/O > Settings"), run.topics.labels.values.toSet())
-        assertEquals("Logs and goes on.", reasons[sites[1].path])
-        val summaries = errorTopicReasons(sites, reasons)
-        assertEquals("Logs and goes on.", summaries.fileTexts[sites[0].path])
-        assertFalse(topicOutline(run.topics).nodes.isEmpty())
-    }
 
     @Test fun `system prompt renders`() {
         assertTrue(ERROR_TOPIC_SYSTEM.contains("read_file"))

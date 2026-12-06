@@ -24,12 +24,14 @@ internal data class ContextFacts(
     val hasCanvasCallback: Boolean,
 )
 
-internal fun ContextRequest.facts() = ContextFacts(
-    context, origin,
-    hasFile = ContextKeys.VIRTUAL_FILE in data || (context.path != null && context.absolutePath != null),
-    hasReviewFile = ContextKeys.REVIEW_FILE in data,
-    hasCanvasCallback = ContextKeys.OPEN_ON_CANVAS in data,
-)
+internal fun ContextRequest.facts() =
+    ContextFacts(
+        context,
+        origin,
+        hasFile = ContextKeys.VIRTUAL_FILE in data || (context.path != null && context.absolutePath != null),
+        hasReviewFile = ContextKeys.REVIEW_FILE in data,
+        hasCanvasCallback = ContextKeys.OPEN_ON_CANVAS in data,
+    )
 
 /** Symbol kinds the application graph and flow chart can show. */
 private val CHART_SYMBOL_KINDS = setOf("function", "class", "property")
@@ -37,47 +39,71 @@ private val CHART_SYMBOL_KINDS = setOf("function", "class", "property")
 private val ContextFacts.kind get() = context.kind
 
 /** Code whose lines can be found in the file on disk: not the removed side of a diff, not a comparison of several files, and not a summary. */
-private val ContextFacts.onDisk get() = hasFile && kind != ContextScopeKind.CHANGE && kind != ContextScopeKind.DIRECTORY &&
-    kind != ContextScopeKind.SUMMARY && context.side != SourceSide.BEFORE
+private val ContextFacts.onDisk get() =
+    hasFile &&
+        kind != ContextScopeKind.CHANGE &&
+        kind != ContextScopeKind.DIRECTORY &&
+        kind != ContextScopeKind.SUMMARY &&
+        context.side != SourceSide.BEFORE
 
 internal fun canOpenInEditor(f: ContextFacts) = f.onDisk
 
-internal fun canOpenInIdeDiff(f: ContextFacts) = f.hasReviewFile && f.origin != ContextOrigin.IDE_DIFF &&
-    f.kind != ContextScopeKind.CHANGE && f.kind != ContextScopeKind.DIRECTORY && f.kind != ContextScopeKind.SUMMARY
+internal fun canOpenInIdeDiff(f: ContextFacts) =
+    f.hasReviewFile &&
+        f.origin != ContextOrigin.IDE_DIFF &&
+        f.kind != ContextScopeKind.CHANGE &&
+        f.kind != ContextScopeKind.DIRECTORY &&
+        f.kind != ContextScopeKind.SUMMARY
 
 /** Directory scopes open live project content. Captured file diffs use their host's canvas. */
-internal fun canOpenOnCanvas(f: ContextFacts) = when {
-    f.kind == ContextScopeKind.SUMMARY -> false
-    f.kind == ContextScopeKind.DIRECTORY -> f.hasFile
-    f.hasReviewFile -> f.hasCanvasCallback && f.kind != ContextScopeKind.CHANGE && f.context.path != null
-    else -> f.onDisk && f.kind in setOf(ContextScopeKind.FILE, ContextScopeKind.SYMBOL, ContextScopeKind.LINE, ContextScopeKind.SELECTION)
-}
+internal fun canOpenOnCanvas(f: ContextFacts) =
+    when {
+        f.kind == ContextScopeKind.SUMMARY -> false
+        f.kind == ContextScopeKind.DIRECTORY -> f.hasFile
+        f.hasReviewFile -> f.hasCanvasCallback && f.kind != ContextScopeKind.CHANGE && f.context.path != null
+        else ->
+            f.onDisk &&
+                f.kind in setOf(ContextScopeKind.FILE, ContextScopeKind.SYMBOL, ContextScopeKind.LINE, ContextScopeKind.SELECTION)
+    }
 
-internal fun canShowCallGraph(f: ContextFacts) = f.onDisk && f.kind == ContextScopeKind.SYMBOL && f.context.lines != null &&
-    f.context.symbol?.kind == "function"
+internal fun canShowCallGraph(f: ContextFacts) =
+    f.onDisk &&
+        f.kind == ContextScopeKind.SYMBOL &&
+        f.context.lines != null &&
+        f.context.symbol?.kind == "function"
 
-internal fun canOpenCodeWall(f: ContextFacts) = f.onDisk && !f.hasReviewFile && f.origin != ContextOrigin.CODE_WALL &&
-    f.kind in setOf(ContextScopeKind.FILE, ContextScopeKind.SYMBOL, ContextScopeKind.LINE, ContextScopeKind.SELECTION)
+internal fun canOpenCodeWall(f: ContextFacts) =
+    f.onDisk &&
+        !f.hasReviewFile &&
+        f.origin != ContextOrigin.CODE_WALL &&
+        f.kind in setOf(ContextScopeKind.FILE, ContextScopeKind.SYMBOL, ContextScopeKind.LINE, ContextScopeKind.SELECTION)
 
-internal fun canAddToFlowChart(f: ContextFacts) = f.onDisk && f.kind == ContextScopeKind.SYMBOL && f.context.lines != null &&
-    f.context.symbol?.kind in CHART_SYMBOL_KINDS
+internal fun canAddToFlowChart(f: ContextFacts) =
+    f.onDisk &&
+        f.kind == ContextScopeKind.SYMBOL &&
+        f.context.lines != null &&
+        f.context.symbol?.kind in CHART_SYMBOL_KINDS
 
 internal fun canOpenSideBySide(f: ContextFacts) = f.onDisk && f.context.lines != null
 
 internal fun canShowInSummaryTree(f: ContextFacts) = f.onDisk && f.kind == ContextScopeKind.FILE
 
-internal fun canOpenDeepTopics(f: ContextFacts) = when (f.kind) {
-    ContextScopeKind.DIRECTORY -> f.hasFile
-    ContextScopeKind.FILE -> f.onDisk
-    ContextScopeKind.SYMBOL -> f.onDisk && f.context.lines != null
-    else -> false
-}
+internal fun canOpenDeepTopics(f: ContextFacts) =
+    when (f.kind) {
+        ContextScopeKind.DIRECTORY -> f.hasFile
+        ContextScopeKind.FILE -> f.onDisk
+        ContextScopeKind.SYMBOL -> f.onDisk && f.context.lines != null
+        else -> false
+    }
 
 /** The most lines of a range the IDE diff is asked to highlight. */
 private const val MAX_HIGHLIGHTED_LINES = 5_000
 
 /** The lines of [context] on its diff side for the IDE diff to scroll to and highlight; null for a context of the whole file. */
-internal fun diffLineTrace(path: String, context: CodeContext): LineTrace? {
+internal fun diffLineTrace(
+    path: String,
+    context: CodeContext,
+): LineTrace? {
     val lines = context.lines ?: return null
     val side = if (context.side == SourceSide.BEFORE) LineSide.BEFORE else LineSide.AFTER
     val evidence = lines.take(MAX_HIGHLIGHTED_LINES).map { EvidenceLine(side, it, "", ' ', diff = true) }
@@ -85,5 +111,7 @@ internal fun diffLineTrace(path: String, context: CodeContext): LineTrace? {
 }
 
 /** The chat input after adding [addition] below what is already typed. */
-internal fun appendToChatInput(existing: String, addition: String): String =
-    if (existing.isBlank()) addition else existing.trimEnd() + "\n\n" + addition
+internal fun appendToChatInput(
+    existing: String,
+    addition: String,
+): String = if (existing.isBlank()) addition else existing.trimEnd() + "\n\n" + addition

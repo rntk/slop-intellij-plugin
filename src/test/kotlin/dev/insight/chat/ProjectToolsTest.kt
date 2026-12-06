@@ -7,28 +7,45 @@ import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.PsiTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
-import kotlinx.coroutines.*
 import dev.insight.agent.ToolInputException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import java.nio.file.Files
 
+@Suppress("ktlint:standard:function-naming")
 class ProjectToolsTest : BasePlatformTestCase() {
-    private fun call(name: String, arguments: String): String {
+    private fun call(
+        name: String,
+        arguments: String,
+    ): String {
         // Tools can switch to the EDT; blocking it with runBlocking deadlocks those calls.
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
         var result: Result<String>? = null
-        val job = scope.launch {
-            result = runCatching {
-                projectTools(project).single { it.definition.name == name }.call(JsonParser.parseString(arguments).asJsonObject)
+        val job =
+            scope.launch {
+                result =
+                    runCatching {
+                        projectTools(project).single { it.definition.name == name }.call(JsonParser.parseString(arguments).asJsonObject)
+                    }
             }
-        }
         try {
-            PlatformTestUtil.waitWithEventsDispatching("$name should finish", { job.isCompleted }, 5 /* seconds */)
+            PlatformTestUtil.waitWithEventsDispatching("$name should finish", { job.isCompleted }, 5)
             return result!!.getOrThrow()
-        } finally { scope.cancel() }
+        } finally {
+            scope.cancel()
+        }
     }
 
-    private fun invalid(name: String, arguments: String): String =
-        org.junit.Assert.assertThrows(ToolInputException::class.java) { call(name, arguments) }.message!!
+    private fun invalid(
+        name: String,
+        arguments: String,
+    ): String =
+        org.junit.Assert
+            .assertThrows(ToolInputException::class.java) { call(name, arguments) }
+            .message!!
 
     override fun setUp() {
         super.setUp()
@@ -57,7 +74,10 @@ class ProjectToolsTest : BasePlatformTestCase() {
             "app/Main.kt (lines 1-4 of 4)\n1| fun main() {\n2|     greet(\"World\")\n3| }\n4| ",
             call("read_file", """{"path":"app/Main.kt"}"""),
         )
-        assertEquals("app/Main.kt (lines 2-2 of 4)\n2|     greet(\"World\")", call("read_file", """{"path":"./app/Main.kt","start_line":2,"end_line":2}"""))
+        assertEquals(
+            "app/Main.kt (lines 2-2 of 4)\n2|     greet(\"World\")",
+            call("read_file", """{"path":"./app/Main.kt","start_line":2,"end_line":2}"""),
+        )
         assertTrue(invalid("read_file", """{"path":"app/Main.kt","start_line":9}""").contains("only 4 lines"))
         assertTrue(invalid("read_file", """{"path":"app"}""").contains("directory"))
         assertTrue(invalid("read_file", "{}").contains("path is required"))
@@ -119,14 +139,15 @@ class ProjectToolsTest : BasePlatformTestCase() {
 
     fun `test independently rooted modules with the same layout resolve to their own files`() {
         val directories = listOf("insight-root-a", "insight-root-b").map { Files.createTempDirectory(it) }
-        val roots = directories.mapIndexed { index, directory ->
-            Files.createDirectories(directory.resolve("src"))
-            Files.writeString(directory.resolve("src/App.kt"), "fun app$index() {}\n")
-            LocalFileSystem.getInstance().refreshAndFindFileByNioFile(directory)!!.also {
-                it.refresh(false, true)
-                PsiTestUtil.addContentRoot(module, it)
+        val roots =
+            directories.mapIndexed { index, directory ->
+                Files.createDirectories(directory.resolve("src"))
+                Files.writeString(directory.resolve("src/App.kt"), "fun app$index() {}\n")
+                LocalFileSystem.getInstance().refreshAndFindFileByNioFile(directory)!!.also {
+                    it.refresh(false, true)
+                    PsiTestUtil.addContentRoot(module, it)
+                }
             }
-        }
         val (a, b) = roots.map { it.path }
         try {
             val listed = call("list_files", """{"glob":"App.kt"}""").lines()
@@ -136,7 +157,13 @@ class ProjectToolsTest : BasePlatformTestCase() {
             assertEquals("$a/src/App.kt (lines 1-1 of 2)\n1| fun app0() {}", call("read_file", """{"path":"$a/src/App.kt","end_line":1}"""))
             assertEquals("$b/src/App.kt", call("list_files", """{"directory":"$b/src"}"""))
             assertEquals("Opened $b/src/App.kt at line 1 in the user's editor.", call("open_file", """{"path":"$b/src/App.kt"}"""))
-            assertEquals("$b/src/App.kt", com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).selectedTextEditor!!.virtualFile.path)
+            assertEquals(
+                "$b/src/App.kt",
+                com.intellij.openapi.fileEditor.FileEditorManager
+                    .getInstance(project)
+                    .selectedTextEditor!!
+                    .virtualFile.path,
+            )
             // A relative path in several roots is rejected with round-trippable choices.
             val ambiguous = invalid("read_file", """{"path":"src/App.kt"}""")
             assertTrue(ambiguous, "several content roots" in ambiguous && "$a/src/App.kt" in ambiguous && "$b/src/App.kt" in ambiguous)
@@ -164,7 +191,10 @@ class ProjectToolsTest : BasePlatformTestCase() {
     }
 
     fun `test search text supports regular expressions`() {
-        assertEquals("app/Greeter.kt:1: fun greet(name: String) = println(\"Hello, \$name\")", call("search_text", """{"query":"^fun\\s+GREET\\(","regex":true}"""))
+        assertEquals(
+            "app/Greeter.kt:1: fun greet(name: String) = println(\"Hello, \$name\")",
+            call("search_text", """{"query":"^fun\\s+GREET\\(","regex":true}"""),
+        )
         assertEquals("No matches for 'greet\\('.", call("search_text", """{"query":"greet\\(","regex":"true","glob":"*.md"}"""))
         assertTrue(invalid("search_text", """{"query":"greet(","regex":true}""").contains("regular expression"))
         assertTrue(invalid("search_text", """{"query":"greet","regex":"yes"}""").contains("true or false"))
@@ -172,10 +202,11 @@ class ProjectToolsTest : BasePlatformTestCase() {
 
     fun `test search text prefilters via index while preserving substrings short queries and unsaved edits`() {
         val files = dev.insight.agent.ProjectFiles(project)
-        val all = com.intellij.openapi.application.ReadAction.compute<List<Pair<com.intellij.openapi.vfs.VirtualFile, String>>, Throwable> {
-            val raw = files.contentFiles(null, null).map { it to files.display(it) }
-            dev.insight.agent.prefilterSearchCandidates(project, raw, null, "World", regex = false)
-        }
+        val all =
+            com.intellij.openapi.application.ReadAction.compute<List<Pair<com.intellij.openapi.vfs.VirtualFile, String>>, Throwable> {
+                val raw = files.contentFiles(null, null).map { it to files.display(it) }
+                dev.insight.agent.prefilterSearchCandidates(project, raw, null, "World", regex = false)
+            }
         assertEquals(listOf("app/Main.kt"), all.map { it.second })
 
         // Mid-word substring and short (<3 char) queries still match across all relevant files.
@@ -189,11 +220,15 @@ class ProjectToolsTest : BasePlatformTestCase() {
         )
 
         // Unsaved editor edits are included even when not yet reflected in the on-disk index.
-        val notes = com.intellij.openapi.application.ReadAction.compute<com.intellij.openapi.vfs.VirtualFile, Throwable> {
-            files.resolve("docs/notes.md")
-        }
+        val notes =
+            com.intellij.openapi.application.ReadAction.compute<com.intellij.openapi.vfs.VirtualFile, Throwable> {
+                files.resolve("docs/notes.md")
+            }
         com.intellij.openapi.command.WriteCommandAction.runWriteCommandAction(project) {
-            val doc = com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().getDocument(notes)!!
+            val doc =
+                com.intellij.openapi.fileEditor.FileDocumentManager
+                    .getInstance()
+                    .getDocument(notes)!!
             doc.insertString(doc.textLength, "\nunsaved_marker_xyz\n")
         }
         assertEquals(
@@ -203,18 +238,34 @@ class ProjectToolsTest : BasePlatformTestCase() {
     }
 
     fun `test open file shows the location in the editor`() {
-        assertEquals("Opened app/Main.kt at line 2 in the user's editor.", call("open_file", """{"path":"app/Main.kt","line":2,"column":5}"""))
-        val editor = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).selectedTextEditor!!
+        assertEquals(
+            "Opened app/Main.kt at line 2 in the user's editor.",
+            call("open_file", """{"path":"app/Main.kt","line":2,"column":5}"""),
+        )
+        val editor =
+            com.intellij.openapi.fileEditor.FileEditorManager
+                .getInstance(project)
+                .selectedTextEditor!!
         assertEquals("app/Main.kt", editor.virtualFile.path.substringAfter("/src/"))
-        assertEquals(com.intellij.openapi.editor.LogicalPosition(1, 4), editor.caretModel.logicalPosition)
+        assertEquals(
+            com.intellij.openapi.editor
+                .LogicalPosition(1, 4),
+            editor.caretModel.logicalPosition,
+        )
         assertFalse(editor.selectionModel.hasSelection())
 
-        assertEquals("Opened app/Main.kt at lines 1-3 in the user's editor.", call("open_file", """{"path":"app/Main.kt","line":1,"end_line":3}"""))
+        assertEquals(
+            "Opened app/Main.kt at lines 1-3 in the user's editor.",
+            call("open_file", """{"path":"app/Main.kt","line":1,"end_line":3}"""),
+        )
         assertEquals("fun main() {\n    greet(\"World\")\n}", editor.selectionModel.selectedText)
 
         // Columns past the end of the line stop at the line end.
         call("open_file", """{"path":"app/Greeter.kt","column":500}""")
-        val greeter = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).selectedTextEditor!!
+        val greeter =
+            com.intellij.openapi.fileEditor.FileEditorManager
+                .getInstance(project)
+                .selectedTextEditor!!
         assertEquals(greeter.document.getLineEndOffset(0), greeter.caretModel.offset)
 
         assertTrue(invalid("open_file", """{"path":"app/Main.kt","line":9}""").contains("only 4 lines"))

@@ -13,7 +13,9 @@ import kotlin.coroutines.cancellation.CancellationException
 class RunReportedTest {
     private val log = Logger.getInstance(RunReportedTest::class.java)
 
-    private class TestControlFlowException : Exception("control flow"), ControlFlowException
+    private class TestControlFlowException :
+        Exception("control flow"),
+        ControlFlowException
 
     @Test
     fun returnsTheResultOnSuccessIncludingNull() {

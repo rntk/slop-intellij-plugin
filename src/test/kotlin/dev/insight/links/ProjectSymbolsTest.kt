@@ -6,21 +6,28 @@ import com.intellij.psi.util.PsiModificationTracker
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase
 import dev.insight.graph.SymbolKind
 
+@Suppress("ktlint:standard:function-naming")
 class ProjectSymbolsTest : LightJavaCodeInsightFixtureTestCase() {
     fun `test names and declarations come from project sources`() {
-        myFixture.addFileToProject("a/Worker.java", """
+        myFixture.addFileToProject(
+            "a/Worker.java",
+            """
             package a;
             public class Worker {
                 int retryCount;
                 public void runJob() {}
             }
-        """.trimIndent())
-        myFixture.addFileToProject("b/Runner.java", """
+            """.trimIndent(),
+        )
+        myFixture.addFileToProject(
+            "b/Runner.java",
+            """
             package b;
             public class Runner {
                 public void runJob() {}
             }
-        """.trimIndent())
+            """.trimIndent(),
+        )
 
         val names = ProjectSymbols.namesNow(project, filter = null)
         assertTrue("Worker" in names)

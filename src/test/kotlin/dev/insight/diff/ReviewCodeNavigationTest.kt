@@ -4,7 +4,8 @@ import com.intellij.diff.tools.fragmented.UnifiedDiffTool
 import com.intellij.diff.tools.fragmented.UnifiedDiffViewer
 import com.intellij.diff.tools.simple.SimpleDiffTool
 import com.intellij.diff.tools.simple.SimpleDiffViewer
-import com.intellij.openapi.actionSystem.*
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.application.impl.NonBlockingReadActionImpl
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.fileEditor.FileDocumentManager
@@ -25,8 +26,17 @@ import javax.swing.JPanel
 class ReviewCodeNavigationTest : FileEditorManagerTestCase() {
     fun testEmbeddedPickerInheritsReviewContextAndRetainsItsCapturedDiff() {
         val before = "old\n"
-        val file = ReviewFile("src/new.txt", "/src/new.txt", "src/old.txt", "renamed", "@@ -1 +1 @@",
-            "v1", before, "new\n")
+        val file =
+            ReviewFile(
+                "src/new.txt",
+                "/src/new.txt",
+                "src/old.txt",
+                "renamed",
+                "@@ -1 +1 @@",
+                "v1",
+                before,
+                "new\n",
+            )
         val actions = ContextSummaryActions({ _, _ -> true }, { _, _ -> true })
         val page = JPanel()
         val editor = JPanel().also(page::add)
@@ -68,14 +78,18 @@ class ReviewCodeNavigationTest : FileEditorManagerTestCase() {
         val manager = FileDocumentManager.getInstance()
         assertNull("Precondition: document not loaded", manager.getCachedDocument(file))
         val actions = ReviewCodeNavigation.actions(project) { stale }
-        val events = actions.map { action ->
-            TestActionEvent.createTestEvent(action).also {
-                action.update(it)
-                assertTrue("Unloaded files are optimistic", it.presentation.isEnabled)
+        val events =
+            actions.map { action ->
+                TestActionEvent.createTestEvent(action).also {
+                    action.update(it)
+                    assertTrue("Unloaded files are optimistic", it.presentation.isEnabled)
+                }
             }
-        }
         assertNull("Updating must not load the document", manager.getCachedDocument(file))
-        actions.zip(events).forEach { (action, event) -> action.actionPerformed(event); settle() }
+        actions.zip(events).forEach { (action, event) ->
+            action.actionPerformed(event)
+            settle()
+        }
         assertEmpty(FileEditorManager.getInstance(project).openFiles.toList())
         // Once the document is loaded, presentation compares its text (cached per modification stamp).
         manager.getDocument(file)
@@ -104,15 +118,21 @@ class ReviewCodeNavigationTest : FileEditorManagerTestCase() {
                 assertEquals("\ttarget()", block.text)
                 val location = view.locationAt(0, 1)!!
                 assertEquals(2, location.line)
-                if (old) assertNull(location.resolve(project))
-                else assertEquals(source.virtualFile to after.indexOf("target"), location.resolve(project))
+                if (old) {
+                    assertNull(location.resolve(project))
+                } else {
+                    assertEquals(source.virtualFile to after.indexOf("target"), location.resolve(project))
+                }
                 assertNull(view.locationAt(1, 1))
-            } finally { view.dispose() }
+            } finally {
+                view.dispose()
+            }
         }
     }
 
     fun testPaintedTabsMapToSourceCharactersAndExcludeGuttersAndEmptySpace() {
         val text = "\t\ttarget()"
+
         fun column(x: Int) = ReviewCodeNavigation.columnAt(text, x) { it.length * 10 }
         assertNull(column(-1))
         assertEquals(0, column(39))
@@ -148,7 +168,9 @@ class ReviewCodeNavigationTest : FileEditorManagerTestCase() {
         assertTrue(event.presentation.isEnabled)
         action.actionPerformed(event)
         settle()
-        val manager = com.intellij.usages.UsageViewManager.getInstance(project)
+        val manager =
+            com.intellij.usages.UsageViewManager
+                .getInstance(project)
         PlatformTestUtil.waitWithEventsDispatching("Native Find Usages results", {
             manager.selectedUsageView?.usages?.size == 2
         }, 10)
@@ -160,7 +182,9 @@ class ReviewCodeNavigationTest : FileEditorManagerTestCase() {
         val after = "class C {\n\tvoid newName() {}\n}\n"
         val source = myFixture.addFileToProject("src/C.java", after)
         val file = ReviewFile("src/C.java", source.virtualFile.path, null, "modified", "", "v1", before, after)
-        val settings = com.intellij.diff.impl.DiffSettingsHolder.DiffSettings.getSettings()
+        val settings =
+            com.intellij.diff.impl.DiffSettingsHolder.DiffSettings
+                .getSettings()
         val originalToolOrder = settings.diffToolsOrder.toList()
         val embedded = DiffFileEditor(file, project)
         try {
@@ -170,25 +194,37 @@ class ReviewCodeNavigationTest : FileEditorManagerTestCase() {
                 val viewer = embedded.panel.activeViewer!!
                 if (viewer is UnifiedDiffViewer) viewer.rediff(true)
                 for (old in listOf(false, true)) {
-                    val editor = when (viewer) {
-                        is SimpleDiffViewer -> if (old) viewer.editor1 else viewer.editor2
-                        is UnifiedDiffViewer -> viewer.editor
-                        else -> error("Unexpected viewer")
-                    }
+                    val editor =
+                        when (viewer) {
+                            is SimpleDiffViewer -> if (old) viewer.editor1 else viewer.editor2
+                            is UnifiedDiffViewer -> viewer.editor
+                            else -> error("Unexpected viewer")
+                        }
                     val needle = if (old) "oldName" else "newName"
                     editor.caretModel.moveToOffset(editor.document.text.indexOf(needle))
                     // Match the action system's UI snapshot, which includes UiDataProvider parents.
-                    val context = com.intellij.openapi.actionSystem.impl.Utils.createAsyncDataContext(editor.contentComponent)
+                    val context =
+                        com.intellij.openapi.actionSystem.impl.Utils
+                            .createAsyncDataContext(editor.contentComponent)
                     val event = TestActionEvent.createTestEvent(context)
-                    assertNotNull("Request in ${viewer.javaClass.simpleName}", event.getData(com.intellij.diff.tools.util.DiffDataKeys.DIFF_REQUEST))
+                    assertNotNull(
+                        "Request in ${viewer.javaClass.simpleName}",
+                        event.getData(com.intellij.diff.tools.util.DiffDataKeys.DIFF_REQUEST),
+                    )
                     assertNotNull("Editor in ${viewer.javaClass.simpleName}", event.getData(CommonDataKeys.EDITOR))
-                    assertNotNull("Viewer in ${viewer.javaClass.simpleName}", event.getData(com.intellij.diff.tools.util.DiffDataKeys.DIFF_VIEWER))
+                    assertNotNull(
+                        "Viewer in ${viewer.javaClass.simpleName}",
+                        event.getData(com.intellij.diff.tools.util.DiffDataKeys.DIFF_VIEWER),
+                    )
                     val location = reviewDiffLocation(event)!!
                     assertEquals(2, location.line)
                     assertEquals(6, location.column)
                     assertEquals(if (old) before else after, location.text)
-                    if (old) assertNull(location.resolve(project))
-                    else assertEquals(source.virtualFile to after.indexOf(needle), location.resolve(project))
+                    if (old) {
+                        assertNull(location.resolve(project))
+                    } else {
+                        assertEquals(source.virtualFile to after.indexOf(needle), location.resolve(project))
+                    }
                     val group = ActionManager.getInstance().getAction("Insight.ReviewDiffNavigation") as ReviewDiffNavigationGroup
                     group.update(event)
                     assertTrue(event.presentation.isVisible)

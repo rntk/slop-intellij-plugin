@@ -63,9 +63,11 @@ internal fun componentMinUnwrappedWidth(component: Component): Int {
         is Container -> {
             val insets = component.insets
             val horizontalInsets = insets.left + insets.right
-            val maxChild = component.components.asSequence()
-                .filter { it.isVisible }
-                .maxOfOrNull { componentMinUnwrappedWidth(it) } ?: 0
+            val maxChild =
+                component.components
+                    .asSequence()
+                    .filter { it.isVisible }
+                    .maxOfOrNull { componentMinUnwrappedWidth(it) } ?: 0
             if (maxChild > 0) maxChild + horizontalInsets else 0
         }
         else -> 0
@@ -75,6 +77,7 @@ internal fun componentMinUnwrappedWidth(component: Component): Int {
 private fun maxTablePreferredWidth(pane: JEditorPane): Int {
     val root = pane.ui?.getRootView(pane) ?: return 0
     var maxWidth = 0
+
     fun visit(view: View) {
         if (view.element?.name.equals("table", ignoreCase = true)) {
             maxWidth = maxOf(maxWidth, ceil(view.getPreferredSpan(View.X_AXIS)).toInt())
@@ -93,7 +96,10 @@ private fun maxTablePreferredWidth(pane: JEditorPane): Int {
  * Returns whether [scroll]'s vertical scrollbar is at or within [threshold] pixels of the bottom.
  * Call before mutating the transcript so updates preserve scroll position when the user scrolled up to read earlier messages.
  */
-internal fun isScrollAtBottom(scroll: JScrollPane, threshold: Int = JBUI.scale(24)): Boolean {
+internal fun isScrollAtBottom(
+    scroll: JScrollPane,
+    threshold: Int = JBUI.scale(24),
+): Boolean {
     val bar = scroll.verticalScrollBar ?: return true
     if (bar.maximum <= bar.visibleAmount) return true
     return bar.value + bar.visibleAmount >= bar.maximum - threshold
@@ -104,11 +110,18 @@ internal fun isScrollAtBottom(scroll: JScrollPane, threshold: Int = JBUI.scale(2
  * normal prose wraps cleanly at the viewport width even when another message in the same transcript has a wide code block
  * or table that triggers horizontal scrolling.
  */
-internal class ChatTranscriptLayout(private val gap: () -> Int = { JBUI.scale(8) }) : LayoutManager {
+internal class ChatTranscriptLayout(
+    private val gap: () -> Int = { JBUI.scale(8) },
+) : LayoutManager {
     constructor(gap: Int) : this({ gap })
 
-    override fun addLayoutComponent(name: String?, comp: Component?) = Unit
+    override fun addLayoutComponent(
+        name: String?,
+        comp: Component?,
+    ) = Unit
+
     override fun removeLayoutComponent(comp: Component?) = Unit
+
     override fun minimumLayoutSize(parent: Container): Dimension = preferredLayoutSize(parent)
 
     override fun preferredLayoutSize(parent: Container): Dimension {
@@ -140,18 +153,25 @@ internal class ChatTranscriptLayout(private val gap: () -> Int = { JBUI.scale(8)
         }
     }
 
-    private fun targetBaseWidth(parent: Container, visible: List<Component>): Int {
+    private fun targetBaseWidth(
+        parent: Container,
+        visible: List<Component>,
+    ): Int {
         val insets = parent.insets
         val vpWidth = (parent.parent as? JViewport)?.width ?: 0
-        val raw = when {
-            vpWidth > 0 -> vpWidth
-            parent.width > 0 -> parent.width
-            else -> return visible.maxOfOrNull { it.preferredSize.width } ?: 0
-        }
+        val raw =
+            when {
+                vpWidth > 0 -> vpWidth
+                parent.width > 0 -> parent.width
+                else -> return visible.maxOfOrNull { it.preferredSize.width } ?: 0
+            }
         return maxOf(raw - insets.left - insets.right, 0)
     }
 
-    private fun measureHeight(child: Component, width: Int): Int {
+    private fun measureHeight(
+        child: Component,
+        width: Int,
+    ): Int {
         if (width > 0 && child.width != width) child.setSize(width, maxOf(child.height, 1))
         return child.preferredSize.height
     }
@@ -162,18 +182,29 @@ internal class ChatTranscriptLayout(private val gap: () -> Int = { JBUI.scale(8)
  * tracking when any message contains an unwrapped `<pre>` or `<table>` wider than the viewport so horizontal scrollbars
  * appear instead of clipping content.
  */
-internal class ChatTranscriptPanel(gap: () -> Int = { JBUI.scale(8) }) : JPanel(ChatTranscriptLayout(gap)), Scrollable {
+internal class ChatTranscriptPanel(
+    gap: () -> Int = { JBUI.scale(8) },
+) : JPanel(ChatTranscriptLayout(gap)),
+    Scrollable {
     constructor(gap: Int) : this({ gap })
+
     init {
         isOpaque = false
     }
 
     override fun getPreferredScrollableViewportSize(): Dimension = preferredSize
 
-    override fun getScrollableUnitIncrement(visible: Rectangle, orientation: Int, direction: Int): Int = JBUI.scale(16)
+    override fun getScrollableUnitIncrement(
+        visible: Rectangle,
+        orientation: Int,
+        direction: Int,
+    ): Int = JBUI.scale(16)
 
-    override fun getScrollableBlockIncrement(visible: Rectangle, orientation: Int, direction: Int): Int =
-        if (orientation == SwingConstants.VERTICAL) visible.height else visible.width
+    override fun getScrollableBlockIncrement(
+        visible: Rectangle,
+        orientation: Int,
+        direction: Int,
+    ): Int = if (orientation == SwingConstants.VERTICAL) visible.height else visible.width
 
     override fun getScrollableTracksViewportWidth(): Boolean {
         val vpWidth = (parent as? JViewport)?.width ?: return true
@@ -187,16 +218,27 @@ internal class ChatTranscriptPanel(gap: () -> Int = { JBUI.scale(8) }) : JPanel(
 }
 
 /** Width-propagating vertical layout used inside message cards so wrapping body panes measure accurately at the card's width. */
-internal class WidthPropagatingStackLayout(private val gap: Int = 0) : LayoutManager {
-    override fun addLayoutComponent(name: String?, comp: Component?) = Unit
+internal class WidthPropagatingStackLayout(
+    private val gap: Int = 0,
+) : LayoutManager {
+    override fun addLayoutComponent(
+        name: String?,
+        comp: Component?,
+    ) = Unit
+
     override fun removeLayoutComponent(comp: Component?) = Unit
+
     override fun minimumLayoutSize(parent: Container): Dimension = preferredLayoutSize(parent)
 
     override fun preferredLayoutSize(parent: Container): Dimension {
         val insets = parent.insets
         val visible = parent.components.filter { it.isVisible }
-        val width = if (parent.width > 0) maxOf(parent.width - insets.left - insets.right, 0)
-        else visible.maxOfOrNull { it.preferredSize.width } ?: 0
+        val width =
+            if (parent.width > 0) {
+                maxOf(parent.width - insets.left - insets.right, 0)
+            } else {
+                visible.maxOfOrNull { it.preferredSize.width } ?: 0
+            }
         var height = 0
         visible.forEachIndexed { index, child ->
             height += measure(child, width) + if (index > 0) gap else 0
@@ -215,7 +257,10 @@ internal class WidthPropagatingStackLayout(private val gap: Int = 0) : LayoutMan
         }
     }
 
-    private fun measure(child: Component, width: Int): Int {
+    private fun measure(
+        child: Component,
+        width: Int,
+    ): Int {
         if (width > 0 && child.width != width) child.setSize(width, maxOf(child.height, 1))
         return child.preferredSize.height
     }
@@ -224,7 +269,10 @@ internal class WidthPropagatingStackLayout(private val gap: Int = 0) : LayoutMan
 /**
  * Compact copy button for an assistant message that copies [rawMarkdown] to the clipboard and briefly flashes a checkmark.
  */
-internal fun createCopyMessageButton(rawMarkdown: String, idPrefix: String): JButton =
+internal fun createCopyMessageButton(
+    rawMarkdown: String,
+    idPrefix: String,
+): JButton =
     JButton(AllIcons.Actions.Copy).apply {
         name = "$idPrefix-copy-message"
         toolTipText = "Copy response"
@@ -240,14 +288,15 @@ internal fun createCopyMessageButton(rawMarkdown: String, idPrefix: String): JBu
             icon = AllIcons.General.InspectionsOK
             toolTipText = "Copied"
             resetTimer?.stop()
-            resetTimer = Timer(1500) {
-                if (!isDisplayable) return@Timer
-                icon = AllIcons.Actions.Copy
-                toolTipText = "Copy response"
-            }.apply {
-                isRepeats = false
-                start()
-            }
+            resetTimer =
+                Timer(1500) {
+                    if (!isDisplayable) return@Timer
+                    icon = AllIcons.Actions.Copy
+                    toolTipText = "Copy response"
+                }.apply {
+                    isRepeats = false
+                    start()
+                }
         }
     }
 
@@ -268,22 +317,26 @@ internal class ChatMessageCard(
 ) : JPanel(WidthPropagatingStackLayout(JBUI.scale(3))) {
     init {
         isOpaque = false
-        border = when (role) {
-            ChatRole.USER -> JBUI.Borders.empty(8, 10)
-            ChatRole.ASSISTANT -> JBUI.Borders.empty(6, 4)
-            else -> JBUI.Borders.empty(4, 4)
-        }
-        if (role == ChatRole.USER || role == ChatRole.ASSISTANT) {
-            val label = JBLabel(if (role == ChatRole.USER) "You" else chatReplyLabel(author)).apply {
-                font = JBUI.Fonts.smallFont().deriveFont(Font.BOLD)
-                foreground = if (role == ChatRole.USER) CHAT_USER_FG else UIUtil.getContextHelpForeground()
+        border =
+            when (role) {
+                ChatRole.USER -> JBUI.Borders.empty(8, 10)
+                ChatRole.ASSISTANT -> JBUI.Borders.empty(6, 4)
+                else -> JBUI.Borders.empty(4, 4)
             }
+        if (role == ChatRole.USER || role == ChatRole.ASSISTANT) {
+            val label =
+                JBLabel(if (role == ChatRole.USER) "You" else chatReplyLabel(author)).apply {
+                    font = JBUI.Fonts.smallFont().deriveFont(Font.BOLD)
+                    foreground = if (role == ChatRole.USER) CHAT_USER_FG else UIUtil.getContextHelpForeground()
+                }
             if (showCopy) {
-                add(JPanel(BorderLayout(JBUI.scale(4), 0)).apply {
-                    isOpaque = false
-                    add(label, BorderLayout.WEST)
-                    add(createCopyMessageButton(rawMarkdown, idPrefix), BorderLayout.EAST)
-                })
+                add(
+                    JPanel(BorderLayout(JBUI.scale(4), 0)).apply {
+                        isOpaque = false
+                        add(label, BorderLayout.WEST)
+                        add(createCopyMessageButton(rawMarkdown, idPrefix), BorderLayout.EAST)
+                    },
+                )
             } else {
                 add(label)
             }
@@ -309,11 +362,14 @@ internal class ChatMessageCard(
 }
 
 /** Compact animated status row shown at the bottom of a transcript while a reply is in progress. */
-internal class ChatBusyRow(label: String = "Answering…") : JPanel(BorderLayout()) {
-    private val indicator = JLabel(label, AnimatedIcon.Default(), SwingConstants.LEFT).apply {
-        font = JBUI.Fonts.smallFont()
-        foreground = UIUtil.getContextHelpForeground()
-    }
+internal class ChatBusyRow(
+    label: String = "Answering…",
+) : JPanel(BorderLayout()) {
+    private val indicator =
+        JLabel(label, AnimatedIcon.Default(), SwingConstants.LEFT).apply {
+            font = JBUI.Fonts.smallFont()
+            foreground = UIUtil.getContextHelpForeground()
+        }
 
     init {
         isOpaque = false
@@ -340,27 +396,33 @@ internal class ChatToolRow(
     internal var expanded: Boolean = false
         private set
 
-    private val headerLabel = JBLabel(
-        if (!compact && !detail.isNullOrBlank()) "▸ Tool · $summary" else "Tool · $summary",
-        UIUtil.ComponentStyle.SMALL,
-        UIUtil.FontColor.BRIGHTER,
-    ).apply {
-        toolTipText = tooltip
-    }
-
-    private val detailScroll: JBScrollPane? = if (!compact && !detail.isNullOrBlank()) {
-        JBScrollPane(JBTextArea(detail).apply {
-            isEditable = false
-            lineWrap = true
-            wrapStyleWord = true
-            font = JBUI.Fonts.smallFont()
-            rows = detail.lineSequence().count().coerceIn(1, 6)
-            caretPosition = 0
-        }).apply {
-            isVisible = false
-            border = JBUI.Borders.customLine(JBColor.border(), 1)
+    private val headerLabel =
+        JBLabel(
+            if (!compact && !detail.isNullOrBlank()) "▸ Tool · $summary" else "Tool · $summary",
+            UIUtil.ComponentStyle.SMALL,
+            UIUtil.FontColor.BRIGHTER,
+        ).apply {
+            toolTipText = tooltip
         }
-    } else null
+
+    private val detailScroll: JBScrollPane? =
+        if (!compact && !detail.isNullOrBlank()) {
+            JBScrollPane(
+                JBTextArea(detail).apply {
+                    isEditable = false
+                    lineWrap = true
+                    wrapStyleWord = true
+                    font = JBUI.Fonts.smallFont()
+                    rows = detail.lineSequence().count().coerceIn(1, 6)
+                    caretPosition = 0
+                },
+            ).apply {
+                isVisible = false
+                border = JBUI.Borders.customLine(JBColor.border(), 1)
+            }
+        } else {
+            null
+        }
 
     init {
         isOpaque = false
@@ -391,30 +453,37 @@ internal class ChatToolRow(
         headerLabel.isRequestFocusEnabled = false
         var savedBorder: Border? = null
         var ringed = false
-        headerLabel.addFocusListener(object : FocusAdapter() {
-            override fun focusGained(e: FocusEvent) {
-                if (ringed) return
-                savedBorder = headerLabel.border
-                ringed = true
-                headerLabel.border = FocusRingBorder(savedBorder)
-            }
+        headerLabel.addFocusListener(
+            object : FocusAdapter() {
+                override fun focusGained(e: FocusEvent) {
+                    if (ringed) return
+                    savedBorder = headerLabel.border
+                    ringed = true
+                    headerLabel.border = FocusRingBorder(savedBorder)
+                }
 
-            override fun focusLost(e: FocusEvent) {
-                if (!ringed) return
-                ringed = false
-                headerLabel.border = savedBorder
-                savedBorder = null
-            }
-        })
-        headerLabel.addMouseListener(object : MouseAdapter() {
-            override fun mouseClicked(e: MouseEvent) {
-                if (SwingUtilities.isLeftMouseButton(e)) toggle()
-            }
-        })
+                override fun focusLost(e: FocusEvent) {
+                    if (!ringed) return
+                    ringed = false
+                    headerLabel.border = savedBorder
+                    savedBorder = null
+                }
+            },
+        )
+        headerLabel.addMouseListener(
+            object : MouseAdapter() {
+                override fun mouseClicked(e: MouseEvent) {
+                    if (SwingUtilities.isLeftMouseButton(e)) toggle()
+                }
+            },
+        )
         val key = "chat.tool.toggle"
-        headerLabel.actionMap.put(key, object : AbstractAction() {
-            override fun actionPerformed(e: ActionEvent) = toggle()
-        })
+        headerLabel.actionMap.put(
+            key,
+            object : AbstractAction() {
+                override fun actionPerformed(e: ActionEvent) = toggle()
+            },
+        )
         headerLabel.getInputMap(JComponent.WHEN_FOCUSED).apply {
             put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), key)
             put(KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, 0), key)

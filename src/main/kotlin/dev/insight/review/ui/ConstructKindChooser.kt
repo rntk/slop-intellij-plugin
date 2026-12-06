@@ -8,8 +8,8 @@ import com.intellij.ui.CheckboxTreeBase
 import com.intellij.ui.CheckboxTreeListener
 import com.intellij.ui.CheckedTreeNode
 import com.intellij.ui.SimpleTextAttributes
-import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.ActionLink
+import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.tree.TreeUtil
 import dev.insight.review.errors.CategoryCheckState
@@ -44,13 +44,14 @@ internal class ConstructKindChooser(
     private var popup: JBPopup? = null
     private var liveTree: CheckboxTree? = null
 
-    val button: JButton = JButton(constructSelectionSummary(initial), AllIcons.General.ChevronDown).apply {
-        name = "error-handling-kind-filter"
-        horizontalTextPosition = SwingConstants.LEADING
-        toolTipText = "Choose which constructs to show: error handling, control flow, resources, concurrency"
-        accessibleContext.accessibleName = "Constructs to show"
-        addActionListener { showPopup() }
-    }
+    val button: JButton =
+        JButton(constructSelectionSummary(initial), AllIcons.General.ChevronDown).apply {
+            name = "error-handling-kind-filter"
+            horizontalTextPosition = SwingConstants.LEADING
+            toolTipText = "Choose which constructs to show: error handling, control flow, resources, concurrency"
+            accessibleContext.accessibleName = "Constructs to show"
+            addActionListener { showPopup() }
+        }
 
     /** Replaces the selection without opening the popup, notifying [onChange] when it differs. */
     fun setSelection(kinds: Set<ErrorHandlingKind>) {
@@ -77,22 +78,26 @@ internal class ConstructKindChooser(
         }
         // Propagation is handled here so one click yields one selection change.
         val policy = CheckboxTreeBase.CheckPolicy(false, false, false, false)
-        val tree = CheckboxTree(Renderer(), root, policy).apply {
-            name = "error-handling-kind-tree"
-            isRootVisible = false
-            showsRootHandles = true
-            accessibleContext.accessibleName = "Construct kinds"
-        }
-        tree.addCheckboxTreeListener(object : CheckboxTreeListener {
-            override fun nodeStateChanged(node: CheckedTreeNode) {
-                val next = when (val obj = node.userObject) {
-                    is ConstructCategory -> withCategory(selection, obj, node.isChecked)
-                    is ErrorHandlingKind -> if (node.isChecked) selection + obj else selection - obj
-                    else -> return
-                }
-                setSelection(next)
+        val tree =
+            CheckboxTree(Renderer(), root, policy).apply {
+                name = "error-handling-kind-tree"
+                isRootVisible = false
+                showsRootHandles = true
+                accessibleContext.accessibleName = "Construct kinds"
             }
-        })
+        tree.addCheckboxTreeListener(
+            object : CheckboxTreeListener {
+                override fun nodeStateChanged(node: CheckedTreeNode) {
+                    val next =
+                        when (val obj = node.userObject) {
+                            is ConstructCategory -> withCategory(selection, obj, node.isChecked)
+                            is ErrorHandlingKind -> if (node.isChecked) selection + obj else selection - obj
+                            else -> return
+                        }
+                    setSelection(next)
+                }
+            },
+        )
         liveTree = tree
         syncNodes()
         TreeUtil.expandAll(tree)
@@ -102,22 +107,28 @@ internal class ConstructKindChooser(
     fun showPopup() {
         popup?.takeIf { it.isVisible }?.cancel()
         val tree = createTree()
-        val content = JPanel(BorderLayout()).apply {
-            add(JBScrollPane(tree).apply { border = JBUI.Borders.empty() }, BorderLayout.CENTER)
-            add(JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(10), JBUI.scale(4))).apply {
-                add(ActionLink("All") { setSelection(ErrorHandlingKind.entries.toSet()) })
-                add(ActionLink("None") { setSelection(emptySet()) })
-                add(ActionLink("Default") { setSelection(ErrorHandlingKind.DEFAULT_SELECTION) })
-            }, BorderLayout.SOUTH)
-        }
-        popup = JBPopupFactory.getInstance()
-            .createComponentPopupBuilder(content, tree)
-            .setRequestFocus(true)
-            .setFocusable(true)
-            .setResizable(true)
-            .setCancelOnClickOutside(true)
-            .createPopup()
-            .also { it.showUnderneathOf(button) }
+        val content =
+            JPanel(BorderLayout()).apply {
+                add(JBScrollPane(tree).apply { border = JBUI.Borders.empty() }, BorderLayout.CENTER)
+                add(
+                    JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(10), JBUI.scale(4))).apply {
+                        add(ActionLink("All") { setSelection(ErrorHandlingKind.entries.toSet()) })
+                        add(ActionLink("None") { setSelection(emptySet()) })
+                        add(ActionLink("Default") { setSelection(ErrorHandlingKind.DEFAULT_SELECTION) })
+                    },
+                    BorderLayout.SOUTH,
+                )
+            }
+        popup =
+            JBPopupFactory
+                .getInstance()
+                .createComponentPopupBuilder(content, tree)
+                .setRequestFocus(true)
+                .setFocusable(true)
+                .setResizable(true)
+                .setCancelOnClickOutside(true)
+                .createPopup()
+                .also { it.showUnderneathOf(button) }
     }
 
     fun dispose() {
@@ -162,10 +173,11 @@ internal class ConstructKindChooser(
             val node = value as? CheckedTreeNode ?: return
             val c = counts.orEmpty()
             when (val obj = node.userObject) {
-                is ConstructCategory -> textRenderer.append(
-                    if (counts == null) obj.label else constructCategoryLabel(obj, c),
-                    SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES,
-                )
+                is ConstructCategory ->
+                    textRenderer.append(
+                        if (counts == null) obj.label else constructCategoryLabel(obj, c),
+                        SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES,
+                    )
                 is ErrorHandlingKind -> {
                     textRenderer.icon = iconForKind(obj)
                     val empty = counts != null && (c[obj] ?: 0) == 0
@@ -180,19 +192,20 @@ internal class ConstructKindChooser(
 }
 
 /** Platform icon for a construct kind, shared by the occurrence tree and the kind chooser. */
-internal fun iconForKind(kind: ErrorHandlingKind) = when (kind) {
-    ErrorHandlingKind.TRY_CATCH -> AllIcons.Nodes.ExceptionClass
-    ErrorHandlingKind.THROW_RAISE -> AllIcons.General.Warning
-    ErrorHandlingKind.PANIC_RECOVER -> AllIcons.General.Error
-    ErrorHandlingKind.ERROR_CHECK -> AllIcons.Actions.Checked
-    ErrorHandlingKind.RESULT_OPTION -> AllIcons.Nodes.Type
-    ErrorHandlingKind.ASSERTION -> AllIcons.General.InspectionsOK
-    ErrorHandlingKind.CONDITION -> AllIcons.Vcs.Branch
-    ErrorHandlingKind.SWITCH -> AllIcons.Nodes.Enum
-    ErrorHandlingKind.LOOP -> AllIcons.Actions.Refresh
-    ErrorHandlingKind.RETURN -> AllIcons.Actions.StepOut
-    ErrorHandlingKind.JUMP -> AllIcons.Actions.TraceOver
-    ErrorHandlingKind.RESOURCE_SCOPE -> AllIcons.Actions.MenuOpen
-    ErrorHandlingKind.ASYNC_AWAIT -> AllIcons.Actions.StopWatch
-    ErrorHandlingKind.SPAWN_LOCK -> AllIcons.Nodes.Locked
-}
+internal fun iconForKind(kind: ErrorHandlingKind) =
+    when (kind) {
+        ErrorHandlingKind.TRY_CATCH -> AllIcons.Nodes.ExceptionClass
+        ErrorHandlingKind.THROW_RAISE -> AllIcons.General.Warning
+        ErrorHandlingKind.PANIC_RECOVER -> AllIcons.General.Error
+        ErrorHandlingKind.ERROR_CHECK -> AllIcons.Actions.Checked
+        ErrorHandlingKind.RESULT_OPTION -> AllIcons.Nodes.Type
+        ErrorHandlingKind.ASSERTION -> AllIcons.General.InspectionsOK
+        ErrorHandlingKind.CONDITION -> AllIcons.Vcs.Branch
+        ErrorHandlingKind.SWITCH -> AllIcons.Nodes.Enum
+        ErrorHandlingKind.LOOP -> AllIcons.Actions.Refresh
+        ErrorHandlingKind.RETURN -> AllIcons.Actions.StepOut
+        ErrorHandlingKind.JUMP -> AllIcons.Actions.TraceOver
+        ErrorHandlingKind.RESOURCE_SCOPE -> AllIcons.Actions.MenuOpen
+        ErrorHandlingKind.ASYNC_AWAIT -> AllIcons.Actions.StopWatch
+        ErrorHandlingKind.SPAWN_LOCK -> AllIcons.Nodes.Locked
+    }

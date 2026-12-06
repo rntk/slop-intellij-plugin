@@ -1,20 +1,38 @@
 package dev.insight.review
 
 import dev.insight.codereview.CodeFile
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TreeBoardScopeTest {
     private fun file(path: String) = CodeFile(path, "/repo/$path", "1\n2\n")
-    private val chart = ReviewLineChart(buildSummaryTree(listOf(
-        file("src/a.kt"), file("src/nested/b.kt"), file("src/nested/c.kt"), file("docs/readme.md"),
-    )))
+
+    private val chart =
+        ReviewLineChart(
+            buildSummaryTree(
+                listOf(
+                    file("src/a.kt"),
+                    file("src/nested/b.kt"),
+                    file("src/nested/c.kt"),
+                    file("docs/readme.md"),
+                ),
+            ),
+        )
+
     private fun TreeBoardScope.rows() = board.nodes.map { it.entry.path }
+
     private fun TreeBoardScope.entry(path: String) = board.nodes[board.indexOf(path)].entry
 
     @Test fun `shows every row until unviewed filtering hides viewed files and emptied folders`() {
         val scope = TreeBoardScope(chart, viewed = setOf("docs/readme.md", "src/nested/b.kt"))
-        assertEquals(listOf("", "src", "src/nested", "src/nested/b.kt", "src/nested/c.kt", "src/a.kt", "docs", "docs/readme.md"), scope.rows())
+        assertEquals(
+            listOf("", "src", "src/nested", "src/nested/b.kt", "src/nested/c.kt", "src/a.kt", "docs", "docs/readme.md"),
+            scope.rows(),
+        )
         scope.showOnlyUnviewed(true)
         assertTrue(scope.rebuild())
         assertEquals(listOf("", "src", "src/nested", "src/nested/c.kt", "src/a.kt"), scope.rows())

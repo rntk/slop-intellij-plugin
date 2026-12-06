@@ -16,7 +16,9 @@ internal class TreeBoardScope(
     private val fileOrder: () -> Map<String, Int> = { emptyMap() },
 ) {
     /** A fold change: the cursor row to keep, which is the folded directory when the cursor was beneath it. */
-    data class FoldChange(val cursor: String?)
+    data class FoldChange(
+        val cursor: String?,
+    )
 
     /** Folded directories outside focus, kept for the reader. */
     var collapsed: Set<String> = collapsed
@@ -40,14 +42,14 @@ internal class TreeBoardScope(
         chart.files(chart.root.path).mapNotNullTo(HashSet()) { it.path.takeIf { path -> chart.entry(path) != null } }
     }
 
-    private fun scopeFiles(): Set<String>? =
-        if (showOnlyUnviewed) (focusFiles ?: chartFiles) - viewed else focusFiles
+    private fun scopeFiles(): Set<String>? = if (showOnlyUnviewed) (focusFiles ?: chartFiles) - viewed else focusFiles
 
     /** The files [board] keeps, or null when it keeps every file. */
     var visibleFiles: Set<String>? = scopeFiles()
         private set
 
     private var built: ReviewTreeBoard? = null
+
     /** Built on first use, so [fileOrder] may read state its owner initializes later. */
     val board: ReviewTreeBoard get() = built ?: build().also { built = it }
 
@@ -102,7 +104,10 @@ internal class TreeBoardScope(
     }
 
     /** Folds or unfolds [path]; null when it is not a foldable row. */
-    fun toggleCollapsed(path: String, cursor: String?): FoldChange? {
+    fun toggleCollapsed(
+        path: String,
+        cursor: String?,
+    ): FoldChange? {
         val node = board.nodes.getOrNull(board.indexOf(path)) ?: return null
         if (!node.collapsible) return null
         val next = if (node.collapsed) cursor else board.cursorAfterCollapse(cursor, path)
@@ -118,9 +123,10 @@ internal class TreeBoardScope(
         val all = board.allCollapsiblePaths()
         val next = if (showOnlyUnviewed) all + (activeCollapsed - chart.root.path) else all
         if (next == activeCollapsed) return null
-        val nextCursor = cursor?.let { path ->
-            all.firstOrNull { path == it || (it.isNotEmpty() && ReviewLineChart.isBeneath(path, it)) } ?: path
-        }
+        val nextCursor =
+            cursor?.let { path ->
+                all.firstOrNull { path == it || (it.isNotEmpty() && ReviewLineChart.isBeneath(path, it)) } ?: path
+            }
         setActiveCollapsed(next)
         return FoldChange(nextCursor)
     }
@@ -139,8 +145,7 @@ internal class TreeBoardScope(
      * The files a Viewed action on [entry] marks: the file itself, or every file of the folder within focus, including
      * those beneath folded directories and those hidden because they are already viewed.
      */
-    fun viewedTargets(entry: ReviewLineChart.Entry): List<String> =
-        if (!entry.directory) listOf(entry.path) else folderFiles(entry.path)
+    fun viewedTargets(entry: ReviewLineChart.Entry): List<String> = if (!entry.directory) listOf(entry.path) else folderFiles(entry.path)
 
     private fun folderFiles(folder: String): List<String> {
         val focus = focusFiles
@@ -154,24 +159,33 @@ internal class TreeBoardScope(
      * shown folder still holds an unviewed file, so it is not.
      */
     fun isViewed(entry: ReviewLineChart.Entry): Boolean =
-        if (!entry.directory) entry.path in viewed
-        else if (viewed.isEmpty() || showOnlyUnviewed) false
-        else viewedDirectories.getOrPut(entry.path) {
-            val paths = folderFiles(entry.path)
-            paths.isNotEmpty() && paths.all { it in viewed }
+        if (!entry.directory) {
+            entry.path in viewed
+        } else if (viewed.isEmpty() || showOnlyUnviewed) {
+            false
+        } else {
+            viewedDirectories.getOrPut(entry.path) {
+                val paths = folderFiles(entry.path)
+                paths.isNotEmpty() && paths.all { it in viewed }
+            }
         }
 
     /** Whether unviewed filtering left no file to show. */
-    val noUnviewedFiles: Boolean get() = showOnlyUnviewed && board.nodes.first().entry.files == 0
+    val noUnviewedFiles: Boolean get() =
+        showOnlyUnviewed &&
+            board.nodes
+                .first()
+                .entry.files == 0
 
     /** How many of [files] have no row for a reason other than a fold, such as the current tab or unviewed filtering. */
-    fun hiddenOutsideFolds(files: Collection<String>): Int = files.count { path ->
-        board.indexOf(path) < 0 && activeCollapsed.none { folded ->
-            path == folded || (folded.isNotEmpty() && ReviewLineChart.isBeneath(path, folded))
+    fun hiddenOutsideFolds(files: Collection<String>): Int =
+        files.count { path ->
+            board.indexOf(path) < 0 &&
+                activeCollapsed.none { folded ->
+                    path == folded || (folded.isNotEmpty() && ReviewLineChart.isBeneath(path, folded))
+                }
         }
-    }
 
     /** The files of [path] that the board shows. */
-    fun visibleSources(path: String): List<ReviewSource> =
-        chart.files(path).filter { visibleFiles?.contains(it.path) ?: true }
+    fun visibleSources(path: String): List<ReviewSource> = chart.files(path).filter { visibleFiles?.contains(it.path) ?: true }
 }

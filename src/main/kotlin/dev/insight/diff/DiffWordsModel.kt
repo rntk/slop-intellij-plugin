@@ -3,14 +3,20 @@ package dev.insight.diff
 import dev.insight.review.WordScope
 
 /** The views of the Words card in Diff Review. */
-internal enum class DiffWordView(val label: String, val hint: String) {
+internal enum class DiffWordView(
+    val label: String,
+    val hint: String,
+) {
     CHANGES("Word changes", "Compare how often words occur in added and removed lines"),
     OVERVIEW("Diff overview", "Compare line counts and see how vocabulary shifted"),
     CONSTRUCTS("Constructs", "Source constructs removed on the left and added on the right"),
 }
 
 /** A pending word-count request for [scope] within [files]. */
-internal data class WordCountRequest(val files: List<ReviewFile>, val scope: WordScope)
+internal data class WordCountRequest(
+    val files: List<ReviewFile>,
+    val scope: WordScope,
+)
 
 /** Immutable state rendered by the Words card; all expensive counting happens before building this snapshot. */
 internal data class DiffWordsPage(
@@ -96,7 +102,11 @@ internal class DiffWordsModel {
      * Records a completed background word count for [targetFiles] and [targetScope].
      * Returns true when the result matches the currently active snapshot and scope.
      */
-    fun setWordCount(targetFiles: List<ReviewFile>, targetScope: WordScope, result: WordChanges): Boolean {
+    fun setWordCount(
+        targetFiles: List<ReviewFile>,
+        targetScope: WordScope,
+        result: WordChanges,
+    ): Boolean {
         if (targetFiles !== files) return false
         if (targetScope.path.isEmpty()) allWords = targetFiles to result
         ensureScopes()
@@ -111,11 +121,13 @@ internal class DiffWordsModel {
         ensureScopes()
         if (view == DiffWordView.CONSTRUCTS) {
             val changes = (semantic as? SemanticResult.Ready)?.changes
-            val words = changes?.let { src ->
-                scopedConstructs?.takeIf { it.source === src && it.scope == _scope }?.words
-                    ?: constructChanges(if (_scope.path.isEmpty()) src else SemanticChanges(src.files.filter { _scope.contains(it.path) }))
-                        .also { scopedConstructs = ScopedConstructCount(src, _scope, it) }
-            }
+            val words =
+                changes?.let { src ->
+                    scopedConstructs?.takeIf { it.source === src && it.scope == _scope }?.words
+                        ?: constructChanges(
+                            if (_scope.path.isEmpty()) src else SemanticChanges(src.files.filter { _scope.contains(it.path) }),
+                        ).also { scopedConstructs = ScopedConstructCount(src, _scope, it) }
+                }
             return DiffWordsPage(
                 view = view,
                 scope = _scope,
@@ -141,14 +153,27 @@ internal class DiffWordsModel {
         scopesReady = true
     }
 
-    private fun resolveScope(candidate: WordScope, available: List<WordScope>): WordScope =
-        available.firstOrNull { it.path == candidate.path && it.directory == candidate.directory } ?: available.first()
+    private fun resolveScope(
+        candidate: WordScope,
+        available: List<WordScope>,
+    ): WordScope = available.firstOrNull { it.path == candidate.path && it.directory == candidate.directory } ?: available.first()
 
     private fun currentWords(): WordChanges? =
-        if (_scope.path.isEmpty()) allWords?.takeIf { it.first === files }?.second
-        else scopedWords?.takeIf { it.files === files && it.scope == _scope }?.words
+        if (_scope.path.isEmpty()) {
+            allWords?.takeIf { it.first === files }?.second
+        } else {
+            scopedWords?.takeIf { it.files === files && it.scope == _scope }?.words
+        }
 
-    private data class ScopedWordCount(val files: List<ReviewFile>, val scope: WordScope, val words: WordChanges)
+    private data class ScopedWordCount(
+        val files: List<ReviewFile>,
+        val scope: WordScope,
+        val words: WordChanges,
+    )
 
-    private data class ScopedConstructCount(val source: SemanticChanges, val scope: WordScope, val words: WordChanges)
+    private data class ScopedConstructCount(
+        val source: SemanticChanges,
+        val scope: WordScope,
+        val words: WordChanges,
+    )
 }

@@ -2,8 +2,8 @@ package dev.insight.core.http
 
 import com.intellij.openapi.diagnostic.logger
 import dev.insight.core.ApiCall
-import dev.insight.core.RequestLimiter
 import dev.insight.core.ApiTrafficLog
+import dev.insight.core.RequestLimiter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -32,35 +32,42 @@ internal class JsonPostTransport(
 ) {
     private val logger = logger<JsonPostTransport>()
 
-    suspend fun <T> post(body: String, decode: (String) -> T, isRetryableDecodeError: (Throwable) -> Boolean): T {
-        val httpRequest = HttpRequest.newBuilder(endpoint)
-            .timeout(requestTimeout)
-            .header("Content-Type", "application/json")
-            .header("Accept", "application/json")
-            .apply { headers.forEach { (name, value) -> header(name, value) } }
-            .POST(HttpRequest.BodyPublishers.ofString(body))
-            .build()
+    suspend fun <T> post(
+        body: String,
+        decode: (String) -> T,
+        isRetryableDecodeError: (Throwable) -> Boolean,
+    ): T {
+        val httpRequest =
+            HttpRequest
+                .newBuilder(endpoint)
+                .timeout(requestTimeout)
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json")
+                .apply { headers.forEach { (name, value) -> header(name, value) } }
+                .POST(HttpRequest.BodyPublishers.ofString(body))
+                .build()
         var attempt = 0
         while (true) {
             var call: ApiCall? = null
-            val response = try {
-                limiter.withPermit {
-                    try {
-                        traffic?.let { log ->
-                            withContext(Dispatchers.IO) { call = log.beginIfEnabled(httpRequest, body, attempt) }
+            val response =
+                try {
+                    limiter.withPermit {
+                        try {
+                            traffic?.let { log ->
+                                withContext(Dispatchers.IO) { call = log.beginIfEnabled(httpRequest, body, attempt) }
+                            }
+                            send(httpRequest)
+                        } catch (e: Throwable) {
+                            call.finishLog { it.fail(e) }
+                            throw e
                         }
-                        send(httpRequest)
-                    } catch (e: Throwable) {
-                        call.finishLog { it.fail(e) }
-                        throw e
                     }
+                } catch (e: IOException) {
+                    if (attempt >= retryPolicy.maxRetries) throw e
+                    logger.info("JSON POST request failed (attempt ${attempt + 1}); retrying", e)
+                    delay(retryPolicy.delayMillis(null, attempt++))
+                    continue
                 }
-            } catch (e: IOException) {
-                if (attempt >= retryPolicy.maxRetries) throw e
-                logger.info("JSON POST request failed (attempt ${attempt + 1}); retrying", e)
-                delay(retryPolicy.delayMillis(null, attempt++))
-                continue
-            }
             val status = response.statusCode()
             if (status in 200..299) {
                 return try {
@@ -90,13 +97,16 @@ internal class JsonPostTransport(
         }
     }
 
-    private suspend fun send(request: HttpRequest): HttpResponse<String> = suspendCancellableCoroutine { continuation ->
-        val future = httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString())
-        continuation.invokeOnCancellation { future.cancel(true) }
-        future.whenComplete { response, error ->
-            if (error == null) continuation.resume(response)
-            else continuation.resumeWithException(if (error is CompletionException) error.cause ?: error else error)
+    private suspend fun send(request: HttpRequest): HttpResponse<String> =
+        suspendCancellableCoroutine { continuation ->
+            val future = httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString())
+            continuation.invokeOnCancellation { future.cancel(true) }
+            future.whenComplete { response, error ->
+                if (error == null) {
+                    continuation.resume(response)
+                } else {
+                    continuation.resumeWithException(if (error is CompletionException) error.cause ?: error else error)
+                }
+            }
         }
-    }
-
 }

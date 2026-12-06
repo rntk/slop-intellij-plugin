@@ -1,12 +1,18 @@
 package dev.insight.llm
 
 import com.google.gson.JsonParser
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class LlmImageTest {
-    private val request = CompletionRequest(listOf(LlmMessage.user("Explain the attached screenshot")
-        .copy(images = listOf(LlmImage("image/png", "snapshot")))))
+    private val request =
+        CompletionRequest(
+            listOf(
+                LlmMessage
+                    .user("Explain the attached screenshot")
+                    .copy(images = listOf(LlmImage("image/png", "snapshot"))),
+            ),
+        )
 
     @Test fun `OpenAI compatible requests encode text and image blocks`() {
         val body = JsonParser.parseString(LlmJson.encode(request, "vision", false)).asJsonObject
@@ -26,8 +32,18 @@ class LlmImageTest {
     }
 
     @Test fun `context estimates account for image tokens independent of transport length`() {
-        val larger = request.copy(messages = request.messages.map { it.copy(images = listOf(LlmImage("image/png", "A".repeat(1_000_000)))) })
+        val larger =
+            request.copy(
+                messages = request.messages.map { it.copy(images = listOf(LlmImage("image/png", "A".repeat(1_000_000)))) },
+            )
         assertEquals(request.forContextEstimate(), larger.forContextEstimate())
-        assertEquals("snapshot", request.messages.single().images.single().base64)
+        assertEquals(
+            "snapshot",
+            request.messages
+                .single()
+                .images
+                .single()
+                .base64,
+        )
     }
 }

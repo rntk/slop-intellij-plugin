@@ -1,15 +1,19 @@
 package dev.insight.codereview
 
-import dev.insight.review.summarize
 import com.google.gson.JsonParser
 import dev.insight.llm.Completion
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopicGenerator
 import dev.insight.review.ReviewTopics
 import dev.insight.review.SummaryKind
-import kotlinx.coroutines.delay
+import dev.insight.review.summarize
 import dev.insight.testing.runBlockingWithTimeout
-import org.junit.Assert.*
+import kotlinx.coroutines.delay
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CodeTopicsTest {
@@ -41,7 +45,9 @@ class CodeTopicsTest {
         val parts = summaries.tree.nodes.filter { it.kind == SummaryKind.CHUNK && it.children.isEmpty() }
         summaries = summaries.summarize(parts.associate { it.id to "Part ${it.location} " + "detail ".repeat(100) })
         val partial = evidence(big, topics)
-        @Suppress("UNCHECKED_CAST") val shown = partial.fields["parts"] as List<String>
+
+        @Suppress("UNCHECKED_CAST")
+        val shown = partial.fields["parts"] as List<String>
         assertTrue(shown.first().startsWith("1-"))
         assertTrue(shown.sumOf { it.length } <= CODE_TOPIC_PARTS_CHARS)
         assertTrue(shown.size < parts.size)
@@ -57,31 +63,41 @@ class CodeTopicsTest {
         assertEquals(listOf("path", "lines", "summary", "excerpt", "excerpt_cut_at_line"), full.fields.keys.toList())
     }
 
-    @Test fun `the generator classifies every file four at a time with the code prompt`() = runBlockingWithTimeout {
-        val files = (1..24).map { codeFile("src/f$it/F$it.kt", "class F$it\n") }
-        val snapshot = codeSnapshot(*files.toTypedArray())
-        var current = ReviewTopics(snapshot.files)
-        var inFlight = 0
-        var peak = 0
-        val systems = mutableSetOf<String>()
-        val generator = ReviewTopicGenerator({ request ->
-            synchronized(systems) { inFlight++; peak = maxOf(peak, inFlight); systems += request.messages.first().content }
-            val input = JsonParser.parseString(request.messages.last().content).asJsonObject
-            assertEquals(listOf("focus", "existing_topics", "path"), input.keySet().take(3))
-            assertTrue(input.has("excerpt") && input.has("existing_topics"))
-            delay(5)
-            synchronized(systems) { inFlight-- }
-            Completion("""{"topic":"Core>${input["path"].asString.substringAfterLast('/').substringBefore('.')}"}""")
-        }, null, system = CODE_TOPIC_SYSTEM,
-            evidence = codeTopicEvidence(snapshot) { ReviewSummaries(codeSummaryTree(snapshot.files)) },
-            concurrency = CODE_TOPIC_CONCURRENCY)
-        val run = generator.run(current, "", { path, label -> current.assign(path, label).also { current = it } })
-        assertTrue(run.topics.complete)
-        assertEquals(24, run.requests)
-        assertEquals(files.map { it.path }.toSet(), run.topics.labels.keys)
-        assertTrue(peak in 2..CODE_TOPIC_CONCURRENCY)
-        assertEquals(setOf(CODE_TOPIC_SYSTEM), systems)
-        assertTrue(CODE_TOPIC_SYSTEM.contains("excerpt_cut_at_line"))
-        assertFalse(CODE_TOPIC_SYSTEM.contains("patch"))
-    }
+    @Test fun `the generator classifies every file four at a time with the code prompt`() =
+        runBlockingWithTimeout {
+            val files = (1..24).map { codeFile("src/f$it/F$it.kt", "class F$it\n") }
+            val snapshot = codeSnapshot(*files.toTypedArray())
+            var current = ReviewTopics(snapshot.files)
+            var inFlight = 0
+            var peak = 0
+            val systems = mutableSetOf<String>()
+            val generator =
+                ReviewTopicGenerator(
+                    { request ->
+                        synchronized(systems) {
+                            inFlight++
+                            peak = maxOf(peak, inFlight)
+                            systems += request.messages.first().content
+                        }
+                        val input = JsonParser.parseString(request.messages.last().content).asJsonObject
+                        assertEquals(listOf("focus", "existing_topics", "path"), input.keySet().take(3))
+                        assertTrue(input.has("excerpt") && input.has("existing_topics"))
+                        delay(5)
+                        synchronized(systems) { inFlight-- }
+                        Completion("""{"topic":"Core>${input["path"].asString.substringAfterLast('/').substringBefore('.')}"}""")
+                    },
+                    null,
+                    system = CODE_TOPIC_SYSTEM,
+                    evidence = codeTopicEvidence(snapshot) { ReviewSummaries(codeSummaryTree(snapshot.files)) },
+                    concurrency = CODE_TOPIC_CONCURRENCY,
+                )
+            val run = generator.run(current, "", { path, label -> current.assign(path, label).also { current = it } })
+            assertTrue(run.topics.complete)
+            assertEquals(24, run.requests)
+            assertEquals(files.map { it.path }.toSet(), run.topics.labels.keys)
+            assertTrue(peak in 2..CODE_TOPIC_CONCURRENCY)
+            assertEquals(setOf(CODE_TOPIC_SYSTEM), systems)
+            assertTrue(CODE_TOPIC_SYSTEM.contains("excerpt_cut_at_line"))
+            assertFalse(CODE_TOPIC_SYSTEM.contains("patch"))
+        }
 }

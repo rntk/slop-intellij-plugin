@@ -4,7 +4,12 @@ import dev.insight.agent.ToolInputException
 import dev.insight.llm.clipLine
 
 /** What a ledger mutation did: the resulting [step], links added or already known, and hunks newly handled. */
-data class StepChange(val step: WalkStep, val linksAdded: Int, val linksKnown: Int, val newlyHandled: Int)
+data class StepChange(
+    val step: WalkStep,
+    val linksAdded: Int,
+    val linksKnown: Int,
+    val newlyHandled: Int,
+)
 
 /**
  * The mutable state of one walkthrough run, written by the recording tools. Confined to one coroutine: tools run in
@@ -28,29 +33,45 @@ class WalkLedger(
     private var complete = false
     private var finalized: Walkthrough? = null
 
-    init { require(byId.size == hunks.size) { "Hunk ids must be unique" } }
+    init {
+        require(byId.size == hunks.size) { "Hunk ids must be unique" }
+    }
 
-    fun snapshot(): Walkthrough = finalized?.copy(links = links.values.toList(), complete = complete, warnings = warnings.toList())
-        ?: Walkthrough(hunks, steps.toList(), links.values.toList(), status.toMap(), triage, complete, warnings.toList())
+    fun snapshot(): Walkthrough =
+        finalized?.copy(links = links.values.toList(), complete = complete, warnings = warnings.toList())
+            ?: Walkthrough(hunks, steps.toList(), links.values.toList(), status.toMap(), triage, complete, warnings.toList())
 
     fun hunk(id: String): WalkHunk? = byId[id]
+
     fun status(id: String): HunkStatus = status[id] ?: throw ToolInputException(unknown(listOf(id)))
+
     fun step(id: String): WalkStep? = steps.firstOrNull { it.id == id }
+
     val stepCount: Int get() = steps.size
     val pendingIds: List<String> get() = status.filterValues { it == HunkStatus.PENDING }.keys.toList()
     val pendingCount: Int get() = status.values.count { it == HunkStatus.PENDING }
     val linkCount: Int get() = links.size
+
     fun stepsOf(id: String): List<WalkStep> = steps.filter { id in it.hunks }
 
-    fun warn(message: String) { warnings += message }
+    fun warn(message: String) {
+        warnings += message
+    }
 
     /**
      * Records a chain rooted at [root] showing [hunks] in order (the root first, added when missing). [covered] hunks
      * must be among [hunks] and not the root. Every [links] entry must touch a hunk of the step. [notes] give hunks of the
      * step their own short sentence (see [WalkStep.notes]).
      */
-    suspend fun recordStep(title: String, explanation: String, root: String, hunks: List<String>,
-                           links: List<WalkLink>, covered: List<String>, notes: Map<String, String> = emptyMap()): StepChange {
+    suspend fun recordStep(
+        title: String,
+        explanation: String,
+        root: String,
+        hunks: List<String>,
+        links: List<WalkLink>,
+        covered: List<String>,
+        notes: Map<String, String> = emptyMap(),
+    ): StepChange {
         checkOpen()
         val ordered = (listOf(root.trim()) + hunks.map { it.trim() }).distinct()
         checkKnown(ordered + covered.map { it.trim() } + links.flatMap { listOf(it.from, it.to) })
@@ -70,8 +91,14 @@ class WalkLedger(
      * Appends [hunks] to step [stepId], marking [covered] ones COVERED; a standalone step becomes a chain. [notes] add or
      * replace the notes of hunks in the step, including hunks added now.
      */
-    suspend fun extendStep(stepId: String, hunks: List<String>, links: List<WalkLink>, covered: List<String>,
-                           explanation: String? = null, notes: Map<String, String> = emptyMap()): StepChange {
+    suspend fun extendStep(
+        stepId: String,
+        hunks: List<String>,
+        links: List<WalkLink>,
+        covered: List<String>,
+        explanation: String? = null,
+        notes: Map<String, String> = emptyMap(),
+    ): StepChange {
         checkOpen()
         val index = steps.indexOfFirst { it.id == stepId.trim() }
         if (index < 0) throw ToolInputException("Unknown step '$stepId'. Steps: ${steps.joinToString { it.id }.ifEmpty { "none yet" }}.")
@@ -82,12 +109,20 @@ class WalkLedger(
         val ordered = (old.hunks + additions).distinct()
         if (ordered.size > MAX_STEP_HUNKS) throw ToolInputException("A step may show at most $MAX_STEP_HUNKS hunks")
         val coveredSet = checkCovered(covered, ordered.toSet(), old.rootHunk)
-        if (additions.isEmpty() && coveredSet.isEmpty() && links.isEmpty() && explanation.isNullOrBlank() && notes.isEmpty())
+        if (additions.isEmpty() && coveredSet.isEmpty() && links.isEmpty() && explanation.isNullOrBlank() && notes.isEmpty()) {
             throw ToolInputException("Give hunks, covered hunks, links, notes or an explanation to add")
+        }
         val accepted = checkLinks(links, ordered.toSet())
         val notesById = checkNotes(notes, ordered.toSet())
-        val step = old.copy(hunks = ordered, kind = WalkStepKind.CHAIN, notes = old.notes + notesById,
-            explanation = explanation?.takeIf { it.isNotBlank() }?.let { clipExplanation(old.explanation + "\n\n" + it.trim()) } ?: old.explanation)
+        val step =
+            old.copy(
+                hunks = ordered,
+                kind = WalkStepKind.CHAIN,
+                notes = old.notes + notesById,
+                explanation =
+                    explanation?.takeIf { it.isNotBlank() }?.let { clipExplanation(old.explanation + "\n\n" + it.trim()) }
+                        ?: old.explanation,
+            )
         steps[index] = step
         // Hunks already in the step keep their status unless listed as covered; newly added ones are linked.
         val handled = apply(listOf(old.rootHunk) + additions, coveredSet)
@@ -97,7 +132,10 @@ class WalkLedger(
     }
 
     /** Adds links between any known hunks, such as across steps. Returns links added and already known. */
-    suspend fun addLinks(links: List<WalkLink>, emit: Boolean): Pair<Int, Int> {
+    suspend fun addLinks(
+        links: List<WalkLink>,
+        emit: Boolean,
+    ): Pair<Int, Int> {
         checkOpen()
         checkKnown(links.flatMap { listOf(it.from, it.to) })
         val accepted = checkLinks(links, null)
@@ -105,20 +143,33 @@ class WalkLedger(
     }
 
     /** Gives the pending hunk [id] its own one-hunk step with [note]. */
-    suspend fun markStandalone(id: String, note: String, title: String? = null): StepChange {
+    suspend fun markStandalone(
+        id: String,
+        note: String,
+        title: String? = null,
+    ): StepChange {
         checkOpen()
         val hunkId = id.trim()
         checkKnown(listOf(hunkId))
         val current = status.getValue(hunkId)
         if (current != HunkStatus.PENDING) {
             val where = stepsOf(hunkId).joinToString { it.id }
-            throw ToolInputException("$hunkId is already ${current.name.lowercase()}${if (where.isEmpty()) "" else " in $where"}; " +
-                "use extend_step to change how it is shown.")
+            throw ToolInputException(
+                "$hunkId is already ${current.name.lowercase()}${if (where.isEmpty()) "" else " in $where"}; " +
+                    "use extend_step to change how it is shown.",
+            )
         }
         if (note.isBlank()) throw ToolInputException("note must be a nonempty string")
         val hunk = byId.getValue(hunkId)
-        val step = WalkStep("S${steps.size + 1}", clipTitle(title?.takeIf { it.isNotBlank() } ?: defaultTitle(hunk)),
-            clipExplanation(note), hunkId, listOf(hunkId), WalkStepKind.STANDALONE)
+        val step =
+            WalkStep(
+                "S${steps.size + 1}",
+                clipTitle(title?.takeIf { it.isNotBlank() } ?: defaultTitle(hunk)),
+                clipExplanation(note),
+                hunkId,
+                listOf(hunkId),
+                WalkStepKind.STANDALONE,
+            )
         steps += step
         status[hunkId] = HunkStatus.STANDALONE
         emit()
@@ -137,8 +188,10 @@ class WalkLedger(
      * Links and warnings may still change; [markComplete] sets [Walkthrough.complete]. Does not emit.
      */
     fun finalize(): Walkthrough {
-        val done = finalized ?: Walkthrough(hunks, steps.toList(), links.values.toList(), status.toMap(), triage, false, emptyList())
-            .ensureEveryHunkShown().also { finalized = it }
+        val done =
+            finalized ?: Walkthrough(hunks, steps.toList(), links.values.toList(), status.toMap(), triage, false, emptyList())
+                .ensureEveryHunkShown()
+                .also { finalized = it }
         return done.copy(links = links.values.toList(), complete = complete, warnings = warnings.toList())
     }
 
@@ -161,30 +214,47 @@ class WalkLedger(
         if (missing.isNotEmpty()) throw ToolInputException(unknown(missing))
     }
 
-    private fun unknown(ids: List<String>) = "Unknown hunk id${if (ids.size == 1) "" else "s"}: ${ids.take(10).joinToString()}. " +
-        "Use ids exactly as list_hunks, search_diff or walk_status print them, such as path/File.kt#2."
+    private fun unknown(ids: List<String>) =
+        "Unknown hunk id${if (ids.size == 1) "" else "s"}: ${ids.take(10).joinToString()}. " +
+            "Use ids exactly as list_hunks, search_diff or walk_status print them, such as path/File.kt#2."
 
-    private fun checkCovered(covered: List<String>, inStep: Set<String>, root: String): Set<String> {
+    private fun checkCovered(
+        covered: List<String>,
+        inStep: Set<String>,
+        root: String,
+    ): Set<String> {
         val ids = covered.map { it.trim() }.toSet()
         val outside = ids - inStep
-        if (outside.isNotEmpty()) throw ToolInputException("Covered hunks must also be in the step's hunks: ${outside.take(10).joinToString()}")
+        if (outside.isNotEmpty()) {
+            throw ToolInputException(
+                "Covered hunks must also be in the step's hunks: ${outside.take(10).joinToString()}",
+            )
+        }
         if (root in ids) throw ToolInputException("The root $root is analyzed, so it cannot be covered")
         return ids
     }
 
-    private fun checkLinks(links: List<WalkLink>, inStep: Set<String>?): List<WalkLink> = links.mapIndexed { index, link ->
-        val prefix = if (links.size > 1) "Link ${index + 1}: " else ""
-        val from = link.from.trim()
-        val to = link.to.trim()
-        if (from == to) throw ToolInputException("${prefix}from and to must be different hunks")
-        if (inStep != null && from !in inStep && to !in inStep)
-            throw ToolInputException("${prefix}a link recorded with a step must touch one of its hunks; use add_links for others")
-        if (link.reason.isBlank()) throw ToolInputException("${prefix}reason must be a nonempty string")
-        link.copy(from = from, to = to, reason = link.reason.clipLine(MAX_REASON_CHARS), confidence = null)
-    }
+    private fun checkLinks(
+        links: List<WalkLink>,
+        inStep: Set<String>?,
+    ): List<WalkLink> =
+        links.mapIndexed { index, link ->
+            val prefix = if (links.size > 1) "Link ${index + 1}: " else ""
+            val from = link.from.trim()
+            val to = link.to.trim()
+            if (from == to) throw ToolInputException("${prefix}from and to must be different hunks")
+            if (inStep != null && from !in inStep && to !in inStep) {
+                throw ToolInputException("${prefix}a link recorded with a step must touch one of its hunks; use add_links for others")
+            }
+            if (link.reason.isBlank()) throw ToolInputException("${prefix}reason must be a nonempty string")
+            link.copy(from = from, to = to, reason = link.reason.clipLine(MAX_REASON_CHARS), confidence = null)
+        }
 
     /** [notes] keyed by trimmed hunk id, each cut to one line; every id must be in [inStep] and every note nonempty. */
-    private fun checkNotes(notes: Map<String, String>, inStep: Set<String>): Map<String, String> {
+    private fun checkNotes(
+        notes: Map<String, String>,
+        inStep: Set<String>,
+    ): Map<String, String> {
         val trimmed = LinkedHashMap<String, String>()
         notes.forEach { (id, note) -> trimmed[id.trim()] = note }
         checkKnown(trimmed.keys.toList())
@@ -196,7 +266,10 @@ class WalkLedger(
     }
 
     /** Raises the status of [ids], COVERED for [covered] ones and LINKED otherwise; returns how many were pending. */
-    private fun apply(ids: List<String>, covered: Set<String>): Int {
+    private fun apply(
+        ids: List<String>,
+        covered: Set<String>,
+    ): Int {
         var handled = 0
         for (id in (ids + covered).distinct()) {
             val target = if (id in covered) HunkStatus.COVERED else HunkStatus.LINKED
@@ -216,22 +289,36 @@ class WalkLedger(
 
     private fun defaultTitle(hunk: WalkHunk) = hunk.section.ifEmpty { hunk.path.substringAfterLast('/') }
 
-    private fun clipTitle(title: String): String = title.clipLine(MAX_TITLE_CHARS).ifEmpty { throw ToolInputException("title must be a nonempty string") }
-    private fun clipExplanation(text: String): String = text.trim().let { if (it.length <= MAX_EXPLANATION_CHARS) it else it.take(MAX_EXPLANATION_CHARS - 1) + "…" }
+    private fun clipTitle(title: String): String =
+        title.clipLine(MAX_TITLE_CHARS).ifEmpty {
+            throw ToolInputException("title must be a nonempty string")
+        }
+
+    private fun clipExplanation(text: String): String =
+        text.trim().let {
+            if (it.length <=
+                MAX_EXPLANATION_CHARS
+            ) {
+                it
+            } else {
+                it.take(MAX_EXPLANATION_CHARS - 1) + "…"
+            }
+        }
 
     companion object {
         /**
          * A finished ledger holding [walkthrough] as it is, for read-only tools over a built (or pending) walkthrough, such as
          * its chats; nothing more can be recorded.
          */
-        fun of(walkthrough: Walkthrough): WalkLedger = WalkLedger(walkthrough.hunks, walkthrough.triage).apply {
-            status.putAll(walkthrough.status)
-            steps += walkthrough.steps
-            walkthrough.links.forEach { links[it.key] = it }
-            warnings += walkthrough.warnings
-            complete = walkthrough.complete
-            finalized = walkthrough
-        }
+        fun of(walkthrough: Walkthrough): WalkLedger =
+            WalkLedger(walkthrough.hunks, walkthrough.triage).apply {
+                status.putAll(walkthrough.status)
+                steps += walkthrough.steps
+                walkthrough.links.forEach { links[it.key] = it }
+                warnings += walkthrough.warnings
+                complete = walkthrough.complete
+                finalized = walkthrough
+            }
 
         const val MAX_STEP_HUNKS = 400
         const val MAX_TITLE_CHARS = 120

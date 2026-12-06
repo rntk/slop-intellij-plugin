@@ -7,6 +7,13 @@ import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummariesMode
 import dev.insight.review.ReviewedFiles
 import dev.insight.review.buildSummaryTree
+import dev.insight.review.ui.CanvasState
+import dev.insight.review.ui.ChangeSummariesViewState
+import dev.insight.review.ui.ChangeSummaryActions
+import dev.insight.review.ui.NoteCanvas
+import dev.insight.review.ui.SummariesCard
+import dev.insight.review.ui.SummaryReviewPresentation
+import dev.insight.review.ui.selectSummariesMode
 import java.awt.Component
 import java.awt.Container
 import java.awt.Point
@@ -15,26 +22,22 @@ import javax.swing.JCheckBox
 import javax.swing.JComponent
 import javax.swing.JMenuItem
 import javax.swing.event.PopupMenuEvent
-import dev.insight.review.ui.CanvasState
-import dev.insight.review.ui.ChangeSummariesViewState
-import dev.insight.review.ui.ChangeSummaryActions
-import dev.insight.review.ui.NoteCanvas
-import dev.insight.review.ui.SummariesCard
-import dev.insight.review.ui.SummaryReviewPresentation
-import dev.insight.review.ui.selectSummariesMode
 
 class SummaryDiffViewTest : BasePlatformTestCase() {
-    private val files get() = listOf("src/Alpha.kt", "src/Beta.kt", "docs/readme.md").map { path ->
-        ReviewFile(path, "/repo/$path", null, "modified", "@@ -1 +1 @@\n-old\n+new\n", path, "old\n", "new\n")
-    }
+    private val files get() =
+        listOf("src/Alpha.kt", "src/Beta.kt", "docs/readme.md").map { path ->
+            ReviewFile(path, "/repo/$path", null, "modified", "@@ -1 +1 @@\n-old\n+new\n", path, "old\n", "new\n")
+        }
 
     fun testNativeDiffSelectionAndDisposalAcrossRebuildsAndModes() {
         val summaries = ReviewSummaries(buildSummaryTree(files))
-        val canvas = NoteCanvas({}, {}, project = project, extension = DiffCanvasCards({}, project)).apply {
-            setSize(1600, 900)
-            summariesView.mode = ReviewSummariesMode.DIFF
-            summariesView.selected = "file:src/Alpha.kt"
-        }
+        val canvas =
+            NoteCanvas({}, {}, project = project, extension = DiffCanvasCards({}, project)).apply {
+                setSize(1600, 900)
+                summariesView.mode = ReviewSummariesMode.DIFF
+                summariesView.selected = "file:src/Alpha.kt"
+            }
+
         fun viewer() = descendants(canvas).filterIsInstance<DiffFileEditor>().single()
         val content = CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true))
         try {
@@ -70,12 +73,18 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
             val last = viewer()
             Disposer.dispose(canvas)
             assertTrue(last.isDisposed)
-        } finally { Disposer.dispose(canvas) }
+        } finally {
+            Disposer.dispose(canvas)
+        }
     }
 
     fun testFilteringUsesOnlyMatchingFilesAndEmptyResultsReleaseTheViewer() {
         val summaries = ReviewSummaries(buildSummaryTree(files))
-        val canvas = NoteCanvas({}, {}, project = project, extension = DiffCanvasCards({}, project)).apply { summariesView.mode = ReviewSummariesMode.DIFF }
+        val canvas =
+            NoteCanvas({}, {}, project = project, extension = DiffCanvasCards({}, project)).apply {
+                summariesView.mode =
+                    ReviewSummariesMode.DIFF
+            }
         val content = CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true))
         try {
             canvas.summariesView.fuzzy = "Beta.kt"
@@ -88,33 +97,51 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
             canvas.showNotes(content)
             assertTrue(viewer.isDisposed)
             assertTrue(descendants(canvas).none { it is DiffFileEditor })
-        } finally { Disposer.dispose(canvas) }
+        } finally {
+            Disposer.dispose(canvas)
+        }
     }
 
     fun testContextMenusKeepSummaryActionsWithoutReplacingNativeEditorMenus() {
         val tree = buildSummaryTree(files)
         val summaries = ReviewSummaries(tree)
-        val state = ChangeSummariesViewState().apply { mode = ReviewSummariesMode.DIFF; update(tree); selected = "file:src/Alpha.kt" }
+        val state =
+            ChangeSummariesViewState().apply {
+                mode = ReviewSummariesMode.DIFF
+                update(tree)
+                selected = "file:src/Alpha.kt"
+            }
         val calls = mutableListOf<Pair<String, String>>()
         val marks = ReviewedFiles().apply { restore(files) }
         val review = SummaryReviewPresentation(summaries, marks, emptyMap()) { node, value -> marks.set(node.files, value) }
-        val actions = ChangeSummaryActions({}, {}, {}, {},
-            openNode = { calls += "diff" to it.identity },
-            showNode = { calls += "show" to it.identity },
-            openWholeFile = { calls += "file" to it.path },
-            openDirectory = { calls += "directory" to it.identity },
-            openOnWall = { calls += "wall" to it.identity },
-            explain = { calls += "explain" to it.identity },
-            toChat = { calls += "chat" to it.identity },
-            resummarize = { node, recursive -> calls += "resummarize:$recursive" to node.identity },
-            review = review,
-        )
+        val actions =
+            ChangeSummaryActions(
+                {},
+                {},
+                {},
+                {},
+                openNode = { calls += "diff" to it.identity },
+                showNode = { calls += "show" to it.identity },
+                openWholeFile = { calls += "file" to it.path },
+                openDirectory = { calls += "directory" to it.identity },
+                openOnWall = { calls += "wall" to it.identity },
+                explain = { calls += "explain" to it.identity },
+                toChat = { calls += "chat" to it.identity },
+                resummarize = { node, recursive -> calls += "resummarize:$recursive" to node.identity },
+                review = review,
+            )
         val panel = ChangeSummaryDiffPanel(SummariesCard(summaries, false, true), state, 1.0, actions, project)
         val split = panel.withTree(1000, 600, null) {}
-        fun menu(name: String) = named(split, name).componentPopupMenu.also { popup ->
-            popup.popupMenuListeners.forEach { it.popupMenuWillBecomeVisible(PopupMenuEvent(popup)) }
-        }
-        fun item(name: String, text: String) = menu(name).components.filterIsInstance<JMenuItem>().single { it.text == text }
+
+        fun menu(name: String) =
+            named(split, name).componentPopupMenu.also { popup ->
+                popup.popupMenuListeners.forEach { it.popupMenuWillBecomeVisible(PopupMenuEvent(popup)) }
+            }
+
+        fun item(
+            name: String,
+            text: String,
+        ) = menu(name).components.filterIsInstance<JMenuItem>().single { it.text == text }
         val file = "file:src/Alpha.kt"
         val folder = "directory:src"
         val row = "summary-diff-tree:$file"
@@ -156,18 +183,34 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
             assertNotNull(item(heading, "Mark as not reviewed"))
             assertNull(viewer.componentPopupMenu)
             assertFalse(viewer.inheritsPopupMenu)
-        } finally { Disposer.dispose(panel) }
+        } finally {
+            Disposer.dispose(panel)
+        }
     }
 
     fun testRootAndDirectoriesStackEveryMatchingDiffAndBuildDistantOnesWhenScrolledTo() {
-        val many = files + (1..6).map { ReviewFile("lib/Gen$it.kt", "/repo/lib/Gen$it.kt", null, "modified",
-            "@@ -1 +1 @@\n-old\n+new\n", "lib/Gen$it.kt", "old\n", "new\n") }
+        val many =
+            files +
+                (1..6).map {
+                    ReviewFile(
+                        "lib/Gen$it.kt",
+                        "/repo/lib/Gen$it.kt",
+                        null,
+                        "modified",
+                        "@@ -1 +1 @@\n-old\n+new\n",
+                        "lib/Gen$it.kt",
+                        "old\n",
+                        "new\n",
+                    )
+                }
         val summaries = ReviewSummaries(buildSummaryTree(many))
-        val canvas = NoteCanvas({}, {}, project = project, extension = DiffCanvasCards({}, project)).apply {
-            setSize(1600, 900)
-            summariesView.mode = ReviewSummariesMode.DIFF
-            summariesView.selected = "file:src/Alpha.kt"
-        }
+        val canvas =
+            NoteCanvas({}, {}, project = project, extension = DiffCanvasCards({}, project)).apply {
+                setSize(1600, 900)
+                summariesView.mode = ReviewSummariesMode.DIFF
+                summariesView.selected = "file:src/Alpha.kt"
+            }
+
         fun viewers() = descendants(canvas).filterIsInstance<DiffFileEditor>()
         try {
             canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true)))
@@ -185,7 +228,13 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
             assertEquals(3, eager.size)
             val scroll = named(canvas, "summary-diff-scroll") as JBScrollPane
             scroll.setSize(800, 400)
-            fun layout(c: Component) { (c as? Container)?.let { it.doLayout(); it.components.forEach(::layout) } }
+
+            fun layout(c: Component) {
+                (c as? Container)?.let {
+                    it.doLayout()
+                    it.components.forEach(::layout)
+                }
+            }
             layout(scroll)
             val last = slots.last()
             scroll.viewport.viewPosition = Point(0, last.y)
@@ -194,13 +243,24 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
             click(canvas, "summary-diff-tree:file:docs/readme.md")
             assertEquals(listOf("docs/readme.md"), viewers().map { it.file.path })
             assertTrue(eager.filter { it.file.path != "docs/readme.md" }.all { it.isDisposed })
-        } finally { Disposer.dispose(canvas) }
+        } finally {
+            Disposer.dispose(canvas)
+        }
     }
 
-    private fun named(root: Component, name: String) = descendants(root).single { it.name == name } as JComponent
-    private fun click(root: Component, name: String) {
+    private fun named(
+        root: Component,
+        name: String,
+    ) = descendants(root).single { it.name == name } as JComponent
+
+    private fun click(
+        root: Component,
+        name: String,
+    ) {
         named(root, name).dispatchEvent(MouseEvent(named(root, name), MouseEvent.MOUSE_CLICKED, 0, 0, 2, 2, 1, false, MouseEvent.BUTTON1))
     }
-    private fun descendants(component: Component): List<Component> = listOf(component) +
-        if (component is Container) component.components.flatMap(::descendants) else emptyList()
+
+    private fun descendants(component: Component): List<Component> =
+        listOf(component) +
+            if (component is Container) component.components.flatMap(::descendants) else emptyList()
 }

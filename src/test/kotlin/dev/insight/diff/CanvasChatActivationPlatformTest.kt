@@ -10,46 +10,72 @@ import com.intellij.toolWindow.ToolWindowHeadlessManagerImpl
 import com.intellij.ui.tabs.JBTabs
 import dev.insight.codereview.CodeReviewPanel
 import dev.insight.review.ChatFocus
+import dev.insight.review.ui.ReviewTab
+import dev.insight.review.ui.ReviewTabsController
 import java.awt.Container
 import javax.swing.JPanel
 import javax.swing.JRootPane
-import dev.insight.review.ui.ReviewTab
-import dev.insight.review.ui.ReviewTabsController
 
 class CanvasChatActivationPlatformTest : FileEditorManagerTestCase() {
     fun testDiffChatPreservesCanvasWhenWindowShowsImmediately() = checkActivation(DiffReviewPanel(project), "Diff Review", false)
+
     fun testDiffChatPreservesCanvasWhenWindowShowsLater() = checkActivation(DiffReviewPanel(project), "Diff Review", true)
+
     fun testCodeChatPreservesCanvasWhenWindowShowsImmediately() = checkActivation(CodeReviewPanel(project), "Code Review", false)
+
     fun testCodeChatPreservesCanvasWhenWindowShowsLater() = checkActivation(CodeReviewPanel(project), "Code Review", true)
 
-    private fun checkActivation(panel: JPanel, id: String, deferred: Boolean) {
+    private fun checkActivation(
+        panel: JPanel,
+        id: String,
+        deferred: Boolean,
+    ) {
         JRootPane().contentPane.add(panel)
         val disposable = Disposer.newDisposable()
         var activation: Runnable? = null
         var hidden = 0
-        val window = object : ToolWindowHeadlessManagerImpl.MockToolWindow(project) {
-            override fun getId() = id
-            override fun activate(runnable: Runnable?, autoFocusContents: Boolean, forced: Boolean) {
-                val show = Runnable {
-                    project.messageBus.syncPublisher(ToolWindowManagerListener.TOPIC).toolWindowShown(this)
-                    runnable?.run()
+        val window =
+            object : ToolWindowHeadlessManagerImpl.MockToolWindow(project) {
+                override fun getId() = id
+
+                override fun activate(
+                    runnable: Runnable?,
+                    autoFocusContents: Boolean,
+                    forced: Boolean,
+                ) {
+                    val show =
+                        Runnable {
+                            project.messageBus.syncPublisher(ToolWindowManagerListener.TOPIC).toolWindowShown(this)
+                            runnable?.run()
+                        }
+                    if (deferred) activation = show else show.run()
                 }
-                if (deferred) activation = show else show.run()
+
+                override fun hide() {
+                    hidden++
+                }
+
+                override fun hide(runnable: Runnable?) {
+                    hidden++
+                }
             }
-            override fun hide() { hidden++ }
-            override fun hide(runnable: Runnable?) { hidden++ }
-        }
-        project.replaceService(ToolWindowManager::class.java, object : ToolWindowHeadlessManagerImpl(project) {
-            override fun getToolWindow(toolWindowId: String?) = if (toolWindowId == id) window else super.getToolWindow(toolWindowId)
-        }, disposable)
+        project.replaceService(
+            ToolWindowManager::class.java,
+            object : ToolWindowHeadlessManagerImpl(project) {
+                override fun getToolWindow(toolWindowId: String?) = if (toolWindowId == id) window else super.getToolWindow(toolWindowId)
+            },
+            disposable,
+        )
         val manager = FileEditorManager.getInstance(project)
+
         fun canvas(tab: JPanel) = (tab as ReviewTab<*, *>).canvasFile
         try {
-            val (hub, start) = when (panel) {
-                is DiffReviewPanel -> panel.hub to panel.start
-                is CodeReviewPanel -> panel.hub to panel.start
-                else -> error("Unexpected review panel")
-            }
+            val (hub, start) =
+                when (panel) {
+                    is DiffReviewPanel -> panel.hub to panel.start
+                    is CodeReviewPanel -> panel.hub to panel.start
+                    else -> error("Unexpected review panel")
+                }
             val tabs = descendants(hub.page).filterIsInstance<JBTabs>().single()
             val originalTab = tabs.selectedInfo!!.component as ReviewTab<*, *>
             val original = canvas(originalTab)
@@ -57,7 +83,11 @@ class CanvasChatActivationPlatformTest : FileEditorManagerTestCase() {
             assertFalse("The views open from their tiles", manager.isFileOpen(original))
             start.continueButton.doClick()
             assertTrue(manager.isFileOpen(hub.file))
-            val controller = panel.javaClass.getDeclaredField("tabs").apply { isAccessible = true }.get(panel) as ReviewTabsController<*>
+            val controller =
+                panel.javaClass
+                    .getDeclaredField("tabs")
+                    .apply { isAccessible = true }
+                    .get(panel) as ReviewTabsController<*>
             controller.openCanvas(true)
             assertTrue(manager.isFileOpen(original))
             controller.openChat(ChatFocus("a.kt", listOf("a.kt")), null)
@@ -94,7 +124,8 @@ class CanvasChatActivationPlatformTest : FileEditorManagerTestCase() {
         }
     }
 
-    private fun descendants(container: Container): List<java.awt.Component> = container.components.flatMap {
-        listOf(it) + if (it is Container) descendants(it) else emptyList()
-    }
+    private fun descendants(container: Container): List<java.awt.Component> =
+        container.components.flatMap {
+            listOf(it) + if (it is Container) descendants(it) else emptyList()
+        }
 }

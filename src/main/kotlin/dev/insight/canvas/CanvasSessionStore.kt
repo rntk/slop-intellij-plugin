@@ -30,304 +30,540 @@ import kotlin.io.path.name
 private val LOG = logger<CanvasSessionStore>()
 
 /** A saved session as listed for the reader to pick one, without its cards. */
-data class CanvasSessionEntry(val id: String, val rootPath: String, val title: String, val updated: Long, val cards: Int)
+data class CanvasSessionEntry(
+    val id: String,
+    val rootPath: String,
+    val title: String,
+    val updated: Long,
+    val cards: Int,
+)
 
 /**
  * Canvas sessions saved as one JSON file each in [directory]. Every call does file IO, so call it off the EDT. A
  * damaged, unreadable or newer-version file is skipped and logged; a failed write is logged. Nothing throws to callers.
  */
-class CanvasSessionStore @JvmOverloads constructor(
-    internal val directory: Path,
-    private val legacyDirectory: Path? = null,
-) {
-    @Volatile private var migrated = legacyDirectory == null
+class CanvasSessionStore
+    @JvmOverloads
+    constructor(
+        internal val directory: Path,
+        private val legacyDirectory: Path? = null,
+    ) {
+        @Volatile private var migrated = legacyDirectory == null
 
-    private fun migrateLegacyIfNeeded() {
-        if (migrated) return
-        synchronized(this) {
+        private fun migrateLegacyIfNeeded() {
             if (migrated) return
-            migrated = true
-            val legacy = legacyDirectory ?: return
-            if (legacy == directory || Files.exists(directory) || !Files.isDirectory(legacy)) return
-            runCatching {
-                val files = legacy.listDirectoryEntries("*$SUFFIX").filter { it.isRegularFile() }
-                if (files.isEmpty()) return
-                Files.createDirectories(directory)
-                for (source in files) {
-                    val target = directory.resolve(source.fileName)
-                    if (!Files.exists(target)) {
-                        runCatching { Files.copy(source, target) }
-                            .onFailure {
-                                rethrowCancellation(it)
-                                if (it !is FileAlreadyExistsException) LOG.warn("Could not migrate canvas session $source", it)
-                            }
+            synchronized(this) {
+                if (migrated) return
+                migrated = true
+                val legacy = legacyDirectory ?: return
+                if (legacy == directory || Files.exists(directory) || !Files.isDirectory(legacy)) return
+                runCatching {
+                    val files = legacy.listDirectoryEntries("*$SUFFIX").filter { it.isRegularFile() }
+                    if (files.isEmpty()) return
+                    Files.createDirectories(directory)
+                    for (source in files) {
+                        val target = directory.resolve(source.fileName)
+                        if (!Files.exists(target)) {
+                            runCatching { Files.copy(source, target) }
+                                .onFailure {
+                                    rethrowCancellation(it)
+                                    if (it !is FileAlreadyExistsException) LOG.warn("Could not migrate canvas session $source", it)
+                                }
+                        }
                     }
+                }.onFailure {
+                    rethrowCancellation(it)
+                    LOG.warn("Could not migrate canvas sessions from $legacy", it)
                 }
-            }.onFailure { rethrowCancellation(it); LOG.warn("Could not migrate canvas sessions from $legacy", it) }
+            }
         }
-    }
 
-    /** Saved sessions, newest first; only those of [rootPath] when it is set. */
-    fun list(rootPath: String? = null): List<CanvasSessionEntry> {
-        migrateLegacyIfNeeded()
-        val files = runCatching { if (Files.isDirectory(directory)) directory.listDirectoryEntries("*$SUFFIX") else emptyList() }
-            .onFailure { rethrowCancellation(it); LOG.warn("Could not list canvas sessions in $directory", it) }.getOrDefault(emptyList())
-        return files.filter { it.isRegularFile() }.mapNotNull { file -> read(file)?.let(::entry) }
-            .filter { rootPath == null || it.rootPath == rootPath }
-            .sortedWith(compareByDescending<CanvasSessionEntry> { it.updated }.thenBy { it.id })
-    }
+        /** Saved sessions, newest first; only those of [rootPath] when it is set. */
+        fun list(rootPath: String? = null): List<CanvasSessionEntry> {
+            migrateLegacyIfNeeded()
+            val files =
+                runCatching { if (Files.isDirectory(directory)) directory.listDirectoryEntries("*$SUFFIX") else emptyList() }
+                    .onFailure {
+                        rethrowCancellation(it)
+                        LOG.warn("Could not list canvas sessions in $directory", it)
+                    }.getOrDefault(emptyList())
+            return files
+                .filter { it.isRegularFile() }
+                .mapNotNull { file -> read(file)?.let(::entry) }
+                .filter { rootPath == null || it.rootPath == rootPath }
+                .sortedWith(compareByDescending<CanvasSessionEntry> { it.updated }.thenBy { it.id })
+        }
 
-    /** The saved session [id], or null when it is missing or unreadable. */
-    fun load(id: String): CanvasSession? {
-        migrateLegacyIfNeeded()
-        return file(id)?.let(::read)?.let(::decode)
-    }
+        /** The saved session [id], or null when it is missing or unreadable. */
+        fun load(id: String): CanvasSession? {
+            migrateLegacyIfNeeded()
+            return file(id)?.let(::read)?.let(::decode)
+        }
 
-    /** Saves [session] atomically, replacing an earlier save; returns whether it was written. */
-    fun save(session: CanvasSession): Boolean = synchronized(this) {
-        migrateLegacyIfNeeded()
-        val file = file(session.id) ?: return false
-        runCatching {
-            Files.createDirectories(directory)
-            val temp = Files.createTempFile(directory, "canvas-", ".tmp")
-            try {
-                Files.writeString(temp, json.toJson(encode(session)))
-                try {
-                    Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-                } catch (e: AtomicMoveNotSupportedException) {
-                    LOG.debug("Atomic move not supported; falling back to a plain move", e)
-                    Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING)
+        /** Saves [session] atomically, replacing an earlier save; returns whether it was written. */
+        fun save(session: CanvasSession): Boolean =
+            synchronized(this) {
+                migrateLegacyIfNeeded()
+                val file = file(session.id) ?: return false
+                runCatching {
+                    Files.createDirectories(directory)
+                    val temp = Files.createTempFile(directory, "canvas-", ".tmp")
+                    try {
+                        Files.writeString(temp, json.toJson(encode(session)))
+                        try {
+                            Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                        } catch (e: AtomicMoveNotSupportedException) {
+                            LOG.debug("Atomic move not supported; falling back to a plain move", e)
+                            Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING)
+                        }
+                    } finally {
+                        Files.deleteIfExists(temp)
+                    }
+                }.onFailure {
+                    rethrowCancellation(it)
+                    LOG.warn("Could not save canvas session ${session.id}", it)
+                }.isSuccess
+            }
+
+        enum class DeleteResult { DELETED, NOT_FOUND, FAILED }
+
+        /** Deletes the saved session [id], distinguishing an already-absent file from a failure. */
+        fun delete(id: String): DeleteResult =
+            synchronized(this) {
+                migrateLegacyIfNeeded()
+                val file = file(id) ?: return DeleteResult.FAILED
+                runCatching { if (Files.deleteIfExists(file)) DeleteResult.DELETED else DeleteResult.NOT_FOUND }
+                    .onFailure {
+                        rethrowCancellation(it)
+                        LOG.warn("Could not delete canvas session $id", it)
+                    }.getOrDefault(DeleteResult.FAILED)
+            }
+
+        /** Ids are generated by [newCanvasId]; anything else could name a file outside the directory. */
+        internal fun file(id: String): Path? =
+            if (ID.matches(id)) {
+                directory.resolve("$id$SUFFIX")
+            } else {
+                LOG.warn("Ignoring canvas session with invalid id '$id'")
+                null
+            }
+
+        private fun read(file: Path): JsonObject? =
+            runCatching {
+                val root = JsonParser.parseString(Files.readString(file)).asJsonObject
+                val version = root["version"]?.asInt
+                if (version == null || version !in 1..VERSION) {
+                    LOG.info("Skipping canvas session $file of version $version")
+                    null
+                } else {
+                    root.getAsJsonObject("session")
                 }
-            } finally {
-                Files.deleteIfExists(temp)
+            }.onFailure {
+                rethrowCancellation(it)
+                if (it is NoSuchFileException) {
+                    LOG.debug(
+                        "No canvas session at $file",
+                    )
+                } else {
+                    LOG.warn("Could not read canvas session $file", it)
+                }
+            }.getOrNull()
+
+        private fun entry(stored: JsonObject): CanvasSessionEntry? =
+            decode(stored)?.let {
+                CanvasSessionEntry(it.id, it.rootPath, it.title, it.updated, it.cards.count { card -> card.kind != CardKind.ROOT })
             }
-        }.onFailure { rethrowCancellation(it); LOG.warn("Could not save canvas session ${session.id}", it) }.isSuccess
-    }
 
-    enum class DeleteResult { DELETED, NOT_FOUND, FAILED }
-
-    /** Deletes the saved session [id], distinguishing an already-absent file from a failure. */
-    fun delete(id: String): DeleteResult = synchronized(this) {
-        migrateLegacyIfNeeded()
-        val file = file(id) ?: return DeleteResult.FAILED
-        runCatching { if (Files.deleteIfExists(file)) DeleteResult.DELETED else DeleteResult.NOT_FOUND }
-            .onFailure { rethrowCancellation(it); LOG.warn("Could not delete canvas session $id", it) }
-            .getOrDefault(DeleteResult.FAILED)
-    }
-
-    /** Ids are generated by [newCanvasId]; anything else could name a file outside the directory. */
-    internal fun file(id: String): Path? = if (ID.matches(id)) directory.resolve("$id$SUFFIX") else {
-        LOG.warn("Ignoring canvas session with invalid id '$id'")
-        null
-    }
-
-    private fun read(file: Path): JsonObject? = runCatching {
-        val root = JsonParser.parseString(Files.readString(file)).asJsonObject
-        val version = root["version"]?.asInt
-        if (version == null || version !in 1..VERSION) {
-            LOG.info("Skipping canvas session $file of version $version")
-            null
-        } else root.getAsJsonObject("session")
-    }.onFailure {
-        rethrowCancellation(it)
-        if (it is NoSuchFileException) LOG.debug("No canvas session at $file") else LOG.warn("Could not read canvas session $file", it)
-    }.getOrNull()
-
-    private fun entry(stored: JsonObject): CanvasSessionEntry? = decode(stored)?.let {
-        CanvasSessionEntry(it.id, it.rootPath, it.title, it.updated, it.cards.count { card -> card.kind != CardKind.ROOT })
-    }
-
-    private fun encode(session: CanvasSession): JsonObject = JsonObject().apply {
-        addProperty("version", VERSION)
-        add("session", json.toJsonTree(StoredSession(session.id, session.rootPath, session.title, session.created, session.updated,
-            session.cards.map { card ->
-                StoredCard(card.id, card.parentId, card.kind.name, card.anchor.startOffset, card.anchor.endOffset, card.anchor.line,
-                    card.symbol?.let { StoredSymbol(it.filePath, it.name, it.kind, it.container, it.offset, it.line) },
-                    // The root's source is read from its file each time; it keeps no snapshot.
-                    card.filePath, card.firstLine, card.text.takeIf { card.kind != CardKind.ROOT }, card.textTruncated, card.summary, card.summaryError,
-                    card.folded.map { it.name }.sorted(), null, null, card.wholeFile,
-                    encodeChats(card.chats), card.activeChatId, card.openedBy.name, card.attachment, encodeGaps(card.gapSummaries),
-                    card.usages?.let { usages -> StoredUsages(usages.targetName, usages.sites.map { StoredSite(it.line, it.call, it.owner) }) },
-                    card.size?.width, card.size?.height)
-            }, session.view.zoom, session.view.x, session.view.y, null, session.directoryInitialized.takeIf { it },
-                session.directoryCursor.takeIf { session.directoryInitialized }, encodePendingFiles(session.pendingFiles))))
-    }
-
-    private fun encodePendingFiles(files: List<CanvasPendingFile>) =
-        files.map {
-            StoredPendingFile(
-                it.filePath,
-                it.parentPath,
-                it.offset.takeIf { o -> o != 0 },
-                it.line.takeIf { l -> l > 0 },
-            )
-        }.ifEmpty { null }
-
-    private fun decodePendingFiles(files: List<StoredPendingFile?>?): List<CanvasPendingFile> =
-        files.orEmpty().mapNotNull { entry ->
-            val path = entry?.filePath?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            CanvasPendingFile(
-                path,
-                entry.parentPath?.takeIf { it.isNotBlank() },
-                (entry.offset ?: 0).coerceAtLeast(0),
-                (entry.line ?: 0).coerceAtLeast(0),
-            )
-        }.distinctBy { it.filePath }
-
-    private fun encodeGaps(gaps: List<GapSummary>) = gaps.map { StoredGap(it.first, it.last, it.hash, it.text) }.ifEmpty { null }
-
-    private fun decodeGaps(gaps: List<StoredGap?>?): List<GapSummary> = gaps.orEmpty().mapNotNull { gap ->
-        val first = gap?.first ?: return@mapNotNull null
-        val last = gap.last?.takeIf { it >= first } ?: return@mapNotNull null
-        GapSummary(first, last, gap.hash ?: return@mapNotNull null, gap.text?.takeIf { it.isNotBlank() } ?: return@mapNotNull null)
-    }.sortedBy { it.first }
-
-    private fun decodeUsages(usages: StoredUsages?): CardUsages? {
-        val name = usages?.targetName?.takeIf { it.isNotBlank() } ?: return null
-        val sites = usages.sites.orEmpty().mapNotNull { site ->
-            CardUsageSite(site?.line?.takeIf { it >= 0 } ?: return@mapNotNull null, site.call ?: false, site.owner.orEmpty())
-        }
-        return CardUsages(name, sites).takeIf { sites.isNotEmpty() }
-    }
-
-    private fun encodeChats(chats: List<CanvasChat>) =
-        chats.map { StoredChat(it.id, it.title, it.messages.map { m -> StoredMessage(m.role.name, m.text, m.model) }, it.draft) }
-
-    /**
-     * Lenient: missing optional fields take their defaults, unknown enum names are dropped, and a card whose parent is
-     * missing is dropped. Sessions saved before the root was a card (version 1) kept the root's chats and summary apart,
-     * and their cards opened from the root had no parent; they become the root card and its children.
-     */
-    private fun decode(stored: JsonObject): CanvasSession? = runCatching {
-        val session = json.fromJson(stored, StoredSession::class.java)
-        val id = session.id?.takeIf { ID.matches(it) } ?: error("Session without a valid id")
-        val rootPath = session.rootPath ?: error("Session $id without a root path")
-        val directory = session.directoryInitialized == true
-        val storedRoot = session.cards.orEmpty().firstOrNull { it?.id == CANVAS_ROOT && it.kind == CardKind.ROOT.name }
-        val cards = mutableListOf(decodeRoot(rootPath, directory, storedRoot, session.root))
-        for (card in session.cards.orEmpty()) {
-            val cardId = card?.id?.takeIf { it != CANVAS_ROOT } ?: continue
-            val kind = enumOrNull<CardKind>(card.kind)?.takeIf { it != CardKind.ROOT } ?: continue
-            val parentId = card.parentId ?: CANVAS_ROOT
-            // Parents are saved before their children; an orphan has nowhere to be drawn.
-            if (cards.none { it.id == parentId }) continue
-            val symbol = decodeSymbol(card.symbol)
-            if (kind == CardKind.SYMBOL && symbol == null) continue
-            val chats = decodeChats(card.chats).ifEmpty {
-                listOf(CanvasChat(messages = decodeMessages(card.messages), draft = card.draft.orEmpty()))
+        private fun encode(session: CanvasSession): JsonObject =
+            JsonObject().apply {
+                addProperty("version", VERSION)
+                add(
+                    "session",
+                    json.toJsonTree(
+                        StoredSession(
+                            session.id,
+                            session.rootPath,
+                            session.title,
+                            session.created,
+                            session.updated,
+                            session.cards.map { card ->
+                                StoredCard(
+                                    card.id,
+                                    card.parentId,
+                                    card.kind.name,
+                                    card.anchor.startOffset,
+                                    card.anchor.endOffset,
+                                    card.anchor.line,
+                                    card.symbol?.let { StoredSymbol(it.filePath, it.name, it.kind, it.container, it.offset, it.line) },
+                                    // The root's source is read from its file each time; it keeps no snapshot.
+                                    card.filePath,
+                                    card.firstLine,
+                                    card.text.takeIf { card.kind != CardKind.ROOT },
+                                    card.textTruncated,
+                                    card.summary,
+                                    card.summaryError,
+                                    card.folded.map { it.name }.sorted(),
+                                    null,
+                                    null,
+                                    card.wholeFile,
+                                    encodeChats(card.chats),
+                                    card.activeChatId,
+                                    card.openedBy.name,
+                                    card.attachment,
+                                    encodeGaps(card.gapSummaries),
+                                    card.usages?.let { usages ->
+                                        StoredUsages(usages.targetName, usages.sites.map { StoredSite(it.line, it.call, it.owner) })
+                                    },
+                                    card.size?.width,
+                                    card.size?.height,
+                                )
+                            },
+                            session.view.zoom,
+                            session.view.x,
+                            session.view.y,
+                            null,
+                            session.directoryInitialized.takeIf { it },
+                            session.directoryCursor.takeIf { session.directoryInitialized },
+                            encodePendingFiles(session.pendingFiles),
+                        ),
+                    ),
+                )
             }
-            cards += CanvasCard(cardId, parentId, kind, CardAnchor(card.start ?: 0, card.end ?: 0, card.line ?: 0), symbol,
-                card.filePath.orEmpty(), card.firstLine ?: 0, card.text.orEmpty(), card.truncated ?: false, card.summary, card.summaryError,
-                decodeFolded(card.folded), chats, activeChat(chats, card.activeChatId), card.wholeFile ?: false,
-                enumOrNull<CardOpenedBy>(card.openedBy) ?: CardOpenedBy.USER, card.attachment, decodeGaps(card.gapSummaries),
-                decodeUsages(card.usages), decodeSize(card))
+
+        private fun encodePendingFiles(files: List<CanvasPendingFile>) =
+            files
+                .map {
+                    StoredPendingFile(
+                        it.filePath,
+                        it.parentPath,
+                        it.offset.takeIf { o -> o != 0 },
+                        it.line.takeIf { l -> l > 0 },
+                    )
+                }.ifEmpty { null }
+
+        private fun decodePendingFiles(files: List<StoredPendingFile?>?): List<CanvasPendingFile> =
+            files
+                .orEmpty()
+                .mapNotNull { entry ->
+                    val path = entry?.filePath?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    CanvasPendingFile(
+                        path,
+                        entry.parentPath?.takeIf { it.isNotBlank() },
+                        (entry.offset ?: 0).coerceAtLeast(0),
+                        (entry.line ?: 0).coerceAtLeast(0),
+                    )
+                }.distinctBy { it.filePath }
+
+        private fun encodeGaps(gaps: List<GapSummary>) = gaps.map { StoredGap(it.first, it.last, it.hash, it.text) }.ifEmpty { null }
+
+        private fun decodeGaps(gaps: List<StoredGap?>?): List<GapSummary> =
+            gaps
+                .orEmpty()
+                .mapNotNull { gap ->
+                    val first = gap?.first ?: return@mapNotNull null
+                    val last = gap.last?.takeIf { it >= first } ?: return@mapNotNull null
+                    GapSummary(
+                        first,
+                        last,
+                        gap.hash ?: return@mapNotNull null,
+                        gap.text?.takeIf { it.isNotBlank() } ?: return@mapNotNull null,
+                    )
+                }.sortedBy { it.first }
+
+        private fun decodeUsages(usages: StoredUsages?): CardUsages? {
+            val name = usages?.targetName?.takeIf { it.isNotBlank() } ?: return null
+            val sites =
+                usages.sites.orEmpty().mapNotNull { site ->
+                    CardUsageSite(site?.line?.takeIf { it >= 0 } ?: return@mapNotNull null, site.call ?: false, site.owner.orEmpty())
+                }
+            return CardUsages(name, sites).takeIf { sites.isNotEmpty() }
         }
-        val created = session.created ?: 0L
-        CanvasSession(id, rootPath, session.title ?: rootPath.substringAfterLast('/'), created, session.updated ?: created, cards,
-            CanvasView(session.zoom ?: 1.0, session.x ?: 0, session.y ?: 0), directory,
-            session.directoryCursor?.takeIf { directory && it.isNotBlank() }, decodePendingFiles(session.pendingFiles))
-    }.onFailure { rethrowCancellation(it); LOG.warn("Could not decode canvas session", it) }.getOrNull()
 
-    /**
-     * The root card, from its saved [card], or else from the separate [legacy] root state of a version 1 session;
-     * sessions saved before the root had chats start with one empty chat.
-     */
-    private fun decodeRoot(rootPath: String, directoryInitialized: Boolean, card: StoredCard?, legacy: StoredRoot?): CanvasCard {
-        val directory = directoryInitialized || card?.symbol?.kind == "DIRECTORY"
-        val chats = decodeChats(card?.chats ?: legacy?.chats).ifEmpty { listOf(CanvasChat()) }
-        val base = canvasRootCard(rootPath, directory)
-        val rootLine = card?.symbol?.line?.takeIf { it > 0 }
-        return base.copy(
-            symbol = if (rootLine != null) base.symbol?.copy(line = rootLine) else base.symbol,
-            chats = chats,
-            activeChatId = activeChat(chats, card?.activeChatId ?: legacy?.activeChatId),
-            folded = decodeFolded(card?.folded ?: legacy?.folded),
-            summary = card?.summary ?: legacy?.summary,
-            summaryError = card?.summaryError ?: legacy?.summaryError,
-            gapSummaries = decodeGaps(card?.gapSummaries ?: legacy?.gapSummaries),
-            size = card?.let(::decodeSize),
-        )
-    }
+        private fun encodeChats(chats: List<CanvasChat>) =
+            chats.map { StoredChat(it.id, it.title, it.messages.map { m -> StoredMessage(m.role.name, m.text, m.model) }, it.draft) }
 
-    /** A card's saved size; cards saved before they could be resized have none. */
-    private fun decodeSize(card: StoredCard): CardSize? = CardSize(card.width, card.height).bounded()
-
-    private fun decodeSymbol(symbol: StoredSymbol?): SymbolRef? = symbol?.let {
-        SymbolRef(it.filePath ?: return null, it.name ?: return null, it.kind.orEmpty(), it.container.orEmpty(), it.offset ?: -1, it.line ?: -1)
-    }
-
-    private fun decodeFolded(folded: List<String?>?): Set<CardSection> = folded.orEmpty().mapNotNullTo(linkedSetOf()) { enumOrNull<CardSection>(it) }
-
-    private fun activeChat(chats: List<CanvasChat>, id: String?): String = id?.takeIf { active -> chats.any { it.id == active } } ?: chats.first().id
-
-    private fun decodeChats(chats: List<StoredChat?>?): List<CanvasChat> = chats.orEmpty().filterNotNull().mapNotNull { chat ->
-        val chatId = chat.id?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-        CanvasChat(chatId, chat.title ?: "Chat", decodeMessages(chat.messages), chat.draft.orEmpty())
-    }.distinctBy { it.id }
-
-    private fun decodeMessages(messages: List<StoredMessage?>?): List<SavedMessage> = messages.orEmpty().mapNotNull { message ->
-        SavedMessage(enumOrNull<ChatRole>(message?.role) ?: return@mapNotNull null, message?.text ?: return@mapNotNull null,
-            message?.model?.takeIf { it.isNotBlank() })
-    }
-
-    // The stored shape, apart from the domain types so they can change without breaking saved files. Gson leaves
-    // missing fields null, whatever Kotlin declares, so every field is nullable.
-    private class StoredSession(val id: String?, val rootPath: String?, val title: String?, val created: Long?, val updated: Long?,
-        val cards: List<StoredCard?>?, val zoom: Double?, val x: Int?, val y: Int?, val root: StoredRoot?, val directoryInitialized: Boolean?,
-        val directoryCursor: String? = null, val pendingFiles: List<StoredPendingFile?>? = null)
-    private class StoredPendingFile(val filePath: String?, val parentPath: String?, val offset: Int?, val line: Int? = null)
-    /** The root state of version 1 sessions, read only to migrate them. */
-    private class StoredRoot(val chats: List<StoredChat?>?, val activeChatId: String?, val folded: List<String?>?,
-        val summary: String?, val summaryError: String?, val gapSummaries: List<StoredGap?>?)
-    private class StoredCard(val id: String?, val parentId: String?, val kind: String?, val start: Int?, val end: Int?, val line: Int?,
-        val symbol: StoredSymbol?, val filePath: String?, val firstLine: Int?, val text: String?, val truncated: Boolean?,
-        val summary: String?, val summaryError: String?, val folded: List<String?>?, val messages: List<StoredMessage?>?, val draft: String?,
-        val wholeFile: Boolean?, val chats: List<StoredChat?>?, val activeChatId: String?, val openedBy: String?, val attachment: CanvasAttachment?,
-        val gapSummaries: List<StoredGap?>?, val usages: StoredUsages?, val width: Int?, val height: Int?)
-    private class StoredUsages(val targetName: String?, val sites: List<StoredSite?>?)
-    private class StoredSite(val line: Int?, val call: Boolean?, val owner: String?)
-    private class StoredGap(val first: Int?, val last: Int?, val hash: Int?, val text: String?)
-    private class StoredChat(val id: String?, val title: String?, val messages: List<StoredMessage?>?, val draft: String?)
-    private class StoredSymbol(val filePath: String?, val name: String?, val kind: String?, val container: String?, val offset: Int?, val line: Int?)
-    private class StoredMessage(val role: String?, val text: String?, val model: String? = null)
-
-    companion object {
         /**
-         * Bump when the stored shape changes incompatibly; newer files are then skipped rather than misread, and older
-         * ones migrated on load. 2: the root is the first card, where version 1 kept a separate root state.
+         * Lenient: missing optional fields take their defaults, unknown enum names are dropped, and a card whose parent is
+         * missing is dropped. Sessions saved before the root was a card (version 1) kept the root's chats and summary apart,
+         * and their cards opened from the root had no parent; they become the root card and its children.
          */
-        private const val VERSION = 2
-        private const val SUFFIX = ".json"
-        private val ID = Regex("[A-Za-z0-9_-]{1,64}")
-        private val json = GsonBuilder().disableHtmlEscaping().create()
+        private fun decode(stored: JsonObject): CanvasSession? =
+            runCatching {
+                val session = json.fromJson(stored, StoredSession::class.java)
+                val id = session.id?.takeIf { ID.matches(it) } ?: error("Session without a valid id")
+                val rootPath = session.rootPath ?: error("Session $id without a root path")
+                val directory = session.directoryInitialized == true
+                val storedRoot = session.cards.orEmpty().firstOrNull { it?.id == CANVAS_ROOT && it.kind == CardKind.ROOT.name }
+                val cards = mutableListOf(decodeRoot(rootPath, directory, storedRoot, session.root))
+                for (card in session.cards.orEmpty()) {
+                    val cardId = card?.id?.takeIf { it != CANVAS_ROOT } ?: continue
+                    val kind = enumOrNull<CardKind>(card.kind)?.takeIf { it != CardKind.ROOT } ?: continue
+                    val parentId = card.parentId ?: CANVAS_ROOT
+                    // Parents are saved before their children; an orphan has nowhere to be drawn.
+                    if (cards.none { it.id == parentId }) continue
+                    val symbol = decodeSymbol(card.symbol)
+                    if (kind == CardKind.SYMBOL && symbol == null) continue
+                    val chats =
+                        decodeChats(card.chats).ifEmpty {
+                            listOf(CanvasChat(messages = decodeMessages(card.messages), draft = card.draft.orEmpty()))
+                        }
+                    cards +=
+                        CanvasCard(
+                            cardId,
+                            parentId,
+                            kind,
+                            CardAnchor(card.start ?: 0, card.end ?: 0, card.line ?: 0),
+                            symbol,
+                            card.filePath.orEmpty(),
+                            card.firstLine ?: 0,
+                            card.text.orEmpty(),
+                            card.truncated ?: false,
+                            card.summary,
+                            card.summaryError,
+                            decodeFolded(card.folded),
+                            chats,
+                            activeChat(chats, card.activeChatId),
+                            card.wholeFile ?: false,
+                            enumOrNull<CardOpenedBy>(card.openedBy) ?: CardOpenedBy.USER,
+                            card.attachment,
+                            decodeGaps(card.gapSummaries),
+                            decodeUsages(card.usages),
+                            decodeSize(card),
+                        )
+                }
+                val created = session.created ?: 0L
+                CanvasSession(
+                    id,
+                    rootPath,
+                    session.title ?: rootPath.substringAfterLast('/'),
+                    created,
+                    session.updated ?: created,
+                    cards,
+                    CanvasView(session.zoom ?: 1.0, session.x ?: 0, session.y ?: 0),
+                    directory,
+                    session.directoryCursor?.takeIf { directory && it.isNotBlank() },
+                    decodePendingFiles(session.pendingFiles),
+                )
+            }.onFailure {
+                rethrowCancellation(it)
+                LOG.warn("Could not decode canvas session", it)
+            }.getOrNull()
 
-        /** Subdirectory under the IDE's per-project insight system path (and formerly under `.insight`). */
-        const val DIRECTORY = InsightPaths.CANVAS_SESSIONS
+        /**
+         * The root card, from its saved [card], or else from the separate [legacy] root state of a version 1 session;
+         * sessions saved before the root had chats start with one empty chat.
+         */
+        private fun decodeRoot(
+            rootPath: String,
+            directoryInitialized: Boolean,
+            card: StoredCard?,
+            legacy: StoredRoot?,
+        ): CanvasCard {
+            val directory = directoryInitialized || card?.symbol?.kind == "DIRECTORY"
+            val chats = decodeChats(card?.chats ?: legacy?.chats).ifEmpty { listOf(CanvasChat()) }
+            val base = canvasRootCard(rootPath, directory)
+            val rootLine = card?.symbol?.line?.takeIf { it > 0 }
+            return base.copy(
+                symbol = if (rootLine != null) base.symbol?.copy(line = rootLine) else base.symbol,
+                chats = chats,
+                activeChatId = activeChat(chats, card?.activeChatId ?: legacy?.activeChatId),
+                folded = decodeFolded(card?.folded ?: legacy?.folded),
+                summary = card?.summary ?: legacy?.summary,
+                summaryError = card?.summaryError ?: legacy?.summaryError,
+                gapSummaries = decodeGaps(card?.gapSummaries ?: legacy?.gapSummaries),
+                size = card?.let(::decodeSize),
+            )
+        }
 
-        /** The store of [project], stored in the IDE system directory with one-time migration from legacy `.insight`. */
-        fun forProject(project: Project): CanvasSessionStore? = CanvasSessionStore(
-            InsightPaths.canvasSessionsDir(InsightPaths.systemDir(), project.locationHash),
-            legacyDirectory = project.basePath?.let { InsightPaths.legacyCanvasSessionsDir(Path.of(it)) },
+        /** A card's saved size; cards saved before they could be resized have none. */
+        private fun decodeSize(card: StoredCard): CardSize? = CardSize(card.width, card.height).bounded()
+
+        private fun decodeSymbol(symbol: StoredSymbol?): SymbolRef? =
+            symbol?.let {
+                SymbolRef(
+                    it.filePath ?: return null,
+                    it.name ?: return null,
+                    it.kind.orEmpty(),
+                    it.container.orEmpty(),
+                    it.offset ?: -1,
+                    it.line ?: -1,
+                )
+            }
+
+        private fun decodeFolded(folded: List<String?>?): Set<CardSection> =
+            folded.orEmpty().mapNotNullTo(linkedSetOf()) {
+                enumOrNull<CardSection>(it)
+            }
+
+        private fun activeChat(
+            chats: List<CanvasChat>,
+            id: String?,
+        ): String = id?.takeIf { active -> chats.any { it.id == active } } ?: chats.first().id
+
+        private fun decodeChats(chats: List<StoredChat?>?): List<CanvasChat> =
+            chats
+                .orEmpty()
+                .filterNotNull()
+                .mapNotNull { chat ->
+                    val chatId = chat.id?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    CanvasChat(chatId, chat.title ?: "Chat", decodeMessages(chat.messages), chat.draft.orEmpty())
+                }.distinctBy { it.id }
+
+        private fun decodeMessages(messages: List<StoredMessage?>?): List<SavedMessage> =
+            messages.orEmpty().mapNotNull { message ->
+                SavedMessage(
+                    enumOrNull<ChatRole>(message?.role) ?: return@mapNotNull null,
+                    message?.text ?: return@mapNotNull null,
+                    message?.model?.takeIf { it.isNotBlank() },
+                )
+            }
+
+        // The stored shape, apart from the domain types so they can change without breaking saved files. Gson leaves
+        // missing fields null, whatever Kotlin declares, so every field is nullable.
+        private class StoredSession(
+            val id: String?,
+            val rootPath: String?,
+            val title: String?,
+            val created: Long?,
+            val updated: Long?,
+            val cards: List<StoredCard?>?,
+            val zoom: Double?,
+            val x: Int?,
+            val y: Int?,
+            val root: StoredRoot?,
+            val directoryInitialized: Boolean?,
+            val directoryCursor: String? = null,
+            val pendingFiles: List<StoredPendingFile?>? = null,
         )
 
-        private inline fun <reified E : Enum<E>> enumOrNull(name: String?): E? = enumValues<E>().firstOrNull { it.name == name }
+        private class StoredPendingFile(
+            val filePath: String?,
+            val parentPath: String?,
+            val offset: Int?,
+            val line: Int? = null,
+        )
+
+        /** The root state of version 1 sessions, read only to migrate them. */
+        private class StoredRoot(
+            val chats: List<StoredChat?>?,
+            val activeChatId: String?,
+            val folded: List<String?>?,
+            val summary: String?,
+            val summaryError: String?,
+            val gapSummaries: List<StoredGap?>?,
+        )
+
+        private class StoredCard(
+            val id: String?,
+            val parentId: String?,
+            val kind: String?,
+            val start: Int?,
+            val end: Int?,
+            val line: Int?,
+            val symbol: StoredSymbol?,
+            val filePath: String?,
+            val firstLine: Int?,
+            val text: String?,
+            val truncated: Boolean?,
+            val summary: String?,
+            val summaryError: String?,
+            val folded: List<String?>?,
+            val messages: List<StoredMessage?>?,
+            val draft: String?,
+            val wholeFile: Boolean?,
+            val chats: List<StoredChat?>?,
+            val activeChatId: String?,
+            val openedBy: String?,
+            val attachment: CanvasAttachment?,
+            val gapSummaries: List<StoredGap?>?,
+            val usages: StoredUsages?,
+            val width: Int?,
+            val height: Int?,
+        )
+
+        private class StoredUsages(
+            val targetName: String?,
+            val sites: List<StoredSite?>?,
+        )
+
+        private class StoredSite(
+            val line: Int?,
+            val call: Boolean?,
+            val owner: String?,
+        )
+
+        private class StoredGap(
+            val first: Int?,
+            val last: Int?,
+            val hash: Int?,
+            val text: String?,
+        )
+
+        private class StoredChat(
+            val id: String?,
+            val title: String?,
+            val messages: List<StoredMessage?>?,
+            val draft: String?,
+        )
+
+        private class StoredSymbol(
+            val filePath: String?,
+            val name: String?,
+            val kind: String?,
+            val container: String?,
+            val offset: Int?,
+            val line: Int?,
+        )
+
+        private class StoredMessage(
+            val role: String?,
+            val text: String?,
+            val model: String? = null,
+        )
+
+        companion object {
+            /**
+             * Bump when the stored shape changes incompatibly; newer files are then skipped rather than misread, and older
+             * ones migrated on load. 2: the root is the first card, where version 1 kept a separate root state.
+             */
+            private const val VERSION = 2
+            private const val SUFFIX = ".json"
+            private val ID = Regex("[A-Za-z0-9_-]{1,64}")
+            private val json = GsonBuilder().disableHtmlEscaping().create()
+
+            /** Subdirectory under the IDE's per-project insight system path (and formerly under `.insight`). */
+            const val DIRECTORY = InsightPaths.CANVAS_SESSIONS
+
+            /** The store of [project], stored in the IDE system directory with one-time migration from legacy `.insight`. */
+            fun forProject(project: Project): CanvasSessionStore? =
+                CanvasSessionStore(
+                    InsightPaths.canvasSessionsDir(InsightPaths.systemDir(), project.locationHash),
+                    legacyDirectory = project.basePath?.let { InsightPaths.legacyCanvasSessionsDir(Path.of(it)) },
+                )
+
+            private inline fun <reified E : Enum<E>> enumOrNull(name: String?): E? = enumValues<E>().firstOrNull { it.name == name }
+        }
     }
-}
 
 /**
  * Saves the latest requested state of a session at most once per [delayMs], so dragging, scrolling and typing do not
  * write on every change. [request] may be called from any thread (normally the EDT, after each model change); saves
  * run in [scope] on [context]. Call [flush] when the view closes so the last change is not lost.
  */
-class CanvasSessionAutosave(private val store: CanvasSessionStore, private val scope: CoroutineScope, private val delayMs: Long = 1_000,
+class CanvasSessionAutosave(
+    private val store: CanvasSessionStore,
+    private val scope: CoroutineScope,
+    private val delayMs: Long = 1_000,
     private val context: CoroutineContext = Dispatchers.IO,
     /** The write, replaceable in tests to block or observe it. */
     private val saver: (CanvasSession) -> Boolean = store::save,
     /** The debounce wait, replaceable in tests to avoid real-time delays. */
-    private val debounce: suspend () -> Unit = { delay(delayMs) }) {
+    private val debounce: suspend () -> Unit = { delay(delayMs) },
+) {
     private val pending = AtomicReference<CanvasSession?>(null)
     private val lock = Any()
     private var job: Job? = null
+
     /** Orders writes: the session taken from [pending] last is always written last. */
     private val writing = Any()
 
@@ -366,7 +602,10 @@ class CanvasSessionAutosave(private val store: CanvasSessionStore, private val s
 
     /** Writes a pending state now, on the calling thread; must be called off the EDT. */
     fun flush() {
-        synchronized(lock) { job?.cancel(); job = null }
+        synchronized(lock) {
+            job?.cancel()
+            job = null
+        }
         write()
     }
 
@@ -375,21 +614,23 @@ class CanvasSessionAutosave(private val store: CanvasSessionStore, private val s
      * can flush when closing without blocking on file IO or an in-flight write. Returns the launched job, or null
      * when nothing was pending.
      */
-    fun flushAsync(targetScope: CoroutineScope): Job? = synchronized(lock) {
-        job?.cancel()
-        job = null
-        if (pending.get() == null) return@synchronized null
-        targetScope.launch(context) { write() }.also { job = it }
-    }
+    fun flushAsync(targetScope: CoroutineScope): Job? =
+        synchronized(lock) {
+            job?.cancel()
+            job = null
+            if (pending.get() == null) return@synchronized null
+            targetScope.launch(context) { write() }.also { job = it }
+        }
 
     /** Waits for a scheduled save, for tests. */
     internal suspend fun join() {
         synchronized(lock) { job }?.join()
     }
 
-    private fun write() = synchronized(writing) {
-        pending.getAndSet(null)?.let(saver)
-    }
+    private fun write() =
+        synchronized(writing) {
+            pending.getAndSet(null)?.let(saver)
+        }
 }
 
 private fun rethrowCancellation(e: Throwable) {

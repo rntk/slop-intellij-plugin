@@ -43,6 +43,8 @@ class CanvasSessionPresentationTest {
         assertEquals(sibling.id, presentation.step(forward = true))
     }
 
-    private fun open(parentId: String, offset: Int): CanvasCard =
-        model.open(parentId, CardKind.SELECTION, CardAnchor(offset, offset + 1, 0), "Root.kt", 0, "x")
+    private fun open(
+        parentId: String,
+        offset: Int,
+    ): CanvasCard = model.open(parentId, CardKind.SELECTION, CardAnchor(offset, offset + 1, 0), "Root.kt", 0, "x")
 }

@@ -1,43 +1,56 @@
 package dev.insight.review.ui
 
+import com.intellij.openapi.actionSystem.KeyboardShortcut
+import com.intellij.openapi.actionSystem.ex.ActionUtil
+import com.intellij.openapi.util.Disposer
+import com.intellij.testFramework.PlatformTestUtil
+import com.intellij.testFramework.TestActionEvent
+import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.codereview.DeepTopicSource
 import dev.insight.codereview.DeepTopicsZoom
 import dev.insight.codereview.deepTopicReasons
 import dev.insight.review.RadarSymbolKind
-import dev.insight.review.ReviewTopics
 import dev.insight.review.ReviewSummaries
+import dev.insight.review.ReviewTopics
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ReviewedFiles
 import dev.insight.review.Summary
 import dev.insight.review.SummarySegment
 import dev.insight.ui.layoutZoomContent
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Container
 import java.awt.Point
 import java.awt.event.MouseEvent
+import java.awt.image.BufferedImage
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.JScrollPane
 import javax.swing.JTextArea
 import javax.swing.KeyStroke
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
-import com.intellij.testFramework.PlatformTestUtil
-import com.intellij.testFramework.TestActionEvent
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
-import com.intellij.openapi.actionSystem.KeyboardShortcut
-import com.intellij.openapi.actionSystem.ex.ActionUtil
-import com.intellij.openapi.util.Disposer
-import java.awt.image.BufferedImage
 
 class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
     private val text = (1..30).joinToString("\n") { "line $it" }
 
-    private fun atom(name: String, lines: IntRange, file: String = "src/A.kt", source: String = text) = DeepTopicSource(
-        path = "$file#$name:${lines.first}", filePath = file, absolutePath = "/repo/$file", qualifiedName = name,
-        symbolKind = RadarSymbolKind.FUNCTION, lines = lines, fileText = source, text = "", symbolCounts = null, fingerprint = name,
+    private fun atom(
+        name: String,
+        lines: IntRange,
+        file: String = "src/A.kt",
+        source: String = text,
+    ) = DeepTopicSource(
+        path = "$file#$name:${lines.first}",
+        filePath = file,
+        absolutePath = "/repo/$file",
+        qualifiedName = name,
+        symbolKind = RadarSymbolKind.FUNCTION,
+        lines = lines,
+        fileText = source,
+        text = "",
+        symbolCounts = null,
+        fingerprint = name,
     )
 
     private val a = atom("read", 2..5)
@@ -46,14 +59,18 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
 
     private fun content(extra: List<DeepTopicSource> = emptyList()): TopicsCard {
         val units = listOf(c, a, b) + extra
-        val topics = ReviewTopics(units)
-            .assign(a.path, "Storage > Read")
-            .assign(b.path, "UI > Render")
-            .assign(c.path, "Storage > Read")
+        val topics =
+            ReviewTopics(units)
+                .assign(a.path, "Storage > Read")
+                .assign(b.path, "UI > Render")
+                .assign(c.path, "Storage > Read")
         return TopicsCard(topics, deepTopicReasons(units, mapOf(a.path to "Reads rows")), canRun = false)
     }
 
-    private fun panel(zoom: Double = 1.0, card: TopicsCard = content()): DeepTopicsDocumentPanel {
+    private fun panel(
+        zoom: Double = 1.0,
+        card: TopicsCard = content(),
+    ): DeepTopicsDocumentPanel {
         val state = ChangeTopicsViewState(mode = ChangeTopicsMode.DOCUMENT)
         return DeepTopicsDocumentPanel(card, state, state.outline(card), zoom, ChangeTopicActions({}, {}))
     }
@@ -62,6 +79,7 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
         container.components.flatMap { listOf(it) + ((it as? Container)?.let(::descendants) ?: emptyList()) }
 
     private fun source(panel: DeepTopicsDocumentPanel) = descendants(panel).filterIsInstance<SourceTextView>().single()
+
     private fun cards(panel: DeepTopicsDocumentPanel) = panel.components.filter { it.name?.startsWith("deep-topic:") == true }
 
     fun testTheWholeFileShowsOnceWithCardsBesideTheLinesTheyClassify() {
@@ -70,8 +88,10 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
         assertEquals(30, view.lineCount)
         val section = panel.components.single { it.name == "deep-file:/repo/src/A.kt" }
         val leaf = cards(panel).filter { it.name!!.startsWith("deep-topic:1:") }
-        assertEquals(listOf("deep-topic:1:storage > read", "deep-topic:1:ui > render", "deep-topic:1:storage > read"),
-            leaf.map { it.name!!.substringBefore(":0:") })
+        assertEquals(
+            listOf("deep-topic:1:storage > read", "deep-topic:1:ui > render", "deep-topic:1:storage > read"),
+            leaf.map { it.name!!.substringBefore(":0:") },
+        )
         panel.setSize(panel.preferredSize)
         panel.doLayout()
         section.doLayout()
@@ -84,9 +104,12 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
     }
 
     fun testZoomAnchorFindsTheSameLineAndColumnAtAnotherZoom() {
-        fun laidOut(zoom: Double) = panel(zoom).apply {
-            setSize(preferredSize); doLayout(); components.forEach { it.doLayout() }
-        }
+        fun laidOut(zoom: Double) =
+            panel(zoom).apply {
+                setSize(preferredSize)
+                doLayout()
+                components.forEach { it.doLayout() }
+            }
         val before = laidOut(1.0)
         val view = source(before)
         val section = view.parent
@@ -146,6 +169,7 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
         val normal = panel()
         val overview = panel(zoom = 0.5)
         val distant = panel(zoom = 0.25)
+
         fun title(card: Component) = descendants(card as Container).filterIsInstance<JLabel>().first()
 
         assertTrue(source(overview).font.size2D < source(normal).font.size2D)
@@ -186,7 +210,13 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
         for ((base, scaled) in normal.components.zip(overview.components)) {
             assertTrue(scaled.font.size2D > base.font.size2D)
         }
-        assertEquals(summary, overview.components.filterIsInstance<JTextArea>().last().text)
+        assertEquals(
+            summary,
+            overview.components
+                .filterIsInstance<JTextArea>()
+                .last()
+                .text,
+        )
     }
 
     fun testEditorHostShortcutsScrollAndEscapeReturnsAfterATopicJump() {
@@ -194,6 +224,7 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
         lateinit var navigation: DeepTopicsDocumentNavigation
         lateinit var document: DeepTopicsDocumentPanel
         lateinit var scroll: JScrollPane
+
         fun rebuild() {
             document = panel(navigation.zoom)
             scroll = JScrollPane(document)
@@ -203,6 +234,7 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
             layoutZoomContent(host)
         }
         navigation = DeepTopicsDocumentNavigation(host, ::rebuild, {}).apply { animated = false }
+
         fun press(key: String): Boolean {
             val shortcut = KeyboardShortcut(KeyStroke.getKeyStroke(key), null)
             val action = ActionUtil.getActions(host).single { shortcut in it.shortcutSet.shortcuts }
@@ -261,8 +293,14 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
         assertTrue(narrow.width < wide.width)
         val source = descendants(wide as Container).filterIsInstance<SourceTextView>().single()
         assertTrue(source.width >= source.preferredSize.width)
-        val narrowKey = panel.document.spans.single { it.level == 1 && a in it.atoms }.key
-        val wideKey = panel.document.spans.single { wideFile in it.atoms }.key
+        val narrowKey =
+            panel.document.spans
+                .single { it.level == 1 && a in it.atoms }
+                .key
+        val wideKey =
+            panel.document.spans
+                .single { wideFile in it.atoms }
+                .key
         val narrowCard = cards(panel).single { it.name!!.endsWith(":$narrowKey") }
         val wideCard = cards(panel).single { it.name!!.endsWith(":$wideKey") }
         assertEquals(narrowCard.x - (narrow.x + narrow.width), wideCard.x - (wide.x + wide.width))
@@ -270,11 +308,24 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
 
     fun testRebuildingDocumentRestoresBothScrollOffsetsOnFirstLayout() {
         val content = content()
-        val builder = TopicsCanvasCard(ReviewVocabulary.CODE, ReviewedFiles(), SourceCanvasActions(), SummaryCanvasActions(),
-            TopicCanvasActions(), TopicsCanvasActions({}, {}, {}, { _, _ -> }, { _, _ -> }, {}))
+        val builder =
+            TopicsCanvasCard(
+                ReviewVocabulary.CODE,
+                ReviewedFiles(),
+                SourceCanvasActions(),
+                SummaryCanvasActions(),
+                TopicCanvasActions(),
+                TopicsCanvasActions({}, {}, {}, { _, _ -> }, { _, _ -> }, {}),
+            )
         builder.view.mode = ChangeTopicsMode.DOCUMENT
+
         fun rebuild() = builder.card(content, 1.0, JLabel(), false, null, null) {}
-        fun layout(card: JComponent, width: Int = 480, height: Int = 230): JScrollPane {
+
+        fun layout(
+            card: JComponent,
+            width: Int = 480,
+            height: Int = 230,
+        ): JScrollPane {
             card.setSize(width, height)
             layoutZoomContent(card)
             return descendants(card).filterIsInstance<JScrollPane>().single()
@@ -302,24 +353,34 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
     fun testShowingSummaryCardOutsideViewportDoesNotMoveCanvas() {
         val tail = atom("tail", 27..30)
         val units = listOf(a, b, c, tail)
-        val topics = ReviewTopics(units)
-            .assign(a.path, "Storage > Read")
-            .assign(b.path, "UI > Render")
-            .assign(c.path, "Storage > Read")
-            .assign(tail.path, "Storage > Write")
-        val cardContent = TopicsCard(
-            topics,
-            deepTopicReasons(units, mapOf(
-                a.path to "Reads rows",
-                tail.path to "Persists the updated state to disk after validation completes and notifies listeners",
-            )),
-            canRun = false,
-        )
-        val builder = TopicsCanvasCard(
-            ReviewVocabulary.CODE, ReviewedFiles(), SourceCanvasActions(), SummaryCanvasActions(),
-            TopicCanvasActions(), TopicsCanvasActions({}, {}, {}, { _, _ -> }, { _, _ -> }, {}),
-            stickHeadersToBodyViewport = true,
-        )
+        val topics =
+            ReviewTopics(units)
+                .assign(a.path, "Storage > Read")
+                .assign(b.path, "UI > Render")
+                .assign(c.path, "Storage > Read")
+                .assign(tail.path, "Storage > Write")
+        val cardContent =
+            TopicsCard(
+                topics,
+                deepTopicReasons(
+                    units,
+                    mapOf(
+                        a.path to "Reads rows",
+                        tail.path to "Persists the updated state to disk after validation completes and notifies listeners",
+                    ),
+                ),
+                canRun = false,
+            )
+        val builder =
+            TopicsCanvasCard(
+                ReviewVocabulary.CODE,
+                ReviewedFiles(),
+                SourceCanvasActions(),
+                SummaryCanvasActions(),
+                TopicCanvasActions(),
+                TopicsCanvasActions({}, {}, {}, { _, _ -> }, { _, _ -> }, {}),
+                stickHeadersToBodyViewport = true,
+            )
         builder.view.mode = ChangeTopicsMode.DOCUMENT
         try {
             val root = builder.card(cardContent, 1.0, JLabel(), false, null, null) {}
@@ -424,7 +485,9 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
         val section = view.parent
 
         // Single click on a declaration line focuses that code block once no second click follows.
-        view.dispatchEvent(MouseEvent(view, MouseEvent.MOUSE_CLICKED, 0, 0, 10, view.lineTop(b.lines.first) + 1, 1, false, MouseEvent.BUTTON1))
+        view.dispatchEvent(
+            MouseEvent(view, MouseEvent.MOUSE_CLICKED, 0, 0, 10, view.lineTop(b.lines.first) + 1, 1, false, MouseEvent.BUTTON1),
+        )
         awaitPendingClicks { focused.isNotEmpty() }
         assertEquals(listOf(0 to b), focused)
         val bounds = panel.codeBounds(0, b.path)!!
@@ -461,9 +524,10 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
         val tiny = atom("tiny", 2..3, source = longText)
         val huge = atom("huge", 10..120, source = longText)
         val units = listOf(tiny, huge)
-        val topics = ReviewTopics(units)
-            .assign(tiny.path, "Core > Tiny")
-            .assign(huge.path, "Core > Huge")
+        val topics =
+            ReviewTopics(units)
+                .assign(tiny.path, "Core > Tiny")
+                .assign(huge.path, "Core > Huge")
         val cardContent = TopicsCard(topics, deepTopicReasons(units, emptyMap()), canRun = false)
         val state = ChangeTopicsViewState(mode = ChangeTopicsMode.DOCUMENT)
 
@@ -471,6 +535,7 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
         lateinit var navigation: DeepTopicsDocumentNavigation
         lateinit var document: DeepTopicsDocumentPanel
         lateinit var scroll: JScrollPane
+
         fun rebuild() {
             document = DeepTopicsDocumentPanel(cardContent, state, state.outline(cardContent), navigation.zoom, ChangeTopicActions({}, {}))
             document.codeClickDelay = 0
@@ -487,7 +552,19 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
             // Clicking a tiny code block from zoomed-out view lands at fixed FOCUS zoom and scrolls to its start.
             navigation.zoomTo(0.4)
             val tinyView = source(document)
-            tinyView.dispatchEvent(MouseEvent(tinyView, MouseEvent.MOUSE_CLICKED, 0, 0, 10, tinyView.lineTop(tiny.lines.first) + 1, 1, false, MouseEvent.BUTTON1))
+            tinyView.dispatchEvent(
+                MouseEvent(
+                    tinyView,
+                    MouseEvent.MOUSE_CLICKED,
+                    0,
+                    0,
+                    10,
+                    tinyView.lineTop(tiny.lines.first) + 1,
+                    1,
+                    false,
+                    MouseEvent.BUTTON1,
+                ),
+            )
             awaitPendingClicks { navigation.zoom == DeepTopicsZoom.FOCUS }
             PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
             assertEquals(DeepTopicsZoom.FOCUS, navigation.zoom, 0.0)
@@ -500,7 +577,19 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
             // Clicking a very tall code block from zoomed-in view lands at the exact same FOCUS zoom and scrolls to its start.
             navigation.zoomTo(2.0)
             val hugeView = source(document)
-            hugeView.dispatchEvent(MouseEvent(hugeView, MouseEvent.MOUSE_CLICKED, 0, 0, 10, hugeView.lineTop(huge.lines.first) + 1, 1, false, MouseEvent.BUTTON1))
+            hugeView.dispatchEvent(
+                MouseEvent(
+                    hugeView,
+                    MouseEvent.MOUSE_CLICKED,
+                    0,
+                    0,
+                    10,
+                    hugeView.lineTop(huge.lines.first) + 1,
+                    1,
+                    false,
+                    MouseEvent.BUTTON1,
+                ),
+            )
             awaitPendingClicks { navigation.zoom == DeepTopicsZoom.FOCUS }
             PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
             assertEquals(DeepTopicsZoom.FOCUS, navigation.zoom, 0.0)
@@ -516,7 +605,12 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
             hugeCard.dispatchEvent(MouseEvent(hugeCard, MouseEvent.MOUSE_CLICKED, 0, 0, 1, 1, 1, false, MouseEvent.BUTTON1))
             PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
             assertEquals(DeepTopicsZoom.FOCUS, navigation.zoom, 0.0)
-            val hugeTopicBounds = document.topicBounds(document.document.spans.first { it.level == 1 && huge in it.atoms }.key)!!
+            val hugeTopicBounds =
+                document.topicBounds(
+                    document.document.spans
+                        .first { it.level == 1 && huge in it.atoms }
+                        .key,
+                )!!
             val maxYAfterCard = (scroll.viewport.view.height - scroll.viewport.extentSize.height).coerceAtLeast(0)
             assertEquals((hugeTopicBounds.y - document.focusTopInset(0)).coerceIn(0, maxYAfterCard), scroll.viewport.viewPosition.y)
         } finally {
@@ -526,22 +620,26 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
 
     fun testPlainTextFileLeavesSyntaxSpansNull() {
         val plainUnit = atom("note", 1..2, file = "notes.txt", source = "class A\nnote\n")
-        val plainCard = TopicsCard(
-            ReviewTopics(listOf(plainUnit)).assign(plainUnit.path, "Docs > Notes"),
-            deepTopicReasons(listOf(plainUnit), emptyMap()),
-            canRun = false,
-        )
+        val plainCard =
+            TopicsCard(
+                ReviewTopics(listOf(plainUnit)).assign(plainUnit.path, "Docs > Notes"),
+                deepTopicReasons(listOf(plainUnit), emptyMap()),
+                canRun = false,
+            )
         val javaUnit = atom("A", 1..2, file = "src/A.java", source = "class A {}\n")
-        val javaCard = TopicsCard(
-            ReviewTopics(listOf(javaUnit)).assign(javaUnit.path, "Model > Class"),
-            deepTopicReasons(listOf(javaUnit), emptyMap()),
-            canRun = false,
-        )
+        val javaCard =
+            TopicsCard(
+                ReviewTopics(listOf(javaUnit)).assign(javaUnit.path, "Model > Class"),
+                deepTopicReasons(listOf(javaUnit), emptyMap()),
+                canRun = false,
+            )
         val state = ChangeTopicsViewState(mode = ChangeTopicsMode.DOCUMENT)
         val highlights = SourceSyntaxHighlights(project)
         try {
-            val plainPanel = DeepTopicsDocumentPanel(plainCard, state, state.outline(plainCard), 1.0, ChangeTopicActions({}, {}), project, highlights)
-            val javaPanel = DeepTopicsDocumentPanel(javaCard, state, state.outline(javaCard), 1.0, ChangeTopicActions({}, {}), project, highlights)
+            val plainPanel =
+                DeepTopicsDocumentPanel(plainCard, state, state.outline(plainCard), 1.0, ChangeTopicActions({}, {}), project, highlights)
+            val javaPanel =
+                DeepTopicsDocumentPanel(javaCard, state, state.outline(javaCard), 1.0, ChangeTopicActions({}, {}), project, highlights)
             val plainView = source(plainPanel)
             val javaView = source(javaPanel)
             PlatformTestUtil.waitWithEventsDispatching("Queued Java file should finish lexing", { javaView.syntaxSpans != null }, 5)

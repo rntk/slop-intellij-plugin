@@ -1,19 +1,30 @@
 package dev.insight.diff
 
 import com.intellij.openapi.util.Disposer
-import javax.swing.JComboBox
+import dev.insight.review.ui.NoteCanvas
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
 import java.awt.Container
 import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
-import dev.insight.review.ui.NoteCanvas
-import org.junit.Assert.*
-import org.junit.Test
+import javax.swing.JComboBox
 
 class DiffOverviewChartTest {
-    private fun file(path: String, patch: String) = ReviewFile(path, "/$path", null, "modified", patch, path)
-    private fun chart(words: List<WordChange>) = DiffOverviewChart(
-        WordChanges(words, words.sumOf { it.removed }, words.sumOf { it.added }), 1000, 600, {},
-    ).apply { setSize(preferredSize) }
+    private fun file(
+        path: String,
+        patch: String,
+    ) = ReviewFile(path, "/$path", null, "modified", patch, path)
+
+    private fun chart(words: List<WordChange>) =
+        DiffOverviewChart(
+            WordChanges(words, words.sumOf { it.removed }, words.sumOf { it.added }),
+            1000,
+            600,
+            {},
+        ).apply { setSize(preferredSize) }
 
     @Test
     fun testDenseListsFillOppositeCornersWithoutOverlappingTheChartOrEachOther() {
@@ -32,20 +43,54 @@ class DiffOverviewChartTest {
         assertTrue(removed.first().bounds.y < 40)
         assertTrue(added.first().bounds.maxX > chart.width - 10)
         assertTrue(added.first().bounds.maxY > chart.height - 50)
-        assertEquals(words.maxOf { it.word.length }, removed.first().change.word.length)
-        assertEquals(words.maxOf { it.word.length }, added.first().change.word.length)
+        assertEquals(
+            words.maxOf { it.word.length },
+            removed
+                .first()
+                .change.word.length,
+        )
+        assertEquals(
+            words.maxOf { it.word.length },
+            added
+                .first()
+                .change.word.length,
+        )
         assertTrue("Removed rows extend downwards", removed.last().bounds.y > removed.first().bounds.y)
         assertTrue("Added rows extend upwards", added.last().bounds.y < added.first().bounds.y)
         val graphics = BufferedImage(chart.width, chart.height, BufferedImage.TYPE_INT_ARGB).createGraphics()
-        try { chart.paint(graphics) } finally { graphics.dispose() }
+        try {
+            chart.paint(graphics)
+        } finally {
+            graphics.dispose()
+        }
     }
 
     @Test
     fun testEachListUsesOnlyItsOwnWordsIncludingSharedWords() {
-        val chart = chart(listOf(WordChange("removed", 3, 0, setOf("a.kt")), WordChange("added", 0, 4, setOf("a.kt")),
-            WordChange("shared", 2, 8, setOf("a.kt"))))
-        assertEquals(setOf("removed", "shared"), chart.placedWords().filterNot { it.added }.map { it.text }.toSet())
-        assertEquals(setOf("added", "shared"), chart.placedWords().filter { it.added }.map { it.text }.toSet())
+        val chart =
+            chart(
+                listOf(
+                    WordChange("removed", 3, 0, setOf("a.kt")),
+                    WordChange("added", 0, 4, setOf("a.kt")),
+                    WordChange("shared", 2, 8, setOf("a.kt")),
+                ),
+            )
+        assertEquals(
+            setOf("removed", "shared"),
+            chart
+                .placedWords()
+                .filterNot { it.added }
+                .map { it.text }
+                .toSet(),
+        )
+        assertEquals(
+            setOf("added", "shared"),
+            chart
+                .placedWords()
+                .filter { it.added }
+                .map { it.text }
+                .toSet(),
+        )
         assertTrue(chart(listOf(WordChange("onlyAdded", 0, 1, setOf("a.kt")))).placedWords().all { it.added })
         assertTrue(chart(emptyList()).placedWords().isEmpty())
     }
@@ -54,6 +99,7 @@ class DiffOverviewChartTest {
     fun testBothViewsShareOneTabAndFollowScopeChanges() {
         val files = listOf(file("a.kt", "@@ -1 +1 @@\n-oldOne\n+newOne\n"), file("b.kt", "@@ -0,0 +1 @@\n+newTwo\n"))
         val model = DiffWordsModel().apply { updateFiles(files) }
+
         fun syncWords() {
             model.pendingWordCount()?.let { req ->
                 val scoped = if (req.scope.path.isEmpty()) req.files else req.files.filter { req.scope.contains(it.path) }
@@ -64,10 +110,25 @@ class DiffOverviewChartTest {
         val counts = model.page(null).words!!
         lateinit var canvas: NoteCanvas
         lateinit var cards: DiffCanvasCards
-        cards = DiffCanvasCards({}, metricActions = MetricCardActions(
-            chooseWordView = { if (model.selectView(it)) { syncWords(); canvas.showNotes(cards, DiffCanvasContent(words = model.page(null), wordFiles = files)) } },
-            chooseWordScope = { if (model.selectScope(it)) { syncWords(); canvas.showNotes(cards, DiffCanvasContent(words = model.page(null), wordFiles = files)) } },
-        ))
+        cards =
+            DiffCanvasCards(
+                {},
+                metricActions =
+                    MetricCardActions(
+                        chooseWordView = {
+                            if (model.selectView(it)) {
+                                syncWords()
+                                canvas.showNotes(cards, DiffCanvasContent(words = model.page(null), wordFiles = files))
+                            }
+                        },
+                        chooseWordScope = {
+                            if (model.selectScope(it)) {
+                                syncWords()
+                                canvas.showNotes(cards, DiffCanvasContent(words = model.page(null), wordFiles = files))
+                            }
+                        },
+                    ),
+            )
         canvas = NoteCanvas({}, {}, extension = cards)
         try {
             canvas.showNotes(cards, DiffCanvasContent(words = model.page(null), wordFiles = files))
@@ -96,7 +157,9 @@ class DiffOverviewChartTest {
 
             chooseView(canvas, 0)
             assertSame(scoped, descendants(canvas).filterIsInstance<WordChangeChart>().single().changes)
-        } finally { Disposer.dispose(canvas) }
+        } finally {
+            Disposer.dispose(canvas)
+        }
     }
 
     @Test
@@ -105,7 +168,11 @@ class DiffOverviewChartTest {
         val opened = mutableListOf<WordChange>()
         val chart = DiffOverviewChart(changes, 1000, 600) { opened += it }.apply { setSize(preferredSize) }
         val word = chart.placedWords().single { it.change.word == "newWord" }.bounds
-        fun event(x: Int, y: Int) = MouseEvent(chart, MouseEvent.MOUSE_CLICKED, 0, 0, x, y, 1, false, MouseEvent.BUTTON1)
+
+        fun event(
+            x: Int,
+            y: Int,
+        ) = MouseEvent(chart, MouseEvent.MOUSE_CLICKED, 0, 0, x, y, 1, false, MouseEvent.BUTTON1)
         val click = event(word.centerX.toInt(), word.centerY.toInt())
         chart.dispatchEvent(click)
         assertEquals(listOf("newWord"), opened.map { it.word })
@@ -125,20 +192,33 @@ class DiffOverviewChartTest {
         val cards = DiffCanvasCards({})
         val canvas = NoteCanvas({}, {}, extension = cards)
         try {
-            canvas.showNotes(cards, DiffCanvasContent(words = DiffWordsPage(view = DiffWordView.OVERVIEW, words = counts), wordFiles = files))
+            canvas.showNotes(
+                cards,
+                DiffCanvasContent(words = DiffWordsPage(view = DiffWordView.OVERVIEW, words = counts), wordFiles = files),
+            )
             val chart = descendants(canvas).filterIsInstance<DiffOverviewChart>().single()
             assertEquals(ChangedLineCounts(1, 2), chart.changes.lines)
             chart.setSize(chart.preferredSize)
             val graphics = BufferedImage(chart.width, chart.height, BufferedImage.TYPE_INT_ARGB).createGraphics()
-            try { chart.paint(graphics) } finally { graphics.dispose() }
-        } finally { Disposer.dispose(canvas) }
+            try {
+                chart.paint(graphics)
+            } finally {
+                graphics.dispose()
+            }
+        } finally {
+            Disposer.dispose(canvas)
+        }
     }
 
-    private fun chooseView(canvas: NoteCanvas, index: Int) {
+    private fun chooseView(
+        canvas: NoteCanvas,
+        index: Int,
+    ) {
         descendants(canvas).filterIsInstance<JComboBox<*>>().single { it.name == "words-view" }.selectedIndex = index
     }
 
-    private fun descendants(component: Container): List<java.awt.Component> = component.components.flatMap {
-        listOf(it) + if (it is Container) descendants(it) else emptyList()
-    }
+    private fun descendants(component: Container): List<java.awt.Component> =
+        component.components.flatMap {
+            listOf(it) + if (it is Container) descendants(it) else emptyList()
+        }
 }

@@ -13,7 +13,10 @@ import org.junit.Test
 class CanvasSessionModelTest {
     private var now = 100L
     private var next = 0
-    private fun model() = CanvasSessionModel(CanvasSession.new("src/Main.kt", now = 1, id = "s1"), clock = { now++ }, ids = { "c${next++}" })
+
+    private fun model() =
+        CanvasSessionModel(CanvasSession.new("src/Main.kt", now = 1, id = "s1"), clock = { now++ }, ids = { "c${next++}" })
+
     private val save = SymbolRef("src/Store.kt", "save", "FUNCTION", "Store", offset = 40, line = 3)
 
     @Test
@@ -35,13 +38,30 @@ class CanvasSessionModelTest {
     fun `opening attribution belongs to each card and survives revisiting in either direction`() {
         val model = model()
         val manual = model.open(CANVAS_ROOT, CardKind.SYMBOL, CardAnchor(5, 9, 2), "src/Store.kt", 3, "fun save() {}", save)
-        val revisitedByLlm = model.open(CANVAS_ROOT, CardKind.SYMBOL, manual.anchor, manual.filePath, manual.firstLine,
-            manual.text, save, openedBy = CardOpenedBy.LLM)
+        val revisitedByLlm =
+            model.open(
+                CANVAS_ROOT,
+                CardKind.SYMBOL,
+                manual.anchor,
+                manual.filePath,
+                manual.firstLine,
+                manual.text,
+                save,
+                openedBy = CardOpenedBy.LLM,
+            )
         assertSame(manual, revisitedByLlm)
         assertEquals(CardOpenedBy.USER, revisitedByLlm.openedBy)
 
-        val llm = model.open(manual.id, CardKind.SELECTION, CardAnchor(0, 3, 3), "src/Store.kt", 3, "fun",
-            openedBy = CardOpenedBy.LLM)
+        val llm =
+            model.open(
+                manual.id,
+                CardKind.SELECTION,
+                CardAnchor(0, 3, 3),
+                "src/Store.kt",
+                3,
+                "fun",
+                openedBy = CardOpenedBy.LLM,
+            )
         val revisitedByUser = model.open(manual.id, CardKind.SELECTION, llm.anchor, llm.filePath, llm.firstLine, llm.text)
         assertSame(llm, revisitedByUser)
         assertEquals(CardOpenedBy.LLM, revisitedByUser.openedBy)
@@ -54,10 +74,27 @@ class CanvasSessionModelTest {
     @Test
     fun `summary chat restore and expand preserve opening attribution`() {
         val model = model()
-        val card = model.open(CANVAS_ROOT, CardKind.SYMBOL, CardAnchor(5, 9, 2), "src/Store.kt", 3, "fun save() {}", save,
-            openedBy = CardOpenedBy.LLM)
-        val child = model.open(card.id, CardKind.SELECTION, CardAnchor(0, 3, 3), card.filePath, 3, "fun",
-            openedBy = CardOpenedBy.LLM)
+        val card =
+            model.open(
+                CANVAS_ROOT,
+                CardKind.SYMBOL,
+                CardAnchor(5, 9, 2),
+                "src/Store.kt",
+                3,
+                "fun save() {}",
+                save,
+                openedBy = CardOpenedBy.LLM,
+            )
+        val child =
+            model.open(
+                card.id,
+                CardKind.SELECTION,
+                CardAnchor(0, 3, 3),
+                card.filePath,
+                3,
+                "fun",
+                openedBy = CardOpenedBy.LLM,
+            )
         model.setSummary(card.id, "Saves it.")
         model.setFolded(card.id, CardSection.SUMMARY, true)
         model.addChat(card.id)
@@ -158,7 +195,10 @@ class CanvasSessionModelTest {
         assertEquals("Chat 2", second.title)
         val reply = listOf(SavedMessage(ChatRole.ASSISTANT, "background reply"))
         model.setMessages(CANVAS_ROOT, reply, first)
-        assertTrue(model.session.root.messages.isEmpty())
+        assertTrue(
+            model.session.root.messages
+                .isEmpty(),
+        )
         model.selectChat(CANVAS_ROOT, first)
         assertEquals(reply, model.session.root.messages)
         assertEquals("about the file", model.session.root.draft)
@@ -178,9 +218,19 @@ class CanvasSessionModelTest {
 
     @Test
     fun `tool calls are not saved and saved messages become chat messages`() {
-        val saved = savedMessages(listOf(ChatMessage(ChatRole.NOTICE, "Welcome"), ChatMessage(ChatRole.USER, "Q"),
-            ChatMessage(ChatRole.TOOL, "read_file(path=a)"), ChatMessage(ChatRole.ASSISTANT, "A")))
-        assertEquals(listOf(SavedMessage(ChatRole.NOTICE, "Welcome"), SavedMessage(ChatRole.USER, "Q"), SavedMessage(ChatRole.ASSISTANT, "A")), saved)
+        val saved =
+            savedMessages(
+                listOf(
+                    ChatMessage(ChatRole.NOTICE, "Welcome"),
+                    ChatMessage(ChatRole.USER, "Q"),
+                    ChatMessage(ChatRole.TOOL, "read_file(path=a)"),
+                    ChatMessage(ChatRole.ASSISTANT, "A"),
+                ),
+            )
+        assertEquals(
+            listOf(SavedMessage(ChatRole.NOTICE, "Welcome"), SavedMessage(ChatRole.USER, "Q"), SavedMessage(ChatRole.ASSISTANT, "A")),
+            saved,
+        )
         assertEquals(ChatMessage(ChatRole.USER, "Q"), saved.toChatMessages()[1])
     }
 
@@ -223,8 +273,10 @@ class CanvasSessionModelTest {
         assertNull(model.card(card.id)!!.size)
         model.resize(CANVAS_ROOT, null)
         assertNull(model.session.root.size)
-        assertEquals(listOf(card.id, card.id, CANVAS_ROOT, card.id, CANVAS_ROOT),
-            changes.map { (it as CanvasChange.CardChanged).card.id })
+        assertEquals(
+            listOf(card.id, card.id, CANVAS_ROOT, card.id, CANVAS_ROOT),
+            changes.map { (it as CanvasChange.CardChanged).card.id },
+        )
     }
 
     @Test
@@ -232,10 +284,32 @@ class CanvasSessionModelTest {
         val model = model()
         val changes = mutableListOf<CanvasChange>()
         model.subscribe { changes += it }
-        val c1 = CanvasCard("c1", CANVAS_ROOT, CardKind.SYMBOL, CardAnchor(0, 1, 0),
-            SymbolRef("A.kt", "A.kt", "FILE"), "A.kt", 0, "class A", wholeFile = true, openedBy = CardOpenedBy.DIRECTORY)
-        val c2 = CanvasCard("c2", "c1", CardKind.SYMBOL, CardAnchor(0, 1, 0),
-            SymbolRef("B.kt", "B.kt", "FILE"), "B.kt", 0, "class B", wholeFile = true, openedBy = CardOpenedBy.DIRECTORY)
+        val c1 =
+            CanvasCard(
+                "c1",
+                CANVAS_ROOT,
+                CardKind.SYMBOL,
+                CardAnchor(0, 1, 0),
+                SymbolRef("A.kt", "A.kt", "FILE"),
+                "A.kt",
+                0,
+                "class A",
+                wholeFile = true,
+                openedBy = CardOpenedBy.DIRECTORY,
+            )
+        val c2 =
+            CanvasCard(
+                "c2",
+                "c1",
+                CardKind.SYMBOL,
+                CardAnchor(0, 1, 0),
+                SymbolRef("B.kt", "B.kt", "FILE"),
+                "B.kt",
+                0,
+                "class B",
+                wholeFile = true,
+                openedBy = CardOpenedBy.DIRECTORY,
+            )
         model.initializeDirectory(listOf(c1), directoryCursor = "A.kt")
         assertEquals("A.kt", model.session.directoryCursor)
         assertTrue(changes.isEmpty())
@@ -259,8 +333,18 @@ class CanvasSessionModelTest {
         val changes = mutableListOf<CanvasChange>()
         withPending.subscribe { changes += it }
 
-        val c1 = CanvasCard("c1", CANVAS_ROOT, CardKind.SYMBOL, CardAnchor(0, 1, 0),
-            SymbolRef("A.kt", "A.kt", "FILE"), "A.kt", 0, "class A", wholeFile = true)
+        val c1 =
+            CanvasCard(
+                "c1",
+                CANVAS_ROOT,
+                CardKind.SYMBOL,
+                CardAnchor(0, 1, 0),
+                SymbolRef("A.kt", "A.kt", "FILE"),
+                "A.kt",
+                0,
+                "class A",
+                wholeFile = true,
+            )
         withPending.appendCards(listOf(c1), pendingFiles = listOf(p2))
         assertEquals(listOf(p2), withPending.session.pendingFiles)
         assertEquals(listOf(CanvasChange.CardsOpened(listOf(c1))), changes)

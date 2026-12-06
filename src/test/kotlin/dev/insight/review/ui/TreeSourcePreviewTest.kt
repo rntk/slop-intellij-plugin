@@ -15,10 +15,11 @@ import javax.swing.JToggleButton
 import javax.swing.KeyStroke
 
 class TreeSourcePreviewTest : BasePlatformTestCase() {
-    private val files = listOf(
-        CodeFile("src/a.kt", "/repo/src/a.kt", "fun a() = 1\n"),
-        CodeFile("src/b.kt", "/repo/src/b.kt", (1..400).joinToString("\n") { "val line$it = $it" }),
-    )
+    private val files =
+        listOf(
+            CodeFile("src/a.kt", "/repo/src/a.kt", "fun a() = 1\n"),
+            CodeFile("src/b.kt", "/repo/src/b.kt", (1..400).joinToString("\n") { "val line$it = $it" }),
+        )
 
     fun testPreviewFollowsHoverWhenEnabledAndPinsFromTheRowIcon() {
         val builder = ChartsCanvasCard(ReviewVocabulary.CODE, {}, {}, project = project)
@@ -71,15 +72,36 @@ class TreeSourcePreviewTest : BasePlatformTestCase() {
             assertNull(board.sourcePreview.shown)
             hover(board, "src/a.kt")
             val eye = checkNotNull(board.canvas.previewButtonBounds(board.board.nodes.single { it.entry.path == "src/a.kt" }))
-            board.canvas.dispatchEvent(MouseEvent(board.canvas, MouseEvent.MOUSE_CLICKED, 0, 0,
-                eye.centerX.toInt(), eye.centerY.toInt(), 1, false, MouseEvent.BUTTON1))
+            board.canvas.dispatchEvent(
+                MouseEvent(
+                    board.canvas,
+                    MouseEvent.MOUSE_CLICKED,
+                    0,
+                    0,
+                    eye.centerX.toInt(),
+                    eye.centerY.toInt(),
+                    1,
+                    false,
+                    MouseEvent.BUTTON1,
+                ),
+            )
             assertEquals("src/a.kt", board.pinnedPreviewPath)
             assertEquals("src/a.kt", builder.view.treePinnedPreview)
-            assertEquals("src/a.kt", board.sourcePreview.shown?.target?.path)
+            assertEquals(
+                "src/a.kt",
+                board.sourcePreview.shown
+                    ?.target
+                    ?.path,
+            )
             assertTrue(checkNotNull(board.sourcePreview.shown).isPinned)
             hover(board, "src/b.kt")
             board.sourcePreview.flush()
-            assertEquals("src/a.kt", board.sourcePreview.shown?.target?.path)
+            assertEquals(
+                "src/a.kt",
+                board.sourcePreview.shown
+                    ?.target
+                    ?.path,
+            )
 
             // The pin survives a rebuild of the page.
             val rebuilt = builder.card(ChartsCard(ReviewSummaries(buildSummaryTree(files)), revision = 0))
@@ -102,21 +124,39 @@ class TreeSourcePreviewTest : BasePlatformTestCase() {
         }
     }
 
-    private fun hover(board: TreeBoardPanel, path: String) {
+    private fun hover(
+        board: TreeBoardPanel,
+        path: String,
+    ) {
         val row = checkNotNull(board.rowScreenBounds(path))
-        board.canvas.dispatchEvent(MouseEvent(board.canvas, MouseEvent.MOUSE_MOVED, 0, 0,
-            row.x + JBUI.scale(4), row.centerY.toInt(), 0, false))
+        board.canvas.dispatchEvent(
+            MouseEvent(
+                board.canvas,
+                MouseEvent.MOUSE_MOVED,
+                0,
+                0,
+                row.x + JBUI.scale(4),
+                row.centerY.toInt(),
+                0,
+                false,
+            ),
+        )
     }
 
-    private fun triggerKey(panel: TreeBoardPanel, keyCode: Int) {
+    private fun triggerKey(
+        panel: TreeBoardPanel,
+        keyCode: Int,
+    ) {
         val stroke = KeyStroke.getKeyStroke(keyCode, 0)
-        val actionId = panel.getInputMap(javax.swing.JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).get(stroke)
-            ?: error("No binding for $keyCode")
+        val actionId =
+            panel.getInputMap(javax.swing.JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).get(stroke)
+                ?: error("No binding for $keyCode")
         panel.actionMap.get(actionId).actionPerformed(java.awt.event.ActionEvent(panel, 0, actionId.toString()))
     }
 
-    private fun descendants(component: Component): List<Component> = listOf(component) +
-        if (component is Container) component.components.flatMap(::descendants) else emptyList()
+    private fun descendants(component: Component): List<Component> =
+        listOf(component) +
+            if (component is Container) component.components.flatMap(::descendants) else emptyList()
 
     private fun layoutTree(component: Container) {
         component.doLayout()

@@ -25,14 +25,18 @@ import javax.swing.JPanel
 internal interface ReviewCanvasOwner {
     val canvas: JComponent
     val isDisposed: Boolean
+
     /** The editor's name and the prefix of its tab: "$canvasTitle: name". */
     val canvasTitle: String
+
     /** The canvas editor was selected. */
     fun canvasSelected()
 }
 
 /** The review owns its canvas; closing this editor only detaches the view. */
-class ReviewCanvasFile internal constructor(internal val review: ReviewCanvasOwner) : LightVirtualFile(review.canvasTitle) {
+class ReviewCanvasFile internal constructor(
+    internal val review: ReviewCanvasOwner,
+) : LightVirtualFile(review.canvasTitle) {
     init {
         isWritable = false
         putUserData(FileEditorManagerKeys.FORBID_PREVIEW_TAB, true)
@@ -42,19 +46,38 @@ class ReviewCanvasFile internal constructor(internal val review: ReviewCanvasOwn
 
     internal fun renameReview(name: String) {
         isWritable = true
-        try { rename(this, "${review.canvasTitle}: $name") } finally { isWritable = false }
+        try {
+            rename(this, "${review.canvasTitle}: $name")
+        } finally {
+            isWritable = false
+        }
     }
 }
 
-class ReviewCanvasEditorProvider : FileEditorProvider, DumbAware {
-    override fun accept(project: Project, file: VirtualFile) = file is ReviewCanvasFile && !file.review.isDisposed
-    override fun createEditor(project: Project, file: VirtualFile): FileEditor = ReviewCanvasEditor(file as ReviewCanvasFile)
+class ReviewCanvasEditorProvider :
+    FileEditorProvider,
+    DumbAware {
+    override fun accept(
+        project: Project,
+        file: VirtualFile,
+    ) = file is ReviewCanvasFile && !file.review.isDisposed
+
+    override fun createEditor(
+        project: Project,
+        file: VirtualFile,
+    ): FileEditor = ReviewCanvasEditor(file as ReviewCanvasFile)
+
     override fun getEditorTypeId() = "insight-diff-review"
+
     override fun getPolicy() = FileEditorPolicy.HIDE_DEFAULT_EDITOR
 }
 
-internal class ReviewCanvasEditor(private val file: ReviewCanvasFile) : UserDataHolderBase(), FileEditor {
+internal class ReviewCanvasEditor(
+    private val file: ReviewCanvasFile,
+) : UserDataHolderBase(),
+    FileEditor {
     private val panel = JPanel(BorderLayout())
+
     init {
         attachCanvas()
     }
@@ -80,23 +103,37 @@ internal class ReviewCanvasEditor(private val file: ReviewCanvasFile) : UserData
     }
 
     override fun getComponent(): JComponent = panel
+
     override fun getPreferredFocusedComponent(): JComponent {
         val canvas = file.review.canvas
+
         // The IDE can ask before the editor is showing; only visibility within its canvas matters here.
-        fun visibleWithinCanvas(component: JComponent): Boolean = generateSequence<Component>(component) { it.parent }
-            .takeWhile { it !== canvas }.all { it.isVisible }
+        fun visibleWithinCanvas(component: JComponent): Boolean =
+            generateSequence<Component>(component) { it.parent }
+                .takeWhile { it !== canvas }
+                .all { it.isVisible }
         return UIUtil.findComponentOfType(canvas, LineChartPanel::class.java)?.takeIf(::visibleWithinCanvas)
             ?: UIUtil.findComponentOfType(canvas, WallView.Surface::class.java)?.takeIf(::visibleWithinCanvas)
             ?: UIUtil.findComponentOfType(canvas, DeepTopicsView.Card::class.java)?.takeIf(::visibleWithinCanvas)
             ?: findReportViewerFocusTarget(canvas)?.takeIf(::visibleWithinCanvas)
             ?: canvas
     }
+
     override fun getName() = file.review.canvasTitle
+
     override fun getFile(): VirtualFile = file
+
     override fun setState(state: FileEditorState) = Unit
+
     override fun isModified() = false
+
     override fun isValid() = file.isValid && !file.review.isDisposed
+
     override fun addPropertyChangeListener(listener: PropertyChangeListener) = Unit
+
     override fun removePropertyChangeListener(listener: PropertyChangeListener) = Unit
-    override fun dispose() { panel.removeAll() }
+
+    override fun dispose() {
+        panel.removeAll()
+    }
 }

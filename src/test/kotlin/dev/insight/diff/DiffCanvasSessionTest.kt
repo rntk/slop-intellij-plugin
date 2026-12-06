@@ -11,10 +11,10 @@ import com.intellij.testFramework.fixtures.IdeaTestFixtureFactory
 import dev.insight.canvas.CANVAS_ROOT
 import dev.insight.canvas.CanvasSessionController
 import dev.insight.canvas.CanvasSessionModel
+import dev.insight.testing.runBlockingWithTimeout
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import dev.insight.testing.runBlockingWithTimeout
 
 class DiffCanvasSessionTest : BasePlatformTestCase() {
     private var addedSourceRoot: VirtualFile? = null
@@ -23,9 +23,10 @@ class DiffCanvasSessionTest : BasePlatformTestCase() {
 
     override fun setUp() {
         super.setUp()
-        addedSourceRoot = myFixture.tempDirFixture.findOrCreateDir("").also {
-            PsiTestUtil.addSourceRoot(module, it)
-        }
+        addedSourceRoot =
+            myFixture.tempDirFixture.findOrCreateDir("").also {
+                PsiTestUtil.addSourceRoot(module, it)
+            }
     }
 
     override fun tearDown() {
@@ -44,22 +45,28 @@ class DiffCanvasSessionTest : BasePlatformTestCase() {
         try {
             PlatformTestUtil.waitWithEventsDispatching("Diff canvas work should finish", { task.isCompleted }, 60)
             return runBlockingWithTimeout { task.await() }.getOrThrow()
-        } finally { task.cancel() }
+        } finally {
+            task.cancel()
+        }
     }
 
-    private fun file(path: String, text: String): ReviewFile {
+    private fun file(
+        path: String,
+        text: String,
+    ): ReviewFile {
         val psi = myFixture.addFileToProject(path, text)
         return ReviewFile(path, psi.virtualFile.path, null, "modified", "", path, "", psi.text)
     }
 
     fun testIncomingCallsTransitiveReferencesAndInheritanceOpenClickableWholeFiles() {
-        val files = listOf(
-            file("Root.java", "class Root { static void run() {} }"),
-            file("Caller.java", "class Caller { void call() { Root.run(); } Leaf value; }"),
-            file("Leaf.java", "class Leaf {}"),
-            file("Child.java", "class Child extends Root {}"),
-            file("Unrelated.java", "class Unrelated {}"),
-        )
+        val files =
+            listOf(
+                file("Root.java", "class Root { static void run() {} }"),
+                file("Caller.java", "class Caller { void call() { Root.run(); } Leaf value; }"),
+                file("Leaf.java", "class Leaf {}"),
+                file("Child.java", "class Child extends Root {}"),
+                file("Unrelated.java", "class Unrelated {}"),
+            )
         val prepared = background { prepareDiffCanvasSession(project, ReviewSnapshot(files, emptyList()), "Root.java") }
         assertEquals(emptyList<String>(), prepared.unavailable)
         assertEquals(files.map { it.absolutePath }.toSet(), prepared.file.diffs.keys)
@@ -72,13 +79,18 @@ class DiffCanvasSessionTest : BasePlatformTestCase() {
         assertEquals(CANVAS_ROOT, caller.parentId)
         assertEquals(caller.id, leaf.parentId)
 
-        val controller = CanvasSessionController(project, opened.source, opened.exploration, opened.root, CanvasSessionModel(opened.session))
+        val controller =
+            CanvasSessionController(project, opened.source, opened.exploration, opened.root, CanvasSessionModel(opened.session))
         Disposer.register(testRootDisposable, controller)
-        background { controller.loadRoot(); controller.restore() }
-        assertTrue(controller.source(caller.id)!!.links.isNotEmpty())
-        val rootLink = controller.source(caller.id)!!.links.first { link ->
-            link.targets.any { controller.node(it)?.filePath == files.first().absolutePath }
+        background {
+            controller.loadRoot()
+            controller.restore()
         }
+        assertTrue(controller.source(caller.id)!!.links.isNotEmpty())
+        val rootLink =
+            controller.source(caller.id)!!.links.first { link ->
+                link.targets.any { controller.node(it)?.filePath == files.first().absolutePath }
+            }
         val target = rootLink.targets.first { controller.node(it)?.filePath == files.first().absolutePath }
         val symbol = background { controller.openSymbol(caller.id, rootLink.range.first, rootLink.range.last + 1, target) }
         assertEquals(caller.id, symbol.parentId)
@@ -90,8 +102,13 @@ class DiffCanvasSessionTest : BasePlatformTestCase() {
         file("Bridge.java", "class Bridge { static void go() { p.Root.run(); } }")
         val other = file("Other.java", "class Other { void go() { Bridge.go(); } }")
         val imported = file("Imported.java", "import p.Root; class Imported {}")
-        val prepared = background { prepareDiffCanvasSession(project, ReviewSnapshot(listOf(root, other, imported), emptyList()), root.path) }
-        assertEquals(listOf(CANVAS_ROOT), prepared.file.session.cards.map { it.id })
+        val prepared =
+            background { prepareDiffCanvasSession(project, ReviewSnapshot(listOf(root, other, imported), emptyList()), root.path) }
+        assertEquals(
+            listOf(CANVAS_ROOT),
+            prepared.file.session.cards
+                .map { it.id },
+        )
     }
 
     fun testStaleDeletedAndUnsupportedFilesAreReportedAndCannotContributeRelations() {
@@ -101,7 +118,10 @@ class DiffCanvasSessionTest : BasePlatformTestCase() {
         val deleted = ReviewFile("Gone.java", "/missing/Gone.java", null, "deleted", "", "gone", "class Gone {}", "")
         val psi = myFixture.findFileInTempDir(stale.path)
         WriteCommandAction.runWriteCommandAction(project) {
-            val document = com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().getDocument(psi)!!
+            val document =
+                com.intellij.openapi.fileEditor.FileDocumentManager
+                    .getInstance()
+                    .getDocument(psi)!!
             document.insertString(0, "// unsaved change\n")
             PsiDocumentManager.getInstance(project).commitDocument(document)
         }
@@ -110,7 +130,11 @@ class DiffCanvasSessionTest : BasePlatformTestCase() {
         assertEquals(setOf(stale.path, unsupported.path, deleted.path), prepared.unavailable.toSet())
         // Stale and deleted sources would number another text; the unsupported file's patch shows only if it is opened.
         assertEquals(setOf(root.absolutePath, unsupported.absolutePath), prepared.file.diffs.keys)
-        assertEquals(listOf(CANVAS_ROOT), prepared.file.session.cards.map { it.id })
+        assertEquals(
+            listOf(CANVAS_ROOT),
+            prepared.file.session.cards
+                .map { it.id },
+        )
         for (path in listOf(stale.path, deleted.path)) {
             try {
                 background { prepareDiffCanvasSession(project, snapshot, path) }
@@ -122,19 +146,22 @@ class DiffCanvasSessionTest : BasePlatformTestCase() {
     }
 
     fun testChunkedDiffCanvasDefersRemainingFilesAndLoadsThemViaPanel() {
-        val files = listOf(
-            file("Root.java", "class Root { static void run() {} }"),
-            file("C1.java", "class C1 { void a() { Root.run(); } }"),
-            file("C2.java", "class C2 { void a() { Root.run(); } C2Leaf leaf; }"),
-            file("C2Leaf.java", "class C2Leaf {}"),
-            file("C3.java", "class C3 { void a() { Root.run(); } }"),
-        )
+        val files =
+            listOf(
+                file("Root.java", "class Root { static void run() {} }"),
+                file("C1.java", "class C1 { void a() { Root.run(); } }"),
+                file("C2.java", "class C2 { void a() { Root.run(); } C2Leaf leaf; }"),
+                file("C2Leaf.java", "class C2Leaf {}"),
+                file("C3.java", "class C3 { void a() { Root.run(); } }"),
+            )
         val snapshot = ReviewSnapshot(files, emptyList())
         val prepared = background { prepareDiffCanvasSession(project, snapshot, "Root.java", initialLimit = 2) }
         assertEquals(3, prepared.file.session.cards.size)
         assertEquals(2, prepared.file.session.pendingFiles.size)
 
-        val storePath = java.nio.file.Files.createTempDirectory("diff-pending")
+        val storePath =
+            java.nio.file.Files
+                .createTempDirectory("diff-pending")
         try {
             val store = dev.insight.canvas.CanvasSessionStore(storePath)
             assertTrue(store.save(prepared.file.session))
@@ -153,14 +180,20 @@ class DiffCanvasSessionTest : BasePlatformTestCase() {
                 PlatformTestUtil.waitWithEventsDispatching("Pending diff files should load", { job.isCompleted }, 30)
                 assertEquals(5, panel.cardViews.size)
                 assertTrue(panel.moreCards.isEmpty())
-                assertTrue(panel.model.session.pendingFiles.isEmpty())
+                assertTrue(
+                    panel.model.session.pendingFiles
+                        .isEmpty(),
+                )
                 val leaf = panel.model.cards.single { it.filePath.endsWith("C2Leaf.java") }
                 val c2 = panel.model.cards.single { it.filePath.endsWith("C2.java") }
                 assertEquals(c2.id, leaf.parentId)
             } finally {
                 Disposer.dispose(panel)
-                PlatformTestUtil.waitWithEventsDispatching("Autosave flush should complete",
-                    { panel.lastFlushJob?.isCompleted != false }, 10)
+                PlatformTestUtil.waitWithEventsDispatching(
+                    "Autosave flush should complete",
+                    { panel.lastFlushJob?.isCompleted != false },
+                    10,
+                )
             }
         } finally {
             storePath.toFile().deleteRecursively()
@@ -168,16 +201,22 @@ class DiffCanvasSessionTest : BasePlatformTestCase() {
     }
 
     fun testPrepareDiffCanvasSessionWithLineSetsRootTargetLine() {
-        val code = buildString {
-            append("class DiffTarget {\n")
-            for (i in 1..60) append("    int line$i = $i;\n")
-            append("}\n")
-        }
+        val code =
+            buildString {
+                append("class DiffTarget {\n")
+                for (i in 1..60) append("    int line$i = $i;\n")
+                append("}\n")
+            }
         val target = file("DiffTarget.java", code)
-        val prepared = background {
-            prepareDiffCanvasSession(project, ReviewSnapshot(listOf(target), emptyList()), "DiffTarget.java", line = 42)
-        }
+        val prepared =
+            background {
+                prepareDiffCanvasSession(project, ReviewSnapshot(listOf(target), emptyList()), "DiffTarget.java", line = 42)
+            }
         assertEquals(41, prepared.file.initialLine)
-        assertEquals(41, prepared.file.session.root.symbol?.line)
+        assertEquals(
+            41,
+            prepared.file.session.root.symbol
+                ?.line,
+        )
     }
 }

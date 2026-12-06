@@ -16,9 +16,16 @@ internal class CanvasGapSummaries(
     private val publish: (GapSummary) -> Unit,
     private val onFailure: (Exception) -> Unit,
 ) {
-    data class Result(val failed: Int, val problem: String?)
+    data class Result(
+        val failed: Int,
+        val problem: String?,
+    )
 
-    suspend fun run(source: CanvasSource, units: List<GapUnit>, onProgress: suspend (Int, Int) -> Unit): Result {
+    suspend fun run(
+        source: CanvasSource,
+        units: List<GapUnit>,
+        onProgress: suspend (Int, Int) -> Unit,
+    ): Result {
         var failed = 0
         var problem: String? = null
         for ((index, unit) in units.withIndex()) {

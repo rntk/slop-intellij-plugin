@@ -14,14 +14,23 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Queues and caches syntax colours on the EDT, yielding to write actions during each background read. */
-internal class WallHighlights<K>(private val scope: CoroutineScope, private val repaint: (K) -> Unit) {
-    private class Request(val block: WallBlock, val compute: () -> List<List<WallSpan>?>?)
+internal class WallHighlights<K>(
+    private val scope: CoroutineScope,
+    private val repaint: (K) -> Unit,
+) {
+    private class Request(
+        val block: WallBlock,
+        val compute: () -> List<List<WallSpan>?>?,
+    )
 
     private val pending = linkedMapOf<K, Request>()
     private val cached = mutableMapOf<K, Pair<WallBlock, List<List<WallSpan>?>?>>()
     private var worker: Job? = null
 
-    fun rowSpans(key: K, block: WallBlock): List<List<WallSpan>?>? = cached[key]?.takeIf { it.first == block }?.second
+    fun rowSpans(
+        key: K,
+        block: WallBlock,
+    ): List<List<WallSpan>?>? = cached[key]?.takeIf { it.first == block }?.second
 
     fun retain(keys: Set<K>) {
         pending.keys.retainAll(keys)
@@ -40,7 +49,10 @@ internal class WallHighlights<K>(private val scope: CoroutineScope, private val 
         cached.clear()
     }
 
-    fun request(blocks: List<Pair<K, WallBlock>>, highlighter: WallHighlighter) {
+    fun request(
+        blocks: List<Pair<K, WallBlock>>,
+        highlighter: WallHighlighter,
+    ) {
         if (!scope.isActive) return
         for ((key, block) in blocks) {
             if (cached[key]?.first == block || pending[key]?.block == block) continue
@@ -53,23 +65,25 @@ internal class WallHighlights<K>(private val scope: CoroutineScope, private val 
             }
         }
         if (pending.isEmpty() || worker?.isActive == true) return
-        worker = scope.launch(ModalityState.defaultModalityState().asContextElement()) {
-            while (pending.isNotEmpty()) {
-                ensureActive()
-                val (key, request) = pending.entries.first()
-                try {
-                    val spans = runCatchingReported(LOG, "Could not highlight ${request.block.path}") {
-                        withContext(Dispatchers.Default) { readAction { request.compute() } }
-                    }.getOrNull()
-                    if (pending[key] === request) {
-                        cached[key] = request.block to spans
-                        repaint(key)
+        worker =
+            scope.launch(ModalityState.defaultModalityState().asContextElement()) {
+                while (pending.isNotEmpty()) {
+                    ensureActive()
+                    val (key, request) = pending.entries.first()
+                    try {
+                        val spans =
+                            runCatchingReported(LOG, "Could not highlight ${request.block.path}") {
+                                withContext(Dispatchers.Default) { readAction { request.compute() } }
+                            }.getOrNull()
+                        if (pending[key] === request) {
+                            cached[key] = request.block to spans
+                            repaint(key)
+                        }
+                    } finally {
+                        if (pending[key] === request) pending.remove(key)
                     }
-                } finally {
-                    if (pending[key] === request) pending.remove(key)
                 }
             }
-        }
     }
 
     private companion object {

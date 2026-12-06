@@ -15,7 +15,10 @@ internal data class CanvasShownSpan(
     val endColumn: Int? = null,
 ) {
     /** Whether the span shows 0-based [line], and [column] on it when known. */
-    fun shows(line: Int, column: Int? = null): Boolean {
+    fun shows(
+        line: Int,
+        column: Int? = null,
+    ): Boolean {
         if (line !in lines) return false
         if (column == null) return true
         if (line == lines.first && column < startColumn) return false
@@ -28,7 +31,11 @@ internal data class CanvasShownSpan(
  * The 0-based columns a selection of [anchor]'s offsets in its parent's text starts at and ends before, where the parent's
  * first line starts at [parentStartColumn] (0 unless the parent is itself a selection starting within a line).
  */
-internal fun canvasSelectionColumns(parentText: String, parentStartColumn: Int, anchor: CardAnchor): Pair<Int, Int> {
+internal fun canvasSelectionColumns(
+    parentText: String,
+    parentStartColumn: Int,
+    anchor: CardAnchor,
+): Pair<Int, Int> {
     fun columnAt(offset: Int): Int {
         val at = offset.coerceIn(0, parentText.length)
         val lineStart = parentText.lastIndexOf('\n', at - 1) + 1
@@ -40,7 +47,10 @@ internal fun canvasSelectionColumns(parentText: String, parentStartColumn: Int, 
 /** Where a link in a card's summary or chat leads on the canvas. */
 internal sealed interface CanvasTextMove {
     /** The target is already on card [cardId]: scroll it to 0-based [line], or just show the card when null. */
-    data class Scroll(val cardId: String, val line: Int?) : CanvasTextMove
+    data class Scroll(
+        val cardId: String,
+        val line: Int?,
+    ) : CanvasTextMove
 
     /** The target is on no card yet: open it from the card the text belongs to. */
     data object Open : CanvasTextMove
@@ -61,9 +71,11 @@ internal fun canvasTextMove(
     nearness: (String) -> Int = { if (it == contextId) 0 else 1 },
     column: Int? = null,
 ): CanvasTextMove {
-    val match = shown.filter { it.path == path && (if (line == null) it.whole else it.shows(line, column)) }
-        .minWithOrNull(compareBy<CanvasShownSpan> { nearness(it.cardId) }.thenBy { if (it.whole) 1 else 0 })
-        ?: return CanvasTextMove.Open
+    val match =
+        shown
+            .filter { it.path == path && (if (line == null) it.whole else it.shows(line, column)) }
+            .minWithOrNull(compareBy<CanvasShownSpan> { nearness(it.cardId) }.thenBy { if (it.whole) 1 else 0 })
+            ?: return CanvasTextMove.Open
     return CanvasTextMove.Scroll(match.cardId, line)
 }
 
@@ -71,7 +83,11 @@ internal fun canvasTextMove(
  * How near card [cardId] is to card [contextId] on [session], for choosing among cards that show the same code:
  * the context itself, then its children, then its chain up to the root, then any other card.
  */
-internal fun canvasCardNearness(session: CanvasSession, contextId: String, cardId: String): Int {
+internal fun canvasCardNearness(
+    session: CanvasSession,
+    contextId: String,
+    cardId: String,
+): Int {
     if (cardId == contextId) return 0
     if (session.card(cardId)?.parentId == contextId) return 1
     val chain = session.chain(contextId).map { it.id }
@@ -84,7 +100,10 @@ internal fun canvasCardNearness(session: CanvasSession, contextId: String, cardI
  * Where a card opened from a text link anchors in [parentText]: the first whole-word occurrence of [name] when the
  * parent's source names it, otherwise null, leaving the choice to the caller.
  */
-internal fun canvasTextAnchor(parentText: String, name: String?): IntRange? {
+internal fun canvasTextAnchor(
+    parentText: String,
+    name: String?,
+): IntRange? {
     if (name.isNullOrBlank()) return null
     return Regex("(?<![\\w$])${Regex.escape(name)}(?![\\w$])").find(parentText)?.range
 }
@@ -96,6 +115,7 @@ internal fun canvasShownSpans(
     canvasPath: (String) -> String,
 ): List<CanvasShownSpan> {
     val columns = HashMap<String, Pair<Int, Int>>()
+
     // A selection's columns follow from its offsets in its parent's text, and that parent may be a selection too.
     fun selectionColumns(card: CanvasCard): Pair<Int, Int>? {
         if (card.kind != CardKind.SELECTION) return null
@@ -110,8 +130,13 @@ internal fun canvasShownSpans(
         val first = live?.firstLine ?: card.firstLine
         val last = first + (live?.text ?: card.text).count { it == '\n' }
         val selected = selectionColumns(card)
-        CanvasShownSpan(card.id, canvasPath(card.filePath), first..last,
+        CanvasShownSpan(
+            card.id,
+            canvasPath(card.filePath),
+            first..last,
             whole = card.kind == CardKind.ROOT || card.kind == CardKind.ATTACHMENT || card.wholeFile,
-            startColumn = selected?.first ?: 0, endColumn = selected?.second)
+            startColumn = selected?.first ?: 0,
+            endColumn = selected?.second,
+        )
     }
 }

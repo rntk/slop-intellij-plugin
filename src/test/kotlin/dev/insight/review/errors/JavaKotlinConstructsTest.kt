@@ -4,16 +4,22 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.codereview.codeFile
 import dev.insight.testing.runBlockingWithTimeout
 
+@Suppress("ktlint:standard:function-naming")
 class JavaKotlinConstructsTest : BasePlatformTestCase() {
-    private fun scanCode(path: String, text: String): FileErrorHandling = runBlockingWithTimeout {
-        ErrorHandlingAnalyzer(project).analyze(listOf(codeFile(path, text))).files.single()
-    }
+    private fun scanCode(
+        path: String,
+        text: String,
+    ): FileErrorHandling =
+        runBlockingWithTimeout {
+            ErrorHandlingAnalyzer(project).analyze(listOf(codeFile(path, text))).files.single()
+        }
 
     private fun FileErrorHandling.of(kind: ErrorHandlingKind): List<Triple<Int, Int, String>> =
         ranges.filter { it.kind == kind }.map { Triple(it.startLine, it.endLine, it.label) }
 
     fun `test Java control flow constructs`() {
-        val code = """
+        val code =
+            """
             package demo;
 
             public class Flow {
@@ -61,7 +67,7 @@ class JavaKotlinConstructsTest : BasePlatformTestCase() {
                     };
                 }
             }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
         val result = scanCode("src/demo/Flow.java", code)
         assertNull(result.skippedReason)
@@ -108,7 +114,8 @@ class JavaKotlinConstructsTest : BasePlatformTestCase() {
     }
 
     fun `test Java try-with-resources yields TRY_CATCH and RESOURCE_SCOPE`() {
-        val code = """
+        val code =
+            """
             import java.io.*;
 
             class R {
@@ -125,7 +132,7 @@ class JavaKotlinConstructsTest : BasePlatformTestCase() {
                     }
                 }
             }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
         val result = scanCode("R.java", code)
         assertEquals(listOf(Triple(5, 7, "try-with-resources")), result.of(ErrorHandlingKind.RESOURCE_SCOPE))
@@ -136,7 +143,8 @@ class JavaKotlinConstructsTest : BasePlatformTestCase() {
     }
 
     fun `test Java synchronized statement and method`() {
-        val code = """
+        val code =
+            """
             class S {
                 private final Object lock = new Object();
 
@@ -153,7 +161,7 @@ class JavaKotlinConstructsTest : BasePlatformTestCase() {
 
                 void plain() {}
             }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
         val result = scanCode("S.java", code)
         assertEquals(
@@ -164,7 +172,8 @@ class JavaKotlinConstructsTest : BasePlatformTestCase() {
     }
 
     fun `test Kotlin control flow constructs`() {
-        val code = """
+        val code =
+            """
             package demo
 
             fun run(xs: List<Int>, flag: Boolean): Int {
@@ -203,7 +212,7 @@ class JavaKotlinConstructsTest : BasePlatformTestCase() {
                 1 -> "one"
                 else -> "other"
             }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
         val result = scanCode("src/demo/Flow.kt", code)
         assertEquals(
@@ -237,7 +246,8 @@ class JavaKotlinConstructsTest : BasePlatformTestCase() {
     }
 
     fun `test Kotlin use blocks are resource scopes`() {
-        val code = """
+        val code =
+            """
             import java.io.File
 
             fun read(f: File): Int {
@@ -251,7 +261,7 @@ class JavaKotlinConstructsTest : BasePlatformTestCase() {
             fun unrelated(xs: List<Int>) {
                 xs.map { it + 1 }
             }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
         val result = scanCode("Use.kt", code)
         assertEquals(
@@ -261,7 +271,8 @@ class JavaKotlinConstructsTest : BasePlatformTestCase() {
     }
 
     fun `test Kotlin suspend functions cover the signature only`() {
-        val code = """
+        val code =
+            """
             package demo
 
             suspend fun fetch(
@@ -277,7 +288,7 @@ class JavaKotlinConstructsTest : BasePlatformTestCase() {
             interface Api {
                 suspend fun remote(): String
             }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
         val result = scanCode("Suspend.kt", code)
         assertEquals(
@@ -291,7 +302,8 @@ class JavaKotlinConstructsTest : BasePlatformTestCase() {
     }
 
     fun `test Kotlin spawn and lock calls`() {
-        val code = """
+        val code =
+            """
             import kotlinx.coroutines.*
 
             val lock = Any()
@@ -310,7 +322,7 @@ class JavaKotlinConstructsTest : BasePlatformTestCase() {
                 launch()
                 other { }
             }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
         val result = scanCode("Spawn.kt", code)
         assertEquals(
@@ -327,14 +339,15 @@ class JavaKotlinConstructsTest : BasePlatformTestCase() {
     }
 
     fun `test existing error handling still detected alongside constructs`() {
-        val code = """
+        val code =
+            """
             fun f() {
                 try {
                     if (true) throw IllegalStateException()
                 } catch (e: Exception) {
                 }
             }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
         val result = scanCode("E.kt", code)
         val errorKinds = result.ranges.filter { it.kind.category == ConstructCategory.ERROR_HANDLING }.map { it.kind }

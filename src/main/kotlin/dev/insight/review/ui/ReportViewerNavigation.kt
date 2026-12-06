@@ -34,7 +34,10 @@ internal const val REPORT_VIEWER_FILTER_NAME = "report-viewer-file-filter"
 internal const val REPORT_VIEWER_FILE_LIST_NAME = "report-viewer-file-list"
 internal const val REPORT_VIEWER_FILE_LIST_SCROLL_NAME = "report-viewer-file-list-scroll"
 
-internal inline fun <reified T : Component> findDescendant(root: Container, predicate: (T) -> Boolean = { true }): T? {
+internal inline fun <reified T : Component> findDescendant(
+    root: Container,
+    predicate: (T) -> Boolean = { true },
+): T? {
     val queue = ArrayDeque<Container>()
     queue += root
     while (queue.isNotEmpty()) {
@@ -61,46 +64,58 @@ internal class ReportViewerNavigation(
     private val pane: JEditorPane? = null,
 ) {
     private enum class Distance { STEP, PAGE, EDGE }
-    private data class Command(val x: Int, val y: Int, val distance: Distance = Distance.STEP)
+
+    private data class Command(
+        val x: Int,
+        val y: Int,
+        val distance: Distance = Distance.STEP,
+    )
 
     internal var scopeRoot: JComponent = card
         private set
     private val shortcutHosts = LinkedHashSet<JComponent>()
 
-    private val commands = buildMap<KeyStroke, Command> {
-        fun bind(code: Int, x: Int, y: Int, distance: Distance = Distance.STEP, modifiers: Int = 0) {
-            put(KeyStroke.getKeyStroke(code, modifiers), Command(x, y, distance))
+    private val commands =
+        buildMap<KeyStroke, Command> {
+            fun bind(
+                code: Int,
+                x: Int,
+                y: Int,
+                distance: Distance = Distance.STEP,
+                modifiers: Int = 0,
+            ) {
+                put(KeyStroke.getKeyStroke(code, modifiers), Command(x, y, distance))
+            }
+            val shift = InputEvent.SHIFT_DOWN_MASK
+            bind(KeyEvent.VK_UP, 0, -1)
+            bind(KeyEvent.VK_KP_UP, 0, -1)
+            bind(KeyEvent.VK_DOWN, 0, 1)
+            bind(KeyEvent.VK_KP_DOWN, 0, 1)
+            bind(KeyEvent.VK_LEFT, -1, 0)
+            bind(KeyEvent.VK_KP_LEFT, -1, 0)
+            bind(KeyEvent.VK_LEFT, -1, 0, modifiers = shift)
+            bind(KeyEvent.VK_KP_LEFT, -1, 0, modifiers = shift)
+            bind(KeyEvent.VK_UP, -1, 0, modifiers = shift)
+            bind(KeyEvent.VK_KP_UP, -1, 0, modifiers = shift)
+            bind(KeyEvent.VK_RIGHT, 1, 0)
+            bind(KeyEvent.VK_KP_RIGHT, 1, 0)
+            bind(KeyEvent.VK_RIGHT, 1, 0, modifiers = shift)
+            bind(KeyEvent.VK_KP_RIGHT, 1, 0, modifiers = shift)
+            bind(KeyEvent.VK_DOWN, 1, 0, modifiers = shift)
+            bind(KeyEvent.VK_KP_DOWN, 1, 0, modifiers = shift)
+            bind(KeyEvent.VK_PAGE_UP, 0, -1, Distance.PAGE)
+            bind(KeyEvent.VK_SPACE, 0, -1, Distance.PAGE, shift)
+            bind(KeyEvent.VK_PAGE_DOWN, 0, 1, Distance.PAGE)
+            bind(KeyEvent.VK_SPACE, 0, 1, Distance.PAGE)
+            bind(KeyEvent.VK_PAGE_UP, -1, 0, Distance.PAGE, shift)
+            bind(KeyEvent.VK_PAGE_DOWN, 1, 0, Distance.PAGE, shift)
+            bind(KeyEvent.VK_HOME, 0, -1, Distance.EDGE)
+            bind(KeyEvent.VK_END, 0, 1, Distance.EDGE)
+            for (modifier in listOf(InputEvent.CTRL_DOWN_MASK, InputEvent.META_DOWN_MASK)) {
+                bind(KeyEvent.VK_HOME, -1, -1, Distance.EDGE, modifier)
+                bind(KeyEvent.VK_END, 1, 1, Distance.EDGE, modifier)
+            }
         }
-        val shift = InputEvent.SHIFT_DOWN_MASK
-        bind(KeyEvent.VK_UP, 0, -1)
-        bind(KeyEvent.VK_KP_UP, 0, -1)
-        bind(KeyEvent.VK_DOWN, 0, 1)
-        bind(KeyEvent.VK_KP_DOWN, 0, 1)
-        bind(KeyEvent.VK_LEFT, -1, 0)
-        bind(KeyEvent.VK_KP_LEFT, -1, 0)
-        bind(KeyEvent.VK_LEFT, -1, 0, modifiers = shift)
-        bind(KeyEvent.VK_KP_LEFT, -1, 0, modifiers = shift)
-        bind(KeyEvent.VK_UP, -1, 0, modifiers = shift)
-        bind(KeyEvent.VK_KP_UP, -1, 0, modifiers = shift)
-        bind(KeyEvent.VK_RIGHT, 1, 0)
-        bind(KeyEvent.VK_KP_RIGHT, 1, 0)
-        bind(KeyEvent.VK_RIGHT, 1, 0, modifiers = shift)
-        bind(KeyEvent.VK_KP_RIGHT, 1, 0, modifiers = shift)
-        bind(KeyEvent.VK_DOWN, 1, 0, modifiers = shift)
-        bind(KeyEvent.VK_KP_DOWN, 1, 0, modifiers = shift)
-        bind(KeyEvent.VK_PAGE_UP, 0, -1, Distance.PAGE)
-        bind(KeyEvent.VK_SPACE, 0, -1, Distance.PAGE, shift)
-        bind(KeyEvent.VK_PAGE_DOWN, 0, 1, Distance.PAGE)
-        bind(KeyEvent.VK_SPACE, 0, 1, Distance.PAGE)
-        bind(KeyEvent.VK_PAGE_UP, -1, 0, Distance.PAGE, shift)
-        bind(KeyEvent.VK_PAGE_DOWN, 1, 0, Distance.PAGE, shift)
-        bind(KeyEvent.VK_HOME, 0, -1, Distance.EDGE)
-        bind(KeyEvent.VK_END, 0, 1, Distance.EDGE)
-        for (modifier in listOf(InputEvent.CTRL_DOWN_MASK, InputEvent.META_DOWN_MASK)) {
-            bind(KeyEvent.VK_HOME, -1, -1, Distance.EDGE, modifier)
-            bind(KeyEvent.VK_END, 1, 1, Distance.EDGE, modifier)
-        }
-    }
 
     init {
         // Override JEditorPane's default WHEN_FOCUSED caret navigation bindings while keeping copy/select and the context-picker shortcut intact.
@@ -111,7 +126,10 @@ internal class ReportViewerNavigation(
     }
 
     /** Attaches navigation to the enclosing canvas [page] and persistent editor [host]. */
-    fun install(page: JComponent, host: JComponent = page) {
+    fun install(
+        page: JComponent,
+        host: JComponent = page,
+    ) {
         scopeRoot = host
         unregisterShortcuts(card)
         if (host !== page) {
@@ -136,14 +154,24 @@ internal class ReportViewerNavigation(
         shortcutHosts.remove(component)
     }
 
-    private fun bind(component: JComponent, shortcuts: Boolean, ancestorMap: Boolean) {
+    private fun bind(
+        component: JComponent,
+        shortcuts: Boolean,
+        ancestorMap: Boolean,
+    ) {
         unregisterShortcuts(component)
         commands.forEach { (stroke, command) ->
             val name = "$ACTION_PREFIX$stroke"
-            component.actionMap.put(name, object : AbstractAction() {
-                override fun actionPerformed(e: ActionEvent?) { navigate(focusOwner(), command) }
-                override fun isEnabled(): Boolean = accepts(focusOwner())
-            })
+            component.actionMap.put(
+                name,
+                object : AbstractAction() {
+                    override fun actionPerformed(e: ActionEvent?) {
+                        navigate(focusOwner(), command)
+                    }
+
+                    override fun isEnabled(): Boolean = accepts(focusOwner())
+                },
+            )
             component.getInputMap(JComponent.WHEN_FOCUSED).put(stroke, name)
             if (ancestorMap) {
                 component.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(stroke, name)
@@ -156,11 +184,18 @@ internal class ReportViewerNavigation(
             byCommand.getOrPut(command) { mutableListOf() }.add(KeyboardShortcut(stroke, null))
         }
         byCommand.forEach { (command, strokeList) ->
-            val action = object : DumbAwareAction() {
-                override fun actionPerformed(e: AnActionEvent) { navigate(focusOwner(), command) }
-                override fun update(e: AnActionEvent) { e.presentation.isEnabled = accepts(focusOwner()) }
-                override fun getActionUpdateThread() = ActionUpdateThread.EDT
-            }
+            val action =
+                object : DumbAwareAction() {
+                    override fun actionPerformed(e: AnActionEvent) {
+                        navigate(focusOwner(), command)
+                    }
+
+                    override fun update(e: AnActionEvent) {
+                        e.presentation.isEnabled = accepts(focusOwner())
+                    }
+
+                    override fun getActionUpdateThread() = ActionUpdateThread.EDT
+                }
             action.registerCustomShortcutSet(CustomShortcutSet(*strokeList.toTypedArray()), component)
             actions += action
         }
@@ -180,29 +215,43 @@ internal class ReportViewerNavigation(
         return true
     }
 
-    internal fun navigate(owner: Component, stroke: KeyStroke) {
+    internal fun navigate(
+        owner: Component,
+        stroke: KeyStroke,
+    ) {
         commands[stroke]?.let { navigate(owner, it) }
     }
 
-    private fun navigate(owner: Component, command: Command) {
+    private fun navigate(
+        owner: Component,
+        command: Command,
+    ) {
         if (!accepts(owner)) return
         val outer = generateSequence(card.parent) { it.parent }.filterIsInstance<JScrollPane>().toList()
-        fun move(direction: Int, vertical: Boolean) {
+
+        fun move(
+            direction: Int,
+            vertical: Boolean,
+        ) {
             if (direction == 0) return
+
             fun bar(scroll: JScrollPane) = if (vertical) scroll.verticalScrollBar else scroll.horizontalScrollBar
+
             fun scrollable(scroll: JScrollPane) = bar(scroll).let { it.maximum - it.minimum > it.visibleAmount }
             val target = body?.takeIf(::scrollable) ?: outer.firstOrNull(::scrollable) ?: return
             val scrollbar = bar(target)
             val unit = scrollbar.getUnitIncrement(direction).coerceAtLeast(1)
             val step = maxOf(unit, JBUI.scale(48))
-            val delta = when (command.distance) {
-                Distance.STEP -> step
-                Distance.PAGE -> (scrollbar.visibleAmount - step).coerceAtLeast(unit)
-                Distance.EDGE -> scrollbar.maximum - scrollbar.minimum
-            }
-            scrollbar.value = (scrollbar.value.toLong() + direction.toLong() * delta)
-                .coerceIn(scrollbar.minimum.toLong(), (scrollbar.maximum - scrollbar.visibleAmount).toLong())
-                .toInt()
+            val delta =
+                when (command.distance) {
+                    Distance.STEP -> step
+                    Distance.PAGE -> (scrollbar.visibleAmount - step).coerceAtLeast(unit)
+                    Distance.EDGE -> scrollbar.maximum - scrollbar.minimum
+                }
+            scrollbar.value =
+                (scrollbar.value.toLong() + direction.toLong() * delta)
+                    .coerceIn(scrollbar.minimum.toLong(), (scrollbar.maximum - scrollbar.visibleAmount).toLong())
+                    .toInt()
         }
         move(command.x, vertical = false)
         move(command.y, vertical = true)
@@ -222,12 +271,20 @@ internal fun installFilterListNavigation(
 ) {
     ScrollingUtil.installActions(list)
     ScrollingUtil.installActions(list, filterField)
-    fun bindFilter(strokes: List<KeyStroke>, name: String, move: () -> Unit) {
-        filterField.actionMap.put(name, object : AbstractAction() {
-            override fun actionPerformed(e: ActionEvent?) {
-                if (list.model.size > 0) move()
-            }
-        })
+
+    fun bindFilter(
+        strokes: List<KeyStroke>,
+        name: String,
+        move: () -> Unit,
+    ) {
+        filterField.actionMap.put(
+            name,
+            object : AbstractAction() {
+                override fun actionPerformed(e: ActionEvent?) {
+                    if (list.model.size > 0) move()
+                }
+            },
+        )
         val inputMap = filterField.getInputMap(JComponent.WHEN_FOCUSED)
         strokes.forEach { inputMap.put(it, name) }
     }

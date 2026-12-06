@@ -10,6 +10,8 @@ internal object InsightBundle {
     private val bundle = DynamicBundle(InsightBundle::class.java, BUNDLE)
 
     @Nls
-    fun message(@PropertyKey(resourceBundle = BUNDLE) key: String, vararg params: Any): String =
-        bundle.getMessage(key, *params)
+    fun message(
+        @PropertyKey(resourceBundle = BUNDLE) key: String,
+        vararg params: Any,
+    ): String = bundle.getMessage(key, *params)
 }

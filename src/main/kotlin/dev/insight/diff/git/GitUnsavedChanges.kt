@@ -20,30 +20,48 @@ import git4idea.commands.GitLineHandler
  * `git diff` against the working tree misses them. [listedPaths] are the absolute paths the diff already reports.
  * Untracked files stay out. Runs Git, so call it off the EDT.
  */
-internal fun unsavedTrackedChanges(project: Project, root: VirtualFile, before: String, listedPaths: Set<String>): List<Change> {
-    fun handler(command: GitCommand, vararg args: String): GitLineHandler {
+internal fun unsavedTrackedChanges(
+    project: Project,
+    root: VirtualFile,
+    before: String,
+    listedPaths: Set<String>,
+): List<Change> {
+    fun handler(
+        command: GitCommand,
+        vararg args: String,
+    ): GitLineHandler {
         val handler = GitLineHandler(project, root, command)
         handler.setSilent(true)
         handler.addParameters(*args)
         return handler
     }
     val documents = FileDocumentManager.getInstance()
-    val candidates = documents.unsavedDocuments.mapNotNull { document ->
-        val file = documents.getFile(document) ?: return@mapNotNull null
-        if (file.path in listedPaths || ProjectLevelVcsManager.getInstance(project).getVcsRootFor(file) != root)
-            return@mapNotNull null
-        val relative = VfsUtilCore.getRelativePath(file, root) ?: return@mapNotNull null
-        relative to file
-    }.toMap()
+    val candidates =
+        documents.unsavedDocuments
+            .mapNotNull { document ->
+                val file = documents.getFile(document) ?: return@mapNotNull null
+                if (file.path in listedPaths || ProjectLevelVcsManager.getInstance(project).getVcsRootFor(file) != root) {
+                    return@mapNotNull null
+                }
+                val relative = VfsUtilCore.getRelativePath(file, root) ?: return@mapNotNull null
+                relative to file
+            }.toMap()
     val result = mutableListOf<Change>()
     // Batch the probes so a refresh doesn't launch two Git processes per unsaved editor.
     // Chunk only at the platform command-line limit, and keep filenames literal and NUL-delimited.
     for (paths in VcsFileUtil.chunkArguments(candidates.keys.toList())) {
-        fun listedPaths(command: GitCommand, vararg args: String): Set<String> {
+        fun listedPaths(
+            command: GitCommand,
+            vararg args: String,
+        ): Set<String> {
             val probe = handler(command, *args, "--")
             probe.addCustomEnvironmentVariable("GIT_LITERAL_PATHSPECS", "1")
             probe.addParameters(paths)
-            return Git.getInstance().runCommand(probe).getOutputOrThrow().split('\u0000')
+            return Git
+                .getInstance()
+                .runCommand(probe)
+                .getOutputOrThrow()
+                .split('\u0000')
                 .filterTo(hashSetOf()) { it.isNotEmpty() }
         }
         val tracked = listedPaths(GitCommand.LS_FILES, "--cached", "-z")

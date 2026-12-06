@@ -13,24 +13,51 @@ import dev.insight.graph.SymbolKind
 internal typealias NodeKey = Triple<String, Int, SymbolKind>
 
 /** PSI and VFS modification stamps of a file when its declarations were read; any difference means it changed. */
-internal data class FileStamp(val psiStamp: Long, val vfsStamp: Long)
+internal data class FileStamp(
+    val psiStamp: Long,
+    val vfsStamp: Long,
+)
 
 /** What a declaration offers to references from other files; a change here can change how they resolve. */
-internal data class DeclarationSignature(val kind: SymbolKind, val name: String, val container: String, val header: String?)
+internal data class DeclarationSignature(
+    val kind: SymbolKind,
+    val name: String,
+    val container: String,
+    val header: String?,
+)
 
 /** A declaration outside the analyzed files that a file's references reached, with a pointer to recreate it. */
-internal class CachedBoundaryNode(val key: NodeKey, val node: CallGraphNode, val pointer: SmartPsiElementPointer<PsiElement>)
+internal class CachedBoundaryNode(
+    val key: NodeKey,
+    val node: CallGraphNode,
+    val pointer: SmartPsiElementPointer<PsiElement>,
+)
 
 /** A location-specific node for a call without a target; it has no [NodeKey], so edges address it by index. */
-internal class CachedUnresolvedNode(val node: CallGraphNode, val pointer: SmartPsiElementPointer<PsiElement>)
+internal class CachedUnresolvedNode(
+    val node: CallGraphNode,
+    val pointer: SmartPsiElementPointer<PsiElement>,
+)
 
-internal data class CachedEdge(val from: NodeKey, val to: NodeKey, val kind: RelationKind)
+internal data class CachedEdge(
+    val from: NodeKey,
+    val to: NodeKey,
+    val kind: RelationKind,
+)
 
 /** An edge to the [unresolvedIndex]th [CachedFileResolution.unresolvedNodes] entry. */
-internal data class CachedUnresolvedEdge(val from: NodeKey, val unresolvedIndex: Int, val kind: RelationKind)
+internal data class CachedUnresolvedEdge(
+    val from: NodeKey,
+    val unresolvedIndex: Int,
+    val kind: RelationKind,
+)
 
 /** A package import that resolved to a directory; replay links the graph files currently directly inside it. */
-internal data class CachedDirectoryEdge(val from: NodeKey, val directoryPath: String, val kind: RelationKind)
+internal data class CachedDirectoryEdge(
+    val from: NodeKey,
+    val directoryPath: String,
+    val kind: RelationKind,
+)
 
 /** A [CallOccurrence] with graph ids replaced by [NodeKey]s, so it can be replayed into a builder with other ids. */
 internal data class CachedOccurrence(
@@ -55,9 +82,13 @@ internal data class CachedOccurrence(
     val choiceKeys: List<NodeKey>,
 ) {
     /** The occurrence with the ids of [idOf] and [unresolvedIds]; null when its owner is no longer in the graph. */
-    fun toOccurrence(idOf: (NodeKey) -> Int?, unresolvedIds: List<Int>): CallOccurrence? {
+    fun toOccurrence(
+        idOf: (NodeKey) -> Int?,
+        unresolvedIds: List<Int>,
+    ): CallOccurrence? {
         val owner = idOf(ownerKey) ?: return null
         val scope = idOf(scopeKey) ?: owner
+
         fun ids(keys: List<NodeKey>) = keys.mapNotNull(idOf).distinct()
         return CallOccurrence(
             owner = owner,
@@ -116,7 +147,9 @@ internal class ProjectGraphSnapshot(
  * declaration it could name by an identifier appeared, disappeared or changed its signature. A file with unresolved
  * references is resolved again whenever any declaration changed, since a new one may now be its target.
  */
-internal class ProjectGraphInvalidation private constructor(private val reusable: Map<String, CachedFileResolution>) {
+internal class ProjectGraphInvalidation private constructor(
+    private val reusable: Map<String, CachedFileResolution>,
+) {
     fun reusable(path: String): CachedFileResolution? = reusable[path]
 
     val size: Int get() = reusable.size
@@ -135,7 +168,11 @@ internal class ProjectGraphInvalidation private constructor(private val reusable
             val changedFiles = hashSetOf<String>()
             val changedDirectories = hashSetOf<String>()
             val changedNames = hashSetOf<String>()
-            fun changedSignatures(before: List<DeclarationSignature>, after: List<DeclarationSignature>) {
+
+            fun changedSignatures(
+                before: List<DeclarationSignature>,
+                after: List<DeclarationSignature>,
+            ) {
                 val old = before.toSet()
                 val new = after.toSet()
                 for (signature in (old - new) + (new - old)) {
@@ -180,6 +217,9 @@ internal class ProjectGraphInvalidation private constructor(private val reusable
 private val IDENTIFIER = Regex("[\\p{L}_$][\\p{L}\\p{N}_$]*")
 
 /** Adds every identifier-like word of [text] to [into]; used to tell which declarations a file may name. */
-internal fun collectIdentifiers(text: String, into: MutableSet<String>) {
+internal fun collectIdentifiers(
+    text: String,
+    into: MutableSet<String>,
+) {
     IDENTIFIER.findAll(text).forEach { into += it.value }
 }

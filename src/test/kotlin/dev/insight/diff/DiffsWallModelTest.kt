@@ -15,14 +15,26 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DiffsWallModelTest {
-    private fun file(path: String, patch: String, previousPath: String? = null) =
-        ReviewFile(path, "/$path", previousPath, "modified", patch, path)
+    private fun file(
+        path: String,
+        patch: String,
+        previousPath: String? = null,
+    ) = ReviewFile(path, "/$path", previousPath, "modified", patch, path)
 
     @Test
     fun linesKeepTheirMarkersAndNumberBothSides() {
         val lines = wallLines("@@ -3,3 +3,3 @@ fun a()\n same\n-old\n+new\n\tend\n[After: no newline at end of file]\n")
-        assertEquals(listOf(WallLine.Kind.HUNK, WallLine.Kind.CONTEXT, WallLine.Kind.REMOVED, WallLine.Kind.ADDED,
-            WallLine.Kind.CONTEXT, WallLine.Kind.NOTE), lines.map { it.kind })
+        assertEquals(
+            listOf(
+                WallLine.Kind.HUNK,
+                WallLine.Kind.CONTEXT,
+                WallLine.Kind.REMOVED,
+                WallLine.Kind.ADDED,
+                WallLine.Kind.CONTEXT,
+                WallLine.Kind.NOTE,
+            ),
+            lines.map { it.kind },
+        )
         assertEquals("@@ -3,3 +3,3 @@ fun a()", lines[0].text)
         assertEquals(WallLine(WallLine.Kind.CONTEXT, " same", 3, 3), lines[1])
         assertEquals(WallLine(WallLine.Kind.REMOVED, "-old", old = 4), lines[2])
@@ -44,8 +56,17 @@ class DiffsWallModelTest {
     @Test
     fun textBeforeTheFirstHunkIsANote() {
         val lines = wallLines("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n")
-        assertEquals(listOf(WallLine.Kind.NOTE, WallLine.Kind.NOTE, WallLine.Kind.NOTE, WallLine.Kind.HUNK,
-            WallLine.Kind.REMOVED, WallLine.Kind.ADDED), lines.map { it.kind })
+        assertEquals(
+            listOf(
+                WallLine.Kind.NOTE,
+                WallLine.Kind.NOTE,
+                WallLine.Kind.NOTE,
+                WallLine.Kind.HUNK,
+                WallLine.Kind.REMOVED,
+                WallLine.Kind.ADDED,
+            ),
+            lines.map { it.kind },
+        )
     }
 
     @Test
@@ -59,17 +80,25 @@ class DiffsWallModelTest {
         assertEquals(2, block.hiddenLines)
         // The skim column shows the cut rows too.
         assertEquals(listOf("+c", " d"), block.more.map { it.text })
-        val skim = dev.insight.review.wall.wallSkimBlock(block)
+        val skim =
+            dev.insight.review.wall
+                .wallSkimBlock(block)
         assertEquals(5, skim.lines.size)
         assertEquals(0, skim.hiddenLines)
-        assertEquals("src/A.kt",wallBlock(file("src/A.kt", patch, previousPath = "src/A.kt")).title)
+        assertEquals("src/A.kt", wallBlock(file("src/A.kt", patch, previousPath = "src/A.kt")).title)
         assertEquals(0, wallBlock(file("src/A.kt", patch)).hiddenLines)
     }
 
     @Test
     fun contentMakesOneBlockPerFileInOrder() {
         val files = listOf(file("b.kt", "@@ -1 +1 @@\n-a\n+b\n"), file("a.kt", ""))
-        val wall = DiffsWallContent(dev.insight.review.wall.WallScope(null, "All changes"), files, FileSummaries(mapOf("a.kt" to "Sum"), setOf("b.kt"))).toWall()
+        val wall =
+            DiffsWallContent(
+                dev.insight.review.wall
+                    .WallScope(null, "All changes"),
+                files,
+                FileSummaries(mapOf("a.kt" to "Sum"), setOf("b.kt")),
+            ).toWall()
         assertEquals(listOf("b.kt", "a.kt"), wall.blocks.map { it.path })
         assertEquals(mapOf("a.kt" to "Sum"), wall.summaries.texts)
         assertEquals(setOf("b.kt"), wall.summaries.pending)
@@ -79,11 +108,12 @@ class DiffsWallModelTest {
     fun oversizedPatchCapsMaterializedLinesWhileCountingFullStatsAndHiddenLines() {
         val totalAdded = WALL_MAX_SKIM_LINES + 50
         val totalRemoved = 10
-        val patch = buildString {
-            append("@@ -1,$totalRemoved +1,$totalAdded @@\n")
-            repeat(totalRemoved) { append("-old $it\n") }
-            repeat(totalAdded) { append("+new $it\n") }
-        }
+        val patch =
+            buildString {
+                append("@@ -1,$totalRemoved +1,$totalAdded @@\n")
+                repeat(totalRemoved) { append("-old $it\n") }
+                repeat(totalAdded) { append("+new $it\n") }
+            }
         val block = wallBlock(file("huge.kt", patch))
         val totalLines = 1 + totalRemoved + totalAdded
         assertEquals(WALL_MAX_LINES, block.lines.size)
@@ -106,11 +136,12 @@ class DiffsWallModelTest {
     @Test
     fun locatesSmallNewLineNumberAfterManyDeletionsUsingHunkCoordinates() {
         val deletedRows = 2_200
-        val patch = buildString {
-            append("@@ -1,$deletedRows +1,15 @@\n")
-            repeat(deletedRows) { i -> append("-removed ${i + 1}\n") }
-            repeat(15) { i -> append("+added ${i + 1}\n") }
-        }
+        val patch =
+            buildString {
+                append("@@ -1,$deletedRows +1,15 @@\n")
+                repeat(deletedRows) { i -> append("-removed ${i + 1}\n") }
+                repeat(15) { i -> append("+added ${i + 1}\n") }
+            }
         val rf = file("deleted_heavy.kt", patch)
         val block = wallBlock(rf)
         // Old-side line 12 sits inside the initial 400-line prefix, while new-side line 12 sits well past WALL_MAX_SKIM_LINES

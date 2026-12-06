@@ -2,17 +2,17 @@ package dev.insight.review.ui
 
 import dev.insight.canvas.SymbolSummaryCache
 import dev.insight.context.ContextSummaryActions
+import dev.insight.llm.CompletionFn
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ChartPathSearch
-import dev.insight.review.PatchSource
 import dev.insight.review.ContextSummaryLauncher
+import dev.insight.review.PatchSource
 import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSummaries
-import dev.insight.review.ScopedSummarySave
 import dev.insight.review.ReviewSymbol
+import dev.insight.review.ScopedSummarySave
 import dev.insight.review.SummaryNode
 import dev.insight.review.TreeBriefer
-import dev.insight.llm.CompletionFn
 import kotlinx.coroutines.CoroutineScope
 
 /** Source and file navigation supplied by the review hosting the canvas. */

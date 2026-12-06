@@ -4,9 +4,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class SchematicGapUnitsTest {
-    private fun units(rows: List<SchematicRow>, constructs: Map<Int, List<GapConstruct>>, blank: Set<Int> = emptySet(),
-        budget: GapBudget = GapBudget()) =
-        gapUnits(rows, { "code $it" }, { it !in blank }, { constructs[it].orEmpty() }, budget)
+    private fun units(
+        rows: List<SchematicRow>,
+        constructs: Map<Int, List<GapConstruct>>,
+        blank: Set<Int> = emptySet(),
+        budget: GapBudget = GapBudget(),
+    ) = gapUnits(rows, { "code $it" }, { it !in blank }, { constructs[it].orEmpty() }, budget)
 
     @Test
     fun `a condition is read whole with the call inside it and its closing brace`() {
@@ -47,15 +50,22 @@ class SchematicGapUnitsTest {
 
     @Test
     fun `folded bodies do not count toward the size but many declarations make a container`() {
-        fun declaration(id: Int, first: Int) = BlockRow(first, first + 19, first, id, emptyList())
+        fun declaration(
+            id: Int,
+            first: Int,
+        ) = BlockRow(first, first + 19, first, id, emptyList())
         val rows = listOf(CodeRow(0, 0), declaration(1, 1), declaration(2, 21), CodeRow(41, 41))
         val type = GapConstruct(0, 41, headerLast = 0)
-        assertEquals(listOf(GapUnit(0, 41, folded = listOf(2..20, 22..40), symbols = listOf(1, 21))),
-            units(rows, mapOf(0 to listOf(type), 41 to listOf(type))))
+        assertEquals(
+            listOf(GapUnit(0, 41, folded = listOf(2..20, 22..40), symbols = listOf(1, 21))),
+            units(rows, mapOf(0 to listOf(type), 41 to listOf(type))),
+        )
         val crowded = listOf(CodeRow(0, 0)) + (0 until 4).map { declaration(it, 1 + it * 20) } + CodeRow(81, 81)
         val container = GapConstruct(0, 81, headerLast = 0)
-        assertEquals(listOf(GapUnit(0, 0, construct = 0..81)),
-            units(crowded, mapOf(0 to listOf(container), 81 to listOf(container)), blank = setOf(81)))
+        assertEquals(
+            listOf(GapUnit(0, 0, construct = 0..81)),
+            units(crowded, mapOf(0 to listOf(container), 81 to listOf(container)), blank = setOf(81)),
+        )
     }
 
     @Test
@@ -63,15 +73,23 @@ class SchematicGapUnitsTest {
         val rows = listOf(CodeRow(0, 1)) + (2..5).map { BlockRow(it, it, it, it, emptyList()) } + CodeRow(6, 80)
         val container = GapConstruct(1, 79, headerLast = 1, keepWhole = true)
         val constructs = mapOf(10 to listOf(GapConstruct(10, 10), container), 80 to listOf(GapConstruct(80, 80)))
-        assertEquals(listOf(GapUnit(1, 79, symbols = (2..5).toList()), GapUnit(80, 80)),
-            units(rows, constructs, blank = (0..79).toSet() - 10,
-                budget = GapBudget(lines = 1, chars = 1, declarations = 0, glance = 0)))
+        assertEquals(
+            listOf(GapUnit(1, 79, symbols = (2..5).toList()), GapUnit(80, 80)),
+            units(
+                rows,
+                constructs,
+                blank = (0..79).toSet() - 10,
+                budget = GapBudget(lines = 1, chars = 1, declarations = 0, glance = 0),
+            ),
+        )
     }
 
     @Test
     fun `a unit touching a folded declaration covers it whole`() {
         val rows = listOf(CodeRow(0, 1), BlockRow(2, 5, 2, 1, emptyList()), CodeRow(6, 6))
-        assertEquals(listOf(GapUnit(1, 5, folded = listOf(3..5), symbols = listOf(2))),
-            units(rows, mapOf(1 to listOf(GapConstruct(1, 3))), blank = setOf(0, 6)))
+        assertEquals(
+            listOf(GapUnit(1, 5, folded = listOf(3..5), symbols = listOf(2))),
+            units(rows, mapOf(1 to listOf(GapConstruct(1, 3))), blank = setOf(0, 6)),
+        )
     }
 }

@@ -43,12 +43,16 @@ sealed interface DecisionQuestion {
 }
 
 sealed interface DecisionAnswer {
-    data class Noul(val noul: Double) : DecisionAnswer
+    data class Noul(
+        val noul: Double,
+    ) : DecisionAnswer
+
     data class Choice(
         val choice: String,
         val probabilities: Map<String, Double>,
         val confidence: Double,
     ) : DecisionAnswer
+
     data class Score(
         val score: Double,
         val legend: Map<String, JsonElement>,
@@ -57,7 +61,11 @@ sealed interface DecisionAnswer {
     ) : DecisionAnswer
 }
 
-data class DecisionUsage(val inputTokens: Long, val outputTokens: Long)
+data class DecisionUsage(
+    val inputTokens: Long,
+    val outputTokens: Long,
+)
+
 data class DecisionResponse(
     val model: String,
     val answers: Map<String, DecisionAnswer>,

@@ -4,16 +4,26 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.codereview.codeFile
 import dev.insight.testing.runBlockingWithTimeout
 
+@Suppress("ktlint:standard:function-naming")
 class GoRustConstructsTest : BasePlatformTestCase() {
-    private fun scan(path: String, text: String): List<ErrorHandlingRange> = runBlockingWithTimeout {
-        ErrorHandlingAnalyzer(project).analyze(listOf(codeFile(path, text))).files.single().ranges
-    }
+    private fun scan(
+        path: String,
+        text: String,
+    ): List<ErrorHandlingRange> =
+        runBlockingWithTimeout {
+            ErrorHandlingAnalyzer(project)
+                .analyze(listOf(codeFile(path, text)))
+                .files
+                .single()
+                .ranges
+        }
 
     private fun List<ErrorHandlingRange>.labels(kind: ErrorHandlingKind): List<Pair<Int, String>> =
         filter { it.kind == kind }.map { it.startLine to it.label }
 
     fun `test Go control flow constructs`() {
-        val code = """
+        val code =
+            """
             package main
 
             func run(v interface{}, xs []int) int {
@@ -45,7 +55,7 @@ class GoRustConstructsTest : BasePlatformTestCase() {
             done:
                 return 4
             }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
         val ranges = scan("cmd/flow.go", code)
         assertEquals(listOf(4 to "if / else", 11 to "if"), ranges.labels(ErrorHandlingKind.CONDITION))
@@ -62,7 +72,8 @@ class GoRustConstructsTest : BasePlatformTestCase() {
     }
 
     fun `test Go defer go and select`() {
-        val code = """
+        val code =
+            """
             package main
 
             func run(ch chan int, done chan struct{}) {
@@ -76,7 +87,7 @@ class GoRustConstructsTest : BasePlatformTestCase() {
                 case <-done:
                 }
             }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
         val ranges = scan("cmd/conc.go", code)
         assertEquals(listOf(4 to "defer"), ranges.labels(ErrorHandlingKind.RESOURCE_SCOPE))
@@ -85,7 +96,8 @@ class GoRustConstructsTest : BasePlatformTestCase() {
     }
 
     fun `test Go err nil check is reported as error check and condition`() {
-        val code = """
+        val code =
+            """
             package main
 
             func run() error {
@@ -94,7 +106,7 @@ class GoRustConstructsTest : BasePlatformTestCase() {
                 }
                 return nil
             }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
         val ranges = scan("cmd/err.go", code)
         assertEquals(listOf(4 to "if err != nil"), ranges.labels(ErrorHandlingKind.ERROR_CHECK))
@@ -105,7 +117,8 @@ class GoRustConstructsTest : BasePlatformTestCase() {
     }
 
     fun `test Rust control flow constructs`() {
-        val code = """
+        val code =
+            """
             fn run(xs: Vec<i32>, o: Option<i32>) -> i32 {
                 if xs.is_empty() {
                     return 0;
@@ -135,7 +148,7 @@ class GoRustConstructsTest : BasePlatformTestCase() {
                 }
                 0
             }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
         val ranges = scan("src/flow.rs", code)
         assertEquals(listOf(2 to "if / else", 9 to "if let"), ranges.labels(ErrorHandlingKind.CONDITION))
@@ -150,13 +163,14 @@ class GoRustConstructsTest : BasePlatformTestCase() {
     }
 
     fun `test Rust if let on Result is reported as result option and condition`() {
-        val code = """
+        val code =
+            """
             fn run(r: Result<i32, String>) {
                 if let Err(e) = r {
                     println!("{}", e);
                 }
             }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
         val ranges = scan("src/res.rs", code)
         assertEquals(listOf(2 to "if let Result/Option"), ranges.labels(ErrorHandlingKind.RESULT_OPTION))
@@ -164,7 +178,8 @@ class GoRustConstructsTest : BasePlatformTestCase() {
     }
 
     fun `test Rust async await spawn and lock`() {
-        val code = """
+        val code =
+            """
             /// Docs.
             #[inline]
             pub async fn fetch(
@@ -183,7 +198,7 @@ class GoRustConstructsTest : BasePlatformTestCase() {
             trait Api {
                 async fn call(&self);
             }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
         val ranges = scan("src/conc.rs", code)
         val async = ranges.filter { it.kind == ErrorHandlingKind.ASYNC_AWAIT }

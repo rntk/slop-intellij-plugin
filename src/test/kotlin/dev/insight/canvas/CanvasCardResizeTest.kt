@@ -7,7 +7,10 @@ import org.junit.Test
 class CanvasCardResizeTest {
     @Test
     fun `handles lie within the zone at the right and bottom edges, the corner twice as deep`() {
-        fun at(x: Int, y: Int) = canvasResizeEdge(x, y, width = 400, height = 300, zone = 6)
+        fun at(
+            x: Int,
+            y: Int,
+        ) = canvasResizeEdge(x, y, width = 400, height = 300, zone = 6)
         assertEquals(CanvasResizeEdge.RIGHT, at(395, 100))
         assertEquals(CanvasResizeEdge.RIGHT, at(399, 0))
         assertEquals(CanvasResizeEdge.BOTTOM, at(100, 294))

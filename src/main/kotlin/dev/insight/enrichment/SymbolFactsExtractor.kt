@@ -51,7 +51,12 @@ object SymbolFactsExtractor {
      * Must be called inside a read action. Nodes that are outside the project or no longer resolve are skipped, as are
      * nodes not in [only] when it is given (their overload ordinals in [SymbolFacts.key] may then differ).
      */
-    fun extract(project: Project, result: CallGraphResult, budget: FactsBudget = FactsBudget(), only: Set<Int>? = null): Map<Int, SymbolFacts> {
+    fun extract(
+        project: Project,
+        result: CallGraphResult,
+        budget: FactsBudget = FactsBudget(),
+        only: Set<Int>? = null,
+    ): Map<Int, SymbolFacts> {
         val importsByFile = HashMap<PsiFile, List<String>>()
         val seen = HashMap<String, Int>()
         val drafts = LinkedHashMap<Int, Draft>()
@@ -59,45 +64,86 @@ object SymbolFactsExtractor {
             ProgressManager.checkCanceled()
             if (!node.inProject || node.kind !in KINDS) continue
             if (only != null && node.id !in only) continue
-            val element = result.pointers.getOrNull(node.id)?.element?.takeIf { it.isValid } ?: continue
+            val element =
+                result.pointers
+                    .getOrNull(node.id)
+                    ?.element
+                    ?.takeIf { it.isValid } ?: continue
             val file = element.containingFile ?: continue
             val path = relativePath(project, file)
             val language = file.language.id.lowercase()
             val elementText = element.text
             val parsed = parse(elementText, language, node.kind, budget)
-            val doc = (parsed.doc ?: if (node.kind == SymbolKind.FILE) null else siblingDoc(element, language))
-                ?.let { cap(it, budget.docChars) }?.takeIf { it.isNotBlank() }
+            val doc =
+                (parsed.doc ?: if (node.kind == SymbolKind.FILE) null else siblingDoc(element, language))
+                    ?.let { cap(it, budget.docChars) }
+                    ?.takeIf { it.isNotBlank() }
             var signature = parsed.signature
             if (node.kind == SymbolKind.FUNCTION && signature.startsWith("(")) signature = node.name.substringBefore('(') + signature
             if (node.kind == SymbolKind.FILE) signature = node.name
             val base = "${path.orEmpty()}|${node.kind}|${node.container}|${node.name}"
             val ordinal = seen.merge(base, 0) { old, _ -> old + 1 }!!
-            drafts[node.id] = Draft(
-                node.id, if (ordinal == 0) base else "$base#$ordinal", node.kind, node.name, node.container, path, language,
-                cap(signature, budget.signatureChars), code(elementText, parsed, node.kind, budget), doc, parsed.annotations,
-                importsByFile.getOrPut(file) { imports(file.viewProvider.contents) },
-                hash(signature, elementText, doc), element.textLength > budget.codeChars,
-            )
+            drafts[node.id] =
+                Draft(
+                    node.id,
+                    if (ordinal == 0) base else "$base#$ordinal",
+                    node.kind,
+                    node.name,
+                    node.container,
+                    path,
+                    language,
+                    cap(signature, budget.signatureChars),
+                    code(elementText, parsed, node.kind, budget),
+                    doc,
+                    parsed.annotations,
+                    importsByFile.getOrPut(file) { imports(file.viewProvider.contents) },
+                    hash(signature, elementText, doc),
+                    element.textLength > budget.codeChars,
+                )
         }
-        val children = result.graph.edges.asSequence()
-            .filter { it.kind == RelationKind.CONTAINS && it.callee != it.caller }
-            .filter { drafts[it.callee]?.kind in KINDS && drafts[it.callee]?.kind != SymbolKind.FILE }
-            .groupBy({ it.caller }, { it.callee }).mapValues { it.value.sorted() }
+        val children =
+            result.graph.edges
+                .asSequence()
+                .filter { it.kind == RelationKind.CONTAINS && it.callee != it.caller }
+                .filter { drafts[it.callee]?.kind in KINDS && drafts[it.callee]?.kind != SymbolKind.FILE }
+                .groupBy({ it.caller }, { it.callee })
+                .mapValues { it.value.sorted() }
         for (draft in drafts.values) {
             if (draft.kind != SymbolKind.CLASS && draft.kind != SymbolKind.FILE) continue
             ProgressManager.checkCanceled()
             draft.code = outline(draft, children[draft.id].orEmpty().mapNotNull { drafts[it] }, budget)
         }
         return drafts.mapValues { (_, d) ->
-            SymbolFacts(d.id, d.key, d.kind, d.name, d.container, d.path, d.language, d.signature, d.code, d.doc,
-                d.annotations, d.imports, hash(d.signature, d.code, d.doc), d.sourceHash, d.codeTruncated)
+            SymbolFacts(
+                d.id,
+                d.key,
+                d.kind,
+                d.name,
+                d.container,
+                d.path,
+                d.language,
+                d.signature,
+                d.code,
+                d.doc,
+                d.annotations,
+                d.imports,
+                hash(d.signature, d.code, d.doc),
+                d.sourceHash,
+                d.codeTruncated,
+            )
         }
     }
 
-    private fun relativePath(project: Project, file: PsiFile): String? =
-        file.virtualFile?.let { ProjectPaths.relative(project, it) }
+    private fun relativePath(
+        project: Project,
+        file: PsiFile,
+    ): String? = file.virtualFile?.let { ProjectPaths.relative(project, it) }
 
-    private fun outline(draft: Draft, members: List<Draft>, budget: FactsBudget): String {
+    private fun outline(
+        draft: Draft,
+        members: List<Draft>,
+        budget: FactsBudget,
+    ): String {
         val lines = mutableListOf<String>()
         val indent = if (draft.kind == SymbolKind.CLASS) "  " else ""
         if (draft.kind == SymbolKind.CLASS) lines += draft.signature
@@ -106,7 +152,12 @@ object SymbolFactsExtractor {
         return cap(lines.joinToString("\n"), budget.codeChars)
     }
 
-    private fun code(text: String, parsed: Parsed, kind: SymbolKind, budget: FactsBudget): String {
+    private fun code(
+        text: String,
+        parsed: Parsed,
+        kind: SymbolKind,
+        budget: FactsBudget,
+    ): String {
         if (kind == SymbolKind.FILE || kind == SymbolKind.CLASS) return ""
         val body = text.substring(parsed.codeStart, minOf(text.length, parsed.codeStart + budget.codeChars * 2))
         val lines = body.lines()
@@ -115,13 +166,23 @@ object SymbolFactsExtractor {
         return cap(dedented.joinToString("\n").trim(), budget.codeChars)
     }
 
-    private class Parsed(val codeStart: Int, val doc: String?, val annotations: List<String>, val signature: String)
+    private class Parsed(
+        val codeStart: Int,
+        val doc: String?,
+        val annotations: List<String>,
+        val signature: String,
+    )
 
     /**
      * Skips leading comments and annotations (recording the doc comment and annotation names), then reads the
      * declaration header up to the start of its body.
      */
-    private fun parse(text: String, language: String, kind: SymbolKind, budget: FactsBudget): Parsed {
+    private fun parse(
+        text: String,
+        language: String,
+        kind: SymbolKind,
+        budget: FactsBudget,
+    ): Parsed {
         val n = minOf(text.length, SCAN_LIMIT.coerceAtLeast(budget.codeChars * 2))
         var i = 0
         var codeStart = -1
@@ -161,13 +222,19 @@ object SymbolFactsExtractor {
         return Parsed(codeStart, doc, annotations, signature)
     }
 
-    private fun simpleName(raw: String, language: String): String {
+    private fun simpleName(
+        raw: String,
+        language: String,
+    ): String {
         val name = raw.substringAfterLast(':')
         return if (language == "java" || language == "kotlin") name.substringAfterLast('.') else name
     }
 
     /** Index just after the parenthesis group opening at [start]. */
-    private fun skipBalanced(text: String, start: Int): Int {
+    private fun skipBalanced(
+        text: String,
+        start: Int,
+    ): Int {
         var depth = 0
         var i = start
         while (i < text.length) {
@@ -182,7 +249,10 @@ object SymbolFactsExtractor {
     }
 
     /** Index of the closing quote of the string starting at [start]. */
-    private fun skipString(text: String, start: Int): Int {
+    private fun skipString(
+        text: String,
+        start: Int,
+    ): Int {
         val quote = text[start]
         val triple = text.startsWith("$quote$quote$quote", start)
         var i = start + (if (triple) 3 else 1)
@@ -199,7 +269,12 @@ object SymbolFactsExtractor {
     }
 
     /** Exclusive end of the declaration header: the first body start (`{`, `:` in Python, `=` in Kotlin) outside brackets. */
-    private fun headerEnd(text: String, start: Int, language: String, kind: SymbolKind): Int {
+    private fun headerEnd(
+        text: String,
+        start: Int,
+        language: String,
+        kind: SymbolKind,
+    ): Int {
         var depth = 0
         var i = start
         val limit = minOf(text.length, start + SCAN_LIMIT)
@@ -230,24 +305,47 @@ object SymbolFactsExtractor {
         return limit
     }
 
-    private fun docstring(text: String, from: Int, language: String): String? {
+    private fun docstring(
+        text: String,
+        from: Int,
+        language: String,
+    ): String? {
         if (language != "python") return null
         var i = from
         while (i < text.length) {
-            if (text[i].isWhitespace()) i++ else if (text[i] == '#') i = skipLine(text, i) else break
+            if (text[i].isWhitespace()) {
+                i++
+            } else if (text[i] == '#') {
+                i = skipLine(text, i)
+            } else {
+                break
+            }
         }
         while (i < text.length && text[i] in "rRuUbB") i++
         if (!text.startsWith("\"\"\"", i) && !text.startsWith("'''", i)) return null
         val end = skipString(text, i)
         val inner = text.substring(i + 3, maxOf(i + 3, end - 2))
         val lines = inner.lines()
-        return (listOf(lines.first().trim()) + lines.drop(1).joinToString("\n").trimIndent().lines()).joinToString("\n").trim()
+        return (
+            listOf(lines.first().trim()) +
+                lines
+                    .drop(1)
+                    .joinToString("\n")
+                    .trimIndent()
+                    .lines()
+        ).joinToString("\n").trim()
     }
 
-    private fun skipLine(text: String, from: Int) = text.indexOf('\n', from).let { if (it < 0) text.length else it + 1 }
+    private fun skipLine(
+        text: String,
+        from: Int,
+    ) = text.indexOf('\n', from).let { if (it < 0) text.length else it + 1 }
 
     /** Comments directly above a declaration that its PSI does not own (Go, JavaScript, Python-style files…). */
-    private fun siblingDoc(element: PsiElement, language: String): String? {
+    private fun siblingDoc(
+        element: PsiElement,
+        language: String,
+    ): String? {
         var start = element
         while (start.prevSibling == null) {
             val parent = start.parent ?: return null
@@ -273,10 +371,20 @@ object SymbolFactsExtractor {
     }
 
     private fun cleanComment(comment: String): String {
-        val lines = comment.lines().map { raw ->
-            raw.trim().removePrefix("/**").removePrefix("/*").trim().removeSuffix("*/").trim()
-                .removePrefix("///").removePrefix("//").removePrefix("*").trim()
-        }
+        val lines =
+            comment.lines().map { raw ->
+                raw
+                    .trim()
+                    .removePrefix("/**")
+                    .removePrefix("/*")
+                    .trim()
+                    .removeSuffix("*/")
+                    .trim()
+                    .removePrefix("///")
+                    .removePrefix("//")
+                    .removePrefix("*")
+                    .trim()
+            }
         val result = mutableListOf<String>()
         for (line in lines) if (line.isNotEmpty() || result.isNotEmpty() && result.last().isNotEmpty()) result += line
         return result.joinToString("\n").trim()
@@ -289,29 +397,51 @@ object SymbolFactsExtractor {
         var block = false
         while (lines.hasNext() && result.size < MAX_IMPORTS) {
             var line = lines.next().trimEnd()
-            val entry: String = when {
-                block -> {
-                    if (line.trim().startsWith(")")) { block = false; continue }
-                    line.trim()
+            val entry: String =
+                when {
+                    block -> {
+                        if (line.trim().startsWith(")")) {
+                            block = false
+                            continue
+                        }
+                        line.trim()
+                    }
+                    line.startsWith("import (") -> {
+                        block = true
+                        continue
+                    }
+                    line.startsWith("import ") -> line.removePrefix("import ")
+                    line.startsWith("from ") && " import " in line -> line.removePrefix("from ")
+                    else -> continue
                 }
-                line.startsWith("import (") -> { block = true; continue }
-                line.startsWith("import ") -> line.removePrefix("import ")
-                line.startsWith("from ") && " import " in line -> line.removePrefix("from ")
-                else -> continue
-            }
             var statement = entry
             if (!block && statement.contains('(') && !statement.contains(')')) {
-                while (lines.hasNext() && !statement.contains(')')) { line = lines.next(); statement += " " + line.trim() }
+                while (lines.hasNext() && !statement.contains(')')) {
+                    line = lines.next()
+                    statement += " " + line.trim()
+                }
             }
             statement = statement.removeSuffix(";").trim().replace(Regex("\\s+"), " ")
-            if (statement.length > 1 && statement.startsWith("\"") && statement.endsWith("\"")) statement = statement.substring(1, statement.length - 1)
+            if (statement.length > 1 &&
+                statement.startsWith("\"") &&
+                statement.endsWith("\"")
+            ) {
+                statement = statement.substring(1, statement.length - 1)
+            }
             statement = statement.replace(Regex("^(\\w+) \"(.*)\"$"), "$1 $2")
             if (statement.isNotEmpty() && !statement.startsWith("//")) result += statement
         }
         return result
     }
 
-    private fun cap(text: String, limit: Int) = if (text.length <= limit) text else text.take(maxOf(0, limit - 1)) + "…"
+    private fun cap(
+        text: String,
+        limit: Int,
+    ) = if (text.length <= limit) text else text.take(maxOf(0, limit - 1)) + "…"
 
-    private fun hash(signature: String, code: String, doc: String?): String = Hashing.sha256(signature, code, doc.orEmpty())
+    private fun hash(
+        signature: String,
+        code: String,
+        doc: String?,
+    ): String = Hashing.sha256(signature, code, doc.orEmpty())
 }

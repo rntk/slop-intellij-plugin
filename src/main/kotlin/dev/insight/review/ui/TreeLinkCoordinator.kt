@@ -22,17 +22,31 @@ internal typealias TreeLinks = suspend () -> Map<String, TreeFileConnections>
 
 /** Writes one-line link and occurrence briefs for review paths; one writer serves a single Summarize action. */
 internal interface TreeLinkWriter {
-    suspend fun link(from: String, to: String, site: TreeConnectionSite): String
-    suspend fun occurrence(from: String, to: String, site: TreeConnectionSite, index: Int): String
+    suspend fun link(
+        from: String,
+        to: String,
+        site: TreeConnectionSite,
+    ): String
+
+    suspend fun occurrence(
+        from: String,
+        to: String,
+        site: TreeConnectionSite,
+        index: Int,
+    ): String
 }
 
 /** Where the coordinator shows its state: the current Tree board, if any. */
 internal interface TreeLinkDisplay {
     fun showConnections(selection: TreeConnectionSelection?)
+
     fun showFocus(selection: TreeFocusSelection?)
+
     fun showBriefs(briefs: TreeBriefs?)
+
     /** Whether the board draws a row for [path]; links to files without one have no arrow to label. */
     fun drawn(path: String): Boolean
+
     fun hideConnectionPreview()
 }
 
@@ -67,37 +81,49 @@ internal class TreeLinkCoordinator(
     private val linkBriefCalls = SharedCalls<TreeConnectionSite, String>(scope)
 
     /** Shows the links of [path], or hides them when they are shown. */
-    fun toggleConnections(links: TreeLinks, path: String) {
+    fun toggleConnections(
+        links: TreeLinks,
+        path: String,
+    ) {
         connectionJob?.cancel()
         if (connectionSelection?.path == path) {
             showConnections(null)
             return
         }
         showConnections(TreeConnectionSelection(path, message = RESOLVING))
-        connectionJob = scope.launch {
-            val selection = try {
-                resolveConnections(links, path)
-            } catch (e: CancellationException) {
-                // Cancelled from the progress UI rather than by toggling or closing the chart: clear the pending message.
-                if (isActive) showConnections(null)
-                throw e
+        connectionJob =
+            scope.launch {
+                val selection =
+                    try {
+                        resolveConnections(links, path)
+                    } catch (e: CancellationException) {
+                        // Cancelled from the progress UI rather than by toggling or closing the chart: clear the pending message.
+                        if (isActive) showConnections(null)
+                        throw e
+                    }
+                if (isActive) showConnections(selection)
             }
-            if (isActive) showConnections(selection)
-        }
     }
 
     /** The links of [path], or a selection whose message says why there are none. */
-    private suspend fun resolveConnections(links: TreeLinks, path: String): TreeConnectionSelection = try {
-        val connections = links()[path]
-        if (connections == null) TreeConnectionSelection(path, message = NO_SOURCE)
-        else TreeConnectionSelection(path, connections)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        if (e is ControlFlowException) throw e
-        LOG.warn("Could not resolve code connections for $path", e)
-        TreeConnectionSelection(path, message = "Could not resolve code connections. See the IDE log.")
-    }
+    private suspend fun resolveConnections(
+        links: TreeLinks,
+        path: String,
+    ): TreeConnectionSelection =
+        try {
+            val connections = links()[path]
+            if (connections == null) {
+                TreeConnectionSelection(path, message = NO_SOURCE)
+            } else {
+                TreeConnectionSelection(path, connections)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e is ControlFlowException) throw e
+            LOG.warn("Could not resolve code connections for $path", e)
+            TreeConnectionSelection(path, message = "Could not resolve code connections. See the IDE log.")
+        }
 
     private fun showConnections(selection: TreeConnectionSelection?) {
         connectionSelection = selection
@@ -113,7 +139,10 @@ internal class TreeLinkCoordinator(
      * Shows [path]'s links, then writes one-line briefs beside the rows: what [path] does and how each drawn linked file
      * relates to it. Toggling the same file again hides the briefs and cancels those still running.
      */
-    fun toggleBriefs(links: TreeLinks, path: String) {
+    fun toggleBriefs(
+        links: TreeLinks,
+        path: String,
+    ) {
         val create = newWriter ?: return
         briefJob?.cancel()
         if (briefs?.takeIf { it.requested }?.path == path) {
@@ -124,39 +153,55 @@ internal class TreeLinkCoordinator(
         connectionJob?.cancel()
         if (connectionSelection?.path != path) showConnections(TreeConnectionSelection(path, message = RESOLVING))
         showBriefs(TreeBriefs.pending(path))
-        briefJob = scope.launch {
-            try {
-                val selection = resolveConnections(links, path)
-                if (!isActive) return@launch
-                showConnections(selection)
-                val connections = selection.connections ?: run {
-                    // The connection status already says why there are no links.
-                    showBriefs(null)
-                    return@launch
+        briefJob =
+            scope.launch {
+                try {
+                    val selection = resolveConnections(links, path)
+                    if (!isActive) return@launch
+                    showConnections(selection)
+                    val connections =
+                        selection.connections ?: run {
+                            // The connection status already says why there are no links.
+                            showBriefs(null)
+                            return@launch
+                        }
+                    val writer by lazy(create)
+                    progress("Summarizing ${path.substringAfterLast('/')} and its links") { report ->
+                        briefTreeLinks(
+                            path,
+                            connections,
+                            linked = display::drawn,
+                            briefFile = fileBrief,
+                            briefLink = { from, to, site -> linkBrief({ writer }, from, to, site) },
+                            onUpdate = {
+                                if (isActive) {
+                                    showBriefs(it)
+                                    report(it)
+                                }
+                            },
+                        )
+                    }
+                } catch (e: CancellationException) {
+                    // Cancelled from the progress UI: keep finished briefs and drop the pending ones.
+                    if (isActive) {
+                        if (connectionSelection?.connections == null) {
+                            showConnections(null)
+                        } else {
+                            briefs?.let { showBriefs(it.withoutPending()) }
+                        }
+                    }
+                    throw e
                 }
-                val writer by lazy(create)
-                progress("Summarizing ${path.substringAfterLast('/')} and its links") { report ->
-                    briefTreeLinks(
-                        path, connections,
-                        linked = display::drawn,
-                        briefFile = fileBrief,
-                        briefLink = { from, to, site -> linkBrief({ writer }, from, to, site) },
-                        onUpdate = { if (isActive) { showBriefs(it); report(it) } },
-                    )
-                }
-            } catch (e: CancellationException) {
-                // Cancelled from the progress UI: keep finished briefs and drop the pending ones.
-                if (isActive) {
-                    if (connectionSelection?.connections == null) showConnections(null)
-                    else briefs?.let { showBriefs(it.withoutPending()) }
-                }
-                throw e
             }
-        }
     }
 
     /** How [from] uses [to] in one line, written once per link and stored on [site]; callers at once share one request. */
-    private suspend fun linkBrief(writer: () -> TreeLinkWriter, from: String, to: String, site: TreeConnectionSite): String =
+    private suspend fun linkBrief(
+        writer: () -> TreeLinkWriter,
+        from: String,
+        to: String,
+        site: TreeConnectionSite,
+    ): String =
         site.brief ?: linkBriefCalls.await(site) {
             site.brief ?: writer().link(from, to, site).also { site.brief = it }
         }
@@ -185,21 +230,31 @@ internal class TreeLinkCoordinator(
      * Shows a link brief the link window wrote beside its Tree row too: within the Tree's briefs when it shows that
      * link's, or on its own while the Tree shows the connections of either end.
      */
-    private fun linkBriefWritten(from: String, to: String, text: String) {
+    private fun linkBriefWritten(
+        from: String,
+        to: String,
+        text: String,
+    ) {
         val connections = connectionSelection?.takeIf { it.path == from || it.path == to }?.connections
-        val current = briefs?.takeIf { it.requested || it.path == connectionSelection?.path }
-            ?: connectionSelection?.takeIf { connections != null }?.let { TreeBriefs(it.path, file = null) }
-            ?: return
-        fun shows(briefs: Map<String, TreeBrief>, links: Map<String, TreeConnectionSite>?, other: String) =
-            briefs[other] !is TreeBrief.Ready && (other in briefs || !current.requested && links?.containsKey(other) == true)
+        val current =
+            briefs?.takeIf { it.requested || it.path == connectionSelection?.path }
+                ?: connectionSelection?.takeIf { connections != null }?.let { TreeBriefs(it.path, file = null) }
+                ?: return
+
+        fun shows(
+            briefs: Map<String, TreeBrief>,
+            links: Map<String, TreeConnectionSite>?,
+            other: String,
+        ) = briefs[other] !is TreeBrief.Ready && (other in briefs || !current.requested && links?.containsKey(other) == true)
         val ready = TreeBrief.Ready(text)
-        val next = when {
-            current.path == to && shows(current.incoming, connections?.incoming, from) ->
-                current.copy(incoming = current.incoming + (from to ready))
-            current.path == from && shows(current.outgoing, connections?.outgoing, to) ->
-                current.copy(outgoing = current.outgoing + (to to ready))
-            else -> return
-        }
+        val next =
+            when {
+                current.path == to && shows(current.incoming, connections?.incoming, from) ->
+                    current.copy(incoming = current.incoming + (from to ready))
+                current.path == from && shows(current.outgoing, connections?.outgoing, to) ->
+                    current.copy(outgoing = current.outgoing + (to to ready))
+                else -> return
+            }
         showBriefs(next)
     }
 
@@ -209,28 +264,38 @@ internal class TreeLinkCoordinator(
     }
 
     /** Focuses on the files linked to [files], those of the file or folder at [path], or leaves focus on the same path. */
-    fun toggleFocus(links: TreeLinks, path: String, directory: Boolean, files: List<String>) {
+    fun toggleFocus(
+        links: TreeLinks,
+        path: String,
+        directory: Boolean,
+        files: List<String>,
+    ) {
         focusJob?.cancel()
         if (focusSelection?.path == path) {
             showFocus(null)
             return
         }
         showFocus(TreeFocusSelection(path, directory, message = "Resolving linked files…"))
-        focusJob = scope.launch {
-            val selection = try {
-                val related = collectRelatedFiles(files, links())
-                if (related == null) TreeFocusSelection(path, directory, message = NO_SOURCE)
-                else TreeFocusSelection(path, directory, related)
-            } catch (e: CancellationException) {
-                if (isActive) showFocus(null)
-                throw e
-            } catch (e: Exception) {
-                if (e is ControlFlowException) throw e
-                LOG.warn("Could not resolve linked files for $path", e)
-                TreeFocusSelection(path, directory, message = "Could not resolve linked files. See the IDE log.")
+        focusJob =
+            scope.launch {
+                val selection =
+                    try {
+                        val related = collectRelatedFiles(files, links())
+                        if (related == null) {
+                            TreeFocusSelection(path, directory, message = NO_SOURCE)
+                        } else {
+                            TreeFocusSelection(path, directory, related)
+                        }
+                    } catch (e: CancellationException) {
+                        if (isActive) showFocus(null)
+                        throw e
+                    } catch (e: Exception) {
+                        if (e is ControlFlowException) throw e
+                        LOG.warn("Could not resolve linked files for $path", e)
+                        TreeFocusSelection(path, directory, message = "Could not resolve linked files. See the IDE log.")
+                    }
+                if (isActive) showFocus(selection)
             }
-            if (isActive) showFocus(selection)
-        }
     }
 
     fun clearFocus() {

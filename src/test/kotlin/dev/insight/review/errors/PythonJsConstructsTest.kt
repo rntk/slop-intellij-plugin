@@ -4,16 +4,25 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.codereview.codeFile
 import dev.insight.testing.runBlockingWithTimeout
 
+@Suppress("ktlint:standard:function-naming")
 class PythonJsConstructsTest : BasePlatformTestCase() {
-    private fun scan(path: String, text: String): List<ErrorHandlingRange> = runBlockingWithTimeout {
-        ErrorHandlingAnalyzer(project).analyze(listOf(codeFile(path, text))).files.single().ranges
-    }
+    private fun scan(
+        path: String,
+        text: String,
+    ): List<ErrorHandlingRange> =
+        runBlockingWithTimeout {
+            ErrorHandlingAnalyzer(project)
+                .analyze(listOf(codeFile(path, text)))
+                .files
+                .single()
+                .ranges
+        }
 
-    private fun List<ErrorHandlingRange>.of(kind: ErrorHandlingKind) =
-        filter { it.kind == kind }.map { it.startLine to it.label }
+    private fun List<ErrorHandlingRange>.of(kind: ErrorHandlingKind) = filter { it.kind == kind }.map { it.startLine to it.label }
 
     fun `test Python control flow`() {
-        val code = """
+        val code =
+            """
             def run(items, flag):
                 if flag:
                     pass
@@ -34,7 +43,7 @@ class PythonJsConstructsTest : BasePlatformTestCase() {
                     case 1:
                         pass
                 squares = [n for n in items]
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
         val ranges = scan("src/flow.py", code)
         assertEquals(
@@ -52,7 +61,8 @@ class PythonJsConstructsTest : BasePlatformTestCase() {
     }
 
     fun `test Python resources and async`() {
-        val code = """
+        val code =
+            """
             async def fetch(path, session):
                 with open(path) as f:
                     data = f.read()
@@ -64,7 +74,7 @@ class PythonJsConstructsTest : BasePlatformTestCase() {
 
             def sync():
                 pass
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
         val ranges = scan("src/io.py", code)
         assertEquals(
@@ -82,7 +92,8 @@ class PythonJsConstructsTest : BasePlatformTestCase() {
     }
 
     fun `test JavaScript control flow`() {
-        val code = """
+        val code =
+            """
             function run(items, flag) {
                 if (flag) {
                     return 1;
@@ -107,7 +118,7 @@ class PythonJsConstructsTest : BasePlatformTestCase() {
                 outer: for (;;) { break outer; }
                 items.forEach((n) => n);
             }
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
         val ranges = scan("src/flow.js", code)
         assertEquals(
@@ -117,7 +128,12 @@ class PythonJsConstructsTest : BasePlatformTestCase() {
         assertEquals(listOf(11 to "switch"), ranges.of(ErrorHandlingKind.SWITCH))
         assertEquals(
             listOf(
-                17 to "for", 18 to "for-in", 19 to "for-of", 20 to "while", 21 to "do-while", 22 to "for",
+                17 to "for",
+                18 to "for-in",
+                19 to "for-of",
+                20 to "while",
+                21 to "do-while",
+                22 to "for",
             ),
             ranges.of(ErrorHandlingKind.LOOP),
         )
@@ -134,7 +150,8 @@ class PythonJsConstructsTest : BasePlatformTestCase() {
     }
 
     fun `test TypeScript async functions and await`() {
-        val code = """
+        val code =
+            """
             export async function load(id: string): Promise<string> {
                 const res = await fetch(id);
                 return res.text();
@@ -151,13 +168,18 @@ class PythonJsConstructsTest : BasePlatformTestCase() {
             };
             const short = async (id: string) => load(id);
             const plain = (id: string) => id;
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
 
         val ranges = scan("src/api.ts", code)
         assertEquals(
             listOf(
-                1 to "async function", 2 to "await", 7 to "async function", 8 to "await",
-                12 to "async function", 13 to "await", 15 to "async function",
+                1 to "async function",
+                2 to "await",
+                7 to "async function",
+                8 to "await",
+                12 to "async function",
+                13 to "await",
+                15 to "async function",
             ),
             ranges.of(ErrorHandlingKind.ASYNC_AWAIT),
         )

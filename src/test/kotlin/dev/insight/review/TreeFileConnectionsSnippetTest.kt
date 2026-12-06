@@ -15,15 +15,16 @@ import javax.swing.JLabel
 class TreeFileConnectionsSnippetTest {
     @Test
     fun `extractCodeSnippet extracts context, dedents common indent, expands tabs, and clamps bounds`() {
-        val text = listOf(
-            "package demo;",
-            "class Foo {",
-            "\tvoid bar() {",
-            "\t\tval x = 1;",
-            "\t\tcallTarget(x);",
-            "\t}",
-            "}",
-        ).joinToString("\n")
+        val text =
+            listOf(
+                "package demo;",
+                "class Foo {",
+                "\tvoid bar() {",
+                "\t\tval x = 1;",
+                "\t\tcallTarget(x);",
+                "\t}",
+                "}",
+            ).joinToString("\n")
 
         val middle = extractCodeSnippet(text, line = 5)
         assertNotNull(middle)
@@ -67,36 +68,38 @@ class TreeFileConnectionsSnippetTest {
 
     @Test
     fun `preview panel renders separated occurrence cards, target placeholders, overflow, and callbacks`() {
-        val occurrences = listOf(
-            TreeConnectionOccurrence(
-                kind = RelationKind.CALL,
-                fromLine = 10,
-                toLine = 4,
-                fromSnippet = CodeSnippet(9, 10, listOf("fun call() {", "    Api.run()", "}")),
-                toSnippet = CodeSnippet(3, 4, listOf("object Api {", "    fun run() {}", "}")),
-            ),
-            TreeConnectionOccurrence(
-                kind = RelationKind.IMPORT,
-                fromLine = 2,
-                toLine = null,
-                fromSnippet = CodeSnippet(1, 2, listOf("package client", "import api.*")),
-                toSnippet = null,
-            ),
-        )
+        val occurrences =
+            listOf(
+                TreeConnectionOccurrence(
+                    kind = RelationKind.CALL,
+                    fromLine = 10,
+                    toLine = 4,
+                    fromSnippet = CodeSnippet(9, 10, listOf("fun call() {", "    Api.run()", "}")),
+                    toSnippet = CodeSnippet(3, 4, listOf("object Api {", "    fun run() {}", "}")),
+                ),
+                TreeConnectionOccurrence(
+                    kind = RelationKind.IMPORT,
+                    fromLine = 2,
+                    toLine = null,
+                    fromSnippet = CodeSnippet(1, 2, listOf("package client", "import api.*")),
+                    toSnippet = null,
+                ),
+            )
         val site = TreeConnectionSite(fromLine = 10, toLine = 4, occurrences = occurrences, totalOccurrences = 5)
         val openedAt = mutableListOf<Pair<String, Int>>()
         var openedContext = false
         var closedCount = 0
 
-        val panel = TreeConnectionPreviewPanel(
-            fromPath = "src/client/Client.kt",
-            toPath = "src/api/Api.kt",
-            site = site,
-            pinned = true,
-            openAt = { path, line -> openedAt += path to line },
-            openContext = { openedContext = true },
-            onClose = { closedCount++ },
-        )
+        val panel =
+            TreeConnectionPreviewPanel(
+                fromPath = "src/client/Client.kt",
+                toPath = "src/api/Api.kt",
+                site = site,
+                pinned = true,
+                openAt = { path, line -> openedAt += path to line },
+                openContext = { openedContext = true },
+                onClose = { closedCount++ },
+            )
 
         val all = descendants(panel)
         val cards = all.filter { it.name == "charts-tree-connection-occurrence" }
@@ -121,6 +124,7 @@ class TreeFileConnectionsSnippetTest {
         assertEquals(2, closedCount)
     }
 
-    private fun descendants(component: Component): List<Component> = listOf(component) +
-        if (component is Container) component.components.flatMap(::descendants) else emptyList()
+    private fun descendants(component: Component): List<Component> =
+        listOf(component) +
+            if (component is Container) component.components.flatMap(::descendants) else emptyList()
 }

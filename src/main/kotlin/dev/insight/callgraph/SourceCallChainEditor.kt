@@ -1,9 +1,5 @@
 package dev.insight.callgraph
 
-import dev.insight.core.openInEditor
-import dev.insight.ui.childSupervisorScope
-import dev.insight.context.showElementContext
-
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ModalityState
@@ -42,12 +38,20 @@ import com.intellij.testFramework.LightVirtualFile
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBUI
+import dev.insight.context.showElementContext
+import dev.insight.core.openInEditor
 import dev.insight.core.readSynchronously
 import dev.insight.graph.CallDirection
 import dev.insight.graph.CallGraphEdge
 import dev.insight.graph.CallGraphResult
 import dev.insight.graph.hierarchy
+import dev.insight.ui.childSupervisorScope
 import dev.insight.ui.runOnEdtWithWriteIntent
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.Dimension
@@ -58,38 +62,75 @@ import java.awt.event.ComponentEvent
 import java.awt.event.InputEvent
 import java.awt.event.MouseEvent
 import java.beans.PropertyChangeListener
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import javax.swing.*
+import javax.swing.BoxLayout
+import javax.swing.DefaultComboBoxModel
+import javax.swing.JButton
+import javax.swing.JComponent
+import javax.swing.JLabel
+import javax.swing.JMenuItem
+import javax.swing.JPanel
+import javax.swing.JPopupMenu
+import javax.swing.Scrollable
+import javax.swing.SwingConstants
 
-class SourceCallChainFile(val result: CallGraphResult, val chain: SourceCallChain, val rootName: String) :
-    LightVirtualFile("Side by side: $rootName")
+class SourceCallChainFile(
+    val result: CallGraphResult,
+    val chain: SourceCallChain,
+    val rootName: String,
+) : LightVirtualFile("Side by side: $rootName")
 
-fun openSourceCallChain(project: Project, result: CallGraphResult, chain: SourceCallChain, name: String) {
+fun openSourceCallChain(
+    project: Project,
+    result: CallGraphResult,
+    chain: SourceCallChain,
+    name: String,
+) {
     SourceCallChainFile(result, chain, name).openInEditor(project)
 }
 
-class SourceCallChainEditorProvider : FileEditorProvider, DumbAware {
-    override fun accept(project: Project, file: VirtualFile) = file is SourceCallChainFile
-    override fun createEditor(project: Project, file: VirtualFile): FileEditor = SourceCallChainEditor(project, file as SourceCallChainFile)
+class SourceCallChainEditorProvider :
+    FileEditorProvider,
+    DumbAware {
+    override fun accept(
+        project: Project,
+        file: VirtualFile,
+    ) = file is SourceCallChainFile
+
+    override fun createEditor(
+        project: Project,
+        file: VirtualFile,
+    ): FileEditor = SourceCallChainEditor(project, file as SourceCallChainFile)
+
     override fun getEditorTypeId() = "insight-source-call-chain"
+
     override fun getPolicy() = FileEditorPolicy.HIDE_DEFAULT_EDITOR
 }
 
-private class SourceCallChainEditor(project: Project, private val file: SourceCallChainFile) : UserDataHolderBase(), FileEditor {
+private class SourceCallChainEditor(
+    project: Project,
+    private val file: SourceCallChainFile,
+) : UserDataHolderBase(),
+    FileEditor {
     private val panel = SourceCallChainPanel(project, file)
+
     override fun getComponent(): JComponent = panel
+
     override fun getPreferredFocusedComponent(): JComponent = panel.choice
+
     override fun getName() = "Side by Side"
+
     override fun getFile(): VirtualFile = file
+
     override fun setState(state: FileEditorState) = Unit
+
     override fun isModified() = false
+
     override fun isValid() = file.isValid
+
     override fun addPropertyChangeListener(listener: PropertyChangeListener) = Unit
+
     override fun removePropertyChangeListener(listener: PropertyChangeListener) = Unit
+
     override fun dispose() = panel.dispose()
 }
 
@@ -97,67 +138,112 @@ private class SourceCallChainEditor(project: Project, private val file: SourceCa
  * Full source documents, using the IDE's editors, highlighters, colour scheme and line numbering.
  * Opens with a few callers and called functions; more are added on request, here or in a new tab.
  */
-internal class SourceCallChainPanel(private val project: Project, private val file: SourceCallChainFile) : JPanel(BorderLayout()) {
+internal class SourceCallChainPanel(
+    private val project: Project,
+    private val file: SourceCallChainFile,
+) : JPanel(BorderLayout()) {
     private val graph = file.result.graph
     private val index = CallIndex(graph)
     private val hierarchy by lazy { graph.hierarchy() }
     private val nodesByPath by lazy { graph.nodes.groupBy({ it.filePath }, { it.id }) }
+
     /** The shown columns; grows and shrinks as functions are opened and closed. */
     private var chain = file.chain
     private var numbers = emptyMap<Int, Int>()
     private var calls = emptyMap<Int, List<CallGraphEdge>>()
     private var calledBy = emptyMap<Int, List<CallGraphEdge>>()
+
     /** The first column of the selected symbol itself; its callers are to the left. */
     private val start = chain.nodes.indexOfFirst { chain.depths[it] == 0 }.coerceAtLeast(0)
     val choice = ComboBox<String>()
+
     /** True while the function picker is refilled, so it does not navigate. */
     private var syncing = false
     private val summary = JLabel()
     private val columnWidth = JBUI.scale(520)
-    private val columns = object : JPanel(), Scrollable {
-        override fun getPreferredScrollableViewportSize() = preferredSize
-        override fun getScrollableUnitIncrement(visibleRect: Rectangle, orientation: Int, direction: Int) = JBUI.scale(40)
-        override fun getScrollableBlockIncrement(visibleRect: Rectangle, orientation: Int, direction: Int) = columnWidth
-        override fun getScrollableTracksViewportWidth() = false
-        override fun getScrollableTracksViewportHeight() = true
-    }.apply { layout = BoxLayout(this, BoxLayout.X_AXIS) }
+    private val columns =
+        object : JPanel(), Scrollable {
+            override fun getPreferredScrollableViewportSize() = preferredSize
+
+            override fun getScrollableUnitIncrement(
+                visibleRect: Rectangle,
+                orientation: Int,
+                direction: Int,
+            ) = JBUI.scale(40)
+
+            override fun getScrollableBlockIncrement(
+                visibleRect: Rectangle,
+                orientation: Int,
+                direction: Int,
+            ) = columnWidth
+
+            override fun getScrollableTracksViewportWidth() = false
+
+            override fun getScrollableTracksViewportHeight() = true
+        }.apply { layout = BoxLayout(this, BoxLayout.X_AXIS) }
     private val scroll = JBScrollPane(columns)
     private val panes = hashMapOf<Int, SourceColumn>()
     private var disposed = false
+
     /** Resolves symbols off the EDT; cancelled with the panel. */
     private val scope = project.service<CallGraphService>().scope.childSupervisorScope()
+
     /** Viewport changes are ignored until the view first scrolls to [start], so callers are not loaded first. */
     private var anchored = start == 0
 
     init {
         border = JBUI.Borders.empty(8)
-        add(JPanel(BorderLayout(0, JBUI.scale(4))).apply {
-            add(summary, BorderLayout.NORTH)
-            add(JPanel(FlowLayout(FlowLayout.LEFT)).apply {
-                add(JLabel("Go to function:")); add(choice)
-                add(JButton("Previous").apply { addActionListener { move(-1) } })
-                add(JButton("Next").apply { addActionListener { move(1) } })
-            }, BorderLayout.CENTER)
-            add(JLabel("<html>Callers are on the left, called functions on the right. Follow ← Called by and Calls → links, or show more with + links. " +
-                "In the source, Ctrl/Cmd+click a function to show it here, or right-click it to show its callers or calls here or in a new tab.</html>"),
-                BorderLayout.SOUTH)
-        }, BorderLayout.NORTH)
+        add(
+            JPanel(BorderLayout(0, JBUI.scale(4))).apply {
+                add(summary, BorderLayout.NORTH)
+                add(
+                    JPanel(FlowLayout(FlowLayout.LEFT)).apply {
+                        add(JLabel("Go to function:"))
+                        add(choice)
+                        add(JButton("Previous").apply { addActionListener { move(-1) } })
+                        add(JButton("Next").apply { addActionListener { move(1) } })
+                    },
+                    BorderLayout.CENTER,
+                )
+                add(
+                    JLabel(
+                        "<html>Callers are on the left, called functions on the right. Follow ← Called by and " +
+                            "Calls → links, or show more with + links. " +
+                            "In the source, Ctrl/Cmd+click a function to show it here, or right-click it to show its callers or calls here or in a new tab.</html>",
+                    ),
+                    BorderLayout.SOUTH,
+                )
+            },
+            BorderLayout.NORTH,
+        )
         rebuild()
-        if (panes.isEmpty()) add(JLabel("No functions or calls were found in this node."), BorderLayout.CENTER)
-        else add(scroll, BorderLayout.CENTER)
-        add(JLabel("Source uses current file contents. Call relationships are a graph snapshot; reopen from Application Graph after edits."), BorderLayout.SOUTH)
+        if (panes.isEmpty()) {
+            add(JLabel("No functions or calls were found in this node."), BorderLayout.CENTER)
+        } else {
+            add(scroll, BorderLayout.CENTER)
+        }
+        add(
+            JLabel(
+                "Source uses current file contents. Call relationships are a graph snapshot; reopen from Application Graph after edits.",
+            ),
+            BorderLayout.SOUTH,
+        )
         if (panes.isNotEmpty()) choice.selectedIndex = start
         choice.addActionListener { if (!syncing) chain.nodes.getOrNull(choice.selectedIndex)?.let(::reveal) }
         scroll.viewport.addChangeListener { if (anchored) updateVisibleEditors() }
         // Open on the selected symbol: scroll past its callers once the viewport has a size.
-        if (!anchored) scroll.viewport.addComponentListener(object : ComponentAdapter() {
-            override fun componentResized(e: ComponentEvent) {
-                if (scroll.viewport.width <= 0) return
-                scroll.viewport.removeComponentListener(this)
-                anchored = true
-                reveal(chain.nodes[start])
-            }
-        })
+        if (!anchored) {
+            scroll.viewport.addComponentListener(
+                object : ComponentAdapter() {
+                    override fun componentResized(e: ComponentEvent) {
+                        if (scroll.viewport.width <= 0) return
+                        scroll.viewport.removeComponentListener(this)
+                        anchored = true
+                        reveal(chain.nodes[start])
+                    }
+                },
+            )
+        }
         // Only nearby columns own editors. More are loaded while scrolling.
         updateVisibleEditors(start * columnWidth)
     }
@@ -179,7 +265,10 @@ internal class SourceCallChainPanel(private val project: Project, private val fi
     }
 
     /** Replaces the shown columns with [next] and scrolls to [focus]. */
-    private fun show(next: SourceCallChain, focus: Int) {
+    private fun show(
+        next: SourceCallChain,
+        focus: Int,
+    ) {
         if (disposed || next == chain) return reveal(focus)
         val shown = next.nodes.toHashSet()
         val removed = chain.nodes.filter { it !in shown }
@@ -191,10 +280,17 @@ internal class SourceCallChainPanel(private val project: Project, private val fi
         reveal(focus)
     }
 
-    private fun expand(id: Int, direction: CallDirection) = show(chain.expand(index, id, direction), id)
+    private fun expand(
+        id: Int,
+        direction: CallDirection,
+    ) = show(chain.expand(index, id, direction), id)
 
     /** Shows [id] next to the column [near] if needed, then adds its callers or called functions. */
-    private fun showAround(id: Int, near: Int, direction: CallDirection) = show(chain.add(index, id, near).expand(index, id, direction), id)
+    private fun showAround(
+        id: Int,
+        near: Int,
+        direction: CallDirection,
+    ) = show(chain.add(index, id, near).expand(index, id, direction), id)
 
     private fun close(id: Int) {
         val at = chain.nodes.indexOf(id)
@@ -202,13 +298,17 @@ internal class SourceCallChainPanel(private val project: Project, private val fi
         next.nodes.getOrNull(at.coerceAtMost(next.nodes.lastIndex))?.let { show(next, it) }
     }
 
-    private fun openTab(id: Int, direction: CallDirection) {
+    private fun openTab(
+        id: Int,
+        direction: CallDirection,
+    ) {
         val name = graph.nodes[id].name
-        val title = when (direction) {
-            CallDirection.BOTH -> name
-            CallDirection.CALLERS -> "callers of $name"
-            CallDirection.CALLEES -> "calls from $name"
-        }
+        val title =
+            when (direction) {
+                CallDirection.BOTH -> name
+                CallDirection.CALLERS -> "callers of $name"
+                CallDirection.CALLEES -> "calls from $name"
+            }
         openSourceCallChain(project, file.result, hierarchy.sourceCallChain(id, direction = direction, index = index), title)
     }
 
@@ -227,12 +327,18 @@ internal class SourceCallChainPanel(private val project: Project, private val fi
 
     private fun updateVisibleEditors(left: Int = scroll.viewport.viewPosition.x) {
         if (disposed) return
-        val right = left + scroll.viewport.extentSize.width.coerceAtLeast(columnWidth)
+        val right =
+            left +
+                scroll.viewport.extentSize.width
+                    .coerceAtLeast(columnWidth)
         runOnEdtWithWriteIntent {
             chain.nodes.forEachIndexed { index, id ->
                 val pane = panes[id] ?: return@forEachIndexed
-                if ((index + 1) * columnWidth >= left - columnWidth && index * columnWidth <= right + columnWidth) pane.load()
-                else pane.release()
+                if ((index + 1) * columnWidth >= left - columnWidth && index * columnWidth <= right + columnWidth) {
+                    pane.load()
+                } else {
+                    pane.release()
+                }
             }
         }
     }
@@ -241,18 +347,29 @@ internal class SourceCallChainPanel(private val project: Project, private val fi
      * The application graph symbol referenced at [offset], or else the one declared around it. [offset] belongs to the
      * document text at [stamp]; it is resolved only against PSI committed from that text, and an edit since then drops it.
      */
-    private suspend fun symbolAt(document: Document, offset: Int, stamp: Long): Int? =
+    private suspend fun symbolAt(
+        document: Document,
+        offset: Int,
+        stamp: Long,
+    ): Int? =
         constrainedReadAction(ReadConstraint.inSmartMode(project), ReadConstraint.withDocumentsCommitted(project)) {
             if (document.modificationStamp != stamp) return@constrainedReadAction null
             val psi = PsiDocumentManager.getInstance(project).getPsiFile(document) ?: return@constrainedReadAction null
             val reference = psi.findReferenceAt(offset)
             // A reference to library code or a local variable is not a graph symbol; do not fall back to the enclosing one.
-            if (reference != null) reference.resolve()?.let { graphNode(it, enclosing = false) }
-            else psi.findElementAt(offset)?.let { graphNode(it, enclosing = true) }
+            if (reference != null) {
+                reference.resolve()?.let { graphNode(it, enclosing = false) }
+            } else {
+                psi.findElementAt(offset)?.let { graphNode(it, enclosing = true) }
+            }
         }
 
     /** Finds the symbol at [offset] in smart mode off the EDT, then calls [then] on the EDT unless the panel was disposed. */
-    private fun withSymbolAt(document: Document, offset: Int, then: (Int?) -> Unit) {
+    private fun withSymbolAt(
+        document: Document,
+        offset: Int,
+        then: (Int?) -> Unit,
+    ) {
         val stamp = document.modificationStamp
         scope.launch {
             val target = symbolAt(document, offset, stamp)
@@ -260,13 +377,21 @@ internal class SourceCallChainPanel(private val project: Project, private val fi
         }
     }
 
-    private fun graphNode(element: PsiElement, enclosing: Boolean): Int? {
+    private fun graphNode(
+        element: PsiElement,
+        enclosing: Boolean,
+    ): Int? {
         var current: PsiElement? = ProjectGraphAnalyzer.source(element)
         while (current != null && current !is PsiFile) {
             ProjectGraphAnalyzer.key(current)?.let { key ->
-                nodesByPath[key.first].orEmpty().firstOrNull { id ->
-                    file.result.pointers.getOrNull(id)?.element?.let(ProjectGraphAnalyzer::key) == key
-                }?.let { return it }
+                nodesByPath[key.first]
+                    .orEmpty()
+                    .firstOrNull { id ->
+                        file.result.pointers
+                            .getOrNull(id)
+                            ?.element
+                            ?.let(ProjectGraphAnalyzer::key) == key
+                    }?.let { return it }
                 if (!enclosing) return null
             }
             current = current.parent
@@ -274,29 +399,52 @@ internal class SourceCallChainPanel(private val project: Project, private val fi
         return null
     }
 
-    private fun symbolMenu(target: Int?, near: Int): JPopupMenu = JPopupMenu().apply {
-        fun item(text: String, enabled: Boolean = true, action: () -> Unit) =
-            add(JMenuItem(text).apply { isEnabled = enabled; addActionListener { action() } })
-        if (target == null) {
-            item("No application graph function here", enabled = false) {}
-            return@apply
+    private fun symbolMenu(
+        target: Int?,
+        near: Int,
+    ): JPopupMenu =
+        JPopupMenu().apply {
+            fun item(
+                text: String,
+                enabled: Boolean = true,
+                action: () -> Unit,
+            ) = add(
+                JMenuItem(text).apply {
+                    isEnabled = enabled
+                    addActionListener { action() }
+                },
+            )
+            if (target == null) {
+                item("No application graph function here", enabled = false) {}
+                return@apply
+            }
+            if (file.result.pointers.getOrNull(target) != null) {
+                item("Context…") {
+                    showElementContext(
+                        project,
+                        file.result.pointers
+                            .getOrNull(target)
+                            ?.element,
+                        this@SourceCallChainPanel,
+                    )
+                }
+            }
+            val name = graph.nodes[target].name
+            val hasCallers = index.callers(target).isNotEmpty()
+            val hasCallees = index.callees(target).isNotEmpty()
+            val number = numbers[target]
+            if (number != null) {
+                item("Go to $number. $name") { reveal(target) }
+            } else {
+                item("Show $name here") { show(chain.add(index, target, near), target) }
+            }
+            item("Show callers of $name here", hasCallers) { showAround(target, near, CallDirection.CALLERS) }
+            item("Show functions $name calls here", hasCallees) { showAround(target, near, CallDirection.CALLEES) }
+            addSeparator()
+            item("Open $name side by side in new tab") { openTab(target, CallDirection.BOTH) }
+            item("Open callers of $name in new tab", hasCallers) { openTab(target, CallDirection.CALLERS) }
+            item("Open functions $name calls in new tab", hasCallees) { openTab(target, CallDirection.CALLEES) }
         }
-        if (file.result.pointers.getOrNull(target) != null) item("Context…") {
-            showElementContext(project, file.result.pointers.getOrNull(target)?.element, this@SourceCallChainPanel)
-        }
-        val name = graph.nodes[target].name
-        val hasCallers = index.callers(target).isNotEmpty()
-        val hasCallees = index.callees(target).isNotEmpty()
-        val number = numbers[target]
-        if (number != null) item("Go to $number. $name") { reveal(target) }
-        else item("Show $name here") { show(chain.add(index, target, near), target) }
-        item("Show callers of $name here", hasCallers) { showAround(target, near, CallDirection.CALLERS) }
-        item("Show functions $name calls here", hasCallees) { showAround(target, near, CallDirection.CALLEES) }
-        addSeparator()
-        item("Open $name side by side in new tab") { openTab(target, CallDirection.BOTH) }
-        item("Open callers of $name in new tab", hasCallers) { openTab(target, CallDirection.CALLERS) }
-        item("Open functions $name calls in new tab", hasCallees) { openTab(target, CallDirection.CALLEES) }
-    }
 
     fun dispose() {
         disposed = true
@@ -304,7 +452,9 @@ internal class SourceCallChainPanel(private val project: Project, private val fi
         panes.values.forEach { it.release() }
     }
 
-    private inner class SourceColumn(private val id: Int) : JPanel(BorderLayout(0, JBUI.scale(4))) {
+    private inner class SourceColumn(
+        private val id: Int,
+    ) : JPanel(BorderLayout(0, JBUI.scale(4))) {
         private val node = graph.nodes[id]
         private var editor: Editor? = null
         private var loaded = false
@@ -313,7 +463,11 @@ internal class SourceCallChainPanel(private val project: Project, private val fi
         private var verticalOffset: Int? = null
         private var horizontalOffset = 0
         private val title = JLabel()
-        private val closeButton = JButton("Close").apply { toolTipText = "Remove this column"; addActionListener { close(id) } }
+        private val closeButton =
+            JButton("Close").apply {
+                toolTipText = "Remove this column"
+                addActionListener { close(id) }
+            }
         private val links = JPanel().apply { layout = BoxLayout(this, BoxLayout.Y_AXIS) }
         private val body = JPanel(BorderLayout()).apply { add(JLabel("Source loads when this column is visible.")) }
 
@@ -321,22 +475,34 @@ internal class SourceCallChainPanel(private val project: Project, private val fi
             preferredSize = Dimension(columnWidth, JBUI.scale(600))
             minimumSize = Dimension(columnWidth, 0)
             maximumSize = Dimension(columnWidth, Int.MAX_VALUE)
-            add(JPanel(BorderLayout(0, JBUI.scale(4))).apply {
-                add(title, BorderLayout.NORTH)
-                add(JLabel(node.location).apply { toolTipText = node.filePath }, BorderLayout.CENTER)
-                add(JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
-                    add(JButton("Open source").apply {
-                        addActionListener {
-                            source()?.let { (virtualFile, offset, _) -> OpenFileDescriptor(project, virtualFile, offset).navigate(true) }
-                        }
-                    })
-                    add(JButton("New tab").apply {
-                        toolTipText = "Open ${node.name} side by side in a new tab"
-                        addActionListener { openTab(id, CallDirection.BOTH) }
-                    })
-                    add(closeButton)
-                }, BorderLayout.SOUTH)
-            }, BorderLayout.NORTH)
+            add(
+                JPanel(BorderLayout(0, JBUI.scale(4))).apply {
+                    add(title, BorderLayout.NORTH)
+                    add(JLabel(node.location).apply { toolTipText = node.filePath }, BorderLayout.CENTER)
+                    add(
+                        JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
+                            add(
+                                JButton("Open source").apply {
+                                    addActionListener {
+                                        source()?.let { (virtualFile, offset, _) ->
+                                            OpenFileDescriptor(project, virtualFile, offset).navigate(true)
+                                        }
+                                    }
+                                },
+                            )
+                            add(
+                                JButton("New tab").apply {
+                                    toolTipText = "Open ${node.name} side by side in a new tab"
+                                    addActionListener { openTab(id, CallDirection.BOTH) }
+                                },
+                            )
+                            add(closeButton)
+                        },
+                        BorderLayout.SOUTH,
+                    )
+                },
+                BorderLayout.NORTH,
+            )
             add(body, BorderLayout.CENTER)
             add(JBScrollPane(links).apply { preferredSize = Dimension(columnWidth, JBUI.scale(100)) }, BorderLayout.SOUTH)
         }
@@ -344,14 +510,19 @@ internal class SourceCallChainPanel(private val project: Project, private val fi
         /** Updates the number, role and links, which change as columns are added and closed. */
         fun refresh() {
             val depth = chain.depths.getValue(id)
-            val line = if (depth == 0) JBUI.Borders.customLine(JBUI.CurrentTheme.Focus.focusColor(), 2)
-                else JBUI.Borders.customLine(JBColor.border())
+            val line =
+                if (depth == 0) {
+                    JBUI.Borders.customLine(JBUI.CurrentTheme.Focus.focusColor(), 2)
+                } else {
+                    JBUI.Borders.customLine(JBColor.border())
+                }
             border = JBUI.Borders.compound(line, JBUI.Borders.empty(6))
-            val role = when {
-                depth < 0 -> "caller depth ${-depth}"
-                depth == 0 -> "selected"
-                else -> "call depth $depth"
-            }
+            val role =
+                when {
+                    depth < 0 -> "caller depth ${-depth}"
+                    depth == 0 -> "selected"
+                    else -> "call depth $depth"
+                }
             title.text = "${numbers.getValue(id)}. ${node.name} · $role"
             closeButton.isEnabled = chain.nodes.size > 1
             links.removeAll()
@@ -366,32 +537,48 @@ internal class SourceCallChainPanel(private val project: Project, private val fi
             links.repaint()
         }
 
-        private fun link(prefix: String, target: Int) {
+        private fun link(
+            prefix: String,
+            target: Int,
+        ) {
             val other = graph.nodes[target]
-            links.add(JButton("$prefix${numbers.getValue(target)}. ${other.name}").apply {
-                horizontalAlignment = SwingConstants.LEFT
-                toolTipText = other.location
-                addActionListener { reveal(target) }
-            })
+            links.add(
+                JButton("$prefix${numbers.getValue(target)}. ${other.name}").apply {
+                    horizontalAlignment = SwingConstants.LEFT
+                    toolTipText = other.location
+                    addActionListener { reveal(target) }
+                },
+            )
         }
 
-        private fun more(hidden: List<Int>, what: String, direction: CallDirection) {
+        private fun more(
+            hidden: List<Int>,
+            what: String,
+            direction: CallDirection,
+        ) {
             if (hidden.isEmpty()) return
             val count = minOf(SIDE_BY_SIDE_LIMIT, hidden.size)
             val text = if (count == hidden.size) "+ Show $count more $what" else "+ Show $count of ${hidden.size} more $what"
-            links.add(JButton(text).apply {
-                horizontalAlignment = SwingConstants.LEFT
-                toolTipText = hiddenNodesTooltip(hidden.map { graph.nodes[it].name })
-                addActionListener { expand(id, direction) }
-            })
+            links.add(
+                JButton(text).apply {
+                    horizontalAlignment = SwingConstants.LEFT
+                    toolTipText = hiddenNodesTooltip(hidden.map { graph.nodes[it].name })
+                    addActionListener { expand(id, direction) }
+                },
+            )
         }
 
-        private fun source(): Triple<VirtualFile, Int, Int>? = readSynchronously {
-            val element = file.result.pointers.getOrNull(id)?.element?.takeIf { it.isValid } ?: return@readSynchronously null
-            val virtualFile = element.containingFile?.virtualFile ?: return@readSynchronously null
-            val range = element.textRange ?: return@readSynchronously null
-            Triple(virtualFile, range.startOffset, range.endOffset)
-        }
+        private fun source(): Triple<VirtualFile, Int, Int>? =
+            readSynchronously {
+                val element =
+                    file.result.pointers
+                        .getOrNull(id)
+                        ?.element
+                        ?.takeIf { it.isValid } ?: return@readSynchronously null
+                val virtualFile = element.containingFile?.virtualFile ?: return@readSynchronously null
+                val range = element.textRange ?: return@readSynchronously null
+                Triple(virtualFile, range.startOffset, range.endOffset)
+            }
 
         fun load() {
             if (loaded) return
@@ -412,23 +599,28 @@ internal class SourceCallChainPanel(private val project: Project, private val fi
             body.revalidate()
             body.repaint()
             loadJob?.cancel()
-            loadJob = scope.launch {
-                val document = withContext(Dispatchers.IO) {
-                    readAction { if (!source.first.isValid) null else FileDocumentManager.getInstance().getDocument(source.first) }
-                }
-                withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) {
-                    if (!disposed && loaded && !project.isDisposed) {
-                        runOnEdtWithWriteIntent {
-                            if (!disposed && loaded && !project.isDisposed && editor == null) {
-                                attachDocument(source, document)
+            loadJob =
+                scope.launch {
+                    val document =
+                        withContext(Dispatchers.IO) {
+                            readAction { if (!source.first.isValid) null else FileDocumentManager.getInstance().getDocument(source.first) }
+                        }
+                    withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) {
+                        if (!disposed && loaded && !project.isDisposed) {
+                            runOnEdtWithWriteIntent {
+                                if (!disposed && loaded && !project.isDisposed && editor == null) {
+                                    attachDocument(source, document)
+                                }
                             }
                         }
                     }
                 }
-            }
         }
 
-        private fun attachDocument(source: Triple<VirtualFile, Int, Int>?, document: Document?) {
+        private fun attachDocument(
+            source: Triple<VirtualFile, Int, Int>?,
+            document: Document?,
+        ) {
             body.removeAll()
             if (source == null || document == null) {
                 body.add(JLabel("Source is no longer available. Reopen from Application Graph."))
@@ -443,9 +635,13 @@ internal class SourceCallChainPanel(private val project: Project, private val fi
                 }
                 val start = source.second.coerceIn(0, document.textLength)
                 val end = source.third.coerceIn(start, document.textLength)
-                viewer.markupModel.addRangeHighlighter(start, end, HighlighterLayer.SELECTION - 1,
+                viewer.markupModel.addRangeHighlighter(
+                    start,
+                    end,
+                    HighlighterLayer.SELECTION - 1,
                     TextAttributes().apply { backgroundColor = JBColor(Color(235, 240, 255), Color(47, 57, 77)) },
-                    HighlighterTargetArea.LINES_IN_RANGE)
+                    HighlighterTargetArea.LINES_IN_RANGE,
+                )
                 installSymbolActions(viewer)
                 body.add(viewer.component, BorderLayout.CENTER)
                 viewer.caretModel.moveToOffset(start)
@@ -456,8 +652,11 @@ internal class SourceCallChainPanel(private val project: Project, private val fi
                             focusFunction()
                         } else {
                             val saved = verticalOffset
-                            if (saved == null) viewer.scrollingModel.scrollToCaret(ScrollType.CENTER)
-                            else viewer.scrollingModel.scrollVertically(saved)
+                            if (saved == null) {
+                                viewer.scrollingModel.scrollToCaret(ScrollType.CENTER)
+                            } else {
+                                viewer.scrollingModel.scrollVertically(saved)
+                            }
                             viewer.scrollingModel.scrollHorizontally(horizontalOffset)
                         }
                     }
@@ -474,18 +673,33 @@ internal class SourceCallChainPanel(private val project: Project, private val fi
                 val component = mouse.component
                 val x = mouse.x
                 val y = mouse.y
-                withSymbolAt(viewer.document, event.offset) { target -> if (component.isShowing) symbolMenu(target, id).show(component, x, y) }
+                withSymbolAt(
+                    viewer.document,
+                    event.offset,
+                ) { target -> if (component.isShowing) symbolMenu(target, id).show(component, x, y) }
                 true
             }
-            viewer.addEditorMouseListener(object : EditorMouseListener {
-                override fun mouseClicked(event: EditorMouseEvent) {
-                    val mouse = event.mouseEvent
-                    if (mouse.button != MouseEvent.BUTTON1 || (mouse.modifiersEx and (InputEvent.CTRL_DOWN_MASK or InputEvent.META_DOWN_MASK)) == 0) return
-                    // The target is not known yet, so the click is consumed whenever the modifiers match.
-                    event.consume()
-                    withSymbolAt(viewer.document, event.offset) { target -> if (target != null) show(chain.add(index, target, id), target) }
-                }
-            })
+            viewer.addEditorMouseListener(
+                object : EditorMouseListener {
+                    override fun mouseClicked(event: EditorMouseEvent) {
+                        val mouse = event.mouseEvent
+                        if (mouse.button != MouseEvent.BUTTON1 ||
+                            (mouse.modifiersEx and (InputEvent.CTRL_DOWN_MASK or InputEvent.META_DOWN_MASK)) == 0
+                        ) {
+                            return
+                        }
+                        // The target is not known yet, so the click is consumed whenever the modifiers match.
+                        event.consume()
+                        withSymbolAt(viewer.document, event.offset) { target ->
+                            if (target !=
+                                null
+                            ) {
+                                show(chain.add(index, target, id), target)
+                            }
+                        }
+                    }
+                },
+            )
         }
 
         fun focusFunction() {
@@ -515,7 +729,10 @@ internal class SourceCallChainPanel(private val project: Project, private val fi
     }
 }
 
-internal fun hiddenNodesTooltip(names: List<String>, limit: Int = 20): String {
+internal fun hiddenNodesTooltip(
+    names: List<String>,
+    limit: Int = 20,
+): String {
     val shown = names.take(limit).joinToString("<br>") { StringUtil.escapeXmlEntities(it) }
     val suffix = if (names.size > limit) "<br>…" else ""
     return "<html>$shown$suffix</html>"

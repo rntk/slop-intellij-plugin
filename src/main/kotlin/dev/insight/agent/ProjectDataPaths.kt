@@ -5,9 +5,12 @@ import dev.insight.storage.InsightPaths
 
 /** Project-local Insight state excluded from automatic evidence collection. */
 object ProjectDataPaths {
-    private val generatedInsightDirectories = setOf(
-        InsightPaths.REVIEW_CACHE, InsightPaths.CANVAS_SESSIONS, InsightPaths.LEGACY_BOARDS,
-    )
+    private val generatedInsightDirectories =
+        setOf(
+            InsightPaths.REVIEW_CACHE,
+            InsightPaths.CANVAS_SESSIONS,
+            InsightPaths.LEGACY_BOARDS,
+        )
 
     /** [path] is project-relative or absolute; unknown `.insight` children remain ordinary project content. */
     @JvmStatic
@@ -23,6 +26,5 @@ object ProjectDataPaths {
 
     /** Checks both the VFS path and canonical path so symlinks into private Insight directories are also caught. */
     @JvmStatic
-    fun isInternal(file: VirtualFile): Boolean =
-        isInternal(file.path) || file.canonicalPath?.let(::isInternal) == true
+    fun isInternal(file: VirtualFile): Boolean = isInternal(file.path) || file.canonicalPath?.let(::isInternal) == true
 }

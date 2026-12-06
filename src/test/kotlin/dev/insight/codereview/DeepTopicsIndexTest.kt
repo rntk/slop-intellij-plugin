@@ -13,11 +13,15 @@ import org.junit.Test
 class DeepTopicsIndexTest {
     private val absolute = "/project/src/Auth.kt"
 
-    private fun fn(name: String, lines: IntRange) =
-        OutlineDeclaration(RadarSymbolKind.FUNCTION, name, lines, bytes = 10, symbols = RadarSymbols(mapOf(RadarSymbolKind.FUNCTION to 1)))
+    private fun fn(
+        name: String,
+        lines: IntRange,
+    ) = OutlineDeclaration(RadarSymbolKind.FUNCTION, name, lines, bytes = 10, symbols = RadarSymbols(mapOf(RadarSymbolKind.FUNCTION to 1)))
 
-    private fun units(text: String, vararg decls: OutlineDeclaration) =
-        extractDeepTopicUnitsFromOutline("src/Auth.kt", absolute, text, SourceOutline(decls.toList()))
+    private fun units(
+        text: String,
+        vararg decls: OutlineDeclaration,
+    ) = extractDeepTopicUnitsFromOutline("src/Auth.kt", absolute, text, SourceOutline(decls.toList()))
 
     private val original = "fun login() {\n  check()\n}\nfun logout() {\n  clear()\n}"
 
@@ -26,10 +30,12 @@ class DeepTopicsIndexTest {
     private class Disk {
         val saved = HashMap<String, DeepTopicFileEntries>()
         var writes = 0
-        fun core() = DeepTopicsIndexCore(load = { saved[it] }, save = { path, value ->
-            writes++
-            if (value == null) saved.remove(path) else saved[path] = value
-        })
+
+        fun core() =
+            DeepTopicsIndexCore(load = { saved[it] }, save = { path, value ->
+                writes++
+                if (value == null) saved.remove(path) else saved[path] = value
+            })
     }
 
     @Test
@@ -142,25 +148,35 @@ class DeepTopicsIndexTest {
             core.forget()
         }
 
-        val changed = core.mutate(generation) {
-            core.put(unit, "Auth > Old answer", null)
-            setOf(absolute)
-        }
+        val changed =
+            core.mutate(generation) {
+                core.put(unit, "Auth > Old answer", null)
+                setOf(absolute)
+            }
         assertTrue(changed.isEmpty())
         assertNull(core.entries(absolute))
     }
 
     @Test
     fun `entries round trip through json and skip damaged items`() {
-        val value = DeepTopicFileEntries("src/Auth.kt", listOf(
-            DeepTopicEntry("Auth.login", "FUNCTION", "h1", "Auth > Login", "why", 3),
-            DeepTopicEntry("Auth.logout", null, "h2", "Auth > Logout"),
-        ))
+        val value =
+            DeepTopicFileEntries(
+                "src/Auth.kt",
+                listOf(
+                    DeepTopicEntry("Auth.login", "FUNCTION", "h1", "Auth > Login", "why", 3),
+                    DeepTopicEntry("Auth.logout", null, "h2", "Auth > Logout"),
+                ),
+            )
         assertEquals(value, deepTopicEntriesFromJson(deepTopicEntriesToJson(value)))
 
-        val damaged = deepTopicEntriesToJson(value).asJsonObject.apply {
-            getAsJsonArray("entries").add(com.google.gson.JsonObject().apply { addProperty("name", "x") })
-        }
+        val damaged =
+            deepTopicEntriesToJson(value).asJsonObject.apply {
+                getAsJsonArray("entries").add(
+                    com.google.gson
+                        .JsonObject()
+                        .apply { addProperty("name", "x") },
+                )
+            }
         assertEquals(2, deepTopicEntriesFromJson(damaged)!!.entries.size)
         assertNull(deepTopicEntriesFromJson(com.google.gson.JsonPrimitive("bad")))
     }

@@ -30,54 +30,66 @@ internal class WallLinkSitesPanel(
 ) : JPanel(BorderLayout()) {
     var sites: WallLinkSites = sites
         private set
-    private val title = JLabel().apply {
-        font = JBFont.small().asBold()
-        foreground = UIUtil.getContextHelpForeground()
-    }
-    private val list = JPanel().apply {
-        layout = BoxLayout(this, BoxLayout.Y_AXIS)
-        isOpaque = false
-    }
-    private val scroller = JBScrollPane(list).apply {
-        border = JBUI.Borders.empty()
-        isOpaque = false
-        viewport.isOpaque = false
-        horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
-        containWheel()
-    }
+    private val title =
+        JLabel().apply {
+            font = JBFont.small().asBold()
+            foreground = UIUtil.getContextHelpForeground()
+        }
+    private val list =
+        JPanel().apply {
+            layout = BoxLayout(this, BoxLayout.Y_AXIS)
+            isOpaque = false
+        }
+    private val scroller =
+        JBScrollPane(list).apply {
+            border = JBUI.Borders.empty()
+            isOpaque = false
+            viewport.isOpaque = false
+            horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
+            containWheel()
+        }
 
     init {
         name = "$idPrefix-link-sites:${sites.path}"
         isOpaque = true
         background = JBColor.namedColor("ToolTip.background", UIUtil.getToolTipBackground())
         border = JBUI.Borders.compound(JBUI.Borders.customLine(JBColor.border()), JBUI.Borders.empty(4, 8))
-        add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
-            isOpaque = false
-            border = JBUI.Borders.emptyBottom(2)
-            add(title, BorderLayout.CENTER)
-            add(ActionLink("Hide") { onHide() }.apply {
-                name = "$idPrefix-link-sites-hide"
-                font = JBFont.small()
-                toolTipText = "Hide this list"
-            }, BorderLayout.EAST)
-        }, BorderLayout.NORTH)
+        add(
+            JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+                isOpaque = false
+                border = JBUI.Borders.emptyBottom(2)
+                add(title, BorderLayout.CENTER)
+                add(
+                    ActionLink("Hide") { onHide() }.apply {
+                        name = "$idPrefix-link-sites-hide"
+                        font = JBFont.small()
+                        toolTipText = "Hide this list"
+                    },
+                    BorderLayout.EAST,
+                )
+            },
+            BorderLayout.NORTH,
+        )
         add(scroller, BorderLayout.CENTER)
         // Consume presses on non-link areas so they do not activate or drag the card beneath.
-        addMouseListener(object : MouseAdapter() {
-            override fun mousePressed(e: MouseEvent) {
-                onRaise()
-                e.consume()
-            }
-        })
+        addMouseListener(
+            object : MouseAdapter() {
+                override fun mousePressed(e: MouseEvent) {
+                    onRaise()
+                    e.consume()
+                }
+            },
+        )
         show(sites)
     }
 
     /** Lists [next], marking the site at its current line. */
     fun show(next: WallLinkSites) {
-        val sameEntries = sites.path == next.path &&
-            sites.title == next.title &&
-            sites.sites == next.sites &&
-            list.componentCount == next.sites.size
+        val sameEntries =
+            sites.path == next.path &&
+                sites.title == next.title &&
+                sites.sites == next.sites &&
+                list.componentCount == next.sites.size
         sites = next
         title.text = next.title
         if (sameEntries) {
@@ -88,13 +100,15 @@ internal class WallLinkSitesPanel(
         } else {
             list.removeAll()
             next.sites.forEach { site ->
-                list.add(ActionLink(site.label) { onSite(site) }.apply {
-                    name = "$idPrefix-link-site"
-                    font = if (site.line == next.current) JBFont.small().asBold() else JBFont.small()
-                    toolTipText = "Scroll this card to line ${site.line}"
-                    border = JBUI.Borders.empty(1, 0)
-                    alignmentX = LEFT_ALIGNMENT
-                })
+                list.add(
+                    ActionLink(site.label) { onSite(site) }.apply {
+                        name = "$idPrefix-link-site"
+                        font = if (site.line == next.current) JBFont.small().asBold() else JBFont.small()
+                        toolTipText = "Scroll this card to line ${site.line}"
+                        border = JBUI.Borders.empty(1, 0)
+                        alignmentX = LEFT_ALIGNMENT
+                    },
+                )
             }
             scroller.viewport.viewPosition = Point(0, 0)
         }
@@ -105,7 +119,10 @@ internal class WallLinkSitesPanel(
     }
 
     /** The size the list wants, at most [maxWidth] wide and [maxHeight] tall. */
-    fun sizeWithin(maxWidth: Int, maxHeight: Int): Dimension {
+    fun sizeWithin(
+        maxWidth: Int,
+        maxHeight: Int,
+    ): Dimension {
         val wanted = preferredSize
         return Dimension(minOf(wanted.width, maxWidth), minOf(wanted.height, maxHeight))
     }

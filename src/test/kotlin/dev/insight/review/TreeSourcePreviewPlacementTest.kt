@@ -6,12 +6,26 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TreeSourcePreviewPlacementTest {
-    private fun place(anchorTop: Int, naturalHeight: Int, anchorLeft: Int = 40, anchorRight: Int = 300, width: Int = 400) =
-        treePreviewPlacement(
-            viewWidth = 1200, viewHeight = 800,
-            anchorTop = anchorTop, anchorBottom = anchorTop + 24, anchorLeft = anchorLeft, anchorRight = anchorRight,
-            width = width, naturalHeight = naturalHeight, margin = 10, gap = 16, minWidth = 300, minHeight = 100,
-        )
+    private fun place(
+        anchorTop: Int,
+        naturalHeight: Int,
+        anchorLeft: Int = 40,
+        anchorRight: Int = 300,
+        width: Int = 400,
+    ) = treePreviewPlacement(
+        viewWidth = 1200,
+        viewHeight = 800,
+        anchorTop = anchorTop,
+        anchorBottom = anchorTop + 24,
+        anchorLeft = anchorLeft,
+        anchorRight = anchorRight,
+        width = width,
+        naturalHeight = naturalHeight,
+        margin = 10,
+        gap = 16,
+        minWidth = 300,
+        minHeight = 100,
+    )
 
     @Test
     fun shortContentOpensBesideItsRowOnTheRight() {

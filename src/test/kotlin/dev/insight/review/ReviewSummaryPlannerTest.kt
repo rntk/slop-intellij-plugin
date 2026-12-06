@@ -14,9 +14,10 @@ class ReviewSummaryPlannerTest {
     }
 
     @Test fun `planLeafBatches preserves order enforces limits and puts cut leaves at the end`() {
-        val tree = buildSummaryTree(
-            listOf(Source("a.kt"), Source("big.kt"), Source("b.kt"), Source("c.kt"), Source("d.kt")),
-        )
+        val tree =
+            buildSummaryTree(
+                listOf(Source("a.kt"), Source("big.kt"), Source("b.kt"), Source("c.kt"), Source("d.kt")),
+            )
         val leaves = tree.nodes.filter { it.children.isEmpty() }
         val sizes = mapOf("a.kt" to 40, "big.kt" to 120, "b.kt" to 50, "c.kt" to 45, "d.kt" to 20)
         val options = ReviewSummaryOptions(patchChars = 100, batchChars = 80, filesPerRequest = 2)
@@ -30,20 +31,56 @@ class ReviewSummaryPlannerTest {
     }
 
     @Test fun `planSummaryWaveBatches batches leaves regular branches and topic branches separately`() {
-        val leaves = listOf(
-            SummaryNode(0, SummaryKind.FILE, "a.kt", "a.kt", null, emptyList(), listOf("a.kt"), "k0", "file:a.kt"),
-            SummaryNode(1, SummaryKind.FILE, "b.kt", "b.kt", null, emptyList(), listOf("b.kt"), "k1", "file:b.kt"),
-        )
-        val regularBranches = listOf(
-            SummaryNode(2, SummaryKind.FILE, "big.kt", "big.kt", null, listOf(10, 11), listOf("big.kt"), "k2", "file:big.kt"),
-            SummaryNode(3, SummaryKind.GROUP, "src", "1-2", null, listOf(12, 13), listOf("x.kt", "y.kt"), "k3", "group:src"),
-            SummaryNode(4, SummaryKind.DIRECTORY, "src", "src", null, listOf(14, 15), listOf("x.kt", "y.kt"), "k4", "dir:src"),
-        )
-        val topicBranches = listOf(
-            SummaryNode(5, SummaryKind.DIRECTORY, "Auth", "Auth", null, listOf(16, 17), listOf("a.kt", "b.kt"), "k5", "topic:Auth", isTopicBranch = true),
-            SummaryNode(6, SummaryKind.DIRECTORY, "Billing", "Billing", null, listOf(18, 19), listOf("c.kt", "d.kt"), "k6", "topic:Billing", isTopicBranch = true),
-            SummaryNode(7, SummaryKind.ROOT, "", "Topics", null, listOf(5, 6), listOf("a.kt", "b.kt", "c.kt", "d.kt"), "k7", "topic:", isTopicBranch = true),
-        )
+        val leaves =
+            listOf(
+                SummaryNode(0, SummaryKind.FILE, "a.kt", "a.kt", null, emptyList(), listOf("a.kt"), "k0", "file:a.kt"),
+                SummaryNode(1, SummaryKind.FILE, "b.kt", "b.kt", null, emptyList(), listOf("b.kt"), "k1", "file:b.kt"),
+            )
+        val regularBranches =
+            listOf(
+                SummaryNode(2, SummaryKind.FILE, "big.kt", "big.kt", null, listOf(10, 11), listOf("big.kt"), "k2", "file:big.kt"),
+                SummaryNode(3, SummaryKind.GROUP, "src", "1-2", null, listOf(12, 13), listOf("x.kt", "y.kt"), "k3", "group:src"),
+                SummaryNode(4, SummaryKind.DIRECTORY, "src", "src", null, listOf(14, 15), listOf("x.kt", "y.kt"), "k4", "dir:src"),
+            )
+        val topicBranches =
+            listOf(
+                SummaryNode(
+                    5,
+                    SummaryKind.DIRECTORY,
+                    "Auth",
+                    "Auth",
+                    null,
+                    listOf(16, 17),
+                    listOf("a.kt", "b.kt"),
+                    "k5",
+                    "topic:Auth",
+                    isTopicBranch = true,
+                ),
+                SummaryNode(
+                    6,
+                    SummaryKind.DIRECTORY,
+                    "Billing",
+                    "Billing",
+                    null,
+                    listOf(18, 19),
+                    listOf("c.kt", "d.kt"),
+                    "k6",
+                    "topic:Billing",
+                    isTopicBranch = true,
+                ),
+                SummaryNode(
+                    7,
+                    SummaryKind.ROOT,
+                    "",
+                    "Topics",
+                    null,
+                    listOf(5, 6),
+                    listOf("a.kt", "b.kt", "c.kt", "d.kt"),
+                    "k7",
+                    "topic:",
+                    isTopicBranch = true,
+                ),
+            )
         val options = ReviewSummaryOptions(patchChars = 100, batchChars = 500, filesPerRequest = 8, foldersPerRequest = 2)
 
         val batches = planSummaryWaveBatches(leaves + regularBranches + topicBranches, options) { 10 }
@@ -69,21 +106,23 @@ class ReviewSummaryPlannerTest {
         val dupB = tree.scopeNode("dup/b.kt", SummaryKind.FILE)!!
         val dupDir = tree.scopeNode("dup", SummaryKind.DIRECTORY)!!
 
-        val localLeaves = planLocalSummaries(
-            ReviewSummaries(tree),
-            listOf(emptyLeaf.id, onlyLeaf.id),
-            localSummary = { node -> if (node.path == "empty.kt") Summary.plain("Empty.") else null },
-        )
+        val localLeaves =
+            planLocalSummaries(
+                ReviewSummaries(tree),
+                listOf(emptyLeaf.id, onlyLeaf.id),
+                localSummary = { node -> if (node.path == "empty.kt") Summary.plain("Empty.") else null },
+            )
         assertEquals(mapOf(emptyLeaf.id to Summary.plain("Empty.")), localLeaves)
 
-        val withSameChildren = ReviewSummaries(tree).summarize(
-            mapOf(
-                onlyLeaf.id to Summary.plain("Only."),
-                dupA.id to Summary.plain("Identical."),
-                dupB.id to Summary.plain("Identical."),
-            ),
-            reuseSingleChildren = false,
-        )
+        val withSameChildren =
+            ReviewSummaries(tree).summarize(
+                mapOf(
+                    onlyLeaf.id to Summary.plain("Only."),
+                    dupA.id to Summary.plain("Identical."),
+                    dupB.id to Summary.plain("Identical."),
+                ),
+                reuseSingleChildren = false,
+            )
         val reused = planLocalSummaries(withSameChildren, listOf(onlyDir.id, dupDir.id), { null }, reuseSingleChildren = true)
         assertEquals(setOf(onlyDir.id, dupDir.id), reused.keys)
         assertEquals("Only.", reused.getValue(onlyDir.id).text)

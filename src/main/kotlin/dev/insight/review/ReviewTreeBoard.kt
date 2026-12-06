@@ -34,7 +34,11 @@ internal data class TreeBoardHighlight(
     fun contains(index: Int): Boolean = index in ancestors || index in descendants
 
     /** Whether the vertical trunk passing through [ancestorColumn] on [row] belongs to the highlighted branch. */
-    fun verticalLineHighlighted(row: TreeBoardNode, ancestorColumn: Int, nodes: List<TreeBoardNode>): Boolean {
+    fun verticalLineHighlighted(
+        row: TreeBoardNode,
+        ancestorColumn: Int,
+        nodes: List<TreeBoardNode>,
+    ): Boolean {
         if (ancestorColumn !in 0 until row.depth) return false
         var current: TreeBoardNode? = row
         while (current != null && current.depth > ancestorColumn) {
@@ -60,11 +64,14 @@ internal data class TreeBoardGroupHighlight(
     val collapsedContainers: Set<Int>,
     val lastHighlightedChildRow: Map<Int, Int>,
 ) {
-    fun contains(index: Int): Boolean =
-        index in matchingRows || index in ancestorRows || index in collapsedContainers
+    fun contains(index: Int): Boolean = index in matchingRows || index in ancestorRows || index in collapsedContainers
 
     /** Whether the vertical trunk passing through [ancestorColumn] on [row] belongs to the highlighted group. */
-    fun verticalLineHighlighted(row: TreeBoardNode, ancestorColumn: Int, nodes: List<TreeBoardNode>): Boolean {
+    fun verticalLineHighlighted(
+        row: TreeBoardNode,
+        ancestorColumn: Int,
+        nodes: List<TreeBoardNode>,
+    ): Boolean {
         if (ancestorColumn !in 0 until row.depth) return false
         var current: TreeBoardNode? = row
         while (current != null && current.depth > ancestorColumn) {
@@ -94,23 +101,26 @@ internal class ReviewTreeBoard(
 ) {
     val nodes: List<TreeBoardNode>
     private val indexByPath: Map<String, Int>
-    private val filteredChildren: Map<String, List<ReviewLineChart.Entry>>? = visibleFiles?.let { allowed ->
-        val kept = HashMap<String, List<ReviewLineChart.Entry>>()
-        fun filterDir(entry: ReviewLineChart.Entry): ReviewLineChart.Entry? {
-            if (entry.kind == ReviewLineChart.Kind.FILE) return entry.takeIf { it.path in allowed }
-            if (!entry.directory) return null
-            val children = chart.children(entry).mapNotNull(::filterDir)
-            val directory = if (summarizeFilteredFiles) {
-                entry.copy(value = children.sumOf { it.value }, files = children.sumOf { it.files })
-            } else {
-                entry
+    private val filteredChildren: Map<String, List<ReviewLineChart.Entry>>? =
+        visibleFiles?.let { allowed ->
+            val kept = HashMap<String, List<ReviewLineChart.Entry>>()
+
+            fun filterDir(entry: ReviewLineChart.Entry): ReviewLineChart.Entry? {
+                if (entry.kind == ReviewLineChart.Kind.FILE) return entry.takeIf { it.path in allowed }
+                if (!entry.directory) return null
+                val children = chart.children(entry).mapNotNull(::filterDir)
+                val directory =
+                    if (summarizeFilteredFiles) {
+                        entry.copy(value = children.sumOf { it.value }, files = children.sumOf { it.files })
+                    } else {
+                        entry
+                    }
+                if (children.isNotEmpty()) kept[entry.path] = children
+                return directory.takeIf { children.isNotEmpty() }
             }
-            if (children.isNotEmpty()) kept[entry.path] = children
-            return directory.takeIf { children.isNotEmpty() }
+            filterDir(chart.root)
+            kept
         }
-        filterDir(chart.root)
-        kept
-    }
 
     init {
         val built = mutableListOf<TreeBoardNode>()
@@ -126,17 +136,18 @@ internal class ReviewTreeBoard(
             val collapsible = entry.directory && children.isNotEmpty()
             val isCollapsed = collapsible && entry.path in collapsed
             val index = built.size
-            built += TreeBoardNode(
-                entry = entry,
-                depth = depth,
-                index = index,
-                parentIndex = parentIndex,
-                isLastChild = isLastChild,
-                ancestorHasNextSibling = ancestorHasNextSibling,
-                collapsible = collapsible,
-                collapsed = isCollapsed,
-                directChildCount = children.size,
-            )
+            built +=
+                TreeBoardNode(
+                    entry = entry,
+                    depth = depth,
+                    index = index,
+                    parentIndex = parentIndex,
+                    isLastChild = isLastChild,
+                    ancestorHasNextSibling = ancestorHasNextSibling,
+                    collapsible = collapsible,
+                    collapsed = isCollapsed,
+                    directChildCount = children.size,
+                )
             if (!isCollapsed && children.isNotEmpty()) {
                 val childAncestors = if (depth == 0) emptyList() else ancestorHasNextSibling + !isLastChild
                 orderFiles(children).forEachIndexed { childPos, child ->
@@ -151,12 +162,13 @@ internal class ReviewTreeBoard(
             }
         }
 
-        val root = if (summarizeFilteredFiles && filteredChildren != null) {
-            val children = childEntries(chart.root)
-            chart.root.copy(value = children.sumOf { it.value }, files = children.sumOf { it.files })
-        } else {
-            chart.root
-        }
+        val root =
+            if (summarizeFilteredFiles && filteredChildren != null) {
+                val children = childEntries(chart.root)
+                chart.root.copy(value = children.sumOf { it.value }, files = children.sumOf { it.files })
+            } else {
+                chart.root
+            }
         visit(
             entry = root,
             depth = 0,
@@ -197,14 +209,16 @@ internal class ReviewTreeBoard(
         return TreeBoardHighlight(index, ancestors, descendants, lastChild)
     }
 
-    fun firstChildIndex(index: Int): Int? =
-        nodes.getOrNull(index + 1)?.takeIf { it.parentIndex == index }?.index
+    fun firstChildIndex(index: Int): Int? = nodes.getOrNull(index + 1)?.takeIf { it.parentIndex == index }?.index
 
     /**
      * Highlights the visible rows matching [targetFiles] (plus collapsed directories containing any of them via
      * [filesInDir]) and all ancestor branch connectors leading to them. Returns null if no visible row matches.
      */
-    fun highlightFiles(targetFiles: Set<String>, filesInDir: (String) -> Collection<String>): TreeBoardGroupHighlight? {
+    fun highlightFiles(
+        targetFiles: Set<String>,
+        filesInDir: (String) -> Collection<String>,
+    ): TreeBoardGroupHighlight? {
         if (targetFiles.isEmpty() || nodes.isEmpty()) return null
         val matchingRows = HashSet<Int>()
         val collapsedContainers = HashSet<Int>()
@@ -239,10 +253,14 @@ internal class ReviewTreeBoard(
     }
 
     private fun childEntries(entry: ReviewLineChart.Entry): List<ReviewLineChart.Entry> =
-        if (!entry.directory) emptyList()
-        else if (filteredChildren != null) filteredChildren[entry.path].orEmpty()
-        else chart.children(entry).filter {
-            it.kind == ReviewLineChart.Kind.DIRECTORY || it.kind == ReviewLineChart.Kind.FILE
+        if (!entry.directory) {
+            emptyList()
+        } else if (filteredChildren != null) {
+            filteredChildren[entry.path].orEmpty()
+        } else {
+            chart.children(entry).filter {
+                it.kind == ReviewLineChart.Kind.DIRECTORY || it.kind == ReviewLineChart.Kind.FILE
+            }
         }
 
     private fun orderFiles(children: List<ReviewLineChart.Entry>): List<ReviewLineChart.Entry> {
@@ -255,7 +273,11 @@ internal class ReviewTreeBoard(
     /** All non-root directory paths in [chart] that have at least one visible child, including inside collapsed branches. */
     fun allCollapsiblePaths(): Set<String> {
         val paths = LinkedHashSet<String>()
-        fun collect(entry: ReviewLineChart.Entry, isRoot: Boolean) {
+
+        fun collect(
+            entry: ReviewLineChart.Entry,
+            isRoot: Boolean,
+        ) {
             if (!entry.directory) return
             val children = childEntries(entry)
             if (!isRoot && children.isNotEmpty()) paths += entry.path
@@ -265,7 +287,10 @@ internal class ReviewTreeBoard(
         return paths
     }
 
-    fun cursorAfterCollapse(currentPath: String?, collapsedPath: String): String? {
+    fun cursorAfterCollapse(
+        currentPath: String?,
+        collapsedPath: String,
+    ): String? {
         if (currentPath == null || currentPath == collapsedPath) return currentPath
         val beneath = if (collapsedPath.isEmpty()) true else ReviewLineChart.isBeneath(currentPath, collapsedPath)
         return if (beneath) collapsedPath else currentPath
@@ -284,16 +309,26 @@ internal class TreeBoardViewport(
         private set
 
     fun worldToScreenX(wx: Double): Double = wx * zoom + panX
+
     fun worldToScreenY(wy: Double): Double = wy * zoom + panY
+
     fun screenToWorldX(sx: Double): Double = (sx - panX) / zoom
+
     fun screenToWorldY(sy: Double): Double = (sy - panY) / zoom
 
-    fun panBy(dx: Double, dy: Double) {
+    fun panBy(
+        dx: Double,
+        dy: Double,
+    ) {
         panX += dx
         panY += dy
     }
 
-    fun zoomAround(screenX: Double, screenY: Double, targetZoom: Double) {
+    fun zoomAround(
+        screenX: Double,
+        screenY: Double,
+        targetZoom: Double,
+    ) {
         val nextZoom = targetZoom.coerceIn(MIN_ZOOM, MAX_ZOOM)
         val wx = screenToWorldX(screenX)
         val wy = screenToWorldY(screenY)
@@ -362,10 +397,18 @@ internal class WrappedSummaryLine(
 )
 
 /** One link span within a [WrappedSummaryLine], in `[startCol, endCol)` character indices of [WrappedSummaryLine.text]. */
-internal data class SummaryLinkSpan(val startCol: Int, val endCol: Int, val match: LineLinkMatch)
+internal data class SummaryLinkSpan(
+    val startCol: Int,
+    val endCol: Int,
+    val match: LineLinkMatch,
+)
 
 /** Wraps [text] into display lines bounded by [maxWidth] using [measureWidth], preserving source character offsets. */
-internal fun wrapSummaryText(text: String, maxWidth: Int, measureWidth: (String) -> Int): List<WrappedSummaryLine> {
+internal fun wrapSummaryText(
+    text: String,
+    maxWidth: Int,
+    measureWidth: (String) -> Int,
+): List<WrappedSummaryLine> {
     if (text.isBlank()) return emptyList()
     val limit = maxWidth.coerceAtLeast(1)
     val lines = mutableListOf<WrappedSummaryLine>()
@@ -388,6 +431,7 @@ internal fun wrapSummaryText(text: String, maxWidth: Int, measureWidth: (String)
         if (words.isNotEmpty()) {
             val lineChars = StringBuilder()
             val lineOffsets = ArrayList<Int>()
+
             fun flushLine() {
                 if (lineChars.isEmpty()) return
                 val offsets = lineOffsets.toIntArray()
@@ -434,11 +478,17 @@ internal fun wrapSummaryText(text: String, maxWidth: Int, measureWidth: (String)
 }
 
 /** Wraps [text] into display lines bounded by [maxWidth] using [measureWidth]. */
-internal fun wrapSummaryLines(text: String, maxWidth: Int, measureWidth: (String) -> Int): List<String> =
-    wrapSummaryText(text, maxWidth, measureWidth).map { it.text }
+internal fun wrapSummaryLines(
+    text: String,
+    maxWidth: Int,
+    measureWidth: (String) -> Int,
+): List<String> = wrapSummaryText(text, maxWidth, measureWidth).map { it.text }
 
 /** Maps [matches] against source offsets of [line] into non-overlapping column spans. */
-internal fun lineLinkSpans(line: WrappedSummaryLine, matches: List<LineLinkMatch>): List<SummaryLinkSpan> {
+internal fun lineLinkSpans(
+    line: WrappedSummaryLine,
+    matches: List<LineLinkMatch>,
+): List<SummaryLinkSpan> {
     if (matches.isEmpty() || line.sourceOffsets.isEmpty()) return emptyList()
     val raw = mutableListOf<SummaryLinkSpan>()
     for (match in matches) {

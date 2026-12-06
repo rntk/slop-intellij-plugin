@@ -4,5 +4,7 @@ package dev.insight.review.ui
 internal const val DOCUMENT_PAGE_FILES = 200
 
 /** The pages that cover [requested] files and, when given, the file at [index], so a revealed file is built. */
-internal fun documentPage(requested: Int, index: Int?): Int =
-    maxOf(requested, DOCUMENT_PAGE_FILES, index?.let { (it / DOCUMENT_PAGE_FILES + 1) * DOCUMENT_PAGE_FILES } ?: 0)
+internal fun documentPage(
+    requested: Int,
+    index: Int?,
+): Int = maxOf(requested, DOCUMENT_PAGE_FILES, index?.let { (it / DOCUMENT_PAGE_FILES + 1) * DOCUMENT_PAGE_FILES } ?: 0)

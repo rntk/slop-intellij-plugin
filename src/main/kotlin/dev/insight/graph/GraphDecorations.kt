@@ -18,10 +18,15 @@ data class GraphDecorations(
     /** Colour legend for the current "colour by" choice, in display order. */
     val legend: List<LegendEntry> = emptyList(),
 ) {
-    companion object { val NONE = GraphDecorations() }
+    companion object {
+        val NONE = GraphDecorations()
+    }
 }
 
-data class LegendEntry(val label: String, val color: Color)
+data class LegendEntry(
+    val label: String,
+    val color: Color,
+)
 
 /**
  * [colors] are proportional shares (weights need not sum to 1): one entry for a symbol, the mix of members for a

@@ -3,7 +3,11 @@ package dev.insight.review
 import kotlin.math.max
 
 /** Whether the Tree board's right rail shows code Topics or change Groups. */
-internal enum class TreeRailMode(val title: String, val singular: String, val plural: String) {
+internal enum class TreeRailMode(
+    val title: String,
+    val singular: String,
+    val plural: String,
+) {
     TOPICS("Topics", "topic", "topics"),
     GROUPING("Groups", "group", "groups"),
 }
@@ -45,9 +49,10 @@ internal data class TreeRailModel(
     private val cardsByKey: Map<String, TreeRailCard> = cards.associateBy { it.key }
 
     // Cards are built in hierarchy order. Each file takes the rank of its deepest visible card.
-    val fileOrder: Map<String, Int> = buildMap {
-        cards.forEachIndexed { index, card -> card.files.forEach { put(it, index) } }
-    }
+    val fileOrder: Map<String, Int> =
+        buildMap {
+            cards.forEachIndexed { index, card -> card.files.forEach { put(it, index) } }
+        }
 
     fun cardByKey(key: String?): TreeRailCard? = key?.let(cardsByKey::get)
 
@@ -62,7 +67,8 @@ internal data class TreeRailModel(
     fun matchingCardKeysForFiles(paths: Collection<String>): Set<String> {
         if (paths.isEmpty()) return emptySet()
         val pathSet = paths as? Set<String> ?: paths.toSet()
-        return cards.asSequence()
+        return cards
+            .asSequence()
             .filter { card -> card.files.any { it in pathSet } }
             .mapTo(LinkedHashSet()) { it.key }
     }
@@ -94,36 +100,45 @@ internal fun buildTreeRailModel(
     val effectiveMaxLevel = if (depth <= 0) 0 else maxLevel?.coerceIn(0, depth - 1) ?: (depth - 1)
     val visibleDepth = if (depth <= 0) 0 else effectiveMaxLevel + 1
 
-    val reading = topicReadingSummaries(
-        topicSummaries ?: ReviewSummaries(buildTopicSummaryTree(scopedTopics)),
-        sharedSummaries,
-    )
-    val topicTexts = reading.tree.nodes.mapNotNull { node ->
-        reading.text(node.id)?.let { node.identity to it }
-    }.toMap()
-    val sharedByFiles = sharedSummaries.tree.nodes
-        .filter { it.kind != SummaryKind.CHUNK }
-        .mapNotNull { node -> sharedSummaries.text(node.id)?.let { node.files.toSet() to it } }
-        .toMap()
+    val reading =
+        topicReadingSummaries(
+            topicSummaries ?: ReviewSummaries(buildTopicSummaryTree(scopedTopics)),
+            sharedSummaries,
+        )
+    val topicTexts =
+        reading.tree.nodes
+            .mapNotNull { node ->
+                reading.text(node.id)?.let { node.identity to it }
+            }.toMap()
+    val sharedByFiles =
+        sharedSummaries.tree.nodes
+            .filter { it.kind != SummaryKind.CHUNK }
+            .mapNotNull { node -> sharedSummaries.text(node.id)?.let { node.files.toSet() to it } }
+            .toMap()
 
     val cards = mutableListOf<TreeRailCard>()
-    fun walk(entries: List<TopicEntry>, parentKey: String? = null) {
+
+    fun walk(
+        entries: List<TopicEntry>,
+        parentKey: String? = null,
+    ) {
         for (entry in entries) {
             val node = (entry as? TopicEntry.Topic)?.node ?: continue
             if (node.level > effectiveMaxLevel) continue
             val files = (node.first..node.last).mapTo(LinkedHashSet()) { outline.files[it].path }
             val summary = topicTexts["topic:${node.identity}"] ?: sharedByFiles[files]
             val key = "${node.level}:${node.identity}"
-            cards += TreeRailCard(
-                key = key,
-                name = node.name,
-                fullPath = node.fullPath,
-                family = node.path.firstOrNull(),
-                level = node.level,
-                files = files,
-                summary = summary,
-                parentKey = parentKey,
-            )
+            cards +=
+                TreeRailCard(
+                    key = key,
+                    name = node.name,
+                    fullPath = node.fullPath,
+                    family = node.path.firstOrNull(),
+                    level = node.level,
+                    files = files,
+                    summary = summary,
+                    parentKey = parentKey,
+                )
             if (node.level < effectiveMaxLevel) {
                 walk(outline.children(node), key)
             }
@@ -135,16 +150,17 @@ internal fun buildTreeRailModel(
         val pendingFiles = pending.mapTo(LinkedHashSet()) { outline.files[it].path }
         val name = if (mode == TreeRailMode.GROUPING) "Awaiting group" else "Awaiting topic"
         val command = if (mode == TreeRailMode.GROUPING) "/grouping" else "/topics"
-        cards += TreeRailCard(
-            key = "pending",
-            name = name,
-            fullPath = "Run $command to classify these files",
-            family = null,
-            level = effectiveMaxLevel,
-            files = pendingFiles,
-            summary = null,
-            placeholder = true,
-        )
+        cards +=
+            TreeRailCard(
+                key = "pending",
+                name = name,
+                fullPath = "Run $command to classify these files",
+                family = null,
+                level = effectiveMaxLevel,
+                files = pendingFiles,
+                summary = null,
+                placeholder = true,
+            )
     }
 
     val fileFamilies = scopedLabels.mapValues { (_, label) -> label.substringBefore(" > ") }
@@ -183,13 +199,14 @@ internal fun computeTreeRailPlacements(
 
         fun flush() {
             val active = runCard ?: return
-            placements += TreeRailPlacement(
-                card = active,
-                column = column,
-                firstRow = runFirstRow,
-                lastRow = runLastRow,
-                fileCountInSpan = runFiles,
-            )
+            placements +=
+                TreeRailPlacement(
+                    card = active,
+                    column = column,
+                    firstRow = runFirstRow,
+                    lastRow = runLastRow,
+                    fileCountInSpan = runFiles,
+                )
             runCard = null
             runFirstRow = -1
             runLastRow = -1
@@ -263,7 +280,12 @@ internal fun treeCanvasCardScale(zoom: Double): Double = max(1.0, zoom)
  * Screen-space left edges of the rail columns, starting at [startX] with [baseWidths] and [baseGap] at zoom 1,
  * all scaled by [scale]. Column `0` sits innermost, next to the tree.
  */
-internal fun treeRailColumnLefts(startX: Double, baseWidths: List<Int>, baseGap: Int, scale: Double): List<Double> {
+internal fun treeRailColumnLefts(
+    startX: Double,
+    baseWidths: List<Int>,
+    baseGap: Int,
+    scale: Double,
+): List<Double> {
     var x = startX
     return baseWidths.map { width ->
         x.also { x += (width + baseGap) * scale }
@@ -274,14 +296,24 @@ internal fun treeRailColumnLefts(startX: Double, baseWidths: List<Int>, baseGap:
  * Base (zoom 1) width of one rail column: wide enough for its widest [contentWidths] plus [padding], within
  * [minWidth]..[maxWidth]. Empty columns use [minWidth].
  */
-internal fun treeRailColumnWidth(contentWidths: Collection<Int>, padding: Int, minWidth: Int, maxWidth: Int): Int =
-    ((contentWidths.maxOrNull() ?: 0) + padding).coerceIn(minWidth, maxOf(minWidth, maxWidth))
+internal fun treeRailColumnWidth(
+    contentWidths: Collection<Int>,
+    padding: Int,
+    minWidth: Int,
+    maxWidth: Int,
+): Int = ((contentWidths.maxOrNull() ?: 0) + padding).coerceIn(minWidth, maxOf(minWidth, maxWidth))
 
 /**
  * Screen top of a floating card of [height] anchored at [anchorTop]..[anchorBottom] in a view of [viewHeight],
  * kept [margin] inside the view while the anchor stays visible; null once the anchor leaves the view.
  */
-internal fun floatingCardTop(anchorTop: Double, anchorBottom: Double, height: Double, viewHeight: Double, margin: Double): Double? {
+internal fun floatingCardTop(
+    anchorTop: Double,
+    anchorBottom: Double,
+    height: Double,
+    viewHeight: Double,
+    margin: Double,
+): Double? {
     if (viewHeight <= 0.0 || anchorBottom <= 0.0 || anchorTop >= viewHeight) return null
     val lowest = viewHeight - margin - height
     return anchorTop.coerceAtMost(lowest).coerceAtLeast(margin)

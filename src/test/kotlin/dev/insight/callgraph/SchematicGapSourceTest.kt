@@ -6,21 +6,34 @@ import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 
+@Suppress("ktlint:standard:function-naming")
 class SchematicGapSourceTest : BasePlatformTestCase() {
-    private fun configure(name: String, text: String): Pair<PsiFile, com.intellij.openapi.editor.Document> {
+    private fun configure(
+        name: String,
+        text: String,
+    ): Pair<PsiFile, com.intellij.openapi.editor.Document> {
         val file = myFixture.configureByText(name, text)
         return file to PsiDocumentManager.getInstance(project).getDocument(file)!!
     }
 
     /** The outermost element below the file starting at [marker], such as a function to use as a scope. */
-    private fun outermost(file: PsiFile, marker: String): PsiElement {
+    private fun outermost(
+        file: PsiFile,
+        marker: String,
+    ): PsiElement {
         val offset = file.text.indexOf(marker)
-        return generateSequence(file.findElementAt(offset)) { it.parent }.takeWhile { it !is PsiFile }.last { it.textRange.startOffset == offset }
+        return generateSequence(file.findElementAt(offset)) { it.parent }.takeWhile { it !is PsiFile }.last {
+            it.textRange.startOffset ==
+                offset
+        }
     }
 
     fun `test Go condition is read whole with its call while plain statements stay apart`() {
-        val (file, document) = configure("main.go",
-            "package main\n\nfunc run() error {\n\terr := load()\n\tif err != nil {\n\t\treturn wrap(err)\n\t}\n\treturn nil\n}\n")
+        val (file, document) =
+            configure(
+                "main.go",
+                "package main\n\nfunc run() error {\n\terr := load()\n\tif err != nil {\n\t\treturn wrap(err)\n\t}\n\treturn nil\n}\n",
+            )
         val scope = outermost(file, "func run")
         assertEquals(GapConstruct(4, 6, 4), gapConstructs(scope, document, 4).first())
         val rows = listOf(CodeRow(2, 4), BlockRow(5, 5, 5, null, listOf(1)), CodeRow(6, 8))
@@ -38,22 +51,35 @@ class SchematicGapSourceTest : BasePlatformTestCase() {
     fun `test Go declaration-only types ignore size and symbol limits but stay separate`() {
         for (kind in listOf("struct", "interface")) {
             val fields = (1..6).joinToString("\n") { if (kind == "struct") "    Field$it string" else "    Method$it()" }
-            val (file, document) = configure("types.go", "package main\n\ntype Large $kind {\n$fields\n}\ntype Other struct { Value int }\n")
+            val (file, document) =
+                configure(
+                    "types.go",
+                    "package main\n\ntype Large $kind {\n$fields\n}\ntype Other struct { Value int }\n",
+                )
             val rows = listOf(CodeRow(2, 2)) + (3..8).map { BlockRow(it, it, it, it, emptyList()) } + CodeRow(9, 10)
             val budget = GapBudget(lines = 1, chars = 1, declarations = 0, glance = 0)
-            assertEquals(listOf(GapUnit(2, 9, symbols = (3..8).toList()), GapUnit(10, 10)),
-                schematicGapUnits(file, document, rows, budget))
+            assertEquals(
+                listOf(GapUnit(2, 9, symbols = (3..8).toList()), GapUnit(10, 10)),
+                schematicGapUnits(file, document, rows, budget),
+            )
             val scope = outermost(file, "type Large")
-            assertEquals(listOf(GapUnit(2, 9, symbols = (3..8).toList())),
-                schematicGapUnits(scope, document, rows.dropLast(1) + CodeRow(9, 9), budget))
-            val namedScope = generateSequence(file.findElementAt(file.text.indexOf("Large"))) { it.parent }
-                .first { it is com.goide.psi.GoTypeSpec }
-            assertEquals(listOf(GapUnit(2, 9, symbols = (3..8).toList())),
-                schematicGapUnits(namedScope, document, rows.dropLast(1) + CodeRow(9, 9), budget))
+            assertEquals(
+                listOf(GapUnit(2, 9, symbols = (3..8).toList())),
+                schematicGapUnits(scope, document, rows.dropLast(1) + CodeRow(9, 9), budget),
+            )
+            val namedScope =
+                generateSequence(file.findElementAt(file.text.indexOf("Large"))) { it.parent }
+                    .first { it is com.goide.psi.GoTypeSpec }
+            assertEquals(
+                listOf(GapUnit(2, 9, symbols = (3..8).toList())),
+                schematicGapUnits(namedScope, document, rows.dropLast(1) + CodeRow(9, 9), budget),
+            )
         }
         val (funcFile, funcDoc) = configure("func.go", "package main\n\ntype Handler func(\n    req Request,\n) Response\n")
-        assertEquals(listOf(GapUnit(2, 4)),
-            schematicGapUnits(funcFile, funcDoc, listOf(CodeRow(3, 3)), GapBudget(lines = 1, chars = 1, declarations = 0, glance = 0)))
+        assertEquals(
+            listOf(GapUnit(2, 4)),
+            schematicGapUnits(funcFile, funcDoc, listOf(CodeRow(3, 3)), GapBudget(lines = 1, chars = 1, declarations = 0, glance = 0)),
+        )
     }
 
     fun `test Rust declaration-only types grow from fields and variants beyond the budget`() {
@@ -72,8 +98,10 @@ class SchematicGapSourceTest : BasePlatformTestCase() {
             assertTrue(units.any { it.construct == (end + 1)..(end + 3) })
         }
         val (aliasFile, aliasDoc) = configure("alias.rs", "pub type Handler =\n    fn(\n        Request,\n    ) -> Response;\n")
-        assertEquals(listOf(GapUnit(0, 3)),
-            schematicGapUnits(aliasFile, aliasDoc, listOf(CodeRow(2, 2)), GapBudget(lines = 1, chars = 1, declarations = 0, glance = 0)))
+        assertEquals(
+            listOf(GapUnit(0, 3)),
+            schematicGapUnits(aliasFile, aliasDoc, listOf(CodeRow(2, 2)), GapBudget(lines = 1, chars = 1, declarations = 0, glance = 0)),
+        )
         val (defaultTrait, defaultDoc) = configure("default.rs", "trait WithBody {\n    fn run(&self) {\n        work();\n    }\n}\n")
         assertTrue(schematicGapUnits(defaultTrait, defaultDoc, listOf(CodeRow(0, 4)), GapBudget(lines = 1)).any { it.construct == 0..4 })
     }
@@ -90,8 +118,16 @@ class SchematicGapSourceTest : BasePlatformTestCase() {
             val (file, document) = configure("Large.java", source)
             assertEquals(source, listOf(GapUnit(0, 3)), schematicGapUnits(file, document, listOf(CodeRow(1, 1)), budget))
             val scope = outermost(file, source.substringBefore(" "))
-            assertEquals(source, listOf(GapUnit(0, 3, symbols = listOf(1, 2))),
-                schematicGapUnits(scope, document, listOf(CodeRow(0, 0), BlockRow(1, 1, 1, 1, emptyList()), BlockRow(2, 2, 2, 2, emptyList()), CodeRow(3, 3)), budget))
+            assertEquals(
+                source,
+                listOf(GapUnit(0, 3, symbols = listOf(1, 2))),
+                schematicGapUnits(
+                    scope,
+                    document,
+                    listOf(CodeRow(0, 0), BlockRow(1, 1, 1, 1, emptyList()), BlockRow(2, 2, 2, 2, emptyList()), CodeRow(3, 3)),
+                    budget,
+                ),
+            )
         }
     }
 
@@ -143,8 +179,9 @@ class SchematicGapSourceTest : BasePlatformTestCase() {
             assertEquals(source, listOf(GapUnit(0, 3)), schematicGapUnits(file, document, listOf(CodeRow(1, 1)), budget))
             val scope = outermost(file, "export")
             assertEquals(source, listOf(GapUnit(0, 3)), schematicGapUnits(scope, document, listOf(CodeRow(0, 3)), budget))
-            val namedScope = generateSequence(file.findElementAt(file.text.indexOf("Large"))) { it.parent }
-                .first { it is com.intellij.psi.PsiNamedElement && it.name == "Large" }
+            val namedScope =
+                generateSequence(file.findElementAt(file.text.indexOf("Large"))) { it.parent }
+                    .first { it is com.intellij.psi.PsiNamedElement && it.name == "Large" }
             assertEquals(source, listOf(GapUnit(0, 3)), schematicGapUnits(namedScope, document, listOf(CodeRow(0, 3)), budget))
         }
         val (withBody, bodyDoc) = configure("service.ts", "export class Service {\n  run() {\n    work();\n  }\n}\n")
@@ -152,8 +189,11 @@ class SchematicGapSourceTest : BasePlatformTestCase() {
     }
 
     fun `test grouped Go types do not exempt their container or neighboring function`() {
-        val (file, document) = configure("types.go",
-            "package main\ntype (\n    Data struct {\n        Value string\n    }\n    Other int\n)\nfunc run() {\n    work()\n}\n")
+        val (file, document) =
+            configure(
+                "types.go",
+                "package main\ntype (\n    Data struct {\n        Value string\n    }\n    Other int\n)\nfunc run() {\n    work()\n}\n",
+            )
         val units = schematicGapUnits(file, document, listOf(CodeRow(1, 9)), GapBudget(lines = 1, chars = 1))
         assertTrue(units.toString(), units.contains(GapUnit(2, 4)))
         assertTrue(units.toString(), units.none { it.first <= 2 && it.last >= 5 })
@@ -161,17 +201,26 @@ class SchematicGapSourceTest : BasePlatformTestCase() {
     }
 
     fun `test Java arguments are read with their statement and long constructs by their header`() {
-        val (file, document) = configure("Example.java",
-            "class Example {\n  void run() {\n    call(\n      first,\n      second);\n  }\n}\n")
+        val (file, document) =
+            configure(
+                "Example.java",
+                "class Example {\n  void run() {\n    call(\n      first,\n      second);\n  }\n}\n",
+            )
         assertEquals(GapConstruct(2, 4), gapConstructs(file, document, 3).first())
         assertEquals(listOf(GapConstruct(0, 6, 0)), gapConstructs(file, document, 0))
         // Too long for the budget, the class and method are read by their headers and the statement whole.
-        assertEquals(listOf(GapUnit(0, 0, construct = 0..6), GapUnit(1, 1, construct = 1..5), GapUnit(2, 4)),
-            schematicGapUnits(file, document, listOf(CodeRow(0, 7)), GapBudget(lines = 3)))
+        assertEquals(
+            listOf(GapUnit(0, 0, construct = 0..6), GapUnit(1, 1, construct = 1..5), GapUnit(2, 4)),
+            schematicGapUnits(file, document, listOf(CodeRow(0, 7)), GapBudget(lines = 3)),
+        )
     }
 
     fun `test closing gap lines start no unit and attributes are read with their field`() {
-        val (file, document) = configure("file.rs", "struct WorkspacesFile {\n version: u32,\n #[serde(default)]\n workspaces: Vec<String>,\n}\n\n")
+        val (file, document) =
+            configure(
+                "file.rs",
+                "struct WorkspacesFile {\n version: u32,\n #[serde(default)]\n workspaces: Vec<String>,\n}\n\n",
+            )
         val rows = listOf(BlockRow(0, 0, 0, null, emptyList()), CodeRow(1, 6))
         val units = schematicGapUnits(file, document, rows)
         assertTrue(units.none { 4 in it && 3 !in it })
@@ -179,8 +228,13 @@ class SchematicGapSourceTest : BasePlatformTestCase() {
     }
 
     fun `test closing braces skip but expressions comments and unknown syntax do not`() {
-        val file = myFixture.configureByText("Example.java", "class Example {\n void run() {\n  int x = 1;\n  x++;\n  // explanation\n }\n}\n")
+        val file =
+            myFixture.configureByText(
+                "Example.java",
+                "class Example {\n void run() {\n  int x = 1;\n  x++;\n  // explanation\n }\n}\n",
+            )
         val document = PsiDocumentManager.getInstance(project).getDocument(file)!!
+
         fun range(line: Int) = TextRange(document.getLineStartOffset(line), document.getLineEndOffset(line))
         assertTrue(structuralGap(file, range(5)))
         assertTrue(structuralGap(file, range(6)))
@@ -190,7 +244,11 @@ class SchematicGapSourceTest : BasePlatformTestCase() {
     }
 
     fun `test source retains only relevant facts and none from folded bodies`() {
-        val file = myFixture.configureByText("Example.java", "class Example {\n int selected;\n void run() {\n  selected++;\n }\n void unrelated(int noise) {}\n}\n")
+        val file =
+            myFixture.configureByText(
+                "Example.java",
+                "class Example {\n int selected;\n void run() {\n  selected++;\n }\n void unrelated(int noise) {}\n}\n",
+            )
         val lines = file.text.split('\n')
         val schematic = Schematic(0, file.virtualFile, 0, lines, emptyList())
         val source = schematicGapSource(project, schematic, GapUnit(3, 3))

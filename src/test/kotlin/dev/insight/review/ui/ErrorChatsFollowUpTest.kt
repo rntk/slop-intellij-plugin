@@ -13,6 +13,7 @@ import java.awt.Container
 import javax.swing.JButton
 import javax.swing.JComboBox
 
+@Suppress("ktlint:standard:function-naming")
 class ErrorChatsFollowUpTest : BasePlatformTestCase() {
     private fun descendants(container: Container): List<Component> =
         container.components.flatMap { listOf(it) + if (it is Container) descendants(it) else emptyList() }
@@ -22,13 +23,14 @@ class ErrorChatsFollowUpTest : BasePlatformTestCase() {
         val report = runBlockingWithTimeout { ErrorHandlingAnalyzer(project).analyze(listOf(source)) }
         val file = report.files.single()
         val caseId = buildBatchChatCase(file, file.ranges.single(), source, isDiff = false).id
-        val tab = ErrorChatsTab(
-            project = project,
-            onOpenInEditor = { _, _ -> },
-            revealSite = { _, _ -> },
-            completion = { { Completion("Answer") } },
-            chatTools = { emptyList() },
-        )
+        val tab =
+            ErrorChatsTab(
+                project = project,
+                onOpenInEditor = { _, _ -> },
+                revealSite = { _, _ -> },
+                completion = { { Completion("Answer") } },
+                chatTools = { emptyList() },
+            )
         try {
             tab.update(report, listOf(source), isDiff = false)
             val question = "Why is the guard needed?"

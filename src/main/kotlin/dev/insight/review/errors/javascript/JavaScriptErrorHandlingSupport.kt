@@ -39,53 +39,67 @@ class JavaScriptErrorHandlingSupport : ErrorHandlingLanguageSupport {
         if (file !is JSFile) return emptyList()
         val lines = LineMapper(file.text)
         val found = mutableListOf<ErrorHandlingRange>()
-        file.accept(object : PsiRecursiveElementWalkingVisitor() {
-            override fun visitElement(element: PsiElement) {
-                ProgressManager.checkCanceled()
-                when (element) {
-                    is JSTryStatement -> {
-                        found += errorRange(element, lines, ErrorHandlingKind.TRY_CATCH, "try / catch")
+        file.accept(
+            object : PsiRecursiveElementWalkingVisitor() {
+                override fun visitElement(element: PsiElement) {
+                    ProgressManager.checkCanceled()
+                    when (element) {
+                        is JSTryStatement -> {
+                            found += errorRange(element, lines, ErrorHandlingKind.TRY_CATCH, "try / catch")
+                        }
+                        is JSThrowStatement -> {
+                            found += errorRange(element, lines, ErrorHandlingKind.THROW_RAISE, "throw")
+                        }
+                        is JSCallExpression -> inspectCall(element, lines, found)
+                        is JSIfStatement ->
+                            if (!isElseBranchOfIf(element)) {
+                                val label = if (element.elseBranch != null) "if / else" else "if"
+                                found += errorRange(element, lines, ErrorHandlingKind.CONDITION, label)
+                            }
+                        is JSConditionalExpression -> {
+                            found += errorRange(element, lines, ErrorHandlingKind.CONDITION, "ternary")
+                        }
+                        is JSSwitchStatement -> {
+                            found += errorRange(element, lines, ErrorHandlingKind.SWITCH, "switch")
+                        }
+                        is JSForStatement -> found += errorRange(element, lines, ErrorHandlingKind.LOOP, "for")
+                        is JSForInStatement -> {
+                            val isOf = element.node.findChildByType(JSTokenTypes.OF_KEYWORD) != null
+                            found += errorRange(element, lines, ErrorHandlingKind.LOOP, if (isOf) "for-of" else "for-in")
+                        }
+                        is JSWhileStatement -> found += errorRange(element, lines, ErrorHandlingKind.LOOP, "while")
+                        is JSDoWhileStatement -> found += errorRange(element, lines, ErrorHandlingKind.LOOP, "do-while")
+                        is JSReturnStatement -> found += errorRange(element, lines, ErrorHandlingKind.RETURN, "return")
+                        is JSBreakStatement -> found += errorRange(element, lines, ErrorHandlingKind.JUMP, "break")
+                        is JSContinueStatement -> found += errorRange(element, lines, ErrorHandlingKind.JUMP, "continue")
+                        is JSFunction ->
+                            if (element.isAsync) {
+                                found +=
+                                    errorRange(
+                                        element,
+                                        lines,
+                                        ErrorHandlingKind.ASYNC_AWAIT,
+                                        "async function",
+                                        signatureRange(element),
+                                    )
+                            }
+                        is JSPrefixExpression ->
+                            if (element.operationSign == JSTokenTypes.AWAIT_KEYWORD) {
+                                found += errorRange(element, lines, ErrorHandlingKind.ASYNC_AWAIT, "await")
+                            }
                     }
-                    is JSThrowStatement -> {
-                        found += errorRange(element, lines, ErrorHandlingKind.THROW_RAISE, "throw")
-                    }
-                    is JSCallExpression -> inspectCall(element, lines, found)
-                    is JSIfStatement -> if (!isElseBranchOfIf(element)) {
-                        val label = if (element.elseBranch != null) "if / else" else "if"
-                        found += errorRange(element, lines, ErrorHandlingKind.CONDITION, label)
-                    }
-                    is JSConditionalExpression -> {
-                        found += errorRange(element, lines, ErrorHandlingKind.CONDITION, "ternary")
-                    }
-                    is JSSwitchStatement -> {
-                        found += errorRange(element, lines, ErrorHandlingKind.SWITCH, "switch")
-                    }
-                    is JSForStatement -> found += errorRange(element, lines, ErrorHandlingKind.LOOP, "for")
-                    is JSForInStatement -> {
-                        val isOf = element.node.findChildByType(JSTokenTypes.OF_KEYWORD) != null
-                        found += errorRange(element, lines, ErrorHandlingKind.LOOP, if (isOf) "for-of" else "for-in")
-                    }
-                    is JSWhileStatement -> found += errorRange(element, lines, ErrorHandlingKind.LOOP, "while")
-                    is JSDoWhileStatement -> found += errorRange(element, lines, ErrorHandlingKind.LOOP, "do-while")
-                    is JSReturnStatement -> found += errorRange(element, lines, ErrorHandlingKind.RETURN, "return")
-                    is JSBreakStatement -> found += errorRange(element, lines, ErrorHandlingKind.JUMP, "break")
-                    is JSContinueStatement -> found += errorRange(element, lines, ErrorHandlingKind.JUMP, "continue")
-                    is JSFunction -> if (element.isAsync) {
-                        found += errorRange(
-                            element, lines, ErrorHandlingKind.ASYNC_AWAIT, "async function", signatureRange(element),
-                        )
-                    }
-                    is JSPrefixExpression -> if (element.operationSign == JSTokenTypes.AWAIT_KEYWORD) {
-                        found += errorRange(element, lines, ErrorHandlingKind.ASYNC_AWAIT, "await")
-                    }
+                    super.visitElement(element)
                 }
-                super.visitElement(element)
-            }
-        })
+            },
+        )
         return found
     }
 
-    private fun inspectCall(call: JSCallExpression, lines: LineMapper, out: MutableList<ErrorHandlingRange>) {
+    private fun inspectCall(
+        call: JSCallExpression,
+        lines: LineMapper,
+        out: MutableList<ErrorHandlingRange>,
+    ) {
         val ref = call.methodExpression as? JSReferenceExpression ?: return
         val name = ref.referenceName ?: return
         val qualifier = ref.qualifier ?: return
@@ -97,15 +111,15 @@ class JavaScriptErrorHandlingSupport : ErrorHandlingLanguageSupport {
     }
 
     /** True for the `if` of an `else if`; the outermost `if` already covers the whole chain. */
-    private fun isElseBranchOfIf(statement: JSIfStatement): Boolean =
-        (statement.parent as? JSIfStatement)?.elseBranch === statement
+    private fun isElseBranchOfIf(statement: JSIfStatement): Boolean = (statement.parent as? JSIfStatement)?.elseBranch === statement
 
     /** Function start up to its body: the block, or the expression body of an arrow function. */
     private fun signatureRange(function: JSFunction): TextRange {
         val start = function.textRange.startOffset
         val body = function.block ?: function.lastChild?.takeUnless { it is PsiWhiteSpace }
-        val end = body?.let { PsiTreeUtil.skipWhitespacesBackward(it)?.textRange?.endOffset }
-            ?: return function.textRange
+        val end =
+            body?.let { PsiTreeUtil.skipWhitespacesBackward(it)?.textRange?.endOffset }
+                ?: return function.textRange
         return if (end > start) TextRange(start, end) else function.textRange
     }
 }

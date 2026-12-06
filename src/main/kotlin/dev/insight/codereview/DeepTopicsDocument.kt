@@ -24,6 +24,7 @@ internal data class DeepTopicSpan(
     val atoms: List<DeepTopicSource>,
 ) {
     val lines: IntRange get() = atoms.first().lines.first..atoms.maxOf { it.lines.last }
+
     /** Equal to the [dev.insight.review.TopicNode.identity] of the topic, so selection is shared with the other views. */
     val identity: String? get() = path?.joinToString(" > ")?.lowercase()
     val key: String get() = "$file:$level:${lines.first}"
@@ -36,29 +37,50 @@ internal class DeepTopicDocument(
     private val labels: Map<String, String>,
 ) {
     /** Every atom under the topic [identity] at [level], in any file; a null [identity] gives the atoms awaiting a topic. */
-    fun atomsOf(level: Int, identity: String?): Set<String> = files.asSequence().flatMap { it.atoms }.filter { atom ->
-        val label = labels[atom.path]
-        if (identity == null) label == null
-        else label != null && topicKey(label, level) == identity
-    }.mapTo(hashSetOf()) { it.path }
+    fun atomsOf(
+        level: Int,
+        identity: String?,
+    ): Set<String> =
+        files
+            .asSequence()
+            .flatMap { it.atoms }
+            .filter { atom ->
+                val label = labels[atom.path]
+                if (identity == null) {
+                    label == null
+                } else {
+                    label != null && topicKey(label, level) == identity
+                }
+            }.mapTo(hashSetOf()) { it.path }
 }
 
 /**
  * Groups the atoms among [units] by file, each file whole and in the order its first atom appears, and builds the rail
  * cards of [depth] levels from [labels]. Atoms without a topic get a placeholder card in the leaf column.
  */
-internal fun deepTopicDocument(units: List<ReviewSource>, labels: Map<String, String>, depth: Int): DeepTopicDocument {
+internal fun deepTopicDocument(
+    units: List<ReviewSource>,
+    labels: Map<String, String>,
+    depth: Int,
+): DeepTopicDocument {
     val byFile = units.filterIsInstance<DeepTopicSource>().distinctBy { it.path }.groupBy { it.absolutePath }
-    val files = byFile.values.map { atoms ->
-        val sorted = atoms.sortedWith(compareBy({ it.lines.first }, { it.lines.last }))
-        val first = sorted.first()
-        DeepTopicDocumentFile(first.filePath, first.absolutePath, first.fileText ?: sorted.joinToString("\n") { it.text.orEmpty() }, sorted)
-    }
+    val files =
+        byFile.values.map { atoms ->
+            val sorted = atoms.sortedWith(compareBy({ it.lines.first }, { it.lines.last }))
+            val first = sorted.first()
+            DeepTopicDocumentFile(
+                first.filePath,
+                first.absolutePath,
+                first.fileText ?: sorted.joinToString("\n") { it.text.orEmpty() },
+                sorted,
+            )
+        }
     val spans = mutableListOf<DeepTopicSpan>()
     for ((index, file) in files.withIndex()) {
         for (level in 0 until depth) {
             var run = mutableListOf<DeepTopicSource>()
             var runKey: String? = null
+
             fun close() {
                 if (run.isNotEmpty() && runKey != null) {
                     val path = if (runKey == PENDING) null else labels.getValue(run.first().path).split(" > ").take(level + 1)
@@ -69,12 +91,16 @@ internal fun deepTopicDocument(units: List<ReviewSource>, labels: Map<String, St
             }
             for (atom in file.atoms) {
                 val label = labels[atom.path]
-                val key = when {
-                    label == null -> PENDING.takeIf { level == depth - 1 }
-                    else -> topicKey(label, level)
-                }
+                val key =
+                    when {
+                        label == null -> PENDING.takeIf { level == depth - 1 }
+                        else -> topicKey(label, level)
+                    }
                 if (key != runKey) close()
-                if (key != null) { run += atom; runKey = key }
+                if (key != null) {
+                    run += atom
+                    runKey = key
+                }
             }
             close()
         }
@@ -85,5 +111,13 @@ internal fun deepTopicDocument(units: List<ReviewSource>, labels: Map<String, St
 private const val PENDING = "\u0000pending"
 
 /** The first `level + 1` levels of [label], as [dev.insight.review.TopicNode.identity] compares them; null when it has fewer. */
-private fun topicKey(label: String, level: Int): String? =
-    label.split(" > ").takeIf { it.size > level }?.take(level + 1)?.joinToString(" > ")?.lowercase()
+private fun topicKey(
+    label: String,
+    level: Int,
+): String? =
+    label
+        .split(" > ")
+        .takeIf { it.size > level }
+        ?.take(level + 1)
+        ?.joinToString(" > ")
+        ?.lowercase()

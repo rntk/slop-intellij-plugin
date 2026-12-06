@@ -11,10 +11,12 @@ class WallSummaryStateTest {
     fun acceptedRequestShowsPendingSummaryAndKeepsItOpenOnArrival() {
         val state = WallSummaryState()
         val path = "a.kt"
-        assertTrue(state.toggle(path) {
-            state.update(FileSummaries(pending = setOf(path)))
-            true
-        })
+        assertTrue(
+            state.toggle(path) {
+                state.update(FileSummaries(pending = setOf(path)))
+                true
+            },
+        )
         assertTrue(state.isPending(path))
         assertTrue(state.isShown(path))
 

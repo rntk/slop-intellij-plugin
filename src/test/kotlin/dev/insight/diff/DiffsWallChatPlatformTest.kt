@@ -1,14 +1,13 @@
 package dev.insight.diff
 
-import dev.insight.review.wall.resetSavedWallModes
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.components.ActionLink
-import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBTextArea
 import dev.insight.agent.ChatRole
+import dev.insight.chat.ChatTranscriptPanel
 import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
 import dev.insight.llm.LlmRole
@@ -18,7 +17,7 @@ import dev.insight.review.ui.NoteCanvas
 import dev.insight.review.ui.chooseView
 import dev.insight.review.wall.WallChatPanel
 import dev.insight.review.wall.WallView
-import dev.insight.chat.ChatTranscriptPanel
+import dev.insight.review.wall.resetSavedWallModes
 import java.awt.Component
 import java.awt.Container
 import java.awt.Point
@@ -26,12 +25,13 @@ import java.awt.Rectangle
 import java.awt.event.InputEvent
 import java.awt.event.MouseEvent
 import java.util.concurrent.CopyOnWriteArrayList
-import javax.swing.JComponent
 import javax.swing.JButton
+import javax.swing.JComponent
 import javax.swing.JScrollPane
 import javax.swing.SwingUtilities
 
 /** A Diffs wall block's Chat tab unfolds independent chats about that file, which outlast folding and the wall's scopes. */
+@Suppress("ktlint:standard:function-naming")
 class DiffsWallChatPlatformTest : BasePlatformTestCase() {
     override fun tearDown() {
         try {
@@ -43,19 +43,56 @@ class DiffsWallChatPlatformTest : BasePlatformTestCase() {
         }
     }
 
-    private fun file(path: String) = ReviewFile(path, "/project/$path", null, "modified", "@@ -1 +1 @@\n-old\n+new $path\n", path,
-        before = "old\n", after = "new $path\n")
+    private fun file(path: String) =
+        ReviewFile(
+            path,
+            "/project/$path",
+            null,
+            "modified",
+            "@@ -1 +1 @@\n-old\n+new $path\n",
+            path,
+            before = "old\n",
+            after = "new $path\n",
+        )
 
-    private fun descendants(container: Container): List<Component> = (if (container is NoteCanvas)
-        container.pageKeys.map(container::editorPage) else container.components.toList()).flatMap {
-        listOf(it) + if (it is Container) descendants(it) else emptyList()
-    }
+    private fun descendants(container: Container): List<Component> =
+        (
+            if (container is NoteCanvas) {
+                container.pageKeys.map(container::editorPage)
+            } else {
+                container.components.toList()
+            }
+        ).flatMap {
+            listOf(it) + if (it is Container) descendants(it) else emptyList()
+        }
 
     private fun click(component: JComponent) {
-        component.dispatchEvent(MouseEvent(component, MouseEvent.MOUSE_PRESSED, 0L,
-            InputEvent.BUTTON1_DOWN_MASK, 2, 2, 1, false, MouseEvent.BUTTON1))
-        component.dispatchEvent(MouseEvent(component, MouseEvent.MOUSE_RELEASED, 1L,
-            0, 2, 2, 1, false, MouseEvent.BUTTON1))
+        component.dispatchEvent(
+            MouseEvent(
+                component,
+                MouseEvent.MOUSE_PRESSED,
+                0L,
+                InputEvent.BUTTON1_DOWN_MASK,
+                2,
+                2,
+                1,
+                false,
+                MouseEvent.BUTTON1,
+            ),
+        )
+        component.dispatchEvent(
+            MouseEvent(
+                component,
+                MouseEvent.MOUSE_RELEASED,
+                1L,
+                0,
+                2,
+                2,
+                1,
+                false,
+                MouseEvent.BUTTON1,
+            ),
+        )
     }
 
     fun testWallHeaderStaysInReachAfterScrolling() {
@@ -71,6 +108,7 @@ class DiffsWallChatPlatformTest : BasePlatformTestCase() {
             mode.doClick()
             assertEquals("Cards", mode.text)
             host.setSize(800, 400)
+
             fun layout(container: Container) {
                 container.doLayout()
                 container.components.filterIsInstance<Container>().forEach(::layout)
@@ -78,6 +116,7 @@ class DiffsWallChatPlatformTest : BasePlatformTestCase() {
             layout(host)
             val pane = descendants(host).filterIsInstance<JScrollPane>().single()
             val viewport = pane.viewport
+
             fun position(link: ActionLink) = SwingUtilities.convertPoint(link, 0, 0, host)
             val modeAtTop = position(mode)
             val chatAtTop = position(chat)
@@ -96,8 +135,10 @@ class DiffsWallChatPlatformTest : BasePlatformTestCase() {
             val headerBottom = SwingUtilities.convertPoint(mode.parent, 0, mode.parent.height, host).y
             val viewportTop = SwingUtilities.convertPoint(viewport, 0, 0, host).y
             assertTrue(viewportTop >= headerBottom)
-            val stuck = descendants(host).filterIsInstance<WallView.BlockView>()
-                .filter { !it.visibleRect.isEmpty && it.stickyTop > 0 && it.stickyTop == it.visibleRect.y }
+            val stuck =
+                descendants(host)
+                    .filterIsInstance<WallView.BlockView>()
+                    .filter { !it.visibleRect.isEmpty && it.stickyTop > 0 && it.stickyTop == it.visibleRect.y }
             for (block in stuck) {
                 assertEquals(viewportTop, SwingUtilities.convertPoint(block, 0, block.stickyTop, host).y)
             }
@@ -107,7 +148,9 @@ class DiffsWallChatPlatformTest : BasePlatformTestCase() {
             assertTrue(descendants(host).any { it is WallChatPanel })
             mode.doClick()
             assertEquals("Skim", mode.text)
-        } finally { Disposer.dispose(tab) }
+        } finally {
+            Disposer.dispose(tab)
+        }
     }
 
     fun `test long provider labels leave room for the chat controls`() {
@@ -122,6 +165,7 @@ class DiffsWallChatPlatformTest : BasePlatformTestCase() {
             provider.text = "OpenAI-compatible provider · " + "very-long-model-name-".repeat(20)
             val history = descendants(panel).filterIsInstance<ComboBox<*>>().single()
             val buttons = descendants(panel).filterIsInstance<JButton>()
+
             fun layoutTree(container: Container) {
                 container.doLayout()
                 container.components.filterIsInstance<Container>().forEach(::layoutTree)
@@ -150,12 +194,18 @@ class DiffsWallChatPlatformTest : BasePlatformTestCase() {
             }
             buttons.single { it.name == "diffs-wall-hide-chat" }.doClick()
             assertTrue(descendants(tab.canvas).filterIsInstance<WallChatPanel>().isEmpty())
-        } finally { Disposer.dispose(tab) }
+        } finally {
+            Disposer.dispose(tab)
+        }
     }
 
     fun `test a block's chat tab unfolds independent chats about its file`() {
         val requests = CopyOnWriteArrayList<CompletionRequest>()
-        val tab = DiffReviewTab(project, null, { emptyList() }, {}, complete = { requests += it; Completion("Reply ${requests.size}.") })
+        val tab =
+            DiffReviewTab(project, null, { emptyList() }, {}, complete = {
+                requests += it
+                Completion("Reply ${requests.size}.")
+            })
         try {
             val files = listOf(file("src/a.kt"), file("src/b.kt"))
             tab.update(ReviewSnapshot(files, emptyList()))
@@ -163,7 +213,9 @@ class DiffsWallChatPlatformTest : BasePlatformTestCase() {
             val block = descendants(tab.canvas).filterIsInstance<WallView.BlockView>().first()
             val surface = block.parent as JComponent
             surface.doLayout()
+
             fun chatTabs() = descendants(tab.canvas).filterIsInstance<WallView.ChatTab>()
+
             fun panels() = descendants(tab.canvas).filterIsInstance<WallChatPanel>()
             assertEquals(files.map { "diffs-wall-chat-tab:${it.path}" }, chatTabs().map { it.name })
             val chatTab = chatTabs().first()
@@ -185,7 +237,11 @@ class DiffsWallChatPlatformTest : BasePlatformTestCase() {
             assertSame(panel, surface.getComponent(0))
 
             panel.send("Why is it new?")
-            PlatformTestUtil.waitWithEventsDispatching("The reply should finish", { requests.size == 1 && !panelBusy(panel) }, 10 /* seconds */)
+            PlatformTestUtil.waitWithEventsDispatching(
+                "The reply should finish",
+                { requests.size == 1 && !panelBusy(panel) },
+                10, // seconds
+            )
             val request = requests.single()
             val system = request.messages.first { it.role == LlmRole.SYSTEM }.content
             // The block's own diff is pinned; other files are left to the tools.
@@ -221,17 +277,25 @@ class DiffsWallChatPlatformTest : BasePlatformTestCase() {
             assertSame(panel, panels().single())
             assertEquals(2, history.itemCount)
             assertTrue(texts(panel).contains("Reply 1."))
-        } finally { Disposer.dispose(tab) }
+        } finally {
+            Disposer.dispose(tab)
+        }
     }
 
     fun `test the wall's own chat has every diff on the wall in its context`() {
         val requests = CopyOnWriteArrayList<CompletionRequest>()
-        val tab = DiffReviewTab(project, null, { emptyList() }, {}, complete = { requests += it; Completion("Reply ${requests.size}.") })
+        val tab =
+            DiffReviewTab(project, null, { emptyList() }, {}, complete = {
+                requests += it
+                Completion("Reply ${requests.size}.")
+            })
         try {
             val files = listOf(file("src/a.kt"), file("src/b.kt"), file("src/c.kt"))
             tab.update(ReviewSnapshot(files, emptyList()))
             chooseView(tab, "Diffs wall")
+
             fun link() = descendants(tab.canvas).filterIsInstance<ActionLink>().single { it.name == "diffs-wall-canvas-chat-link" }
+
             fun panels() = descendants(tab.canvas).filterIsInstance<WallChatPanel>()
             assertEquals("Chat about these changes", link().text)
             assertTrue(link().isVisible)
@@ -247,8 +311,17 @@ class DiffsWallChatPlatformTest : BasePlatformTestCase() {
             assertEquals("Hide chat", link().text)
 
             panel.send("How do these changes relate?")
-            PlatformTestUtil.waitWithEventsDispatching("The reply should finish", { requests.size == 1 && !panelBusy(panel) }, 10 /* seconds */)
-            val system = requests.single().messages.first { it.role == LlmRole.SYSTEM }.content
+            PlatformTestUtil.waitWithEventsDispatching(
+                "The reply should finish",
+                { requests.size == 1 && !panelBusy(panel) },
+                10, // seconds
+            )
+            val system =
+                requests
+                    .single()
+                    .messages
+                    .first { it.role == LlmRole.SYSTEM }
+                    .content
             files.forEach { assertTrue(system.contains("+new ${it.path}")) }
             assertTrue("search_diff" in requests.single().tools.map { it.name })
             assertTrue(texts(panel).contains("Reply 1."))
@@ -259,7 +332,11 @@ class DiffsWallChatPlatformTest : BasePlatformTestCase() {
             tab.openDiffsWall(listOf(files[1]), "Subset")
             assertSame(panel, panels().single())
             panel.send("And now?")
-            PlatformTestUtil.waitWithEventsDispatching("The reply should finish", { requests.size == 2 && !panelBusy(panel) }, 10 /* seconds */)
+            PlatformTestUtil.waitWithEventsDispatching(
+                "The reply should finish",
+                { requests.size == 2 && !panelBusy(panel) },
+                10, // seconds
+            )
             val subset = requests[1].messages.first { it.role == LlmRole.SYSTEM }.content
             assertTrue(subset.contains("+new src/b.kt"))
             assertFalse(subset.contains("+new src/a.kt"))
@@ -269,7 +346,9 @@ class DiffsWallChatPlatformTest : BasePlatformTestCase() {
             link().doClick()
             assertSame(panel, panels().single())
             assertTrue(texts(panel).contains("Reply 2."))
-        } finally { Disposer.dispose(tab) }
+        } finally {
+            Disposer.dispose(tab)
+        }
     }
 
     fun `test wide code block in wall chat enables horizontal scrolling without clipping`() {
@@ -281,6 +360,7 @@ class DiffsWallChatPlatformTest : BasePlatformTestCase() {
             descendants(tab.canvas).filterIsInstance<ActionLink>().single { it.name == "diffs-wall-canvas-chat-link" }.doClick()
             val panel = descendants(tab.canvas).filterIsInstance<WallChatPanel>().single()
             panel.setSize(400, 400)
+
             fun layoutTree(container: Container) {
                 container.doLayout()
                 container.components.filterIsInstance<Container>().forEach(::layoutTree)
@@ -288,20 +368,24 @@ class DiffsWallChatPlatformTest : BasePlatformTestCase() {
             layoutTree(panel)
 
             panel.send("Show code")
-            PlatformTestUtil.waitWithEventsDispatching("Reply should finish", { !panelBusy(panel) }, 10 /* seconds */)
+            PlatformTestUtil.waitWithEventsDispatching("Reply should finish", { !panelBusy(panel) }, 10)
             val panes = descendants(panel).filterIsInstance<LinkedTextPane>()
             assertTrue(panes.isNotEmpty())
             PlatformTestUtil.waitWithEventsDispatching("Markdown should render", {
                 panes.any { it.document.getText(0, it.document.length).contains(wideCode) }
-            }, 5 /* seconds */)
+            }, 5)
             layoutTree(panel)
 
             val transcript = descendants(panel).filterIsInstance<ChatTranscriptPanel>().single()
             val scrollPane = SwingUtilities.getAncestorOfClass(JScrollPane::class.java, transcript) as JScrollPane
             assertFalse("Wide code block should allow horizontal scrolling", transcript.scrollableTracksViewportWidth)
-            assertTrue("Transcript width (${transcript.width}) should exceed viewport (${scrollPane.viewport.width})",
-                transcript.width > scrollPane.viewport.width)
-        } finally { Disposer.dispose(tab) }
+            assertTrue(
+                "Transcript width (${transcript.width}) should exceed viewport (${scrollPane.viewport.width})",
+                transcript.width > scrollPane.viewport.width,
+            )
+        } finally {
+            Disposer.dispose(tab)
+        }
     }
 
     fun `test wall chat window can be resized by dragging edge and reset on double click`() {
@@ -311,6 +395,7 @@ class DiffsWallChatPlatformTest : BasePlatformTestCase() {
             chooseView(tab, "Diffs wall")
             val host = tab.canvas.editorPage(CanvasTabKey.Wall)
             host.setSize(900, 600)
+
             fun layoutTree(container: Container) {
                 container.doLayout()
                 container.components.filterIsInstance<Container>().forEach(::layoutTree)
@@ -324,8 +409,24 @@ class DiffsWallChatPlatformTest : BasePlatformTestCase() {
             assertTrue(initialWidth > 0)
             val x = 2
             val y = panel.height / 2
-            panel.dispatchEvent(MouseEvent(panel, MouseEvent.MOUSE_PRESSED, 1L, InputEvent.BUTTON1_DOWN_MASK, x, y, 500, 300, 1, false, MouseEvent.BUTTON1))
-            panel.dispatchEvent(MouseEvent(panel, MouseEvent.MOUSE_DRAGGED, 2L, InputEvent.BUTTON1_DOWN_MASK, x - 100, y, 400, 300, 1, false, MouseEvent.BUTTON1))
+            panel.dispatchEvent(
+                MouseEvent(panel, MouseEvent.MOUSE_PRESSED, 1L, InputEvent.BUTTON1_DOWN_MASK, x, y, 500, 300, 1, false, MouseEvent.BUTTON1),
+            )
+            panel.dispatchEvent(
+                MouseEvent(
+                    panel,
+                    MouseEvent.MOUSE_DRAGGED,
+                    2L,
+                    InputEvent.BUTTON1_DOWN_MASK,
+                    x - 100,
+                    y,
+                    400,
+                    300,
+                    1,
+                    false,
+                    MouseEvent.BUTTON1,
+                ),
+            )
             panel.dispatchEvent(MouseEvent(panel, MouseEvent.MOUSE_RELEASED, 3L, 0, x - 100, y, 400, 300, 1, false, MouseEvent.BUTTON1))
             layoutTree(host)
             assertEquals(initialWidth + 100, panel.width)
@@ -333,7 +434,9 @@ class DiffsWallChatPlatformTest : BasePlatformTestCase() {
             panel.dispatchEvent(MouseEvent(panel, MouseEvent.MOUSE_CLICKED, 4L, 0, x, y, 500, 300, 2, false, MouseEvent.BUTTON1))
             layoutTree(host)
             assertEquals(initialWidth, panel.width)
-        } finally { Disposer.dispose(tab) }
+        } finally {
+            Disposer.dispose(tab)
+        }
     }
 
     private fun texts(panel: WallChatPanel) =

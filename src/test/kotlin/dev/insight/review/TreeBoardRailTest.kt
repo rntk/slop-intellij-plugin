@@ -1,54 +1,66 @@
 package dev.insight.review
 
 import dev.insight.codereview.CodeFile
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TreeBoardRailTest {
-    private fun file(path: String, text: String = "line\n") = CodeFile(path, "/repo/$path", text)
+    private fun file(
+        path: String,
+        text: String = "line\n",
+    ) = CodeFile(path, "/repo/$path", text)
 
     @Test fun `buildTreeRailModel scopes topics, preserves hierarchy order, attaches summaries, and adds pending card`() {
-        val files = listOf(
-            file("src/auth/Login.kt"),
-            file("src/auth/Session.kt"),
-            file("src/ui/Dashboard.kt"),
-            file("docs/README.md"),
-        )
+        val files =
+            listOf(
+                file("src/auth/Login.kt"),
+                file("src/auth/Session.kt"),
+                file("src/ui/Dashboard.kt"),
+                file("docs/README.md"),
+            )
         val tree = buildSummaryTree(files)
         val loginNode = tree.scopeNode("src/auth/Login.kt", SummaryKind.FILE)!!
-        val sharedSummaries = ReviewSummaries(
-            tree,
-            mapOf(loginNode.id to Summary.plain("Validates login tokens.")),
-        )
+        val sharedSummaries =
+            ReviewSummaries(
+                tree,
+                mapOf(loginNode.id to Summary.plain("Validates login tokens.")),
+            )
 
-        val topics = ReviewTopics(
-            files = files,
-            labels = mapOf(
-                "src/auth/Login.kt" to "Security > Authentication > Login",
-                "src/auth/Session.kt" to "Security > Authentication > Session",
-                "src/ui/Dashboard.kt" to "Presentation > Web UI",
-            ),
-        )
+        val topics =
+            ReviewTopics(
+                files = files,
+                labels =
+                    mapOf(
+                        "src/auth/Login.kt" to "Security > Authentication > Login",
+                        "src/auth/Session.kt" to "Security > Authentication > Session",
+                        "src/ui/Dashboard.kt" to "Presentation > Web UI",
+                    ),
+            )
         val topicTree = buildTopicSummaryTree(topics)
         val securityNode = topicTree.nodes.first { it.identity == "topic:security" }
         val authNode = topicTree.nodes.first { it.identity == "topic:security > authentication" }
-        val topicSummaries = ReviewSummaries(
-            topicTree,
-            mapOf(
-                securityNode.id to Summary.plain("Handles all security flows."),
-                authNode.id to Summary.plain("Manages user login and sessions."),
-            ),
-        )
+        val topicSummaries =
+            ReviewSummaries(
+                topicTree,
+                mapOf(
+                    securityNode.id to Summary.plain("Handles all security flows."),
+                    authNode.id to Summary.plain("Manages user login and sessions."),
+                ),
+            )
 
         // Scope chartFiles to a subset (e.g. Search tab) excludes Presentation > Web UI
         val chartFiles = setOf("src/auth/Login.kt", "src/auth/Session.kt", "docs/README.md")
-        val model = buildTreeRailModel(
-            mode = TreeRailMode.TOPICS,
-            topics = topics,
-            topicSummaries = topicSummaries,
-            sharedSummaries = sharedSummaries,
-            chartFiles = chartFiles,
-        )
+        val model =
+            buildTreeRailModel(
+                mode = TreeRailMode.TOPICS,
+                topics = topics,
+                topicSummaries = topicSummaries,
+                sharedSummaries = sharedSummaries,
+                chartFiles = chartFiles,
+            )
 
         assertEquals(TreeRailMode.TOPICS, model.mode)
         assertEquals(3, model.depth)
@@ -102,22 +114,25 @@ class TreeBoardRailTest {
     }
 
     @Test fun `computeTreeRailPlacements places hierarchical columns innermost-to-outermost and bridges directory headers`() {
-        val files = listOf(
-            file("src/auth/Login.kt"),
-            file("src/auth/Session.kt"),
-            file("src/ui/Panel.kt"),
-            file("docs/README.md"),
-        )
+        val files =
+            listOf(
+                file("src/auth/Login.kt"),
+                file("src/auth/Session.kt"),
+                file("src/ui/Panel.kt"),
+                file("docs/README.md"),
+            )
         val chart = ReviewLineChart(buildSummaryTree(files))
         val shared = ReviewSummaries(buildSummaryTree(files))
-        val topics = ReviewTopics(
-            files = files,
-            labels = mapOf(
-                "src/auth/Login.kt" to "Security > Auth > Login",
-                "src/auth/Session.kt" to "Security > Auth > Session",
-                "src/ui/Panel.kt" to "UI > Rendering > Panel",
-            ),
-        )
+        val topics =
+            ReviewTopics(
+                files = files,
+                labels =
+                    mapOf(
+                        "src/auth/Login.kt" to "Security > Auth > Login",
+                        "src/auth/Session.kt" to "Security > Auth > Session",
+                        "src/ui/Panel.kt" to "UI > Rendering > Panel",
+                    ),
+            )
         val model = buildTreeRailModel(TreeRailMode.TOPICS, topics, null, shared, files.map { it.path }.toSet())
         val board = ReviewTreeBoard(chart)
         val placements = computeTreeRailPlacements(model, board) { dir -> chart.files(dir).map { it.path } }
@@ -160,29 +175,32 @@ class TreeBoardRailTest {
     }
 
     @Test fun `computeTreeRailPlacements splits non-contiguous spans and handles collapsed directories`() {
-        val files = listOf(
-            file("a/1.kt", "1\n2\n3\n4\n5\n"),
-            file("b/2.kt", "1\n2\n3\n4\n"),
-            file("c/3.kt", "1\n2\n3\n"),
-            file("d/4.kt", "1\n"),
-            file("d/5.kt", "1\n"),
-            file("e/6.kt", "1\n"),
-            file("e/7.kt", "1\n"),
-        )
+        val files =
+            listOf(
+                file("a/1.kt", "1\n2\n3\n4\n5\n"),
+                file("b/2.kt", "1\n2\n3\n4\n"),
+                file("c/3.kt", "1\n2\n3\n"),
+                file("d/4.kt", "1\n"),
+                file("d/5.kt", "1\n"),
+                file("e/6.kt", "1\n"),
+                file("e/7.kt", "1\n"),
+            )
         val chart = ReviewLineChart(buildSummaryTree(files))
         val shared = ReviewSummaries(buildSummaryTree(files))
-        val topics = ReviewTopics(
-            files = files,
-            labels = mapOf(
-                "a/1.kt" to "TopicA",
-                "b/2.kt" to "TopicB",
-                "c/3.kt" to "TopicA",
-                "d/4.kt" to "TopicA",
-                "d/5.kt" to "TopicB",
-                "e/6.kt" to "TopicA",
-                "e/7.kt" to "TopicA",
-            ),
-        )
+        val topics =
+            ReviewTopics(
+                files = files,
+                labels =
+                    mapOf(
+                        "a/1.kt" to "TopicA",
+                        "b/2.kt" to "TopicB",
+                        "c/3.kt" to "TopicA",
+                        "d/4.kt" to "TopicA",
+                        "d/5.kt" to "TopicB",
+                        "e/6.kt" to "TopicA",
+                        "e/7.kt" to "TopicA",
+                    ),
+            )
         val model = buildTreeRailModel(TreeRailMode.TOPICS, topics, null, shared, files.map { it.path }.toSet())
 
         // Expanded: TopicA spans a/1.kt (1 file) and c/3.kt..d/4.kt (2 files, bridging directory d) and e/6.kt..e/7.kt (2 files)
@@ -200,26 +218,33 @@ class TreeBoardRailTest {
         val collapsedPlacements = computeTreeRailPlacements(model, collapsedBoard) { dir -> chart.files(dir).map { it.path } }
         val topicACollapsed = collapsedPlacements.filter { it.card.key == "0:topica" }
         assertEquals(3, topicACollapsed.size)
-        assertEquals(collapsedBoard.indexOf("c/3.kt")..collapsedBoard.indexOf("c/3.kt"), topicACollapsed[1].firstRow..topicACollapsed[1].lastRow)
+        assertEquals(
+            collapsedBoard.indexOf("c/3.kt")..collapsedBoard.indexOf("c/3.kt"),
+            topicACollapsed[1].firstRow..topicACollapsed[1].lastRow,
+        )
         assertEquals(1, topicACollapsed[1].fileCountInSpan)
         assertEquals(collapsedBoard.indexOf("e")..collapsedBoard.indexOf("e"), topicACollapsed[2].firstRow..topicACollapsed[2].lastRow)
         assertEquals(2, topicACollapsed[2].fileCountInSpan)
     }
 
     @Test fun `highlightFiles marks visible files, collapsed container directories, and ancestor connectors`() {
-        val files = listOf(
-            file("src/a.kt"),
-            file("src/nested/b.kt"),
-            file("src/nested/c.kt"),
-            file("docs/readme.md"),
-        )
+        val files =
+            listOf(
+                file("src/a.kt"),
+                file("src/nested/b.kt"),
+                file("src/nested/c.kt"),
+                file("docs/readme.md"),
+            )
         val chart = ReviewLineChart(buildSummaryTree(files))
 
         // Unfolded tree: highlights matching files and their ancestor connectors
         val openBoard = ReviewTreeBoard(chart)
-        val openHl = checkNotNull(openBoard.highlightFiles(setOf("src/a.kt", "src/nested/b.kt")) { dir ->
-            chart.files(dir).map { it.path }
-        })
+        val openHl =
+            checkNotNull(
+                openBoard.highlightFiles(setOf("src/a.kt", "src/nested/b.kt")) { dir ->
+                    chart.files(dir).map { it.path }
+                },
+            )
         assertEquals(setOf(openBoard.indexOf("src/a.kt"), openBoard.indexOf("src/nested/b.kt")), openHl.matchingRows)
         assertTrue(openHl.collapsedContainers.isEmpty())
         assertEquals(setOf(openBoard.indexOf(""), openBoard.indexOf("src"), openBoard.indexOf("src/nested")), openHl.ancestorRows)
@@ -231,9 +256,12 @@ class TreeBoardRailTest {
 
         // Collapsed directory containing a matching file is marked as a collapsedContainer
         val collapsedBoard = ReviewTreeBoard(chart, collapsed = setOf("src/nested"))
-        val collapsedHl = checkNotNull(collapsedBoard.highlightFiles(setOf("src/nested/b.kt")) { dir ->
-            chart.files(dir).map { it.path }
-        })
+        val collapsedHl =
+            checkNotNull(
+                collapsedBoard.highlightFiles(setOf("src/nested/b.kt")) { dir ->
+                    chart.files(dir).map { it.path }
+                },
+            )
         assertTrue(collapsedHl.matchingRows.isEmpty())
         assertEquals(setOf(collapsedBoard.indexOf("src/nested")), collapsedHl.collapsedContainers)
         assertEquals(setOf(collapsedBoard.indexOf(""), collapsedBoard.indexOf("src")), collapsedHl.ancestorRows)

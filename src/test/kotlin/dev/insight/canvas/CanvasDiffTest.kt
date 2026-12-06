@@ -8,7 +8,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class CanvasDiffTest {
-    private val patch = """
+    private val patch =
+        """
         @@ -1,3 +1,3 @@
          a
         -b
@@ -19,14 +20,22 @@ class CanvasDiffTest {
         -k
          l
         \ No newline at end of file
-    """.trimIndent() + "\n"
+        """.trimIndent() + "\n"
 
     @Test fun `numbers both sides and separates hunks with a gap`() {
-        assertEquals(listOf(
-            CanvasDiffRow(CONTEXT, "a", 1, 1), CanvasDiffRow(REMOVED, "b", old = 2), CanvasDiffRow(ADDED, "B", new = 2),
-            CanvasDiffRow(CONTEXT, "c", 3, 3), CanvasDiffRow(GAP, "⋯"),
-            CanvasDiffRow(CONTEXT, "j", 10, 10), CanvasDiffRow(REMOVED, "k", old = 11), CanvasDiffRow(CONTEXT, "l", 12, 11),
-        ), canvasDiffRows(patch))
+        assertEquals(
+            listOf(
+                CanvasDiffRow(CONTEXT, "a", 1, 1),
+                CanvasDiffRow(REMOVED, "b", old = 2),
+                CanvasDiffRow(ADDED, "B", new = 2),
+                CanvasDiffRow(CONTEXT, "c", 3, 3),
+                CanvasDiffRow(GAP, "⋯"),
+                CanvasDiffRow(CONTEXT, "j", 10, 10),
+                CanvasDiffRow(REMOVED, "k", old = 11),
+                CanvasDiffRow(CONTEXT, "l", 12, 11),
+            ),
+            canvasDiffRows(patch),
+        )
     }
 
     @Test fun `keeps only hunks that change the given lines, ignoring their context`() {

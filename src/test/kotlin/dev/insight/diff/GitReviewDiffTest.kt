@@ -15,7 +15,12 @@ import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.PsiTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.diff.git.GitReviewDiffProvider
-import kotlinx.coroutines.*
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.junit.Assert
 import org.junit.Assume.assumeTrue
 import java.nio.file.Files
@@ -152,7 +157,10 @@ class GitReviewDiffTest : BasePlatformTestCase() {
     }
 
     fun `test merge base of unrelated refs reports the missing common ancestor`() {
-        val error = Assert.assertThrows(VcsException::class.java) { load(request.copy(mode = ReviewDiffMode.MERGE_BASE, target = "unrelated")) }
+        val error =
+            Assert.assertThrows(
+                VcsException::class.java,
+            ) { load(request.copy(mode = ReviewDiffMode.MERGE_BASE, target = "unrelated")) }
         assertEquals("No common ancestor between main and unrelated", error.message)
     }
 
@@ -190,47 +198,71 @@ class GitReviewDiffTest : BasePlatformTestCase() {
         assertEquals("main", git("symbolic-ref", "--short", "HEAD"))
     }
 
-    private fun load(request: ReviewDiffRequest, untracked: Set<String> = emptySet()): ReviewSnapshot =
-        onEdt { withContext(Dispatchers.IO) { DiffReviewLoader(project).load(untracked, request) } }
+    private fun load(
+        request: ReviewDiffRequest,
+        untracked: Set<String> = emptySet(),
+    ): ReviewSnapshot = onEdt { withContext(Dispatchers.IO) { DiffReviewLoader(project).load(untracked, request) } }
 
     /** Runs [block] in an EDT coroutine while this thread dispatches events, as the loader expects; rethrows its failure. */
     private fun <T> onEdt(block: suspend CoroutineScope.() -> T): T {
         var result: Result<T>? = null
         scope.launch { result = runCatching { block() } }
-        PlatformTestUtil.waitWithEventsDispatching("Git snapshots should load", { result != null }, 30 /* seconds */)
+        PlatformTestUtil.waitWithEventsDispatching("Git snapshots should load", { result != null }, 30)
         return result!!.getOrThrow()
     }
 
-    private fun editAll(paths: List<String>, text: String) = paths.map { name ->
-        FileDocumentManager.getInstance().getDocument(root.findFileByRelativePath(name)!!)!!
-    }.also { documents -> WriteCommandAction.runWriteCommandAction(project) { documents.forEach { it.setText(text) } } }
+    private fun editAll(
+        paths: List<String>,
+        text: String,
+    ) = paths
+        .map { name ->
+            FileDocumentManager.getInstance().getDocument(root.findFileByRelativePath(name)!!)!!
+        }.also { documents -> WriteCommandAction.runWriteCommandAction(project) { documents.forEach { it.setText(text) } } }
 
     private fun ReviewSnapshot.named(name: String) = files.single { it.path.substringAfterLast('/') == name }
 
-    private fun write(path: String, text: String) { Files.writeString(directory.resolve(path), text) }
+    private fun write(
+        path: String,
+        text: String,
+    ) {
+        Files.writeString(directory.resolve(path), text)
+    }
 
     private fun git(vararg args: String): String {
         val outputFile = Files.createTempFile("insight-review-git-output", ".log")
         try {
-            val process = ProcessBuilder(listOf("git", "-C", directory.toString()) + args)
-                .redirectErrorStream(true).redirectOutput(outputFile.toFile()).start()
+            val process =
+                ProcessBuilder(listOf("git", "-C", directory.toString()) + args)
+                    .redirectErrorStream(true)
+                    .redirectOutput(outputFile.toFile())
+                    .start()
             try {
                 assertTrue("git ${args.joinToString(" ")} timed out", process.waitFor(10, TimeUnit.SECONDS))
                 val output = Files.readString(outputFile)
                 assertEquals(output, 0, process.exitValue())
                 return output.trim()
-            } finally { if (process.isAlive) process.destroyForcibly() }
-        } finally { Files.deleteIfExists(outputFile) }
+            } finally {
+                if (process.isAlive) process.destroyForcibly()
+            }
+        } finally {
+            Files.deleteIfExists(outputFile)
+        }
     }
 
     private companion object {
-        val CLEAN_PATHS = listOf("clean.txt", "with space.txt", " leading.txt", "[draft].txt", ":notes.txt", "café.txt", "nested/nested-clean.txt")
+        val CLEAN_PATHS =
+            listOf("clean.txt", "with space.txt", " leading.txt", "[draft].txt", ":notes.txt", "café.txt", "nested/nested-clean.txt")
 
-        fun gitAvailable(): Boolean = try {
-            val process = ProcessBuilder("git", "--version").redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
-            process.waitFor(10, TimeUnit.SECONDS) && process.exitValue() == 0
-        } catch (_: java.io.IOException) {
-            false
-        }
+        fun gitAvailable(): Boolean =
+            try {
+                val process =
+                    ProcessBuilder(
+                        "git",
+                        "--version",
+                    ).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
+                process.waitFor(10, TimeUnit.SECONDS) && process.exitValue() == 0
+            } catch (_: java.io.IOException) {
+                false
+            }
     }
 }

@@ -10,21 +10,27 @@ import dev.insight.storage.StorageScope
 import dev.insight.storage.StoredDataItem
 import kotlinx.coroutines.CompletableDeferred
 
+@Suppress("ktlint:standard:function-naming")
 class StorageConfigurablePlatformTest : BasePlatformTestCase() {
-    private class FakeGateway(var items: List<StoredDataItem>) : StorageGateway {
+    private class FakeGateway(
+        var items: List<StoredDataItem>,
+    ) : StorageGateway {
         var scans = 0
         var gate: CompletableDeferred<Unit>? = null
         val deleted = mutableListOf<String>()
+
         override suspend fun scan(): List<StoredDataItem> {
             scans++
             gate?.await()
             return items
         }
+
         override suspend fun delete(items: List<StoredDataItem>): StorageDeleteResult {
             deleted += items.map { it.id }
             this.items = this.items.filterNot { it in items }
             return StorageDeleteResult(items.size)
         }
+
         override suspend fun cleanCaches(items: List<StoredDataItem>) = delete(items)
     }
 
@@ -35,7 +41,15 @@ class StorageConfigurablePlatformTest : BasePlatformTestCase() {
         val gateway = FakeGateway(listOf(small, big))
         val asked = mutableListOf<StorageConfirmation>()
         var answer = false
-        val configurable = StorageConfigurable(project, { gateway }, StorageConfirm { c, _ -> asked += c; answer })
+        val configurable =
+            StorageConfigurable(
+                project,
+                { gateway },
+                StorageConfirm { c, _ ->
+                    asked += c
+                    answer
+                },
+            )
         try {
             assertNotNull(configurable.createComponent())
             assertFalse(configurable.isModified)
@@ -80,9 +94,26 @@ class StorageConfigurablePlatformTest : BasePlatformTestCase() {
         }
     }
 
-    private fun waitFor(what: String, condition: () -> Boolean) =
-        PlatformTestUtil.waitWithEventsDispatching("Storage page should finish $what", condition, 10)
+    private fun waitFor(
+        what: String,
+        condition: () -> Boolean,
+    ) = PlatformTestUtil.waitWithEventsDispatching("Storage page should finish $what", condition, 10)
 
-    private fun item(id: String, size: Long) = StoredDataItem(id, id, StorageScope.CURRENT_PROJECT, StorageKind.CACHE, size, 1, null,
-        "loc-$id", null, "desc", "details", StorageDelete {})
+    private fun item(
+        id: String,
+        size: Long,
+    ) = StoredDataItem(
+        id,
+        id,
+        StorageScope.CURRENT_PROJECT,
+        StorageKind.CACHE,
+        size,
+        1,
+        null,
+        "loc-$id",
+        null,
+        "desc",
+        "details",
+        StorageDelete {},
+    )
 }

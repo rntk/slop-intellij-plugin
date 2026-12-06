@@ -27,10 +27,13 @@ data class WalkHunk(
     val patchRow: Int = 1,
 ) {
     val wholeFile: Boolean get() = header.isEmpty()
+
     /** Old-side lines the hunk spans; empty for a pure insertion or a whole-file hunk. */
     val oldLines: IntRange get() = if (oldCount == 0) IntRange.EMPTY else oldStart until oldStart + oldCount
+
     /** New-side lines the hunk spans; empty for a pure deletion or a whole-file hunk. */
     val newLines: IntRange get() = if (newCount == 0) IntRange.EMPTY else newStart until newStart + newCount
+
     /** The text after the second `@@`, often the enclosing declaration; empty when the header has none. */
     val section: String get() = header.substringAfter("@@", "").substringAfter("@@", "").trim()
 }
@@ -46,25 +49,58 @@ fun walkHunks(files: List<ReviewFile>): List<WalkHunk> = files.flatMap(::walkHun
  * such as a missing final newline, stay with it. A patch without headers becomes one whole-file hunk.
  */
 fun walkHunks(file: ReviewFile): List<WalkHunk> {
-    val rows = file.patch.replace("\r\n", "\n").split('\n').let { if (it.lastOrNull()?.isEmpty() == true) it.dropLast(1) else it }
+    val rows =
+        file.patch
+            .replace("\r\n", "\n")
+            .split('\n')
+            .let { if (it.lastOrNull()?.isEmpty() == true) it.dropLast(1) else it }
     val starts = rows.indices.filter { HUNK_HEADER.containsMatchIn(rows[it]) }
     if (starts.isEmpty()) {
         val added = if (file.status == "added" || file.status == "untracked") file.after?.let(::lineCount) ?: 0 else 0
         val removed = if (file.status == "deleted") file.before?.let(::lineCount) ?: 0 else 0
-        return listOf(WalkHunk("${file.path}#1", file.path, 1, "", file.patch, 0, 0, 0, 0, added, removed,
-            file.status, file.previousPath, 1))
+        return listOf(
+            WalkHunk(
+                "${file.path}#1",
+                file.path,
+                1,
+                "",
+                file.patch,
+                0,
+                0,
+                0,
+                0,
+                added,
+                removed,
+                file.status,
+                file.previousPath,
+                1,
+            ),
+        )
     }
     return starts.mapIndexed { position, start ->
         val end = starts.getOrNull(position + 1) ?: rows.size
         val body = rows.subList(start, end)
         val match = HUNK_HEADER.find(body[0])!!
-        fun group(index: Int, default: Int) = match.groups[index]?.value?.toIntOrNull() ?: default
+
+        fun group(
+            index: Int,
+            default: Int,
+        ) = match.groups[index]?.value?.toIntOrNull() ?: default
         WalkHunk(
-            id = "${file.path}#${position + 1}", path = file.path, index = position + 1, header = body[0],
+            id = "${file.path}#${position + 1}",
+            path = file.path,
+            index = position + 1,
+            header = body[0],
             patch = body.joinToString("\n", postfix = "\n"),
-            oldStart = group(1, 0), oldCount = group(2, 1), newStart = group(3, 0), newCount = group(4, 1),
-            added = body.drop(1).count { it.startsWith("+") }, removed = body.drop(1).count { it.startsWith("-") },
-            fileStatus = file.status, previousPath = file.previousPath, patchRow = start + 1,
+            oldStart = group(1, 0),
+            oldCount = group(2, 1),
+            newStart = group(3, 0),
+            newCount = group(4, 1),
+            added = body.drop(1).count { it.startsWith("+") },
+            removed = body.drop(1).count { it.startsWith("-") },
+            fileStatus = file.status,
+            previousPath = file.previousPath,
+            patchRow = start + 1,
         )
     }
 }
@@ -77,17 +113,27 @@ private val HUNK_HEADER = Regex("^@@ -(\\d+)(?:,(\\d+))? \\+(\\d+)(?:,(\\d+))? @
  * How one hunk relates to another, read from [WalkLink.from] to [WalkLink.to]. [outgoing] labels the link on the `from`
  * card, [incoming] on the `to` card; [symmetric] relations read the same both ways. [wire] is the tools' name.
  */
-enum class WalkRelation(val wire: String, val outgoing: String, val incoming: String, val symmetric: Boolean) {
+enum class WalkRelation(
+    val wire: String,
+    val outgoing: String,
+    val incoming: String,
+    val symmetric: Boolean,
+) {
     /** `from` leads to, or requires, `to`: a renamed function causes its call sites to change. */
     CAUSES("causes", "leads to", "caused by", false),
+
     /** The same mechanical edit applied in both places, such as two call sites of a renamed function. */
     SAME_EDIT("same_edit", "same edit as", "same edit as", true),
+
     /** `to` tests `from`. */
     TESTS("tests", "tested by", "tests", false),
+
     /** `to` documents or configures `from`. */
     DOCUMENTS("documents", "documented by", "documents", false),
+
     /** Related without a clear direction. */
-    RELATED("related", "related to", "related to", true);
+    RELATED("related", "related to", "related to", true),
+    ;
 
     /** The label of a link seen from a hunk in [direction]. */
     fun label(direction: LinkDirection): String = if (direction == LinkDirection.INCOMING) incoming else outgoing
@@ -126,13 +172,19 @@ data class WalkLink(
     }
 }
 
-data class LinkKey(val from: String, val to: String, val relation: WalkRelation)
+data class LinkKey(
+    val from: String,
+    val to: String,
+    val relation: WalkRelation,
+)
 
 enum class WalkStepKind {
     /** A chain the model recorded or extended: a root and what it leads to. */
     CHAIN,
+
     /** One self-contained hunk with a short note. */
     STANDALONE,
+
     /** The final step listing every hunk the model never handled. */
     UNLINKED,
 }
@@ -162,29 +214,45 @@ data class WalkStep(
 }
 
 /** What happened to a hunk; only [PENDING] means it is not shown in a step yet. */
-enum class HunkStatus(internal val rank: Int) {
+enum class HunkStatus(
+    internal val rank: Int,
+) {
     /** Not handled yet. */
     PENDING(0),
+
     /** The run ended without the model handling it; it sits in the "Not linked by the assistant" step. */
     UNLINKED(0),
+
     /** In a step via another hunk's analysis, not separately analyzed, such as one of many rename sites. */
     COVERED(1),
+
     /** Self-contained: its own one-hunk step with a short note. */
     STANDALONE(2),
+
     /** In a step, analyzed. */
-    LINKED(3);
+    LINKED(3),
+    ;
 
     val handled: Boolean get() = this != PENDING && this != UNLINKED
 }
 
 /** The links of one hunk with the same relation and direction, as a card shows them: "leads to: A, B". */
-data class WalkLinkGroup(val relation: WalkRelation, val direction: LinkDirection, val links: List<WalkLink>, val hunkIds: List<String>) {
+data class WalkLinkGroup(
+    val relation: WalkRelation,
+    val direction: LinkDirection,
+    val links: List<WalkLink>,
+    val hunkIds: List<String>,
+) {
     val label: String get() = relation.label(direction)
 }
 
 /** Hunk counts per status; [total] counts every hunk. */
-data class WalkCoverage(val total: Int, val counts: Map<HunkStatus, Int>) {
+data class WalkCoverage(
+    val total: Int,
+    val counts: Map<HunkStatus, Int>,
+) {
     operator fun get(status: HunkStatus): Int = counts[status] ?: 0
+
     /** Hunks the model handled: linked, covered or standalone. */
     val handled: Int get() = this[HunkStatus.LINKED] + this[HunkStatus.COVERED] + this[HunkStatus.STANDALONE]
     val pending: Int get() = this[HunkStatus.PENDING]
@@ -223,15 +291,22 @@ data class Walkthrough(
     }
 
     fun hunk(id: String): WalkHunk? = byId[id]
+
     fun hunksOf(path: String): List<WalkHunk> = hunks.filter { it.path == path }
+
     fun statusOf(id: String): HunkStatus = status[id] ?: HunkStatus.PENDING
+
     fun step(id: String): WalkStep? = steps.firstOrNull { it.id == id }
 
     /** Steps showing [hunkId], in step order. */
     fun stepsOf(hunkId: String): List<WalkStep> = stepIndex[hunkId].orEmpty()
 
     /** The step [hunkId] belongs to most: the one it is root of, else the first showing it. */
-    fun primaryStep(hunkId: String): WalkStep? = stepsOf(hunkId).let { steps -> steps.firstOrNull { it.rootHunk == hunkId } ?: steps.firstOrNull() }
+    fun primaryStep(hunkId: String): WalkStep? =
+        stepsOf(hunkId).let { steps ->
+            steps.firstOrNull { it.rootHunk == hunkId }
+                ?: steps.firstOrNull()
+        }
 
     /** Every link touching [hunkId]. */
     fun linksTouching(hunkId: String): List<WalkLink> = linkIndex[hunkId].orEmpty()
@@ -240,20 +315,24 @@ data class Walkthrough(
      * [hunkId]'s links grouped by relation and direction, in a stable order: caused by, leads to, same edit, tests,
      * documents, related.
      */
-    fun linksOf(hunkId: String): List<WalkLinkGroup> = linksTouching(hunkId)
-        .groupBy { link ->
-            link.relation to when {
-                link.relation.symmetric -> LinkDirection.SYMMETRIC
-                link.from == hunkId -> LinkDirection.OUTGOING
-                else -> LinkDirection.INCOMING
-            }
-        }
-        .entries.sortedWith(compareBy({ it.key.first.ordinal }, { if (it.key.second == LinkDirection.INCOMING) 0 else 1 }))
-        .map { (key, links) -> WalkLinkGroup(key.first, key.second, links, links.map { it.other(hunkId) }.distinct()) }
+    fun linksOf(hunkId: String): List<WalkLinkGroup> =
+        linksTouching(hunkId)
+            .groupBy { link ->
+                link.relation to
+                    when {
+                        link.relation.symmetric -> LinkDirection.SYMMETRIC
+                        link.from == hunkId -> LinkDirection.OUTGOING
+                        else -> LinkDirection.INCOMING
+                    }
+            }.entries
+            .sortedWith(compareBy({ it.key.first.ordinal }, { if (it.key.second == LinkDirection.INCOMING) 0 else 1 }))
+            .map { (key, links) -> WalkLinkGroup(key.first, key.second, links, links.map { it.other(hunkId) }.distinct()) }
 
     /** Hunks linked to [hunkId] directly, optionally without [weak][WalkLink.weak] links: the cards a click reveals. */
-    fun neighbors(hunkId: String, includeWeak: Boolean = true): List<String> =
-        linksTouching(hunkId).filter { includeWeak || !it.weak }.map { it.other(hunkId) }.distinct()
+    fun neighbors(
+        hunkId: String,
+        includeWeak: Boolean = true,
+    ): List<String> = linksTouching(hunkId).filter { includeWeak || !it.weak }.map { it.other(hunkId) }.distinct()
 
     fun coverage(): WalkCoverage = WalkCoverage(hunks.size, hunks.groupingBy { statusOf(it.id) }.eachCount())
 
@@ -268,9 +347,20 @@ data class Walkthrough(
         val missing = missingHunks().toSet()
         if (missing.isEmpty()) return this
         val existing = steps.firstOrNull { it.kind == WalkStepKind.UNLINKED }
-        val ordered = (existing?.hunks.orEmpty() + hunks.filter { it.id in missing }.sortedWith(compareBy({ it.path }, { it.index })).map { it.id }).distinct()
-        val step = WalkStep(WalkStep.UNLINKED_STEP_ID, WalkStep.UNLINKED_TITLE,
-            "The assistant did not analyze or link these changes. Review them directly.", ordered.first(), ordered, WalkStepKind.UNLINKED)
+        val ordered =
+            (
+                existing?.hunks.orEmpty() +
+                    hunks.filter { it.id in missing }.sortedWith(compareBy({ it.path }, { it.index })).map { it.id }
+            ).distinct()
+        val step =
+            WalkStep(
+                WalkStep.UNLINKED_STEP_ID,
+                WalkStep.UNLINKED_TITLE,
+                "The assistant did not analyze or link these changes. Review them directly.",
+                ordered.first(),
+                ordered,
+                WalkStepKind.UNLINKED,
+            )
         return copy(
             steps = steps.filter { it.kind != WalkStepKind.UNLINKED } + step,
             status = status + missing.associateWith { HunkStatus.UNLINKED },

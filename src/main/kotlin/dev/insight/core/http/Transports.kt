@@ -13,13 +13,15 @@ internal object Transports {
 
     fun shared(http1: Boolean = false): HttpClient = if (http1) http1Client else defaultClient
 
-    private fun create(http1: Boolean): HttpClient = HttpClient.newBuilder()
-        .connectTimeout(Duration.ofSeconds(10))
-        .followRedirects(HttpClient.Redirect.NEVER)
-        // Avoid h2c upgrades against plain-HTTP llama-server.
-        .apply { if (http1) version(HttpClient.Version.HTTP_1_1) }
-        .applyPlatformNetwork()
-        .build()
+    private fun create(http1: Boolean): HttpClient =
+        HttpClient
+            .newBuilder()
+            .connectTimeout(Duration.ofSeconds(10))
+            .followRedirects(HttpClient.Redirect.NEVER)
+            // Avoid h2c upgrades against plain-HTTP llama-server.
+            .apply { if (http1) version(HttpClient.Version.HTTP_1_1) }
+            .applyPlatformNetwork()
+            .build()
 
     /**
      * Applies the IDE's HTTP Proxy and Server Certificates settings. The platform's selector, authenticator and

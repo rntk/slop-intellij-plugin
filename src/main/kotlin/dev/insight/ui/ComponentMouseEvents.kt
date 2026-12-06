@@ -17,22 +17,35 @@ import java.util.IdentityHashMap
  * Swing keeps delivering a drag and its release to the pressed component when the pointer leaves it.
  * Create and dispose on the EDT, alongside the owning UI.
  */
-internal class ComponentMouseEvents(private val root: Component, private val observe: (MouseEvent) -> Unit) {
+internal class ComponentMouseEvents(
+    private val root: Component,
+    private val observe: (MouseEvent) -> Unit,
+) {
     private val attached = Collections.newSetFromMap(IdentityHashMap<Component, Boolean>())
-    private val mouse = object : MouseAdapter() {
-        override fun mousePressed(e: MouseEvent) = observe(e)
-        override fun mouseReleased(e: MouseEvent) = observe(e)
-        override fun mouseEntered(e: MouseEvent) = observe(e)
-        override fun mouseExited(e: MouseEvent) = observe(e)
-        override fun mouseMoved(e: MouseEvent) = observe(e)
-        override fun mouseDragged(e: MouseEvent) = observe(e)
-    }
-    private val children = object : ContainerAdapter() {
-        override fun componentAdded(e: ContainerEvent) = attach(e.child)
-        override fun componentRemoved(e: ContainerEvent) = detach(e.child)
-    }
+    private val mouse =
+        object : MouseAdapter() {
+            override fun mousePressed(e: MouseEvent) = observe(e)
 
-    init { attach(root) }
+            override fun mouseReleased(e: MouseEvent) = observe(e)
+
+            override fun mouseEntered(e: MouseEvent) = observe(e)
+
+            override fun mouseExited(e: MouseEvent) = observe(e)
+
+            override fun mouseMoved(e: MouseEvent) = observe(e)
+
+            override fun mouseDragged(e: MouseEvent) = observe(e)
+        }
+    private val children =
+        object : ContainerAdapter() {
+            override fun componentAdded(e: ContainerEvent) = attach(e.child)
+
+            override fun componentRemoved(e: ContainerEvent) = detach(e.child)
+        }
+
+    init {
+        attach(root)
+    }
 
     private fun attach(component: Component) {
         if (!attached.add(component)) return

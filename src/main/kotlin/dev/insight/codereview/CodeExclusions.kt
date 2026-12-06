@@ -14,15 +14,25 @@ private val LOG = logger<CodeExclusions>()
  *
  * An excluded folder excludes everything under it.
  */
-internal class CodeExclusions(val patterns: List<String>, private val base: String = "") {
-    private class Pattern(val regex: Regex, val name: Boolean, val folderOnly: Boolean)
+internal class CodeExclusions(
+    val patterns: List<String>,
+    private val base: String = "",
+) {
+    private class Pattern(
+        val regex: Regex,
+        val name: Boolean,
+        val folderOnly: Boolean,
+    )
 
     private val compiled = patterns.map(::compile)
 
     val isEmpty: Boolean get() = compiled.isEmpty()
 
     /** Whether the file or folder at the project-relative [path] matches a pattern itself. */
-    fun matches(path: String, directory: Boolean): Boolean {
+    fun matches(
+        path: String,
+        directory: Boolean,
+    ): Boolean {
         if (compiled.isEmpty() || path.isEmpty()) return false
         val below = if (base.isNotEmpty() && path.startsWith("$base/")) path.removePrefix("$base/") else null
         return compiled.any { pattern ->
@@ -35,7 +45,10 @@ internal class CodeExclusions(val patterns: List<String>, private val base: Stri
     }
 
     /** Whether the file at the project-relative [path], or a folder holding it below [from], matches a pattern. */
-    fun excludes(path: String, from: String = ""): Boolean {
+    fun excludes(
+        path: String,
+        from: String = "",
+    ): Boolean {
         if (compiled.isEmpty()) return false
         if (matches(path, directory = false)) return true
         var folder = path.substringBeforeLast('/', "")
@@ -61,37 +74,60 @@ internal class CodeExclusions(val patterns: List<String>, private val base: Stri
             var escaped = false
             for (c in text) {
                 when {
-                    escaped -> { escaped = false; current.append(c) }
-                    c == '\\' -> { escaped = true; current.append(c) }
-                    c == '{'-> { braces++; current.append(c) }
-                    c == '}' -> { braces--; current.append(c) }
-                    braces <= 0 && (c == ',' || c == ';' || c == '\n') -> { patterns += current.toString(); current.clear() }
+                    escaped -> {
+                        escaped = false
+                        current.append(c)
+                    }
+                    c == '\\' -> {
+                        escaped = true
+                        current.append(c)
+                    }
+                    c == '{' -> {
+                        braces++
+                        current.append(c)
+                    }
+                    c == '}' -> {
+                        braces--
+                        current.append(c)
+                    }
+                    braces <= 0 && (c == ',' || c == ';' || c == '\n') -> {
+                        patterns += current.toString()
+                        current.clear()
+                    }
                     else -> current.append(c)
                 }
             }
             patterns += current.toString()
-            return patterns.map(::normalize).filter { it.isNotEmpty() }.distinct().onEach(::compile)
+            return patterns
+                .map(::normalize)
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .onEach(::compile)
         }
 
         /** The text of [patterns] for the exclude field. */
         fun format(patterns: List<String>): String = patterns.joinToString(", ")
 
         /** A pattern matching exactly the project-relative [path], a folder when [directory]. */
-        fun exact(path: String, directory: Boolean): String {
+        fun exact(
+            path: String,
+            directory: Boolean,
+        ): String {
             val escaped = escape(path)
             // A path without a slash would match the name at any depth; anchor it to the project root.
             return (if ('/' in escaped) escaped else "/$escaped") + if (directory) "/" else ""
         }
 
         /** A pattern matching the files with [extension] at any depth under the project-relative [folder], "" for all. */
-        fun ofType(folder: String, extension: String): String =
-            (if (folder.isEmpty()) "" else escape(folder) + "/**/") + "*." + escape(extension)
+        fun ofType(
+            folder: String,
+            extension: String,
+        ): String = (if (folder.isEmpty()) "" else escape(folder) + "/**/") + "*." + escape(extension)
 
         private fun escape(text: String) = text.replace(Regex("""[\\*?\[\]{},;]""")) { "\\" + it.value }
 
         /** A backslash before a special character escapes it; elsewhere it is a Windows separator. */
-        private fun normalize(pattern: String): String =
-            pattern.trim().replace(Regex("""\\(?![\\*?\[\]{},;])"""), "/").removePrefix("./")
+        private fun normalize(pattern: String): String = pattern.trim().replace(Regex("""\\(?![\\*?\[\]{},;])"""), "/").removePrefix("./")
 
         private fun compile(pattern: String): Pattern {
             require("/../" !in "/${pattern.trimEnd('/')}/") { "An exclude pattern must not contain '..': $pattern" }
@@ -100,12 +136,16 @@ internal class CodeExclusions(val patterns: List<String>, private val base: Stri
             require(body.isNotEmpty() && body != "/") { "An exclude pattern must name a file or folder: $pattern" }
             // A leading / anchors a pattern to the project root, like a pattern with a slash inside.
             val name = '/' !in body
-            val regex = try {
-                Regex(globRegex(body.removePrefix("/")), if (SystemInfo.isFileSystemCaseSensitive) emptySet() else setOf(RegexOption.IGNORE_CASE))
-            } catch (e: Exception) {
-                LOG.debug("Invalid exclude pattern $pattern", e)
-                throw IllegalArgumentException("$pattern is not a valid exclude pattern.")
-            }
+            val regex =
+                try {
+                    Regex(
+                        globRegex(body.removePrefix("/")),
+                        if (SystemInfo.isFileSystemCaseSensitive) emptySet() else setOf(RegexOption.IGNORE_CASE),
+                    )
+                } catch (e: Exception) {
+                    LOG.debug("Invalid exclude pattern $pattern", e)
+                    throw IllegalArgumentException("$pattern is not a valid exclude pattern.")
+                }
             return Pattern(regex, name, folderOnly)
         }
 
@@ -116,13 +156,28 @@ internal class CodeExclusions(val patterns: List<String>, private val base: Stri
             while (i < glob.length) {
                 val c = glob[i]
                 when {
-                    c == '\\' && i + 1 < glob.length -> { out.append(Regex.escape(glob[i + 1].toString())); i++ }
-                    c == '*' && glob.startsWith("**/", i) -> { out.append("(?:.*/)?"); i += 2 }
-                    c == '*' && glob.startsWith("**", i) -> { out.append(".*"); i++ }
+                    c == '\\' && i + 1 < glob.length -> {
+                        out.append(Regex.escape(glob[i + 1].toString()))
+                        i++
+                    }
+                    c == '*' && glob.startsWith("**/", i) -> {
+                        out.append("(?:.*/)?")
+                        i += 2
+                    }
+                    c == '*' && glob.startsWith("**", i) -> {
+                        out.append(".*")
+                        i++
+                    }
                     c == '*' -> out.append("[^/]*")
                     c == '?' -> out.append("[^/]")
-                    c == '{' -> { braces++; out.append("(?:") }
-                    c == '}' && braces > 0 -> { braces--; out.append(')') }
+                    c == '{' -> {
+                        braces++
+                        out.append("(?:")
+                    }
+                    c == '}' && braces > 0 -> {
+                        braces--
+                        out.append(')')
+                    }
                     c == ',' && braces > 0 -> out.append('|')
                     c == '[' -> {
                         val end = glob.indexOf(']', i + 2)

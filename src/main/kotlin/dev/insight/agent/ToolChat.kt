@@ -7,8 +7,8 @@ import dev.insight.llm.Completion
 import dev.insight.llm.CompletionFn
 import dev.insight.llm.CompletionRequest
 import dev.insight.llm.FinishReason
-import dev.insight.llm.LlmContextLimitException
 import dev.insight.llm.LlmApiException
+import dev.insight.llm.LlmContextLimitException
 import dev.insight.llm.LlmMessage
 import dev.insight.llm.LlmProtocolException
 import dev.insight.llm.LlmTool
@@ -25,10 +25,17 @@ interface ChatTool {
 }
 
 /** Invalid tool arguments. The message goes back to the model so it can correct the call. */
-class ToolInputException(message: String) : IllegalArgumentException(message)
+class ToolInputException(
+    message: String,
+) : IllegalArgumentException(message)
 
 /** One executed tool call, reported while the turn is still running. */
-data class ToolCallEvent(val name: String, val arguments: JsonObject, val result: String, val failed: Boolean)
+data class ToolCallEvent(
+    val name: String,
+    val arguments: JsonObject,
+    val result: String,
+    val failed: Boolean,
+)
 
 /** [transcript] holds the turn's tool calls and results, without provider reasoning. */
 data class ToolChatResult(
@@ -81,11 +88,24 @@ class ToolChatRunner(
         followUp: (suspend () -> String?)? = null,
         maxFollowUps: Int = 2,
         registry: ToolRegistry? = null,
-    ) : this(complete, tools, maxToolRounds = budget.toolRounds, maxToolResultChars = budget.toolResultChars,
-        maxContextChars = budget.contextChars, maxHistoryChars = budget.historyChars, evictionTarget = budget.evictionTarget,
-        maxHistoryMessages = budget.historyMessages, followUp = followUp, maxFollowUps = maxFollowUps, registry = registry)
+    ) : this(
+        complete,
+        tools,
+        maxToolRounds = budget.toolRounds,
+        maxToolResultChars = budget.toolResultChars,
+        maxContextChars = budget.contextChars,
+        maxHistoryChars = budget.historyChars,
+        evictionTarget = budget.evictionTarget,
+        maxHistoryMessages = budget.historyMessages,
+        followUp = followUp,
+        maxFollowUps = maxFollowUps,
+        registry = registry,
+    )
 
-    suspend fun run(messages: List<LlmMessage>, onToolCall: suspend (ToolCallEvent) -> Unit = {}): ToolChatResult {
+    suspend fun run(
+        messages: List<LlmMessage>,
+        onToolCall: suspend (ToolCallEvent) -> Unit = {},
+    ): ToolChatResult {
         require(messages.isNotEmpty()) { "At least one message is required" }
         val window = ChatContextWindow(messages, maxContextChars, maxHistoryChars, maxHistoryMessages, evictionTarget)
         val transcript = mutableListOf<LlmMessage>()
@@ -99,12 +119,15 @@ class ToolChatRunner(
             val advertisedNames = definitions.mapTo(HashSet()) { it.name }
             val exhausted = round == maxToolRounds && definitions.isNotEmpty()
             var answerNow = false
-            fun request(context: List<LlmMessage>) = CompletionRequest(
-                // A user note: several chat templates require system messages first.
-                messages = if (answerNow) context + LlmMessage.user(TOOL_ROUNDS_EXHAUSTED) else context,
-                tools = definitions,
-                toolChoice = if (exhausted) ToolChoice.None else null,
-            )
+
+            fun request(context: List<LlmMessage>) =
+                CompletionRequest(
+                    // A user note: several chat templates require system messages first.
+                    messages = if (answerNow) context + LlmMessage.user(TOOL_ROUNDS_EXHAUSTED) else context,
+                    tools = definitions,
+                    toolChoice = if (exhausted) ToolChoice.None else null,
+                )
+
             suspend fun completeWithWindow(): Completion {
                 var retries = 0
                 while (true) {
@@ -121,29 +144,38 @@ class ToolChatRunner(
                     }
                 }
             }
-            val first = try {
-                completeWithWindow()
-            } catch (e: LlmProtocolException) {
-                // Some servers (llama.cpp with gpt-oss) drop a call made despite tool choice none and return nothing.
-                if (!exhausted) throw e
-                null
-            }
-            val completion = if (exhausted && (first == null || first.toolCalls.isNotEmpty() || first.content.isBlank())) {
-                // Discard the rejected completion: its calls must never execute or enter the transcript.
-                answerNow = true
-                completeWithWindow()
-            } else first!!
+            val first =
+                try {
+                    completeWithWindow()
+                } catch (e: LlmProtocolException) {
+                    // Some servers (llama.cpp with gpt-oss) drop a call made despite tool choice none and return nothing.
+                    if (!exhausted) throw e
+                    null
+                }
+            val completion =
+                if (exhausted && (first == null || first.toolCalls.isNotEmpty() || first.content.isBlank())) {
+                    // Discard the rejected completion: its calls must never execute or enter the transcript.
+                    answerNow = true
+                    completeWithWindow()
+                } else {
+                    first!!
+                }
             if (completion.toolCalls.isEmpty()) {
                 val reply = completion.content.trim()
                 val note = if (round < maxToolRounds && followUps < maxFollowUps) followUp?.invoke() else null
                 if (note != null) {
                     followUps++
                     // Some providers reject empty assistant messages; a user note may follow a tool result directly.
-                    val nudge = listOfNotNull(
-                        LlmMessage.assistant(completion.content, reasoning = completion.reasoning, thinkingBlocks = completion.thinkingBlocks)
-                            .takeIf { reply.isNotEmpty() },
-                        LlmMessage.user(note),
-                    )
+                    val nudge =
+                        listOfNotNull(
+                            LlmMessage
+                                .assistant(
+                                    completion.content,
+                                    reasoning = completion.reasoning,
+                                    thinkingBlocks = completion.thinkingBlocks,
+                                ).takeIf { reply.isNotEmpty() },
+                            LlmMessage.user(note),
+                        )
                     transcript += nudge.map { it.copy(reasoning = null, thinkingBlocks = emptyList()) }
                     window.addRound(nudge)
                     continue
@@ -152,9 +184,10 @@ class ToolChatRunner(
                 return ToolChatResult(reply, completion.finishReason, transcript, requestCount)
             }
             if (round == maxToolRounds) throw LlmProtocolException("The model exceeded the tool-call round limit")
-            val calls = completion.toolCalls.mapIndexed { index, call ->
-                if (call.id.isNullOrBlank()) call.copy(id = "call_${round + 1}_${index + 1}") else call
-            }
+            val calls =
+                completion.toolCalls.mapIndexed { index, call ->
+                    if (call.id.isNullOrBlank()) call.copy(id = "call_${round + 1}_${index + 1}") else call
+                }
             val assistant = LlmMessage.assistant(completion.content, calls, completion.reasoning, completion.thinkingBlocks)
             val roundMessages = mutableListOf(assistant)
             transcript += assistant.copy(reasoning = null, thinkingBlocks = emptyList())
@@ -171,16 +204,24 @@ class ToolChatRunner(
         error("unreachable")
     }
 
-    private suspend fun execute(tools: ToolSet, advertisedNames: Set<String>, name: String, arguments: JsonObject): Pair<String, Boolean> {
+    private suspend fun execute(
+        tools: ToolSet,
+        advertisedNames: Set<String>,
+        name: String,
+        arguments: JsonObject,
+    ): Pair<String, Boolean> {
         // A batch may load tools, but only the next completion can use their schemas.
         if (name !in advertisedNames) {
             if (tools.loadable(name)) tools.load(name)
-            if (tools[name] != null)
+            if (tools[name] != null) {
                 return "Error: '$name' was not advertised in this request, so the call did not run. " +
                     "It is loaded now; call it again after receiving its schema." to true
+            }
         }
-        val tool = tools[name]
-            ?: return "Error: unknown tool '${name.ifBlank { "(missing name)" }}'. Available tools: ${tools.names.joinToString()}." to true
+        val tool =
+            tools[name]
+                ?: return "Error: unknown tool '${name.ifBlank { "(missing name)" }}'. Available tools: ${tools.names.joinToString()}." to
+                    true
         return try {
             limit(tool.call(arguments)) to false
         } catch (e: CancellationException) {
@@ -195,8 +236,11 @@ class ToolChatRunner(
     }
 
     private fun limit(result: String): String =
-        if (result.length <= maxToolResultChars) result
-        else result.take(maxToolResultChars) + "\n[Truncated ${result.length - maxToolResultChars} characters.]"
+        if (result.length <= maxToolResultChars) {
+            result
+        } else {
+            result.take(maxToolResultChars) + "\n[Truncated ${result.length - maxToolResultChars} characters.]"
+        }
 
     companion object {
         const val DEFAULT_MAX_TOOL_RESULT_CHARS = 16_000
@@ -206,4 +250,3 @@ class ToolChatRunner(
         private val LOG = logger<ToolChatRunner>()
     }
 }
-

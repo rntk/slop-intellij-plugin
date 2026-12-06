@@ -41,10 +41,16 @@ class LlamaCppClient(
     httpClient: HttpClient = LlmHttp.sharedHttpClient,
     traffic: ApiTrafficLog? = null,
 ) : LlmClient {
-    private val http = LlmHttp(
-        chatCompletionsUri(baseUrl), apiKey, apiKey?.let { mapOf("Authorization" to "Bearer $it") }.orEmpty(),
-        requestTimeout, maxRetries, httpClient, traffic,
-    )
+    private val http =
+        LlmHttp(
+            chatCompletionsUri(baseUrl),
+            apiKey,
+            apiKey?.let { mapOf("Authorization" to "Bearer $it") }.orEmpty(),
+            requestTimeout,
+            maxRetries,
+            httpClient,
+            traffic,
+        )
     override val endpoint: URI get() = http.endpoint
 
     /** See [LlmClient.complete]. llama-server answers 503 while it loads a model; that is retried. */

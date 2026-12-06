@@ -19,7 +19,11 @@ data class SymbolCandidate(
     val directory: String get() = path.substringBeforeLast('/', "")
 
     /** One declaration: overloads and one-line classes share a line, so the column tells them apart. */
-    data class Identity(val absolutePath: String, val line: Int, val column: Int)
+    data class Identity(
+        val absolutePath: String,
+        val line: Int,
+        val column: Int,
+    )
 
     val identity: Identity get() = Identity(absolutePath, line, column)
 }
@@ -50,6 +54,7 @@ fun rankSymbolCandidates(
     val qualified = owner?.let { o -> exact.filter { declaredIn(it, o) } }?.takeIf { it.isNotEmpty() } ?: exact
     val recent = hints.files.withIndex().associate { (i, path) -> path to i }
     val recentDirs = hints.files.map { it.substringBeforeLast('/', "") }.toSet()
+
     fun score(c: SymbolCandidate): Int {
         var s = 0
         recent[c.path]?.let { s += 40 - minOf(it, 20) }
@@ -60,15 +65,20 @@ fun rankSymbolCandidates(
         if (isTestPath(c.path)) s -= 3
         return s
     }
-    return qualified.sortedWith(compareByDescending<SymbolCandidate> { score(it) }.thenBy { it.path }.thenBy { it.line }.thenBy { it.column })
-        .take(limit)
+    return qualified
+        .sortedWith(
+            compareByDescending<SymbolCandidate> { score(it) }.thenBy { it.path }.thenBy { it.line }.thenBy { it.column },
+        ).take(limit)
 }
 
 /** At most this many declarations are listed for one mention. */
 const val MAX_LISTED_CANDIDATES = 200
 
 /** `Declarations of run (3)`: the title of a candidate list. */
-fun symbolCandidatesTitle(name: String, count: Int): String = "Declarations of $name ($count)"
+fun symbolCandidatesTitle(
+    name: String,
+    count: Int,
+): String = "Declarations of $name ($count)"
 
 /** `Function in ReportLinkCollector`, or just the kind when the container is unknown. */
 fun symbolCandidateDetail(candidate: SymbolCandidate): String {
@@ -78,13 +88,22 @@ fun symbolCandidateDetail(candidate: SymbolCandidate): String {
 
 /** `ReportLinkParser.kt:42 · src/main/kotlin/dev/insight/review`. */
 fun symbolCandidateLocation(candidate: SymbolCandidate): String =
-    "${candidate.fileName}:${candidate.line}" + candidate.directory.takeIf { it.isNotEmpty() }?.let { " · $it" }.orEmpty()
+    "${candidate.fileName}:${candidate.line}" +
+        candidate.directory
+            .takeIf { it.isNotEmpty() }
+            ?.let { " · $it" }
+            .orEmpty()
 
 /**
  * The declarations of one name found in one file: [path] project-relative (or absolute outside the project), [candidates] in
  * line order, and [best] the one ranked most likely, which a card opened for the file scrolls to first.
  */
-data class SymbolCandidateFile(val absolutePath: String, val path: String, val candidates: List<SymbolCandidate>, val best: SymbolCandidate) {
+data class SymbolCandidateFile(
+    val absolutePath: String,
+    val path: String,
+    val candidates: List<SymbolCandidate>,
+    val best: SymbolCandidate,
+) {
     val fileName: String get() = path.substringAfterLast('/')
     val directory: String get() = path.substringBeforeLast('/', "")
 }
@@ -96,38 +115,58 @@ fun symbolCandidateFiles(candidates: List<SymbolCandidate>): List<SymbolCandidat
     }
 
 /** The file of [preferred] among [candidates], with [preferred] as [SymbolCandidateFile.best] and all its declarations in line order. */
-fun symbolCandidateFileFor(candidates: List<SymbolCandidate>, preferred: SymbolCandidate): SymbolCandidateFile {
-    val inFile = candidates.filter { it.absolutePath == preferred.absolutePath }
-        .ifEmpty { listOf(preferred) }
-        .sortedWith(compareBy({ it.line }, { it.column }))
+fun symbolCandidateFileFor(
+    candidates: List<SymbolCandidate>,
+    preferred: SymbolCandidate,
+): SymbolCandidateFile {
+    val inFile =
+        candidates
+            .filter { it.absolutePath == preferred.absolutePath }
+            .ifEmpty { listOf(preferred) }
+            .sortedWith(compareBy({ it.line }, { it.column }))
     return SymbolCandidateFile(preferred.absolutePath, preferred.path, inFile, preferred)
 }
 
 /** `Files declaring run (3)`: the title of a list of files with declarations. */
-fun symbolCandidateFilesTitle(name: String, files: Int): String = "Files declaring $name ($files)"
+fun symbolCandidateFilesTitle(
+    name: String,
+    files: Int,
+): String = "Files declaring $name ($files)"
 
 /** `ReportLinkParser.kt (3) · Function, Property · src/main/kotlin/dev/insight/review`, or the line for a single declaration. */
 fun symbolCandidateFileLabel(file: SymbolCandidateFile): String {
     val location = if (file.candidates.size == 1) "${file.fileName}:${file.best.line}" else "${file.fileName} (${file.candidates.size})"
-    val kinds = file.candidates.map { symbolKindLabel(it.kind) }.distinct().joinToString(", ")
-    return "$location · $kinds" + file.directory.takeIf { it.isNotEmpty() }?.let { " · $it" }.orEmpty()
+    val kinds =
+        file.candidates
+            .map { symbolKindLabel(it.kind) }
+            .distinct()
+            .joinToString(", ")
+    return "$location · $kinds" +
+        file.directory
+            .takeIf { it.isNotEmpty() }
+            ?.let { " · $it" }
+            .orEmpty()
 }
 
 /** `Line 42 · Function in ReportLinkCollector`: one declaration listed on the card of its file. */
 fun symbolCandidateSiteLabel(candidate: SymbolCandidate): String = "Line ${candidate.line} · ${symbolCandidateDetail(candidate)}"
 
-fun symbolKindLabel(kind: SymbolKind?): String = when (kind) {
-    SymbolKind.CLASS -> "Class"
-    SymbolKind.FUNCTION -> "Function"
-    SymbolKind.PROPERTY -> "Property"
-    SymbolKind.PARAMETER -> "Parameter"
-    SymbolKind.VARIABLE -> "Variable"
-    SymbolKind.FILE -> "File"
-    SymbolKind.DIRECTORY -> "Directory"
-    SymbolKind.SYMBOL, null -> "Symbol"
-}
+fun symbolKindLabel(kind: SymbolKind?): String =
+    when (kind) {
+        SymbolKind.CLASS -> "Class"
+        SymbolKind.FUNCTION -> "Function"
+        SymbolKind.PROPERTY -> "Property"
+        SymbolKind.PARAMETER -> "Parameter"
+        SymbolKind.VARIABLE -> "Variable"
+        SymbolKind.FILE -> "File"
+        SymbolKind.DIRECTORY -> "Directory"
+        SymbolKind.SYMBOL, null -> "Symbol"
+    }
 
-private fun declaredIn(candidate: SymbolCandidate, owner: String): Boolean {
+private fun declaredIn(
+    candidate: SymbolCandidate,
+    owner: String,
+): Boolean {
     val container = candidate.container ?: return false
     return container.split('.', ' ', '(', ')', '/', ':', '#').any { it == owner } ||
         candidate.fileName.substringBeforeLast('.') == owner
@@ -135,5 +174,7 @@ private fun declaredIn(candidate: SymbolCandidate, owner: String): Boolean {
 
 private fun isTestPath(path: String): Boolean {
     val lower = path.lowercase()
-    return "/test/" in "/$lower" || "/tests/" in "/$lower" || lower.substringAfterLast('/').let { it.contains("test.") || it.startsWith("test_") }
+    return "/test/" in "/$lower" ||
+        "/tests/" in "/$lower" ||
+        lower.substringAfterLast('/').let { it.contains("test.") || it.startsWith("test_") }
 }

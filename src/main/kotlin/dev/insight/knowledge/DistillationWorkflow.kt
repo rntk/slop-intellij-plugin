@@ -65,22 +65,36 @@ class DistillationWorkflow(
      * one at a time, possibly from worker threads. On cancellation everything already submitted stays in [base]; a
      * warning is sent and the cancellation propagates.
      */
-    suspend fun run(scope: List<String>, progress: KnowledgeProgress, onUpdate: (DistillEvent) -> Unit = {}): DistillResult {
+    suspend fun run(
+        scope: List<String>,
+        progress: KnowledgeProgress,
+        onUpdate: (DistillEvent) -> Unit = {},
+    ): DistillResult {
         val lock = Any()
         val warnings = mutableListOf<String>()
+
         fun emit(event: DistillEvent) {
             synchronized(lock) {
                 if (event is DistillEvent.Warning) warnings += event.message
                 runCatchingReported(LOG, "Distillation listener failed") { onUpdate(event) }
             }
         }
+
         fun warn(message: String) = emit(DistillEvent.Warning(message))
-        fun report(phase: String, done: Int, total: Int) = synchronized(lock) { progress.report(phase, done, total) }
+
+        fun report(
+            phase: String,
+            done: Int,
+            total: Int,
+        ) = synchronized(lock) { progress.report(phase, done, total) }
 
         val before = base.snapshot()
         val startSeq = base.entries().lastOrNull()?.seq ?: 0L
         val requests = AtomicInteger()
-        val counted: CompletionFn = { request -> requests.incrementAndGet(); complete(request) }
+        val counted: CompletionFn = { request ->
+            requests.incrementAndGet()
+            complete(request)
+        }
         val judge = decide?.let { DistillJudge(it, limits.decisionBatchSize, ::warn) }
         if (decide == null) warn(NO_DECISIONS)
 
@@ -112,42 +126,64 @@ class DistillationWorkflow(
             val finished = AtomicInteger()
             val semaphore = Semaphore(limits.parallelism)
             val levels = partitions.withIndex().groupBy { depth(it.value.area) }.toSortedMap(reverseOrder())
-            val minChildDepth = partitions.filter { it.parent != null }.groupBy { it.parent!! }
-                .mapValues { (_, children) -> children.minOf { depth(it.area) } }
+            val minChildDepth =
+                partitions
+                    .filter { it.parent != null }
+                    .groupBy { it.parent!! }
+                    .mapValues { (_, children) -> children.minOf { depth(it.area) } }
             report(PHASE_DISTILL, 0, total)
             coroutineScope {
                 val inbox = Channel<OrganizerTask>(Channel.UNLIMITED)
-                val organizing = async {
-                    for (task in inbox) when (task) {
-                        is OrganizerTask.Area -> organizer.organize(task.area, task.proposals)
-                        is OrganizerTask.Lift -> {
-                            task.parents.forEach { parent ->
-                                report(PHASE_LIFT, 0, 1)
-                                organizer.lift(parent, partitions.filter { it.parent == parent }.mapTo(HashSet()) { it.area })
+                val organizing =
+                    async {
+                        for (task in inbox) {
+                            when (task) {
+                                is OrganizerTask.Area -> organizer.organize(task.area, task.proposals)
+                                is OrganizerTask.Lift -> {
+                                    task.parents.forEach { parent ->
+                                        report(PHASE_LIFT, 0, 1)
+                                        organizer.lift(parent, partitions.filter { it.parent == parent }.mapTo(HashSet()) { it.area })
+                                    }
+                                    task.done.complete(Unit)
+                                }
                             }
-                            task.done.complete(Unit)
                         }
                     }
-                }
                 for ((level, members) in levels) {
                     val snapshot = base.snapshot()
-                    val outcomes = coroutineScope {
-                        members.groupBy { it.value.area }.map { (area, parts) ->
-                            async {
-                                val claims = snapshot.inArea(area)
-                                val assigned = assignSuspects(parts.map { it.value }, claims)
-                                val results = parts.map { (index, partition) ->
+                    val outcomes =
+                        coroutineScope {
+                            members
+                                .groupBy { it.value.area }
+                                .map { (area, parts) ->
                                     async {
-                                        semaphore.withPermit {
-                                            work(partition, index, total, claims, assigned[partition].orEmpty(), counted, ::emit, ::warn)
-                                        }.also { report(PHASE_DISTILL, finished.incrementAndGet(), total) }
+                                        val claims = snapshot.inArea(area)
+                                        val assigned = assignSuspects(parts.map { it.value }, claims)
+                                        val results =
+                                            parts
+                                                .map { (index, partition) ->
+                                                    async {
+                                                        semaphore
+                                                            .withPermit {
+                                                                work(
+                                                                    partition,
+                                                                    index,
+                                                                    total,
+                                                                    claims,
+                                                                    assigned[partition].orEmpty(),
+                                                                    counted,
+                                                                    ::emit,
+                                                                    ::warn,
+                                                                )
+                                                            }.also { report(PHASE_DISTILL, finished.incrementAndGet(), total) }
+                                                    }
+                                                }.awaitAll()
+                                        inbox.send(OrganizerTask.Area(area, results.flatMap { it.proposals }))
+                                        results
                                     }
                                 }.awaitAll()
-                                inbox.send(OrganizerTask.Area(area, results.flatMap { it.proposals }))
-                                results
-                            }
-                        }.awaitAll().flatten()
-                    }
+                                .flatten()
+                        }
                     distilled += outcomes.count { !it.skipped }
                     skipped += outcomes.count { it.skipped }
                     proposals += outcomes.sumOf { it.proposals.size }
@@ -194,11 +230,21 @@ class DistillationWorkflow(
         )
     }
 
-    private class WorkOutcome(val skipped: Boolean, val proposals: List<DistillProposal>)
+    private class WorkOutcome(
+        val skipped: Boolean,
+        val proposals: List<DistillProposal>,
+    )
 
     private sealed interface OrganizerTask {
-        class Area(val area: String, val proposals: List<DistillProposal>) : OrganizerTask
-        class Lift(val parents: List<String>, val done: CompletableDeferred<Unit>) : OrganizerTask
+        class Area(
+            val area: String,
+            val proposals: List<DistillProposal>,
+        ) : OrganizerTask
+
+        class Lift(
+            val parents: List<String>,
+            val done: CompletableDeferred<Unit>,
+        ) : OrganizerTask
     }
 
     /** One worker turn over [partition]; [claims] are the area's active claims, [verify] the suspect ones it re-verifies. */
@@ -220,24 +266,42 @@ class DistillationWorkflow(
         }
         emit(DistillEvent.PartitionStarted(area, partition.files.size, index, total))
         val verifyIds = verify.mapTo(HashSet()) { it.id }
-        val recording = DistillTools(area, claims, verifyIds, limits.maxProposals, limits.maxClaimChars) { emit(DistillEvent.Proposed(area, it)) }
+        val recording =
+            DistillTools(area, claims, verifyIds, limits.maxProposals, limits.maxClaimChars) { emit(DistillEvent.Proposed(area, it)) }
         val anchors = (partition.files.map { Anchor(AnchorKind.FILE, it) } + verify.flatMap { it.anchors }).distinctBy { it.kind to it.ref }
-        val excerpts = try {
-            evidence.evidence(anchors, limits.evidenceChars)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (e is ControlFlowException) throw e
-            warn("Could not read evidence for '$area': ${e.message ?: e.javaClass.simpleName}")
-            emptyList()
-        }
+        val excerpts =
+            try {
+                evidence.evidence(anchors, limits.evidenceChars)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e is ControlFlowException) throw e
+                warn("Could not read evidence for '$area': ${e.message ?: e.javaClass.simpleName}")
+                emptyList()
+            }
         val allowance = CallAllowance(limits.maxToolCalls, "No project tool calls left for this area; record what you know now.")
-        val runner = ToolChatRunner(complete, recording.recording() + tools.map { LimitedTool(it, allowance) },
-            maxToolRounds = limits.maxToolRounds, maxToolResultChars = limits.toolResultChars, maxContextChars = limits.contextChars,
-            maxHistoryChars = 0, evictionTarget = 0.85, followUp = { recording.followUp() }, maxFollowUps = limits.maxFollowUps,
-            registry = registry?.mapTools { LimitedTool(it, allowance) })
-        val message = DistillPrompts.workerMessage(partition, claims.filter { it.id !in verifyIds }, verify, excerpts,
-            limits.evidenceChars, limits.maxClaimsInPrompt)
+        val runner =
+            ToolChatRunner(
+                complete,
+                recording.recording() + tools.map { LimitedTool(it, allowance) },
+                maxToolRounds = limits.maxToolRounds,
+                maxToolResultChars = limits.toolResultChars,
+                maxContextChars = limits.contextChars,
+                maxHistoryChars = 0,
+                evictionTarget = 0.85,
+                followUp = { recording.followUp() },
+                maxFollowUps = limits.maxFollowUps,
+                registry = registry?.mapTools { LimitedTool(it, allowance) },
+            )
+        val message =
+            DistillPrompts.workerMessage(
+                partition,
+                claims.filter { it.id !in verifyIds },
+                verify,
+                excerpts,
+                limits.evidenceChars,
+                limits.maxClaimsInPrompt,
+            )
         var error: String? = null
         try {
             runner.run(listOf(LlmMessage.system(DistillPrompts.WORKER_SYSTEM), LlmMessage.user(message)))
@@ -247,7 +311,11 @@ class DistillationWorkflow(
             if (e is ControlFlowException) throw e
             LOG.warn("Distillation worker for '$area' failed", e)
             error = e.message ?: e.javaClass.simpleName
-            warn("The worker for '${area.ifEmpty { "(root)" }}' failed ($error); its ${recording.proposals.size} proposals are still organized.")
+            warn(
+                "The worker for '${area.ifEmpty {
+                    "(root)"
+                }}' failed ($error); its ${recording.proposals.size} proposals are still organized.",
+            )
         }
         emit(DistillEvent.PartitionFinished(area, recording.proposals.size, error = error))
         return WorkOutcome(false, recording.proposals)
@@ -260,8 +328,9 @@ class DistillationWorkflow(
         const val PHASE_LIFT = "Lifting"
         const val PHASE_AUDIT = "Auditing"
         const val PHASE_DONE = "Done"
-        const val NO_DECISIONS = "Decisions are not configured. Duplicate detection requires identical normalized text. " +
-            "Contradiction checks, rewrites and confirmations require Decisions."
+        const val NO_DECISIONS =
+            "Decisions are not configured. Duplicate detection requires identical normalized text. " +
+                "Contradiction checks, rewrites and confirmations require Decisions."
     }
 }
 
@@ -270,13 +339,20 @@ internal fun areaDepth(area: String): Int = area.trim('/').let { if (it.isEmpty(
 
 private fun depth(area: String) = areaDepth(area)
 
-private fun inScope(area: String, scope: List<String>): Boolean = scope.any { entry ->
-    val path = entry.trim().trim('/')
-    path.isEmpty() || area == path || area.startsWith("$path/")
-}
+private fun inScope(
+    area: String,
+    scope: List<String>,
+): Boolean =
+    scope.any { entry ->
+        val path = entry.trim().trim('/')
+        path.isEmpty() || area == path || area.startsWith("$path/")
+    }
 
 /** Files of [partition] no claim of [claims] anchors or cites (directly or through a directory anchor). */
-internal fun uncoveredFiles(partition: KnowledgePartition, claims: List<Claim>): List<String> {
+internal fun uncoveredFiles(
+    partition: KnowledgePartition,
+    claims: List<Claim>,
+): List<String> {
     val refs = claims.flatMapTo(HashSet()) { claim -> claim.anchors.map { it.ref } + claim.citations.map { it.path } }
     val dirs = claims.flatMap { claim -> claim.anchors.filter { it.kind == AnchorKind.DIRECTORY }.map { it.ref.trimEnd('/') + "/" } }
     return partition.files.filter { file -> file !in refs && dirs.none { file.startsWith(it) } }
@@ -286,7 +362,10 @@ internal fun uncoveredFiles(partition: KnowledgePartition, claims: List<Claim>):
  * Splits the suspect claims among [partitions] of one area: each goes to the first partition owning one of its anchors
  * or citations, else to the first partition.
  */
-internal fun assignSuspects(partitions: List<KnowledgePartition>, claims: List<Claim>): Map<KnowledgePartition, List<Claim>> {
+internal fun assignSuspects(
+    partitions: List<KnowledgePartition>,
+    claims: List<Claim>,
+): Map<KnowledgePartition, List<Claim>> {
     if (partitions.isEmpty()) return emptyMap()
     return claims.filter { it.status is ClaimStatus.Suspect }.groupBy { claim ->
         val refs = claim.anchors.map { it.ref } + claim.citations.map { it.path }

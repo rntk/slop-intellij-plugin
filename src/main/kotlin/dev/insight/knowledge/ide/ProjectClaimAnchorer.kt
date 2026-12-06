@@ -30,11 +30,18 @@ class ProjectClaimAnchorer(
     private val project: Project,
     private val resolver: AnchorResolver = PsiAnchorResolver(project),
 ) : ClaimAnchorer {
-    private class Cached(val stamp: Long, val directory: String?, val index: ReportProjectIndex)
+    private class Cached(
+        val stamp: Long,
+        val directory: String?,
+        val index: ReportProjectIndex,
+    )
 
     @Volatile private var cached: Cached? = null
 
-    override suspend fun anchors(text: String, docPath: String?): List<Anchor> {
+    override suspend fun anchors(
+        text: String,
+        docPath: String?,
+    ): List<Anchor> {
         if (text.isBlank()) return emptyList()
         val document = docPath?.let(::normalizeProjectPath)?.takeIf { it.isNotEmpty() }
         val index = projectIndex(document?.substringBeforeLast('/', "")?.takeIf { it.isNotEmpty() })
@@ -43,7 +50,14 @@ class ProjectClaimAnchorer(
         val raw = LinkedHashSet<Anchor>()
         for (link in links) {
             when (link.kind) {
-                ReportTargetKind.FILE -> link.candidates.singleOrNull()?.takeIf { it != document }?.let { raw += Anchor(AnchorKind.FILE, it) }
+                ReportTargetKind.FILE ->
+                    link.candidates.singleOrNull()?.takeIf { it != document }?.let {
+                        raw +=
+                            Anchor(
+                                AnchorKind.FILE,
+                                it,
+                            )
+                    }
                 ReportTargetKind.DIRECTORY -> link.candidates.singleOrNull()?.let { raw += Anchor(AnchorKind.DIRECTORY, it) }
                 ReportTargetKind.SYMBOL -> {
                     val mention = link.symbol ?: continue
@@ -53,16 +67,20 @@ class ProjectClaimAnchorer(
             }
             if (raw.size >= MAX_ANCHORS) break
         }
-        return raw.mapNotNull { anchor ->
-            when (val state = resolver.resolve(anchor)) {
-                is AnchorState.Present -> anchor.copy(fingerprint = state.fingerprint)
-                is AnchorState.Moved -> anchor.copy(ref = state.newRef, fingerprint = state.fingerprint)
-                AnchorState.Gone -> null
-            }
-        }.distinctBy { it.kind to it.ref }
+        return raw
+            .mapNotNull { anchor ->
+                when (val state = resolver.resolve(anchor)) {
+                    is AnchorState.Present -> anchor.copy(fingerprint = state.fingerprint)
+                    is AnchorState.Moved -> anchor.copy(ref = state.newRef, fingerprint = state.fingerprint)
+                    AnchorState.Gone -> null
+                }
+            }.distinctBy { it.kind to it.ref }
     }
 
-    private suspend fun symbolRef(mention: SymbolMention, hints: SymbolHints): String? {
+    private suspend fun symbolRef(
+        mention: SymbolMention,
+        hints: SymbolHints,
+    ): String? {
         val candidates = ProjectSymbols.find(project, mention.name)
         val ranked = rankSymbolCandidates(candidates, mention, hints, MAX_AMBIGUOUS + 1)
         val best = ranked.firstOrNull() ?: return null

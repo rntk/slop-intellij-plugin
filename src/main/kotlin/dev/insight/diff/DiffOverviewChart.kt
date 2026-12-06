@@ -1,24 +1,22 @@
 package dev.insight.diff
 
-import dev.insight.ui.AccessibleCanvas
 import com.intellij.ide.ui.UISettings
-import dev.insight.ui.accessibleAs
-import dev.insight.ui.editorCodeFont
 import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.ui.AccessibleCanvas
+import dev.insight.ui.accessibleAs
+import dev.insight.ui.editorCodeFont
 import java.awt.Color
 import java.awt.Cursor
 import java.awt.Dimension
-import java.awt.Font
 import java.awt.Graphics
 import java.awt.Graphics2D
 import java.awt.Rectangle
 import java.awt.RenderingHints
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
-import javax.swing.JComponent
 import kotlin.math.roundToInt
 
 /** Compact word lists fill opposing corners around the line counts, independently of the word cloud. */
@@ -28,7 +26,13 @@ internal class DiffOverviewChart(
     private val chartHeight: Int,
     private val open: (WordChange) -> Unit,
 ) : AccessibleCanvas() {
-    internal data class Placed(val change: WordChange, val added: Boolean, val text: String, val bounds: Rectangle)
+    internal data class Placed(
+        val change: WordChange,
+        val added: Boolean,
+        val text: String,
+        val bounds: Rectangle,
+    )
+
     private val wordFont = editorCodeFont(size = JBUI.scale(10).toFloat(), fallbackSize = JBUI.scale(10))
     private val lineChart = DiffLineChart(changes.lines)
     private val placed by lazy { place(false) + place(true) }
@@ -40,36 +44,56 @@ internal class DiffOverviewChart(
         }
 
     init {
-        accessibleAs("Diff overview chart", "${changes.lines.deleted} deleted and ${changes.lines.added} added lines; most frequent changed words around them")
+        accessibleAs(
+            "Diff overview chart",
+            "${changes.lines.deleted} deleted and ${changes.lines.added} added lines; most frequent changed words around them",
+        )
         preferredSize = Dimension(chartWidth, chartHeight)
         toolTipText = ""
-        addMouseListener(object : MouseAdapter() {
-            override fun mouseClicked(e: MouseEvent) { if (e.button == MouseEvent.BUTTON1) at(e)?.let { open(it.change) } }
-        })
-        addMouseMotionListener(object : MouseAdapter() {
-            override fun mouseMoved(e: MouseEvent) {
-                cursor = if (at(e) == null) Cursor.getDefaultCursor() else Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-            }
-        })
+        addMouseListener(
+            object : MouseAdapter() {
+                override fun mouseClicked(e: MouseEvent) {
+                    if (e.button == MouseEvent.BUTTON1) at(e)?.let { open(it.change) }
+                }
+            },
+        )
+        addMouseMotionListener(
+            object : MouseAdapter() {
+                override fun mouseMoved(e: MouseEvent) {
+                    cursor = if (at(e) == null) Cursor.getDefaultCursor() else Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+                }
+            },
+        )
     }
 
     internal fun placedWords(): List<Placed> = placed
+
     private fun at(event: MouseEvent) = placed.firstOrNull { it.bounds.contains(event.point) }
 
-    override fun getToolTipText(event: MouseEvent): String? = at(event)?.let {
-        val change = it.change
-        "<html><b>${escape(change.word)}</b> · −${change.removed} removed · +${change.added} added<br>" +
-            change.paths.sorted().take(10).joinToString("<br>") { escape(it) } +
-            (if (change.paths.size > 10) "<br>… ${change.paths.size - 10} more" else "") + "</html>"
-    } ?: if (lineChartBounds.contains(event.point))
-        "Deleted lines: ${changes.lines.deleted} · Added lines: ${changes.lines.added} in this scope" else null
+    override fun getToolTipText(event: MouseEvent): String? =
+        at(event)?.let {
+            val change = it.change
+            "<html><b>${escape(change.word)}</b> · −${change.removed} removed · +${change.added} added<br>" +
+                change.paths
+                    .sorted()
+                    .take(10)
+                    .joinToString("<br>") { escape(it) } +
+                (if (change.paths.size > 10) "<br>… ${change.paths.size - 10} more" else "") + "</html>"
+        } ?: if (lineChartBounds.contains(event.point)) {
+            "Deleted lines: ${changes.lines.deleted} · Added lines: ${changes.lines.added} in this scope"
+        } else {
+            null
+        }
 
     /** Long words come first at each corner; shorter words fill the remaining room along each row. */
     private fun place(added: Boolean): List<Placed> {
-        val pending = changes.words.filter { if (added) it.added > 0 else it.removed > 0 }
-            .sortedWith(compareByDescending<WordChange> { it.word.codePointCount(0, it.word.length) }
-                .thenBy { it.word })
-            .toMutableList()
+        val pending =
+            changes.words
+                .filter { if (added) it.added > 0 else it.removed > 0 }
+                .sortedWith(
+                    compareByDescending<WordChange> { it.word.codePointCount(0, it.word.length) }
+                        .thenBy { it.word },
+                ).toMutableList()
         val metrics = getFontMetrics(wordFont)
         val gap = JBUI.scale(8)
         val margin = JBUI.scale(6)
@@ -128,12 +152,15 @@ internal class DiffOverviewChart(
             val omitted = candidates - placed.size
             val caption = "Longest words first from each corner" + if (omitted > 0) " · $omitted entries do not fit" else ""
             g2.drawString(caption, (chartWidth - g2.fontMetrics.stringWidth(caption)) / 2, chartHeight - margin)
-        } finally { g2.dispose() }
+        } finally {
+            g2.dispose()
+        }
     }
 
     private companion object {
         val REMOVED = JBColor(Color(0xC0392B), Color(0xE8836E))
         val ADDED = JBColor(Color(0x1E8449), Color(0x6FCF97))
+
         fun escape(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     }
 }

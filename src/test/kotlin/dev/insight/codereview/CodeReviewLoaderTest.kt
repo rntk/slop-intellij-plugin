@@ -15,6 +15,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
+@Suppress("ktlint:standard:function-naming")
 class CodeReviewLoaderTest : BasePlatformTestCase() {
     fun testSnapshotCapturesAndReusesSymbolCounts() {
         myFixture.addFileToProject("scope/a.kt", "const val LIMIT = 1\nfun work() = LIMIT\n")
@@ -50,9 +51,14 @@ class CodeReviewLoaderTest : BasePlatformTestCase() {
         assertEquals("scope", scope.path)
         val snapshot = load(scope)
         assertEquals(listOf("scope/Big.kt", "scope/a.kt", "scope/inner/b.txt"), snapshot.files.map { it.path })
-        assertEquals(setOf(SkippedFile("scope/app.min.js", SkipReason.GENERATED), SkippedFile("scope/logo.png", SkipReason.BINARY),
-            SkippedFile("scope/min.txt", SkipReason.MINIFIED)),
-            snapshot.skipped.toSet())
+        assertEquals(
+            setOf(
+                SkippedFile("scope/app.min.js", SkipReason.GENERATED),
+                SkippedFile("scope/logo.png", SkipReason.BINARY),
+                SkippedFile("scope/min.txt", SkipReason.MINIFIED),
+            ),
+            snapshot.skipped.toSet(),
+        )
         assertFalse(snapshot.truncated)
 
         val small = snapshot.byPath.getValue("scope/a.kt")
@@ -64,8 +70,18 @@ class CodeReviewLoaderTest : BasePlatformTestCase() {
 
         val big = snapshot.byPath.getValue("scope/Big.kt")
         assertTrue(big.chunks.size >= 3)
-        assertEquals(1, big.chunks.first().lines.first)
-        assertEquals(big.lineCount, big.chunks.last().lines.last)
+        assertEquals(
+            1,
+            big.chunks
+                .first()
+                .lines.first,
+        )
+        assertEquals(
+            big.lineCount,
+            big.chunks
+                .last()
+                .lines.last,
+        )
         assertEquals(listOf("${String.format(java.util.Locale.US, "%,d", big.lineCount)} lines", "${big.chunks.size} parts"), big.facts)
         assertEquals(1, snapshot.chunkedFiles)
         assertEquals(big.chunks.size, snapshot.partCount)
@@ -146,22 +162,31 @@ class CodeReviewLoaderTest : BasePlatformTestCase() {
     }
 
     fun `test an entry file loads the project files it depends on, transitively`() {
-        myFixture.addFileToProject("app/Main.java",
-            "package app;\nimport app.util.Helper;\npublic class Main { void run() { Helper.help(); } }\n")
-        myFixture.addFileToProject("app/util/Helper.java",
-            "package app.util;\npublic class Helper { public static void help() { new Model(); } }\n")
+        myFixture.addFileToProject(
+            "app/Main.java",
+            "package app;\nimport app.util.Helper;\npublic class Main { void run() { Helper.help(); } }\n",
+        )
+        myFixture.addFileToProject(
+            "app/util/Helper.java",
+            "package app.util;\npublic class Helper { public static void help() { new Model(); } }\n",
+        )
         myFixture.addFileToProject("app/util/Model.java", "package app.util;\nclass Model extends Base {}\n")
         myFixture.addFileToProject("app/base/Base.java", "package app.base;\npublic class Base {}\n")
         myFixture.addFileToProject("app/util/Base.java", "package app.util;\nclass Base {}\n")
-        myFixture.addFileToProject("app/other/Unrelated.java", "package app.other;\npublic class Unrelated { void u() { app.Main m = null; } }\n")
+        myFixture.addFileToProject(
+            "app/other/Unrelated.java",
+            "package app.other;\npublic class Unrelated { void u() { app.Main m = null; } }\n",
+        )
 
         val scope = scope("app/Main.java")
         assertTrue(scope.entry)
         assertEquals("app/Main.java and its dependencies", scope.displayName)
         val snapshot = load(scope)
         // Imports, static calls, constructor calls in the same package and inheritance; nothing that only uses the entry.
-        assertEquals(listOf("app/Main.java", "app/util/Base.java", "app/util/Helper.java", "app/util/Model.java"),
-            snapshot.files.map { it.path })
+        assertEquals(
+            listOf("app/Main.java", "app/util/Base.java", "app/util/Helper.java", "app/util/Model.java"),
+            snapshot.files.map { it.path },
+        )
         assertEquals("app", snapshot.baseFolder)
         assertFalse(snapshot.truncated)
 
@@ -204,8 +229,10 @@ class CodeReviewLoaderTest : BasePlatformTestCase() {
         assertTrue(codeStatusText(snapshot).endsWith("· 3 excluded"))
         assertTrue("excluded_patterns" in codeOverview(snapshot, null, emptyList(), emptyList(), emptyList(), null))
 
-        assertEquals(listOf("ex/legacy/deep/older.kt", "ex/legacy/old.kt", "ex/test/t.kt", "ex/web/d.ts"),
-            load(scope("ex").copy(excludes = listOf("*.js", "src"))).files.map { it.path })
+        assertEquals(
+            listOf("ex/legacy/deep/older.kt", "ex/legacy/old.kt", "ex/test/t.kt", "ex/web/d.ts"),
+            load(scope("ex").copy(excludes = listOf("*.js", "src"))).files.map { it.path },
+        )
         // The chosen folder itself is never excluded.
         assertEquals(listOf("ex/test/t.kt"), load(scope("ex/test").copy(excludes = listOf("test/"))).files.map { it.path })
     }
@@ -248,22 +275,34 @@ class CodeReviewLoaderTest : BasePlatformTestCase() {
         }
     }
 
-    private fun bigText(): String = (1..80).joinToString("\n") { i ->
-        "/** Handles kind $i. */\nclass Handler$i {\n" +
-            (1..8).joinToString("") { "    fun step$it(value: Int): Int = value * $i + $it // keeps the body long enough\n" } + "}\n"
-    }
+    private fun bigText(): String =
+        (1..80).joinToString("\n") { i ->
+            "/** Handles kind $i. */\nclass Handler$i {\n" +
+                (1..8).joinToString("") { "    fun step$it(value: Int): Int = value * $i + $it // keeps the body long enough\n" } + "}\n"
+        }
 
-    private fun load(scope: CodeScope, previous: CodeSnapshot? = null, limits: CodeLimits = CodeLimits()): CodeSnapshot {
+    private fun load(
+        scope: CodeScope,
+        previous: CodeSnapshot? = null,
+        limits: CodeLimits = CodeLimits(),
+    ): CodeSnapshot {
         val coroutines = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
         var result: CodeSnapshot? = null
         var failure: Throwable? = null
-        val job = coroutines.launch {
-            try { result = CodeReviewLoader(project).load(scope, previous, limits) } catch (e: Throwable) { failure = e }
-        }
+        val job =
+            coroutines.launch {
+                try {
+                    result = CodeReviewLoader(project).load(scope, previous, limits)
+                } catch (e: Throwable) {
+                    failure = e
+                }
+            }
         try {
             PlatformTestUtil.waitWithEventsDispatching("Loading should finish", { job.isCompleted }, 20)
             failure?.let { throw it }
             return result!!
-        } finally { coroutines.cancel() }
+        } finally {
+            coroutines.cancel()
+        }
     }
 }

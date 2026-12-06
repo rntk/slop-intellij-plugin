@@ -28,7 +28,11 @@ internal data class SummariesCard(
 }
 
 /** An action scoped to the original summaries of one review entry. */
-internal class SummaryEntryFill(val pending: Boolean, val enabled: Boolean, val run: () -> Unit) {
+internal class SummaryEntryFill(
+    val pending: Boolean,
+    val enabled: Boolean,
+    val run: () -> Unit,
+) {
     val label get() = if (pending) "Summarizing…" else "Summarize"
 }
 
@@ -53,7 +57,10 @@ internal fun Font.forSummaryText(): Font = deriveFont(size2D * 1.15f)
 internal fun Font.forReviewName(): Font = deriveFont(size2D * 1.2f)
 
 /** How far summarizing has come, available in the view's metadata. */
-internal fun summariesStatus(card: SummariesCard, noFiles: String = ReviewVocabulary.DIFF.noFiles): String {
+internal fun summariesStatus(
+    card: SummariesCard,
+    noFiles: String = ReviewVocabulary.DIFF.noFiles,
+): String {
     val summaries = card.summaries
     val count = summaries.count
     val total = summaries.total
@@ -61,7 +68,8 @@ internal fun summariesStatus(card: SummariesCard, noFiles: String = ReviewVocabu
     val fileCount = "$files file${if (files == 1) "" else "s"}"
     return when {
         total == 0 -> noFiles
-        (card.running || card.summarySnapshot.pendingIds.isNotEmpty()) && !summaries.complete -> "Summarizing… $count of $total summaries · $fileCount"
+        (card.running || card.summarySnapshot.pendingIds.isNotEmpty()) && !summaries.complete ->
+            "Summarizing… $count of $total summaries · $fileCount"
         summaries.complete -> "$total summaries · $fileCount"
         else -> "$count of $total summarized · $fileCount"
     }
@@ -120,72 +128,131 @@ internal class ChangeSummaryActions(
      * does; see [installSummaryTextLinks]. Needs a [contextProject]. Call before [installEntryMenu] so the link menu holds the
      * entry's items.
      */
-    fun installTextLinks(area: JTextComponent, node: SummaryNode, text: String) {
+    fun installTextLinks(
+        area: JTextComponent,
+        node: SummaryNode,
+        text: String,
+    ) {
         val project = contextProject ?: return
         val scope = linkScope
         val diff = linkDiff
-        val wall: ((List<ReviewSource>, String) -> Unit)? = openOnWall?.let { open -> { files, _ -> open(node.copy(files = files.map { it.path })) } }
-        val navigator = summaryTextNavigator(project, node.file?.path, node.files, scope, diff) { link, path, absolutePath ->
-            captureReportLinkContextPick(project, link.kind, path, link.lines, contextSources, summaryTree, reviewDestinations(),
-                contextSummaryActions, wall, openOnCanvas, absolutePath)
-        }
-        installSummaryTextLinks(area, text, project, SummaryTextLinkContext(navigator, reviewDestinations, contextSources, wall) { path, _ ->
-            val target = matchingReviewSource(contextSources, path, null)?.let { summaryTree?.scopeNode(it.path, SummaryKind.FILE) }
-            if (!diff || target == null) emptyList() else listOf(JMenuItem("Open diff").apply {
-                name = "summary-link-action:OpenDiff"
-                toolTipText = "Open the diff of ${target.path} in this review"
-                addActionListener { openNode(target) }
-            })
-        })
+        val wall: (
+            (
+                List<ReviewSource>,
+                String,
+            ) -> Unit
+        )? = openOnWall?.let { open -> { files, _ -> open(node.copy(files = files.map { it.path })) } }
+        val navigator =
+            summaryTextNavigator(project, node.file?.path, node.files, scope, diff) { link, path, absolutePath ->
+                captureReportLinkContextPick(
+                    project,
+                    link.kind,
+                    path,
+                    link.lines,
+                    contextSources,
+                    summaryTree,
+                    reviewDestinations(),
+                    contextSummaryActions,
+                    wall,
+                    openOnCanvas,
+                    absolutePath,
+                )
+            }
+        installSummaryTextLinks(
+            area,
+            text,
+            project,
+            SummaryTextLinkContext(navigator, reviewDestinations, contextSources, wall) { path, _ ->
+                val target = matchingReviewSource(contextSources, path, null)?.let { summaryTree?.scopeNode(it.path, SummaryKind.FILE) }
+                if (!diff || target == null) {
+                    emptyList()
+                } else {
+                    listOf(
+                        JMenuItem("Open diff").apply {
+                            name = "summary-link-action:OpenDiff"
+                            toolTipText = "Open the diff of ${target.path} in this review"
+                            addActionListener { openNode(target) }
+                        },
+                    )
+                }
+            },
+        )
     }
 
-    fun addEntryItems(menu: JPopupMenu, node: SummaryNode) {
-        addSummaryContextItem(menu, contextProject, node, contextSources, openOnCanvas,
-            openOnWall?.let { open -> { files, _ -> open(node.copy(files = files.map { it.path })) } }, reviewDestinations(),
-            summaryActions = contextSummaryActions)
+    fun addEntryItems(
+        menu: JPopupMenu,
+        node: SummaryNode,
+    ) {
+        addSummaryContextItem(
+            menu,
+            contextProject,
+            node,
+            contextSources,
+            openOnCanvas,
+            openOnWall?.let { open -> { files, _ -> open(node.copy(files = files.map { it.path })) } },
+            reviewDestinations(),
+            summaryActions = contextSummaryActions,
+        )
         fillEntry(node)?.let { fill ->
-            menu.add(JMenuItem(fill.label).apply {
-                name = "summary-action:Summarize"
-                isEnabled = fill.enabled
-                addActionListener { fill.run() }
-            })
+            menu.add(
+                JMenuItem(fill.label).apply {
+                    name = "summary-action:Summarize"
+                    isEnabled = fill.enabled
+                    addActionListener { fill.run() }
+                },
+            )
         }
         wallAction(node)?.let { open ->
-            menu.add(JMenuItem(openOnWallLabel).apply {
-                name = "summary-action:$openOnWallLabel"
-                toolTipText = openOnWallTooltip
-                addActionListener { open() }
-            })
+            menu.add(
+                JMenuItem(openOnWallLabel).apply {
+                    name = "summary-action:$openOnWallLabel"
+                    toolTipText = openOnWallTooltip
+                    addActionListener { open() }
+                },
+            )
         }
-        if (toChat != null && node.files.isNotEmpty()) menu.add(JMenuItem("To Chat").apply {
-            name = "summary-action:To Chat"
-            toolTipText = "Chat about this entry in a new tab, with its summaries and evidence in context"
-            addActionListener { toChat(node) }
-        })
+        if (toChat != null && node.files.isNotEmpty()) {
+            menu.add(
+                JMenuItem("To Chat").apply {
+                    name = "summary-action:To Chat"
+                    toolTipText = "Chat about this entry in a new tab, with its summaries and evidence in context"
+                    addActionListener { toChat(node) }
+                },
+            )
+        }
         val run = resummarize ?: return
         if (node.files.isEmpty() || node.isTopicBranch) return
         for ((label, recursive) in listOf("Resummarize" to false, "Resummarize all" to true)) {
             if (recursive && node.children.isEmpty()) continue
-            menu.add(JMenuItem(label).apply {
-                name = "summary-action:$label"
-                isEnabled = resummaryEnabled
-                addActionListener { run(node, recursive) }
-            })
+            menu.add(
+                JMenuItem(label).apply {
+                    name = "summary-action:$label"
+                    isEnabled = resummaryEnabled
+                    addActionListener { run(node, recursive) }
+                },
+            )
         }
     }
 
-    fun installEntryMenu(component: JComponent, node: SummaryNode) {
+    fun installEntryMenu(
+        component: JComponent,
+        node: SummaryNode,
+    ) {
         if (resummarize == null && toChat == null && wallAction(node) == null && contextProject == null && fillEntry(node) == null) return
         installSummaryEntryMenu(component) { JPopupMenu().also { addEntryItems(it, node) } }
     }
 
-    fun fillLink(node: SummaryNode, font: Font): ActionLink? = fillEntry(node)?.let { fill ->
-        ActionLink(fill.label) { fill.run() }.apply {
-            name = "summarize-entry:${node.identity}"
-            this.font = font
-            isEnabled = fill.enabled
+    fun fillLink(
+        node: SummaryNode,
+        font: Font,
+    ): ActionLink? =
+        fillEntry(node)?.let { fill ->
+            ActionLink(fill.label) { fill.run() }.apply {
+                name = "summarize-entry:${node.identity}"
+                this.font = font
+                isEnabled = fill.enabled
+            }
         }
-    }
 
     fun wholeFileAction(node: SummaryNode): (() -> Unit)? {
         val file = (node.file as? PatchSource)?.takeIf { it.fullFileText != null } ?: return null
@@ -193,8 +260,19 @@ internal class ChangeSummaryActions(
     }
 
     fun directoryAction(node: SummaryNode): (() -> Unit)? =
-        if (node.file == null && node.files.isNotEmpty() && node.kind in setOf(SummaryKind.ROOT, SummaryKind.DIRECTORY, SummaryKind.GROUP))
-            openDirectory?.let { open -> { open(node) } } else null
+        if (node.file == null &&
+            node.files.isNotEmpty() &&
+            node.kind in
+            setOf(
+                SummaryKind.ROOT,
+                SummaryKind.DIRECTORY,
+                SummaryKind.GROUP,
+            )
+        ) {
+            openDirectory?.let { open -> { open(node) } }
+        } else {
+            null
+        }
 
     /** Open the several files of a root, directory, group or topic on the wall; a single file or part has its own view. */
     fun wallAction(node: SummaryNode): (() -> Unit)? =
@@ -203,13 +281,11 @@ internal class ChangeSummaryActions(
     fun explainAction(node: SummaryNode): (() -> Unit)? =
         if (node.files.isEmpty() || node.isTopicBranch) null else explain?.let { explain -> { explain(node) } }
 
-    fun inspectAction(node: SummaryNode): (() -> Unit)? =
-        if (node.files.isEmpty()) null else inspect?.let { inspect -> { inspect(node) } }
+    fun inspectAction(node: SummaryNode): (() -> Unit)? = if (node.files.isEmpty()) null else inspect?.let { inspect -> { inspect(node) } }
 
     fun openOnCanvasAction(node: SummaryNode): (() -> Unit)? =
         if (node.kind != SummaryKind.FILE) null else openOnCanvas?.let { open -> { open(node) } }
 }
 
 /** What the wall calls the entries of [node]: the root, a group or topic by its label, a directory by its path. */
-internal fun wallTitle(node: SummaryNode): String =
-    if (node.kind == SummaryKind.DIRECTORY) node.path.ifEmpty { node.label } else node.label
+internal fun wallTitle(node: SummaryNode): String = if (node.kind == SummaryKind.DIRECTORY) node.path.ifEmpty { node.label } else node.label

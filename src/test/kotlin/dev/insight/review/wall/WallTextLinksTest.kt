@@ -15,15 +15,23 @@ import org.junit.Test
 import java.awt.Point
 
 class WallTextLinksTest {
-    private fun diffBlock(path: String, vararg lines: WallLine, more: List<WallLine> = emptyList()) =
-        WallBlock(path, path, "", lines.toList(), more.size, more)
+    private fun diffBlock(
+        path: String,
+        vararg lines: WallLine,
+        more: List<WallLine> = emptyList(),
+    ) = WallBlock(path, path, "", lines.toList(), more.size, more)
 
     @Test
     fun `declaration sites list a file's declarations on its card, current at the most likely`() {
-        fun cand(line: Int, column: Int = 1, owner: String) = SymbolCandidate("run", SymbolKind.FUNCTION, owner, "src/A.kt", "/src/A.kt", line, column)
+        fun cand(
+            line: Int,
+            column: Int = 1,
+            owner: String,
+        ) = SymbolCandidate("run", SymbolKind.FUNCTION, owner, "src/A.kt", "/src/A.kt", line, column)
         val late = cand(30, owner = "Late")
-        val file = symbolCandidateFiles(listOf(late, cand(4, owner = "Early"), cand(4, column = 20, owner = "Early")))
-            .single()
+        val file =
+            symbolCandidateFiles(listOf(late, cand(4, owner = "Early"), cand(4, column = 20, owner = "Early")))
+                .single()
         val sites = wallDeclarationSites("src/A.kt", "run", file)
         assertEquals("src/A.kt", sites.path)
         assertEquals("Declarations of run (3)", sites.title)
@@ -36,126 +44,136 @@ class WallTextLinksTest {
     fun `wallLinkSitesBounds places top-right, avoids overlapping chats, handles short cards, and hides when blocked`() {
         val visible = WallRect(0, 0, 1000, 800)
         // Unobstructed card: top-right under header.
-        val clear = wallLinkSitesBounds(
-            card = WallRect(20, 20, 600, 400),
-            headerHeight = 28,
-            visible = visible,
-            surfaceWidth = 1200,
-            surfaceHeight = 900,
-            preferredWidth = 220,
-            preferredHeight = 90,
-            skim = false,
-            obstacles = emptyList(),
-            margin = 8,
-            maxWidth = 360,
-            maxHeight = 220,
-            minWidth = 140,
-            minHeight = 36,
-        )!!
+        val clear =
+            wallLinkSitesBounds(
+                card = WallRect(20, 20, 600, 400),
+                headerHeight = 28,
+                visible = visible,
+                surfaceWidth = 1200,
+                surfaceHeight = 900,
+                preferredWidth = 220,
+                preferredHeight = 90,
+                skim = false,
+                obstacles = emptyList(),
+                margin = 8,
+                maxWidth = 360,
+                maxHeight = 220,
+                minWidth = 140,
+                minHeight = 36,
+            )!!
         assertEquals(WallRect(392, 56, 220, 90), clear)
 
         // Overlapping canvas chat in skim mode shifts panel left with margin and zero intersection.
         val canvasChat = WallRect(590, 8, 400, 420)
-        val shifted = wallLinkSitesBounds(
-            card = WallRect(20, 20, 960, 600),
-            headerHeight = 28,
-            visible = visible,
-            surfaceWidth = 1000,
-            surfaceHeight = 900,
-            preferredWidth = 220,
-            preferredHeight = 90,
-            skim = true,
-            obstacles = listOf(canvasChat),
-            margin = 8,
-            maxWidth = 360,
-            maxHeight = 220,
-            minWidth = 140,
-            minHeight = 36,
-        )!!
+        val shifted =
+            wallLinkSitesBounds(
+                card = WallRect(20, 20, 960, 600),
+                headerHeight = 28,
+                visible = visible,
+                surfaceWidth = 1000,
+                surfaceHeight = 900,
+                preferredWidth = 220,
+                preferredHeight = 90,
+                skim = true,
+                obstacles = listOf(canvasChat),
+                margin = 8,
+                maxWidth = 360,
+                maxHeight = 220,
+                minWidth = 140,
+                minHeight = 36,
+            )!!
         assertEquals(WallRect(362, 56, 220, 90), shifted)
         assertFalse(shifted.x + shifted.width > canvasChat.x)
 
         // Short card (body height < minHeight) falls back below the card when wide enough.
         val shortCard = WallRect(20, 40, 400, 56) // header 28 + margins 16 -> body height 12 < 36
-        val belowShort = wallLinkSitesBounds(
-            card = shortCard,
-            headerHeight = 28,
-            visible = visible,
-            surfaceWidth = 1000,
-            surfaceHeight = 900,
-            preferredWidth = 220,
-            preferredHeight = 80,
-            skim = false,
-            obstacles = emptyList(),
-            margin = 8,
-            maxWidth = 360,
-            maxHeight = 220,
-            minWidth = 140,
-            minHeight = 36,
-        )!!
+        val belowShort =
+            wallLinkSitesBounds(
+                card = shortCard,
+                headerHeight = 28,
+                visible = visible,
+                surfaceWidth = 1000,
+                surfaceHeight = 900,
+                preferredWidth = 220,
+                preferredHeight = 80,
+                skim = false,
+                obstacles = emptyList(),
+                margin = 8,
+                maxWidth = 360,
+                maxHeight = 220,
+                minWidth = 140,
+                minHeight = 36,
+            )!!
         assertEquals(WallRect(192, 104, 220, 80), belowShort)
 
         // Narrow card or fully blocked card returns null.
-        assertNull(wallLinkSitesBounds(
-            card = WallRect(20, 20, 120, 400),
-            headerHeight = 28,
-            visible = visible,
-            surfaceWidth = 1000,
-            surfaceHeight = 900,
-            preferredWidth = 220,
-            preferredHeight = 90,
-            skim = false,
-            obstacles = emptyList(),
-            margin = 8,
-            maxWidth = 360,
-            maxHeight = 220,
-            minWidth = 140,
-            minHeight = 36,
-        ))
-        assertNull(wallLinkSitesBounds(
-            card = WallRect(20, 20, 500, 300),
-            headerHeight = 28,
-            visible = visible,
-            surfaceWidth = 1000,
-            surfaceHeight = 900,
-            preferredWidth = 220,
-            preferredHeight = 90,
-            skim = true,
-            obstacles = listOf(WallRect(0, 0, 1000, 400)),
-            margin = 8,
-            maxWidth = 360,
-            maxHeight = 220,
-            minWidth = 140,
-            minHeight = 36,
-        ))
+        assertNull(
+            wallLinkSitesBounds(
+                card = WallRect(20, 20, 120, 400),
+                headerHeight = 28,
+                visible = visible,
+                surfaceWidth = 1000,
+                surfaceHeight = 900,
+                preferredWidth = 220,
+                preferredHeight = 90,
+                skim = false,
+                obstacles = emptyList(),
+                margin = 8,
+                maxWidth = 360,
+                maxHeight = 220,
+                minWidth = 140,
+                minHeight = 36,
+            ),
+        )
+        assertNull(
+            wallLinkSitesBounds(
+                card = WallRect(20, 20, 500, 300),
+                headerHeight = 28,
+                visible = visible,
+                surfaceWidth = 1000,
+                surfaceHeight = 900,
+                preferredWidth = 220,
+                preferredHeight = 90,
+                skim = true,
+                obstacles = listOf(WallRect(0, 0, 1000, 400)),
+                margin = 8,
+                maxWidth = 360,
+                maxHeight = 220,
+                minWidth = 140,
+                minHeight = 36,
+            ),
+        )
         // Do not place below an obstacle when that space sits off the bottom of the viewport.
-        assertNull(wallLinkSitesBounds(
-            card = WallRect(16, 100, 460, 600),
-            headerHeight = 28,
-            visible = WallRect(0, 172, 500, 400),
-            surfaceWidth = 500,
-            surfaceHeight = 720,
-            preferredWidth = 220,
-            preferredHeight = 90,
-            skim = true,
-            obstacles = listOf(WallRect(92, 180, 400, 384)),
-            margin = 8,
-            maxWidth = 360,
-            maxHeight = 220,
-            minWidth = 140,
-            minHeight = 36,
-        ))
+        assertNull(
+            wallLinkSitesBounds(
+                card = WallRect(16, 100, 460, 600),
+                headerHeight = 28,
+                visible = WallRect(0, 172, 500, 400),
+                surfaceWidth = 500,
+                surfaceHeight = 720,
+                preferredWidth = 220,
+                preferredHeight = 90,
+                skim = true,
+                obstacles = listOf(WallRect(92, 180, 400, 384)),
+                margin = 8,
+                maxWidth = 360,
+                maxHeight = 220,
+                minWidth = 140,
+                minHeight = 36,
+            ),
+        )
     }
 
     @Test
     fun `wallTargetRow prefers exact new lines, then old lines, then nearest row`() {
-        val lines = listOf(
-            WallLine(WallLine.Kind.HUNK, "@@ -10,3 +20,3 @@"),
-            WallLine(WallLine.Kind.REMOVED, "-oldA", old = 10),
-            WallLine(WallLine.Kind.CONTEXT, " same", old = 11, new = 20),
-            WallLine(WallLine.Kind.ADDED, "+newB", new = 21),
-            WallLine(WallLine.Kind.ADDED, "+newC", new = 22),
-        )
+        val lines =
+            listOf(
+                WallLine(WallLine.Kind.HUNK, "@@ -10,3 +20,3 @@"),
+                WallLine(WallLine.Kind.REMOVED, "-oldA", old = 10),
+                WallLine(WallLine.Kind.CONTEXT, " same", old = 11, new = 20),
+                WallLine(WallLine.Kind.ADDED, "+newB", new = 21),
+                WallLine(WallLine.Kind.ADDED, "+newC", new = 22),
+            )
         val newHit = wallTargetRow(lines, 21..22)!!
         assertEquals(3, newHit.rowIndex)
         assertTrue(newHit.exact)
@@ -177,10 +195,11 @@ class WallTextLinksTest {
 
     @Test
     fun `wallTextMove matches exact, normalized, and renamed paths or requests adding`() {
-        val blocks = listOf(
-            diffBlock("src/NewName.kt", WallLine.source(1, "a"), WallLine.source(2, "b")),
-            diffBlock("src/Other.kt", WallLine.source(5, "c")),
-        )
+        val blocks =
+            listOf(
+                diffBlock("src/NewName.kt", WallLine.source(1, "a"), WallLine.source(2, "b")),
+                diffBlock("src/Other.kt", WallLine.source(5, "c")),
+            )
         val exact = wallTextMove("src/NewName.kt", 2..2, blocks) as WallTextMove.Scroll
         assertEquals("src/NewName.kt", exact.path)
         assertEquals(1, exact.row?.rowIndex)
@@ -218,11 +237,15 @@ class WallTextLinksTest {
 
     @Test
     fun `wallPreferredSymbol picks unique wall match while respecting explicit file hints and ambiguity`() {
-        fun cand(path: String, line: Int) = SymbolCandidate("run", SymbolKind.FUNCTION, null, path, "/$path", line)
-        val blocks = listOf(
-            diffBlock("src/A.kt", WallLine.source(10, "fun run()")),
-            diffBlock("src/B.kt", WallLine.source(30, "fun run()"), WallLine.source(35, "fun run(x: Int)")),
-        )
+        fun cand(
+            path: String,
+            line: Int,
+        ) = SymbolCandidate("run", SymbolKind.FUNCTION, null, path, "/$path", line)
+        val blocks =
+            listOf(
+                diffBlock("src/A.kt", WallLine.source(10, "fun run()")),
+                diffBlock("src/B.kt", WallLine.source(30, "fun run()"), WallLine.source(35, "fun run(x: Int)")),
+            )
         // Unique exact hit on source card wins over other wall card.
         val cA = cand("src/A.kt", 10)
         val cB = cand("src/B.kt", 30)
@@ -239,7 +262,9 @@ class WallTextLinksTest {
         val cOutside = cand("src/Helper.kt", 5)
         assertEquals(cOutside, wallPreferredSymbol(listOf(cOutside, cA), "src/A.kt", blocks, listOf("src/Helper.kt")))
         assertNull(wallPreferredSymbol(listOf(cA, cB), "src/A.kt", blocks, listOf("src/Helper.kt")))
-        assertNull(wallPreferredSymbol(listOf(cand("src/Helper.kt", 5), cand("src/Helper.kt", 15)), "src/A.kt", blocks, listOf("src/Helper.kt")))
+        assertNull(
+            wallPreferredSymbol(listOf(cand("src/Helper.kt", 5), cand("src/Helper.kt", 15)), "src/A.kt", blocks, listOf("src/Helper.kt")),
+        )
 
         // Declarations all off the wall defer to chooser.
         assertNull(wallPreferredSymbol(listOf(cand("src/X.kt", 1), cand("src/Y.kt", 2)), "src/A.kt", blocks))
@@ -288,22 +313,38 @@ class WallTextLinksTest {
         val wall = setOf("src/OnWall.kt")
         val scope = setOf("src/OnWall.kt", "src/InScope.kt")
 
-        val onWallTip = wallLinkTooltip(ReportLink(0, "OnWall.kt:L5", ReportTargetKind.FILE, listOf("src/OnWall.kt"), 5..5), wall, scope, isDiffWall = true)
+        val onWallTip =
+            wallLinkTooltip(
+                ReportLink(0, "OnWall.kt:L5", ReportTargetKind.FILE, listOf("src/OnWall.kt"), 5..5),
+                wall,
+                scope,
+                isDiffWall = true,
+            )
         assertTrue(onWallTip, "on wall · Click to scroll" in onWallTip)
 
-        val inDiffTip = wallLinkTooltip(ReportLink(1, "InScope.kt", ReportTargetKind.FILE, listOf("src/InScope.kt")), wall, scope, isDiffWall = true)
+        val inDiffTip =
+            wallLinkTooltip(ReportLink(1, "InScope.kt", ReportTargetKind.FILE, listOf("src/InScope.kt")), wall, scope, isDiffWall = true)
         assertTrue(inDiffTip, "in diff · Click to add card" in inDiffTip)
 
-        val inCodeScopeTip = wallLinkTooltip(ReportLink(2, "InScope.kt", ReportTargetKind.FILE, listOf("src/InScope.kt")), wall, scope, isDiffWall = false)
+        val inCodeScopeTip =
+            wallLinkTooltip(ReportLink(2, "InScope.kt", ReportTargetKind.FILE, listOf("src/InScope.kt")), wall, scope, isDiffWall = false)
         assertTrue(inCodeScopeTip, "in scope · Click to add card" in inCodeScopeTip)
 
-        val externalTip = wallLinkTooltip(ReportLink(3, "Ext.kt", ReportTargetKind.FILE, listOf("src/Ext.kt")), wall, scope, isDiffWall = true)
+        val externalTip =
+            wallLinkTooltip(ReportLink(3, "Ext.kt", ReportTargetKind.FILE, listOf("src/Ext.kt")), wall, scope, isDiffWall = true)
         assertTrue(externalTip, "Click to add card" in externalTip)
 
-        val ambigTip = wallLinkTooltip(ReportLink(4, "X.kt", ReportTargetKind.FILE, listOf("a/X.kt", "b/X.kt")), wall, scope, isDiffWall = true)
+        val ambigTip =
+            wallLinkTooltip(ReportLink(4, "X.kt", ReportTargetKind.FILE, listOf("a/X.kt", "b/X.kt")), wall, scope, isDiffWall = true)
         assertTrue(ambigTip, "Matches 2 files" in ambigTip)
 
-        val symTip = wallLinkTooltip(ReportLink(5, "foo()", ReportTargetKind.SYMBOL, symbol = SymbolMention(0, 5, "foo", call = true)), wall, scope, isDiffWall = true)
+        val symTip =
+            wallLinkTooltip(
+                ReportLink(5, "foo()", ReportTargetKind.SYMBOL, symbol = SymbolMention(0, 5, "foo", call = true)),
+                wall,
+                scope,
+                isDiffWall = true,
+            )
         assertTrue(symTip, "Click to scroll or add card" in symTip)
     }
 }

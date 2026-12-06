@@ -1,12 +1,15 @@
 package dev.insight.diff
 
 import dev.insight.graph.SymbolKind
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SideDeclarationsTest {
-    private fun declaration(name: String, header: String = "fun $name()") =
-        SideDeclaration("A.$name", SymbolKind.FUNCTION, header, "$header { }", 1..1)
+    private fun declaration(
+        name: String,
+        header: String = "fun $name()",
+    ) = SideDeclaration("A.$name", SymbolKind.FUNCTION, header, "$header { }", 1..1)
 
     @Test fun `matching keeps overload partners and pairs a changed signature`() {
         val before = listOf(declaration("save", "fun save(a: Int)"), declaration("save", "fun save(b: String)"), declaration("gone"))

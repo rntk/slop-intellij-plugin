@@ -29,6 +29,12 @@ data class Section(
     val tooltip: String? = null,
 )
 
-data class SectionFooter(val title: String, val items: List<FooterItem>)
+data class SectionFooter(
+    val title: String,
+    val items: List<FooterItem>,
+)
 
-data class FooterItem(val headline: String, val text: String? = null)
+data class FooterItem(
+    val headline: String,
+    val text: String? = null,
+)

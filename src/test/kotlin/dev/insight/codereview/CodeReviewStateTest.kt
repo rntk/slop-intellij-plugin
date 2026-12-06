@@ -1,14 +1,18 @@
 package dev.insight.codereview
 
-import dev.insight.review.summarizeTopics
-import dev.insight.review.summarize
 import dev.insight.agent.SourceSide
 import dev.insight.agent.ToolInputException
 import dev.insight.review.ReviewNote
 import dev.insight.review.ReviewSourceRange
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.SummaryKind
-import org.junit.Assert.*
+import dev.insight.review.summarize
+import dev.insight.review.summarizeTopics
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class CodeReviewStateTest {
@@ -17,15 +21,28 @@ class CodeReviewStateTest {
     private val c = codeFile("docs/c.md", "# Docs\n")
     private val big = codeFile("src/lib/Big.kt", largeSource())
 
-    private fun state(vararg files: CodeFile, paths: Set<String>? = null) = CodeReviewState(paths).apply { update(codeSnapshot(*files)) }
+    private fun state(
+        vararg files: CodeFile,
+        paths: Set<String>? = null,
+    ) = CodeReviewState(paths).apply { update(codeSnapshot(*files)) }
 
     private fun CodeReviewState.fill() = fillAll(summaries) { summarize(revision, it) }
 
     private fun CodeReviewState.text(location: String): String? =
-        summaries.tree.nodes.single { it.location == location }.let { summaries.text(it.id) }
+        summaries.tree.nodes
+            .single { it.location == location }
+            .let { summaries.text(it.id) }
 
-    private fun assertRejected(message: String, block: () -> Unit) {
-        try { block(); fail("Expected rejection") } catch (e: ToolInputException) { assertTrue(e.message, e.message!!.contains(message)) }
+    private fun assertRejected(
+        message: String,
+        block: () -> Unit,
+    ) {
+        try {
+            block()
+            fail("Expected rejection")
+        } catch (e: ToolInputException) {
+            assertTrue(e.message, e.message!!.contains(message))
+        }
     }
 
     @Test fun `stale revisions and refreshes are rejected with code wording`() {
@@ -49,7 +66,9 @@ class CodeReviewStateTest {
         val state = state(a, b, paths = setOf("src/app"))
         assertEquals(listOf(a.path, b.path), state.snapshot.files.map { it.path })
         assertRejected("not a file in this review's scope") { state.addNotes(1, listOf(ReviewNote(listOf(c.path), "x"))) }
-        assertRejected("Note 2: Use a note of 1–2000") { state.addNotes(1, listOf(ReviewNote(listOf(a.path), "ok"), ReviewNote(listOf(b.path), " "))) }
+        assertRejected("Note 2: Use a note of 1–2000") {
+            state.addNotes(1, listOf(ReviewNote(listOf(a.path), "ok"), ReviewNote(listOf(b.path), " ")))
+        }
         assertTrue("A rejected batch adds nothing", state.notes.isEmpty())
         val added = state.addNotes(1, listOf(ReviewNote(listOf(b.path, a.path, a.path), " both ", "a")))
         assertEquals(listOf(a.path, b.path), added.single().paths)
@@ -63,8 +82,15 @@ class CodeReviewStateTest {
 
     @Test fun `notes and sources are dropped only for files whose content changed or vanished`() {
         val state = state(a, b, c)
-        state.addNotes(1, listOf(ReviewNote(listOf(a.path), "a"), ReviewNote(listOf(b.path), "b"), ReviewNote(listOf(a.path, c.path), "ac"),
-            ReviewNote(listOf(c.path), "c")))
+        state.addNotes(
+            1,
+            listOf(
+                ReviewNote(listOf(a.path), "a"),
+                ReviewNote(listOf(b.path), "b"),
+                ReviewNote(listOf(a.path, c.path), "ac"),
+                ReviewNote(listOf(c.path), "c"),
+            ),
+        )
         val block = state.showSource(1, ReviewSourceRange(a.path, 1, 2, SourceSide.AFTER))
         assertEquals(SourceSide.CURRENT, block.range.side)
         assertEquals("fun a() = 1\nfun a2() = 2", block.text)
@@ -99,7 +125,12 @@ class CodeReviewStateTest {
 
     @Test fun `a fixed tab scope follows its folders and keeps summaries of its files`() {
         val state = state(a, b, c, paths = setOf("src/app/"))
-        assertEquals(setOf(a.path, b.path), state.snapshot.files.map { it.path }.toSet())
+        assertEquals(
+            setOf(a.path, b.path),
+            state.snapshot.files
+                .map { it.path }
+                .toSet(),
+        )
         state.fill()
         val added = codeFile("src/app/new.kt", "fun n() = 3\n")
         state.update(codeSnapshot(a, b, c, added))
@@ -111,7 +142,9 @@ class CodeReviewStateTest {
     @Test fun `parts of a large file keep their summaries when another part is edited`() {
         val state = state(a, big)
         state.fill()
-        val before = state.summaries.tree.nodes.filter { it.kind == SummaryKind.CHUNK && it.children.isEmpty() }
+        val before =
+            state.summaries.tree.nodes
+                .filter { it.kind == SummaryKind.CHUNK && it.children.isEmpty() }
         assertTrue(before.size > 3)
         val edited = codeFile(big.path, largeSource(edited = 118))
         state.update(codeSnapshot(a, edited))
@@ -154,7 +187,12 @@ class CodeReviewStateTest {
         val shared = tree.nodes.filter { it.kind == SummaryKind.FILE || it.kind == SummaryKind.CHUNK }
         assertTrue(shared.all { state.summaries.text(it.id) != null })
         // A folder holding a single file reuses its summary; the others wait for their own.
-        assertTrue(tree.nodes.filter { it.kind != SummaryKind.FILE && it.kind != SummaryKind.CHUNK && it.children.size > 1 }.none { state.summaries.text(it.id) != null })
+        assertTrue(
+            tree.nodes.filter { it.kind != SummaryKind.FILE && it.kind != SummaryKind.CHUNK && it.children.size > 1 }.none {
+                state.summaries.text(it.id) !=
+                    null
+            },
+        )
         assertEquals("file ${a.path}", state.text(a.path))
 
         // The other way: summaries written first seed the topic tree, parts by key.

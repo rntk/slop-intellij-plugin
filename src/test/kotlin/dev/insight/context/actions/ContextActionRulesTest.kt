@@ -7,9 +7,9 @@ import dev.insight.context.ContextScopeKind
 import dev.insight.context.ContextSymbol
 import dev.insight.review.ui.LineSide
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class ContextActionRulesTest {
@@ -22,38 +22,58 @@ class ContextActionRulesTest {
         assertFalse(canOpenCodeWall(source.copy(context = source.context.copy(side = SourceSide.BEFORE))))
         assertFalse(canOpenCodeWall(source.copy(context = source.context.copy(kind = ContextScopeKind.CHANGE))))
     }
-    private fun context(kind: ContextScopeKind, side: SourceSide = SourceSide.CURRENT, lines: IntRange? = 3..5, symbol: String? = null,
-        path: String? = "src/A.kt") =
-        CodeContext(kind, kind.name, path, path?.let { "/p/$it" }, lines, side, "text",
-            symbol = symbol?.let { ContextSymbol("render", "A.render", it) })
 
-    private fun facts(context: CodeContext, origin: ContextOrigin = ContextOrigin.EDITOR, file: Boolean = true, review: Boolean = false,
-        canvas: Boolean = false) = ContextFacts(context, origin, file, review, canvas)
+    private fun context(
+        kind: ContextScopeKind,
+        side: SourceSide = SourceSide.CURRENT,
+        lines: IntRange? = 3..5,
+        symbol: String? = null,
+        path: String? = "src/A.kt",
+    ) = CodeContext(
+        kind,
+        kind.name,
+        path,
+        path?.let { "/p/$it" },
+        lines,
+        side,
+        "text",
+        symbol = symbol?.let { ContextSymbol("render", "A.render", it) },
+    )
+
+    private fun facts(
+        context: CodeContext,
+        origin: ContextOrigin = ContextOrigin.EDITOR,
+        file: Boolean = true,
+        review: Boolean = false,
+        canvas: Boolean = false,
+    ) = ContextFacts(context, origin, file, review, canvas)
 
     /** The ids of the actions available for [facts], in the order of the rules below. */
-    private fun available(f: ContextFacts) = buildList {
-        if (canOpenInEditor(f)) add("editor")
-        if (canOpenInIdeDiff(f)) add("diff")
-        if (canOpenOnCanvas(f)) add("canvas")
-        if (canShowCallGraph(f)) add("graph")
-        if (canAddToFlowChart(f)) add("chart")
-        if (canOpenSideBySide(f)) add("chain")
-        if (canShowInSummaryTree(f)) add("tree")
-    }
+    private fun available(f: ContextFacts) =
+        buildList {
+            if (canOpenInEditor(f)) add("editor")
+            if (canOpenInIdeDiff(f)) add("diff")
+            if (canOpenOnCanvas(f)) add("canvas")
+            if (canShowCallGraph(f)) add("graph")
+            if (canAddToFlowChart(f)) add("chart")
+            if (canOpenSideBySide(f)) add("chain")
+            if (canShowInSummaryTree(f)) add("tree")
+        }
 
     @Test
     fun sourceScopesOfAProjectFile() {
         val all = ContextScopeKind.entries
-        val expected = mapOf(
-            ContextScopeKind.SELECTION to listOf("editor", "canvas", "chain"),
-            ContextScopeKind.LINE to listOf("editor", "canvas", "chain"),
-            ContextScopeKind.HUNK to listOf("editor", "chain"),
-            ContextScopeKind.FILE_DIFF to listOf("editor", "chain"),
-            ContextScopeKind.CHANGE to emptyList(),
-            ContextScopeKind.DIRECTORY to listOf("canvas"),
-            ContextScopeKind.FILE to listOf("editor", "canvas", "chain", "tree"),
-            ContextScopeKind.SUMMARY to emptyList(),
-        )
+        val expected =
+            mapOf(
+                ContextScopeKind.SELECTION to listOf("editor", "canvas", "chain"),
+                ContextScopeKind.LINE to listOf("editor", "canvas", "chain"),
+                ContextScopeKind.HUNK to listOf("editor", "chain"),
+                ContextScopeKind.FILE_DIFF to listOf("editor", "chain"),
+                ContextScopeKind.CHANGE to emptyList(),
+                ContextScopeKind.DIRECTORY to listOf("canvas"),
+                ContextScopeKind.FILE to listOf("editor", "canvas", "chain", "tree"),
+                ContextScopeKind.SUMMARY to emptyList(),
+            )
         for (kind in all - ContextScopeKind.SYMBOL) {
             val lines = if (kind == ContextScopeKind.FILE) null else 3..5
             val expectedIds = expected.getValue(kind).filter { lines != null || it != "chain" }
@@ -63,7 +83,10 @@ class ContextActionRulesTest {
 
     @Test
     fun symbolScopesByKind() {
-        assertEquals(listOf("editor", "canvas", "graph", "chart", "chain"), available(facts(context(ContextScopeKind.SYMBOL, symbol = "function"))))
+        assertEquals(
+            listOf("editor", "canvas", "graph", "chart", "chain"),
+            available(facts(context(ContextScopeKind.SYMBOL, symbol = "function"))),
+        )
         assertEquals(listOf("editor", "canvas", "chart", "chain"), available(facts(context(ContextScopeKind.SYMBOL, symbol = "class"))))
         assertEquals(listOf("editor", "canvas", "chart", "chain"), available(facts(context(ContextScopeKind.SYMBOL, symbol = "property"))))
         // A declaration of a language without call-graph support is neither graph nor chart material.
@@ -95,7 +118,10 @@ class ContextActionRulesTest {
         assertEquals(listOf("editor", "diff", "canvas", "chain"), wall(ContextScopeKind.HUNK, true))
         assertEquals(listOf("editor", "diff", "canvas", "chain"), wall(ContextScopeKind.FILE_DIFF, true))
         val file = context(ContextScopeKind.FILE, SourceSide.AFTER, lines = null)
-        assertEquals(listOf("editor", "diff", "canvas", "tree"), available(facts(file, ContextOrigin.DIFFS_WALL, review = true, canvas = true)))
+        assertEquals(
+            listOf("editor", "diff", "canvas", "tree"),
+            available(facts(file, ContextOrigin.DIFFS_WALL, review = true, canvas = true)),
+        )
         // The whole change has no single file to open.
         assertEquals(emptyList<String>(), wall(ContextScopeKind.CHANGE, true))
     }

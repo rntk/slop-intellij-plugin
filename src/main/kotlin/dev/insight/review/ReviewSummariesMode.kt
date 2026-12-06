@@ -8,4 +8,3 @@ package dev.insight.review
  * file tree. The radar that compares folders and files lives on the Charts page instead.
  */
 internal enum class ReviewSummariesMode { SPLIT, HIERARCHY, OUTLINE, EXPLORER, TREE, DIFF, DOCUMENT }
-

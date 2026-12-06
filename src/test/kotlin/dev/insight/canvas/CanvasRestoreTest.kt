@@ -7,11 +7,29 @@ import org.junit.Test
 
 class CanvasRestoreTest {
     private val parent = "fun run() {\n    save(1)\n    load()\n    save(2)\n}"
-    private val links = listOf(CanvasLink(4..6, listOf(1)), CanvasLink(16..19, listOf(2)), CanvasLink(28..31, listOf(3)),
-        CanvasLink(40..43, listOf(2)))
+    private val links =
+        listOf(
+            CanvasLink(4..6, listOf(1)),
+            CanvasLink(16..19, listOf(2)),
+            CanvasLink(28..31, listOf(3)),
+            CanvasLink(40..43, listOf(2)),
+        )
 
-    private fun card(kind: CardKind, start: Int, end: Int, text: String) = CanvasCard("c", CANVAS_ROOT, kind, CardAnchor(start, end, 0),
-        if (kind == CardKind.SYMBOL) SymbolRef("A.kt", "save", "FUNCTION") else null, "A.kt", 0, text)
+    private fun card(
+        kind: CardKind,
+        start: Int,
+        end: Int,
+        text: String,
+    ) = CanvasCard(
+        "c",
+        CANVAS_ROOT,
+        kind,
+        CardAnchor(start, end, 0),
+        if (kind == CardKind.SYMBOL) SymbolRef("A.kt", "save", "FUNCTION") else null,
+        "A.kt",
+        0,
+        text,
+    )
 
     @Test
     fun `a restored symbol moves to the nearest link to it`() {

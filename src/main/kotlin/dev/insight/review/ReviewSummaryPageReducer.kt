@@ -32,7 +32,12 @@ internal class ReviewSummaryPageReducer(
         complete: CompletionFn,
     ): Summary {
         require(pages.isNotEmpty()) { "At least one evidence page is required." }
-        suspend fun ask(prompt: String, item: JsonObject, allowed: Citations): Summary {
+
+        suspend fun ask(
+            prompt: String,
+            item: JsonObject,
+            allowed: Citations,
+        ): Summary {
             var problem = "No usable summary returned."
             repeat(attempts) {
                 val input = ReviewSummaryCodec.encode(listOf(item))
@@ -44,51 +49,68 @@ internal class ReviewSummaryPageReducer(
             }
             error(problem)
         }
-        var summaries = pages.mapIndexed { index, page ->
-            val item = page.evidence.deepCopy().apply {
-                addProperty("id", 1)
-                addProperty("kind", "chunk")
-                addProperty("location", location)
-                addProperty("part", "${index + 1} of ${pages.size}")
+        var summaries =
+            pages.mapIndexed { index, page ->
+                val item =
+                    page.evidence.deepCopy().apply {
+                        addProperty("id", 1)
+                        addProperty("kind", "chunk")
+                        addProperty("location", location)
+                        addProperty("part", "${index + 1} of ${pages.size}")
+                    }
+                ask(system, item, Citations.Lines(page.rows, page.changedRows))
             }
-            ask(system, item, Citations.Lines(page.rows, page.changedRows))
-        }
         // Bound reduction requests too: a very large patch must not produce an unbounded final prompt.
         while (summaries.size > 1) {
-            summaries = summaries.chunked(maxGroupSize).map { children ->
-                if (children.size == 1) children.single() else {
-                    val item = JsonObject().apply {
-                        addProperty("id", 1)
-                        addProperty("kind", "file")
-                        addProperty("location", location)
-                        evidenceKind?.let { addProperty("evidence_kind", it) }
-                        add("children", JsonArray().apply {
-                            children.forEachIndexed { index, summary ->
-                                add(JsonObject().apply {
-                                    addProperty("child", "C${index + 1}")
-                                    evidenceKind?.let { addProperty("evidence_kind", it) }
-                                    add("claims", summary.claimsJson(index, labeled = true))
-                                })
+            summaries =
+                summaries.chunked(maxGroupSize).map { children ->
+                    if (children.size == 1) {
+                        children.single()
+                    } else {
+                        val item =
+                            JsonObject().apply {
+                                addProperty("id", 1)
+                                addProperty("kind", "file")
+                                addProperty("location", location)
+                                evidenceKind?.let { addProperty("evidence_kind", it) }
+                                add(
+                                    "children",
+                                    JsonArray().apply {
+                                        children.forEachIndexed { index, summary ->
+                                            add(
+                                                JsonObject().apply {
+                                                    addProperty("child", "C${index + 1}")
+                                                    evidenceKind?.let { addProperty("evidence_kind", it) }
+                                                    add("claims", summary.claimsJson(index, labeled = true))
+                                                },
+                                            )
+                                        }
+                                    },
+                                )
                             }
-                        })
+                        val combined = ask(branchSystem, item, Citations.Children(children.map { it.claims }))
+                        resolveReducedCitations(combined, children)
                     }
-                    val combined = ask(branchSystem, item, Citations.Children(children.map { it.claims }))
-                    resolveReducedCitations(combined, children)
                 }
-            }
         }
         return summaries.single()
     }
 }
 
 /** Replaces each claim citation in [combined] with the deduplicated leaf sources from [children]. */
-internal fun resolveReducedCitations(combined: Summary, children: List<Summary>): Summary = Summary(
-    combined.segments.map { segment ->
-        segment.copy(
-            sources = segment.sources.flatMap { source ->
-                val claim = source as SummarySource.Claim
-                children[claim.child].segments[claim.segment].sources
-            }.distinct(),
-        )
-    },
-)
+internal fun resolveReducedCitations(
+    combined: Summary,
+    children: List<Summary>,
+): Summary =
+    Summary(
+        combined.segments.map { segment ->
+            segment.copy(
+                sources =
+                    segment.sources
+                        .flatMap { source ->
+                            val claim = source as SummarySource.Claim
+                            children[claim.child].segments[claim.segment].sources
+                        }.distinct(),
+            )
+        },
+    )

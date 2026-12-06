@@ -18,7 +18,9 @@ internal fun isFolderBranch(node: SummaryNode): Boolean =
 
 /** One search of a search tab: the summary searched, its query, and the nodes still shown after it. */
 internal data class SearchCrumb(
-    val identity: String, val query: String, val shown: Set<String>,
+    val identity: String,
+    val query: String,
+    val shown: Set<String>,
     /** Related nodes and their unsearched descendants, excluding ancestors kept only for navigation. */
     val related: Set<String> = shown,
     val trace: SummaryTrace? = null,
@@ -46,14 +48,19 @@ internal class ChangeSummariesViewState(
     constructor(reviewed: ReviewedFiles?, filtering: Boolean = false) : this(filtering) {
         this.reviewed = reviewed
     }
+
     var treeZoom: Double? = null
+
     /** Tree claim levels are independent of the folder levels in the other views. */
     var treeLevel = 2
     val treeDiffSizes = hashMapOf<String, java.awt.Dimension>()
+
     /** Editors moved away from their file leaves, in unzoomed pixels. */
     val treeDiffPositions = hashMapOf<String, java.awt.Point>()
+
     /** Full summary blocks by occurrence, bottom to top, in unzoomed pixels; a zero height fits the content. */
     val treeSummaryBlocks = linkedMapOf<String, java.awt.Rectangle>()
+
     /** Explicitly opened claim branches beyond the Tree view's initial levels. */
     val treeExpanded = hashSetOf<String>()
     val treeFolded = hashSetOf<String>()
@@ -65,12 +72,15 @@ internal class ChangeSummariesViewState(
     val expanded = hashSetOf<String>()
     private val seen = hashSetOf<String>()
     var selected: String? = null
+
     /** The last applied unfolding depth; nodes that appear later follow it too. */
     private var level: Int? = null
+
     /** The last level picked in the dropdown, retained when folders are toggled individually. */
     var selectedLevel = 1
         private set
     private var tree: ReviewSummaryTree? = null
+
     /** Open containers, from the root to the current page; an empty path shows only the scope summary. */
     private var explorerPath = emptyList<String>()
 
@@ -79,13 +89,24 @@ internal class ChangeSummariesViewState(
         return explorerPath.mapNotNull(nodes::get)
     }
 
-    fun browse(identity: String?, tree: ReviewSummaryTree) {
+    fun browse(
+        identity: String?,
+        tree: ReviewSummaryTree,
+    ) {
         val node = tree.byIdentity(identity)?.let { tree.shown(it.id) }
-        explorerPath = node?.let { generateSequence(it) { current -> tree.shownParent(current) }
-            .toList().asReversed().map { it.identity } }.orEmpty()
+        explorerPath =
+            node
+                ?.let {
+                    generateSequence(it) { current -> tree.shownParent(current) }
+                        .toList()
+                        .asReversed()
+                        .map { it.identity }
+                }.orEmpty()
     }
 
-    fun explorerBack() { explorerPath = explorerPath.dropLast(1) }
+    fun explorerBack() {
+        explorerPath = explorerPath.dropLast(1)
+    }
 
     fun explorerEntries(summaries: ReviewSummaries): List<SummaryNode> {
         val tree = summaries.tree
@@ -127,21 +148,33 @@ internal class ChangeSummariesViewState(
         val crumb = crumbs.lastOrNull()
         val trace = tracing?.trace
         val query = if (filtering) crumb?.query else trace?.query
-        val related = if (filtering) crumb?.related else trace?.let {
-            relatedSummaryNodes(summaries.tree, it.related.map { match -> match.identity })
-        }
+        val related =
+            if (filtering) {
+                crumb?.related
+            } else {
+                trace?.let {
+                    relatedSummaryNodes(summaries.tree, it.related.map { match -> match.identity })
+                }
+            }
         if (query.isNullOrBlank() || related.isNullOrEmpty()) return null
-        val ids = summaries.tree.summarizable.filter { it.identity in related }.mapTo(hashSetOf()) { it.id }
+        val ids =
+            summaries.tree.summarizable
+                .filter { it.identity in related }
+                .mapTo(hashSetOf()) { it.id }
         return ContextSummaryRequest(query, ids).takeIf { ids.isNotEmpty() }
     }
 
     /** The text of the search field. Folders above a match open while it is typed, unless folded by hand meanwhile. */
     var fuzzy = ""
-        set(value) { if (field.trim() != value.trim()) folded.clear(); field = value }
+        set(value) {
+            if (field.trim() != value.trim()) folded.clear()
+            field = value
+        }
     private val folded = hashSetOf<String>()
     private var filterFor: SummariesFilter? = null
     private var shown: Set<String>? = null
     private var opened = emptySet<String>()
+
     /** Files the document builds, a page at a time; survives rebuilds and starts again at one page when a search changes. */
     var documentFiles = DOCUMENT_PAGE_FILES
 
@@ -154,62 +187,85 @@ internal class ChangeSummariesViewState(
         val key = SummariesFilter(summaries, query, crumb, onlyUnviewed, reviewedRevision)
         if (filterFor == key) return shown
         filterFor?.let { previous ->
-            if (previous.query != query || previous.crumb?.let { it.identity to it.query } != crumb?.let { it.identity to it.query } ||
-                previous.showOnlyUnviewed != onlyUnviewed)
+            if (previous.query != query ||
+                previous.crumb?.let { it.identity to it.query } != crumb?.let { it.identity to it.query } ||
+                previous.showOnlyUnviewed != onlyUnviewed
+            ) {
                 documentFiles = DOCUMENT_PAGE_FILES
+            }
         }
         filterFor = key
         val searched = crumb?.shown
-        val base = if (!onlyUnviewed) searched else {
-            val tree = summaries.tree
-            val kept = hashSetOf<String>()
-            for (node in tree.nodes) {
-                if (searched != null && node.identity !in searched) continue
-                if (node.kind != SummaryKind.FILE || node.files.isEmpty() || reviewed!!.isReviewed(node)) continue
-                kept += node.identity
-                generateSequence(node.parent?.let(tree::get)) { current -> current.parent?.let(tree::get) }.forEach { parent ->
-                    val shownIdentity = tree.shown(parent.id).identity
-                    if (searched == null || shownIdentity in searched) kept += shownIdentity
-                    if (searched == null || parent.identity in searched) kept += parent.identity
+        val base =
+            if (!onlyUnviewed) {
+                searched
+            } else {
+                val tree = summaries.tree
+                val kept = hashSetOf<String>()
+                for (node in tree.nodes) {
+                    if (searched != null && node.identity !in searched) continue
+                    if (node.kind != SummaryKind.FILE || node.files.isEmpty() || reviewed!!.isReviewed(node)) continue
+                    kept += node.identity
+                    generateSequence(node.parent?.let(tree::get)) { current -> current.parent?.let(tree::get) }.forEach { parent ->
+                        val shownIdentity = tree.shown(parent.id).identity
+                        if (searched == null || shownIdentity in searched) kept += shownIdentity
+                        if (searched == null || parent.identity in searched) kept += parent.identity
+                    }
                 }
+                kept
             }
-            kept
-        }
         opened = emptySet()
-        shown = if (query.isEmpty()) base else {
-            val tree = summaries.tree
-            val above = hashSetOf<String>()
-            val kept = hashSetOf<String>()
-            for (node in tree.nodes) {
-                // Groups and parts of files are never shown, so their intermediate prose does not match.
-                if (tree.isIntermediate(node.id) || base != null && node.identity !in base || !fuzzyMatches(query, searchableText(node, summaries))) continue
-                // A merged ancestor can have its own summary; its match belongs to the displayed folder.
-                val entry = tree.shown(node.id)
-                if (base != null && entry.identity !in base) continue
-                kept += entry.identity
-                generateSequence(tree.shownParent(entry)) { tree.shownParent(it) }.forEach { above += it.identity }
+        shown =
+            if (query.isEmpty()) {
+                base
+            } else {
+                val tree = summaries.tree
+                val above = hashSetOf<String>()
+                val kept = hashSetOf<String>()
+                for (node in tree.nodes) {
+                    // Groups and parts of files are never shown, so their intermediate prose does not match.
+                    if (tree.isIntermediate(node.id) ||
+                        base != null &&
+                        node.identity !in base ||
+                        !fuzzyMatches(query, searchableText(node, summaries))
+                    ) {
+                        continue
+                    }
+                    // A merged ancestor can have its own summary; its match belongs to the displayed folder.
+                    val entry = tree.shown(node.id)
+                    if (base != null && entry.identity !in base) continue
+                    kept += entry.identity
+                    generateSequence(tree.shownParent(entry)) { tree.shownParent(it) }.forEach { above += it.identity }
+                }
+                opened = above
+                kept + above
             }
-            opened = above
-            kept + above
-        }
         return shown
     }
 
     fun emptyFilterMessage(): String =
         if (showOnlyUnviewed && fuzzy.isBlank() && crumbs.isEmpty()) "No unviewed files." else "No summaries match the search."
 
-    fun shows(node: SummaryNode, summaries: ReviewSummaries): Boolean = shownNodes(summaries)?.contains(node.identity) ?: true
+    fun shows(
+        node: SummaryNode,
+        summaries: ReviewSummaries,
+    ): Boolean = shownNodes(summaries)?.contains(node.identity) ?: true
 
     fun isUnviewed(path: String): Boolean = !showOnlyUnviewed || reviewed?.isReviewed(path) != true
 
     /** Whether [node]'s children show: unfolded by hand, or above a match of the search field. */
-    fun isOpen(node: SummaryNode, summaries: ReviewSummaries): Boolean {
+    fun isOpen(
+        node: SummaryNode,
+        summaries: ReviewSummaries,
+    ): Boolean {
         shownNodes(summaries)
         return node.identity in expanded || node.identity in opened && node.identity !in folded
     }
 
     /** Drops the searches after the first [count]; zero shows every summary again. */
-    fun backTo(count: Int) { while (crumbs.size > count) crumbs.removeAt(crumbs.lastIndex) }
+    fun backTo(count: Int) {
+        while (crumbs.size > count) crumbs.removeAt(crumbs.lastIndex)
+    }
 
     /**
      * New nodes open by default in a small tree, only the root in a large one, or down to the picked level; nodes the reader
@@ -220,10 +276,14 @@ internal class ChangeSummariesViewState(
         this.tree = tree
         val small = tree.nodes.size <= SMALL_TREE
         val level = level
-        for (node in tree.nodes) if (seen.add(node.identity) && isFolderBranch(node)) {
-            if (if (level != null) tree.shownDepth(node.id) < level else small || node.kind == SummaryKind.ROOT)
-                expanded += node.identity
-            else if (level != null) folded += node.identity
+        for (node in tree.nodes) {
+            if (seen.add(node.identity) && isFolderBranch(node)) {
+                if (if (level != null) tree.shownDepth(node.id) < level else small || node.kind == SummaryKind.ROOT) {
+                    expanded += node.identity
+                } else if (level != null) {
+                    folded += node.identity
+                }
+            }
         }
         if (tree.byIdentity(selected) == null) selected = null
         val identities = tree.nodes.mapTo(hashSetOf()) { it.identity }
@@ -232,14 +292,24 @@ internal class ChangeSummariesViewState(
     }
 
     fun toggle(identity: String) {
-        if (identity in opened && identity !in folded) { folded += identity; expanded -= identity; return }
+        if (identity in opened && identity !in folded) {
+            folded += identity
+            expanded -= identity
+            return
+        }
         folded -= identity
         if (!expanded.remove(identity)) expanded += identity
     }
-    fun select(identity: String) { selected = if (selected == identity) null else identity }
+
+    fun select(identity: String) {
+        selected = if (selected == identity) null else identity
+    }
 
     /** Level n opens the folders above depth n and folds the rest; [branchLevels] opens every folder down to the files. */
-    fun selectLevel(level: Int, tree: ReviewSummaryTree) {
+    fun selectLevel(
+        level: Int,
+        tree: ReviewSummaryTree,
+    ) {
         this.level = level
         selectedLevel = level
         for (node in levelBranches(tree)) {
@@ -256,13 +326,13 @@ internal class ChangeSummariesViewState(
     /** The level the current folding matches, if any; folding by hand can leave it between levels. */
     fun shownLevel(tree: ReviewSummaryTree): Int? {
         val branches = levelBranches(tree)
-        return (0..branchLevels(tree)).firstOrNull { level -> branches.all { (it.identity in expanded) == (tree.shownDepth(it.id) < level) } }
+        return (0..branchLevels(tree)).firstOrNull { level ->
+            branches.all { (it.identity in expanded) == (tree.shownDepth(it.id) < level) }
+        }
     }
 
     /** Document mode keeps every file visible and limits the rail to the picked levels. */
-    fun railDepth(tree: ReviewSummaryTree): Int =
-        minOf(branchLevels(tree), (shownLevel(tree) ?: branchLevels(tree)) + 1)
-
+    fun railDepth(tree: ReviewSummaryTree): Int = minOf(branchLevels(tree), (shownLevel(tree) ?: branchLevels(tree)) + 1)
 
     /**
      * The outline only opens the levels down to the matches. The hierarchy shows a branch's summary only while it is folded,
@@ -270,9 +340,14 @@ internal class ChangeSummariesViewState(
      * summary, the nodes above it, its related summaries and their unsearched descendants, and the way down to them.
      * Explicitly rejected descendants stay hidden even when their parent is related; no matches leaves an empty tab.
      */
-    override fun showTrace(tree: ReviewSummaryTree, trace: SummaryTrace) {
-        if (mode == ReviewSummariesMode.EXPLORER) trace.best?.let { best ->
-            tree.byIdentity(best.identity)?.let { browse(tree.shownParent(it)?.identity, tree) }
+    override fun showTrace(
+        tree: ReviewSummaryTree,
+        trace: SummaryTrace,
+    ) {
+        if (mode == ReviewSummariesMode.EXPLORER) {
+            trace.best?.let { best ->
+                tree.byIdentity(best.identity)?.let { browse(tree.shownParent(it)?.identity, tree) }
+            }
         }
         val path = tracePath(tree, trace)
         path?.let {
@@ -280,7 +355,10 @@ internal class ChangeSummariesViewState(
             if (mode == ReviewSummariesMode.HIERARCHY) expanded -= path.fold
         }
         if (!filtering) {
-            trace.best?.let { selected = it.identity; reveal = it.identity }
+            trace.best?.let {
+                selected = it.identity
+                reveal = it.identity
+            }
             return
         }
         if (path == null) return
@@ -291,7 +369,11 @@ internal class ChangeSummariesViewState(
         val byIdentity = tree.nodes.associateBy { it.identity }
         val rejected = trace.matches.filter { !it.related }.mapTo(hashSetOf()) { it.identity }
         val related = hashSetOf<String>()
-        val below = trace.related.filter { it.identity in path.path }.mapNotNull { byIdentity[it.identity] }.toCollection(ArrayDeque())
+        val below =
+            trace.related
+                .filter { it.identity in path.path }
+                .mapNotNull { byIdentity[it.identity] }
+                .toCollection(ArrayDeque())
         while (below.isNotEmpty()) {
             val node = below.removeFirst()
             if (!related.add(node.identity)) continue
@@ -301,7 +383,11 @@ internal class ChangeSummariesViewState(
         if (related.isNotEmpty()) {
             shown += path.path
             shown += related
-            generateSequence(byIdentity[path.traced]?.parent) { tree[it].parent }.forEach { shown += tree[it].identity; expanded += tree[it].identity }
+            generateSequence(byIdentity[path.traced]?.parent) { tree[it].parent }.forEach {
+                shown += tree[it].identity
+                expanded +=
+                    tree[it].identity
+            }
         }
         val previous = crumbs.lastOrNull()?.shown
         val kept = if (previous == null) shown else shown.filterTo(hashSetOf()) { it in previous }
@@ -310,35 +396,35 @@ internal class ChangeSummariesViewState(
     }
 
     /** A search tab's state starting from this one: the same mode, folding and searches so far. */
-    fun fork(): ChangeSummariesViewState = ChangeSummariesViewState(reviewed = reviewed, filtering = true).also {
-        it.treeZoom = treeZoom
-        it.treeLevel = treeLevel
-        treeDiffSizes.forEach { (key, size) -> it.treeDiffSizes[key] = java.awt.Dimension(size) }
-        treeDiffPositions.forEach { (key, point) -> it.treeDiffPositions[key] = java.awt.Point(point) }
-        treeSummaryBlocks.forEach { (key, bounds) -> it.treeSummaryBlocks[key] = java.awt.Rectangle(bounds) }
-        it.treeExpanded += treeExpanded
-        it.treeFolded += treeFolded
-        it.treeOpenedFiles += treeOpenedFiles
-        it.mode = mode
-        it.tagsCloud = tagsCloud
-        it.softWrap = softWrap
-        it.showOnlyUnviewed = showOnlyUnviewed
-        it.expanded += expanded
-        it.seen += seen
-        it.level = level
-        it.selectedLevel = selectedLevel
-        it.folded += folded
-        it.tree = tree
-        it.explorerPath = explorerPath
-        it.crumbs += crumbs
-    }
+    fun fork(): ChangeSummariesViewState =
+        ChangeSummariesViewState(reviewed = reviewed, filtering = true).also {
+            it.treeZoom = treeZoom
+            it.treeLevel = treeLevel
+            treeDiffSizes.forEach { (key, size) -> it.treeDiffSizes[key] = java.awt.Dimension(size) }
+            treeDiffPositions.forEach { (key, point) -> it.treeDiffPositions[key] = java.awt.Point(point) }
+            treeSummaryBlocks.forEach { (key, bounds) -> it.treeSummaryBlocks[key] = java.awt.Rectangle(bounds) }
+            it.treeExpanded += treeExpanded
+            it.treeFolded += treeFolded
+            it.treeOpenedFiles += treeOpenedFiles
+            it.mode = mode
+            it.tagsCloud = tagsCloud
+            it.softWrap = softWrap
+            it.showOnlyUnviewed = showOnlyUnviewed
+            it.expanded += expanded
+            it.seen += seen
+            it.level = level
+            it.selectedLevel = selectedLevel
+            it.folded += folded
+            it.tree = tree
+            it.explorerPath = explorerPath
+            it.crumbs += crumbs
+        }
 
     companion object {
         const val SMALL_TREE = 30
 
         /** Columns of folders, groups and the root; an empty diff has none. */
-        fun branchLevels(tree: ReviewSummaryTree): Int =
-            levelBranches(tree).maxOfOrNull { tree.shownDepth(it.id) + 1 } ?: 0
+        fun branchLevels(tree: ReviewSummaryTree): Int = levelBranches(tree).maxOfOrNull { tree.shownDepth(it.id) + 1 } ?: 0
 
         /** The branches that levels fold and unfold; a merged folder shows as the folder it holds. */
         private fun levelBranches(tree: ReviewSummaryTree): List<SummaryNode> =
@@ -347,14 +433,19 @@ internal class ChangeSummariesViewState(
 }
 
 /** What the search field matches in a node: its name, its path and its summary. */
-private fun searchableText(node: SummaryNode, summaries: ReviewSummaries): String =
-    listOfNotNull(node.label, node.path, summaries.text(node.id)).joinToString(" ")
+private fun searchableText(
+    node: SummaryNode,
+    summaries: ReviewSummaries,
+): String = listOfNotNull(node.label, node.path, summaries.text(node.id)).joinToString(" ")
 
 /**
  * A quick, naive fuzzy match: every word of [query] must be in [text], as a substring, as the letters of one of its words
  * in order (`chsum` for `ChangeSummary`), or, from four letters on, with one letter wrong, missing or extra.
  */
-internal fun fuzzyMatches(query: String, text: String): Boolean {
+internal fun fuzzyMatches(
+    query: String,
+    text: String,
+): Boolean {
     val haystack = text.lowercase()
     val words by lazy { SummaryWord.split(haystack).map { it.text } }
     return query.lowercase().split(Regex("""\s+""")).filter { it.isNotEmpty() }.all { token ->
@@ -363,7 +454,10 @@ internal fun fuzzyMatches(query: String, text: String): Boolean {
 }
 
 /** [token]'s letters appear in order in [word], starting with its first letter. */
-private fun abbreviates(token: String, word: String): Boolean {
+private fun abbreviates(
+    token: String,
+    word: String,
+): Boolean {
     if (token.length < 2 || word.isEmpty() || token[0] != word[0]) return false
     var at = 0
     for (char in word) if (char == token[at] && ++at == token.length) return true
@@ -371,10 +465,16 @@ private fun abbreviates(token: String, word: String): Boolean {
 }
 
 /** [word] starts with [token] but for one letter changed, dropped or added. */
-private fun nearlyStarts(token: String, word: String): Boolean =
+private fun nearlyStarts(
+    token: String,
+    word: String,
+): Boolean =
     (token.length - 1..token.length + 1).any { length -> length <= word.length && editDistance(token, word.substring(0, length)) <= 1 }
 
-private fun editDistance(a: String, b: String): Int {
+private fun editDistance(
+    a: String,
+    b: String,
+): Int {
     var previous = IntArray(b.length + 1) { it }
     for (i in 1..a.length) {
         val current = IntArray(b.length + 1).also { it[0] = i }

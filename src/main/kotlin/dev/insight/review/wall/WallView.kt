@@ -1,21 +1,17 @@
 package dev.insight.review.wall
 
-import dev.insight.ui.AccessibleCanvas
 import com.intellij.ide.ui.AntialiasingType
 import com.intellij.ide.ui.UISettings
-import dev.insight.ui.accessibleAs
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionUpdateThread
-import com.intellij.openapi.util.Disposer
-import com.intellij.ui.awt.RelativePoint
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CustomShortcutSet
 import com.intellij.openapi.actionSystem.KeyboardShortcut
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
-import com.intellij.openapi.editor.colors.EditorColorsListener
 import com.intellij.openapi.diff.DiffColors
+import com.intellij.openapi.editor.colors.EditorColorsListener
 import com.intellij.openapi.editor.colors.EditorColorsManager
 import com.intellij.openapi.editor.colors.EditorColorsScheme
 import com.intellij.openapi.editor.colors.EditorFontType
@@ -23,9 +19,10 @@ import com.intellij.openapi.editor.colors.TextAttributesKey
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.JBPopupFactory
+import com.intellij.openapi.util.Disposer
 import com.intellij.ui.ColorUtil
 import com.intellij.ui.JBColor
-import dev.insight.ui.labelListCellRenderer
+import com.intellij.ui.awt.RelativePoint
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.scale.JBUIScale
 import com.intellij.util.ui.JBFont
@@ -47,7 +44,10 @@ import dev.insight.review.ui.ReviewTab
 import dev.insight.review.ui.openReportFile
 import dev.insight.review.ui.openReportFileAsync
 import dev.insight.settings.PreferenceKeys
+import dev.insight.ui.AccessibleCanvas
+import dev.insight.ui.accessibleAs
 import dev.insight.ui.keyboardReachable
+import dev.insight.ui.labelListCellRenderer
 import dev.insight.ui.paintFocusRing
 import dev.insight.ui.pixelBorder
 import dev.insight.ui.uiCoroutineScope
@@ -84,15 +84,15 @@ import java.awt.geom.RoundRectangle2D
 import javax.swing.AbstractAction
 import javax.swing.JComponent
 import javax.swing.JLabel
-import javax.swing.JPanel
-import javax.swing.JScrollPane
-import javax.swing.JViewport
 import javax.swing.JMenuItem
+import javax.swing.JPanel
 import javax.swing.JPopupMenu
+import javax.swing.JScrollPane
+import javax.swing.JToggleButton
+import javax.swing.JViewport
 import javax.swing.KeyStroke
 import javax.swing.SwingUtilities
 import javax.swing.Timer
-import javax.swing.JToggleButton
 import javax.swing.ToolTipManager
 import javax.swing.event.ChangeListener
 import javax.swing.text.JTextComponent
@@ -168,9 +168,12 @@ internal class WallView(
         linkHost = links.linkHost
         canSummarize = links.canSummarize
         onRemoveBlock = links.onRemoveBlock
-        ownedScope = if (links.project != null || links.coroutineScope != null) {
-            uiCoroutineScope(links.project, links.coroutineScope)
-        } else null
+        ownedScope =
+            if (links.project != null || links.coroutineScope != null) {
+                uiCoroutineScope(links.project, links.coroutineScope)
+            } else {
+                null
+            }
     }
 
     internal constructor(
@@ -190,103 +193,134 @@ internal class WallView(
         this.review = review
         unviewedLink.isVisible = review != null
     }
-    private val label = JLabel().apply {
-        foreground = UIUtil.getContextHelpForeground()
-        font = JBFont.small()
-        toolTipText = labels.controls
-    }
-    private val zoomLabel = JLabel("100%").apply {
-        name = "${labels.id}-zoom"
-        foreground = ColorUtil.withAlpha(UIUtil.getContextHelpForeground(), 0.8)
-        font = headerControlFont()
-        toolTipText = "Zoom; click for 100% (${WALL_MENU_KEY}0)"
-        cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-        addMouseListener(object : MouseAdapter() {
-            override fun mouseClicked(e: MouseEvent) { zoomTo(1.0) }
-        })
-    }
+
+    private val label =
+        JLabel().apply {
+            foreground = UIUtil.getContextHelpForeground()
+            font = JBFont.small()
+            toolTipText = labels.controls
+        }
+    private val zoomLabel =
+        JLabel("100%").apply {
+            name = "${labels.id}-zoom"
+            foreground = ColorUtil.withAlpha(UIUtil.getContextHelpForeground(), 0.8)
+            font = headerControlFont()
+            toolTipText = "Zoom; click for 100% (${WALL_MENU_KEY}0)"
+            cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+            addMouseListener(
+                object : MouseAdapter() {
+                    override fun mouseClicked(e: MouseEvent) {
+                        zoomTo(1.0)
+                    }
+                },
+            )
+        }
     private val allLink = ActionLink(labels.showAll) { showAll() }.apply { font = headerControlFont() }
+
     /** Unfolds the wall's own chat about all its files; there only with [chats]. */
-    private val canvasChatLink = ActionLink(labels.canvasChatLink) { toggleCanvasChat() }.apply {
-        name = "${labels.id}-canvas-chat-link"
-        font = headerControlFont()
-        toolTipText = labels.canvasChatLinkTooltip
-        isVisible = chats != null
-    }
+    private val canvasChatLink =
+        ActionLink(labels.canvasChatLink) { toggleCanvasChat() }.apply {
+            name = "${labels.id}-canvas-chat-link"
+            font = headerControlFont()
+            toolTipText = labels.canvasChatLinkTooltip
+            isVisible = chats != null
+        }
+
     /** How the blocks are laid out; the reader's last choice opens the next wall. */
     internal var mode: WallMode = loadMode()
         private set
+
     /** Switches between the cards and the skim column. */
-    private val modeLink = ActionLink(modeLinkText()) { switchMode(if (mode == WallMode.SKIM) WallMode.CARDS else WallMode.SKIM) }.apply {
-        name = "${labels.id}-mode"
-        font = headerControlFont()
-        toolTipText = modeLinkTooltip()
-    }
+    private val modeLink =
+        ActionLink(modeLinkText()) { switchMode(if (mode == WallMode.SKIM) WallMode.CARDS else WallMode.SKIM) }.apply {
+            name = "${labels.id}-mode"
+            font = headerControlFont()
+            toolTipText = modeLinkTooltip()
+        }
+
     /** Filters the wall to unviewed files when [review] is available. */
     internal var showOnlyUnviewed: Boolean = false
         private set
-    private val unviewedLink = ActionLink(unviewedLinkText()) { setShowOnlyUnviewed(!showOnlyUnviewed) }.apply {
-        name = "${labels.id}-unviewed"
-        font = headerControlFont()
-        toolTipText = unviewedLinkTooltip()
-        isVisible = review != null
-    }
-    /** Marks every reviewable file on the wall viewed, or unviewed when all are already viewed. */
-    private val markAllViewedLink = ActionLink("Mark all viewed") { toggleAllViewed() }.apply {
-        name = "${labels.id}-mark-all-viewed"
-        font = headerControlFont()
-        toolTipText = "Mark all files on this wall as viewed"
-        isVisible = false
-    }
-    /** Shows the summary of every file that has one above its rows, or hides them again; never asks for new summaries. */
-    private val summariesLink = ActionLink("Summaries") { toggleAllSummaries() }.apply {
-        name = "${labels.id}-summaries"
-        font = headerControlFont()
-        isVisible = false
-    }
-    /** Loads the next chunk of files when a large wall is chunked. */
-    private val loadMoreLink = ActionLink("") { loadMore() }.apply {
-        name = "${labels.id}-load-more"
-        font = headerControlFont()
-        isVisible = false
-    }
-    private val surface = Surface()
-    private val header = JPanel(WrapLayout(FlowLayout.LEFT, JBUI.scale(8), JBUI.scale(4))).apply {
-        isOpaque = false
-        add(label)
-        add(zoomLabel)
-        add(modeLink)
-        add(unviewedLink)
-        add(markAllViewedLink)
-        add(summariesLink)
-        add(loadMoreLink)
-        add(allLink)
-        add(canvasChatLink)
-    }
-    /** The wall's card; a page lifts [header] out of it to pin the header above its scroll pane. */
-    internal class Card(val header: JPanel) : JPanel(BorderLayout())
+    private val unviewedLink =
+        ActionLink(unviewedLinkText()) { setShowOnlyUnviewed(!showOnlyUnviewed) }.apply {
+            name = "${labels.id}-unviewed"
+            font = headerControlFont()
+            toolTipText = unviewedLinkTooltip()
+            isVisible = review != null
+        }
 
-    val card: JPanel = Card(header).apply {
-        name = labels.id
-        background = UIUtil.getPanelBackground()
-        add(header, BorderLayout.NORTH)
-        add(surface, BorderLayout.CENTER)
-    }
+    /** Marks every reviewable file on the wall viewed, or unviewed when all are already viewed. */
+    private val markAllViewedLink =
+        ActionLink("Mark all viewed") { toggleAllViewed() }.apply {
+            name = "${labels.id}-mark-all-viewed"
+            font = headerControlFont()
+            toolTipText = "Mark all files on this wall as viewed"
+            isVisible = false
+        }
+
+    /** Shows the summary of every file that has one above its rows, or hides them again; never asks for new summaries. */
+    private val summariesLink =
+        ActionLink("Summaries") { toggleAllSummaries() }.apply {
+            name = "${labels.id}-summaries"
+            font = headerControlFont()
+            isVisible = false
+        }
+
+    /** Loads the next chunk of files when a large wall is chunked. */
+    private val loadMoreLink =
+        ActionLink("") { loadMore() }.apply {
+            name = "${labels.id}-load-more"
+            font = headerControlFont()
+            isVisible = false
+        }
+    private val surface = Surface()
+    private val header =
+        JPanel(WrapLayout(FlowLayout.LEFT, JBUI.scale(8), JBUI.scale(4))).apply {
+            isOpaque = false
+            add(label)
+            add(zoomLabel)
+            add(modeLink)
+            add(unviewedLink)
+            add(markAllViewedLink)
+            add(summariesLink)
+            add(loadMoreLink)
+            add(allLink)
+            add(canvasChatLink)
+        }
+
+    /** The wall's card; a page lifts [header] out of it to pin the header above its scroll pane. */
+    internal class Card(
+        val header: JPanel,
+    ) : JPanel(BorderLayout())
+
+    val card: JPanel =
+        Card(header).apply {
+            name = labels.id
+            background = UIUtil.getPanelBackground()
+            add(header, BorderLayout.NORTH)
+            add(surface, BorderLayout.CENTER)
+        }
+
     init {
         if (mode == WallMode.SKIM) label.toolTipText = labels.skimControls
     }
+
     private var scope: WallScope? = null
     private var lastContent: WallContent? = null
     private var allPaths: List<String> = emptyList()
     private val loadedPaths = linkedSetOf<String>()
     private var shown: List<WallBlock> = emptyList()
     private val summaryState = WallSummaryState()
+
     /** Paths among [WallSummaryState.openedPaths] currently materialized as rich HTML summary panes. */
     private var activeSummaryPaths: Set<String> = emptySet()
+
     /** Where each block sits at 100%, by path. */
     private val positions = mutableMapOf<String, Point>()
+
     /** Cached logical bounds recorded during layout, by path. */
     private val layoutRects = mutableMapOf<String, WallRect>()
+
     /** Paths whose remaining cut lines have been materialized on demand. */
     private val expandedLinePaths = mutableSetOf<String>()
     private val expandedLineBlocks = mutableMapOf<String, Pair<WallBlock, WallBlock>>()
@@ -295,65 +329,92 @@ internal class WallView(
     private var morePosition: Point? = null
     internal val totalFilesCount: Int get() = allPaths.size
     internal val remainingFilesCount: Int get() = (allPaths.size - shown.size).coerceAtLeast(0)
+
     /** Card width locked once blocks are arranged so newly added wider cards never overlap existing columns. */
     private var lockedCardWidth: Int? = null
+
     /** Path of the card whose text link is currently adding a new card, so the new card lands beside it. */
     private var pendingAnchorPath: String? = null
+
     /** Path and 0-based row indices currently highlighted after following a line/symbol link. */
     private var highlightedTarget: Pair<String, Set<Int>>? = null
     private var highlightClearTimer: Timer? = null
+
     /** Compact blocks by path, with the height (at 100%) each is capped at. */
     private val compact = mutableMapOf<String, Int>()
+
     /** Blocks the reader turned compact off for, which a pack must not make compact again. */
     private val expanded = mutableSetOf<String>()
+
     /** How far (at 100%) each compact block's body is scrolled. */
     private val scrolls = mutableMapOf<String, Int>()
+
     /** Horizontal body offsets at 100%, independent of the fixed headers. */
     private val horizontalScrolls = mutableMapOf<String, Int>()
+
     /** Blocks the skim column shows as their header alone. */
     private val folded = mutableSetOf<String>()
+
     /** Where the other mode left the wall, restored when the reader switches back within the same scope. */
     private val modeStates = mutableMapOf<WallMode, ModeState>()
+
     /** The scroll mode the page's viewport had before the skim column, whose sticky headers need whole repaints, took it over. */
     private var blitMode: Int? = null
+
     /** Set once the reader moves a block: the layout is theirs and viewport changes no longer repack it. */
     private var arranged = false
+
     /** The viewport size the blocks were last packed for; null asks for a pack. */
     private var packedFor: Dimension? = null
     private var zoom = 1.0
+
     /** Set once the reader zooms, so a later pack keeps their zoom. */
     private var zoomTouched = false
     private var activePath: String? = null
     private val activeBlock: BlockView? get() = views.firstOrNull { it.active }
     private val focusedBlock: BlockView? get() = if (overview != null) activeBlock else null
+
     /** The first Tab focuses the initially active block before navigation advances. */
     private var firstStep = true
+
     /** The zoom and view position from before card focus, restored by Escape. */
     private var overview: Pair<Double, Point>? = null
     private var clickZoom: Timer? = null
     private var animation: Timer? = null
     private var onAnimationDone: (() -> Unit)? = null
     private var watched: JScrollPane? = null
+
     /** Each block's Chat tab, by path; empty without [chats]. */
     private var chatTabs: Map<String, ChatTab> = emptyMap()
     private val chatOpen = linkedSetOf<String>()
+
     /** Each file's chat window once opened, kept with its draft while folded or off the wall. */
     private val chatPanels = mutableMapOf<String, WallChatPanel>()
     private val fileChatSizes = mutableMapOf<String, Dimension>()
     private val chatSubscription = chats?.subscribe { path -> chatTabs[path]?.repaint() }
+
     /** The wall's own chat window once opened, kept with its draft while folded; it stays open across scopes. */
     private var canvasChatPanel: WallChatPanel? = null
     private var canvasChatSize: Dimension? = null
     private var canvasChatOpen = false
+
     /** Each card's list of the places a link led to in its file, by path, laid over the card until hidden. */
     private val linkSitesPanels = linkedMapOf<String, WallLinkSitesPanel>()
+
     /** Shows a declaration chooser when a file cannot host a wall card and has multiple declarations; overridable in tests. */
-    internal var chooseDeclaration: (name: String, candidates: List<SymbolCandidate>, point: RelativePoint, onChosen: (SymbolCandidate) -> Unit) -> Unit =
+    internal var chooseDeclaration: (
+        name: String,
+        candidates: List<SymbolCandidate>,
+        point: RelativePoint,
+        onChosen: (SymbolCandidate) -> Unit,
+    ) -> Unit =
         { name, candidates, point, onChosen -> SymbolLinkNavigator.choose(name, candidates, point, onChosen) }
+
     /** Shows a chooser popup of [sites] when the inline overlay cannot fit on its card; overridable in tests. */
     internal var chooseLinkSite: (sites: WallLinkSites, point: RelativePoint, onChosen: (WallLinkSite) -> Unit) -> Unit =
         { sites, point, onChosen ->
-            JBPopupFactory.getInstance()
+            JBPopupFactory
+                .getInstance()
                 .createPopupChooserBuilder(sites.sites)
                 .setTitle(sites.title)
                 .setRenderer(labelListCellRenderer { site: WallLinkSite -> site.label })
@@ -362,33 +423,41 @@ internal class WallView(
                 .createPopup()
                 .show(point)
         }
+
     /** Keeps the wall's own chat window in the visible corner of the wall while the page scrolls. */
-    private val scrolled = ChangeListener {
-        if (canvasChatOpen) { placeCanvasChat(); canvasChatPanel?.repaint() }
-        val prevActive = activePath
-        if (mode == WallMode.SKIM) {
-            placeFileChats()
-            followScroll()
-            // Pinned summaries follow their sticky headers down the page.
-            views.forEach { if (it.showsSummary && !it.visibleRect.isEmpty) it.doLayout() }
+    private val scrolled =
+        ChangeListener {
+            if (canvasChatOpen) {
+                placeCanvasChat()
+                canvasChatPanel?.repaint()
+            }
+            val prevActive = activePath
+            if (mode == WallMode.SKIM) {
+                placeFileChats()
+                followScroll()
+                // Pinned summaries follow their sticky headers down the page.
+                views.forEach { if (it.showsSummary && !it.visibleRect.isEmpty) it.doLayout() }
+            }
+            if (linkSitesPanels.isNotEmpty()) placeLinkSites()
+            if (summaryState.openedPaths.size > WALL_ACTIVE_SUMMARY_LIMIT && activePath == prevActive) reconcileActiveSummaries()
         }
-        if (linkSitesPanels.isNotEmpty()) placeLinkSites()
-        if (summaryState.openedPaths.size > WALL_ACTIVE_SUMMARY_LIMIT && activePath == prevActive) reconcileActiveSummaries()
-    }
     private var highlights: WallHighlights<String>? = null
     private var disposed = false
-    private val resized = object : ComponentAdapter() {
-        override fun componentResized(e: ComponentEvent) {
-            if (!arranged || mode == WallMode.SKIM) { surface.revalidate(); surface.repaint() }
+    private val resized =
+        object : ComponentAdapter() {
+            override fun componentResized(e: ComponentEvent) {
+                if (!arranged || mode == WallMode.SKIM) {
+                    surface.revalidate()
+                    surface.repaint()
+                }
+            }
         }
-    }
 
     /** The blocks in the scope's file order. */
     internal val blocks: List<BlockView> get() = views
 
     /** The 0-based row indices currently emphasized for [path] after navigating to a link target. */
-    internal fun highlightedRows(path: String): Set<Int> =
-        if (highlightedTarget?.first == path) highlightedTarget!!.second else emptySet()
+    internal fun highlightedRows(path: String): Set<Int> = if (highlightedTarget?.first == path) highlightedTarget!!.second else emptySet()
 
     private fun unviewedLinkText(): String = if (showOnlyUnviewed) "Show viewed" else "Only unviewed"
 
@@ -400,8 +469,7 @@ internal class WallView(
     private fun isViewed(path: String): Boolean = review?.let { it.canReview(path) && it.isReviewed(path) } == true
 
     /** Reviewable paths in the current wall scope, including viewed files when [showOnlyUnviewed] hides them. */
-    private fun reviewablePaths(): List<String> =
-        if (review == null) emptyList() else lastContent?.allPaths.orEmpty().filter(::canReview)
+    private fun reviewablePaths(): List<String> = if (review == null) emptyList() else lastContent?.allPaths.orEmpty().filter(::canReview)
 
     private fun allViewed(): Boolean {
         val paths = reviewablePaths()
@@ -445,8 +513,11 @@ internal class WallView(
     internal fun syncReviewed() {
         if (review == null) return
         refreshMarkAllViewedLink()
-        if (showOnlyUnviewed) lastContent?.let(::show)
-        else views.forEach { it.repaint() }
+        if (showOnlyUnviewed) {
+            lastContent?.let(::show)
+        } else {
+            views.forEach { it.repaint() }
+        }
     }
 
     private fun toggleViewed(view: BlockView) {
@@ -459,7 +530,10 @@ internal class WallView(
     internal fun emptyWallMessage(): String =
         if (showOnlyUnviewed && lastContent?.allPaths?.isNotEmpty() == true) labels.emptyUnviewedWall else labels.emptyWall
 
-    private fun updateHeaderAndContinuation(wallScope: WallScope, shownCount: Int) {
+    private fun updateHeaderAndContinuation(
+        wallScope: WallScope,
+        shownCount: Int,
+    ) {
         val total = allPaths.size
         val remaining = (total - shownCount).coerceAtLeast(0)
         val base = labels.header(wallScope.title, total).let { if (showOnlyUnviewed) "$it · unviewed only" else it }
@@ -513,7 +587,12 @@ internal class WallView(
             chatOpen.clear()
             linkSitesPanels.clear()
             // The canvas restores the page's previous scroll after its rebuild; a new layout starts at the top instead.
-            SwingUtilities.invokeLater { SwingUtilities.invokeLater { viewport()?.viewPosition = Point(0, 0); focusWhenOpened() } }
+            SwingUtilities.invokeLater {
+                SwingUtilities.invokeLater {
+                    viewport()?.viewPosition = Point(0, 0)
+                    focusWhenOpened()
+                }
+            }
         } else {
             val listed = incomingAllPaths.toSet()
             expandedLinePaths.retainAll(listed)
@@ -585,8 +664,9 @@ internal class WallView(
     internal fun loadMoreLines(path: String): Boolean {
         val current = shown.firstOrNull { it.path == path } ?: return false
         if (current.loadMore == null) return false
-        val expanded = expandedLineBlocks[path]?.takeIf { it.first == current }?.second
-            ?: wallLoadMoreLines(current).also { expandedLineBlocks[path] = current to it }
+        val expanded =
+            expandedLineBlocks[path]?.takeIf { it.first == current }?.second
+                ?: wallLoadMoreLines(current).also { expandedLineBlocks[path] = current to it }
         if (expanded == current) return false
         expandedLinePaths += path
         lastContent?.let(::show)
@@ -614,9 +694,10 @@ internal class WallView(
         val normalizedTarget = normalizeWallPath(resolved)
         allPaths.firstOrNull { normalizeWallPath(it) == normalizedTarget }?.let { return it }
         val previous = linkHost?.previousPaths().orEmpty()
-        val renamed = previous[resolved]
-            ?: previous.entries.firstOrNull { normalizeWallPath(it.key) == normalizedTarget }?.value
-            ?: return null
+        val renamed =
+            previous[resolved]
+                ?: previous.entries.firstOrNull { normalizeWallPath(it.key) == normalizedTarget }?.value
+                ?: return null
         val normalizedRenamed = normalizeWallPath(renamed)
         return allPaths.firstOrNull { it == renamed || normalizeWallPath(it) == normalizedRenamed }
     }
@@ -649,20 +730,25 @@ internal class WallView(
         if (joined.isEmpty()) return
         available()?.let { avail ->
             val cap = compactCap(views.first().metrics, avail) ?: return@let
-            joined.filter { it.block.path !in compact && it.block.path !in expanded }
+            joined
+                .filter { it.block.path !in compact && it.block.path !in expanded }
                 .filter { it.contentHeight > cap }
                 .forEach { compact[it.block.path] = cap }
         }
         val existingRects = views.filter { it.block.path in positions }.map(::rect).toMutableList()
-        val avoidedRects = chatOpen.mapNotNull { chatPath ->
-            val owner = views.firstOrNull { it.block.path == chatPath } ?: return@mapNotNull null
-            val at = positions[chatPath] ?: return@mapNotNull null
-            val chatWidthLogical = ((CHAT_TAB_WIDTH * zoom + effectiveFileChatWidth(chatPath)) / zoom).roundToInt()
-            val chatHeightLogical = (effectiveFileChatHeight(chatPath, (owner.logical.height * zoom).roundToInt()) / zoom).roundToInt()
-            WallRect(at.x + owner.logical.width, at.y, chatWidthLogical, chatHeightLogical)
-        }
-        val sourceRect = pendingAnchorPath?.takeIf { it in positions }
-            ?.let { p -> views.firstOrNull { it.block.path == p } }?.let(::rect)
+        val avoidedRects =
+            chatOpen.mapNotNull { chatPath ->
+                val owner = views.firstOrNull { it.block.path == chatPath } ?: return@mapNotNull null
+                val at = positions[chatPath] ?: return@mapNotNull null
+                val chatWidthLogical = ((CHAT_TAB_WIDTH * zoom + effectiveFileChatWidth(chatPath)) / zoom).roundToInt()
+                val chatHeightLogical = (effectiveFileChatHeight(chatPath, (owner.logical.height * zoom).roundToInt()) / zoom).roundToInt()
+                WallRect(at.x + owner.logical.width, at.y, chatWidthLogical, chatHeightLogical)
+            }
+        val sourceRect =
+            pendingAnchorPath
+                ?.takeIf { it in positions }
+                ?.let { p -> views.firstOrNull { it.block.path == p } }
+                ?.let(::rect)
         joined.forEach { newView ->
             val size = newView.logical
             val at = wallNewCardPosition(sourceRect, existingRects, size.width, size.height, gap, avoidedRects)
@@ -691,12 +777,13 @@ internal class WallView(
     private fun buildViews() {
         val metrics = metrics()
         val blocks = if (mode == WallMode.SKIM) shown.map(::wallSkimBlock) else shown
-        val width = if (mode == WallMode.CARDS && arranged && lockedCardWidth != null) {
-            lockedCardWidth!!
-        } else {
-            val baseWidth = wallBlockWidth(blocks, metrics)
-            if (mode == WallMode.CARDS) (baseWidth * cardWidthScale).roundToInt() else baseWidth
-        }
+        val width =
+            if (mode == WallMode.CARDS && arranged && lockedCardWidth != null) {
+                lockedCardWidth!!
+            } else {
+                val baseWidth = wallBlockWidth(blocks, metrics)
+                if (mode == WallMode.CARDS) (baseWidth * cardWidthScale).roundToInt() else baseWidth
+            }
         surface.removeAll()
         views = blocks.map { BlockView(it, width, metrics) }
         views.forEach(surface::add)
@@ -722,7 +809,8 @@ internal class WallView(
         if (next == mode) return
         stopAnimation()
         val viewport = viewport()
-        modeStates[mode] = ModeState(zoom, zoomTouched, arranged, lockedCardWidth, positions.toMap(), layoutRects.toMap(), viewport?.viewPosition)
+        modeStates[mode] =
+            ModeState(zoom, zoomTouched, arranged, lockedCardWidth, positions.toMap(), layoutRects.toMap(), viewport?.viewPosition)
         overview = null
         firstStep = true
         mode = next
@@ -784,7 +872,12 @@ internal class WallView(
         if (mode == WallMode.SKIM) {
             if (blitMode == null) blitMode = viewport.scrollMode
             viewport.scrollMode = JViewport.SIMPLE_SCROLL_MODE
-        } else blitMode?.let { viewport.scrollMode = it; blitMode = null }
+        } else {
+            blitMode?.let {
+                viewport.scrollMode = it
+                blitMode = null
+            }
+        }
     }
 
     private fun loadMode(): WallMode {
@@ -802,8 +895,12 @@ internal class WallView(
 
     private fun modeLinkText() = if (mode == WallMode.SKIM) "Cards" else "Skim"
 
-    private fun modeLinkTooltip() = if (mode == WallMode.SKIM) "Lay the files out as movable cards on a canvas (M)"
-        else "Read every file whole in one column, like git diff (M)"
+    private fun modeLinkTooltip() =
+        if (mode == WallMode.SKIM) {
+            "Lay the files out as movable cards on a canvas (M)"
+        } else {
+            "Read every file whole in one column, like git diff (M)"
+        }
 
     /** In the skim column, the file under the viewport's top becomes the active one, which Enter, C and S act on. */
     private fun followScroll() {
@@ -823,24 +920,31 @@ internal class WallView(
         while (true) {
             val offset = surfaceOffset(viewport).y
             val unfolded = views.filter { it.block.path !in folded }
-            val tops = unfolded.flatMap { view ->
-                view.block.lines.withIndex().filter { it.value.kind == WallLine.Kind.HUNK }.map { offset + view.y + view.rowTop(it.index) - view.pinnedSummaryPx }
-            }
+            val tops =
+                unfolded.flatMap { view ->
+                    view.block.lines.withIndex().filter { it.value.kind == WallLine.Kind.HUNK }.map {
+                        offset + view.y + view.rowTop(it.index) -
+                            view.pinnedSummaryPx
+                    }
+                }
             val candidate = wallNextTop(tops, current, forward)
-            val toExpand = if (forward) {
-                unfolded.firstOrNull { view ->
-                    view.block.path !in expanded && view.canLoadMoreLines() &&
-                        offset + view.y + view.height > current + 1 &&
-                        (candidate == null || offset + view.y + view.rowTop(view.block.lines.size) <= candidate)
+            val toExpand =
+                if (forward) {
+                    unfolded.firstOrNull { view ->
+                        view.block.path !in expanded &&
+                            view.canLoadMoreLines() &&
+                            offset + view.y + view.height > current + 1 &&
+                            (candidate == null || offset + view.y + view.rowTop(view.block.lines.size) <= candidate)
+                    }
+                } else {
+                    unfolded.lastOrNull { view ->
+                        val footerTop = offset + view.y + view.rowTop(view.block.lines.size)
+                        view.block.path !in expanded &&
+                            view.canLoadMoreLines() &&
+                            footerTop < current - 1 &&
+                            (candidate == null || footerTop >= candidate)
+                    }
                 }
-            } else {
-                unfolded.lastOrNull { view ->
-                    val footerTop = offset + view.y + view.rowTop(view.block.lines.size)
-                    view.block.path !in expanded && view.canLoadMoreLines() &&
-                        footerTop < current - 1 &&
-                        (candidate == null || footerTop >= candidate)
-                }
-            }
             if (toExpand != null) {
                 expanded += toExpand.block.path
                 val oldBottom = toExpand.y + toExpand.height
@@ -890,7 +994,10 @@ internal class WallView(
         surface.revalidate()
         surface.repaint()
         views.firstOrNull { it.block.path == activePath }?.let { active ->
-            SwingUtilities.invokeLater { (scrollPane() ?: viewport())?.validate(); scrollTo(0, skimTop(active)) }
+            SwingUtilities.invokeLater {
+                (scrollPane() ?: viewport())?.validate()
+                scrollTo(0, skimTop(active))
+            }
         }
     }
 
@@ -912,33 +1019,45 @@ internal class WallView(
         val paths = views.map { it.block.path }.toSet()
         highlights?.retain(paths)
         if (views.isEmpty()) return
-        val queue = highlights ?: run {
-            val bus = project?.messageBus ?: app.messageBus
-            bus.connect(this).subscribe(EditorColorsManager.TOPIC, EditorColorsListener {
-                app.invokeLater({ if (!disposed) rehighlight() }, ModalityState.stateForComponent(surface))
-            })
-            WallHighlights<String>(ownedScope ?: uiCoroutineScope(project).also { ownedScope = it }) { path ->
-                views.firstOrNull { it.block.path == path }?.repaint()
-            }.also { highlights = it }
-        }
-        val vp = currentLogicalViewport()
-        val prioritizedViews = if (vp == null || positions.isEmpty() || views.size <= 1) views else {
-            val cx = vp.x + vp.width / 2.0
-            val cy = vp.y + vp.height / 2.0
-            fun intersects(r: WallRect) = r.width > 0 && r.height > 0 &&
-                r.x.toLong() < vp.x.toLong() + vp.width && r.x.toLong() + r.width > vp.x.toLong() &&
-                r.y.toLong() < vp.y.toLong() + vp.height && r.y.toLong() + r.height > vp.y.toLong()
-            views.sortedWith(
-                compareBy<BlockView> { it.block.path != activePath }
-                    .thenBy { !intersects(rect(it)) }
-                    .thenBy {
-                        val r = rect(it)
-                        val dx = (r.x + r.width / 2.0) - cx
-                        val dy = (r.y + r.height / 2.0) - cy
-                        dx * dx + dy * dy
+        val queue =
+            highlights ?: run {
+                val bus = project?.messageBus ?: app.messageBus
+                bus.connect(this).subscribe(
+                    EditorColorsManager.TOPIC,
+                    EditorColorsListener {
+                        app.invokeLater({ if (!disposed) rehighlight() }, ModalityState.stateForComponent(surface))
                     },
-            )
-        }
+                )
+                WallHighlights<String>(ownedScope ?: uiCoroutineScope(project).also { ownedScope = it }) { path ->
+                    views.firstOrNull { it.block.path == path }?.repaint()
+                }.also { highlights = it }
+            }
+        val vp = currentLogicalViewport()
+        val prioritizedViews =
+            if (vp == null || positions.isEmpty() || views.size <= 1) {
+                views
+            } else {
+                val cx = vp.x + vp.width / 2.0
+                val cy = vp.y + vp.height / 2.0
+
+                fun intersects(r: WallRect) =
+                    r.width > 0 &&
+                        r.height > 0 &&
+                        r.x.toLong() < vp.x.toLong() + vp.width &&
+                        r.x.toLong() + r.width > vp.x.toLong() &&
+                        r.y.toLong() < vp.y.toLong() + vp.height &&
+                        r.y.toLong() + r.height > vp.y.toLong()
+                views.sortedWith(
+                    compareBy<BlockView> { it.block.path != activePath }
+                        .thenBy { !intersects(rect(it)) }
+                        .thenBy {
+                            val r = rect(it)
+                            val dx = (r.x + r.width / 2.0) - cx
+                            val dy = (r.y + r.height / 2.0) - cy
+                            dx * dx + dy * dy
+                        },
+                )
+            }
         queue.request(prioritizedViews.map { it.block.path to it.block }, highlighter)
     }
 
@@ -959,6 +1078,7 @@ internal class WallView(
             root.validate()
             return
         }
+
         fun layoutDown(component: java.awt.Container) {
             component.doLayout()
             component.components.filterIsInstance<java.awt.Container>().forEach(::layoutDown)
@@ -1015,12 +1135,13 @@ internal class WallView(
             return
         }
         val size = more.logicalSize()
-        morePosition = if (mode == WallMode.SKIM) {
-            val bottom = rects().maxOfOrNull { it.y + it.height } ?: 0
-            Point(gap, bottom + gap)
-        } else {
-            wallNewCardPosition(null, rects(), size.width, size.height, gap)
-        }
+        morePosition =
+            if (mode == WallMode.SKIM) {
+                val bottom = rects().maxOfOrNull { it.y + it.height } ?: 0
+                Point(gap, bottom + gap)
+            } else {
+                wallNewCardPosition(null, rects(), size.width, size.height, gap)
+            }
     }
 
     private fun currentLogicalViewport(): WallRect? {
@@ -1038,23 +1159,25 @@ internal class WallView(
     private fun reconcileActiveSummaries(syncAll: Boolean = false) {
         refreshSummariesLink()
         val previous = activeSummaryPaths
-        val next = if (summaryState.openedPaths.size <= WALL_ACTIVE_SUMMARY_LIMIT) {
-            summaryState.openedPaths.toSet()
-        } else {
-            if (layoutRects.size < views.size) ensureLayout()
-            selectActiveSummaryPaths(summaryState.openedPaths, layoutRects, currentLogicalViewport(), activePath)
-        }
+        val next =
+            if (summaryState.openedPaths.size <= WALL_ACTIVE_SUMMARY_LIMIT) {
+                summaryState.openedPaths.toSet()
+            } else {
+                if (layoutRects.size < views.size) ensureLayout()
+                selectActiveSummaryPaths(summaryState.openedPaths, layoutRects, currentLogicalViewport(), activePath)
+            }
         val changed = next != previous
         activeSummaryPaths = next
         if (syncAll) {
             views.forEach { it.syncSummary() }
         } else if (changed) {
-            views.filter { view ->
-                val path = view.block.path
-                val wasActive = path in previous
-                val isActive = path in next
-                wasActive != isActive || (path in summaryState.openedPaths && isActive && view.summaryTextPane == null)
-            }.forEach { it.syncSummary() }
+            views
+                .filter { view ->
+                    val path = view.block.path
+                    val wasActive = path in previous
+                    val isActive = path in next
+                    wasActive != isActive || (path in summaryState.openedPaths && isActive && view.summaryTextPane == null)
+                }.forEach { it.syncSummary() }
             if (mode == WallMode.SKIM) {
                 packedFor = null
                 surface.revalidate()
@@ -1153,17 +1276,30 @@ internal class WallView(
     private fun surfaceOffset(viewport: JViewport): Point =
         viewport.view?.let { SwingUtilities.convertPoint(surface, 0, 0, it) } ?: Point(0, 0)
 
-    private fun clamped(viewport: JViewport, x: Int, y: Int): Point {
+    private fun clamped(
+        viewport: JViewport,
+        x: Int,
+        y: Int,
+    ): Point {
         val view = viewport.view ?: return Point(0, 0)
-        return Point(x.coerceIn(0, (view.width - viewport.width).coerceAtLeast(0)), y.coerceIn(0, (view.height - viewport.height).coerceAtLeast(0)))
+        return Point(
+            x.coerceIn(0, (view.width - viewport.width).coerceAtLeast(0)),
+            y.coerceIn(0, (view.height - viewport.height).coerceAtLeast(0)),
+        )
     }
 
-    private fun scrollTo(x: Int, y: Int) {
+    private fun scrollTo(
+        x: Int,
+        y: Int,
+    ) {
         val viewport = viewport() ?: return
         viewport.viewPosition = clamped(viewport, x, y)
     }
 
-    private fun scrollBy(dx: Int, dy: Int) {
+    private fun scrollBy(
+        dx: Int,
+        dy: Int,
+    ) {
         stopAnimation()
         val viewport = viewport() ?: return
         val at = viewport.viewPosition
@@ -1171,7 +1307,11 @@ internal class WallView(
     }
 
     /** Paints the wall at [value] and scrolls to ([x], [y]) once the page has measured it again. */
-    private fun place(value: Double, x: Int, y: Int) {
+    private fun place(
+        value: Double,
+        x: Int,
+        y: Int,
+    ) {
         setZoom(value)
         surface.revalidate()
         layoutScrollHierarchy()
@@ -1180,7 +1320,10 @@ internal class WallView(
     }
 
     /** Zooms to [target], keeping the content under [anchor] (in the viewport; its centre by default) where it is. */
-    private fun zoomTo(target: Double, anchor: Point? = null) {
+    private fun zoomTo(
+        target: Double,
+        anchor: Point? = null,
+    ) {
         stopAnimation()
         val next = wallClampZoom(target)
         zoomTouched = true
@@ -1188,8 +1331,11 @@ internal class WallView(
         val at = anchor ?: Point(viewport.width / 2, viewport.height / 2)
         val offset = surfaceOffset(viewport)
         val position = viewport.viewPosition
-        place(next, wallZoomAround(position.x.toDouble(), at.x.toDouble(), offset.x.toDouble(), zoom, next).roundToInt(),
-            wallZoomAround(position.y.toDouble(), at.y.toDouble(), offset.y.toDouble(), zoom, next).roundToInt())
+        place(
+            next,
+            wallZoomAround(position.x.toDouble(), at.x.toDouble(), offset.x.toDouble(), zoom, next).roundToInt(),
+            wallZoomAround(position.y.toDouble(), at.y.toDouble(), offset.y.toDouble(), zoom, next).roundToInt(),
+        )
     }
 
     /** Shows the whole wall from its top-left corner. */
@@ -1209,7 +1355,10 @@ internal class WallView(
     }
 
     /** The height (at 100%) a block turned compact now would be capped at, or null before the page has a viewport. */
-    private fun compactCap(metrics: WallMetrics, size: Dimension? = compactViewportSize()): Int? {
+    private fun compactCap(
+        metrics: WallMetrics,
+        size: Dimension? = compactViewportSize(),
+    ): Int? {
         val target = size?.takeIf { it.height > 0 } ?: return null
         val blockWidth = views.firstOrNull()?.blockWidth ?: 0
         val focusWidth = maxOf(target.width, viewport()?.width ?: 0)
@@ -1281,8 +1430,7 @@ internal class WallView(
     }
 
     /** Whether the file at [path] has a summary to show, or one the wall can ask for. */
-    private fun hasSummary(path: String): Boolean =
-        summaryState.covers(path) || (summarize != null && (canSummarize?.invoke(path) ?: true))
+    private fun hasSummary(path: String): Boolean = summaryState.covers(path) || (summarize != null && (canSummarize?.invoke(path) ?: true))
 
     /**
      * Shows [view]'s summary above its rows, or hides it again. A file without a summary asks for one and shows that it is
@@ -1290,9 +1438,10 @@ internal class WallView(
      */
     private fun toggleSummary(view: BlockView) {
         val path = view.block.path
-        val opened = summaryState.toggle(path) {
-            canSummarize?.invoke(path) != false && summarize?.invoke(path) == true
-        }
+        val opened =
+            summaryState.toggle(path) {
+                canSummarize?.invoke(path) != false && summarize?.invoke(path) == true
+            }
         // The skim column shows the summary of a folded file above its rows, so it opens too.
         if (opened && mode == WallMode.SKIM) folded -= path
         reconcileActiveSummaries()
@@ -1304,73 +1453,112 @@ internal class WallView(
     }
 
     /** Context-aware link navigator for summaries and chats on this wall. */
-    internal fun textNavigator(sourcePath: String?, fromChat: Boolean = false): LinkedTextNavigator = object : ContextualLinkedTextNavigator {
-        override fun defaultFile(): String? = sourcePath
+    internal fun textNavigator(
+        sourcePath: String?,
+        fromChat: Boolean = false,
+    ): LinkedTextNavigator =
+        object : ContextualLinkedTextNavigator {
+            override fun defaultFile(): String? = sourcePath
 
-        override fun extraFiles(): List<String> =
-            (views.map { it.block.path } + linkHost?.scopePaths().orEmpty() + linkHost?.previousPaths()?.keys.orEmpty()).distinct()
+            override fun extraFiles(): List<String> =
+                (views.map { it.block.path } + linkHost?.scopePaths().orEmpty() + linkHost?.previousPaths()?.keys.orEmpty()).distinct()
 
-        override fun contextFiles(): List<String> =
-            wallContextFiles(sourcePath, views.map { it.block.path }, linkHost?.scopePaths().orEmpty())
+            override fun contextFiles(): List<String> =
+                wallContextFiles(sourcePath, views.map { it.block.path }, linkHost?.scopePaths().orEmpty())
 
-        override fun preferredFile(candidates: List<String>): String? =
-            wallPreferredFile(candidates, sourcePath, views.map { it.block.path }.toSet(), linkHost?.scopePaths().orEmpty().toSet())
+            override fun preferredFile(candidates: List<String>): String? =
+                wallPreferredFile(candidates, sourcePath, views.map { it.block.path }.toSet(), linkHost?.scopePaths().orEmpty().toSet())
 
-        override fun rankFiles(candidates: List<String>): List<String> =
-            wallRankFiles(candidates, sourcePath, views.map { it.block.path }.toSet(), linkHost?.scopePaths().orEmpty().toSet())
+            override fun rankFiles(candidates: List<String>): List<String> =
+                wallRankFiles(candidates, sourcePath, views.map { it.block.path }.toSet(), linkHost?.scopePaths().orEmpty().toSet())
 
-        override fun shown(candidates: List<SymbolCandidate>, hints: SymbolHints): SymbolCandidate? {
-            val mapped = candidates.map { candidate ->
-                val resolved = linkHost?.wallPathFor(candidate.path, candidate.absolutePath) ?: normalizeWallPath(candidate.path)
-                candidate.copy(path = resolved) to candidate
+            override fun shown(
+                candidates: List<SymbolCandidate>,
+                hints: SymbolHints,
+            ): SymbolCandidate? {
+                val mapped =
+                    candidates.map { candidate ->
+                        val resolved = linkHost?.wallPathFor(candidate.path, candidate.absolutePath) ?: normalizeWallPath(candidate.path)
+                        candidate.copy(path = resolved) to candidate
+                    }
+                val explicit = if (hints.files.firstOrNull() == sourcePath) emptyList() else hints.files.filter { it != sourcePath }
+                val picked = wallPreferredSymbol(mapped.map { it.first }, sourcePath, views.map { it.block }, explicit) ?: return null
+                return mapped.firstOrNull { it.first === picked }?.second ?: picked
             }
-            val explicit = if (hints.files.firstOrNull() == sourcePath) emptyList() else hints.files.filter { it != sourcePath }
-            val picked = wallPreferredSymbol(mapped.map { it.first }, sourcePath, views.map { it.block }, explicit) ?: return null
-            return mapped.firstOrNull { it.first === picked }?.second ?: picked
-        }
 
-        override fun linkTooltip(link: ReportLink): String {
-            val wallPaths = views.map { it.block.path }.toSet()
-            val scopePaths = linkHost?.scopePaths().orEmpty().toSet()
-            val preferred = if (link.isAmbiguous) preferredFile(link.candidates) else null
-            return wallLinkTooltip(link, wallPaths, scopePaths, linkHost?.isDiffWall == true, preferred)
-        }
+            override fun linkTooltip(link: ReportLink): String {
+                val wallPaths = views.map { it.block.path }.toSet()
+                val scopePaths = linkHost?.scopePaths().orEmpty().toSet()
+                val preferred = if (link.isAmbiguous) preferredFile(link.candidates) else null
+                return wallLinkTooltip(link, wallPaths, scopePaths, linkHost?.isDiffWall == true, preferred)
+            }
 
-        override fun captureContextPick(link: ReportLink, path: String, absolutePath: String?) =
-            linkHost?.captureContextPick(link, path, absolutePath)
+            override fun captureContextPick(
+                link: ReportLink,
+                path: String,
+                absolutePath: String?,
+            ) = linkHost?.captureContextPick(link, path, absolutePath)
 
-        override val groupsDeclarationsByFile: Boolean get() = true
+            override val groupsDeclarationsByFile: Boolean get() = true
 
-        override fun openFile(path: String, absolutePath: String?, lines: IntRange?, column: Int?) {
-            followLink(sourcePath, path, absolutePath, lines, column, fromChat)
-        }
+            override fun openFile(
+                path: String,
+                absolutePath: String?,
+                lines: IntRange?,
+                column: Int?,
+            ) {
+                followLink(sourcePath, path, absolutePath, lines, column, fromChat)
+            }
 
-        override fun openDeclaration(declaration: SymbolCandidate, mention: SymbolMention) {
-            followLink(sourcePath, declaration.path, declaration.absolutePath, declaration.line..declaration.line, declaration.column, fromChat)
-        }
+            override fun openDeclaration(
+                declaration: SymbolCandidate,
+                mention: SymbolMention,
+            ) {
+                followLink(
+                    sourcePath,
+                    declaration.path,
+                    declaration.absolutePath,
+                    declaration.line..declaration.line,
+                    declaration.column,
+                    fromChat,
+                )
+            }
 
-        override fun openDeclarations(file: SymbolCandidateFile, mention: SymbolMention, at: RelativePoint?) {
-            val best = file.best
-            val multiple = file.candidates.size > 1
-            followLink(
-                sourcePath, best.path, best.absolutePath, best.line..best.line, best.column, fromChat,
-                fallbackToEditor = !multiple,
-            ) { path ->
-                if (path == null) {
-                    if (multiple) chooseDeclarationForEditor(mention.name, file.candidates, at)
-                } else if (multiple) {
-                    showLinkSites(wallDeclarationSites(path, mention.name, file), offerPopupIfHidden = true, popupAnchor = at)
+            override fun openDeclarations(
+                file: SymbolCandidateFile,
+                mention: SymbolMention,
+                at: RelativePoint?,
+            ) {
+                val best = file.best
+                val multiple = file.candidates.size > 1
+                followLink(
+                    sourcePath,
+                    best.path,
+                    best.absolutePath,
+                    best.line..best.line,
+                    best.column,
+                    fromChat,
+                    fallbackToEditor = !multiple,
+                ) { path ->
+                    if (path == null) {
+                        if (multiple) chooseDeclarationForEditor(mention.name, file.candidates, at)
+                    } else if (multiple) {
+                        showLinkSites(wallDeclarationSites(path, mention.name, file), offerPopupIfHidden = true, popupAnchor = at)
+                    }
                 }
             }
         }
-    }
 
     private fun defaultPopupAnchor(): RelativePoint {
         val visible = surface.visibleRect.takeIf { !it.isEmpty } ?: Rectangle(0, 0, surface.width, surface.height)
         return RelativePoint(surface, Point(visible.x + visible.width / 2, visible.y + JBUI.scale(32)))
     }
 
-    private fun chooseDeclarationForEditor(name: String, candidates: List<SymbolCandidate>, at: RelativePoint?) {
+    private fun chooseDeclarationForEditor(
+        name: String,
+        candidates: List<SymbolCandidate>,
+        at: RelativePoint?,
+    ) {
         val p = project ?: return
         val unique = candidates.distinctBy { it.identity }
         val openCandidate: (SymbolCandidate) -> Unit = { c ->
@@ -1384,13 +1572,21 @@ internal class WallView(
         chooseDeclaration(name, unique, at ?: defaultPopupAnchor(), openCandidate)
     }
 
-    private fun showLinkSitesPopup(view: BlockView, sites: WallLinkSites, fallbackAnchor: RelativePoint? = null) {
-        val anchor = if (view.width > 0 && view.height > 0 && (fallbackAnchor == null || view.isShowing)) {
-            val header = (view.metrics.headerHeight * zoom).roundToInt()
-            RelativePoint(view, Point((view.width - JBUI.scale(16)).coerceAtLeast(0), (header + JBUI.scale(4)).coerceAtMost(view.height)))
-        } else {
-            fallbackAnchor ?: defaultPopupAnchor()
-        }
+    private fun showLinkSitesPopup(
+        view: BlockView,
+        sites: WallLinkSites,
+        fallbackAnchor: RelativePoint? = null,
+    ) {
+        val anchor =
+            if (view.width > 0 && view.height > 0 && (fallbackAnchor == null || view.isShowing)) {
+                val header = (view.metrics.headerHeight * zoom).roundToInt()
+                RelativePoint(
+                    view,
+                    Point((view.width - JBUI.scale(16)).coerceAtLeast(0), (header + JBUI.scale(4)).coerceAtMost(view.height)),
+                )
+            } else {
+                fallbackAnchor ?: defaultPopupAnchor()
+            }
         chooseLinkSite(sites, anchor) { site -> followLinkSite(sites.path, site) }
     }
 
@@ -1402,11 +1598,21 @@ internal class WallView(
     ) {
         if (views.none { it.block.path == sites.path }) return
         val existing = linkSitesPanels[sites.path]
-        if (existing != null) existing.show(sites)
-        else linkSitesPanels[sites.path] = WallLinkSitesPanel(labels.id, sites,
-            onSite = { site -> followLinkSite(sites.path, site) },
-            onHide = { hideLinkSites(sites.path) },
-            onRaise = { raiseOverlays(frontLinkSites = sites.path); linkSitesPanels[sites.path]?.repaint() })
+        if (existing != null) {
+            existing.show(sites)
+        } else {
+            linkSitesPanels[sites.path] =
+                WallLinkSitesPanel(
+                    labels.id,
+                    sites,
+                    onSite = { site -> followLinkSite(sites.path, site) },
+                    onHide = { hideLinkSites(sites.path) },
+                    onRaise = {
+                        raiseOverlays(frontLinkSites = sites.path)
+                        linkSitesPanels[sites.path]?.repaint()
+                    },
+                )
+        }
         val panel = linkSitesPanels.getValue(sites.path)
         if (panel.parent !== surface) surface.add(panel)
         if (canvasChatOpen) placeCanvasChat()
@@ -1439,7 +1645,10 @@ internal class WallView(
     internal fun linkSitesPanel(path: String): WallLinkSitesPanel? = linkSitesPanels[path]
 
     /** Scrolls card [path] to [site] and marks it as the current entry of its list. */
-    internal fun followLinkSite(path: String, site: WallLinkSite) {
+    internal fun followLinkSite(
+        path: String,
+        site: WallLinkSite,
+    ) {
         followLink(path, path, null, site.line..site.line)
         linkSitesPanels[path]?.let { panel ->
             panel.show(panel.sites.copy(current = site.line))
@@ -1458,38 +1667,46 @@ internal class WallView(
         val margin = JBUI.scale(8)
         val visibleRect = surface.visibleRect.takeIf { !it.isEmpty } ?: Rectangle(0, 0, surface.width, surface.height)
         val visible = WallRect(visibleRect.x, visibleRect.y, visibleRect.width, visibleRect.height)
-        val obstacles = buildList {
-            chatOpen.forEach { chatPath ->
-                chatPanels[chatPath]?.takeIf { it.parent === surface && it.width > 0 && it.height > 0 }?.let { c ->
+        val obstacles =
+            buildList {
+                chatOpen.forEach { chatPath ->
+                    chatPanels[chatPath]?.takeIf { it.parent === surface && it.width > 0 && it.height > 0 }?.let { c ->
+                        add(WallRect(c.x, c.y, c.width, c.height))
+                    }
+                }
+                canvasChatPanel?.takeIf { canvasChatOpen && it.parent === surface && it.width > 0 && it.height > 0 }?.let { c ->
                     add(WallRect(c.x, c.y, c.width, c.height))
                 }
             }
-            canvasChatPanel?.takeIf { canvasChatOpen && it.parent === surface && it.width > 0 && it.height > 0 }?.let { c ->
-                add(WallRect(c.x, c.y, c.width, c.height))
-            }
-        }
         linkSitesPanels.forEach { (path, panel) ->
             val view = views.firstOrNull { it.block.path == path }
-            if (view == null || view.isFolded) { panel.isVisible = false; return@forEach }
+            if (view == null || view.isFolded) {
+                panel.isVisible = false
+                return@forEach
+            }
             val header = (view.metrics.headerHeight * zoom).roundToInt()
             val pref = panel.preferredSize
-            val placed = wallLinkSitesBounds(
-                card = WallRect(view.x, view.y, view.width, view.height),
-                headerHeight = header,
-                visible = visible,
-                surfaceWidth = surface.width,
-                surfaceHeight = surface.height,
-                preferredWidth = pref.width,
-                preferredHeight = pref.height,
-                skim = mode == WallMode.SKIM,
-                obstacles = obstacles,
-                margin = margin,
-                maxWidth = JBUI.scale(360),
-                maxHeight = JBUI.scale(220),
-                minWidth = JBUI.scale(140),
-                minHeight = JBUI.scale(36),
-            )
-            if (placed == null) { panel.isVisible = false; return@forEach }
+            val placed =
+                wallLinkSitesBounds(
+                    card = WallRect(view.x, view.y, view.width, view.height),
+                    headerHeight = header,
+                    visible = visible,
+                    surfaceWidth = surface.width,
+                    surfaceHeight = surface.height,
+                    preferredWidth = pref.width,
+                    preferredHeight = pref.height,
+                    skim = mode == WallMode.SKIM,
+                    obstacles = obstacles,
+                    margin = margin,
+                    maxWidth = JBUI.scale(360),
+                    maxHeight = JBUI.scale(220),
+                    minWidth = JBUI.scale(140),
+                    minHeight = JBUI.scale(36),
+                )
+            if (placed == null) {
+                panel.isVisible = false
+                return@forEach
+            }
             panel.isVisible = true
             val bounds = Rectangle(placed.x, placed.y, placed.width, placed.height)
             if (panel.bounds != bounds) {
@@ -1518,10 +1735,13 @@ internal class WallView(
         when (val move = wallTextMove(resolved, lines, views.map { it.block }, linkHost?.previousPaths().orEmpty())) {
             is WallTextMove.Scroll -> {
                 var row = move.row
-                val currentBlock = views.firstOrNull { it.block.path == move.path }?.block
-                    ?: shown.firstOrNull { it.path == move.path }
-                val hasNewMatch = currentBlock != null && lines != null &&
-                    currentBlock.lines.any { it.new != null && it.new in lines }
+                val currentBlock =
+                    views.firstOrNull { it.block.path == move.path }?.block
+                        ?: shown.firstOrNull { it.path == move.path }
+                val hasNewMatch =
+                    currentBlock != null &&
+                        lines != null &&
+                        currentBlock.lines.any { it.new != null && it.new in lines }
                 if (lines != null && !hasNewMatch && currentBlock != null && currentBlock.hiddenLines > 0) {
                     if (linkHost?.ensureLineLoaded(move.path, lines.first) == true) {
                         views.firstOrNull { it.block.path == move.path }?.let { updated ->
@@ -1535,14 +1755,15 @@ internal class WallView(
             is WallTextMove.AddAndScroll -> {
                 arrangeBeforeJoin()
                 pendingAnchorPath = sourcePath
-                val addedPath = try {
-                    val inScopePath = findUnloadedScopePath(resolved)
-                    val targetPath = linkHost?.ensureCard(resolved, absolutePath, lines) ?: inScopePath
-                    if (targetPath != null) ensurePathLoaded(targetPath)
-                    targetPath
-                } finally {
-                    pendingAnchorPath = null
-                }
+                val addedPath =
+                    try {
+                        val inScopePath = findUnloadedScopePath(resolved)
+                        val targetPath = linkHost?.ensureCard(resolved, absolutePath, lines) ?: inScopePath
+                        if (targetPath != null) ensurePathLoaded(targetPath)
+                        targetPath
+                    } finally {
+                        pendingAnchorPath = null
+                    }
                 if (addedPath != null) {
                     onDone(revealAddedCard(addedPath, sourcePath, lines, fromChat))
                     return
@@ -1560,7 +1781,11 @@ internal class WallView(
                             return@launch
                         }
                         pendingAnchorPath = sourcePath
-                        try { ensurePathLoaded(path) } finally { pendingAnchorPath = null }
+                        try {
+                            ensurePathLoaded(path)
+                        } finally {
+                            pendingAnchorPath = null
+                        }
                         onDone(revealAddedCard(path, sourcePath, lines, fromChat))
                     }
                 } else {
@@ -1581,15 +1806,23 @@ internal class WallView(
     }
 
     /** Reveals the freshly added card [path]; returns [path], or null when it isn't shown. */
-    private fun revealAddedCard(path: String, sourcePath: String?, lines: IntRange?, fromChat: Boolean): String? {
+    private fun revealAddedCard(
+        path: String,
+        sourcePath: String?,
+        lines: IntRange?,
+        fromChat: Boolean,
+    ): String? {
         val view = views.firstOrNull { it.block.path == path } ?: return null
         revealBlock(path, wallTargetRow(view.block.lines, lines), focusSurface = !fromChat && sourcePath != null)
         return path
     }
 
-
     /** Brings card [path] into view, activates it, unfolds or reveals its body, and scrolls/highlights [rowTarget]. */
-    internal fun revealBlock(path: String, rowTarget: WallRowTarget?, focusSurface: Boolean = true) {
+    internal fun revealBlock(
+        path: String,
+        rowTarget: WallRowTarget?,
+        focusSurface: Boolean = true,
+    ) {
         if (path in allPaths && path !in loadedPaths) {
             ensurePathLoaded(path)
         }
@@ -1638,16 +1871,29 @@ internal class WallView(
                 val rect = rect(view)
                 val margin = gap
                 val canvasW = effectiveCanvasChatWidth()
-                val effWidth = if (canvasChatOpen && viewport.width > canvasW + JBUI.scale(300)) {
-                    viewport.width - canvasW - JBUI.scale(16)
-                } else viewport.width
-                val targetZoom = wallFocusZoom(rect.width, effWidth, zoom, margin,
-                    blockHeight = rect.height.takeIf { path !in expanded }, viewportHeight = viewport.height)
+                val effWidth =
+                    if (canvasChatOpen && viewport.width > canvasW + JBUI.scale(300)) {
+                        viewport.width - canvasW - JBUI.scale(16)
+                    } else {
+                        viewport.width
+                    }
+                val targetZoom =
+                    wallFocusZoom(
+                        rect.width,
+                        effWidth,
+                        zoom,
+                        margin,
+                        blockHeight = rect.height.takeIf { path !in expanded },
+                        viewportHeight = viewport.height,
+                    )
                 val offset = surfaceOffset(viewport)
                 val pos = wallFocusPosition(rect, targetZoom, offset.x, offset.y, effWidth, viewport.height, margin)
                 if (rowTarget != null && !view.isCompact && rect.height * targetZoom > viewport.height) {
-                    val rowCenterY = offset.y + (rect.y + view.metrics.headerHeight + view.metrics.padding + view.summaryHeight +
-                        rowTarget.rowIndex * view.metrics.lineHeight + view.metrics.lineHeight / 2.0) * targetZoom
+                    val rowCenterY =
+                        offset.y + (
+                            rect.y + view.metrics.headerHeight + view.metrics.padding + view.summaryHeight +
+                                rowTarget.rowIndex * view.metrics.lineHeight + view.metrics.lineHeight / 2.0
+                        ) * targetZoom
                     val minY = (offset.y + rect.y * targetZoom - margin).roundToInt().coerceAtLeast(0)
                     pos.y = maxOf(minY, (rowCenterY - viewport.height / 2.0).roundToInt())
                 }
@@ -1657,15 +1903,16 @@ internal class WallView(
         } else {
             val viewport = viewport()?.takeIf { it.width > 0 && it.height > 0 }
             if (viewport != null) {
-                val targetY = if (rowTarget != null) {
-                    val offset = surfaceOffset(viewport).y
-                    val headerPx = (view.metrics.headerHeight * zoom).roundToInt()
-                    val rowY = offset + view.y + view.rowTop(rowTarget.rowIndex)
-                    val leadIn = maxOf(headerPx + view.pinnedSummaryPx + gap, viewport.height / 3)
-                    maxOf(skimTop(view), rowY - leadIn)
-                } else {
-                    skimTop(view)
-                }
+                val targetY =
+                    if (rowTarget != null) {
+                        val offset = surfaceOffset(viewport).y
+                        val headerPx = (view.metrics.headerHeight * zoom).roundToInt()
+                        val rowY = offset + view.y + view.rowTop(rowTarget.rowIndex)
+                        val leadIn = maxOf(headerPx + view.pinnedSummaryPx + gap, viewport.height / 3)
+                        maxOf(skimTop(view), rowY - leadIn)
+                    } else {
+                        skimTop(view)
+                    }
                 animate(zoom, Point(viewport.viewPosition.x, targetY))
             }
         }
@@ -1674,15 +1921,16 @@ internal class WallView(
 
     private fun scheduleHighlightClear() {
         stopHighlightTimer()
-        highlightClearTimer = Timer(HIGHLIGHT_MS) {
-            val oldPath = highlightedTarget?.first
-            highlightedTarget = null
-            highlightClearTimer = null
-            oldPath?.let { p -> views.firstOrNull { it.block.path == p }?.repaint() }
-        }.apply {
-            isRepeats = false
-            start()
-        }
+        highlightClearTimer =
+            Timer(HIGHLIGHT_MS) {
+                val oldPath = highlightedTarget?.first
+                highlightedTarget = null
+                highlightClearTimer = null
+                oldPath?.let { p -> views.firstOrNull { it.block.path == p }?.repaint() }
+            }.apply {
+                isRepeats = false
+                start()
+            }
     }
 
     private fun stopHighlightTimer() {
@@ -1695,53 +1943,64 @@ internal class WallView(
 
     private fun effectiveFileChatWidth(path: String): Int = fileChatSizes[path]?.width ?: wallChatWidth()
 
-    private fun effectiveFileChatHeight(path: String, blockHeight: Int): Int =
-        fileChatSizes[path]?.height ?: wallChatHeight(blockHeight)
+    private fun effectiveFileChatHeight(
+        path: String,
+        blockHeight: Int,
+    ): Int = fileChatSizes[path]?.height ?: wallChatHeight(blockHeight)
 
     private fun effectiveCanvasChatWidth(): Int = canvasChatSize?.width ?: wallChatWidth()
 
     private fun effectiveCanvasChatHeight(room: Int): Int = canvasChatSize?.height ?: wallCanvasChatHeight(room)
 
     /** [path]'s chat window, made when first unfolded. */
-    private fun chatPanel(path: String): WallChatPanel = chatPanels.getOrPut(path) {
-        WallChatPanel(
-            path,
-            chats!!,
-            labels.fileChat(path),
-            labels.id,
-            onClose = { if (path in chatOpen) toggleChat(path) },
-            onRaise = { chatPanels[path]?.let { if (it.parent === surface) surface.setComponentZOrder(it, 0); it.repaint() } },
-            navigator = textNavigator(path, fromChat = true),
-            resizeAnchor = fileChatResizeAnchor(),
-            onResize = { next ->
-                fileChatSizes[path] = next
-                surface.revalidate()
-                surface.doLayout()
-                surface.repaint()
-            },
-            onResetSize = {
-                fileChatSizes.remove(path)
-                surface.revalidate()
-                surface.doLayout()
-                surface.repaint()
-            },
-            maxResizeSize = {
-                val visible = surface.visibleRect.takeIf { !it.isEmpty } ?: Rectangle(0, 0, surface.width, surface.height)
-                val maxW = if (mode == WallMode.SKIM) {
-                    val viewW = views.firstOrNull { it.block.path == path }?.width ?: visible.width
-                    maxOf(viewW - JBUI.scale(16), JBUI.scale(WALL_CHAT_MIN_WIDTH))
-                } else {
-                    JBUI.scale(960)
-                }
-                val maxH = if (mode == WallMode.SKIM) {
-                    maxOf(visible.height - JBUI.scale(48), JBUI.scale(WALL_CHAT_MIN_HEIGHT))
-                } else {
-                    JBUI.scale(900)
-                }
-                Dimension(maxW, maxH)
-            },
-        )
-    }.also { it.resizeAnchor = fileChatResizeAnchor() }
+    private fun chatPanel(path: String): WallChatPanel =
+        chatPanels
+            .getOrPut(path) {
+                WallChatPanel(
+                    path,
+                    chats!!,
+                    labels.fileChat(path),
+                    labels.id,
+                    onClose = { if (path in chatOpen) toggleChat(path) },
+                    onRaise = {
+                        chatPanels[path]?.let {
+                            if (it.parent === surface) surface.setComponentZOrder(it, 0)
+                            it.repaint()
+                        }
+                    },
+                    navigator = textNavigator(path, fromChat = true),
+                    resizeAnchor = fileChatResizeAnchor(),
+                    onResize = { next ->
+                        fileChatSizes[path] = next
+                        surface.revalidate()
+                        surface.doLayout()
+                        surface.repaint()
+                    },
+                    onResetSize = {
+                        fileChatSizes.remove(path)
+                        surface.revalidate()
+                        surface.doLayout()
+                        surface.repaint()
+                    },
+                    maxResizeSize = {
+                        val visible = surface.visibleRect.takeIf { !it.isEmpty } ?: Rectangle(0, 0, surface.width, surface.height)
+                        val maxW =
+                            if (mode == WallMode.SKIM) {
+                                val viewW = views.firstOrNull { it.block.path == path }?.width ?: visible.width
+                                maxOf(viewW - JBUI.scale(16), JBUI.scale(WALL_CHAT_MIN_WIDTH))
+                            } else {
+                                JBUI.scale(960)
+                            }
+                        val maxH =
+                            if (mode == WallMode.SKIM) {
+                                maxOf(visible.height - JBUI.scale(48), JBUI.scale(WALL_CHAT_MIN_HEIGHT))
+                            } else {
+                                JBUI.scale(900)
+                            }
+                        Dimension(maxW, maxH)
+                    },
+                )
+            }.also { it.resizeAnchor = fileChatResizeAnchor() }
 
     /** Keeps link-site lists in front of blocks, and unfolded chat windows in front of both. */
     private fun raiseOverlays(frontLinkSites: String? = activePath) {
@@ -1754,36 +2013,42 @@ internal class WallView(
     }
 
     /** The wall's own chat window, made when first unfolded. */
-    private fun canvasChat(): WallChatPanel = canvasChatPanel ?: WallChatPanel(
-        WALL_CANVAS_CHAT,
-        chats!!,
-        labels.canvasChat,
-        labels.id,
-        onClose = { if (canvasChatOpen) toggleCanvasChat() },
-        onRaise = { canvasChatPanel?.let { if (it.parent === surface) surface.setComponentZOrder(it, 0); it.repaint() } },
-        navigator = textNavigator(null, fromChat = true),
-        resizeAnchor = WallChatResizeAnchor.TOP_RIGHT,
-        onResize = { next ->
-            canvasChatSize = next
-            placeCanvasChat()
-            surface.revalidate()
-            surface.repaint()
-        },
-        onResetSize = {
-            canvasChatSize = null
-            placeCanvasChat()
-            surface.revalidate()
-            surface.repaint()
-        },
-        maxResizeSize = {
-            val visible = surface.visibleRect.takeIf { !it.isEmpty } ?: Rectangle(0, 0, surface.width, surface.height)
-            val margin = JBUI.scale(16)
-            Dimension(
-                maxOf(visible.width - margin, JBUI.scale(WALL_CHAT_MIN_WIDTH)),
-                maxOf(visible.height - margin, JBUI.scale(WALL_CHAT_MIN_HEIGHT)),
-            )
-        },
-    ).apply { name = "${labels.id}-canvas-chat" }.also { canvasChatPanel = it }
+    private fun canvasChat(): WallChatPanel =
+        canvasChatPanel ?: WallChatPanel(
+            WALL_CANVAS_CHAT,
+            chats!!,
+            labels.canvasChat,
+            labels.id,
+            onClose = { if (canvasChatOpen) toggleCanvasChat() },
+            onRaise = {
+                canvasChatPanel?.let {
+                    if (it.parent === surface) surface.setComponentZOrder(it, 0)
+                    it.repaint()
+                }
+            },
+            navigator = textNavigator(null, fromChat = true),
+            resizeAnchor = WallChatResizeAnchor.TOP_RIGHT,
+            onResize = { next ->
+                canvasChatSize = next
+                placeCanvasChat()
+                surface.revalidate()
+                surface.repaint()
+            },
+            onResetSize = {
+                canvasChatSize = null
+                placeCanvasChat()
+                surface.revalidate()
+                surface.repaint()
+            },
+            maxResizeSize = {
+                val visible = surface.visibleRect.takeIf { !it.isEmpty } ?: Rectangle(0, 0, surface.width, surface.height)
+                val margin = JBUI.scale(16)
+                Dimension(
+                    maxOf(visible.width - margin, JBUI.scale(WALL_CHAT_MIN_WIDTH)),
+                    maxOf(visible.height - margin, JBUI.scale(WALL_CHAT_MIN_HEIGHT)),
+                )
+            },
+        ).apply { name = "${labels.id}-canvas-chat" }.also { canvasChatPanel = it }
 
     /**
      * Unfolds the wall's own chat about all its files in the visible top-right corner of the wall and focuses its input, or folds
@@ -1803,10 +2068,12 @@ internal class WallView(
         canvasChatLink.text = if (canvasChatOpen) CANVAS_CHAT_HIDE else labels.canvasChatLink
         surface.revalidate()
         surface.repaint()
-        if (canvasChatOpen) SwingUtilities.invokeLater {
-            if (panel.parent !== surface) return@invokeLater
-            surface.doLayout()
-            panel.input.requestFocusInWindow()
+        if (canvasChatOpen) {
+            SwingUtilities.invokeLater {
+                if (panel.parent !== surface) return@invokeLater
+                surface.doLayout()
+                panel.input.requestFocusInWindow()
+            }
         }
     }
 
@@ -1822,8 +2089,15 @@ internal class WallView(
         val margin = JBUI.scale(8)
         val visible = surface.visibleRect.takeIf { !it.isEmpty } ?: Rectangle(0, 0, surface.width, surface.height)
         val width = effectiveCanvasChatWidth().coerceAtMost((surface.width - 2 * margin).coerceAtLeast(JBUI.scale(200)))
-        val height = effectiveCanvasChatHeight(visible.height - 2 * margin).coerceAtMost((surface.height - 2 * margin).coerceAtLeast(JBUI.scale(120)))
-        val x = (visible.x + visible.width - width - margin).coerceAtLeast(visible.x + margin).coerceAtMost((surface.width - width - margin).coerceAtLeast(0))
+        val height =
+            effectiveCanvasChatHeight(
+                visible.height - 2 * margin,
+            ).coerceAtMost((surface.height - 2 * margin).coerceAtLeast(JBUI.scale(120)))
+        val x =
+            (visible.x + visible.width - width - margin)
+                .coerceAtLeast(
+                    visible.x + margin,
+                ).coerceAtMost((surface.width - width - margin).coerceAtLeast(0))
         val y = (visible.y + margin).coerceAtMost((surface.height - height - margin).coerceAtLeast(0))
         if (panel.bounds != Rectangle(x, y, width, height)) {
             panel.setBounds(x, y, width, height)
@@ -1846,7 +2120,10 @@ internal class WallView(
             val width = effectiveFileChatWidth(path).coerceAtMost((view.width - 2 * margin).coerceAtLeast(JBUI.scale(200)))
             val height = fileChatSizes[path]?.height ?: wallCanvasChatHeight(visible.height - header - 2 * margin)
             val x = view.x + view.width - width - margin
-            val y = (visible.y + header + margin).coerceAtMost(view.y + view.height - height - margin).coerceAtLeast(view.y + header + margin)
+            val y =
+                (visible.y + header + margin).coerceAtMost(view.y + view.height - height - margin).coerceAtLeast(
+                    view.y + header + margin,
+                )
             if (panel.bounds != Rectangle(x, y, width, height)) {
                 panel.setBounds(x, y, width, height)
                 panel.validate()
@@ -1869,11 +2146,13 @@ internal class WallView(
         chatTabs[path]?.isSelected = chatShown(path)
         surface.revalidate()
         surface.repaint()
-        if (path in chatOpen) SwingUtilities.invokeLater {
-            if (panel.parent !== surface) return@invokeLater
-            surface.doLayout()
-            if (mode == WallMode.CARDS) surface.scrollRectToVisible(panel.bounds)
-            panel.input.requestFocusInWindow()
+        if (path in chatOpen) {
+            SwingUtilities.invokeLater {
+                if (panel.parent !== surface) return@invokeLater
+                surface.doLayout()
+                if (mode == WallMode.CARDS) surface.scrollRectToVisible(panel.bounds)
+                panel.input.requestFocusInWindow()
+            }
         }
     }
 
@@ -1925,8 +2204,9 @@ internal class WallView(
             return
         }
         val current = views.indexOfFirst { it.block.path == activePath }.takeIf { it >= 0 }
-        val next = (if (firstStep) current else null)
-            ?: wallNextBlock(wallReadingOrder(rects(), gap), current, forward) ?: return
+        val next =
+            (if (firstStep) current else null)
+                ?: wallNextBlock(wallReadingOrder(rects(), gap), current, forward) ?: return
         val view = views[next]
         activate(view)
         val viewport = viewport() ?: return
@@ -1934,11 +2214,21 @@ internal class WallView(
         zoomToCard(view, viewport)
     }
 
-    private fun zoomToCard(view: BlockView, viewport: JViewport) {
+    private fun zoomToCard(
+        view: BlockView,
+        viewport: JViewport,
+    ) {
         val rect = rect(view)
         val margin = gap
-        val target = wallFocusZoom(rect.width, viewport.width, zoom, margin,
-            blockHeight = rect.height.takeIf { view.block.path !in expanded }, viewportHeight = viewport.height)
+        val target =
+            wallFocusZoom(
+                rect.width,
+                viewport.width,
+                zoom,
+                margin,
+                blockHeight = rect.height.takeIf { view.block.path !in expanded },
+                viewportHeight = viewport.height,
+            )
         val offset = surfaceOffset(viewport)
         zoomTouched = true
         animate(target, wallFocusPosition(rect, target, offset.x, offset.y, viewport.width, viewport.height, margin))
@@ -1954,14 +2244,15 @@ internal class WallView(
         stopAnimation()
         beginCardFocus(viewport() ?: return)
         val delay = (Toolkit.getDefaultToolkit().getDesktopProperty("awt.multiClickInterval") as? Int) ?: 500
-        clickZoom = Timer(delay) {
-            clickZoom = null
-            val view = focusedBlock?.takeIf { it.block.path == path } ?: return@Timer
-            viewport()?.let { zoomToCard(view, it) }
-        }.apply {
-            isRepeats = false
-            start()
-        }
+        clickZoom =
+            Timer(delay) {
+                clickZoom = null
+                val view = focusedBlock?.takeIf { it.block.path == path } ?: return@Timer
+                viewport()?.let { zoomToCard(view, it) }
+            }.apply {
+                isRepeats = false
+                start()
+            }
     }
 
     /** Leaves card focus on the first Escape and clears the current card on the next. */
@@ -1979,7 +2270,10 @@ internal class WallView(
     }
 
     /** Eases the zoom and scroll to [target] and [position] over a moment; at once when not on screen. */
-    private fun animate(target: Double, position: Point) {
+    private fun animate(
+        target: Double,
+        position: Point,
+    ) {
         stopAnimation()
         val viewport = viewport()
         if (viewport == null || !surface.isShowing) {
@@ -1989,17 +2283,21 @@ internal class WallView(
         val fromZoom = zoom
         val from = viewport.viewPosition
         val started = System.nanoTime()
-        animation = Timer(15) {
-            val t = ((System.nanoTime() - started) / 1e6 / ANIMATION_MS).coerceAtMost(1.0)
-            val eased = 1 - (1 - t).pow(3)
-            place(fromZoom + (target - fromZoom) * eased, (from.x + (position.x - from.x) * eased).roundToInt(),
-                (from.y + (position.y - from.y) * eased).roundToInt())
-            if (t >= 1.0) {
-                val done = onAnimationDone
-                stopAnimation()
-                done?.invoke()
-            }
-        }.apply { start() }
+        animation =
+            Timer(15) {
+                val t = ((System.nanoTime() - started) / 1e6 / ANIMATION_MS).coerceAtMost(1.0)
+                val eased = 1 - (1 - t).pow(3)
+                place(
+                    fromZoom + (target - fromZoom) * eased,
+                    (from.x + (position.x - from.x) * eased).roundToInt(),
+                    (from.y + (position.y - from.y) * eased).roundToInt(),
+                )
+                if (t >= 1.0) {
+                    val done = onAnimationDone
+                    stopAnimation()
+                    done?.invoke()
+                }
+            }.apply { start() }
     }
 
     private fun stopAnimation() {
@@ -2015,7 +2313,13 @@ internal class WallView(
         if (!surface.isShowing) return
         val owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner
         val tab = SwingUtilities.getAncestorOfClass(ReviewTab::class.java, surface)
-        if (owner == null || owner !is JTextComponent && tab != null && SwingUtilities.isDescendingFrom(owner, tab)) surface.requestFocusInWindow()
+        if (owner == null ||
+            owner !is JTextComponent &&
+            tab != null &&
+            SwingUtilities.isDescendingFrom(owner, tab)
+        ) {
+            surface.requestFocusInWindow()
+        }
     }
 
     private fun watch(pane: JScrollPane?) {
@@ -2031,13 +2335,22 @@ internal class WallView(
     }
 
     /** Each scrollable axis belongs to the focused body, including at its limits. */
-    private fun navigate(dx: Int, dy: Int, page: Boolean = false, edge: Boolean = false) {
+    private fun navigate(
+        dx: Int,
+        dy: Int,
+        page: Boolean = false,
+        edge: Boolean = false,
+    ) {
         val focused = focusedBlock
         if (focused == null) {
             scrollBy(dx, dy)
             return
         }
-        fun delta(value: Int, size: Int): Int {
+
+        fun delta(
+            value: Int,
+            size: Int,
+        ): Int {
             val direction = if (value < 0) -1 else 1
             return when {
                 value == 0 -> 0
@@ -2066,14 +2379,34 @@ internal class WallView(
     )
 
     /** One keyboard command of the wall, bound to its [strokes] while the surface has focus. */
-    private class Key(val name: String, val strokes: List<KeyStroke>, val enabled: () -> Boolean = { true }, val run: () -> Unit)
+    private class Key(
+        val name: String,
+        val strokes: List<KeyStroke>,
+        val enabled: () -> Boolean = { true },
+        val run: () -> Unit,
+    )
 
     private fun keys(): List<Key> {
-        fun key(code: Int, modifiers: Int = 0) = KeyStroke.getKeyStroke(code, modifiers)
-        fun menu(code: Int, extra: Int = 0) = listOf(key(code, InputEvent.CTRL_DOWN_MASK or extra), key(code, InputEvent.META_DOWN_MASK or extra))
+        fun key(
+            code: Int,
+            modifiers: Int = 0,
+        ) = KeyStroke.getKeyStroke(code, modifiers)
+
+        fun menu(
+            code: Int,
+            extra: Int = 0,
+        ) = listOf(
+            key(code, InputEvent.CTRL_DOWN_MASK or extra),
+            key(
+                code,
+                InputEvent.META_DOWN_MASK or extra,
+            ),
+        )
         val shift = InputEvent.SHIFT_DOWN_MASK
         val step = JBUI.scale(48)
+
         fun page(vertical: Boolean) = viewport()?.let { if (vertical) it.height else it.width }?.minus(step)?.coerceAtLeast(step) ?: step
+
         fun far() = viewport()?.view?.let { maxOf(it.width, it.height) } ?: 0
         return listOf(
             Key("up", listOf(key(KeyEvent.VK_UP))) { navigate(0, -step) },
@@ -2119,9 +2452,13 @@ internal class WallView(
     }
 
     /** Pans the page while a mouse button [accepts] is dragged on [target]; the pointer's screen travel is zoom-independent. */
-    private inner class Pan(private val target: JComponent, private val accepts: (MouseEvent) -> Boolean) : MouseAdapter() {
+    private inner class Pan(
+        private val target: JComponent,
+        private val accepts: (MouseEvent) -> Boolean,
+    ) : MouseAdapter() {
         private var pressed: Point? = null
         private var origin = Point()
+
         override fun mousePressed(e: MouseEvent) {
             if (!accepts(e)) return
             stopAnimation()
@@ -2129,10 +2466,12 @@ internal class WallView(
             pressed = e.locationOnScreen
             target.cursor = Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR)
         }
+
         override fun mouseDragged(e: MouseEvent) {
             val start = pressed ?: return
             scrollTo(origin.x - (e.locationOnScreen.x - start.x), origin.y - (e.locationOnScreen.y - start.y))
         }
+
         override fun mouseReleased(e: MouseEvent) {
             if (pressed == null) return
             pressed = null
@@ -2154,18 +2493,26 @@ internal class WallView(
             val pan = Pan(this) { SwingUtilities.isLeftMouseButton(it) || SwingUtilities.isMiddleMouseButton(it) }
             addMouseListener(pan)
             addMouseMotionListener(pan)
-            addMouseListener(object : MouseAdapter() {
-                override fun mousePressed(e: MouseEvent) { requestFocusInWindow() }
-            })
+            addMouseListener(
+                object : MouseAdapter() {
+                    override fun mousePressed(e: MouseEvent) {
+                        requestFocusInWindow()
+                    }
+                },
+            )
             addMouseWheelListener { e ->
                 e.consume()
                 if (e.isControlDown || e.isMetaDown) {
                     val viewport = viewport()
-                    zoomTo(wallZoomBy(zoom, WHEEL_ZOOM.pow(-e.preciseWheelRotation)), viewport?.let { SwingUtilities.convertPoint(this, e.point, it) })
+                    zoomTo(
+                        wallZoomBy(zoom, WHEEL_ZOOM.pow(-e.preciseWheelRotation)),
+                        viewport?.let { SwingUtilities.convertPoint(this, e.point, it) },
+                    )
                 } else {
-                    val focused = focusedBlock?.takeIf {
-                        if (e.isShiftDown) it.canScrollHorizontally else it.canScrollVertically
-                    }
+                    val focused =
+                        focusedBlock?.takeIf {
+                            if (e.isShiftDown) it.canScrollHorizontally else it.canScrollVertically
+                        }
                     if (focused != null) {
                         val delta = (e.preciseWheelRotation * WHEEL_ROWS * focused.metrics.lineHeight).roundToInt()
                         if (e.isShiftDown) focused.scrollContent(delta, 0) else focused.scrollContent(0, delta)
@@ -2175,10 +2522,17 @@ internal class WallView(
                     }
                 }
             }
-            addFocusListener(object : FocusListener {
-                override fun focusGained(e: FocusEvent) { repaintActive() }
-                override fun focusLost(e: FocusEvent) { repaintActive() }
-            })
+            addFocusListener(
+                object : FocusListener {
+                    override fun focusGained(e: FocusEvent) {
+                        repaintActive()
+                    }
+
+                    override fun focusLost(e: FocusEvent) {
+                        repaintActive()
+                    }
+                },
+            )
             addHierarchyListener { e ->
                 watch(scrollPane())
                 if (e.changeFlags and HierarchyEvent.SHOWING_CHANGED.toLong() != 0L) {
@@ -2186,28 +2540,41 @@ internal class WallView(
                 }
             }
             keys().forEach { key ->
-                val action = object : AbstractAction(key.name) {
-                    override fun actionPerformed(e: ActionEvent?) { if (key.enabled()) key.run() }
-                    override fun isEnabled() = key.enabled()
-                }
+                val action =
+                    object : AbstractAction(key.name) {
+                        override fun actionPerformed(e: ActionEvent?) {
+                            if (key.enabled()) key.run()
+                        }
+
+                        override fun isEnabled() = key.enabled()
+                    }
                 actionMap.put(key.name, action)
                 key.strokes.forEach { getInputMap(WHEN_FOCUSED).put(it, key.name) }
                 // Component shortcuts come before the IDE keymap, whose editor actions would otherwise take keys like Tab or Escape.
                 // They reach the surface's children too, so typing in a chat window must not scroll or step the wall.
                 object : DumbAwareAction() {
-                    override fun actionPerformed(e: AnActionEvent) { if (!typing()) key.run() }
-                    override fun update(e: AnActionEvent) { e.presentation.isEnabled = !typing() && key.enabled() }
+                    override fun actionPerformed(e: AnActionEvent) {
+                        if (!typing()) key.run()
+                    }
+
+                    override fun update(e: AnActionEvent) {
+                        e.presentation.isEnabled = !typing() && key.enabled()
+                    }
+
                     override fun getActionUpdateThread() = ActionUpdateThread.EDT
                 }.registerCustomShortcutSet(CustomShortcutSet(*key.strokes.map { KeyboardShortcut(it, null) }.toTypedArray()), this)
             }
         }
 
-        private fun repaintActive() { views.firstOrNull { it.block.path == activePath }?.repaint() }
+        private fun repaintActive() {
+            views.firstOrNull { it.block.path == activePath }?.repaint()
+        }
 
         /** Whether the keyboard is in an editable field or a chat panel, rather than on the wall or its read-only summaries. */
         private fun typing(): Boolean {
             val owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner
-            return owner is JTextComponent && SwingUtilities.isDescendingFrom(owner, this) &&
+            return owner is JTextComponent &&
+                SwingUtilities.isDescendingFrom(owner, this) &&
                 (owner.isEditable || SwingUtilities.getAncestorOfClass(WallChatPanel::class.java, owner) != null)
         }
 
@@ -2221,9 +2588,11 @@ internal class WallView(
                 view.doLayout()
                 val tab = chatTabs[path] ?: return@forEach
                 tab.bounds = chatTabBounds(view.bounds)
-                if (mode == WallMode.CARDS) chatPanels[path]?.takeIf { path in chatOpen }?.let { panel ->
-                    panel.setBounds(tab.x + tab.width, view.y, effectiveFileChatWidth(path), effectiveFileChatHeight(path, view.height))
-                    panel.validate()
+                if (mode == WallMode.CARDS) {
+                    chatPanels[path]?.takeIf { path in chatOpen }?.let { panel ->
+                        panel.setBounds(tab.x + tab.width, view.y, effectiveFileChatWidth(path), effectiveFileChatHeight(path, view.height))
+                        panel.validate()
+                    }
                 }
             }
             moreView?.let { more ->
@@ -2252,13 +2621,15 @@ internal class WallView(
             var height = (extent.height * zoom).roundToInt()
             // An unfolded chat window may reach past the blocks; the page grows so it can be scrolled to. The skim column keeps
             // them over their blocks.
-            if (mode == WallMode.CARDS) chatOpen.forEach { path ->
-                val view = views.firstOrNull { it.block.path == path } ?: return@forEach
-                val at = positions[path] ?: Point(0, 0)
-                val x = (at.x * zoom).roundToInt() + view.preferredSize.width + (CHAT_TAB_WIDTH * zoom).roundToInt()
-                val y = (at.y * zoom).roundToInt()
-                width = maxOf(width, x + effectiveFileChatWidth(path) + gap)
-                height = maxOf(height, y + effectiveFileChatHeight(path, view.preferredSize.height) + gap)
+            if (mode == WallMode.CARDS) {
+                chatOpen.forEach { path ->
+                    val view = views.firstOrNull { it.block.path == path } ?: return@forEach
+                    val at = positions[path] ?: Point(0, 0)
+                    val x = (at.x * zoom).roundToInt() + view.preferredSize.width + (CHAT_TAB_WIDTH * zoom).roundToInt()
+                    val y = (at.y * zoom).roundToInt()
+                    width = maxOf(width, x + effectiveFileChatWidth(path) + gap)
+                    height = maxOf(height, y + effectiveFileChatHeight(path, view.preferredSize.height) + gap)
+                }
             }
             // The wall's own chat window needs room even on a small wall.
             if (canvasChatOpen) {
@@ -2281,18 +2652,26 @@ internal class WallView(
      * One file, painted as a diff's `git diff` rows or a source file's numbered lines under a quiet path header; dragging it
      * anywhere moves it. A compact block is capped in height and its body scrolls under the fixed header.
      */
-    internal inner class BlockView(val block: WallBlock, initialWidth: Int, internal val metrics: WallMetrics) : JComponent() {
+    internal inner class BlockView(
+        val block: WallBlock,
+        initialWidth: Int,
+        internal val metrics: WallMetrics,
+    ) : JComponent() {
         /** The block's width at 100%: the cards' shared width, or the skim column's, which follows the page. */
         internal var blockWidth: Int = initialWidth
+
         /** The block's whole height at 100%. */
         val fullHeight = wallBlockHeight(block, metrics)
+
         /** The characters of the line-number gutter source rows paint before their text; none for diff rows. */
         private val gutter = wallGutterChars(block)
         private val skim: Boolean get() = mode == WallMode.SKIM
+
         /** The cap (at 100%) while the block is compact; the skim column never caps. */
         private val cap: Int? get() = if (skim) null else compact[block.path]?.takeIf { it < contentHeight }
         internal val capHeight: Int? get() = cap
         internal val isCompact: Boolean get() = cap != null
+
         /** Whether the skim column shows the block as its header alone. */
         internal val isFolded: Boolean get() = skim && block.path in folded
         private var summaryPane: LinkedTextPane? = null
@@ -2320,32 +2699,44 @@ internal class WallView(
         }
 
         private fun isSketch(): Boolean = textFont().size2D * zoom.toFloat() < SKETCH_FONT_SIZE
+
         private fun richSummaryAvailable(): Boolean =
             project != null && textScope != null && summary != null && !isSketch() && block.path in activeSummaryPaths
+
         /** The summary rows shown above the block's rows when the rich summary is not available, and the height (at 100%) the summary takes. */
         private val inlineSummary: List<String> get() = if (showsSummary && !richSummaryAvailable()) summaryRows() else emptyList()
-        private val lead: Int get() = when {
-            !showsSummary -> 0
-            richSummaryAvailable() -> measureSummaryPaneLogicalHeight() + metrics.padding / 2
-            else -> inlineSummary.size.takeIf { it > 0 }?.let { it * metrics.lineHeight + metrics.padding } ?: 0
-        }
+        private val lead: Int get() =
+            when {
+                !showsSummary -> 0
+                richSummaryAvailable() -> measureSummaryPaneLogicalHeight() + metrics.padding / 2
+                else -> inlineSummary.size.takeIf { it > 0 }?.let { it * metrics.lineHeight + metrics.padding } ?: 0
+            }
+
         /** The height (at 100%) the summary takes above the rows; zero while it is hidden. */
         internal val summaryHeight: Int get() = lead
+
         /** The height (at 100%) of everything the block holds: its summary, when shown, and its rows. */
         internal val contentHeight: Int get() = fullHeight + lead
+
         /** The block's painted size at 100%. */
         val logical: Dimension get() {
-            val h = if (isFolded) metrics.headerHeight else {
-                val full = contentHeight
-                (if (skim) null else compact[block.path]?.takeIf { it < full }) ?: full
-            }
+            val h =
+                if (isFolded) {
+                    metrics.headerHeight
+                } else {
+                    val full = contentHeight
+                    (if (skim) null else compact[block.path]?.takeIf { it < full }) ?: full
+                }
             return Dimension(blockWidth, h)
         }
+
         /** Whether Tab, Enter, C and the focus outline are on this block. */
         internal val active: Boolean get() = activePath == block.path
         private val offset: Int get() = if (isCompact) scrolls[block.path] ?: 0 else 0
+
         /** Current body scroll at 100%. */
         internal val bodyScroll: Point get() = Point(horizontalScrolls[block.path] ?: 0, offset)
+
         /** Where the header paints from the block's top: under the viewport's top edge while the skim column scrolls past it. */
         internal val stickyTop: Int get() {
             if (!skim) return 0
@@ -2353,6 +2744,7 @@ internal class WallView(
             return wallStickyOffset(visible.y, height, headerHeightPx)
         }
         private val headerHeightPx: Int get() = (metrics.headerHeight * zoom).roundToInt()
+
         /**
          * Whether the summary stays under the header while the rows scroll beneath it: in a compact card and in the skim column,
          * unless it would leave the rows too little room.
@@ -2362,10 +2754,13 @@ internal class WallView(
             val room = cap ?: if (skim) viewport()?.height?.takeIf { it > 0 }?.let { (it / zoom).roundToInt() } else null
             return wallPinsSummary(lead, metrics.headerHeight, room)
         }
+
         /** The height (at the current zoom) the pinned summary covers under the header; zero when the summary scrolls or is hidden. */
         internal val pinnedSummaryPx: Int get() = (pinnedSummary * zoom).roundToInt()
+
         /** The height (at 100%) the pinned summary covers under the header; zero when the summary scrolls or is hidden. */
         internal val pinnedSummary: Int get() = if (pinsSummary) lead else 0
+
         /** Where the summary band starts, from the block's top, at the current zoom: under the (sticky) header while pinned. */
         private fun summaryTop(pinned: Boolean): Int {
             val natural = ((metrics.headerHeight + metrics.padding / 2.0 - offset) * zoom).roundToInt()
@@ -2373,6 +2768,7 @@ internal class WallView(
             val stuck = stickyTop + ((metrics.headerHeight + metrics.padding / 2.0) * zoom).roundToInt()
             return stuck.coerceAtMost((height - (lead * zoom).roundToInt()).coerceAtLeast(natural))
         }
+
         /** Where the rows show from, at the current zoom: under the (sticky) header, and under the summary while it is pinned. */
         private fun rowsTop(pinned: Boolean): Int {
             val bodyTop = stickyTop + (metrics.headerHeight * zoom).roundToInt()
@@ -2382,24 +2778,30 @@ internal class WallView(
         /** Where row [index] is painted, from the block's top, at the current zoom. */
         internal fun rowTop(index: Int): Int =
             ((metrics.headerHeight + metrics.padding + lead - offset + index * metrics.lineHeight) * zoom).roundToInt()
+
         /** Where the header's title, stats and switches sit at the current zoom, or null while the header is sketched. */
-        private fun headerLayout(top: Int = stickyTop, paintContext: FontRenderContext? = null): WallHeaderLayout? {
+        private fun headerLayout(
+            top: Int = stickyTop,
+            paintContext: FontRenderContext? = null,
+        ): WallHeaderLayout? {
             val z = zoom
             if (isSketch()) return null
             val titleFont = headerFont().let { it.deriveFont(it.size2D * z.toFloat()) }
             val controlFont = cardHeaderControlFont().let { it.deriveFont(it.size2D * z.toFloat()) }
             // Before a paint, use the display transform with the same text hints as paintComponent.
-            val frc = paintContext ?: FontRenderContext(
-                getFontMetrics(titleFont).fontRenderContext.transform,
-                AntialiasingType.getKeyForCurrentScope(false),
-                if (z == 1.0) UISettings.getPreferredFractionalMetricsValue() else RenderingHints.VALUE_FRACTIONALMETRICS_ON,
-            )
-            val controls = buildList {
-                if (canCompact()) add(WallHeaderControl.Kind.COMPACT to compactText())
-                // A file with a summary has one to show; without one, the switch asks for it when the wall can.
-                if (hasSummary(block.path)) add(WallHeaderControl.Kind.SUMMARY to SUMMARY)
-                if (canReview(block.path)) add(WallHeaderControl.Kind.VIEWED to VIEWED)
-            }
+            val frc =
+                paintContext ?: FontRenderContext(
+                    getFontMetrics(titleFont).fontRenderContext.transform,
+                    AntialiasingType.getKeyForCurrentScope(false),
+                    if (z == 1.0) UISettings.getPreferredFractionalMetricsValue() else RenderingHints.VALUE_FRACTIONALMETRICS_ON,
+                )
+            val controls =
+                buildList {
+                    if (canCompact()) add(WallHeaderControl.Kind.COMPACT to compactText())
+                    // A file with a summary has one to show; without one, the switch asks for it when the wall can.
+                    if (hasSummary(block.path)) add(WallHeaderControl.Kind.SUMMARY to SUMMARY)
+                    if (canReview(block.path)) add(WallHeaderControl.Kind.VIEWED to VIEWED)
+                }
             return wallHeaderLayout(
                 title = block.title,
                 stats = block.stats,
@@ -2416,94 +2818,117 @@ internal class WallView(
                 menuPadding = JBUI.scale(4),
             )
         }
+
         /** Where the Summary switch is, or null when the file has no summary and none can be asked for, or the header is sketched. */
         internal val summaryToggle: Rectangle? get() = headerLayout()?.bounds(WallHeaderControl.Kind.SUMMARY)
+
         /** Where the Viewed switch is, or null when the file has no viewed state, or the header is sketched. */
         internal val viewedToggle: Rectangle? get() = headerLayout()?.bounds(WallHeaderControl.Kind.VIEWED)
         internal val isViewed: Boolean get() = isViewed(block.path)
         private val summary: String? get() = summaryState.text(block.path)
+
         /** Whether the file's summary is being written and has not arrived yet. */
         private val writingSummary: Boolean get() = summaryState.isPending(block.path)
+
         /** Whether the summary, or the note that it is being written, is shown in place of the rows. */
         internal val showsSummary: Boolean get() = summaryState.isShown(block.path)
-        private val summaryTooltip: String get() = when {
-            showsSummary -> labels.bodyTooltip
-            summary == null && !writingSummary -> labels.summarizeTooltip
-            else -> labels.summaryTooltip
-        }
+        private val summaryTooltip: String get() =
+            when {
+                showsSummary -> labels.bodyTooltip
+                summary == null && !writingSummary -> labels.summarizeTooltip
+                else -> labels.summaryTooltip
+            }
 
         init {
             name = "${labels.id}-block:${block.path}"
-            val drag = object : MouseAdapter() {
-                /** Where the block was grabbed at 100%, so it moves with the pointer rather than jumping to it. */
-                private var grab: Point2D.Double? = null
-                override fun mousePressed(e: MouseEvent) {
-                    if (!skim) stopAnimation()
-                    if (contextMenu(e)) return
-                    if (!SwingUtilities.isLeftMouseButton(e)) return
-                    surface.requestFocusInWindow()
-                    activate(this@BlockView)
-                    when (headerControlAt(e.point)) {
-                        WallHeaderControl.Kind.COMPACT -> return toggleCompact(this@BlockView)
-                        WallHeaderControl.Kind.SUMMARY -> return toggleSummary(this@BlockView)
-                        WallHeaderControl.Kind.VIEWED -> return toggleViewed(this@BlockView)
-                        WallHeaderControl.Kind.MENU -> return showMenu(e.point)
-                        null -> {}
-                    }
-                    if (onMoreLines(e.point)) {
-                        loadMoreLines(block.path)
-                        return
-                    }
-                    // The skim column keeps its order; its blocks do not move.
-                    if (skim) return
-                    grab = Point2D.Double(e.x / zoom, e.y / zoom)
-                }
-                override fun mouseDragged(e: MouseEvent) {
-                    val offset = grab ?: return
-                    stopAnimation()
-                    cursor = Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR)
-                    // Measured on the surface, so the block stays under the pointer while the page auto-scrolls.
-                    val pointer = SwingUtilities.convertPoint(this@BlockView, e.point, surface)
-                    val at = Point((pointer.x / zoom - offset.x).roundToInt().coerceAtLeast(0), (pointer.y / zoom - offset.y).roundToInt().coerceAtLeast(0))
-                    positions[block.path] = at
-                    layoutRects[block.path] = layoutRects[block.path]?.copy(x = at.x, y = at.y)
-                        ?: WallRect(at.x, at.y, logical.width, logical.height)
-                    // A moved block is the reader's layout; a later viewport size must not repack it.
-                    arranged = true
-                    location = Point((at.x * zoom).roundToInt(), (at.y * zoom).roundToInt())
-                    if (block.path in linkSitesPanels) placeLinkSites()
-                    surface.revalidate()
-                    surface.scrollRectToVisible(Rectangle(pointer.x, pointer.y, 1, 1))
-                }
-                override fun mouseReleased(e: MouseEvent) {
-                    if (contextMenu(e)) return
-                    if (grab == null) return
-                    grab = null
-                    cursor = Cursor.getDefaultCursor()
-                }
-                /** Hands a popup trigger (press or release, by platform) to the host's [onContext]; true when it took the event. */
-                private fun contextMenu(e: MouseEvent): Boolean {
-                    val host = onContext
-                    if (host == null || !e.isPopupTrigger || onHeaderControl(e.point)) return false
-                    surface.requestFocusInWindow()
-                    activate(this@BlockView)
-                    host(block, lineAt(e.y), RelativePoint(e))
-                    e.consume()
-                    return true
-                }
-                override fun mouseClicked(e: MouseEvent) {
-                    if (!SwingUtilities.isLeftMouseButton(e) || onHeaderControl(e.point) || onMoreLines(e.point)) return
-                    if (e.clickCount == 2) {
+            val drag =
+                object : MouseAdapter() {
+                    /** Where the block was grabbed at 100%, so it moves with the pointer rather than jumping to it. */
+                    private var grab: Point2D.Double? = null
+
+                    override fun mousePressed(e: MouseEvent) {
                         if (!skim) stopAnimation()
-                        openLine(block.path, lineAt(e.y))
-                    } else if (e.clickCount == 1 && !skim) {
-                        focusOnClick(block.path)
+                        if (contextMenu(e)) return
+                        if (!SwingUtilities.isLeftMouseButton(e)) return
+                        surface.requestFocusInWindow()
+                        activate(this@BlockView)
+                        when (headerControlAt(e.point)) {
+                            WallHeaderControl.Kind.COMPACT -> return toggleCompact(this@BlockView)
+                            WallHeaderControl.Kind.SUMMARY -> return toggleSummary(this@BlockView)
+                            WallHeaderControl.Kind.VIEWED -> return toggleViewed(this@BlockView)
+                            WallHeaderControl.Kind.MENU -> return showMenu(e.point)
+                            null -> {}
+                        }
+                        if (onMoreLines(e.point)) {
+                            loadMoreLines(block.path)
+                            return
+                        }
+                        // The skim column keeps its order; its blocks do not move.
+                        if (skim) return
+                        grab = Point2D.Double(e.x / zoom, e.y / zoom)
+                    }
+
+                    override fun mouseDragged(e: MouseEvent) {
+                        val offset = grab ?: return
+                        stopAnimation()
+                        cursor = Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR)
+                        // Measured on the surface, so the block stays under the pointer while the page auto-scrolls.
+                        val pointer = SwingUtilities.convertPoint(this@BlockView, e.point, surface)
+                        val at =
+                            Point(
+                                (pointer.x / zoom - offset.x).roundToInt().coerceAtLeast(0),
+                                (pointer.y / zoom - offset.y).roundToInt().coerceAtLeast(0),
+                            )
+                        positions[block.path] = at
+                        layoutRects[block.path] = layoutRects[block.path]?.copy(x = at.x, y = at.y)
+                            ?: WallRect(at.x, at.y, logical.width, logical.height)
+                        // A moved block is the reader's layout; a later viewport size must not repack it.
+                        arranged = true
+                        location = Point((at.x * zoom).roundToInt(), (at.y * zoom).roundToInt())
+                        if (block.path in linkSitesPanels) placeLinkSites()
+                        surface.revalidate()
+                        surface.scrollRectToVisible(Rectangle(pointer.x, pointer.y, 1, 1))
+                    }
+
+                    override fun mouseReleased(e: MouseEvent) {
+                        if (contextMenu(e)) return
+                        if (grab == null) return
+                        grab = null
+                        cursor = Cursor.getDefaultCursor()
+                    }
+
+                    /** Hands a popup trigger (press or release, by platform) to the host's [onContext]; true when it took the event. */
+                    private fun contextMenu(e: MouseEvent): Boolean {
+                        val host = onContext
+                        if (host == null || !e.isPopupTrigger || onHeaderControl(e.point)) return false
+                        surface.requestFocusInWindow()
+                        activate(this@BlockView)
+                        host(block, lineAt(e.y), RelativePoint(e))
+                        e.consume()
+                        return true
+                    }
+
+                    override fun mouseClicked(e: MouseEvent) {
+                        if (!SwingUtilities.isLeftMouseButton(e) || onHeaderControl(e.point) || onMoreLines(e.point)) return
+                        if (e.clickCount == 2) {
+                            if (!skim) stopAnimation()
+                            openLine(block.path, lineAt(e.y))
+                        } else if (e.clickCount == 1 && !skim) {
+                            focusOnClick(block.path)
+                        }
+                    }
+
+                    override fun mouseMoved(e: MouseEvent) {
+                        cursor =
+                            if (onHeaderControl(e.point) ||
+                                onMoreLines(e.point)
+                            ) {
+                                Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+                            } else {
+                                Cursor.getDefaultCursor()
+                            }
                     }
                 }
-                override fun mouseMoved(e: MouseEvent) {
-                    cursor = if (onHeaderControl(e.point) || onMoreLines(e.point)) Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) else Cursor.getDefaultCursor()
-                }
-            }
             addMouseListener(drag)
             addMouseMotionListener(drag)
             val pan = Pan(this) { SwingUtilities.isMiddleMouseButton(it) }
@@ -2513,8 +2938,9 @@ internal class WallView(
                 // Skim blocks fit the page, so Shift+wheel can reveal a row wider than the column.
                 if (skim && e.isShiftDown && !e.isControlDown && !e.isMetaDown && maxHorizontalScroll > 0) {
                     val first = horizontalScrolls[block.path] ?: 0
-                    val moved = (first + (e.preciseWheelRotation * WHEEL_ROWS * metrics.lineHeight).roundToInt())
-                        .coerceIn(0, maxHorizontalScroll)
+                    val moved =
+                        (first + (e.preciseWheelRotation * WHEEL_ROWS * metrics.lineHeight).roundToInt())
+                            .coerceIn(0, maxHorizontalScroll)
                     if (moved != first) {
                         e.consume()
                         horizontalScrolls[block.path] = moved
@@ -2530,7 +2956,10 @@ internal class WallView(
         }
 
         /** Scrolls the body (the summary and the rows under it) without moving the canvas or header. */
-        internal fun scrollContent(dx: Int, dy: Int) {
+        internal fun scrollContent(
+            dx: Int,
+            dy: Int,
+        ) {
             cap?.let { scrolls[block.path] = wallBodyScroll(offset, dy, contentHeight, it) }
             horizontalScrolls[block.path] = ((horizontalScrolls[block.path] ?: 0) + dx).coerceIn(0, maxHorizontalScroll)
             // The summary pane is a child, so it moves with the body.
@@ -2552,11 +2981,9 @@ internal class WallView(
 
         private fun onHeaderControl(point: Point) = headerControlAt(point) != null
 
-        private fun viewedTooltip(): String =
-            if (isViewed) "Mark this file as unviewed (V)" else "Mark this file as viewed (V)"
+        private fun viewedTooltip(): String = if (isViewed) "Mark this file as unviewed (V)" else "Mark this file as viewed (V)"
 
-        internal fun canLoadMoreLines(): Boolean =
-            skim && !isFolded && block.hiddenLines > 0 && block.loadMore != null
+        internal fun canLoadMoreLines(): Boolean = skim && !isFolded && block.hiddenLines > 0 && block.loadMore != null
 
         internal fun onMoreLines(point: Point): Boolean {
             if (!canLoadMoreLines()) return false
@@ -2568,16 +2995,18 @@ internal class WallView(
         private fun canCompact(): Boolean = skim || isCompact || compactCap(metrics)?.let { contentHeight > it } == true
 
         /** The Compact switch's word, which folds in the skim column. */
-        private fun compactText(): String = when {
-            skim -> if (isFolded) UNFOLD else FOLD
-            else -> COMPACT
-        }
+        private fun compactText(): String =
+            when {
+                skim -> if (isFolded) UNFOLD else FOLD
+                else -> COMPACT
+            }
 
-        private fun compactTooltip(): String = when {
-            skim -> if (isFolded) "Show this file's rows again (C)" else "Fold this file to its header (C); Shift+C folds every file"
-            isCompact -> labels.expandTooltip
-            else -> labels.compactTooltip
-        }
+        private fun compactTooltip(): String =
+            when {
+                skim -> if (isFolded) "Show this file's rows again (C)" else "Fold this file to its header (C); Shift+C folds every file"
+                isCompact -> labels.expandTooltip
+                else -> labels.compactTooltip
+            }
 
         /** The 0-based row indices currently emphasized in this block after navigating to a link target. */
         internal fun highlightedRows(): Set<Int> = highlightedRows(block.path)
@@ -2585,13 +3014,21 @@ internal class WallView(
         /** The block's "..." menu: display switches, context picker, and remove action for added cards. */
         internal fun buildMenu(): JPopupMenu {
             val menu = JPopupMenu().apply { name = "${labels.id}-menu:${block.path}" }
-            fun item(text: String, tooltip: String?, enabled: Boolean, action: () -> Unit) {
-                menu.add(JMenuItem(text).apply {
-                    name = "${labels.id}-menu-item:$text"
-                    toolTipText = tooltip
-                    isEnabled = enabled
-                    addActionListener { action() }
-                })
+
+            fun item(
+                text: String,
+                tooltip: String?,
+                enabled: Boolean,
+                action: () -> Unit,
+            ) {
+                menu.add(
+                    JMenuItem(text).apply {
+                        name = "${labels.id}-menu-item:$text"
+                        toolTipText = tooltip
+                        isEnabled = enabled
+                        addActionListener { action() }
+                    },
+                )
             }
             item(if (isCompact) "Expand" else compactText(), compactTooltip(), canCompact()) {
                 toggleCompact(this@BlockView)
@@ -2605,8 +3042,10 @@ internal class WallView(
                 }
             }
             // The Chat tab scrolls away with a tall skim block's top; its sticky header keeps the chat in reach.
-            if (chats != null && skim) item(if (chatShown(block.path)) "Hide Chat" else "Chat", labels.chatTabTooltip, true) {
-                toggleChat(block.path)
+            if (chats != null && skim) {
+                item(if (chatShown(block.path)) "Hide Chat" else "Chat", labels.chatTabTooltip, true) {
+                    toggleChat(block.path)
+                }
             }
             if (canLoadMoreLines()) {
                 item("Load Remaining ${block.hiddenLines} Lines", "Show the remaining lines of this file", true) {
@@ -2622,8 +3061,10 @@ internal class WallView(
                 item("Context…", "Explore this file in other views", true) {
                     onContext.invoke(block, null, RelativePoint(this, Point(width - 10, metrics.headerHeight / 2)))
                 }
-            } else openOnCanvas?.let { open ->
-                item("Open on Canvas", "Explore this file as source cards on a canvas session", true) { open(block.path) }
+            } else {
+                openOnCanvas?.let { open ->
+                    item("Open on Canvas", "Explore this file as source cards on a canvas session", true) { open(block.path) }
+                }
             }
             onRemoveBlock?.takeIf { linkHost?.isAddedCard(block.path) == true }?.let { remove ->
                 item("Remove from Wall", "Remove this added file from the wall", true) {
@@ -2652,55 +3093,63 @@ internal class WallView(
                 return
             }
             val created = summaryPane == null
-            val pane = summaryPane ?: LinkedTextPane(project!!, textScope!!).apply {
-                name = "${labels.id}-summary:${block.path}"
-                navigator = textNavigator(block.path, fromChat = false)
-                onRendered = { onSummaryRendered() }
-                addMouseListener(object : MouseAdapter() {
-                    override fun mousePressed(e: MouseEvent) {
-                        if (SwingUtilities.isLeftMouseButton(e)) {
-                            if (!skim) stopAnimation()
-                            surface.requestFocusInWindow()
-                            activate(this@BlockView)
-                        } else if (SwingUtilities.isMiddleMouseButton(e)) {
-                            this@BlockView.dispatchEvent(SwingUtilities.convertMouseEvent(this@apply, e, this@BlockView))
-                        }
-                        if (e.isPopupTrigger && !e.isConsumed) {
-                            surface.requestFocusInWindow()
-                            activate(this@BlockView)
-                            onContext?.invoke(block, null, RelativePoint(e))
+            val pane =
+                summaryPane ?: LinkedTextPane(project!!, textScope!!)
+                    .apply {
+                        name = "${labels.id}-summary:${block.path}"
+                        navigator = textNavigator(block.path, fromChat = false)
+                        onRendered = { onSummaryRendered() }
+                        addMouseListener(
+                            object : MouseAdapter() {
+                                override fun mousePressed(e: MouseEvent) {
+                                    if (SwingUtilities.isLeftMouseButton(e)) {
+                                        if (!skim) stopAnimation()
+                                        surface.requestFocusInWindow()
+                                        activate(this@BlockView)
+                                    } else if (SwingUtilities.isMiddleMouseButton(e)) {
+                                        this@BlockView.dispatchEvent(SwingUtilities.convertMouseEvent(this@apply, e, this@BlockView))
+                                    }
+                                    if (e.isPopupTrigger && !e.isConsumed) {
+                                        surface.requestFocusInWindow()
+                                        activate(this@BlockView)
+                                        onContext?.invoke(block, null, RelativePoint(e))
+                                        e.consume()
+                                    }
+                                }
+
+                                override fun mouseReleased(e: MouseEvent) {
+                                    if (SwingUtilities.isMiddleMouseButton(e)) {
+                                        this@BlockView.dispatchEvent(SwingUtilities.convertMouseEvent(this@apply, e, this@BlockView))
+                                    }
+                                    if (e.isPopupTrigger && !e.isConsumed) {
+                                        surface.requestFocusInWindow()
+                                        activate(this@BlockView)
+                                        onContext?.invoke(block, null, RelativePoint(e))
+                                        e.consume()
+                                    }
+                                }
+
+                                override fun mouseClicked(e: MouseEvent) {
+                                    if (!skim && !e.isConsumed && SwingUtilities.isLeftMouseButton(e) && e.clickCount == 1) {
+                                        focusOnClick(block.path)
+                                    }
+                                }
+                            },
+                        )
+                        addMouseMotionListener(
+                            object : MouseAdapter() {
+                                override fun mouseDragged(e: MouseEvent) {
+                                    if (SwingUtilities.isMiddleMouseButton(e)) {
+                                        this@BlockView.dispatchEvent(SwingUtilities.convertMouseEvent(this@apply, e, this@BlockView))
+                                    }
+                                }
+                            },
+                        )
+                        addMouseWheelListener { e ->
                             e.consume()
-                        }
-                    }
-                    override fun mouseReleased(e: MouseEvent) {
-                        if (SwingUtilities.isMiddleMouseButton(e)) {
                             this@BlockView.dispatchEvent(SwingUtilities.convertMouseEvent(this@apply, e, this@BlockView))
                         }
-                        if (e.isPopupTrigger && !e.isConsumed) {
-                            surface.requestFocusInWindow()
-                            activate(this@BlockView)
-                            onContext?.invoke(block, null, RelativePoint(e))
-                            e.consume()
-                        }
-                    }
-                    override fun mouseClicked(e: MouseEvent) {
-                        if (!skim && !e.isConsumed && SwingUtilities.isLeftMouseButton(e) && e.clickCount == 1) {
-                            focusOnClick(block.path)
-                        }
-                    }
-                })
-                addMouseMotionListener(object : MouseAdapter() {
-                    override fun mouseDragged(e: MouseEvent) {
-                        if (SwingUtilities.isMiddleMouseButton(e)) {
-                            this@BlockView.dispatchEvent(SwingUtilities.convertMouseEvent(this@apply, e, this@BlockView))
-                        }
-                    }
-                })
-                addMouseWheelListener { e ->
-                    e.consume()
-                    this@BlockView.dispatchEvent(SwingUtilities.convertMouseEvent(this@apply, e, this@BlockView))
-                }
-            }.also { summaryPane = it }
+                    }.also { summaryPane = it }
             updateSummaryPaneAppearance(pane)
             val nextMarkdown = summary.orEmpty()
             val markdownChanged = created || pane.markdown != nextMarkdown
@@ -2818,7 +3267,10 @@ internal class WallView(
                 }
             }
 
-            override fun contains(x: Int, y: Int): Boolean {
+            override fun contains(
+                x: Int,
+                y: Int,
+            ): Boolean {
                 val clipTop = stickyTop + (metrics.headerHeight * zoom).roundToInt()
                 if (this.y + y < clipTop) return false
                 return super.contains(x, y)
@@ -2832,15 +3284,19 @@ internal class WallView(
 
         /** The summary wrapped to the rows this block's width holds. */
         private fun summaryRows(): List<String> =
-            wallWrap(summary ?: if (writingSummary) labels.summarizing else "", (blockWidth - 2 * metrics.padding) / metrics.charWidth.coerceAtLeast(1))
+            wallWrap(
+                summary ?: if (writingSummary) labels.summarizing else "",
+                (blockWidth - 2 * metrics.padding) / metrics.charWidth.coerceAtLeast(1),
+            )
 
-        override fun getToolTipText(event: MouseEvent): String? = when (headerControlAt(event.point)) {
-            WallHeaderControl.Kind.COMPACT -> compactTooltip()
-            WallHeaderControl.Kind.SUMMARY -> summaryTooltip
-            WallHeaderControl.Kind.VIEWED -> viewedTooltip()
-            WallHeaderControl.Kind.MENU -> "More actions"
-            null -> if (onMoreLines(event.point)) "Load the remaining ${block.hiddenLines} lines of this file" else null
-        }
+        override fun getToolTipText(event: MouseEvent): String? =
+            when (headerControlAt(event.point)) {
+                WallHeaderControl.Kind.COMPACT -> compactTooltip()
+                WallHeaderControl.Kind.SUMMARY -> summaryTooltip
+                WallHeaderControl.Kind.VIEWED -> viewedTooltip()
+                WallHeaderControl.Kind.MENU -> "More actions"
+                null -> if (onMoreLines(event.point)) "Load the remaining ${block.hiddenLines} lines of this file" else null
+            }
 
         override fun getPreferredSize() = logical.let { Dimension((it.width * zoom).roundToInt(), (it.height * zoom).roundToInt()) }
 
@@ -2900,6 +3356,7 @@ internal class WallView(
                     g2.clipRect(0, rowsTop, width, height - rowsTop)
                 }
                 val top = (metrics.headerHeight + metrics.padding + lead - offset) * z
+
                 fun rowTop(index: Int) = (top + index * lineHeight).roundToInt()
                 val clip = g2.clipBounds ?: Rectangle(0, 0, width, height)
                 val from = floor((clip.y - top) / lineHeight).toInt().coerceAtLeast(0)
@@ -2921,7 +3378,10 @@ internal class WallView(
                         WallLine.Kind.ADDED -> added
                         WallLine.Kind.REMOVED -> removed
                         else -> null
-                    }?.let { g2.color = it; g2.fillRect(rowX, y, width - 2, next - y) }
+                    }?.let {
+                        g2.color = it
+                        g2.fillRect(rowX, y, width - 2, next - y)
+                    }
                     if (index in highlighted) {
                         g2.color = ColorUtil.withAlpha(focusColor, 0.14)
                         g2.fillRect(rowX, y, width - 2, next - y)
@@ -2935,27 +3395,42 @@ internal class WallView(
                         val indent = pad + (gutter - 1) * metrics.charWidth * z
                         if (!sketch) {
                             g2.color = ColorUtil.withAlpha(muted, 0.8)
-                            g2.drawString(line.new?.toString().orEmpty().padStart(gutter - 1), pad.toFloat(), baseline)
+                            g2.drawString(
+                                line.new
+                                    ?.toString()
+                                    .orEmpty()
+                                    .padStart(gutter - 1),
+                                pad.toFloat(),
+                                baseline,
+                            )
                         }
                         g2.color = scheme.defaultForeground
-                        if (sketch) sketch(g2, " " + line.text, indent, y, next - y)
-                        else drawRow(g2, line.text, (indent + metrics.charWidth * z).toFloat(), baseline, spans?.getOrNull(index))
+                        if (sketch) {
+                            sketch(g2, " " + line.text, indent, y, next - y)
+                        } else {
+                            drawRow(g2, line.text, (indent + metrics.charWidth * z).toFloat(), baseline, spans?.getOrNull(index))
+                        }
                         continue
                     }
-                    g2.color = when (line.kind) {
-                        WallLine.Kind.HUNK, WallLine.Kind.NOTE -> muted
-                        else -> scheme.defaultForeground
+                    g2.color =
+                        when (line.kind) {
+                            WallLine.Kind.HUNK, WallLine.Kind.NOTE -> muted
+                            else -> scheme.defaultForeground
+                        }
+                    if (sketch) {
+                        sketch(g2, line.text, pad, y, next - y)
+                    } else {
+                        drawRow(g2, line.text, pad.toFloat(), baseline, spans?.getOrNull(index))
                     }
-                    if (sketch) sketch(g2, line.text, pad, y, next - y)
-                    else drawRow(g2, line.text, pad.toFloat(), baseline, spans?.getOrNull(index))
                 }
                 val canExpand = canLoadMoreLines()
-                val footer = when {
-                    block.lines.isEmpty() -> labels.emptyBlock
-                    canExpand -> labels.hiddenSkimLines(block.hiddenLines)
-                    block.hiddenLines > 0 -> labels.hiddenLines(block.hiddenLines)
-                    else -> null
-                }
+                val footer =
+                    when {
+                        block.lines.isEmpty() -> labels.emptyBlock
+                        canExpand -> labels.hiddenSkimLines(block.hiddenLines)
+                        block.hiddenLines > 0 -> labels.hiddenLines(block.hiddenLines)
+                        else -> null
+                    }
                 if (footer != null && !sketch) {
                     g2.color = if (canExpand) JBUI.CurrentTheme.Link.Foreground.ENABLED else muted
                     g2.drawString(footer, pad.toFloat(), (top + block.lines.size * lineHeight + ascent).toFloat())
@@ -2970,7 +3445,15 @@ internal class WallView(
         }
 
         /** The summary [rows], painted as text where the rich summary is not available, on a quiet band from [topPx] above the block's rows. */
-        private fun paintInlineSummary(g2: Graphics2D, rows: List<String>, scheme: EditorColorsScheme, background: Color, sketch: Boolean, ascent: Int, topPx: Int) {
+        private fun paintInlineSummary(
+            g2: Graphics2D,
+            rows: List<String>,
+            scheme: EditorColorsScheme,
+            background: Color,
+            sketch: Boolean,
+            ascent: Int,
+            topPx: Int,
+        ) {
             val z = zoom
             val pad = metrics.padding * z
             val lineHeight = metrics.lineHeight * z
@@ -2984,8 +3467,11 @@ internal class WallView(
             val to = (ceil((clip.y + clip.height - first) / lineHeight).toInt() + 1).coerceAtMost(rows.size)
             for (index in from until to) {
                 val y = (first + index * lineHeight).roundToInt()
-                if (sketch) sketch(g2, " " + rows[index], pad, y, (first + (index + 1) * lineHeight).roundToInt() - y)
-                else g2.drawString(rows[index], pad.toFloat(), (first + index * lineHeight + ascent).toFloat())
+                if (sketch) {
+                    sketch(g2, " " + rows[index], pad, y, (first + (index + 1) * lineHeight).roundToInt() - y)
+                } else {
+                    g2.drawString(rows[index], pad.toFloat(), (first + index * lineHeight + ascent).toFloat())
+                }
             }
         }
 
@@ -2996,7 +3482,13 @@ internal class WallView(
          * [text] in the current font and colour, with its syntax [spans] in their own colours and styles. Each piece advances by
          * its width in the plain font, so columns stay where the plain row has them.
          */
-        private fun drawRow(g2: Graphics2D, text: String, x: Float, baseline: Float, spans: List<WallSpan>?) {
+        private fun drawRow(
+            g2: Graphics2D,
+            text: String,
+            x: Float,
+            baseline: Float,
+            spans: List<WallSpan>?,
+        ) {
             if (spans == null) {
                 g2.drawString(text, x, baseline)
                 return
@@ -3017,19 +3509,32 @@ internal class WallView(
         }
 
         /** A thin, quiet thumb at the right edge showing which part of a compact body is in view. */
-        private fun paintScrollIndicator(g2: Graphics2D, cap: Int, bodyTop: Int, muted: Color) {
+        private fun paintScrollIndicator(
+            g2: Graphics2D,
+            cap: Int,
+            bodyTop: Int,
+            muted: Color,
+        ) {
             val inset = (metrics.padding * zoom).roundToInt().coerceAtLeast(1)
             val track = height - bodyTop - 2 * inset
             val body = contentHeight - metrics.headerHeight
             if (track <= 0 || body <= 0) return
-            val thumb = (track.toDouble() * (cap - metrics.headerHeight) / body).roundToInt().coerceIn(JBUI.scale(8).coerceAtMost(track), track)
+            val thumb =
+                (track.toDouble() * (cap - metrics.headerHeight) / body).roundToInt().coerceIn(
+                    JBUI.scale(8).coerceAtMost(track),
+                    track,
+                )
             val y = bodyTop + inset + ((track - thumb).toDouble() * offset / (contentHeight - cap)).roundToInt()
             val thickness = JBUI.scale(3)
             g2.color = ColorUtil.withAlpha(muted, 0.35)
             g2.fillRoundRect(width - thickness - JBUI.scale(2), y, thickness, thumb, thickness, thickness)
         }
 
-        private fun paintHorizontalScrollIndicator(g2: Graphics2D, offset: Int, muted: Color) {
+        private fun paintHorizontalScrollIndicator(
+            g2: Graphics2D,
+            offset: Int,
+            muted: Color,
+        ) {
             val max = maxHorizontalScroll
             if (max == 0) return
             val inset = (metrics.padding * zoom).roundToInt().coerceAtLeast(1)
@@ -3043,7 +3548,10 @@ internal class WallView(
         }
 
         /** A thin focus-coloured outline in place of the border. */
-        private fun paintFocus(g: Graphics, arc: Int) {
+        private fun paintFocus(
+            g: Graphics,
+            arc: Int,
+        ) {
             val g2 = g.create() as Graphics2D
             try {
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
@@ -3057,7 +3565,13 @@ internal class WallView(
         }
 
         /** [text]'s shape as a soft bar from its indent to its end, for zooms too small to read. */
-        private fun sketch(g2: Graphics2D, text: String, pad: Double, y: Int, height: Int) {
+        private fun sketch(
+            g2: Graphics2D,
+            text: String,
+            pad: Double,
+            y: Int,
+            height: Int,
+        ) {
             val indent = text.drop(1).takeWhile { it == ' ' }.length + 1
             val length = text.trimEnd().length - indent
             if (length <= 0) return
@@ -3065,19 +3579,39 @@ internal class WallView(
             val x = (pad + indent * char).roundToInt()
             val color = g2.color
             g2.color = ColorUtil.withAlpha(color, 0.35)
-            g2.fillRect(x, y + height / 4, (length * char).roundToInt().coerceAtMost(width - x).coerceAtLeast(1), (height / 2).coerceAtLeast(1))
+            g2.fillRect(
+                x,
+                y + height / 4,
+                (length * char).roundToInt().coerceAtMost(width - x).coerceAtLeast(1),
+                (height / 2).coerceAtLeast(1),
+            )
             g2.color = color
         }
 
         /** The path with its folder muted, then the block's stats and the Compact and Summary switches, in a smaller editor font. */
-        private fun paintHeader(g2: Graphics2D, scheme: EditorColorsScheme, muted: Color, sketch: Boolean, top: Int) {
+        private fun paintHeader(
+            g2: Graphics2D,
+            scheme: EditorColorsScheme,
+            muted: Color,
+            sketch: Boolean,
+            top: Int,
+        ) {
             val z = zoom
             val headerHeight = metrics.headerHeight * z
             val title = block.title
             val layout = if (sketch) null else headerLayout(top, g2.fontRenderContext)
             if (layout == null) {
                 g2.color = scheme.defaultForeground
-                sketch(g2, " " + title, metrics.padding * z - metrics.charWidth * z, top + (headerHeight / 4).roundToInt(), (headerHeight / 2).roundToInt())
+                sketch(
+                    g2,
+                    " " + title,
+                    metrics.padding * z - metrics.charWidth * z,
+                    top + (headerHeight / 4).roundToInt(),
+                    (
+                        headerHeight /
+                            2
+                    ).roundToInt(),
+                )
                 return
             }
             val split = title.lastIndexOf('/') + 1
@@ -3098,12 +3632,13 @@ internal class WallView(
             val link = JBUI.CurrentTheme.Link.Foreground.ENABLED
             val quiet = ColorUtil.withAlpha(muted, 0.7)
             for (control in layout.controls) {
-                val on = when (control.kind) {
-                    WallHeaderControl.Kind.COMPACT -> isCompact || isFolded
-                    WallHeaderControl.Kind.SUMMARY -> showsSummary
-                    WallHeaderControl.Kind.VIEWED -> isViewed
-                    WallHeaderControl.Kind.MENU -> false
-                }
+                val on =
+                    when (control.kind) {
+                        WallHeaderControl.Kind.COMPACT -> isCompact || isFolded
+                        WallHeaderControl.Kind.SUMMARY -> showsSummary
+                        WallHeaderControl.Kind.VIEWED -> isViewed
+                        WallHeaderControl.Kind.MENU -> false
+                    }
                 g2.color = if (on) link else quiet
                 g2.drawString(control.text, control.textX, baseline)
             }
@@ -3128,11 +3663,13 @@ internal class WallView(
         init {
             name = "${labels.id}-more"
             cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-            addMouseListener(object : MouseAdapter() {
-                override fun mouseClicked(e: MouseEvent) {
-                    if (SwingUtilities.isLeftMouseButton(e)) loadMore()
-                }
-            })
+            addMouseListener(
+                object : MouseAdapter() {
+                    override fun mouseClicked(e: MouseEvent) {
+                        if (SwingUtilities.isLeftMouseButton(e)) loadMore()
+                    }
+                },
+            )
             addMouseWheelListener { e ->
                 e.consume()
                 surface.dispatchEvent(SwingUtilities.convertMouseEvent(this, e, surface))
@@ -3181,7 +3718,12 @@ internal class WallView(
                 if (text.size2D < SKETCH_FONT_SIZE) {
                     g2.color = ColorUtil.withAlpha(JBUI.CurrentTheme.Link.Foreground.ENABLED, 0.5)
                     val h = (headerHeight / 2).roundToInt().coerceAtLeast(1)
-                    g2.fillRect(pad.roundToInt(), (headerHeight / 4).roundToInt(), ((width - 2 * pad) * 0.6).roundToInt().coerceAtLeast(1), h)
+                    g2.fillRect(
+                        pad.roundToInt(),
+                        (headerHeight / 4).roundToInt(),
+                        ((width - 2 * pad) * 0.6).roundToInt().coerceAtLeast(1),
+                        h,
+                    )
                     return
                 }
                 val hFont = headerFont().let { it.deriveFont(it.size2D * z.toFloat()) }
@@ -3207,7 +3749,9 @@ internal class WallView(
      * The tab on [view]'s right edge that folds and unfolds the file's chat window. It reads "Chat" upright at legible zooms,
      * marks a file that has a conversation with a dot, and takes the link colour while its window is open.
      */
-    internal inner class ChatTab(private val view: BlockView) : JToggleButton() {
+    internal inner class ChatTab(
+        private val view: BlockView,
+    ) : JToggleButton() {
         private val path = view.block.path
 
         init {
@@ -3227,8 +3771,12 @@ internal class WallView(
         }
 
         override fun getToolTipText(event: MouseEvent): String =
-            if (chatShown(path)) "Fold the chat about this file" else labels.chatTabTooltip +
-                if (chats?.hasConversation(path) == true) " (has earlier chats)" else ""
+            if (chatShown(path)) {
+                "Fold the chat about this file"
+            } else {
+                labels.chatTabTooltip +
+                    if (chats?.hasConversation(path) == true) " (has earlier chats)" else ""
+            }
 
         override fun paintComponent(g: Graphics) {
             val g2 = g.create() as Graphics2D
@@ -3240,7 +3788,10 @@ internal class WallView(
                 val background = scheme().defaultBackground
                 val arc = (JBUI.scale(8) * zoom).roundToInt().coerceAtLeast(2)
                 // Squared off on the left, where it meets the block, and rounded on the right.
-                val shape = java.awt.geom.Area(RoundRectangle2D.Float(-arc.toFloat(), 0f, width + arc - 1f, height - 1f, arc.toFloat(), arc.toFloat()))
+                val shape =
+                    java.awt.geom.Area(
+                        RoundRectangle2D.Float(-arc.toFloat(), 0f, width + arc - 1f, height - 1f, arc.toFloat(), arc.toFloat()),
+                    )
                 g2.color = if (open) ColorUtil.mix(background, link, 0.18) else background
                 g2.fill(shape)
                 g2.color = if (open) ColorUtil.withAlpha(link, 0.7) else ColorUtil.withAlpha(JBColor.border(), 0.6)
@@ -3304,7 +3855,11 @@ internal class WallView(
         fun headerControlFont(): Font = JBFont.small().let { it.deriveFont(it.size2D * HEADER_CONTROL_FONT_SCALE) }
 
         /** The scheme's diff colour softened toward the background, so dozens of tinted blocks stay calm. */
-        fun tint(scheme: EditorColorsScheme, key: TextAttributesKey, fallback: Color, background: Color): Color =
-            ColorUtil.mix(background, scheme.getAttributes(key)?.backgroundColor ?: fallback, 0.7)
+        fun tint(
+            scheme: EditorColorsScheme,
+            key: TextAttributesKey,
+            fallback: Color,
+            background: Color,
+        ): Color = ColorUtil.mix(background, scheme.getAttributes(key)?.backgroundColor ?: fallback, 0.7)
     }
 }

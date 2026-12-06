@@ -9,7 +9,11 @@ package dev.insight.knowledge.ide
  *  - `WalkModel.kt#WalkModel` or `src/a/Foo.java#Foo.bar`: the same, pinned to a file (the path may be a suffix).
  * A trailing parameter list (`run()`, `run(a, b)`) is ignored.
  */
-internal data class SymbolRef(val path: String?, val qualifiers: List<String>, val name: String) {
+internal data class SymbolRef(
+    val path: String?,
+    val qualifiers: List<String>,
+    val name: String,
+) {
     /** The ref as text: `path#a.b.name` when pinned to a file, else `a.b.name`. */
     fun render(): String {
         val dotted = (qualifiers + name).joinToString(".")
@@ -17,10 +21,33 @@ internal data class SymbolRef(val path: String?, val qualifiers: List<String>, v
     }
 
     companion object {
-        private val EXTENSIONS = setOf(
-            "kt", "kts", "java", "py", "js", "jsx", "ts", "tsx", "go", "rs", "scala", "groovy", "cs", "cpp", "cc", "c", "h", "hpp",
-            "rb", "php", "swift", "dart", "xml", "md",
-        )
+        private val EXTENSIONS =
+            setOf(
+                "kt",
+                "kts",
+                "java",
+                "py",
+                "js",
+                "jsx",
+                "ts",
+                "tsx",
+                "go",
+                "rs",
+                "scala",
+                "groovy",
+                "cs",
+                "cpp",
+                "cc",
+                "c",
+                "h",
+                "hpp",
+                "rb",
+                "php",
+                "swift",
+                "dart",
+                "xml",
+                "md",
+            )
         private val IDENTIFIER = Regex("[\\p{L}_$][\\p{L}\\p{N}_$]*")
 
         /** Null when [ref] is not shaped like a symbol ref. */
@@ -35,7 +62,12 @@ internal data class SymbolRef(val path: String?, val qualifiers: List<String>, v
                 path = normalizeProjectPath(text.substring(0, hash)).ifEmpty { null }
                 text = text.substring(hash + 1)
             }
-            val segments = text.replace("::", ".").replace('#', '.').split('.').filter { it.isNotEmpty() }
+            val segments =
+                text
+                    .replace("::", ".")
+                    .replace('#', '.')
+                    .split('.')
+                    .filter { it.isNotEmpty() }
             if (segments.isEmpty() || !segments.all { IDENTIFIER.matches(it) }) return null
             return SymbolRef(path, segments.dropLast(1), segments.last())
         }
@@ -49,7 +81,10 @@ internal data class SymbolRef(val path: String?, val qualifiers: List<String>, v
 }
 
 /** `caller->callee`, each side a symbol ref. */
-internal data class CallEdgeRef(val caller: String, val callee: String) {
+internal data class CallEdgeRef(
+    val caller: String,
+    val callee: String,
+) {
     companion object {
         fun parse(ref: String): CallEdgeRef? {
             val at = ref.indexOf("->")
@@ -65,6 +100,7 @@ internal data class CallEdgeRef(val caller: String, val callee: String) {
 internal enum class RefMatch {
     /** Same qualifiers (and file, when the ref pins one). */
     EXACT,
+
     /** Same name and owner types, but another package or file: the symbol moved. */
     DRIFT,
     NONE,
@@ -75,9 +111,16 @@ internal enum class RefMatch {
  * outermost first) in a file called [fileBase] (without extension). Qualifiers starting upper case are taken as types and
  * must be owners (or the file's name, for top-level members); lower case qualifiers are packages and may drift.
  */
-internal fun matchRef(ref: SymbolRef, path: String, pkg: List<String>, owners: List<String>, fileBase: String): RefMatch {
+internal fun matchRef(
+    ref: SymbolRef,
+    path: String,
+    pkg: List<String>,
+    owners: List<String>,
+    fileBase: String,
+): RefMatch {
     val q = ref.qualifiers
     val pathOk = ref.path == null || path == ref.path || path.endsWith("/" + ref.path)
+
     fun suffixOf(chain: List<String>) = q.size <= chain.size && chain.takeLast(q.size) == q
     if (pathOk && (suffixOf(pkg + owners) || suffixOf(pkg + fileBase + owners))) return RefMatch.EXACT
     val known = owners.toSet() + fileBase

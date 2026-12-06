@@ -11,15 +11,15 @@ import dev.insight.context.ContextData
 import dev.insight.context.ContextKeys
 import dev.insight.context.ContextOrigin
 import dev.insight.context.ContextSummaryActions
-import dev.insight.context.reviewDiffPick
 import dev.insight.context.prepareContextPicker
+import dev.insight.context.reviewDiffPick
 import dev.insight.diff.walk.WalkCanvasView
 import dev.insight.diff.walk.WalkHunk
 import dev.insight.diff.walk.ui.WalkthroughActions
 import dev.insight.diff.walk.ui.WalkthroughContent
 import dev.insight.diff.walk.ui.WalkthroughPage
-import dev.insight.review.FileSummaries
 import dev.insight.review.CanvasTabKey
+import dev.insight.review.FileSummaries
 import dev.insight.review.ReviewNoteKey
 import dev.insight.review.ReviewSummaryTree
 import dev.insight.review.ReviewVocabulary
@@ -105,9 +105,21 @@ internal class DiffCanvasCards(
         diffSession: (() -> ReviewDiffSession)?,
         contextSummaryActions: ContextSummaryActions?,
         wallLinks: DiffWallLinks,
-    ) : this(open, project, openDirectoryDiff, openMovesOnWall, metricActions, openWallDiff, showAllChanges,
-        wallChats, openWallOnCanvas, openOnWall, reviewDestinations, diffSession,
-        contextSummaryActions) {
+    ) : this(
+        open,
+        project,
+        openDirectoryDiff,
+        openMovesOnWall,
+        metricActions,
+        openWallDiff,
+        showAllChanges,
+        wallChats,
+        openWallOnCanvas,
+        openOnWall,
+        reviewDestinations,
+        diffSession,
+        contextSummaryActions,
+    ) {
         this.wallLinks = wallLinks
     }
 
@@ -116,54 +128,90 @@ internal class DiffCanvasCards(
     private var reviewed: ReviewedFiles? = null
     private var toggleReviewed: ((List<String>, Boolean) -> Unit)? = null
     private val diffEditors = mutableMapOf<ReviewNoteKey, DiffFileEditor>()
+
     // One view for the tab session, so block positions survive canvas rebuilds.
-    private val wallView = lazy {
-        DiffsWallView(openWallDiff, showAllChanges, wallChats, project, openWallOnCanvas, openOnWall, reviewDestinations,
-            contextSummaryActions, wallLinks?.scope,
-            { wallLinks?.allWallFiles?.invoke() ?: content.wall?.files.orEmpty() }, wallLinks?.summaryTree,
-            review = reviewed?.let { r ->
-                WallReviewSupport(
-                    isReviewed = r::isReviewed,
-                    setReviewed = { path, value ->
-                        toggleReviewed?.invoke(listOf(path), value) ?: r.set(listOf(path), value)
+    private val wallView =
+        lazy {
+            DiffsWallView(
+                openWallDiff,
+                showAllChanges,
+                wallChats,
+                project,
+                openWallOnCanvas,
+                openOnWall,
+                reviewDestinations,
+                contextSummaryActions,
+                wallLinks?.scope,
+                { wallLinks?.allWallFiles?.invoke() ?: content.wall?.files.orEmpty() },
+                wallLinks?.summaryTree,
+                review =
+                    reviewed?.let { r ->
+                        WallReviewSupport(
+                            isReviewed = r::isReviewed,
+                            setReviewed = { path, value ->
+                                toggleReviewed?.invoke(listOf(path), value) ?: r.set(listOf(path), value)
+                            },
+                            setReviewedAll = { paths, value ->
+                                toggleReviewed?.invoke(paths, value) ?: r.set(paths, value)
+                            },
+                        )
                     },
-                    setReviewedAll = { paths, value ->
-                        toggleReviewed?.invoke(paths, value) ?: r.set(paths, value)
-                    },
-                )
-            },
-            walkScope = diffSession?.let { session -> { file, context -> session().walkScope?.invoke(file, context) } },
-        ).also { Disposer.register(this, it) }
-    }
+                walkScope = diffSession?.let { session -> { file, context -> session().walkScope?.invoke(file, context) } },
+            ).also { Disposer.register(this, it) }
+        }
     private val wall by wallView
+
     /** What the Walkthrough page asks of the review; set by the tab before the page is shown. */
     internal var walkthroughActions = WalkthroughActions()
+
     // One page for the tab session, so its canvas keeps cards, pan and zoom across canvas rebuilds and run updates.
-    private val walkView = lazy {
-        WalkthroughPage(project, wallLinks?.scope, WalkthroughActions(
-            run = { walkthroughActions.run(it) }, stop = { walkthroughActions.stop() },
-            selectRun = { walkthroughActions.selectRun(it) }, removeRun = { walkthroughActions.removeRun(it) },
-            openDiff = { file, line -> walkthroughActions.openDiff(file, line) },
-            showContext = project?.let { ::showWalkthroughContext }, chats = walkthroughActions.chats,
-            summarize = contextSummaryActions?.let { actions -> { path -> actions.generate(path, SummaryKind.FILE) } },
-            canSummarize = contextSummaryActions?.let { actions -> { path -> actions.available(path, SummaryKind.FILE) } }))
-    }
+    private val walkView =
+        lazy {
+            WalkthroughPage(
+                project,
+                wallLinks?.scope,
+                WalkthroughActions(
+                    run = { walkthroughActions.run(it) },
+                    stop = { walkthroughActions.stop() },
+                    selectRun = { walkthroughActions.selectRun(it) },
+                    removeRun = { walkthroughActions.removeRun(it) },
+                    openDiff = { file, line -> walkthroughActions.openDiff(file, line) },
+                    showContext = project?.let { ::showWalkthroughContext },
+                    chats = walkthroughActions.chats,
+                    summarize = contextSummaryActions?.let { actions -> { path -> actions.generate(path, SummaryKind.FILE) } },
+                    canSummarize = contextSummaryActions?.let { actions -> { path -> actions.available(path, SummaryKind.FILE) } },
+                ),
+            )
+        }
     internal val walkthroughPage by walkView
 
     /** What the Walkthrough canvas shows, for its own chat; null before the page is first shown. */
     internal fun walkthroughCanvasView(): WalkCanvasView? = if (walkView.isInitialized()) walkthroughPage.canvasView() else null
-    private val metricsCards = MetricsCanvasCards(MetricsCanvasActions(
-        open = open, openDirectoryDiff = openDirectoryDiff, openOnWall = openMovesOnWall, removeWords = metricActions.removeWords,
-        removeSemantic = metricActions.removeSemantic,
-        removeMoves = metricActions.removeMoves, chooseWordScope = metricActions.chooseWordScope,
-        chooseWordView = metricActions.chooseWordView, refresh = { refresh(it) },
-    ), project)
+
+    private val metricsCards =
+        MetricsCanvasCards(
+            MetricsCanvasActions(
+                open = open,
+                openDirectoryDiff = openDirectoryDiff,
+                openOnWall = openMovesOnWall,
+                removeWords = metricActions.removeWords,
+                removeSemantic = metricActions.removeSemantic,
+                removeMoves = metricActions.removeMoves,
+                chooseWordScope = metricActions.chooseWordScope,
+                chooseWordView = metricActions.chooseWordView,
+                refresh = { refresh(it) },
+            ),
+            project,
+        )
 
     override fun attach(refresh: (CanvasTabKey) -> Unit) {
         this.refresh = refresh
     }
 
-    override fun attachReviewed(reviewed: ReviewedFiles, toggleReviewed: (List<String>, Boolean) -> Unit) {
+    override fun attachReviewed(
+        reviewed: ReviewedFiles,
+        toggleReviewed: (List<String>, Boolean) -> Unit,
+    ) {
         this.reviewed = reviewed
         this.toggleReviewed = toggleReviewed
     }
@@ -180,42 +228,54 @@ internal class DiffCanvasCards(
         }
     }
 
-    override fun leadingCards(): Map<CanvasTabKey, JPanel> = listOfNotNull(
-        content.wall?.let { CanvasTabKey.Wall to wallCard(it) },
-        content.walkthrough?.let { CanvasTabKey.Walkthrough to walkthroughCard(it) },
-        content.words?.let { CanvasTabKey.Words to metricsCards.wordsCard(it) },
-        content.semantic?.let { CanvasTabKey.Semantic to metricsCards.semanticCard(it) },
-        content.moves?.let { CanvasTabKey.Moves to metricsCards.movesCard(it) },
-    ).toMap()
+    override fun leadingCards(): Map<CanvasTabKey, JPanel> =
+        listOfNotNull(
+            content.wall?.let { CanvasTabKey.Wall to wallCard(it) },
+            content.walkthrough?.let { CanvasTabKey.Walkthrough to walkthroughCard(it) },
+            content.words?.let { CanvasTabKey.Words to metricsCards.wordsCard(it) },
+            content.semantic?.let { CanvasTabKey.Semantic to metricsCards.semanticCard(it) },
+            content.moves?.let { CanvasTabKey.Moves to metricsCards.movesCard(it) },
+        ).toMap()
 
     override fun trailingCards(snapshots: SnapshotCanvasCards): Map<CanvasTabKey, JPanel> =
         content.diffs.associate { it.diffKey to diffCard(it, snapshots) }
 
-    override fun card(key: CanvasTabKey, snapshots: SnapshotCanvasCards): JPanel? = when (key) {
-        CanvasTabKey.Words -> content.words?.let(metricsCards::wordsCard)
-        CanvasTabKey.Semantic -> content.semantic?.let(metricsCards::semanticCard)
-        CanvasTabKey.Moves -> content.moves?.let(metricsCards::movesCard)
-        CanvasTabKey.Wall -> content.wall?.let(::wallCard)
-        CanvasTabKey.Walkthrough -> content.walkthrough?.let(::walkthroughCard)
-        is ReviewNoteKey -> content.diffs.firstOrNull { it.diffKey == key }?.let { diffCard(it, snapshots) }
-        else -> null
-    }
+    override fun card(
+        key: CanvasTabKey,
+        snapshots: SnapshotCanvasCards,
+    ): JPanel? =
+        when (key) {
+            CanvasTabKey.Words -> content.words?.let(metricsCards::wordsCard)
+            CanvasTabKey.Semantic -> content.semantic?.let(metricsCards::semanticCard)
+            CanvasTabKey.Moves -> content.moves?.let(metricsCards::movesCard)
+            CanvasTabKey.Wall -> content.wall?.let(::wallCard)
+            CanvasTabKey.Walkthrough -> content.walkthrough?.let(::walkthroughCard)
+            is ReviewNoteKey -> content.diffs.firstOrNull { it.diffKey == key }?.let { diffCard(it, snapshots) }
+            else -> null
+        }
 
-    override fun title(key: CanvasTabKey): String? = when (key) {
-        CanvasTabKey.Words -> "Words"
-        CanvasTabKey.Semantic -> "Semantic changes"
-        CanvasTabKey.Moves -> "Moved code"
-        CanvasTabKey.Wall -> ReviewVocabulary.DIFF.wallName
-        CanvasTabKey.Walkthrough -> "Walkthrough"
-        is ReviewNoteKey -> content.diffs.firstOrNull { it.diffKey == key }?.let { "Diff · ${it.path.substringAfterLast('/')}" }
-        else -> null
-    }
+    override fun title(key: CanvasTabKey): String? =
+        when (key) {
+            CanvasTabKey.Words -> "Words"
+            CanvasTabKey.Semantic -> "Semantic changes"
+            CanvasTabKey.Moves -> "Moved code"
+            CanvasTabKey.Wall -> ReviewVocabulary.DIFF.wallName
+            CanvasTabKey.Walkthrough -> "Walkthrough"
+            is ReviewNoteKey -> content.diffs.firstOrNull { it.diffKey == key }?.let { "Diff · ${it.path.substringAfterLast('/')}" }
+            else -> null
+        }
 
-    override fun summaryDiffView(card: SummariesCard, state: ChangeSummariesViewState, zoom: Double,
-                                 actions: ChangeSummaryActions): SummaryDiffView =
-        ChangeSummaryDiffPanel(card, state, zoom, actions, project)
+    override fun summaryDiffView(
+        card: SummariesCard,
+        state: ChangeSummariesViewState,
+        zoom: Double,
+        actions: ChangeSummaryActions,
+    ): SummaryDiffView = ChangeSummaryDiffPanel(card, state, zoom, actions, project)
 
-    internal fun revealWallContext(file: ReviewFile, context: CodeContext) {
+    internal fun revealWallContext(
+        file: ReviewFile,
+        context: CodeContext,
+    ) {
         wall.revealContext(file, context)
     }
 
@@ -223,7 +283,12 @@ internal class DiffCanvasCards(
 
     private fun walkthroughCard(content: WalkthroughContent): JPanel = walkthroughPage.card.also { walkthroughPage.show(content) }
 
-    private fun showWalkthroughContext(file: ReviewFile, hunk: WalkHunk, line: WallLine?, point: RelativePoint) {
+    private fun showWalkthroughContext(
+        file: ReviewFile,
+        hunk: WalkHunk,
+        line: WallLine?,
+        point: RelativePoint,
+    ) {
         val project = project ?: return
         val data = ContextData()
         diffSession?.let { data.put(REVIEW_CONTEXT_SESSION, it) }
@@ -234,8 +299,9 @@ internal class DiffCanvasCards(
         prepareContextPicker(project, point.component, point) {
             findSourceFile(project, file.path, file.absolutePath)?.let { currentFile ->
                 data.put(ContextKeys.OPEN_ON_CANVAS) { context ->
-                    val currentLine = context.lines?.first?.takeIf { context.side == SourceSide.AFTER }
-                        ?: line?.new ?: hunk.newStart.takeIf { it > 0 }
+                    val currentLine =
+                        context.lines?.first?.takeIf { context.side == SourceSide.AFTER }
+                            ?: line?.new ?: hunk.newStart.takeIf { it > 0 }
                     if (currentFile.isValid) openCanvasSession(project, currentFile, currentLine)
                 }
             }
@@ -267,7 +333,10 @@ internal class DiffCanvasCards(
         walkthroughPage.show(content.walkthrough!!)
     }
 
-    private fun diffCard(file: ReviewFile, snapshots: SnapshotCanvasCards): JPanel =
+    private fun diffCard(
+        file: ReviewFile,
+        snapshots: SnapshotCanvasCards,
+    ): JPanel =
         snapshots.diffCard { width, zoom ->
             diffEditors.getOrPut(file.diffKey) { DiffFileEditor(file, project, session = diffSession) }.also { it.resizeFor(width, zoom) }
         }

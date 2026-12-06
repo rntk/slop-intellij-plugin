@@ -9,19 +9,33 @@ import javax.swing.JMenuItem
 import javax.swing.JPanel
 import javax.swing.JPopupMenu
 
+@Suppress("ktlint:standard:function-naming")
 class SummaryTextLinksPlatformTest : BasePlatformTestCase() {
     private fun summaryPane(text: String) = WrappedSummaryText(text, 400, JBFont.label(), emptyMap())
 
-    private fun install(area: WrappedSummaryText, text: String, sourcePath: String? = null) {
-        val navigator = summaryTextNavigator(project, sourcePath, listOfNotNull(sourcePath), listOf("src/A.kt", "src/B.kt"),
-            isDiffReview = false) { _, _, _ -> null }
+    private fun install(
+        area: WrappedSummaryText,
+        text: String,
+        sourcePath: String? = null,
+    ) {
+        val navigator =
+            summaryTextNavigator(
+                project,
+                sourcePath,
+                listOfNotNull(sourcePath),
+                listOf("src/A.kt", "src/B.kt"),
+                isDiffReview = false,
+            ) { _, _, _ -> null }
         installSummaryTextLinks(area, text, project, SummaryTextLinkContext(navigator))
         // Panes in a window follow the project's files; a headless pane needs its peer for that.
         JPanel().add(area)
         area.addNotify()
     }
 
-    private fun waitForLinks(area: WrappedSummaryText, predicate: (List<dev.insight.review.LineLinkMatch>) -> Boolean) {
+    private fun waitForLinks(
+        area: WrappedSummaryText,
+        predicate: (List<dev.insight.review.LineLinkMatch>) -> Boolean,
+    ) {
         PlatformTestUtil.waitWithEventsDispatching("Summary links should resolve", {
             summaryTextLinks(area)?.links?.invoke()?.let(predicate) == true
         }, 10)
@@ -63,7 +77,10 @@ class SummaryTextLinksPlatformTest : BasePlatformTestCase() {
         val menu = JPopupMenu()
         assertTrue(summaryTextLinks(area)!!.addItems(menu, null))
         val names = menu.components.mapNotNull { it.name }
-        assertTrue(names.toString(), "text-link-action:Context" in names && "text-link-action:Open" in names && "text-link-action:CopyPath" in names)
+        assertTrue(
+            names.toString(),
+            "text-link-action:Context" in names && "text-link-action:Open" in names && "text-link-action:CopyPath" in names,
+        )
 
         area.select(0, text.length)
         val selectionMenu = JPopupMenu()

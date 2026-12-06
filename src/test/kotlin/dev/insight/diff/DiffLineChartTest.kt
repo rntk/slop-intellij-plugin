@@ -23,7 +23,11 @@ class DiffLineChartTest {
         listOf(ChangedLineCounts(40, 10), ChangedLineCounts(), ChangedLineCounts(0, 7)).forEach { counts ->
             listOf(Rectangle(0, 0, 280, 180), Rectangle(10, 10, 40, 30)).forEach { bounds ->
                 val graphics = BufferedImage(300, 200, BufferedImage.TYPE_INT_ARGB).createGraphics()
-                try { DiffLineChart(counts).paint(graphics, bounds, Color.RED, Color.GREEN) } finally { graphics.dispose() }
+                try {
+                    DiffLineChart(counts).paint(graphics, bounds, Color.RED, Color.GREEN)
+                } finally {
+                    graphics.dispose()
+                }
             }
         }
     }

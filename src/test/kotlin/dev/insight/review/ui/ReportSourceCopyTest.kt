@@ -5,11 +5,11 @@ import dev.insight.review.ReportProjectIndex
 import dev.insight.review.ReportThemeColors
 import dev.insight.review.renderMarkdownReport
 import dev.insight.review.renderPlainTextReport
-import javax.swing.JEditorPane
-import javax.swing.text.html.HTMLDocument
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import javax.swing.JEditorPane
+import javax.swing.text.html.HTMLDocument
 
 class ReportSourceCopyTest {
     private val index = ReportProjectIndex(files = listOf("src/Foo.kt"))
@@ -53,13 +53,20 @@ class ReportSourceCopyTest {
 
     private fun pane(report: RenderedReport) = JEditorPane("text/html", report.html)
 
-    private fun select(pane: JEditorPane, text: String): ReportTextSelection {
+    private fun select(
+        pane: JEditorPane,
+        text: String,
+    ): ReportTextSelection {
         val start = pane.document.getText(0, pane.document.length).indexOf(text)
         require(start >= 0) { "No rendered text matches '$text'" }
         pane.select(start, start + text.length)
         return ReportTextSelection.capture(pane)!!
     }
 
-    private fun copy(report: RenderedReport, pane: JEditorPane, selection: ReportTextSelection, edits: ReportTextEdits? = null): String? =
-        reportSourceCopy(pane.document as HTMLDocument, selection, report.sourceMap!!, report.isPlainText, edits)
+    private fun copy(
+        report: RenderedReport,
+        pane: JEditorPane,
+        selection: ReportTextSelection,
+        edits: ReportTextEdits? = null,
+    ): String? = reportSourceCopy(pane.document as HTMLDocument, selection, report.sourceMap!!, report.isPlainText, edits)
 }

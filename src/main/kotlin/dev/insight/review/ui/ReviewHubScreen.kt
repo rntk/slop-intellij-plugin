@@ -1,10 +1,10 @@
 package dev.insight.review.ui
 
-import com.intellij.ui.components.JBScrollPane
-import com.intellij.ui.components.JBTextArea
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.project.Project
+import com.intellij.ui.components.JBScrollPane
+import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
@@ -35,26 +35,35 @@ internal class ReviewHubScreen(
     private var disposed = false
     private val tabsHost = JPanel(BorderLayout())
 
-    internal val newTabButton = JButton("New tab").apply {
-        name = "review-hub-new-tab"
-        toolTipText = vocabulary.newTabTooltip
-        addActionListener { newTab() }
-    }
+    internal val newTabButton =
+        JButton("New tab").apply {
+            name = "review-hub-new-tab"
+            toolTipText = vocabulary.newTabTooltip
+            addActionListener { newTab() }
+        }
 
-    private val overviewText = JBTextArea().apply {
-        name = "review-hub-summary-text"
-        isEditable = false; lineWrap = true; wrapStyleWord = true
-        isOpaque = false; border = JBUI.Borders.empty(2, 0); font = JBFont.label()
-    }
+    private val overviewText =
+        JBTextArea().apply {
+            name = "review-hub-summary-text"
+            isEditable = false
+            lineWrap = true
+            wrapStyleWord = true
+            isOpaque = false
+            border = JBUI.Borders.empty(2, 0)
+            font = JBFont.label()
+        }
 
     /** The selected tab's summary of the whole source, beside the New tab button; hidden until there is one. */
-    internal val overview = JBScrollPane(overviewText).apply {
-        name = "review-hub-summary"
-        border = null; isOpaque = false; viewport.isOpaque = false
-        horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
-        preferredSize = JBUI.size(100, 72)
-        isVisible = false
-    }
+    internal val overview =
+        JBScrollPane(overviewText).apply {
+            name = "review-hub-summary"
+            border = null
+            isOpaque = false
+            viewport.isOpaque = false
+            horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
+            preferredSize = JBUI.size(100, 72)
+            isVisible = false
+        }
 
     /** Shows [text], the selected tab's ready summary of the whole source; null or blank hides it. */
     fun showOverview(text: String?) {
@@ -71,29 +80,47 @@ internal class ReviewHubScreen(
     }
 
     /** The page shown in the editor; internal for tests. */
-    internal val page: JComponent = JPanel(BorderLayout()).apply {
-        border = JBUI.Borders.empty(20, 28)
-        add(JPanel(VerticalLayout(JBUI.scale(10))).apply {
-            border = JBUI.Borders.emptyBottom(12)
-            add(JLabel(vocabulary.hubHeading).apply { font = JBFont.label().asBold().biggerOn(4f) })
-            add(JBTextArea(vocabulary.hubHint).apply {
-                isEditable = false; isFocusable = false; lineWrap = true; wrapStyleWord = true
-                isOpaque = false; border = null; font = JBFont.label(); foreground = UIUtil.getContextHelpForeground()
-            })
-            add(JPanel(BorderLayout(JBUI.scale(12), 0)).apply {
-                add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply { add(newTabButton) }, BorderLayout.WEST)
-                add(overview, BorderLayout.CENTER)
-            })
-        }, BorderLayout.NORTH)
-        add(tabsHost, BorderLayout.CENTER)
-    }
+    internal val page: JComponent =
+        JPanel(BorderLayout()).apply {
+            border = JBUI.Borders.empty(20, 28)
+            add(
+                JPanel(VerticalLayout(JBUI.scale(10))).apply {
+                    border = JBUI.Borders.emptyBottom(12)
+                    add(JLabel(vocabulary.hubHeading).apply { font = JBFont.label().asBold().biggerOn(4f) })
+                    add(
+                        JBTextArea(vocabulary.hubHint).apply {
+                            isEditable = false
+                            isFocusable = false
+                            lineWrap = true
+                            wrapStyleWord = true
+                            isOpaque = false
+                            border = null
+                            font = JBFont.label()
+                            foreground = UIUtil.getContextHelpForeground()
+                        },
+                    )
+                    add(
+                        JPanel(BorderLayout(JBUI.scale(12), 0)).apply {
+                            add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply { add(newTabButton) }, BorderLayout.WEST)
+                            add(overview, BorderLayout.CENTER)
+                        },
+                    )
+                },
+                BorderLayout.NORTH,
+            )
+            add(tabsHost, BorderLayout.CENTER)
+        }
 
-    val file = ReviewCanvasFile(object : ReviewCanvasOwner {
-        override val canvas: JComponent get() = page
-        override val isDisposed: Boolean get() = disposed
-        override val canvasTitle: String = vocabulary.canvasTitle
-        override fun canvasSelected() = Unit
-    }).apply { renameReview("Views") }
+    val file =
+        ReviewCanvasFile(
+            object : ReviewCanvasOwner {
+                override val canvas: JComponent get() = page
+                override val isDisposed: Boolean get() = disposed
+                override val canvasTitle: String = vocabulary.canvasTitle
+
+                override fun canvasSelected() = Unit
+            },
+        ).apply { renameReview("Views") }
 
     /** Puts the review tabs strip, [tabs], on the page; it has one parent, so the panel hands it over once. */
     fun showTabs(tabs: JComponent) {

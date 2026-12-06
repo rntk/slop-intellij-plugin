@@ -30,36 +30,38 @@ class DeepTopicsTest {
 
     @Test
     fun `container classes decompose into member functions while properties and variables are skipped and leaf types stay single units`() {
-        val outline = SourceOutline(
-            listOf(
-                decl(
-                    RadarSymbolKind.CLASS,
-                    "UserService",
-                    10..50,
-                    children = listOf(
-                        decl(RadarSymbolKind.PROPERTY, "repo", 11..11),
-                        decl(RadarSymbolKind.CONSTANT, "MAX_USERS", 12..12),
-                        decl(RadarSymbolKind.VARIABLE, "cache", 13..13),
-                        decl(RadarSymbolKind.FUNCTION, "findUser", 15..25),
-                        decl(
-                            RadarSymbolKind.CLASS,
-                            "Helper",
-                            30..45,
-                            children = listOf(decl(RadarSymbolKind.FUNCTION, "normalize", 32..40)),
-                        ),
+        val outline =
+            SourceOutline(
+                listOf(
+                    decl(
+                        RadarSymbolKind.CLASS,
+                        "UserService",
+                        10..50,
+                        children =
+                            listOf(
+                                decl(RadarSymbolKind.PROPERTY, "repo", 11..11),
+                                decl(RadarSymbolKind.CONSTANT, "MAX_USERS", 12..12),
+                                decl(RadarSymbolKind.VARIABLE, "cache", 13..13),
+                                decl(RadarSymbolKind.FUNCTION, "findUser", 15..25),
+                                decl(
+                                    RadarSymbolKind.CLASS,
+                                    "Helper",
+                                    30..45,
+                                    children = listOf(decl(RadarSymbolKind.FUNCTION, "normalize", 32..40)),
+                                ),
+                            ),
                     ),
+                    decl(
+                        RadarSymbolKind.CLASS,
+                        "PropsOnlyConfig",
+                        51..54,
+                        children = listOf(decl(RadarSymbolKind.PROPERTY, "timeout", 52..52)),
+                    ),
+                    decl(RadarSymbolKind.STRUCT, "UserDto", 55..60),
+                    decl(RadarSymbolKind.FUNCTION, "topHelper", 65..75),
+                    decl(RadarSymbolKind.VARIABLE, "topVar", 76..76),
                 ),
-                decl(
-                    RadarSymbolKind.CLASS,
-                    "PropsOnlyConfig",
-                    51..54,
-                    children = listOf(decl(RadarSymbolKind.PROPERTY, "timeout", 52..52)),
-                ),
-                decl(RadarSymbolKind.STRUCT, "UserDto", 55..60),
-                decl(RadarSymbolKind.FUNCTION, "topHelper", 65..75),
-                decl(RadarSymbolKind.VARIABLE, "topVar", 76..76),
-            ),
-        )
+            )
 
         val units = extractDeepTopicUnitsFromOutline("src/UserService.kt", "/p/src/UserService.kt", sampleText, outline)
         assertEquals(
@@ -80,40 +82,57 @@ class DeepTopicsTest {
 
     @Test
     fun `target symbol filtering extracts only members of picked class or leaf symbol`() {
-        val outline = SourceOutline(
-            listOf(
-                decl(
-                    RadarSymbolKind.CLASS,
-                    "UserService",
-                    10..50,
-                    children = listOf(
-                        decl(RadarSymbolKind.FUNCTION, "findUser", 15..25),
-                        decl(RadarSymbolKind.FUNCTION, "saveUser", 28..45),
+        val outline =
+            SourceOutline(
+                listOf(
+                    decl(
+                        RadarSymbolKind.CLASS,
+                        "UserService",
+                        10..50,
+                        children =
+                            listOf(
+                                decl(RadarSymbolKind.FUNCTION, "findUser", 15..25),
+                                decl(RadarSymbolKind.FUNCTION, "saveUser", 28..45),
+                            ),
                     ),
+                    decl(RadarSymbolKind.FUNCTION, "unrelated", 55..70),
                 ),
-                decl(RadarSymbolKind.FUNCTION, "unrelated", 55..70),
-            ),
-        )
+            )
 
-        val classUnits = extractDeepTopicUnitsFromOutline(
-            "src/UserService.kt", "/p/src/UserService.kt", sampleText, outline,
-            targetLines = 10..50, targetName = "UserService",
-        )
+        val classUnits =
+            extractDeepTopicUnitsFromOutline(
+                "src/UserService.kt",
+                "/p/src/UserService.kt",
+                sampleText,
+                outline,
+                targetLines = 10..50,
+                targetName = "UserService",
+            )
         assertEquals(
             listOf("UserService.findUser", "UserService.saveUser"),
             classUnits.map { it.qualifiedName },
         )
 
-        val leafUnits = extractDeepTopicUnitsFromOutline(
-            "src/UserService.kt", "/p/src/UserService.kt", sampleText, outline,
-            targetLines = 55..70, targetName = "unrelated",
-        )
+        val leafUnits =
+            extractDeepTopicUnitsFromOutline(
+                "src/UserService.kt",
+                "/p/src/UserService.kt",
+                sampleText,
+                outline,
+                targetLines = 55..70,
+                targetName = "unrelated",
+            )
         assertEquals(listOf("unrelated"), leafUnits.map { it.qualifiedName })
 
-        val fallbackUnits = extractDeepTopicUnitsFromOutline(
-            "src/UserService.kt", "/p/src/UserService.kt", sampleText, outline,
-            targetLines = 72..76, targetName = "CustomBlock",
-        )
+        val fallbackUnits =
+            extractDeepTopicUnitsFromOutline(
+                "src/UserService.kt",
+                "/p/src/UserService.kt",
+                sampleText,
+                outline,
+                targetLines = 72..76,
+                targetName = "CustomBlock",
+            )
         assertEquals(1, fallbackUnits.size)
         assertEquals("CustomBlock", fallbackUnits.single().qualifiedName)
         assertEquals(72..76, fallbackUnits.single().lines)
@@ -121,18 +140,23 @@ class DeepTopicsTest {
 
     @Test
     fun `empty outline falls back to single file unit and disambiguates duplicates`() {
-        val fileFallback = extractDeepTopicUnitsFromOutline(
-            "README.md", "/p/README.md", "hello\nworld", outline = SourceOutline.EMPTY,
-        )
+        val fileFallback =
+            extractDeepTopicUnitsFromOutline(
+                "README.md",
+                "/p/README.md",
+                "hello\nworld",
+                outline = SourceOutline.EMPTY,
+            )
         assertEquals(listOf("README.md"), fileFallback.map { it.path })
         assertNull(fileFallback.single().symbolKind)
 
-        val duplicateOutline = SourceOutline(
-            listOf(
-                decl(RadarSymbolKind.FUNCTION, "init", 10..12),
-                decl(RadarSymbolKind.FUNCTION, "init", 10..12),
-            ),
-        )
+        val duplicateOutline =
+            SourceOutline(
+                listOf(
+                    decl(RadarSymbolKind.FUNCTION, "init", 10..12),
+                    decl(RadarSymbolKind.FUNCTION, "init", 10..12),
+                ),
+            )
         val duplicates = extractDeepTopicUnitsFromOutline("src/A.kt", "/p/src/A.kt", sampleText, duplicateOutline)
         assertEquals(listOf("src/A.kt#init:10", "src/A.kt#init:10 #2"), duplicates.map { it.path })
     }
@@ -157,10 +181,13 @@ class DeepTopicsTest {
         assertTrue(head.lines().first().endsWith("1 | line 1"))
 
         val hugeText = (1..400).joinToString("\n") { "val x$it = \"${"a".repeat(40)}\"" }
-        val hugeUnit = extractDeepTopicUnitsFromOutline(
-            "src/Huge.kt", "/p/src/Huge.kt", hugeText,
-            SourceOutline(listOf(decl(RadarSymbolKind.FUNCTION, "huge", 1..400))),
-        ).single()
+        val hugeUnit =
+            extractDeepTopicUnitsFromOutline(
+                "src/Huge.kt",
+                "/p/src/Huge.kt",
+                hugeText,
+                SourceOutline(listOf(decl(RadarSymbolKind.FUNCTION, "huge", 1..400))),
+            ).single()
         val cutEvidence = deepTopicEvidence(hugeUnit, offerTools = false)
         assertTrue(cutEvidence.cut)
         assertTrue((cutEvidence.fields["code_cut_at_line"] as Int) > 1)
@@ -169,9 +196,13 @@ class DeepTopicsTest {
     @Test
     fun `file head is bounded when a line before the symbol is long`() {
         val text = "val data = \"${"x".repeat(50_000)}\"\n" + (2..40).joinToString("\n") { "line $it" }
-        val unit = extractDeepTopicUnitsFromOutline(
-            "src/D.kt", "/p/src/D.kt", text, SourceOutline(listOf(decl(RadarSymbolKind.FUNCTION, "f", 35..36))),
-        ).single()
+        val unit =
+            extractDeepTopicUnitsFromOutline(
+                "src/D.kt",
+                "/p/src/D.kt",
+                text,
+                SourceOutline(listOf(decl(RadarSymbolKind.FUNCTION, "f", 35..36))),
+            ).single()
         val evidence = deepTopicEvidence(unit, offerTools = false)
         val head = evidence.fields["file_head"] as String
         assertTrue(head.length <= DEEP_TOPIC_HEAD_MAX_CHARS)
@@ -181,52 +212,63 @@ class DeepTopicsTest {
     }
 
     @Test
-    fun `generator classifies symbols with tools and retains unchanged labels`() = runBlockingWithTimeout {
-        val outline = SourceOutline(listOf(decl(RadarSymbolKind.FUNCTION, "loadConfig", 10..15)))
-        val units = extractDeepTopicUnitsFromOutline("src/Cfg.kt", "/p/src/Cfg.kt", sampleText, outline)
-        var topics = ReviewTopics(units)
-        val reasons = HashMap<String, String>()
-        val reads = mutableListOf<String>()
-        val reader = object : ChatTool {
-            override val definition = LlmTool("read_file", "Read", JsonParser.parseString("""{"type":"object"}""").asJsonObject)
-            override suspend fun call(arguments: JsonObject): String {
-                reads += arguments["path"].asString
-                return "object Defaults"
-            }
+    fun `generator classifies symbols with tools and retains unchanged labels`() =
+        runBlockingWithTimeout {
+            val outline = SourceOutline(listOf(decl(RadarSymbolKind.FUNCTION, "loadConfig", 10..15)))
+            val units = extractDeepTopicUnitsFromOutline("src/Cfg.kt", "/p/src/Cfg.kt", sampleText, outline)
+            var topics = ReviewTopics(units)
+            val reasons = HashMap<String, String>()
+            val reads = mutableListOf<String>()
+            val reader =
+                object : ChatTool {
+                    override val definition = LlmTool("read_file", "Read", JsonParser.parseString("""{"type":"object"}""").asJsonObject)
+
+                    override suspend fun call(arguments: JsonObject): String {
+                        reads += arguments["path"].asString
+                        return "object Defaults"
+                    }
+                }
+            var calls = 0
+            val advertised = mutableListOf<List<String>>()
+            val run =
+                deepTopicGenerator({ request ->
+                    calls++
+                    advertised += request.tools.map { it.name }
+
+                    fun call(
+                        name: String,
+                        args: String,
+                    ) = Completion("", toolCalls = listOf(LlmToolCall("call-$calls", name, JsonParser.parseString(args).asJsonObject)))
+                    when {
+                        "read_file" !in request.tools.map { it.name } -> call("search_tools", """{"query":"read_file"}""")
+                        reads.isEmpty() -> call("read_file", """{"path":"src/Defaults.kt"}""")
+                        else ->
+                            Completion(
+                                """{"topic":"Configuration > Loading > Defaults","reason":"Loads default configuration values."}""",
+                            )
+                    }
+                }, listOf(reader)).run(
+                    topics,
+                    focus = "",
+                    save = { path, topic -> topics.assign(path, topic).also { topics = it } },
+                    onAnswer = { path, answer -> deepTopicReason(answer)?.let { reasons[path] = it } },
+                )
+
+            assertEquals(3, calls)
+            assertEquals("project tools load on demand", listOf("search_tools"), advertised.first())
+            assertEquals(listOf("src/Defaults.kt"), reads)
+            assertEquals("Configuration > Loading > Defaults", run.topics.labels[units.single().path])
+            assertEquals("Loads default configuration values.", reasons[units.single().path])
+
+            val summaryTree = deepTopicReasons(units, reasons)
+            val fileNode = summaryTree.tree.nodes.first { it.path == units.single().path }
+            assertEquals("Loads default configuration values.", summaryTree.text(fileNode.id))
+
+            val retained =
+                deepTopicsFor(
+                    extractDeepTopicUnitsFromOutline("src/Cfg.kt", "/p/src/Cfg.kt", sampleText, outline),
+                    run.topics,
+                )
+            assertEquals(run.topics.labels, retained.labels)
         }
-        var calls = 0
-        val advertised = mutableListOf<List<String>>()
-        val run = deepTopicGenerator({ request ->
-            calls++
-            advertised += request.tools.map { it.name }
-            fun call(name: String, args: String) =
-                Completion("", toolCalls = listOf(LlmToolCall("call-$calls", name, JsonParser.parseString(args).asJsonObject)))
-            when {
-                "read_file" !in request.tools.map { it.name } -> call("search_tools", """{"query":"read_file"}""")
-                reads.isEmpty() -> call("read_file", """{"path":"src/Defaults.kt"}""")
-                else -> Completion("""{"topic":"Configuration > Loading > Defaults","reason":"Loads default configuration values."}""")
-            }
-        }, listOf(reader)).run(
-            topics,
-            focus = "",
-            save = { path, topic -> topics.assign(path, topic).also { topics = it } },
-            onAnswer = { path, answer -> deepTopicReason(answer)?.let { reasons[path] = it } },
-        )
-
-        assertEquals(3, calls)
-        assertEquals("project tools load on demand", listOf("search_tools"), advertised.first())
-        assertEquals(listOf("src/Defaults.kt"), reads)
-        assertEquals("Configuration > Loading > Defaults", run.topics.labels[units.single().path])
-        assertEquals("Loads default configuration values.", reasons[units.single().path])
-
-        val summaryTree = deepTopicReasons(units, reasons)
-        val fileNode = summaryTree.tree.nodes.first { it.path == units.single().path }
-        assertEquals("Loads default configuration values.", summaryTree.text(fileNode.id))
-
-        val retained = deepTopicsFor(
-            extractDeepTopicUnitsFromOutline("src/Cfg.kt", "/p/src/Cfg.kt", sampleText, outline),
-            run.topics,
-        )
-        assertEquals(run.topics.labels, retained.labels)
-    }
 }

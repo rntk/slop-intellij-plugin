@@ -20,6 +20,7 @@ class SummaryReadingProjectionTest {
         val paths = List(2 * pageSize) { "pkg/f${it.toString().padStart(5, '0')}.kt" }
         val summaries = summaries(paths)
         val state = ChangeSummariesViewState()
+
         fun page() = requireNotNull(SummaryReadingProjection(summaries, state).hierarchy().root)
 
         assertEquals(paths.take(pageSize - 1), page().children.map { it.node.path })
@@ -52,7 +53,12 @@ class SummaryReadingProjectionTest {
         assertEquals(HIERARCHY_PAGE_ROWS + 1, open.revealedIndex)
         val folder = requireNotNull(open.root).children.first()
         assertFalse(folder.folded)
-        assertEquals(state.reveal, folder.children.last().node.identity)
+        assertEquals(
+            state.reveal,
+            folder.children
+                .last()
+                .node.identity,
+        )
         assertEquals(0, folder.remainingChildren)
     }
 
@@ -65,9 +71,22 @@ class SummaryReadingProjectionTest {
         val folder = root.children.single()
         assertEquals("project", summaries.tree.rootDirectoryPrefix)
         assertEquals("directory:project/deep/storage", folder.node.identity)
-        assertEquals("file:project/deep/storage/target.kt", folder.children.single().node.identity)
-        assertEquals(listOf(root.node.identity, folder.node.identity, folder.children.single().node.identity),
-            projection.document().rail.map { it.node.identity })
+        assertEquals(
+            "file:project/deep/storage/target.kt",
+            folder.children
+                .single()
+                .node.identity,
+        )
+        assertEquals(
+            listOf(
+                root.node.identity,
+                folder.node.identity,
+                folder.children
+                    .single()
+                    .node.identity,
+            ),
+            projection.document().rail.map { it.node.identity },
+        )
         assertTrue(projection.document().rail.all { it.files == 0..0 })
     }
 
@@ -77,22 +96,31 @@ class SummaryReadingProjectionTest {
         val unviewedMatch = "project/src/target-open.kt"
         val unviewedNonMatch = "project/src/notes.kt"
         val summaries = summaries(listOf(reviewedMatch, unviewedMatch, unviewedNonMatch))
-        val reviewed = ReviewedFiles().apply {
-            restore(summaries.tree.fileNodes.map { requireNotNull(it.file) })
-            set(listOf(reviewedMatch), true)
-        }
-        val state = ChangeSummariesViewState(reviewed).apply {
-            showOnlyUnviewed = true
-            fuzzy = "target"
-        }
+        val reviewed =
+            ReviewedFiles().apply {
+                restore(summaries.tree.fileNodes.map { requireNotNull(it.file) })
+                set(listOf(reviewedMatch), true)
+            }
+        val state =
+            ChangeSummariesViewState(reviewed).apply {
+                showOnlyUnviewed = true
+                fuzzy = "target"
+            }
         val filtered = SummaryReadingProjection(summaries, state)
         val root = requireNotNull(filtered.hierarchy().root)
         val folder = root.children.single()
         assertEquals("directory:project/src", folder.node.identity)
-        assertEquals(unviewedMatch, folder.children.single().node.path)
+        assertEquals(
+            unviewedMatch,
+            folder.children
+                .single()
+                .node.path,
+        )
         assertEquals(listOf(unviewedMatch), filtered.fileNodes.map { it.path })
-        assertEquals(listOf(root.node.identity, folder.node.identity, "file:$unviewedMatch"),
-            filtered.document().rail.map { it.node.identity })
+        assertEquals(
+            listOf(root.node.identity, folder.node.identity, "file:$unviewedMatch"),
+            filtered.document().rail.map { it.node.identity },
+        )
 
         reviewed.set(listOf(unviewedMatch), true)
         val emptySearch = SummaryReadingProjection(summaries, state)

@@ -1,13 +1,16 @@
 package dev.insight.review.wall
 
-/**
+/*
  * Which of a wall's files are loaded onto it, and which blocks it shows, as plain functions of the wall's content and its previous
  * state, so [WallView.show] only applies the result to its views.
  */
 
 /** The paths a wall lists from [allPaths]: all of them, or only the unviewed ones when [onlyUnviewed]. */
-internal fun wallListedPaths(allPaths: List<String>, onlyUnviewed: Boolean, isViewed: (String) -> Boolean): List<String> =
-    if (onlyUnviewed) allPaths.filterNot(isViewed) else allPaths
+internal fun wallListedPaths(
+    allPaths: List<String>,
+    onlyUnviewed: Boolean,
+    isViewed: (String) -> Boolean,
+): List<String> = if (onlyUnviewed) allPaths.filterNot(isViewed) else allPaths
 
 /**
  * The paths loaded after a wall that listed [previousAll], had [loaded] loaded and [shownCount] blocks shown, receives [incoming].
@@ -50,8 +53,11 @@ internal fun wallShownBlocks(
         val raw = content.blockFor?.invoke(path) ?: byPath[path] ?: return@mapNotNull null
         if (path in expandedLinePaths && raw.loadMore != null) {
             val cached = expansions[path]
-            if (cached != null && cached.first == raw) cached.second
-            else wallLoadMoreLines(raw).also { expansions[path] = raw to it }
+            if (cached != null && cached.first == raw) {
+                cached.second
+            } else {
+                wallLoadMoreLines(raw).also { expansions[path] = raw to it }
+            }
         } else {
             raw
         }

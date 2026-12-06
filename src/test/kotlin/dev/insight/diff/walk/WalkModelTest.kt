@@ -38,7 +38,10 @@ class WalkModelTest {
     }
 
     @Test fun `trailing notes stay with the last hunk and added files keep their status`() {
-        val hunk = walkHunks(reviewFile("src/N.kt", "@@ -0,0 +1,2 @@\n+a\n+b\n[After: no newline at end of file]\n", status = "added")).single()
+        val hunk =
+            walkHunks(
+                reviewFile("src/N.kt", "@@ -0,0 +1,2 @@\n+a\n+b\n[After: no newline at end of file]\n", status = "added"),
+            ).single()
         assertTrue(hunk.patch.endsWith("[After: no newline at end of file]\n"))
         assertEquals(2, hunk.added)
         assertEquals("added", hunk.fileStatus)
@@ -47,23 +50,44 @@ class WalkModelTest {
     }
 
     @Test fun `every file of a snapshot yields hunks in order`() {
-        assertEquals(listOf("src/User.kt#1", "src/User.kt#2", "src/A.kt#1", "src/B.kt#1", "src/test/UserTest.kt#1",
-            "images/logo.png#1", "src/New.kt#1"), RenameFixture.hunkIds)
+        assertEquals(
+            listOf(
+                "src/User.kt#1",
+                "src/User.kt#2",
+                "src/A.kt#1",
+                "src/B.kt#1",
+                "src/test/UserTest.kt#1",
+                "images/logo.png#1",
+                "src/New.kt#1",
+            ),
+            RenameFixture.hunkIds,
+        )
     }
 
     @Test fun `links group by relation and direction with labels`() {
         val hunks = walkHunks(RenameFixture.files)
-        val walk = Walkthrough(hunks, links = listOf(
-            WalkLink("src/User.kt#1", "src/A.kt#1", WalkRelation.CAUSES, "calls fetchUser"),
-            WalkLink("src/User.kt#1", "src/B.kt#1", WalkRelation.CAUSES, "calls fetchUser", confidence = 0.2),
-            WalkLink("src/A.kt#1", "src/B.kt#1", WalkRelation.SAME_EDIT, "same rename"),
-            WalkLink("src/User.kt#1", "src/test/UserTest.kt#1", WalkRelation.TESTS, "tests fetchUser"),
-        ))
+        val walk =
+            Walkthrough(
+                hunks,
+                links =
+                    listOf(
+                        WalkLink("src/User.kt#1", "src/A.kt#1", WalkRelation.CAUSES, "calls fetchUser"),
+                        WalkLink("src/User.kt#1", "src/B.kt#1", WalkRelation.CAUSES, "calls fetchUser", confidence = 0.2),
+                        WalkLink("src/A.kt#1", "src/B.kt#1", WalkRelation.SAME_EDIT, "same rename"),
+                        WalkLink("src/User.kt#1", "src/test/UserTest.kt#1", WalkRelation.TESTS, "tests fetchUser"),
+                    ),
+            )
         val ofRoot = walk.linksOf("src/User.kt#1")
         assertEquals(listOf("leads to", "tested by"), ofRoot.map { it.label })
         assertEquals(listOf("src/A.kt#1", "src/B.kt#1"), ofRoot.first().hunkIds)
         val ofA = walk.linksOf("src/A.kt#1")
-        assertEquals(listOf("caused by" to LinkDirection.INCOMING, "same edit as" to LinkDirection.SYMMETRIC), ofA.map { it.label to it.direction })
+        assertEquals(
+            listOf("caused by" to LinkDirection.INCOMING, "same edit as" to LinkDirection.SYMMETRIC),
+            ofA.map {
+                it.label to
+                    it.direction
+            },
+        )
         assertEquals(listOf("tests"), walk.linksOf("src/test/UserTest.kt#1").map { it.label })
         assertEquals(listOf("src/A.kt#1", "src/test/UserTest.kt#1"), walk.neighbors("src/User.kt#1", includeWeak = false))
         assertTrue(walk.links[1].weak)
@@ -73,8 +97,14 @@ class WalkModelTest {
     @Test fun `ensureEveryHunkShown lists missing hunks in an unlinked step by path`() {
         val hunks = walkHunks(RenameFixture.files)
         val step = WalkStep("S1", "Rename", "x", "src/User.kt#1", listOf("src/User.kt#1", "src/A.kt#1"))
-        val walk = Walkthrough(hunks, listOf(step), status = hunks.associate { it.id to HunkStatus.PENDING } +
-            mapOf("src/User.kt#1" to HunkStatus.LINKED, "src/A.kt#1" to HunkStatus.COVERED))
+        val walk =
+            Walkthrough(
+                hunks,
+                listOf(step),
+                status =
+                    hunks.associate { it.id to HunkStatus.PENDING } +
+                        mapOf("src/User.kt#1" to HunkStatus.LINKED, "src/A.kt#1" to HunkStatus.COVERED),
+            )
         assertEquals(5, walk.missingHunks().size)
         val shown = walk.ensureEveryHunkShown()
         assertTrue(shown.missingHunks().isEmpty())
@@ -93,8 +123,19 @@ class WalkModelTest {
 
     @Test fun `unlinked walkthrough shows every hunk without a model`() {
         val walk = Walkthrough.unlinked(RenameFixture.files)
-        assertEquals(RenameFixture.hunkIds.toSet(), walk.steps.single().hunks.toSet())
+        assertEquals(
+            RenameFixture.hunkIds.toSet(),
+            walk.steps
+                .single()
+                .hunks
+                .toSet(),
+        )
         assertTrue(walk.status.values.all { it == HunkStatus.UNLINKED })
-        assertTrue(Walkthrough.pending(walkHunks(RenameFixture.files)).status.values.all { it == HunkStatus.PENDING })
+        assertTrue(
+            Walkthrough
+                .pending(walkHunks(RenameFixture.files))
+                .status.values
+                .all { it == HunkStatus.PENDING },
+        )
     }
 }

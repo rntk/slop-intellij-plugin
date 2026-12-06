@@ -2,9 +2,9 @@ package dev.insight.callgraph
 
 import com.intellij.diff.comparison.ComparisonManager
 import com.intellij.diff.comparison.ComparisonPolicy
-import com.intellij.openapi.application.readAction
 import com.intellij.openapi.application.ReadConstraint
 import com.intellij.openapi.application.constrainedReadAction
+import com.intellij.openapi.application.readAction
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
@@ -41,13 +41,20 @@ import kotlin.coroutines.resume
  */
 interface DiffBaseProvider {
     /** The changes against [ref], or null when this provider does not manage the project. Throws [VcsException] for an unknown ref. */
-    suspend fun changes(project: Project, ref: String): Collection<Change>?
+    suspend fun changes(
+        project: Project,
+        ref: String,
+    ): Collection<Change>?
 
     /**
      * Tracked files of [project] that differ from [ref] only in an unsaved editor, so they are missing from the
      * disk based changes. [listedPaths] are the files those changes already cover. Runs off the EDT.
      */
-    suspend fun unsavedChanges(project: Project, ref: String, listedPaths: Set<String>): Collection<Change> = emptyList()
+    suspend fun unsavedChanges(
+        project: Project,
+        ref: String,
+        listedPaths: Set<String>,
+    ): Collection<Change> = emptyList()
 
     companion object {
         val EP_NAME = ExtensionPointName.create<DiffBaseProvider>("dev.insight.diffBaseProvider")
@@ -60,30 +67,41 @@ interface DiffBaseProvider {
  * @property maxHops caller and callee hops kept around changed symbols; null for unlimited.
  * @property contextLines lines around each change that also count as changed, like git's default unified context.
  */
-data class DiffRequest(val base: String? = null, val maxHops: Int? = null, val contextLines: Int = 3)
+data class DiffRequest(
+    val base: String? = null,
+    val maxHops: Int? = null,
+    val contextLines: Int = 3,
+)
 
 /**
  * Maps VCS changes onto the application graph, like the Python reference flow (`slop-code-graph/diff.py`) but with
  * the IDE's change list and line comparison instead of parsing `git diff` output.
  */
 @Service(Service.Level.PROJECT)
-class DiffService(private val project: Project, val scope: CoroutineScope) {
-
-    suspend fun compute(built: CallGraphResult, request: DiffRequest = DiffRequest()): DiffResult =
+class DiffService(
+    private val project: Project,
+    val scope: CoroutineScope,
+) {
+    suspend fun compute(
+        built: CallGraphResult,
+        request: DiffRequest = DiffRequest(),
+    ): DiffResult =
         withBackgroundProgress(project, "Mapping changes onto the application graph") {
             val base = request.base?.trim()?.takeIf { it.isNotEmpty() }
             val changes = changes(base)
-            val files = withContext(Dispatchers.IO) {
-                changes.mapNotNull { change ->
-                    coroutineContext.ensureActive()
-                    fileDiff(change, request.contextLines)
+            val files =
+                withContext(Dispatchers.IO) {
+                    changes.mapNotNull { change ->
+                        coroutineContext.ensureActive()
+                        fileDiff(change, request.contextLines)
+                    }
                 }
-            }
             withContext(Dispatchers.Default) {
                 val paths = files.filter { it.status != FileDiff.Status.DELETED }.mapTo(hashSetOf()) { it.path }
-                val ranges = constrainedReadAction(ReadConstraint.inSmartMode(project), ReadConstraint.withDocumentsCommitted(project)) {
-                    nodeLineRanges(project, built, paths)
-                }
+                val ranges =
+                    constrainedReadAction(ReadConstraint.inSmartMode(project), ReadConstraint.withDocumentsCommitted(project)) {
+                        nodeLineRanges(project, built, paths)
+                    }
                 val tree = built.graph.hierarchy()
                 val changed = keepInnermost(mapChangesToNodes(files, ranges), tree.parent)
                 val neighborhood = pruneToChangedNeighborhood(liftCalls(built.graph), changed, request.maxHops, request.maxHops)
@@ -96,9 +114,10 @@ class DiffService(private val project: Project, val scope: CoroutineScope) {
             val listed = awaitChangeListUpdate().allChanges.toList()
             val paths = listed.mapNotNullTo(hashSetOf()) { (it.afterRevision ?: it.beforeRevision)?.file?.path }
             // The change list sees disk content, so tracked files edited only in an open editor are added.
-            val unsaved = withContext(Dispatchers.IO) {
-                DiffBaseProvider.EP_NAME.extensionList.flatMap { it.unsavedChanges(project, "HEAD", paths) }
-            }
+            val unsaved =
+                withContext(Dispatchers.IO) {
+                    DiffBaseProvider.EP_NAME.extensionList.flatMap { it.unsavedChanges(project, "HEAD", paths) }
+                }
             return listed + unsaved
         }
         val providers = DiffBaseProvider.EP_NAME.extensionList
@@ -118,7 +137,10 @@ class DiffService(private val project: Project, val scope: CoroutineScope) {
     }
 
     /** Null when the change has no file on either side. Reads revision content, so call it off the EDT and outside a read action. */
-    private suspend fun fileDiff(change: Change, contextLines: Int): FileDiff? {
+    private suspend fun fileDiff(
+        change: Change,
+        contextLines: Int,
+    ): FileDiff? {
         val before = change.beforeRevision
         val after = change.afterRevision
         return when {
@@ -126,8 +148,11 @@ class DiffService(private val project: Project, val scope: CoroutineScope) {
             after == null -> null
             before == null -> {
                 val text = currentText(after)
-                if (text == null) FileDiff(after.file.path, null, FileDiff.Status.ADDED, 0, 0, emptyList())
-                else addedFileDiff(after.file.path, lineCount(text))
+                if (text == null) {
+                    FileDiff(after.file.path, null, FileDiff.Status.ADDED, 0, 0, emptyList())
+                } else {
+                    addedFileDiff(after.file.path, lineCount(text))
+                }
             }
             else -> {
                 val oldText = text(before)
@@ -135,8 +160,23 @@ class DiffService(private val project: Project, val scope: CoroutineScope) {
                 val oldPath = before.file.path.takeIf { it != after.file.path }
                 if (oldText == null || newText == null) {
                     // Binary or unreadable: listed without lines, so it never maps onto a symbol.
-                    FileDiff(after.file.path, oldPath, if (oldPath != null) FileDiff.Status.RENAMED else FileDiff.Status.MODIFIED, 0, 0, emptyList())
-                } else fileDiffOf(after.file.path, oldPath, lineChanges(oldText, newText), lineCount(newText), contextLines)
+                    FileDiff(
+                        after.file.path,
+                        oldPath,
+                        if (oldPath !=
+                            null
+                        ) {
+                            FileDiff.Status.RENAMED
+                        } else {
+                            FileDiff.Status.MODIFIED
+                        },
+                        0,
+                        0,
+                        emptyList(),
+                    )
+                } else {
+                    fileDiffOf(after.file.path, oldPath, lineChanges(oldText, newText), lineCount(newText), contextLines)
+                }
             }
         }
     }
@@ -179,20 +219,29 @@ class DiffService(private val project: Project, val scope: CoroutineScope) {
          * Changed regions between two texts, from the IDE's line comparison. Too large files count as entirely changed.
          * Throws a cancellation exception when the calling coroutine or progress is cancelled during the comparison.
          */
-        fun lineChanges(before: CharSequence, after: CharSequence): List<LineChange> = try {
-            ComparisonManager.getInstance()
-                .compareLines(before, after, ComparisonPolicy.DEFAULT, CallerCancellationIndicator())
-                .map { LineChange(it.startLine1, it.endLine1, it.startLine2, it.endLine2) }
-        } catch (e: Throwable) {
-            if (e is ControlFlowException || e is CancellationException || e is VirtualMachineError) throw e
-            LOG.warn("Line comparison failed; treating the file as entirely changed", e)
-            listOf(LineChange(0, lineCount(before), 0, lineCount(after)))
-        }
+        fun lineChanges(
+            before: CharSequence,
+            after: CharSequence,
+        ): List<LineChange> =
+            try {
+                ComparisonManager
+                    .getInstance()
+                    .compareLines(before, after, ComparisonPolicy.DEFAULT, CallerCancellationIndicator())
+                    .map { LineChange(it.startLine1, it.endLine1, it.startLine2, it.endLine2) }
+            } catch (e: Throwable) {
+                if (e is ControlFlowException || e is CancellationException || e is VirtualMachineError) throw e
+                LOG.warn("Line comparison failed; treating the file as entirely changed", e)
+                listOf(LineChange(0, lineCount(before), 0, lineCount(after)))
+            }
     }
 }
 
 /** Symbols in [paths] with their 1-based inclusive lines. Locals are left out: calls are attributed to their owners. Read action only. */
-internal fun nodeLineRanges(project: Project, built: CallGraphResult, paths: Set<String>): Map<Int, Pair<String, IntRange>> {
+internal fun nodeLineRanges(
+    project: Project,
+    built: CallGraphResult,
+    paths: Set<String>,
+): Map<Int, Pair<String, IntRange>> {
     if (paths.isEmpty()) return emptyMap()
     val documents = PsiDocumentManager.getInstance(project)
     val ranges = HashMap<Int, Pair<String, IntRange>>()
@@ -207,7 +256,10 @@ internal fun nodeLineRanges(project: Project, built: CallGraphResult, paths: Set
         val length = document.textLength
         val start = range.startOffset.coerceIn(0, length)
         val end = (range.endOffset - 1).coerceIn(start, maxOf(length, start))
-        if (length == 0) { ranges[node.id] = path to 1..1; continue }
+        if (length == 0) {
+            ranges[node.id] = path to 1..1
+            continue
+        }
         ranges[node.id] = path to (document.getLineNumber(start) + 1)..(document.getLineNumber(minOf(end, length)) + 1)
     }
     return ranges

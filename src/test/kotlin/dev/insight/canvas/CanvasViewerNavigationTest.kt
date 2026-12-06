@@ -8,9 +8,14 @@ import java.awt.event.MouseWheelEvent
 
 class CanvasViewerNavigationTest : LightJavaCodeInsightFixtureTestCase() {
     private fun viewer(test: (CanvasDiffPane) -> Unit) {
-        val pane = CanvasDiffPane(project, "Example.java", (1..100).map {
-            CanvasDiffRow(CanvasDiffRow.Kind.CONTEXT, "line $it " + "long text ".repeat(40), it, it)
-        }) { forwarded++ }
+        val pane =
+            CanvasDiffPane(
+                project,
+                "Example.java",
+                (1..100).map {
+                    CanvasDiffRow(CanvasDiffRow.Kind.CONTEXT, "line $it " + "long text ".repeat(40), it, it)
+                },
+            ) { forwarded++ }
         try {
             pane.maxHeight = 180
             pane.setSize(300, 200)
@@ -23,41 +28,61 @@ class CanvasViewerNavigationTest : LightJavaCodeInsightFixtureTestCase() {
 
     private var forwarded = 0
 
-    fun testKeysScrollBothAxesAndKeepOwnershipAtEdges() = viewer { pane ->
-        val editor = pane.editor
-        assertEquals(Point(0, 0), scrollCanvasViewer(editor, 50, 50))
-        assertTrue(editor.scrollingModel.visibleArea.x > 0)
-        assertTrue(editor.scrollingModel.visibleArea.y > 0)
-        scrollCanvasViewer(editor, 1, 1, edge = true)
-        val end = editor.scrollingModel.visibleArea.location
-        assertEquals(Point(0, 0), scrollCanvasViewer(editor, 50, 50))
-        assertEquals(end, editor.scrollingModel.visibleArea.location)
-        scrollCanvasViewer(editor, -1, -1, edge = true)
-        assertEquals(Point(0, 0), editor.scrollingModel.visibleArea.location)
-        scrollCanvasViewer(editor, 0, 1, page = true)
-        assertTrue(editor.scrollingModel.visibleArea.y > editor.lineHeight)
-    }
-
-    fun testWheelAlwaysForwardsWithoutScrollingOnHover() = viewer { pane ->
-        val editor = pane.editor
-        fun wheel(modifiers: Int) {
-            val event = MouseWheelEvent(editor.contentComponent, MouseWheelEvent.MOUSE_WHEEL, 0,
-                modifiers, 10, 10, 0, false, MouseWheelEvent.WHEEL_UNIT_SCROLL, 3, 1)
-            editor.contentComponent.mouseWheelListeners.forEach { it.mouseWheelMoved(event) }
-            assertTrue(event.isConsumed)
+    fun testKeysScrollBothAxesAndKeepOwnershipAtEdges() =
+        viewer { pane ->
+            val editor = pane.editor
+            assertEquals(Point(0, 0), scrollCanvasViewer(editor, 50, 50))
+            assertTrue(editor.scrollingModel.visibleArea.x > 0)
+            assertTrue(editor.scrollingModel.visibleArea.y > 0)
+            scrollCanvasViewer(editor, 1, 1, edge = true)
+            val end = editor.scrollingModel.visibleArea.location
+            assertEquals(Point(0, 0), scrollCanvasViewer(editor, 50, 50))
+            assertEquals(end, editor.scrollingModel.visibleArea.location)
+            scrollCanvasViewer(editor, -1, -1, edge = true)
+            assertEquals(Point(0, 0), editor.scrollingModel.visibleArea.location)
+            scrollCanvasViewer(editor, 0, 1, page = true)
+            assertTrue(editor.scrollingModel.visibleArea.y > editor.lineHeight)
         }
-        wheel(0)
-        wheel(InputEvent.SHIFT_DOWN_MASK)
-        wheel(InputEvent.CTRL_DOWN_MASK)
-        wheel(InputEvent.META_DOWN_MASK)
-        assertEquals(4, forwarded)
-        assertEquals(Point(0, 0), editor.scrollingModel.visibleArea.location)
-    }
+
+    fun testWheelAlwaysForwardsWithoutScrollingOnHover() =
+        viewer { pane ->
+            val editor = pane.editor
+
+            fun wheel(modifiers: Int) {
+                val event =
+                    MouseWheelEvent(
+                        editor.contentComponent,
+                        MouseWheelEvent.MOUSE_WHEEL,
+                        0,
+                        modifiers,
+                        10,
+                        10,
+                        0,
+                        false,
+                        MouseWheelEvent.WHEEL_UNIT_SCROLL,
+                        3,
+                        1,
+                    )
+                editor.contentComponent.mouseWheelListeners.forEach { it.mouseWheelMoved(event) }
+                assertTrue(event.isConsumed)
+            }
+            wheel(0)
+            wheel(InputEvent.SHIFT_DOWN_MASK)
+            wheel(InputEvent.CTRL_DOWN_MASK)
+            wheel(InputEvent.META_DOWN_MASK)
+            assertEquals(4, forwarded)
+            assertEquals(Point(0, 0), editor.scrollingModel.visibleArea.location)
+        }
 
     fun testCanScrollCanvasViewerReportsAxes() {
-        val narrow = CanvasDiffPane(project, "Short.java", (1..100).map {
-            CanvasDiffRow(CanvasDiffRow.Kind.CONTEXT, "line $it", it, it)
-        }) {}
+        val narrow =
+            CanvasDiffPane(
+                project,
+                "Short.java",
+                (1..100).map {
+                    CanvasDiffRow(CanvasDiffRow.Kind.CONTEXT, "line $it", it, it)
+                },
+            ) {}
         try {
             narrow.maxHeight = 180
             narrow.setSize(300, 200)
@@ -81,9 +106,10 @@ class CanvasViewerNavigationTest : LightJavaCodeInsightFixtureTestCase() {
         }
     }
 
-    fun testUnboundedVerticalAxisBelongsToCanvas() = viewer { pane ->
-        pane.maxHeight = Int.MAX_VALUE
-        assertEquals(Point(0, 50), scrollCanvasViewer(pane.editor, 0, 50))
-        assertEquals(0, pane.editor.scrollingModel.visibleArea.y)
-    }
+    fun testUnboundedVerticalAxisBelongsToCanvas() =
+        viewer { pane ->
+            pane.maxHeight = Int.MAX_VALUE
+            assertEquals(Point(0, 50), scrollCanvasViewer(pane.editor, 0, 50))
+            assertEquals(0, pane.editor.scrollingModel.visibleArea.y)
+        }
 }

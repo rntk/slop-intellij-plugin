@@ -2,7 +2,6 @@ package dev.insight.review.wall
 
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.editor.colors.EditorColorsManager
-import dev.insight.review.FileSummaries
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
@@ -15,6 +14,7 @@ import dev.insight.diff.DIFFS_WALL_LABELS
 import dev.insight.diff.DiffsWallContent
 import dev.insight.diff.DiffsWallView
 import dev.insight.diff.ReviewFile
+import dev.insight.review.FileSummaries
 import dev.insight.review.ReviewedFiles
 import dev.insight.review.SummaryKind
 import java.awt.Component
@@ -40,21 +40,23 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
 
     fun testProjectWallRehighlightsOnApplicationColorChangesUntilDisposed() {
         var requests = 0
-        val wall = WallView(
-            DIFFS_WALL_LABELS,
-            openLine = { _, _ -> },
-            showAll = {},
-            chats = null,
-            highlighter = WallHighlighter {
-                requests++
-                null
-            },
-            openOnCanvas = null,
-            onContext = null,
-            summarize = null,
-            cardWidthScale = 1.0,
-            links = WallLinkSupport(project),
-        )
+        val wall =
+            WallView(
+                DIFFS_WALL_LABELS,
+                openLine = { _, _ -> },
+                showAll = {},
+                chats = null,
+                highlighter =
+                    WallHighlighter {
+                        requests++
+                        null
+                    },
+                openOnCanvas = null,
+                onContext = null,
+                summarize = null,
+                cardWidthScale = 1.0,
+                links = WallLinkSupport(project),
+            )
         val owner = Disposer.newDisposable(testRootDisposable)
         Disposer.register(owner, wall)
         val block = WallBlock("A.kt", "A.kt", "", listOf(WallLine.source(1, "val a = 1")), 0)
@@ -82,28 +84,37 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
         val scope = WallScope(null, "All files")
         var available = false
         lateinit var wall: CodeWallView
-        wall = CodeWallView(
-            openFile = { _, _ -> },
-            showAllFiles = {},
-            project = project,
-            summaryActions = ContextSummaryActions(
-                available = { path, kind -> available && path == "src/A.kt" && kind == SummaryKind.FILE },
-                generate = { path, kind ->
-                    assertEquals(SummaryKind.FILE, kind)
-                    available = false
-                    requested += path
-                    wall.show(CodeWallContent(scope, files, FileSummaries(pending = setOf(path))))
-                    true
-                },
-            ),
-        )
+        wall =
+            CodeWallView(
+                openFile = { _, _ -> },
+                showAllFiles = {},
+                project = project,
+                summaryActions =
+                    ContextSummaryActions(
+                        available = { path, kind -> available && path == "src/A.kt" && kind == SummaryKind.FILE },
+                        generate = { path, kind ->
+                            assertEquals(SummaryKind.FILE, kind)
+                            available = false
+                            requested += path
+                            wall.show(CodeWallContent(scope, files, FileSummaries(pending = setOf(path))))
+                            true
+                        },
+                    ),
+            )
         try {
             wall.show(CodeWallContent(scope, files))
             val pane = JScrollPane(wall.card)
             pane.setSize(1200, 800)
             relayout(pane)
-            val surface = wall.view.blocks.first().parent as JComponent
-            assertTrue(wall.view.blocks.first().active)
+            val surface =
+                wall.view.blocks
+                    .first()
+                    .parent as JComponent
+            assertTrue(
+                wall.view.blocks
+                    .first()
+                    .active,
+            )
             val toggle = surface.actionMap.get(surface.inputMap.get(KeyStroke.getKeyStroke("S")))!!
             assertFalse(toggle.isEnabled)
             press(surface, "S")
@@ -113,14 +124,26 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
             assertTrue(toggle.isEnabled)
             press(surface, "S")
             assertEquals(listOf("src/A.kt"), requested)
-            assertTrue(wall.view.blocks.first().showsSummary)
+            assertTrue(
+                wall.view.blocks
+                    .first()
+                    .showsSummary,
+            )
             assertTrue(toggle.isEnabled)
 
             wall.show(CodeWallContent(scope, files, FileSummaries(mapOf("src/A.kt" to "Returns 1."))))
-            assertTrue(wall.view.blocks.first().showsSummary)
+            assertTrue(
+                wall.view.blocks
+                    .first()
+                    .showsSummary,
+            )
             press(surface, "S")
             press(surface, "S")
-            assertTrue(wall.view.blocks.first().showsSummary)
+            assertTrue(
+                wall.view.blocks
+                    .first()
+                    .showsSummary,
+            )
             assertEquals(listOf("src/A.kt"), requested)
         } finally {
             Disposer.dispose(wall)
@@ -128,33 +151,55 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
     }
 
     fun testViewedToggleAndUnviewedFilterInCardsAndSkimModes() {
-        fun descendants(root: Container): List<Component> = root.components.flatMap {
-            listOf(it) + ((it as? Container)?.let(::descendants) ?: emptyList())
-        }
+        fun descendants(root: Container): List<Component> =
+            root.components.flatMap {
+                listOf(it) + ((it as? Container)?.let(::descendants) ?: emptyList())
+            }
         myFixture.addFileToProject("src/Extra.kt", "fun extra() = 1\n")
-        val files = listOf("src/A.kt", "src/B.kt", "docs/C.md").map {
-            ReviewFile(it, "/repo/$it", "old\n", "modified", "@@ -1 +1 @@\n-old\n+new\n", "1")
-        }
+        val files =
+            listOf("src/A.kt", "src/B.kt", "docs/C.md").map {
+                ReviewFile(it, "/repo/$it", "old\n", "modified", "@@ -1 +1 @@\n-old\n+new\n", "1")
+            }
         val reviewed = ReviewedFiles().apply { restore(files) }
         val scope = WallScope(null, "All changes")
-        val wall = DiffsWallView(
-            { _, _ -> }, {}, project = project,
-            review = WallReviewSupport(reviewed::isReviewed, { path, value -> reviewed.set(listOf(path), value) }),
-        )
+        val wall =
+            DiffsWallView(
+                { _, _ -> },
+                {},
+                project = project,
+                review = WallReviewSupport(reviewed::isReviewed, { path, value -> reviewed.set(listOf(path), value) }),
+            )
         val plainWall = DiffsWallView({ _, _ -> }, {}, project = project)
         try {
             plainWall.show(DiffsWallContent(scope, files))
-            val plainPane = JScrollPane(plainWall.card).apply { setSize(1200, 800); relayout(this) }
+            val plainPane =
+                JScrollPane(plainWall.card).apply {
+                    setSize(1200, 800)
+                    relayout(this)
+                }
             assertFalse(descendants(plainPane).filterIsInstance<ActionLink>().single { it.name == "diffs-wall-unviewed" }.isVisible)
             assertFalse(descendants(plainPane).filterIsInstance<ActionLink>().single { it.name == "diffs-wall-mark-all-viewed" }.isVisible)
-            assertNull(plainWall.view.blocks.first().viewedToggle)
-            assertTrue(plainWall.view.blocks.first().buildMenu().components.filterIsInstance<JMenuItem>().none {
-                it.text == "Mark Viewed" || it.text == "Mark Unviewed"
-            })
+            assertNull(
+                plainWall.view.blocks
+                    .first()
+                    .viewedToggle,
+            )
+            assertTrue(
+                plainWall.view.blocks.first().buildMenu().components.filterIsInstance<JMenuItem>().none {
+                    it.text == "Mark Viewed" || it.text == "Mark Unviewed"
+                },
+            )
 
             wall.show(DiffsWallContent(scope, files))
-            val pane = JScrollPane(wall.card).apply { setSize(1200, 800); relayout(this) }
-            val surface = wall.view.blocks.first().parent as JComponent
+            val pane =
+                JScrollPane(wall.card).apply {
+                    setSize(1200, 800)
+                    relayout(this)
+                }
+            val surface =
+                wall.view.blocks
+                    .first()
+                    .parent as JComponent
             val unviewedLink = descendants(pane).filterIsInstance<ActionLink>().single { it.name == "diffs-wall-unviewed" }
             val markAllLink = descendants(pane).filterIsInstance<ActionLink>().single { it.name == "diffs-wall-mark-all-viewed" }
             assertTrue(unviewedLink.isVisible)
@@ -164,15 +209,36 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
 
             val first = wall.view.blocks.first()
             val toggle = first.viewedToggle!!
-            first.dispatchEvent(MouseEvent(first, MouseEvent.MOUSE_PRESSED, 0L, InputEvent.BUTTON1_DOWN_MASK,
-                toggle.centerX.toInt(), toggle.centerY.toInt(), 1, false, MouseEvent.BUTTON1))
+            first.dispatchEvent(
+                MouseEvent(
+                    first,
+                    MouseEvent.MOUSE_PRESSED,
+                    0L,
+                    InputEvent.BUTTON1_DOWN_MASK,
+                    toggle.centerX.toInt(),
+                    toggle.centerY.toInt(),
+                    1,
+                    false,
+                    MouseEvent.BUTTON1,
+                ),
+            )
             assertTrue(reviewed.isReviewed("src/A.kt"))
             assertTrue(first.isViewed)
 
             // Menu item toggles viewed state back and forth.
-            first.buildMenu().components.filterIsInstance<JMenuItem>().single { it.text == "Mark Unviewed" }.doClick()
+            first
+                .buildMenu()
+                .components
+                .filterIsInstance<JMenuItem>()
+                .single { it.text == "Mark Unviewed" }
+                .doClick()
             assertFalse(reviewed.isReviewed("src/A.kt"))
-            first.buildMenu().components.filterIsInstance<JMenuItem>().single { it.text == "Mark Viewed" }.doClick()
+            first
+                .buildMenu()
+                .components
+                .filterIsInstance<JMenuItem>()
+                .single { it.text == "Mark Viewed" }
+                .doClick()
             assertTrue(reviewed.isReviewed("src/A.kt"))
 
             // Added non-diff source cards cannot be marked viewed.
@@ -195,7 +261,13 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
             assertEquals("Mark all viewed", markAllLink.text)
 
             // Mark src/A.kt viewed again, then filter to unviewed files.
-            wall.view.blocks.first().buildMenu().components.filterIsInstance<JMenuItem>().single { it.text == "Mark Viewed" }.doClick()
+            wall.view.blocks
+                .first()
+                .buildMenu()
+                .components
+                .filterIsInstance<JMenuItem>()
+                .single { it.text == "Mark Viewed" }
+                .doClick()
             assertTrue(reviewed.isReviewed("src/A.kt"))
 
             // Filtering hides viewed files and updates header link text.
@@ -209,8 +281,17 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
             press(surface, "M")
             relayout(pane)
             assertEquals(WallMode.SKIM, wall.view.mode)
-            wall.view.revealBlock(wall.view.blocks.first().block.path, null) // the added Extra card was activated by following its link
-            assertTrue(wall.view.blocks.first().active)
+            wall.view.revealBlock(
+                wall.view.blocks
+                    .first()
+                    .block.path,
+                null,
+            ) // the added Extra card was activated by following its link
+            assertTrue(
+                wall.view.blocks
+                    .first()
+                    .active,
+            )
             press(surface, "V")
             relayout(pane)
             assertTrue(reviewed.isReviewed("src/B.kt"))
@@ -255,6 +336,10 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
         component.components.filterIsInstance<Container>().forEach(::relayout)
     }
 
-    private fun press(surface: JComponent, stroke: String) = surface.getActionForKeyStroke(KeyStroke.getKeyStroke(stroke))!!
+    private fun press(
+        surface: JComponent,
+        stroke: String,
+    ) = surface
+        .getActionForKeyStroke(KeyStroke.getKeyStroke(stroke))!!
         .actionPerformed(ActionEvent(surface, 0, null))
 }

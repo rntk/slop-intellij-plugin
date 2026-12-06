@@ -38,7 +38,12 @@ data class SymbolMention(
  * so ordinary words that happen to name a declaration stay plain. A qualified mention links up to the last known part:
  * in `Foo.bar` with only `Foo` known, `Foo` links alone.
  */
-fun matchSymbolMention(text: String, pos: Int, names: SymbolNames, code: Boolean): SymbolMention? {
+fun matchSymbolMention(
+    text: String,
+    pos: Int,
+    names: SymbolNames,
+    code: Boolean,
+): SymbolMention? {
     if (pos >= text.length || !isIdentifierStart(text[pos])) return null
     if (pos > 0 && (isIdentifierPart(text[pos - 1]) || text[pos - 1] in LEFT_FORBIDDEN)) return null
     val parts = mutableListOf<IntRange>()
@@ -69,12 +74,22 @@ fun matchSymbolMention(text: String, pos: Int, names: SymbolNames, code: Boolean
     }
     val qualifier = segments.subList(0, lastKnown)
     if (!code && !call && qualifier.isEmpty() && !isCodeShaped(name)) return null
-    if (!code && !call && qualifier.isNotEmpty() && segments.take(lastKnown + 1).none { isCodeShaped(it) || it[0].isUpperCase() }) return null
+    if (!code &&
+        !call &&
+        qualifier.isNotEmpty() &&
+        segments.take(lastKnown + 1).none { isCodeShaped(it) || it[0].isUpperCase() }
+    ) {
+        return null
+    }
     return SymbolMention(pos, end, name, qualifier, call)
 }
 
 /** Every [matchSymbolMention] in [text], left to right and without overlaps. */
-fun findSymbolMentions(text: String, names: SymbolNames, code: Boolean): List<SymbolMention> {
+fun findSymbolMentions(
+    text: String,
+    names: SymbolNames,
+    code: Boolean,
+): List<SymbolMention> {
     val found = mutableListOf<SymbolMention>()
     var pos = 0
     while (pos < text.length) {
@@ -98,7 +113,11 @@ fun isCodeShaped(name: String): Boolean {
     return (1 until name.length).any { name[it].isUpperCase() && name[it - 1].isLowerCase() }
 }
 
-private fun callEnd(text: String, open: Int, code: Boolean): Int? {
+private fun callEnd(
+    text: String,
+    open: Int,
+    code: Boolean,
+): Int? {
     // `name()` in prose; inside code a call with arguments links only its name, so the arguments can link on their own.
     var i = open + 1
     while (i < text.length && text[i] == ' ') i++
@@ -108,6 +127,7 @@ private fun callEnd(text: String, open: Int, code: Boolean): Int? {
 }
 
 private fun isIdentifierStart(c: Char) = c.isLetter() || c == '_' || c == '$'
+
 private fun isIdentifierPart(c: Char) = c.isLetterOrDigit() || c == '_' || c == '$'
 
 private const val MIN_NAME_LENGTH = 2

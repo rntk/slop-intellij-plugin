@@ -20,10 +20,16 @@ import kotlinx.coroutines.withContext
 private val LOG = logger<CanvasSessionFile>()
 
 /** A project file paired with an optional 1-based target line to scroll to on the canvas. */
-internal data class CanvasLinkedFile(val file: VirtualFile, val line: Int? = null)
+internal data class CanvasLinkedFile(
+    val file: VirtualFile,
+    val line: Int? = null,
+)
 
 /** A new canvas session of several [files]: the first as its root, each other one as a card opened from it. */
-internal class LinkedFilesCanvas(val file: CanvasSessionFile, val unavailable: List<String>)
+internal class LinkedFilesCanvas(
+    val file: CanvasSessionFile,
+    val unavailable: List<String>,
+)
 
 /**
  * Builds a new session rooted at the first of [files] that the canvas can show, with every other one as a whole-file card anchored
@@ -56,19 +62,28 @@ internal suspend fun prepareLinkedFilesCanvas(
         val candidate = rest.first()
         rest = rest.drop(1)
         val root = candidate.file
-        opened = openCanvasSessionFile(project, root, store = null,
-            saved = CanvasSession.new(ProjectPaths.relativeToRoots(root.path, roots), "${root.name} · $title"))
-        if (opened == null) unavailable += ProjectPaths.relativeToRoots(root.path, roots)
-        else rootEntry = candidate
+        opened =
+            openCanvasSessionFile(
+                project,
+                root,
+                store = null,
+                saved = CanvasSession.new(ProjectPaths.relativeToRoots(root.path, roots), "${root.name} · $title"),
+            )
+        if (opened == null) {
+            unavailable += ProjectPaths.relativeToRoots(root.path, roots)
+        } else {
+            rootEntry = candidate
+        }
     }
     val session = opened ?: return null
     val rootLine0 = rootEntry?.line?.let { (it - 1).coerceAtLeast(0) }
     session.initialLine = rootLine0
     if (rootLine0 != null && rootLine0 > 0) {
         val rootCard = session.session.root
-        session.session = session.session.copy(
-            cards = listOf(rootCard.copy(symbol = rootCard.symbol?.copy(line = rootLine0))) + session.session.cards.drop(1),
-        )
+        session.session =
+            session.session.copy(
+                cards = listOf(rootCard.copy(symbol = rootCard.symbol?.copy(line = rootLine0))) + session.session.cards.drop(1),
+            )
     }
     val model = CanvasSessionModel(session.session)
     val controller = CanvasSessionController(project, session.source, session.exploration, session.root, model)
@@ -104,21 +119,34 @@ internal suspend fun prepareLinkedFilesCanvas(
 }
 
 /** Opens [files] together in a new canvas session tab, reporting files that could not be shown. */
-internal fun openFilesOnCanvas(project: Project, files: List<VirtualFile>, title: String) {
+internal fun openFilesOnCanvas(
+    project: Project,
+    files: List<VirtualFile>,
+    title: String,
+) {
     openLinkedFilesOnCanvas(project, files.map { CanvasLinkedFile(it) }, title)
 }
 
 /** Opens [files] together in a new canvas session tab at their 1-based target lines, reporting files that could not be shown. */
-internal fun openLinkedFilesOnCanvas(project: Project, files: List<CanvasLinkedFile>, title: String) {
+internal fun openLinkedFilesOnCanvas(
+    project: Project,
+    files: List<CanvasLinkedFile>,
+    title: String,
+) {
     if (files.isEmpty()) return
-    fun notify(text: String, type: NotificationType) {
+
+    fun notify(
+        text: String,
+        type: NotificationType,
+    ) {
         notifyWorkbench(project, "Canvas session: $title", text, type, CANVAS_SESSION_NOTIFICATION_GROUP)
     }
     project.service<CallGraphService>().scope.launch(Dispatchers.EDT) {
         try {
-            val prepared = withBackgroundProgress(project, "Opening ${files.size} files on canvas") {
-                withContext(Dispatchers.Default) { prepareLinkedFilesCanvas(project, files, title) }
-            }
+            val prepared =
+                withBackgroundProgress(project, "Opening ${files.size} files on canvas") {
+                    withContext(Dispatchers.Default) { prepareLinkedFilesCanvas(project, files, title) }
+                }
             if (prepared == null) {
                 notify("None of these files can be shown. Check that their language plugins are enabled.", NotificationType.WARNING)
                 return@launch

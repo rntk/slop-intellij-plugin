@@ -5,13 +5,24 @@ import java.awt.Color
 import java.awt.Font
 
 /** How a stretch of a row paints: its foreground, or the row's own colour when null, and a [Font] style. */
-internal data class WallStyle(val color: Color?, val fontStyle: Int = Font.PLAIN)
+internal data class WallStyle(
+    val color: Color?,
+    val fontStyle: Int = Font.PLAIN,
+)
 
 /** A lexer token of a whole file's text, from [start] to [end] (exclusive), that paints in [style]. */
-internal data class WallToken(val start: Int, val end: Int, val style: WallStyle)
+internal data class WallToken(
+    val start: Int,
+    val end: Int,
+    val style: WallStyle,
+)
 
 /** A stretch of one row's text, columns [from] to [to] (exclusive) as painted with tabs expanded, that paints in [style]. */
-internal data class WallSpan(val from: Int, val to: Int, val style: WallStyle)
+internal data class WallSpan(
+    val from: Int,
+    val to: Int,
+    val style: WallStyle,
+)
 
 /** The width a tab takes on the wall, as [WallLine.source] and the diff rows expand it. */
 private const val TAB = "    "
@@ -20,10 +31,16 @@ private const val TAB = "    "
  * One side of a file, highlighted: its [lines] with tabs expanded as the wall paints them, and each line's styled [spans] in
  * those columns. A row is coloured only when its text is the line's, so a row that does not match stays plain.
  */
-internal class WallSideHighlight(val lines: List<String>, val spans: List<List<WallSpan>>) {
+internal class WallSideHighlight(
+    val lines: List<String>,
+    val spans: List<List<WallSpan>>,
+) {
     companion object {
         /** [text] (with `\n` line breaks) split into lines, with [tokens] cut at line breaks and their offsets turned into columns. */
-        fun of(text: String, tokens: List<WallToken>): WallSideHighlight {
+        fun of(
+            text: String,
+            tokens: List<WallToken>,
+        ): WallSideHighlight {
             val raw = text.split('\n')
             val starts = IntArray(raw.size)
             for (index in 1 until raw.size) starts[index] = starts[index - 1] + raw[index - 1].length + 1
@@ -63,15 +80,20 @@ internal fun wallColumns(line: String): IntArray {
  * keep their marker in the first column, so their spans move one column right. Hunk headers, notes and any row whose text is not
  * its side's line stay plain, so a stale or missing side never paints wrong colours.
  */
-internal fun wallRowSpans(rows: List<WallLine>, before: WallSideHighlight?, after: WallSideHighlight?): List<List<WallSpan>?> =
+internal fun wallRowSpans(
+    rows: List<WallLine>,
+    before: WallSideHighlight?,
+    after: WallSideHighlight?,
+): List<List<WallSpan>?> =
     rows.map { row ->
         ProgressManager.checkCanceled()
-        val (side, number, shift) = when (row.kind) {
-            WallLine.Kind.SOURCE -> Triple(after, row.new, 0)
-            WallLine.Kind.ADDED, WallLine.Kind.CONTEXT -> Triple(after, row.new, 1)
-            WallLine.Kind.REMOVED -> Triple(before, row.old, 1)
-            WallLine.Kind.HUNK, WallLine.Kind.NOTE -> Triple(null, null, 0)
-        }
+        val (side, number, shift) =
+            when (row.kind) {
+                WallLine.Kind.SOURCE -> Triple(after, row.new, 0)
+                WallLine.Kind.ADDED, WallLine.Kind.CONTEXT -> Triple(after, row.new, 1)
+                WallLine.Kind.REMOVED -> Triple(before, row.old, 1)
+                WallLine.Kind.HUNK, WallLine.Kind.NOTE -> Triple(null, null, 0)
+            }
         val index = number?.minus(1) ?: return@map null
         val line = side?.lines?.getOrNull(index) ?: return@map null
         if (row.text.drop(shift) != line) return@map null
@@ -126,11 +148,12 @@ internal fun wallTextThrough(
         lastSafeNewline = next
         at = next
     }
-    val rawEnd = when {
-        reachedCharCap -> if (lastSafeNewline >= 0) lastSafeNewline else minOf(text.length, maxChars)
-        at >= 0 -> at
-        else -> text.length
-    }
+    val rawEnd =
+        when {
+            reachedCharCap -> if (lastSafeNewline >= 0) lastSafeNewline else minOf(text.length, maxChars)
+            at >= 0 -> at
+            else -> text.length
+        }
     val cleanEnd = if (rawEnd > 0 && text[rawEnd - 1] == '\r') rawEnd - 1 else rawEnd
     return text.substring(0, cleanEnd).replace("\r\n", "\n")
 }
@@ -139,7 +162,10 @@ internal fun wallTextThrough(
  * [text] cut into consecutive pieces that cover it, each with its style or null for the row's own colour, from [spans] in
  * [text]'s columns; overlapping or out-of-range spans are clipped.
  */
-internal fun wallSegments(text: String, spans: List<WallSpan>?): List<Pair<String, WallStyle?>> {
+internal fun wallSegments(
+    text: String,
+    spans: List<WallSpan>?,
+): List<Pair<String, WallStyle?>> {
     if (spans.isNullOrEmpty()) return listOf(text to null)
     val pieces = mutableListOf<Pair<String, WallStyle?>>()
     var at = 0

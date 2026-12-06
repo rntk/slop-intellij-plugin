@@ -28,15 +28,22 @@ private val LOG = logger<DeepTopicImport>()
  * The imports of [file], each resolved to the project declaration it names when the project file holds the captured
  * text and indexes are ready. Call in a read action.
  */
-internal fun scanDeepTopicImports(project: Project, file: CodeFile, type: FileType): List<DeepTopicImport> {
-    val physical = findSourceFile(project, file.path, file.absolutePath)
-        ?.let { PsiManager.getInstance(project).findFile(it) }
-        ?.takeIf { it.textLength == file.text.length && it.text == file.text }
-    val psi = physical ?: (type as? LanguageFileType)?.let {
-        PsiFileFactory.getInstance(project).createFileFromText(file.path.substringAfterLast('/'), type, file.text)
-    } ?: return emptyList()
+internal fun scanDeepTopicImports(
+    project: Project,
+    file: CodeFile,
+    type: FileType,
+): List<DeepTopicImport> {
+    val physical =
+        findSourceFile(project, file.path, file.absolutePath)
+            ?.let { PsiManager.getInstance(project).findFile(it) }
+            ?.takeIf { it.textLength == file.text.length && it.text == file.text }
+    val psi =
+        physical ?: (type as? LanguageFileType)?.let {
+            PsiFileFactory.getInstance(project).createFileFromText(file.path.substringAfterLast('/'), type, file.text)
+        } ?: return emptyList()
     val supports = psi.callGraphSupports()
     if (supports.isEmpty()) return emptyList()
+
     fun isImport(element: PsiElement) = supports.any { it.relationKind(element) == RelationKind.IMPORT }
     val all = PsiTreeUtil.collectElements(psi) { isImport(it) }.toList()
     if (all.isEmpty()) return emptyList()
@@ -44,9 +51,17 @@ internal fun scanDeepTopicImports(project: Project, file: CodeFile, type: FileTy
     val statements = all.filter { element -> all.none { it !== element && PsiTreeUtil.isAncestor(it, element, true) } }
     val leaves = all.filter { element -> all.none { it !== element && PsiTreeUtil.isAncestor(element, it, true) } }
     val lines = LineStarts(file.text)
-    val targets = if (physical != null && !DumbService.isDumb(project)) resolveImports(project, physical, statements, leaves) else emptyMap()
+    val targets =
+        if (physical != null &&
+            !DumbService.isDumb(project)
+        ) {
+            resolveImports(project, physical, statements, leaves)
+        } else {
+            emptyMap()
+        }
     return leaves.map { leaf ->
         val statement = statements.first { it === leaf || PsiTreeUtil.isAncestor(it, leaf, true) }
+
         fun linesOf(range: TextRange) = lines.line(range.startOffset)..lines.line(maxOf(range.startOffset, range.endOffset - 1))
         DeepTopicImport(
             path = deepTopicImportPath(leaf.text),
@@ -75,7 +90,12 @@ private fun resolveImports(
             val leaf = leaves.firstOrNull { it.textRange.containsOffset(offset) } ?: return@relationsWithSites
             if (leaf in found) return@relationsWithSites
             val virtualFile = target.containingFile?.virtualFile ?: return@relationsWithSites
-            if (!virtualFile.isInLocalFileSystem || !index.isInContent(virtualFile) || index.isInLibrary(virtualFile)) return@relationsWithSites
+            if (!virtualFile.isInLocalFileSystem ||
+                !index.isInContent(virtualFile) ||
+                index.isInLibrary(virtualFile)
+            ) {
+                return@relationsWithSites
+            }
             found[leaf] = DeepTopicImportTarget(virtualFile.path, outlineName(target))
         }
     } catch (e: Throwable) {
@@ -93,15 +113,20 @@ private fun outlineName(target: PsiElement): String {
         .takeWhile { it !is PsiFile }
         .filter { element -> element is PsiNamedElement && supports.any { it.symbolKind(element) != null } }
         .mapNotNull { (it as PsiNamedElement).name?.takeIf(String::isNotBlank) }
-        .toList().asReversed().joinToString(".")
+        .toList()
+        .asReversed()
+        .joinToString(".")
 }
 
 /** 1-based line numbers of offsets in [text]. */
-private class LineStarts(text: String) {
-    private val starts = buildList {
-        add(0)
-        text.forEachIndexed { index, c -> if (c == '\n') add(index + 1) }
-    }.toIntArray()
+private class LineStarts(
+    text: String,
+) {
+    private val starts =
+        buildList {
+            add(0)
+            text.forEachIndexed { index, c -> if (c == '\n') add(index + 1) }
+        }.toIntArray()
 
     fun line(offset: Int): Int {
         val found = starts.binarySearch(offset)

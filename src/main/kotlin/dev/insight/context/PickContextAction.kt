@@ -14,16 +14,16 @@ import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.openapi.roots.ProjectRootManager
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.vfs.VfsUtilCore
-import com.intellij.ui.awt.RelativePoint
 import com.intellij.psi.PsiFile
+import com.intellij.ui.awt.RelativePoint
 import dev.insight.agent.SourceSide
+import dev.insight.core.resolveDiffCaret
+import dev.insight.diff.REVIEW_CONTEXT_FILES
+import dev.insight.diff.REVIEW_CONTEXT_SESSION
+import dev.insight.diff.REVIEW_DIFF_SESSION
 import dev.insight.diff.ReviewDiffCaret
 import dev.insight.diff.reviewDiffCaret
 import dev.insight.diff.reviewDiffLocation
-import dev.insight.diff.REVIEW_DIFF_SESSION
-import dev.insight.diff.REVIEW_CONTEXT_FILES
-import dev.insight.diff.REVIEW_CONTEXT_SESSION
-import dev.insight.core.resolveDiffCaret
 import dev.insight.knowledge.ide.ProjectPaths
 import dev.insight.review.ReviewCodeLocation
 import dev.insight.review.ReviewCodeNavigation
@@ -40,12 +40,14 @@ internal class PickContextAction : DumbAwareAction() {
         val editor = e.getData(CommonDataKeys.EDITOR) ?: e.getData(DiffDataKeys.CURRENT_EDITOR)
         val file = e.getData(CommonDataKeys.VIRTUAL_FILE)
         val project = e.project
-        e.presentation.isEnabledAndVisible = project != null && when {
-            file?.isDirectory == true -> ProjectFileIndex.getInstance(project).isInContent(file) ||
-                ProjectRootManager.getInstance(project).contentRoots.any { VfsUtilCore.isAncestor(file, it, false) }
-            editor != null -> file != null || e.getData(DiffDataKeys.DIFF_REQUEST) != null
-            else -> file != null && !file.fileType.isBinary
-        }
+        e.presentation.isEnabledAndVisible = project != null &&
+            when {
+                file?.isDirectory == true ->
+                    ProjectFileIndex.getInstance(project).isInContent(file) ||
+                        ProjectRootManager.getInstance(project).contentRoots.any { VfsUtilCore.isAncestor(file, it, false) }
+                editor != null -> file != null || e.getData(DiffDataKeys.DIFF_REQUEST) != null
+                else -> file != null && !file.fileType.isBinary
+            }
     }
 
     override fun actionPerformed(e: AnActionEvent) {
@@ -64,44 +66,74 @@ internal class PickContextAction : DumbAwareAction() {
                 if (file.isDirectory) {
                     val data = ContextData().put(ContextKeys.VIRTUAL_FILE, file)
                     val preview = file.children.joinToString("\n", limit = 250) { it.name + if (it.isDirectory) "/" else "" }
-                    val scope = CodeContext(ContextScopeKind.DIRECTORY, "Directory ${path.ifEmpty { "." }}", path, file.path,
-                        null, SourceSide.CURRENT, capContext(preview), files = emptyList())
+                    val scope =
+                        CodeContext(
+                            ContextScopeKind.DIRECTORY,
+                            "Directory ${path.ifEmpty { "." }}",
+                            path,
+                            file.path,
+                            null,
+                            SourceSide.CURRENT,
+                            capContext(preview),
+                            files = emptyList(),
+                        )
                     ContextPick(ContextOrigin.OTHER, listOf(scope), data)
                 } else {
                     val document = FileDocumentManager.getInstance().getDocument(file) ?: return@prepareContextPicker null
-                    val line = element?.takeIf { it.isValid && it !is PsiFile && it.containingFile?.virtualFile == file }
-                        ?.textRange?.startOffset?.coerceIn(0, document.textLength)?.let { document.getLineNumber(it) + 1 }
+                    val line =
+                        element
+                            ?.takeIf { it.isValid && it !is PsiFile && it.containingFile?.virtualFile == file }
+                            ?.textRange
+                            ?.startOffset
+                            ?.coerceIn(0, document.textLength)
+                            ?.let { document.getLineNumber(it) + 1 }
                     capturedSourcePick(project, ContextOrigin.OTHER, path, file.path, document.text, line)
                 }
             }
             return
         }
-        val prepare = if (diff != null && diffRequest is ContentDiffRequest) {
-            captureReviewDiffPick(project, diff, diffRequest, e.getData(DiffDataKeys.DIFF_VIEWER))
-        } else {
-            val standaloneDiff = (diffRequest as? ContentDiffRequest)?.let { request ->
-                captureStandaloneDiffPick(project, e, editor, request) { file ->
-                    captureEditorPick(project, ContextOrigin.IDE_DIFF, editor, file)
-                }
+        val prepare =
+            if (diff != null && diffRequest is ContentDiffRequest) {
+                captureReviewDiffPick(project, diff, diffRequest, e.getData(DiffDataKeys.DIFF_VIEWER))
+            } else {
+                val standaloneDiff =
+                    (diffRequest as? ContentDiffRequest)?.let { request ->
+                        captureStandaloneDiffPick(project, e, editor, request) { file ->
+                            captureEditorPick(project, ContextOrigin.IDE_DIFF, editor, file)
+                        }
+                    }
+                val origin = if (diffRequest != null) ContextOrigin.IDE_DIFF else ContextOrigin.EDITOR
+                standaloneDiff ?: (selectedFile ?: FileDocumentManager.getInstance().getFile(editor.document))
+                    ?.let { captureEditorPick(project, origin, editor, it) } ?: return
             }
-            val origin = if (diffRequest != null) ContextOrigin.IDE_DIFF else ContextOrigin.EDITOR
-            standaloneDiff ?: (selectedFile ?: FileDocumentManager.getInstance().getFile(editor.document))
-                ?.let { captureEditorPick(project, origin, editor, it) } ?: return
-        }
         prepareContextPicker(project, editor.contentComponent, JBPopupFactory.getInstance().guessBestPopupLocation(editor), prepare)
     }
 }
 
 /** Captures the selection in source coordinates before building the picker off the EDT. */
-internal fun captureReviewDiffPick(project: Project, caret: ReviewDiffCaret, request: ContentDiffRequest, viewer: Any?): () -> ContextPick {
+internal fun captureReviewDiffPick(
+    project: Project,
+    caret: ReviewDiffCaret,
+    request: ContentDiffRequest,
+    viewer: Any?,
+): () -> ContextPick {
     val file = caret.file
-    val side = when (caret.side) {
-        0 -> SourceSide.BEFORE
-        1 -> SourceSide.AFTER
-        else -> if (file.status == "deleted") SourceSide.BEFORE else SourceSide.AFTER
-    }
-    val location = reviewDiffLocation(caret) ?: ReviewCodeLocation(file.path, file.fullFileText.orEmpty(), 1, 0,
-        file.absolutePath, side, reviewFile = file)
+    val side =
+        when (caret.side) {
+            0 -> SourceSide.BEFORE
+            1 -> SourceSide.AFTER
+            else -> if (file.status == "deleted") SourceSide.BEFORE else SourceSide.AFTER
+        }
+    val location =
+        reviewDiffLocation(caret) ?: ReviewCodeLocation(
+            file.path,
+            file.fullFileText.orEmpty(),
+            1,
+            0,
+            file.absolutePath,
+            side,
+            reviewFile = file,
+        )
     val editor = caret.editor
     val sessionProvider = request.getUserData(REVIEW_DIFF_SESSION)
     val requestSession = sessionProvider?.invoke()?.takeIf { it.contains(file) }
@@ -114,15 +146,20 @@ internal fun captureReviewDiffPick(project: Project, caret: ReviewDiffCaret, req
     }
     val files = requestSession?.files ?: data[REVIEW_CONTEXT_FILES]
     val selected = editor.caretModel.currentCaret
-    val selection = if (caret.side != null && selected.hasSelection()) {
-        val document = editor.document
-        val start = document.getLineNumber(selected.selectionStart)
-        val end = document.getLineNumber(selected.selectionEnd - 1)
-        val first = resolveDiffCaret(viewer, request, editor, start)
-        val last = resolveDiffCaret(viewer, request, editor, end)
-        if (first.side == caret.side && last.side == caret.side && first.line >= 0 && last.line - first.line == end - start)
-            (first.line + 1)..(last.line + 1)
-        else null
-    } else null
+    val selection =
+        if (caret.side != null && selected.hasSelection()) {
+            val document = editor.document
+            val start = document.getLineNumber(selected.selectionStart)
+            val end = document.getLineNumber(selected.selectionEnd - 1)
+            val first = resolveDiffCaret(viewer, request, editor, start)
+            val last = resolveDiffCaret(viewer, request, editor, end)
+            if (first.side == caret.side && last.side == caret.side && first.line >= 0 && last.line - first.line == end - start) {
+                (first.line + 1)..(last.line + 1)
+            } else {
+                null
+            }
+        } else {
+            null
+        }
     return { reviewDiffPick(project, ContextOrigin.IDE_DIFF, file, line, side, files, data, selection) }
 }

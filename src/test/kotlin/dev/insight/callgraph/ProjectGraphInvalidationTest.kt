@@ -1,11 +1,16 @@
 package dev.insight.callgraph
 
 import dev.insight.graph.SymbolKind
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Test
 
 class ProjectGraphInvalidationTest {
-    private fun signature(name: String, container: String = "") = DeclarationSignature(SymbolKind.FUNCTION, name, container, null)
+    private fun signature(
+        name: String,
+        container: String = "",
+    ) = DeclarationSignature(SymbolKind.FUNCTION, name, container, null)
 
     private fun resolution(
         path: String,
@@ -15,11 +20,27 @@ class ProjectGraphInvalidationTest {
         directories: Set<String> = emptySet(),
         names: Set<String> = emptySet(),
         unresolved: Boolean = false,
-    ) = CachedFileResolution(path, stamp, declarations, files, directories, names, unresolved,
-        emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
+    ) = CachedFileResolution(
+        path,
+        stamp,
+        declarations,
+        files,
+        directories,
+        names,
+        unresolved,
+        emptyList(),
+        emptyList(),
+        emptyList(),
+        emptyList(),
+        emptyList(),
+        emptyList(),
+    )
 
-    private fun snapshot(vararg files: CachedFileResolution, ext: Long = 1, roots: Long = 1) =
-        ProjectGraphSnapshot(ext, roots, files.associateBy { it.filePath })
+    private fun snapshot(
+        vararg files: CachedFileResolution,
+        ext: Long = 1,
+        roots: Long = 1,
+    ) = ProjectGraphSnapshot(ext, roots, files.associateBy { it.filePath })
 
     private val a = resolution("/p/a.kt", declarations = listOf(signature("alpha")), files = setOf("/p/b.kt"), names = setOf("beta"))
     private val b = resolution("/p/b.kt", declarations = listOf(signature("beta")))
@@ -67,8 +88,14 @@ class ProjectGraphInvalidationTest {
     @Test
     fun `a deleted file invalidates referencing files and directory imports`() {
         val importer = resolution("/p/g.kt", directories = setOf("/p"))
-        val invalidation = ProjectGraphInvalidation.compute(snapshot(a, b, c, importer), 1, 1,
-            stamps - "/p/b.kt" + ("/p/g.kt" to FileStamp(1, 1)), declarations - "/p/b.kt")
+        val invalidation =
+            ProjectGraphInvalidation.compute(
+                snapshot(a, b, c, importer),
+                1,
+                1,
+                stamps - "/p/b.kt" + ("/p/g.kt" to FileStamp(1, 1)),
+                declarations - "/p/b.kt",
+            )
         assertNull(invalidation.reusable("/p/a.kt"))
         assertNull(invalidation.reusable("/p/g.kt"))
         assertSame(c, invalidation.reusable("/p/c.kt"))

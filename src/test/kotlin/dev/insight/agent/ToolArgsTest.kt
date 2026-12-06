@@ -11,9 +11,16 @@ import org.junit.Test
 class ToolArgsTest {
     private fun json(text: String): JsonObject = JsonParser.parseString(text).asJsonObject
 
-    private fun rejects(message: String, block: () -> Unit) {
-        try { block(); fail("expected $message") }
-        catch (e: ToolInputException) { assertTrue(e.message, e.message!!.contains(message)) }
+    private fun rejects(
+        message: String,
+        block: () -> Unit,
+    ) {
+        try {
+            block()
+            fail("expected $message")
+        } catch (e: ToolInputException) {
+            assertTrue(e.message, e.message!!.contains(message))
+        }
     }
 
     @Test fun `lenient ints accept quoted numbers and treat null as missing`() {

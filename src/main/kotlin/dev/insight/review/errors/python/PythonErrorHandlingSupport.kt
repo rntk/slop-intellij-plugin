@@ -36,62 +36,71 @@ class PythonErrorHandlingSupport : ErrorHandlingLanguageSupport {
         if (file !is PyFile) return emptyList()
         val lines = LineMapper(file.text)
         val found = mutableListOf<ErrorHandlingRange>()
-        file.accept(object : PsiRecursiveElementWalkingVisitor() {
-            override fun visitElement(element: PsiElement) {
-                ProgressManager.checkCanceled()
-                when (element) {
-                    is PyTryExceptStatement -> {
-                        found += errorRange(element, lines, ErrorHandlingKind.TRY_CATCH, "try / except")
+        file.accept(
+            object : PsiRecursiveElementWalkingVisitor() {
+                override fun visitElement(element: PsiElement) {
+                    ProgressManager.checkCanceled()
+                    when (element) {
+                        is PyTryExceptStatement -> {
+                            found += errorRange(element, lines, ErrorHandlingKind.TRY_CATCH, "try / except")
+                        }
+                        is PyRaiseStatement -> {
+                            found += errorRange(element, lines, ErrorHandlingKind.THROW_RAISE, "raise")
+                        }
+                        is PyAssertStatement -> {
+                            found += errorRange(element, lines, ErrorHandlingKind.ASSERTION, "assert")
+                        }
+                        is PyIfStatement -> {
+                            val hasElse = element.elsePart != null || element.elifParts.isNotEmpty()
+                            val label = if (hasElse) "if / else" else "if"
+                            found += errorRange(element, lines, ErrorHandlingKind.CONDITION, label)
+                        }
+                        is PyConditionalExpression -> {
+                            found += errorRange(element, lines, ErrorHandlingKind.CONDITION, "ternary")
+                        }
+                        is PyMatchStatement -> {
+                            found += errorRange(element, lines, ErrorHandlingKind.SWITCH, "match")
+                        }
+                        is PyForStatement -> {
+                            val label = if (element.isAsync) "async for" else "for"
+                            found += errorRange(element, lines, ErrorHandlingKind.LOOP, label)
+                        }
+                        is PyWhileStatement -> {
+                            found += errorRange(element, lines, ErrorHandlingKind.LOOP, "while")
+                        }
+                        is PyReturnStatement -> {
+                            found += errorRange(element, lines, ErrorHandlingKind.RETURN, "return")
+                        }
+                        is PyBreakStatement -> {
+                            found += errorRange(element, lines, ErrorHandlingKind.JUMP, "break")
+                        }
+                        is PyContinueStatement -> {
+                            found += errorRange(element, lines, ErrorHandlingKind.JUMP, "continue")
+                        }
+                        is PyWithStatement -> {
+                            val label = if (element.isAsync) "async with" else "with"
+                            found += errorRange(element, lines, ErrorHandlingKind.RESOURCE_SCOPE, label)
+                        }
+                        is PyFunction ->
+                            if (element.isAsync) {
+                                found +=
+                                    errorRange(
+                                        element,
+                                        lines,
+                                        ErrorHandlingKind.ASYNC_AWAIT,
+                                        "async def",
+                                        signatureRange(element),
+                                    )
+                            }
+                        is PyPrefixExpression ->
+                            if (element.operator == PyTokenTypes.AWAIT_KEYWORD) {
+                                found += errorRange(element, lines, ErrorHandlingKind.ASYNC_AWAIT, "await")
+                            }
                     }
-                    is PyRaiseStatement -> {
-                        found += errorRange(element, lines, ErrorHandlingKind.THROW_RAISE, "raise")
-                    }
-                    is PyAssertStatement -> {
-                        found += errorRange(element, lines, ErrorHandlingKind.ASSERTION, "assert")
-                    }
-                    is PyIfStatement -> {
-                        val hasElse = element.elsePart != null || element.elifParts.isNotEmpty()
-                        val label = if (hasElse) "if / else" else "if"
-                        found += errorRange(element, lines, ErrorHandlingKind.CONDITION, label)
-                    }
-                    is PyConditionalExpression -> {
-                        found += errorRange(element, lines, ErrorHandlingKind.CONDITION, "ternary")
-                    }
-                    is PyMatchStatement -> {
-                        found += errorRange(element, lines, ErrorHandlingKind.SWITCH, "match")
-                    }
-                    is PyForStatement -> {
-                        val label = if (element.isAsync) "async for" else "for"
-                        found += errorRange(element, lines, ErrorHandlingKind.LOOP, label)
-                    }
-                    is PyWhileStatement -> {
-                        found += errorRange(element, lines, ErrorHandlingKind.LOOP, "while")
-                    }
-                    is PyReturnStatement -> {
-                        found += errorRange(element, lines, ErrorHandlingKind.RETURN, "return")
-                    }
-                    is PyBreakStatement -> {
-                        found += errorRange(element, lines, ErrorHandlingKind.JUMP, "break")
-                    }
-                    is PyContinueStatement -> {
-                        found += errorRange(element, lines, ErrorHandlingKind.JUMP, "continue")
-                    }
-                    is PyWithStatement -> {
-                        val label = if (element.isAsync) "async with" else "with"
-                        found += errorRange(element, lines, ErrorHandlingKind.RESOURCE_SCOPE, label)
-                    }
-                    is PyFunction -> if (element.isAsync) {
-                        found += errorRange(
-                            element, lines, ErrorHandlingKind.ASYNC_AWAIT, "async def", signatureRange(element),
-                        )
-                    }
-                    is PyPrefixExpression -> if (element.operator == PyTokenTypes.AWAIT_KEYWORD) {
-                        found += errorRange(element, lines, ErrorHandlingKind.ASYNC_AWAIT, "await")
-                    }
+                    super.visitElement(element)
                 }
-                super.visitElement(element)
-            }
-        })
+            },
+        )
         return found
     }
 

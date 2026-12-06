@@ -1,12 +1,12 @@
 package dev.insight.review.ui
 
-import java.awt.Dimension
-import java.awt.Point
-import java.awt.Rectangle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.awt.Dimension
+import java.awt.Point
+import java.awt.Rectangle
 
 class SummaryTreeMotionTest {
     @Test fun testEasingStartsAndEndsGentlyAndStaysInRange() {

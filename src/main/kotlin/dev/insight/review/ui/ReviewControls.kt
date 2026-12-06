@@ -1,7 +1,5 @@
 package dev.insight.review.ui
 
-import dev.insight.ui.keyboardReachable
-import dev.insight.ui.paintFocusRing
 import com.intellij.ide.ui.UISettings
 import com.intellij.ui.JBColor
 import com.intellij.ui.ScreenUtil
@@ -9,6 +7,8 @@ import com.intellij.ui.scale.JBUIScale
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.ui.keyboardReachable
+import dev.insight.ui.paintFocusRing
 import java.awt.BasicStroke
 import java.awt.Color
 import java.awt.Component
@@ -50,12 +50,16 @@ import kotlin.math.max
  * hover fill, non-focusable, hand cursor, and dimmed when disabled.
  */
 
-private fun pillAlpha(color: Color, alpha: Int): Color = Color(color.red, color.green, color.blue, alpha.coerceIn(0, 255))
+private fun pillAlpha(
+    color: Color,
+    alpha: Int,
+): Color = Color(color.red, color.green, color.blue, alpha.coerceIn(0, 255))
 
-private fun pillGraphics(g: Graphics): Graphics2D = (g.create() as Graphics2D).apply {
-    setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-    setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
-}
+private fun pillGraphics(g: Graphics): Graphics2D =
+    (g.create() as Graphics2D).apply {
+        setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+        setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
+    }
 
 private fun defaultAccent(): Color = JBUI.CurrentTheme.Focus.focusColor()
 
@@ -68,7 +72,13 @@ internal fun pillHeight(c: JComponent): Int {
 internal enum class PillState { IDLE, HOVER, PRESSED, ACTIVE, PRIMARY, PRIMARY_HOVER }
 
 /** Paints the rounded pill track shared by every control in this file. */
-internal fun paintPillBackground(g: Graphics, c: JComponent, state: PillState, accent: Color, partial: Boolean = false) {
+internal fun paintPillBackground(
+    g: Graphics,
+    c: JComponent,
+    state: PillState,
+    accent: Color,
+    partial: Boolean = false,
+) {
     val g2 = pillGraphics(g)
     try {
         val arc = JBUI.scale(10).toDouble()
@@ -76,21 +86,26 @@ internal fun paintPillBackground(g: Graphics, c: JComponent, state: PillState, a
         val enabled = c.isEnabled
         val bright = JBColor.isBright()
         g2.stroke = BasicStroke(1f)
-        val (fill, line) = when {
-            !enabled -> when (state) {
-                PillState.ACTIVE, PillState.PRIMARY, PillState.PRIMARY_HOVER ->
-                    pillAlpha(accent, if (bright) 16 else 24) to pillAlpha(accent, 60)
-                else -> null to pillAlpha(JBColor.border(), 55)
+        val (fill, line) =
+            when {
+                !enabled ->
+                    when (state) {
+                        PillState.ACTIVE, PillState.PRIMARY, PillState.PRIMARY_HOVER ->
+                            pillAlpha(accent, if (bright) 16 else 24) to pillAlpha(accent, 60)
+                        else -> null to pillAlpha(JBColor.border(), 55)
+                    }
+                state == PillState.ACTIVE || state == PillState.PRIMARY ->
+                    pillAlpha(accent, if (bright) 34 else 52) to pillAlpha(accent, 130)
+                state == PillState.PRIMARY_HOVER -> pillAlpha(accent, if (bright) 58 else 80) to pillAlpha(accent, 170)
+                state == PillState.PRESSED -> JBUI.CurrentTheme.ActionButton.pressedBackground() to pillAlpha(JBColor.border(), 170)
+                state == PillState.HOVER -> JBUI.CurrentTheme.ActionButton.hoverBackground() to pillAlpha(JBColor.border(), 160)
+                partial -> null to pillAlpha(accent, 110)
+                else -> null to pillAlpha(JBColor.border(), 95)
             }
-            state == PillState.ACTIVE || state == PillState.PRIMARY ->
-                pillAlpha(accent, if (bright) 34 else 52) to pillAlpha(accent, 130)
-            state == PillState.PRIMARY_HOVER -> pillAlpha(accent, if (bright) 58 else 80) to pillAlpha(accent, 170)
-            state == PillState.PRESSED -> JBUI.CurrentTheme.ActionButton.pressedBackground() to pillAlpha(JBColor.border(), 170)
-            state == PillState.HOVER -> JBUI.CurrentTheme.ActionButton.hoverBackground() to pillAlpha(JBColor.border(), 160)
-            partial -> null to pillAlpha(accent, 110)
-            else -> null to pillAlpha(JBColor.border(), 95)
+        fill?.let {
+            g2.color = it
+            g2.fill(rect)
         }
-        fill?.let { g2.color = it; g2.fill(rect) }
         g2.color = line
         g2.draw(rect)
         if (enabled && partial && state != PillState.ACTIVE) {
@@ -104,11 +119,15 @@ internal fun paintPillBackground(g: Graphics, c: JComponent, state: PillState, a
 }
 
 /** Foreground for pill text: dimmed when disabled, context-help grey when [muted]. */
-internal fun pillForeground(c: JComponent, muted: Boolean): Color = when {
-    !c.isEnabled -> UIUtil.getLabelDisabledForeground()
-    muted -> UIUtil.getContextHelpForeground()
-    else -> UIUtil.getLabelForeground()
-}
+internal fun pillForeground(
+    c: JComponent,
+    muted: Boolean,
+): Color =
+    when {
+        !c.isEnabled -> UIUtil.getLabelDisabledForeground()
+        muted -> UIUtil.getContextHelpForeground()
+        else -> UIUtil.getLabelForeground()
+    }
 
 private fun AbstractButton.pillIcon(): Icon? = if (isEnabled) icon else (disabledIcon ?: icon)
 
@@ -123,7 +142,10 @@ private fun AbstractButton.pillSize(): Dimension {
 }
 
 /** Paints the icon and text of a pill button, centered horizontally and vertically. */
-private fun AbstractButton.paintPillContent(g: Graphics, foreground: Color) {
+private fun AbstractButton.paintPillContent(
+    g: Graphics,
+    foreground: Color,
+) {
     val g2 = g.create() as Graphics2D
     try {
         UISettings.setupAntialiasing(g2)
@@ -158,7 +180,10 @@ private fun AbstractButton.paintPillContent(g: Graphics, foreground: Color) {
     }
 }
 
-private fun AbstractButton.configurePill(name: String?, tooltip: String?) {
+private fun AbstractButton.configurePill(
+    name: String?,
+    tooltip: String?,
+) {
     if (name != null) this.name = name
     toolTipText = tooltip?.takeIf { it.isNotEmpty() }
     font = JBFont.small()
@@ -199,16 +224,18 @@ internal class PillCheckBox(
     }
 
     override fun getPreferredSize(): Dimension = if (isPreferredSizeSet) super.getPreferredSize() else pillSize()
+
     override fun getMinimumSize(): Dimension = preferredSize
 
     override fun paintComponent(g: Graphics) {
         val hovered = isEnabled && model.isRollover
-        val state = when {
-            isSelected -> PillState.ACTIVE
-            isEnabled && model.isPressed && model.isArmed -> PillState.PRESSED
-            hovered -> PillState.HOVER
-            else -> PillState.IDLE
-        }
+        val state =
+            when {
+                isSelected -> PillState.ACTIVE
+                isEnabled && model.isPressed && model.isArmed -> PillState.PRESSED
+                hovered -> PillState.HOVER
+                else -> PillState.IDLE
+            }
         paintPillBackground(g, this, state, accentProvider(), partial)
         paintPillContent(g, pillForeground(this, muted = !(isSelected || hovered || partial)))
         paintFocusRing(g, this)
@@ -241,17 +268,19 @@ internal class PillButton(
     }
 
     override fun getPreferredSize(): Dimension = if (isPreferredSizeSet) super.getPreferredSize() else pillSize()
+
     override fun getMinimumSize(): Dimension = preferredSize
 
     override fun paintComponent(g: Graphics) {
         val hovered = isEnabled && model.isRollover
         val pressed = isEnabled && model.isPressed && model.isArmed
-        val state = when {
-            primary -> if (hovered || pressed) PillState.PRIMARY_HOVER else PillState.PRIMARY
-            pressed -> PillState.PRESSED
-            hovered -> PillState.HOVER
-            else -> PillState.IDLE
-        }
+        val state =
+            when {
+                primary -> if (hovered || pressed) PillState.PRIMARY_HOVER else PillState.PRIMARY
+                pressed -> PillState.PRESSED
+                hovered -> PillState.HOVER
+                else -> PillState.IDLE
+            }
         paintPillBackground(g, this, state, accentProvider())
         paintPillContent(g, pillForeground(this, muted = false))
         paintFocusRing(g, this)
@@ -316,15 +345,25 @@ internal class PillComboBox<T>(
 }
 
 /** Popup row padding; [inside] is the renderer's own border, kept so repeated renders don't nest padding. */
-private class PaddedRowBorder(val inside: Border?) : CompoundBorder(JBUI.Borders.empty(3, 10), inside)
+private class PaddedRowBorder(
+    val inside: Border?,
+) : CompoundBorder(JBUI.Borders.empty(3, 10), inside)
 
 /** Paints [PillComboBox]: pill track, grey prefix, the renderer's current value without its background, and a chevron. */
 internal class PillComboBoxUI : BasicComboBoxUI() {
     private var hovered = false
-    private val hover = object : MouseAdapter() {
-        override fun mouseEntered(e: MouseEvent) { hovered = true; comboBox?.repaint() }
-        override fun mouseExited(e: MouseEvent) { hovered = false; comboBox?.repaint() }
-    }
+    private val hover =
+        object : MouseAdapter() {
+            override fun mouseEntered(e: MouseEvent) {
+                hovered = true
+                comboBox?.repaint()
+            }
+
+            override fun mouseExited(e: MouseEvent) {
+                hovered = false
+                comboBox?.repaint()
+            }
+        }
 
     private fun prefixText(): String? = (comboBox as? PillComboBox<*>)?.prefix?.takeIf { it.isNotEmpty() }
 
@@ -353,67 +392,80 @@ internal class PillComboBoxUI : BasicComboBoxUI() {
 
     override fun createArrowButton(): JButton = ChevronButton().apply { addMouseListener(hover) }
 
-    override fun createPopup(): ComboPopup = object : BasicComboPopup(comboBox) {
-        /** Pads every popup row, whichever renderer the caller installed, so entries don't hug the left edge. */
-        @Suppress("UNCHECKED_CAST")
-        override fun createList(): JList<Any> = object : JList<Any>(comboBox.model as ComboBoxModel<Any>) {
-            private var source: ListCellRenderer<in Any>? = null
-            private var padded: ListCellRenderer<in Any>? = null
+    override fun createPopup(): ComboPopup =
+        object : BasicComboPopup(comboBox) {
+            /** Pads every popup row, whichever renderer the caller installed, so entries don't hug the left edge. */
+            @Suppress("UNCHECKED_CAST")
+            override fun createList(): JList<Any> =
+                object : JList<Any>(comboBox.model as ComboBoxModel<Any>) {
+                    private var source: ListCellRenderer<in Any>? = null
+                    private var padded: ListCellRenderer<in Any>? = null
 
-            override fun getCellRenderer(): ListCellRenderer<in Any>? {
-                val delegate = super.getCellRenderer() ?: return null
-                if (delegate !== source) {
-                    source = delegate
-                    padded = ListCellRenderer { list, value, index, selected, focused ->
-                        val row = delegate.getListCellRendererComponent(list, value, index, selected, focused)
-                        (row as? JComponent)?.let { it.border = PaddedRowBorder((it.border as? PaddedRowBorder)?.inside ?: it.border) }
-                        row
+                    override fun getCellRenderer(): ListCellRenderer<in Any>? {
+                        val delegate = super.getCellRenderer() ?: return null
+                        if (delegate !== source) {
+                            source = delegate
+                            padded =
+                                ListCellRenderer { list, value, index, selected, focused ->
+                                    val row = delegate.getListCellRendererComponent(list, value, index, selected, focused)
+                                    (row as? JComponent)?.let {
+                                        it.border =
+                                            PaddedRowBorder((it.border as? PaddedRowBorder)?.inside ?: it.border)
+                                    }
+                                    row
+                                }
+                        }
+                        return padded
                     }
                 }
-                return padded
+
+            override fun configureList() {
+                super.configureList()
+                list.background = UIUtil.getListBackground()
+            }
+
+            override fun configureScroller() {
+                super.configureScroller()
+                val bg = UIUtil.getListBackground()
+                scroller.background = bg
+                scroller.viewport.background = bg
+            }
+
+            override fun configurePopup() {
+                super.configurePopup()
+                background = UIUtil.getListBackground()
+            }
+
+            override fun getPopupHeightForRowCount(maxRowCount: Int): Int {
+                val listHeight = list.preferredSize.height.takeIf { it > 0 } ?: comboBox.height
+                val scrollInsets = scroller.insets
+                val viewportInsets = scroller.viewportBorder?.getBorderInsets(scroller)
+                val contentHeight =
+                    listHeight + scrollInsets.top + scrollInsets.bottom +
+                        (viewportInsets?.let { it.top + it.bottom } ?: 0)
+                val screenHeight = ScreenUtil.getScreenRectangle(comboBox).height
+                val maxHeight = (screenHeight * 0.65).toInt() - insets.top - insets.bottom
+                return contentHeight.coerceAtMost(maxHeight.coerceAtLeast(1))
+            }
+
+            override fun computePopupBounds(
+                px: Int,
+                py: Int,
+                pw: Int,
+                ph: Int,
+            ): Rectangle {
+                val listWidth = list.preferredSize.width + JBUI.scale(8)
+                return super.computePopupBounds(px, py, max(pw, listWidth), ph)
             }
         }
-
-        override fun configureList() {
-            super.configureList()
-            list.background = UIUtil.getListBackground()
-        }
-
-        override fun configureScroller() {
-            super.configureScroller()
-            val bg = UIUtil.getListBackground()
-            scroller.background = bg
-            scroller.viewport.background = bg
-        }
-
-        override fun configurePopup() {
-            super.configurePopup()
-            background = UIUtil.getListBackground()
-        }
-
-        override fun getPopupHeightForRowCount(maxRowCount: Int): Int {
-            val listHeight = list.preferredSize.height.takeIf { it > 0 } ?: comboBox.height
-            val scrollInsets = scroller.insets
-            val viewportInsets = scroller.viewportBorder?.getBorderInsets(scroller)
-            val contentHeight = listHeight + scrollInsets.top + scrollInsets.bottom +
-                (viewportInsets?.let { it.top + it.bottom } ?: 0)
-            val screenHeight = ScreenUtil.getScreenRectangle(comboBox).height
-            val maxHeight = (screenHeight * 0.65).toInt() - insets.top - insets.bottom
-            return contentHeight.coerceAtMost(maxHeight.coerceAtLeast(1))
-        }
-
-        override fun computePopupBounds(px: Int, py: Int, pw: Int, ph: Int): Rectangle {
-            val listWidth = list.preferredSize.width + JBUI.scale(8)
-            return super.computePopupBounds(px, py, max(pw, listWidth), ph)
-        }
-    }
 
     override fun rectangleForCurrentValue(): Rectangle {
         val insets = insets
         val arrow = arrowButton?.width ?: 0
         val lead = prefixWidth()
         return Rectangle(
-            insets.left + lead, insets.top,
+            insets.left + lead,
+            insets.top,
             (comboBox.width - insets.left - insets.right - arrow - lead).coerceAtLeast(0),
             comboBox.height - insets.top - insets.bottom,
         )
@@ -431,13 +483,17 @@ internal class PillComboBoxUI : BasicComboBoxUI() {
         )
     }
 
-    override fun paint(g: Graphics, c: JComponent) {
+    override fun paint(
+        g: Graphics,
+        c: JComponent,
+    ) {
         val active = comboBox.isPopupVisible
-        val state = when {
-            active -> PillState.ACTIVE
-            hovered && comboBox.isEnabled -> PillState.HOVER
-            else -> PillState.IDLE
-        }
+        val state =
+            when {
+                active -> PillState.ACTIVE
+                hovered && comboBox.isEnabled -> PillState.HOVER
+                else -> PillState.IDLE
+            }
         paintPillBackground(g, comboBox, state, accent())
         prefixText()?.let { text ->
             val g2 = g.create() as Graphics2D
@@ -455,13 +511,29 @@ internal class PillComboBoxUI : BasicComboBoxUI() {
         paintFocusRing(g, comboBox)
     }
 
-    override fun paintCurrentValueBackground(g: Graphics, bounds: Rectangle, hasFocus: Boolean) = Unit
+    override fun paintCurrentValueBackground(
+        g: Graphics,
+        bounds: Rectangle,
+        hasFocus: Boolean,
+    ) = Unit
 
-    override fun paintCurrentValue(g: Graphics, bounds: Rectangle, hasFocus: Boolean) {
+    override fun paintCurrentValue(
+        g: Graphics,
+        bounds: Rectangle,
+        hasFocus: Boolean,
+    ) {
         @Suppress("UNCHECKED_CAST")
         val renderer = comboBox.renderer as javax.swing.ListCellRenderer<Any?>? ?: return
+
         @Suppress("UNCHECKED_CAST")
-        val component: Component = renderer.getListCellRendererComponent(listBox as javax.swing.JList<Any?>, comboBox.selectedItem, -1, false, false)
+        val component: Component =
+            renderer.getListCellRendererComponent(
+                listBox as javax.swing.JList<Any?>,
+                comboBox.selectedItem,
+                -1,
+                false,
+                false,
+            )
         component.font = comboBox.font
         component.foreground = pillForeground(comboBox, muted = false)
         val opaque = (component as? JComponent)?.isOpaque
@@ -488,6 +560,7 @@ internal class PillComboBoxUI : BasicComboBoxUI() {
         }
 
         override fun getPreferredSize(): Dimension = Dimension(JBUI.scale(12), JBUI.scale(TREE_CONTROL_HEIGHT_DP))
+
         override fun getMinimumSize(): Dimension = preferredSize
 
         override fun paintComponent(g: Graphics) {
@@ -499,7 +572,13 @@ internal class PillComboBoxUI : BasicComboBoxUI() {
                 val y = (height - h) / 2.0
                 g2.color = pillForeground(comboBox, muted = !(hovered || comboBox.isPopupVisible))
                 g2.stroke = BasicStroke(JBUIScale.scale(1.3f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
-                g2.draw(Path2D.Double().apply { moveTo(x, y); lineTo(x + w / 2, y + h); lineTo(x + w, y) })
+                g2.draw(
+                    Path2D.Double().apply {
+                        moveTo(x, y)
+                        lineTo(x + w / 2, y + h)
+                        lineTo(x + w, y)
+                    },
+                )
             } finally {
                 g2.dispose()
             }
@@ -511,16 +590,17 @@ internal class PillComboBoxUI : BasicComboBoxUI() {
  * A transparent `FlowLayout(LEFT, 4dp, 0)` toolbar row, like the Tree board controls, with a [ToolbarDivider] between
  * each pair of non-empty [clusters].
  */
-internal fun pillToolbarRow(vararg clusters: List<JComponent>): JPanel = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
-    isOpaque = false
-    var first = true
-    for (cluster in clusters) {
-        if (cluster.isEmpty()) continue
-        if (!first) add(ToolbarDivider())
-        cluster.forEach(::add)
-        first = false
+internal fun pillToolbarRow(vararg clusters: List<JComponent>): JPanel =
+    JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
+        isOpaque = false
+        var first = true
+        for (cluster in clusters) {
+            if (cluster.isEmpty()) continue
+            if (!first) add(ToolbarDivider())
+            cluster.forEach(::add)
+            first = false
+        }
     }
-}
 
 /** Header padding that vertically centers a row of 24dp pill controls in a card header. */
 internal fun pillHeaderBorder(): Border = JBUI.Borders.empty(4, 8)

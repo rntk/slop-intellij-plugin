@@ -22,14 +22,25 @@ internal object PsiLines {
         manager.getLastCommittedDocument(file)?.let { return it }
         return CachedValuesManager.getCachedValue(file) {
             CachedValueProvider.Result.create(
-                EditorFactory.getInstance().createDocument(file.viewProvider.contents).apply { setReadOnly(true) }, file)
+                EditorFactory.getInstance().createDocument(file.viewProvider.contents).apply { setReadOnly(true) },
+                file,
+            )
         }
     }
 
     /** The 0-based line containing [offset], clamped into the text. */
-    fun lineOf(file: PsiFile, offset: Int): Int = document(file).let { it.getLineNumber(offset.coerceIn(0, it.textLength)) }
+    fun lineOf(
+        file: PsiFile,
+        offset: Int,
+    ): Int = document(file).let { it.getLineNumber(offset.coerceIn(0, it.textLength)) }
 
-    fun lineStart(file: PsiFile, line: Int): Int = document(file).getLineStartOffset(line)
+    fun lineStart(
+        file: PsiFile,
+        line: Int,
+    ): Int = document(file).getLineStartOffset(line)
 
-    fun lineEnd(file: PsiFile, line: Int): Int = document(file).getLineEndOffset(line)
+    fun lineEnd(
+        file: PsiFile,
+        line: Int,
+    ): Int = document(file).getLineEndOffset(line)
 }

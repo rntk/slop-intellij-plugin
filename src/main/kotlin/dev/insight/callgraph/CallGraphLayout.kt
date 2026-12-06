@@ -4,16 +4,29 @@ import dev.insight.graph.CallGraph
 import java.awt.Dimension
 import java.awt.Rectangle
 
-data class LayoutMetrics(val nodeWidth: Int, val nodeHeight: Int, val columnGap: Int, val rowGap: Int, val margin: Int)
+data class LayoutMetrics(
+    val nodeWidth: Int,
+    val nodeHeight: Int,
+    val columnGap: Int,
+    val rowGap: Int,
+    val margin: Int,
+)
 
 /** [sections] is set by [layoutSections] only. */
-data class GraphLayout(val boxes: Map<Int, Rectangle>, val size: Dimension, val sections: SectionFrames? = null)
+data class GraphLayout(
+    val boxes: Map<Int, Rectangle>,
+    val size: Dimension,
+    val sections: SectionFrames? = null,
+)
 
 /**
  * Layered layout: callers to the left of the root, callees to the right, one column per level.
  * Columns are ordered by the average row of their neighbours closer to the root (on the same side) to reduce crossings.
  */
-fun layoutCallGraph(graph: CallGraph, metrics: LayoutMetrics): GraphLayout {
+fun layoutCallGraph(
+    graph: CallGraph,
+    metrics: LayoutMetrics,
+): GraphLayout {
     if (graph.nodes.isEmpty()) return GraphLayout(emptyMap(), Dimension(0, 0))
     val columns = graph.nodes.groupBy { it.level }.mapValues { (_, nodes) -> nodes.map { it.id }.toMutableList() }
     val neighbours = HashMap<Int, MutableList<Int>>()
@@ -29,10 +42,16 @@ fun layoutCallGraph(graph: CallGraph, metrics: LayoutMetrics): GraphLayout {
     for (level in sequenceOf(-1 downTo minLevel, 1..maxLevel).flatten()) {
         val column = columns[level] ?: continue
         val inner = if (level < 0) level + 1..0 else 0 until level
-        val rank = column.associateWith { id ->
-            neighbours[id].orEmpty().filter { levelOf.getValue(it) in inner }.mapNotNull { row[it] }.average().takeUnless { it.isNaN() }
-                ?: Double.MAX_VALUE
-        }
+        val rank =
+            column.associateWith { id ->
+                neighbours[id]
+                    .orEmpty()
+                    .filter { levelOf.getValue(it) in inner }
+                    .mapNotNull { row[it] }
+                    .average()
+                    .takeUnless { it.isNaN() }
+                    ?: Double.MAX_VALUE
+            }
         column.sortBy { rank.getValue(it) }
         column.forEachIndexed { i, id -> row[id] = i }
     }

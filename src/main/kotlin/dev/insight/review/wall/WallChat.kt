@@ -1,12 +1,10 @@
 package dev.insight.review.wall
 
-import dev.insight.ui.keyboardReachable
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.ui.JBColor
-import dev.insight.ui.labelListCellRenderer
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextArea
@@ -16,9 +14,9 @@ import dev.insight.agent.ChatBackend
 import dev.insight.agent.ChatMessage
 import dev.insight.agent.ChatRole
 import dev.insight.chat.ChatBackendFactory
-import dev.insight.chat.ChatModelPicker
 import dev.insight.chat.ChatBusyRow
 import dev.insight.chat.ChatMessageCard
+import dev.insight.chat.ChatModelPicker
 import dev.insight.chat.ChatSession
 import dev.insight.chat.ChatToolRow
 import dev.insight.chat.ChatTranscriptPanel
@@ -27,6 +25,8 @@ import dev.insight.chat.containWheel
 import dev.insight.chat.isScrollAtBottom
 import dev.insight.review.ui.LinkedTextNavigator
 import dev.insight.review.ui.LinkedTextPane
+import dev.insight.ui.keyboardReachable
+import dev.insight.ui.labelListCellRenderer
 import kotlinx.coroutines.CoroutineScope
 import java.awt.BorderLayout
 import java.awt.Container
@@ -45,8 +45,8 @@ import java.util.IdentityHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import javax.swing.AbstractAction
 import javax.swing.DefaultComboBoxModel
-import javax.swing.JButton
 import javax.swing.Icon
+import javax.swing.JButton
 import javax.swing.JPanel
 import javax.swing.KeyStroke
 import javax.swing.SwingUtilities
@@ -66,7 +66,11 @@ internal class WallChats(
     /** What a chat under the key is about, as its progress title names it; the file's name by default. */
     private val subject: (String) -> String = { it.substringAfterLast('/') },
 ) : Disposable {
-    private class Thread(val sessions: MutableList<ChatSession>, var active: Int)
+    private class Thread(
+        val sessions: MutableList<ChatSession>,
+        var active: Int,
+    )
+
     private val threads = mutableMapOf<String, Thread>()
     private val subscriptions = IdentityHashMap<ChatSession, Disposable>()
     private val seedQuestions = IdentityHashMap<ChatSession, List<ChatMessage>>()
@@ -89,10 +93,11 @@ internal class WallChats(
     fun busy(path: String): Boolean = threads[path]?.sessions?.any { it.busy } == true
 
     /** Questions sent by the user across all conversations about [path], excluding any restored seed. */
-    fun followUpCount(path: String): Int = threads[path]?.sessions?.sumOf { session ->
-        val seeds = seedQuestions[session].orEmpty()
-        session.messages.count { message -> message.role == ChatRole.USER && seeds.none { it === message } }
-    } ?: 0
+    fun followUpCount(path: String): Int =
+        threads[path]?.sessions?.sumOf { session ->
+            val seeds = seedQuestions[session].orEmpty()
+            session.messages.count { message -> message.role == ChatRole.USER && seeds.none { it === message } }
+        } ?: 0
 
     /** Starts and shows a new conversation about [path]; an unused shown one is kept rather than piling up empty chats. */
     fun newChat(path: String): ChatSession {
@@ -109,7 +114,10 @@ internal class WallChats(
      * Ensures [path]'s active conversation starts with [initialMessages] when it has not started yet,
      * keeping an existing active conversation untouched once the user has sent messages or a reply is running.
      */
-    fun ensureSeeded(path: String, initialMessages: List<ChatMessage>): ChatSession {
+    fun ensureSeeded(
+        path: String,
+        initialMessages: List<ChatMessage>,
+    ): ChatSession {
         val thread = thread(path)
         val shown = thread.sessions[thread.active]
         if (initialMessages.isEmpty() || shown.busy || shown.messages.any { it.role == ChatRole.USER }) return shown
@@ -121,7 +129,10 @@ internal class WallChats(
         return seeded
     }
 
-    fun select(path: String, index: Int) {
+    fun select(
+        path: String,
+        index: Int,
+    ) {
         val thread = thread(path)
         if (index !in thread.sessions.indices || index == thread.active) return
         thread.active = index
@@ -138,7 +149,11 @@ internal class WallChats(
     }
 
     /** Stops every running reply, as when the change under them is replaced. */
-    fun stop() = threads.values.flatMap { it.sessions }.filter { it.busy }.forEach { it.stop() }
+    fun stop() =
+        threads.values
+            .flatMap { it.sessions }
+            .filter { it.busy }
+            .forEach { it.stop() }
 
     /** The keys that have chats. */
     val keys: Set<String> get() = threads.keys.toSet()
@@ -165,17 +180,21 @@ internal class WallChats(
         return threads.getOrPut(path) { Thread(mutableListOf(create(path)), 0) }
     }
 
-    private fun create(path: String, restored: List<ChatMessage> = emptyList()): ChatSession {
+    private fun create(
+        path: String,
+        restored: List<ChatMessage> = emptyList(),
+    ): ChatSession {
         val name = subject(path)
-        val session = object : ChatSession(
-            project,
-            scope,
-            backendFactory = ChatBackendFactory { _ -> backend(path) },
-            welcome = welcome(path),
-            restored = restored,
-        ) {
-            override fun replyProgressTitle(text: String) = "Answering about $name"
-        }
+        val session =
+            object : ChatSession(
+                project,
+                scope,
+                backendFactory = ChatBackendFactory { _ -> backend(path) },
+                welcome = welcome(path),
+                restored = restored,
+            ) {
+                override fun replyProgressTitle(text: String) = "Answering about $name"
+            }
         subscriptions[session] = session.subscribe { changed(path) }
         return session
     }
@@ -227,7 +246,8 @@ internal class WallChatPanel(
     private val onResize: (Dimension) -> Unit = {},
     private val onResetSize: () -> Unit = {},
     private val maxResizeSize: () -> Dimension = { Dimension(JBUI.scale(960), JBUI.scale(900)) },
-) : JPanel(BorderLayout(0, JBUI.scale(6))), Disposable {
+) : JPanel(BorderLayout(0, JBUI.scale(6))),
+    Disposable {
     internal var resizeAnchor: WallChatResizeAnchor = resizeAnchor
         set(value) {
             if (field == value) return
@@ -235,50 +255,59 @@ internal class WallChatPanel(
             repaint()
         }
 
-    private val history = ComboBox<ChatSession>().apply {
-        name = "$id-chat-history"
-        toolTipText = words.historyTooltip
-        renderer = labelListCellRenderer { session ->
-            val count = session.messages.count { it.role == ChatRole.USER }
-            wallChatTitle(session.messages) + if (count > 1) " · $count questions" else ""
+    private val history =
+        ComboBox<ChatSession>().apply {
+            name = "$id-chat-history"
+            toolTipText = words.historyTooltip
+            renderer =
+                labelListCellRenderer { session ->
+                    val count = session.messages.count { it.role == ChatRole.USER }
+                    wallChatTitle(session.messages) + if (count > 1) " · $count questions" else ""
+                }
+            isSwingPopup = true
+            minimumSize = Dimension(0, preferredSize.height)
+            accessibleContext.accessibleName = "Chat history"
         }
-        isSwingPopup = true
-        minimumSize = Dimension(0, preferredSize.height)
-        accessibleContext.accessibleName = "Chat history"
-    }
     private val transcript = ChatTranscriptPanel(JBUI.scale(6))
-    private val scroll = JBScrollPane(transcript).apply {
-        containWheel()
-        border = JBUI.Borders.customLine(JBColor.border(), 1, 0, 1, 0)
-        horizontalScrollBarPolicy = JBScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED
-        isOpaque = false
-        viewport.isOpaque = false
-    }
-    val input = JBTextArea(3, 0).apply {
-        name = "$id-chat-input"
-        lineWrap = true
-        wrapStyleWord = true
-        font = UIUtil.getLabelFont()
-        emptyText.text = words.placeholder
-        toolTipText = "Enter sends · Shift+Enter adds a line · Esc hides"
-        border = JBUI.Borders.empty(4)
-    }
+    private val scroll =
+        JBScrollPane(transcript).apply {
+            containWheel()
+            border = JBUI.Borders.customLine(JBColor.border(), 1, 0, 1, 0)
+            horizontalScrollBarPolicy = JBScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED
+            isOpaque = false
+            viewport.isOpaque = false
+        }
+    val input =
+        JBTextArea(3, 0).apply {
+            name = "$id-chat-input"
+            lineWrap = true
+            wrapStyleWord = true
+            font = UIUtil.getLabelFont()
+            emptyText.text = words.placeholder
+            toolTipText = "Enter sends · Shift+Enter adds a line · Esc hides"
+            border = JBUI.Borders.empty(4)
+        }
     private val send = JButton("Send").apply { keyboardReachable() }
     private val stop = JButton("Stop").apply { keyboardReachable() }
-    private val delete = iconButton(AllIcons.Actions.GC, "Delete the shown chat and stop its reply") { chats.deleteActive(path) }.apply {
-        name = "$id-delete-chat"
-    }
-    private val status = JBLabel("", UIUtil.ComponentStyle.SMALL, UIUtil.FontColor.BRIGHTER).apply {
-        name = "$id-chat-status"
-        minimumSize = Dimension(0, preferredSize.height)
-    }
+    private val delete =
+        iconButton(AllIcons.Actions.GC, "Delete the shown chat and stop its reply") { chats.deleteActive(path) }.apply {
+            name = "$id-delete-chat"
+        }
+    private val status =
+        JBLabel("", UIUtil.ComponentStyle.SMALL, UIUtil.FontColor.BRIGHTER).apply {
+            name = "$id-chat-status"
+            minimumSize = Dimension(0, preferredSize.height)
+        }
+
     /** The model the shown conversation answers with; switching keeps the conversation. */
-    private val modelPicker = ChatModelPicker(chats.project) { chats.active(path) }.apply {
-        name = "$id-chat-provider"
-        font = JBUI.Fonts.smallFont()
-        horizontalAlignment = javax.swing.SwingConstants.LEFT
-        minimumSize = Dimension(0, preferredSize.height)
-    }
+    private val modelPicker =
+        ChatModelPicker(chats.project) { chats.active(path) }.apply {
+            name = "$id-chat-provider"
+            font = JBUI.Fonts.smallFont()
+            horizontalAlignment = javax.swing.SwingConstants.LEFT
+            minimumSize = Dimension(0, preferredSize.height)
+        }
+
     /** Each conversation's unsent text, kept while another one is shown. */
     private val drafts = IdentityHashMap<ChatSession, String>()
     private var shown: ChatSession? = null
@@ -295,49 +324,94 @@ internal class WallChatPanel(
         toolTipText = words.titleTooltip
         // The window floats on the wall: a wheel over any of it scrolls the chat or nothing, never the canvas behind.
         absorbWheel()
-        add(JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
-            isOpaque = false
-            add(history, BorderLayout.CENTER)
-            add(JPanel(GridLayout(1, 0, JBUI.scale(2), 0)).apply {
+        add(
+            JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
                 isOpaque = false
-                add(iconButton(AllIcons.General.Add, words.newChatTooltip) { chats.newChat(path); input.requestFocusInWindow() }.apply {
-                    name = "$id-new-chat"
-                    accessibleContext.accessibleName = "New chat"
-                })
-                add(delete)
-                add(iconButton(AllIcons.Actions.Close, "Fold the chat (Esc)") { onClose() }.apply {
-                    name = "$id-hide-chat"
-                    accessibleContext.accessibleName = "Hide chat"
-                })
-            }, BorderLayout.EAST)
-        }, BorderLayout.NORTH)
+                add(history, BorderLayout.CENTER)
+                add(
+                    JPanel(GridLayout(1, 0, JBUI.scale(2), 0)).apply {
+                        isOpaque = false
+                        add(
+                            iconButton(AllIcons.General.Add, words.newChatTooltip) {
+                                chats.newChat(path)
+                                input.requestFocusInWindow()
+                            }.apply {
+                                name = "$id-new-chat"
+                                accessibleContext.accessibleName = "New chat"
+                            },
+                        )
+                        add(delete)
+                        add(
+                            iconButton(AllIcons.Actions.Close, "Fold the chat (Esc)") { onClose() }.apply {
+                                name = "$id-hide-chat"
+                                accessibleContext.accessibleName = "Hide chat"
+                            },
+                        )
+                    },
+                    BorderLayout.EAST,
+                )
+            },
+            BorderLayout.NORTH,
+        )
         add(scroll, BorderLayout.CENTER)
-        add(JPanel(BorderLayout(0, JBUI.scale(4))).apply {
-            isOpaque = false
-            add(JBScrollPane(input).apply { border = JBUI.Borders.customLine(JBColor.border(), 1); containWheel() }, BorderLayout.CENTER)
-            add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+        add(
+            JPanel(BorderLayout(0, JBUI.scale(4))).apply {
                 isOpaque = false
-                add(JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
-                    isOpaque = false
-                    add(modelPicker, BorderLayout.CENTER)
-                    add(status, BorderLayout.EAST)
-                }, BorderLayout.CENTER)
-                add(JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(4), 0)).apply {
-                    isOpaque = false
-                    add(stop)
-                    add(send)
-                }, BorderLayout.EAST)
-            }, BorderLayout.SOUTH)
-        }, BorderLayout.SOUTH)
+                add(
+                    JBScrollPane(input).apply {
+                        border = JBUI.Borders.customLine(JBColor.border(), 1)
+                        containWheel()
+                    },
+                    BorderLayout.CENTER,
+                )
+                add(
+                    JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+                        isOpaque = false
+                        add(
+                            JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
+                                isOpaque = false
+                                add(modelPicker, BorderLayout.CENTER)
+                                add(status, BorderLayout.EAST)
+                            },
+                            BorderLayout.CENTER,
+                        )
+                        add(
+                            JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(4), 0)).apply {
+                                isOpaque = false
+                                add(stop)
+                                add(send)
+                            },
+                            BorderLayout.EAST,
+                        )
+                    },
+                    BorderLayout.SOUTH,
+                )
+            },
+            BorderLayout.SOUTH,
+        )
         history.addActionListener { if (!syncing && history.selectedIndex >= 0) chats.select(path, history.selectedIndex) }
         send.addActionListener { submit() }
         stop.addActionListener { chats.active(path).stop() }
         input.getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke("ENTER"), "wall-chat-send")
         input.getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke("shift ENTER"), "insert-break")
         input.getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke("ESCAPE"), "wall-chat-hide")
-        input.actionMap.put("wall-chat-send", object : AbstractAction() { override fun actionPerformed(e: ActionEvent?) = submit() })
-        input.actionMap.put("wall-chat-hide", object : AbstractAction() { override fun actionPerformed(e: ActionEvent?) = onClose() })
-        input.addFocusListener(object : FocusAdapter() { override fun focusGained(e: FocusEvent) = onRaise() })
+        input.actionMap.put(
+            "wall-chat-send",
+            object : AbstractAction() {
+                override fun actionPerformed(e: ActionEvent?) = submit()
+            },
+        )
+        input.actionMap.put(
+            "wall-chat-hide",
+            object : AbstractAction() {
+                override fun actionPerformed(e: ActionEvent?) = onClose()
+            },
+        )
+        input.addFocusListener(
+            object : FocusAdapter() {
+                override fun focusGained(e: FocusEvent) = onRaise()
+            },
+        )
         // Install resize before the fallback press listener so edge drags take precedence over plain raise.
         WallChatResizeHandler(
             panel = this,
@@ -348,7 +422,11 @@ internal class WallChatPanel(
             onResetSize = onResetSize,
         ).install()
         // The window takes its own presses, so they neither pan the wall nor reach the blocks under it.
-        addMouseListener(object : MouseAdapter() { override fun mousePressed(e: MouseEvent) = onRaise() })
+        addMouseListener(
+            object : MouseAdapter() {
+                override fun mousePressed(e: MouseEvent) = onRaise()
+            },
+        )
         render()
     }
 
@@ -368,7 +446,11 @@ internal class WallChatPanel(
         }
     }
 
-    private fun iconButton(icon: Icon, tooltip: String, action: () -> Unit) = JButton(icon).apply {
+    private fun iconButton(
+        icon: Icon,
+        tooltip: String,
+        action: () -> Unit,
+    ) = JButton(icon).apply {
         toolTipText = tooltip
         accessibleContext.accessibleName = tooltip
         putClientProperty("JButton.buttonType", "toolBarButton")
@@ -398,7 +480,11 @@ internal class WallChatPanel(
         forceScrollToBottom = false
         syncing = true
         try {
-            if ((0 until history.itemCount).map(history::getItemAt) != sessions) history.model = DefaultComboBoxModel(sessions.toTypedArray())
+            if ((0 until history.itemCount).map(history::getItemAt) !=
+                sessions
+            ) {
+                history.model = DefaultComboBoxModel(sessions.toTypedArray())
+            }
             history.selectedIndex = chats.activeIndex(path)
             history.repaint()
         } finally {
@@ -411,34 +497,43 @@ internal class WallChatPanel(
         }
         transcript.removeAll()
         active.messages.forEach { message ->
-            transcript.add(when (message.role) {
-                ChatRole.TOOL -> ChatToolRow(
-                    summary = message.text,
-                    tooltip = message.toolCall?.let { "${it.name}(${it.arguments})" },
-                    detail = message.toolCall?.result,
-                    compact = true,
-                )
-                ChatRole.NOTICE -> ChatMessageCard(
-                    role = ChatRole.NOTICE,
-                    body = text(message.text).apply { foreground = UIUtil.getContextHelpForeground() },
-                )
-                else -> {
-                    val pane = LinkedTextPane(chats.project, chats.scope).apply {
-                        border = JBUI.Borders.empty(2, 0)
-                        navigator = this@WallChatPanel.navigator
-                        onRendered = { onMessageRendered() }
-                        addMouseListener(object : MouseAdapter() { override fun mousePressed(e: MouseEvent) = onRaise() })
-                        markdown = message.text
+            transcript.add(
+                when (message.role) {
+                    ChatRole.TOOL ->
+                        ChatToolRow(
+                            summary = message.text,
+                            tooltip = message.toolCall?.let { "${it.name}(${it.arguments})" },
+                            detail = message.toolCall?.result,
+                            compact = true,
+                        )
+                    ChatRole.NOTICE ->
+                        ChatMessageCard(
+                            role = ChatRole.NOTICE,
+                            body = text(message.text).apply { foreground = UIUtil.getContextHelpForeground() },
+                        )
+                    else -> {
+                        val pane =
+                            LinkedTextPane(chats.project, chats.scope).apply {
+                                border = JBUI.Borders.empty(2, 0)
+                                navigator = this@WallChatPanel.navigator
+                                onRendered = { onMessageRendered() }
+                                addMouseListener(
+                                    object : MouseAdapter() {
+                                        override fun mousePressed(e: MouseEvent) = onRaise()
+                                    },
+                                )
+                                markdown = message.text
+                            }
+                        ChatMessageCard(
+                            role = message.role,
+                            body = pane,
+                            rawMarkdown = message.text,
+                            idPrefix = id,
+                            author = message.model,
+                        )
                     }
-                    ChatMessageCard(
-                        role = message.role,
-                        body = pane,
-                        rawMarkdown = message.text,
-                        idPrefix = id,
-                        author = message.model,
-                    )
-                }
-            })
+                },
+            )
         }
         val busy = active.busy
         if (busy) transcript.add(ChatBusyRow("Answering…"))
@@ -475,14 +570,15 @@ internal class WallChatPanel(
         if (atBottom) SwingUtilities.invokeLater { scroll.verticalScrollBar.let { it.value = it.maximum } }
     }
 
-    private fun text(value: String) = JBTextArea(value).apply {
-        isEditable = false
-        lineWrap = true
-        wrapStyleWord = true
-        isOpaque = false
-        font = UIUtil.getLabelFont()
-        border = JBUI.Borders.empty(2, 0)
-    }
+    private fun text(value: String) =
+        JBTextArea(value).apply {
+            isEditable = false
+            lineWrap = true
+            wrapStyleWord = true
+            isOpaque = false
+            font = UIUtil.getLabelFont()
+            border = JBUI.Borders.empty(2, 0)
+        }
 
     override fun dispose() {
         subscription.dispose()
@@ -503,7 +599,15 @@ internal fun wallChatHeight(blockHeight: Int): Int = blockHeight.coerceIn(JBUI.s
 internal fun wallCanvasChatHeight(room: Int): Int = room.coerceIn(JBUI.scale(340), JBUI.scale(640))
 
 /** A conversation's name in a chat's history: its first question on one line, clipped; "New chat" before one is asked. */
-internal fun wallChatTitle(messages: List<ChatMessage>, max: Int = 36): String {
-    val first = messages.firstOrNull { it.role == ChatRole.USER }?.text?.replace(Regex("\\s+"), " ")?.trim() ?: return "New chat"
+internal fun wallChatTitle(
+    messages: List<ChatMessage>,
+    max: Int = 36,
+): String {
+    val first =
+        messages
+            .firstOrNull { it.role == ChatRole.USER }
+            ?.text
+            ?.replace(Regex("\\s+"), " ")
+            ?.trim() ?: return "New chat"
     return if (first.length <= max) first else first.take(max - 1).trimEnd() + "…"
 }

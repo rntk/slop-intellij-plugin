@@ -5,8 +5,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class SymbolCandidatesTest {
-    private fun candidate(path: String, line: Int = 1, container: String? = null, kind: SymbolKind = SymbolKind.FUNCTION, name: String = "run") =
-        SymbolCandidate(name, kind, container, path, "/app/$path", line)
+    private fun candidate(
+        path: String,
+        line: Int = 1,
+        container: String? = null,
+        kind: SymbolKind = SymbolKind.FUNCTION,
+        name: String = "run",
+    ) = SymbolCandidate(name, kind, container, path, "/app/$path", line)
 
     @Test
     fun `candidates join by file in rank order, each file's declarations in line order`() {
@@ -55,11 +60,12 @@ class SymbolCandidatesTest {
         val scoped = candidate("src/y/Scoped.kt")
         val sibling = candidate("src/x/Sibling.kt")
         val mentioned = candidate("src/x/Mentioned.kt")
-        val ranked = rankSymbolCandidates(
-            listOf(far, scoped, sibling, mentioned),
-            SymbolMention(0, 3, "run"),
-            SymbolHints(files = listOf("src/x/Mentioned.kt"), scopeFiles = setOf("src/y/Scoped.kt")),
-        )
+        val ranked =
+            rankSymbolCandidates(
+                listOf(far, scoped, sibling, mentioned),
+                SymbolMention(0, 3, "run"),
+                SymbolHints(files = listOf("src/x/Mentioned.kt"), scopeFiles = setOf("src/y/Scoped.kt")),
+            )
         assertEquals(listOf(mentioned, sibling, scoped, far), ranked)
     }
 
@@ -81,7 +87,6 @@ class SymbolCandidatesTest {
         assertEquals(function, rankSymbolCandidates(listOf(field, function), SymbolMention(0, 6, "item", call = true)).first())
     }
 
-
     @Test
     fun `declarations sharing a line stay distinct by column`() {
         val first = candidate("src/A.kt", line = 3).copy(column = 5)
@@ -95,10 +100,12 @@ class SymbolCandidatesTest {
         val worker = candidate("src/w/Worker.kt", container = "Worker")
         val near = candidate("src/x/Near.kt", container = "Near")
         assertEquals(listOf(worker), rankSymbolCandidates(others + worker, SymbolMention(0, 10, "run", listOf("Worker")), limit = 200))
-        val ranked = rankSymbolCandidates(others + near, SymbolMention(0, 3, "run"), SymbolHints(files = listOf("src/x/Near.kt")), limit = 200)
+        val ranked =
+            rankSymbolCandidates(others + near, SymbolMention(0, 3, "run"), SymbolHints(files = listOf("src/x/Near.kt")), limit = 200)
         assertEquals(200, ranked.size)
         assertEquals(near, ranked.first())
     }
+
     @Test
     fun labels() {
         val c = candidate("src/main/kotlin/dev/Run.kt", line = 12, container = "Runner")

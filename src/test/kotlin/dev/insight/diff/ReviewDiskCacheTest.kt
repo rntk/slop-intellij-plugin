@@ -1,86 +1,97 @@
 package dev.insight.diff
 
-import dev.insight.review.Summary
-import dev.insight.review.summarizeGrouping
-import dev.insight.review.summarizeTopics
-import dev.insight.review.summarize
-import com.google.gson.JsonPrimitive
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.google.gson.JsonPrimitive
 import com.intellij.util.xmlb.XmlSerializer
 import dev.insight.codereview.CodeFile
 import dev.insight.codereview.CodeReviewState
 import dev.insight.codereview.CodeScope
 import dev.insight.codereview.CodeSnapshot
 import dev.insight.codereview.reviewCacheContext
-import dev.insight.decisions.DecisionAnswer
-import dev.insight.decisions.DecisionRequest
-import dev.insight.decisions.DecisionResponse
-import dev.insight.decisions.DecisionUsage
 import dev.insight.review.ReviewDiskCache
 import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewedFiles
 import dev.insight.review.ReviewedMarkStore
+import dev.insight.review.Summary
 import dev.insight.review.SummaryKind
-import dev.insight.review.buildSummaryTree
 import dev.insight.review.chatFocus
 import dev.insight.review.current
 import dev.insight.review.reviewFingerprint
 import dev.insight.review.reviewJson
+import dev.insight.review.summarize
+import dev.insight.review.summarizeGrouping
+import dev.insight.review.summarizeTopics
 import dev.insight.review.topicReadingSummaries
-import java.nio.file.Files
-import java.io.IOException
+import dev.insight.testing.runBlockingWithTimeout
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
-import dev.insight.testing.runBlockingWithTimeout
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.IOException
+import java.nio.file.Files
 
 class ReviewDiskCacheTest {
     @get:Rule val temp = TemporaryFolder()
     private val directory get() = temp.root.toPath().resolve(".insight/review-cache")
+
     private fun cache() = ReviewDiskCache(directory)
+
     private val marks = ReviewedMarkStore()
+
     private fun snapshot(text: String = "fun a() = 1") = CodeSnapshot(CodeScope("", "/repo"), listOf(CodeFile("a.kt", "/repo/a.kt", text)))
+
     private fun code(snapshot: CodeSnapshot = snapshot()) = CodeReviewState(cache = cache(), marks = marks).apply { update(snapshot) }
-    private fun fill(current: () -> ReviewSummaries, save: (Map<Int, String>) -> Unit) {
+
+    private fun fill(
+        current: () -> ReviewSummaries,
+        save: (Map<Int, String>) -> Unit,
+    ) {
         while (!current().complete) save(current().ready().associateWith { "Generated summary $it" })
     }
 
-    @Test fun `background cache restores cold slots and flushes the latest merged results on shutdown`() = runBlockingWithTimeout {
-        val snapshot = snapshot()
-        val otherScope = snapshot.copy(scope = CodeScope("other", "/repo/other"))
-        val original = code(snapshot)
-        fill({ original.summaries }) { original.summarize(original.revision, it) }
+    @Test fun `background cache restores cold slots and flushes the latest merged results on shutdown`() =
+        runBlockingWithTimeout {
+            val snapshot = snapshot()
+            val otherScope = snapshot.copy(scope = CodeScope("other", "/repo/other"))
+            val original = code(snapshot)
+            fill({ original.summaries }) { original.summarize(original.revision, it) }
 
-        val job = SupervisorJob()
-        val disk = ReviewDiskCache(directory, CoroutineScope(job))
-        suspend fun open(next: CodeSnapshot) = CodeReviewState(cache = disk).apply {
-            preloadCache(next.reviewCacheContext)
-            update(next)
-        }
-        try {
-            val first = open(snapshot)
-            assertEquals(original.summaries.text(0), first.summaries.text(0))
-            val second = open(snapshot)
-            second.assignTopic(second.revision, "a.kt", "Application > Values")
-            first.clearSummaries()
-            val other = open(otherScope)
-            fill({ other.summaries }) { other.summarize(other.revision, it) }
-            assertEquals(second.topics.labels, open(snapshot).topics.labels)
-        } finally {
-            job.cancelAndJoin()
-        }
+            val job = SupervisorJob()
+            val disk = ReviewDiskCache(directory, CoroutineScope(job))
 
-        val restored = code(snapshot)
-        assertFalse(restored.summaries.complete)
-        assertEquals(mapOf("a.kt" to "Application > Values"), restored.topics.labels)
-        assertTrue(code(otherScope).summaries.complete)
-    }
+            suspend fun open(next: CodeSnapshot) =
+                CodeReviewState(cache = disk).apply {
+                    preloadCache(next.reviewCacheContext)
+                    update(next)
+                }
+            try {
+                val first = open(snapshot)
+                assertEquals(original.summaries.text(0), first.summaries.text(0))
+                val second = open(snapshot)
+                second.assignTopic(second.revision, "a.kt", "Application > Values")
+                first.clearSummaries()
+                val other = open(otherScope)
+                fill({ other.summaries }) { other.summarize(other.revision, it) }
+                assertEquals(second.topics.labels, open(snapshot).topics.labels)
+            } finally {
+                job.cancelAndJoin()
+            }
+
+            val restored = code(snapshot)
+            assertFalse(restored.summaries.complete)
+            assertEquals(mapOf("a.kt" to "Application > Values"), restored.topics.labels)
+            assertTrue(code(otherScope).summaries.complete)
+        }
 
     @Test fun `focused code chat keeps the chosen version over cached summaries until generated in this tab`() {
         val snapshot = snapshot().let { it.copy(files = it.files + CodeFile("b.kt", "/repo/b.kt", "fun b() = 2")) }
@@ -89,9 +100,12 @@ class ReviewDiskCacheTest {
         val chosen = original.summaries.summarize(mapOf(0 to "Chosen version"))
         val focus = chatFocus(chosen.tree.root, chosen)
         val chat = code(snapshot)
+
         fun current() = focus.current(snapshot.byPath.keys, chat.summaries, chat.topicSummaries)
         assertEquals("Chosen version", current().context.single().text)
-        val file = chat.summaries.tree.nodes.first { it.kind == SummaryKind.FILE }
+        val file =
+            chat.summaries.tree.nodes
+                .first { it.kind == SummaryKind.FILE }
         chat.summarize(chat.revision, mapOf(file.id to "New file summary"))
         assertEquals("Chosen version", current().context.single().text)
         // Writing even the same text as the cache is a deliberate replacement of the chosen version.
@@ -100,12 +114,20 @@ class ReviewDiskCacheTest {
         assertEquals(cachedRoot, current().context.single().text)
         chat.update(snapshot.copy(files = snapshot.files + CodeFile("c.kt", "/repo/c.kt", "fun c() = 3")))
         val fileFocus = chatFocus(chosen.tree[file.id], chosen)
-        assertEquals("New file summary", fileFocus.current(chat.snapshot.byPath.keys, chat.summaries, chat.topicSummaries).context.last().text)
+        assertEquals(
+            "New file summary",
+            fileFocus
+                .current(chat.snapshot.byPath.keys, chat.summaries, chat.topicSummaries)
+                .context
+                .last()
+                .text,
+        )
     }
 
     @Test fun `focused diff chat keeps chosen topic and file summaries over restored and seeded text`() {
         val files = listOf("a.kt", "b.kt").map { ReviewFile(it, "/repo/$it", null, "modified", "patch", "hash") }
         val snapshot = ReviewSnapshot(files, emptyList())
+
         fun load() = DiffReviewState(cache = cache()).apply { update(snapshot) }
         val original = load()
         fill({ original.summaries }) { original.summarize(original.revision, it) }
@@ -115,16 +137,24 @@ class ReviewDiskCacheTest {
         val node = chosen.tree.nodes.first { it.kind == SummaryKind.FILE }
         val focus = chatFocus(node, chosen)
         val chat = load()
+
         fun current() = focus.current(files.mapTo(hashSetOf()) { it.path }, chat.summaries, chat.topicSummaries)
         assertEquals(focus.context, current().context)
         chat.startTopicSummaries(chat.revision)
         assertEquals(focus.context, current().context)
         val restored = load()
-        assertEquals(focus.context, focus.current(files.mapTo(hashSetOf()) { it.path }, restored.summaries, restored.topicSummaries).context)
-        val file = chat.summaries.tree.nodes.single { it.path == node.path }
+        assertEquals(
+            focus.context,
+            focus.current(files.mapTo(hashSetOf()) { it.path }, restored.summaries, restored.topicSummaries).context,
+        )
+        val file =
+            chat.summaries.tree.nodes
+                .single { it.path == node.path }
         chat.summarize(chat.revision, mapOf(file.id to "New file summary"))
         assertEquals(focus.context.dropLast(1).map { it.text } + "New file summary", current().context.map { it.text })
-        val topic = chat.topicSummaries.tree.nodes.single { it.identity == "topic:application > values" }
+        val topic =
+            chat.topicSummaries.tree.nodes
+                .single { it.identity == "topic:application > values" }
         chat.summarizeTopics(chat.revision, mapOf(topic.id to "New topic summary"))
         assertEquals(listOf("New topic summary", "New file summary"), current().context.map { it.text })
     }
@@ -149,19 +179,30 @@ class ReviewDiskCacheTest {
         val state = code()
         fill({ state.summaries }) { state.summarize(state.revision, it) }
         state.assignTopic(state.revision, "a.kt", "Application > Values")
-        val leaf = state.summaries.tree.nodes.single { it.kind == SummaryKind.FILE }
+        val leaf =
+            state.summaries.tree.nodes
+                .single { it.kind == SummaryKind.FILE }
         state.setReviewed(leaf, true)
         val file = Files.walk(directory).use { paths -> paths.filter { it.toString().endsWith(".json") }.findFirst().get() }
         val root = JsonParser.parseString(Files.readString(file)).asJsonObject
         // Previous releases stored generated summaries directly under the evidence key.
-        root.getAsJsonObject("value").add("summaries", JsonObject().apply {
-            state.summaries.tree.nodes.forEach { addProperty(it.key, Summary.plain("Old interpretation").encode()) }
-        })
+        root.getAsJsonObject("value").add(
+            "summaries",
+            JsonObject().apply {
+                state.summaries.tree.nodes
+                    .forEach { addProperty(it.key, Summary.plain("Old interpretation").encode()) }
+            },
+        )
         Files.writeString(file, root.toString())
         val restored = code()
         assertEquals(0, restored.summaries.count)
         assertEquals(state.topics.labels, restored.topics.labels)
-        assertTrue(restored.reviewed.isReviewed(restored.summaries.tree.nodes.single { it.kind == SummaryKind.FILE }))
+        assertTrue(
+            restored.reviewed.isReviewed(
+                restored.summaries.tree.nodes
+                    .single { it.kind == SummaryKind.FILE },
+            ),
+        )
     }
 
     @Test fun `same length edit misses its entries while the previous snapshot stays restorable`() {
@@ -192,6 +233,7 @@ class ReviewDiskCacheTest {
     @Test fun `diff results survive restart and moved refs but changed evidence invalidates them`() {
         val file = ReviewFile("a.kt", "/repo/a.kt", null, "modified", "-1\n+2", "hash1")
         val snapshot = ReviewSnapshot(listOf(file), emptyList())
+
         fun load(next: ReviewSnapshot = snapshot) = DiffReviewState(cache = cache()).apply { update(next) }
         val state = load()
         fill({ state.summaries }) { state.summarize(state.revision, it) }
@@ -213,7 +255,12 @@ class ReviewDiskCacheTest {
         assertTrue(load().groupingSummaries.complete)
         // Same request and evidence: the diff is identical, so a moved ref keeps the results, as it does in a live review.
         assertTrue(load(snapshot.copy(comparison = ReviewComparison(baseRevision = "new-head"))).summaries.complete)
-        assertEquals(0, load(snapshot.copy(comparison = ReviewComparison(ReviewDiffRequest(ReviewDiffMode.REVISIONS, "/repo", "main", "dev")))).summaries.count)
+        assertEquals(
+            0,
+            load(
+                snapshot.copy(comparison = ReviewComparison(ReviewDiffRequest(ReviewDiffMode.REVISIONS, "/repo", "main", "dev"))),
+            ).summaries.count,
+        )
         assertEquals(0, load(snapshot.copy(files = listOf(file.copy(fingerprint = "hash2")))).summaries.count)
     }
 
@@ -252,9 +299,10 @@ class ReviewDiskCacheTest {
         val first = ReviewedMarkStore()
         first.set("code", listOf("a", "b"), true)
         val xml = XmlSerializer.serialize(first.state)
-        val reopened = ReviewedMarkStore().apply {
-            loadState(XmlSerializer.deserialize(xml, ReviewedMarkStore.SavedState::class.java))
-        }
+        val reopened =
+            ReviewedMarkStore().apply {
+                loadState(XmlSerializer.deserialize(xml, ReviewedMarkStore.SavedState::class.java))
+            }
         reopened.set("code", listOf("a"), false)
         reopened.set("diff", listOf("c"), true)
         assertEquals(setOf("b"), reopened.keys("code"))
@@ -274,9 +322,14 @@ class ReviewDiskCacheTest {
         val scope = snapshot.scope
         val slot = reviewJson.toJson(listOf("code", null, listOf(scope.path, scope.entry, scope.excludes)))
         val mark = ReviewedFiles.key(snapshot.files.single())
-        cache().write("results", slot, slot, JsonObject().apply {
-            add("reviewed", JsonObject().apply { addProperty(mark, "true") })
-        })
+        cache().write(
+            "results",
+            slot,
+            slot,
+            JsonObject().apply {
+                add("reviewed", JsonObject().apply { addProperty(mark, "true") })
+            },
+        )
         val state = CodeReviewState(cache = cache()).apply { update(snapshot) }
         fill({ state.summaries }) { state.summarize(state.revision, it) }
 
@@ -288,9 +341,10 @@ class ReviewDiskCacheTest {
         assertFalse(load(marks).reviewed.isReviewed("a.kt"))
 
         val xml = XmlSerializer.serialize(marks.state)
-        val reopened = ReviewedMarkStore().apply {
-            loadState(XmlSerializer.deserialize(xml, ReviewedMarkStore.SavedState::class.java))
-        }
+        val reopened =
+            ReviewedMarkStore().apply {
+                loadState(XmlSerializer.deserialize(xml, ReviewedMarkStore.SavedState::class.java))
+            }
         assertFalse(load(reopened).reviewed.isReviewed("a.kt"))
         assertNotNull(cache().read("results", slot, slot))
     }
@@ -302,37 +356,44 @@ class ReviewDiskCacheTest {
 
     private fun writeLegacyMarks(vararg slots: String) {
         for (slot in slots) {
-            cache().write("results", slot, slot, JsonObject().apply {
-                add("reviewed", JsonObject().apply { addProperty("mark-$slot", "true") })
-                add("summaries", JsonObject().apply { addProperty("summary", "generated") })
-            })
+            cache().write(
+                "results",
+                slot,
+                slot,
+                JsonObject().apply {
+                    add("reviewed", JsonObject().apply { addProperty("mark-$slot", "true") })
+                    add("summaries", JsonObject().apply { addProperty("summary", "generated") })
+                },
+            )
         }
     }
 
-    private fun ReviewedMarkStore.reloaded() = ReviewedMarkStore().also {
-        it.loadState(XmlSerializer.deserialize(XmlSerializer.serialize(state), ReviewedMarkStore.SavedState::class.java))
-    }
-
-    @Test fun `legacy marks of loaded and unopened scopes survive a cache clear in the mark store`() = runBlockingWithTimeout {
-        writeLegacyMarks("loaded", "unopened")
-        val job = SupervisorJob()
-        val disk = ReviewDiskCache(directory, CoroutineScope(job), marks)
-        try {
-            disk.preload("loaded")
-            assertTrue(marks.isLegacyImported)
-            disk.clear()
-
-            assertFalse(Files.exists(directory))
-            assertFalse("no archive is written next to the cache", Files.exists(directory.parent.resolve("legacy-reviewed-marks")))
-            assertEquals(0, disk.results("loaded") { it.getValue(ReviewDiskCache.SUMMARIES).size })
-            val reopened = marks.reloaded()
-            assertEquals(setOf("mark-loaded"), reopened.keys("loaded"))
-            assertEquals(setOf("mark-unopened"), reopened.keys("unopened"))
-            assertTrue(reopened.isLegacyImported)
-        } finally {
-            job.cancelAndJoin()
+    private fun ReviewedMarkStore.reloaded() =
+        ReviewedMarkStore().also {
+            it.loadState(XmlSerializer.deserialize(XmlSerializer.serialize(state), ReviewedMarkStore.SavedState::class.java))
         }
-    }
+
+    @Test fun `legacy marks of loaded and unopened scopes survive a cache clear in the mark store`() =
+        runBlockingWithTimeout {
+            writeLegacyMarks("loaded", "unopened")
+            val job = SupervisorJob()
+            val disk = ReviewDiskCache(directory, CoroutineScope(job), marks)
+            try {
+                disk.preload("loaded")
+                assertTrue(marks.isLegacyImported)
+                disk.clear()
+
+                assertFalse(Files.exists(directory))
+                assertFalse("no archive is written next to the cache", Files.exists(directory.parent.resolve("legacy-reviewed-marks")))
+                assertEquals(0, disk.results("loaded") { it.getValue(ReviewDiskCache.SUMMARIES).size })
+                val reopened = marks.reloaded()
+                assertEquals(setOf("mark-loaded"), reopened.keys("loaded"))
+                assertEquals(setOf("mark-unopened"), reopened.keys("unopened"))
+                assertTrue(reopened.isLegacyImported)
+            } finally {
+                job.cancelAndJoin()
+            }
+        }
 
     @Test fun `clearing the cache imports legacy marks even when no scope was opened`() {
         writeLegacyMarks("unopened")
@@ -446,8 +507,12 @@ class ReviewDiskCacheTest {
     }
 
     @Test fun `one changed file misses only its own entries and those of every node above it`() {
-        fun file(path: String, fingerprint: String = "1") = ReviewFile(path, "/repo/$path", null, "modified", "patch $path", fingerprint)
+        fun file(
+            path: String,
+            fingerprint: String = "1",
+        ) = ReviewFile(path, "/repo/$path", null, "modified", "patch $path", fingerprint)
         val files = listOf(file("app/a.kt"), file("app/b.kt"), file("lib/c.kt"))
+
         fun load(next: List<ReviewFile>) = DiffReviewState(cache = cache()).apply { update(ReviewSnapshot(next, emptyList())) }
         val state = load(files)
         fill({ state.summaries }) { state.summarize(state.revision, it) }
@@ -456,11 +521,17 @@ class ReviewDiskCacheTest {
         state.assignTopic(state.revision, "lib/c.kt", "Docs > Guide")
         state.startTopicSummaries(state.revision)
         fill({ state.topicSummaries }) { state.summarizeTopics(state.revision, it) }
+
         fun ReviewSummaries.texts() = tree.nodes.mapNotNull { node -> text(node.id)?.let { node.identity to it } }.toMap()
+
         // Exactly the nodes without the changed file beneath them keep their saved text: never a folder, topic or root above it.
-        fun unaffected(summaries: ReviewSummaries) = summaries.texts().filterKeys { identity ->
-            "app/a.kt" !in summaries.tree.nodes.single { it.identity == identity }.files
-        }
+        fun unaffected(summaries: ReviewSummaries) =
+            summaries.texts().filterKeys { identity ->
+                "app/a.kt" !in
+                    summaries.tree.nodes
+                        .single { it.identity == identity }
+                        .files
+            }
 
         val changed = load(listOf(file("app/a.kt", "2")) + files.drop(1))
         assertEquals(unaffected(state.summaries), changed.summaries.texts())
@@ -499,20 +570,38 @@ class ReviewDiskCacheTest {
             val shared = ReviewDiskCache(directory)
             val marks = ReviewedMarkStore()
             val codeSnapshot = snapshot().let { it.copy(files = it.files + CodeFile("b.kt", "/repo/b.kt", "fun b() = 2")) }
-            val diffSnapshot = ReviewSnapshot(listOf("a.kt", "b.kt").map {
-                ReviewFile(it, "/repo/$it", null, "modified", "patch", "hash")
-            }, emptyList())
+            val diffSnapshot =
+                ReviewSnapshot(
+                    listOf("a.kt", "b.kt").map {
+                        ReviewFile(it, "/repo/$it", null, "modified", "patch", "hash")
+                    },
+                    emptyList(),
+                )
+
             fun tab(cache: ReviewDiskCache = shared): Pair<ReviewedFiles, (String, Boolean) -> Unit> =
                 if (mode == "code") {
                     val state = CodeReviewState(cache = cache, marks = marks).apply { update(codeSnapshot) }
-                    state.reviewed to { path, value -> state.setReviewed(state.summaries.tree.nodes.single { it.path == path }, value) }
+                    state.reviewed to { path, value ->
+                        state.setReviewed(
+                            state.summaries.tree.nodes
+                                .single { it.path == path },
+                            value,
+                        )
+                    }
                 } else {
                     val state = DiffReviewState(cache = cache, marks = marks).apply { update(diffSnapshot) }
-                    state.reviewed to { path, value -> state.setReviewed(state.summaries.tree.nodes.single { it.path == path }, value) }
+                    state.reviewed to { path, value ->
+                        state.setReviewed(
+                            state.summaries.tree.nodes
+                                .single { it.path == path },
+                            value,
+                        )
+                    }
                 }
             val sources: List<ReviewSource> = if (mode == "code") codeSnapshot.files else diffSnapshot.files
             val a = ReviewedFiles.key(sources[0])
             val b = ReviewedFiles.key(sources[1])
+
             fun assertSaved(vararg keys: String) = assertEquals(mode, keys.toSet(), tab(ReviewDiskCache(directory)).first.keys)
 
             val first = tab().second

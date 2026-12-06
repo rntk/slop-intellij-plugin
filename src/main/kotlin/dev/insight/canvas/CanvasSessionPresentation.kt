@@ -1,7 +1,10 @@
 package dev.insight.canvas
 
 /** Session state shared by the canvas views. Accessed on the session's UI thread. */
-internal class CanvasSessionPresentation(private val model: CanvasSessionModel, private val chunkSize: Int) {
+internal class CanvasSessionPresentation(
+    private val model: CanvasSessionModel,
+    private val chunkSize: Int,
+) {
     private val loaded = linkedSetOf<String>()
     val loadedIds: Set<String> get() = loaded
     val loadedCards: List<CanvasCard> get() = model.cards.filter { it.id in loaded }
@@ -19,17 +22,17 @@ internal class CanvasSessionPresentation(private val model: CanvasSessionModel, 
         loaded.addAll(if (includeAll) model.cards.map(CanvasCard::id) else selectInitialLoadedCards(model.cards, chunkSize))
     }
 
-    fun nextChunk(branchParentId: String?): List<CanvasCard> =
-        selectNextLoadedCards(model.cards, loaded, chunkSize, branchParentId)
+    fun nextChunk(branchParentId: String?): List<CanvasCard> = selectNextLoadedCards(model.cards, loaded, chunkSize, branchParentId)
 
     fun unloadedChain(cardId: String): List<CanvasCard> = selectChainToLoad(model.cards, loaded, cardId)
 
-    fun accept(cards: List<CanvasCard>): List<CanvasCard> = cards.mapNotNull { card ->
-        val live = model.card(card.id) ?: return@mapNotNull null
-        if (live.parentId != null && live.parentId !in loaded) return@mapNotNull null
-        loaded += live.id
-        live
-    }
+    fun accept(cards: List<CanvasCard>): List<CanvasCard> =
+        cards.mapNotNull { card ->
+            val live = model.card(card.id) ?: return@mapNotNull null
+            if (live.parentId != null && live.parentId !in loaded) return@mapNotNull null
+            loaded += live.id
+            live
+        }
 
     fun reconcile() {
         loaded.retainAll { model.card(it) != null }

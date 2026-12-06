@@ -51,9 +51,10 @@ internal class CircleChartPanel(
 ) : JPanel(BorderLayout(0, JBUI.scale(4))) {
     private val metric = chart.metric
     private val root = scope ?: chart.root
-    val directory = chart.directory(path).let {
-        if (scope == null || scope.path.isEmpty() || ReviewLineChart.isBeneath(it.path, scope.path)) it else scope
-    }
+    val directory =
+        chart.directory(path).let {
+            if (scope == null || scope.path.isEmpty() || ReviewLineChart.isBeneath(it.path, scope.path)) it else scope
+        }
     internal val packed: PackedCircle? = packCircles(chart, directory, MAX_DEPTH)
     private val baseColor: Color = RadarChartPanel.color(metric.diffSeries ?: RadarSeries.SOURCE)
     internal val canvas = CircleCanvas(diameter)
@@ -63,58 +64,130 @@ internal class CircleChartPanel(
         isOpaque = false
         isFocusable = true
         getAccessibleContext().accessibleName = "${metric.label} circles"
-        add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
-            isOpaque = false
-            if (scope == null || directory.path != root.path) add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
-                name = "charts-circles-breadcrumbs"
+        add(
+            JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
                 isOpaque = false
-                chart.breadcrumbs(directory).dropWhile { it.path != root.path }.forEachIndexed { index, entry ->
-                    if (index > 0) add(JLabel(" / ").apply { font = JBFont.small(); foreground = UIUtil.getContextHelpForeground() })
-                    val title = if (index == 0) rootLabel + entry.path.takeIf { it.isNotEmpty() }?.let { " ($it)" }.orEmpty() else entry.label
-                    add((if (entry.path == directory.path) JLabel(title) else ActionLink(title) { navigate(entry.path) }).apply {
-                        name = "charts-circles-crumb:${entry.path}"
-                        toolTipText = entry.path.ifEmpty { rootLabel }
-                        font = JBFont.small()
-                    })
+                if (scope == null || directory.path != root.path) {
+                    add(
+                        JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
+                            name = "charts-circles-breadcrumbs"
+                            isOpaque = false
+                            chart.breadcrumbs(directory).dropWhile { it.path != root.path }.forEachIndexed { index, entry ->
+                                if (index > 0) {
+                                    add(
+                                        JLabel(" / ").apply {
+                                            font = JBFont.small()
+                                            foreground = UIUtil.getContextHelpForeground()
+                                        },
+                                    )
+                                }
+                                val title =
+                                    if (index ==
+                                        0
+                                    ) {
+                                        rootLabel +
+                                            entry.path
+                                                .takeIf { it.isNotEmpty() }
+                                                ?.let { " ($it)" }
+                                                .orEmpty()
+                                    } else {
+                                        entry.label
+                                    }
+                                add(
+                                    (
+                                        if (entry.path ==
+                                            directory.path
+                                        ) {
+                                            JLabel(title)
+                                        } else {
+                                            ActionLink(title) { navigate(entry.path) }
+                                        }
+                                    ).apply {
+                                        name = "charts-circles-crumb:${entry.path}"
+                                        toolTipText = entry.path.ifEmpty { rootLabel }
+                                        font = JBFont.small()
+                                    },
+                                )
+                            }
+                        },
+                        BorderLayout.CENTER,
+                    )
                 }
-            }, BorderLayout.CENTER)
-            add(JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(4), 0)).apply {
-                isOpaque = false
-                add(JLabel(valueText(directory.value) + if (metric == LineChartMetric.ITEMS) "" else " · " + fileCount(directory.files)).apply {
-                    name = "charts-circles-total"
-                    font = JBFont.small()
-                    foreground = metric.diffSeries?.let(RadarChartPanel::color) ?: UIUtil.getLabelForeground()
-                    toolTipText = metric.description
-                })
-                if (scope == null) add(JLabel(AllIcons.General.ContextHelp).apply {
-                    toolTipText = "Click a folder to walk in, a file to open it, the background to go up · Backspace goes up"
-                    accessibleContext.accessibleName = "Chart navigation help"
-                    accessibleContext.accessibleDescription = toolTipText
-                })
-            }, BorderLayout.EAST)
-        }, BorderLayout.NORTH)
-        add(if (packed == null) JLabel(if (metric.hidesEmpty) "No ${metric.plural} here" else "Nothing to measure here").apply {
-            name = "charts-circles-empty"
-            font = chartFont(font)
-        } else canvas, BorderLayout.CENTER)
+                add(
+                    JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(4), 0)).apply {
+                        isOpaque = false
+                        add(
+                            JLabel(
+                                valueText(directory.value) +
+                                    if (metric ==
+                                        LineChartMetric.ITEMS
+                                    ) {
+                                        ""
+                                    } else {
+                                        " · " + fileCount(directory.files)
+                                    },
+                            ).apply {
+                                name = "charts-circles-total"
+                                font = JBFont.small()
+                                foreground = metric.diffSeries?.let(RadarChartPanel::color) ?: UIUtil.getLabelForeground()
+                                toolTipText = metric.description
+                            },
+                        )
+                        if (scope == null) {
+                            add(
+                                JLabel(AllIcons.General.ContextHelp).apply {
+                                    toolTipText =
+                                        "Click a folder to walk in, a file to open it, the background to go up · Backspace goes up"
+                                    accessibleContext.accessibleName = "Chart navigation help"
+                                    accessibleContext.accessibleDescription = toolTipText
+                                },
+                            )
+                        }
+                    },
+                    BorderLayout.EAST,
+                )
+            },
+            BorderLayout.NORTH,
+        )
+        add(
+            if (packed == null) {
+                JLabel(if (metric.hidesEmpty) "No ${metric.plural} here" else "Nothing to measure here").apply {
+                    name = "charts-circles-empty"
+                    font = chartFont(font)
+                }
+            } else {
+                canvas
+            },
+            BorderLayout.CENTER,
+        )
         installKeys()
     }
 
     /** Walks into a folder or opens a file; the shown directory walks up within the chart's scope. */
-    fun activate(circle: PackedCircle) = when {
-        !circle.entry.directory -> open(circle.entry.path)
-        circle.depth == 0 -> up()
-        else -> navigate(circle.entry.path)
-    }
+    fun activate(circle: PackedCircle) =
+        when {
+            !circle.entry.directory -> open(circle.entry.path)
+            circle.depth == 0 -> up()
+            else -> navigate(circle.entry.path)
+        }
 
     fun up() {
         if (directory.path != root.path) navigate(directory.path.substringBeforeLast('/', ""))
     }
 
     private fun installKeys() {
-        fun bind(key: Int, id: String, action: () -> Unit) {
+        fun bind(
+            key: Int,
+            id: String,
+            action: () -> Unit,
+        ) {
             getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke(key, 0), id)
-            actionMap.put(id, object : AbstractAction() { override fun actionPerformed(e: ActionEvent) = action() })
+            actionMap.put(
+                id,
+                object : AbstractAction() {
+                    override fun actionPerformed(e: ActionEvent) = action()
+                },
+            )
         }
         bind(KeyEvent.VK_RIGHT, "charts-circles-next") { canvas.step(1) }
         bind(KeyEvent.VK_DOWN, "charts-circles-next-down") { canvas.step(1) }
@@ -125,7 +198,9 @@ internal class CircleChartPanel(
         bind(KeyEvent.VK_ESCAPE, "charts-circles-parent-escape") { up() }
     }
 
-    internal inner class CircleCanvas(private val diameter: Int) : JComponent() {
+    internal inner class CircleCanvas(
+        private val diameter: Int,
+    ) : JComponent() {
         /** The hovered circle, or the one the arrow keys picked among the shown directory's entries. */
         var current: PackedCircle? = null
             private set
@@ -136,20 +211,25 @@ internal class CircleChartPanel(
             preferredSize = Dimension(diameter, diameter)
             cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
             toolTipText = ""
-            val mouse = object : MouseAdapter() {
-                override fun mouseMoved(e: MouseEvent) = hover(circleAt(e.x, e.y))
-                override fun mouseExited(e: MouseEvent) = hover(null)
-                override fun mousePressed(e: MouseEvent) {
-                    this@CircleChartPanel.requestFocusInWindow()
-                    popup(e)
+            val mouse =
+                object : MouseAdapter() {
+                    override fun mouseMoved(e: MouseEvent) = hover(circleAt(e.x, e.y))
+
+                    override fun mouseExited(e: MouseEvent) = hover(null)
+
+                    override fun mousePressed(e: MouseEvent) {
+                        this@CircleChartPanel.requestFocusInWindow()
+                        popup(e)
+                    }
+
+                    override fun mouseReleased(e: MouseEvent) = popup(e)
+
+                    override fun mouseClicked(e: MouseEvent) {
+                        if (!SwingUtilities.isLeftMouseButton(e) || e.isPopupTrigger) return
+                        val circle = circleAt(e.x, e.y)
+                        if (circle == null) up() else activate(circle)
+                    }
                 }
-                override fun mouseReleased(e: MouseEvent) = popup(e)
-                override fun mouseClicked(e: MouseEvent) {
-                    if (!SwingUtilities.isLeftMouseButton(e) || e.isPopupTrigger) return
-                    val circle = circleAt(e.x, e.y)
-                    if (circle == null) up() else activate(circle)
-                }
-            }
             addMouseListener(mouse)
             addMouseMotionListener(mouse)
         }
@@ -170,31 +250,42 @@ internal class CircleChartPanel(
         fun step(delta: Int) {
             val top = packed?.let { if (it.entry.directory) it.children else listOf(it) }.orEmpty()
             if (top.isEmpty()) return
-            val index = top.indexOfFirst { it === current || current?.let { c -> ReviewLineChart.isBeneath(c.entry.path, it.entry.path) } == true }
+            val index =
+                top.indexOfFirst {
+                    it === current ||
+                        current?.let { c -> ReviewLineChart.isBeneath(c.entry.path, it.entry.path) } == true
+                }
             hover(top[if (index < 0) (if (delta > 0) 0 else top.lastIndex) else (index + delta).mod(top.size)])
         }
 
         private val scale get() = packed?.let { (min(width, height) / 2.0 - JBUI.scale(MARGIN)).coerceAtLeast(1.0) / it.r } ?: 1.0
+
         private fun sx(x: Double) = width / 2.0 + x * scale
+
         private fun sy(y: Double) = height / 2.0 + y * scale
 
         /** The deepest shown circle under a screen point, or null outside the directory's circle. */
-        fun circleAt(x: Int, y: Int): PackedCircle? =
-            packed?.hit((x - width / 2.0) / scale, (y - height / 2.0) / scale)
+        fun circleAt(
+            x: Int,
+            y: Int,
+        ): PackedCircle? = packed?.hit((x - width / 2.0) / scale, (y - height / 2.0) / scale)
 
         /** The screen centre of the circle at [path], for tests. */
-        fun centreOf(path: String): java.awt.Point? = circles.firstOrNull { it.entry.path == path }
-            ?.let { java.awt.Point(sx(it.x).toInt(), sy(it.y).toInt()) }
+        fun centreOf(path: String): java.awt.Point? =
+            circles
+                .firstOrNull { it.entry.path == path }
+                ?.let { java.awt.Point(sx(it.x).toInt(), sy(it.y).toInt()) }
 
         override fun getToolTipText(event: MouseEvent): String? {
             val circle = circleAt(event.x, event.y) ?: return null
             val entry = circle.entry
-            val what = when {
-                circle.depth == 0 && entry.directory -> if (directory.path == root.path) "" else " · Click to go up"
-                entry.directory -> " · Click to explore"
-                metric.diffSeries == null -> " · Open file"
-                else -> " · View diff"
-            }
+            val what =
+                when {
+                    circle.depth == 0 && entry.directory -> if (directory.path == root.path) "" else " · Click to go up"
+                    entry.directory -> " · Click to explore"
+                    metric.diffSeries == null -> " · Open file"
+                    else -> " · View diff"
+                }
             val files = if (entry.directory && metric != LineChartMetric.ITEMS) " · " + fileCount(entry.files) else ""
             return "${entry.path.ifEmpty { entry.label }} · ${valueText(entry.value)}$files$what"
         }
@@ -222,14 +313,17 @@ internal class CircleChartPanel(
                     g.draw(Ellipse2D.Double(sx(highlight.x) - r, sy(highlight.y) - r, 2 * r, 2 * r))
                 }
                 paintLabels(g)
-            } finally { g.dispose() }
+            } finally {
+                g.dispose()
+            }
         }
 
-        private fun fill(circle: PackedCircle): Color = when {
-            circle.depth == 0 && circle.entry.directory -> alpha(baseColor, 18)
-            circle.entry.directory -> alpha(baseColor, 30 + 14 * circle.depth)
-            else -> alpha(baseColor, if (circle === current) 200 else 130)
-        }
+        private fun fill(circle: PackedCircle): Color =
+            when {
+                circle.depth == 0 && circle.entry.directory -> alpha(baseColor, 18)
+                circle.entry.directory -> alpha(baseColor, 30 + 14 * circle.depth)
+                else -> alpha(baseColor, if (circle === current) 200 else 130)
+            }
 
         /** Labels the shown directory's entries, and nested files roomy enough for their name. */
         private fun paintLabels(g: Graphics2D) {
@@ -245,7 +339,13 @@ internal class CircleChartPanel(
                 if (metrics.stringWidth(label) > 1.8 * r || metrics.height > r) continue
                 val x = sx(circle.x)
                 // Folders with nested circles carry their name near the top rim, clear of their contents.
-                val y = if (nested) sy(circle.y) - r + metrics.ascent + JBUI.scale(4) else sy(circle.y) + metrics.ascent / 2.0 - metrics.descent / 2.0
+                val y =
+                    if (nested) {
+                        sy(circle.y) - r + metrics.ascent + JBUI.scale(4)
+                    } else {
+                        sy(circle.y) + metrics.ascent / 2.0 -
+                            metrics.descent / 2.0
+                    }
                 drawHalo(g, label, x - metrics.stringWidth(label) / 2.0, y)
                 if (!nested && circle.depth <= 1) {
                     g.font = small
@@ -258,7 +358,12 @@ internal class CircleChartPanel(
             }
         }
 
-        private fun drawHalo(g: Graphics2D, text: String, x: Double, y: Double) {
+        private fun drawHalo(
+            g: Graphics2D,
+            text: String,
+            x: Double,
+            y: Double,
+        ) {
             g.color = alpha(UIUtil.getListBackground(), 170)
             val m = g.fontMetrics
             g.fillRoundRect(x.toInt() - 2, (y - m.ascent).toInt(), m.stringWidth(text) + 4, m.height, 6, 6)
@@ -267,15 +372,22 @@ internal class CircleChartPanel(
         }
     }
 
-    private fun alpha(color: Color, alpha: Int) = Color(color.red, color.green, color.blue, alpha.coerceIn(0, 255))
+    private fun alpha(
+        color: Color,
+        alpha: Int,
+    ) = Color(color.red, color.green, color.blue, alpha.coerceIn(0, 255))
 
     private fun number(value: Long) = String.format(Locale.US, "%,d", value)
+
     private fun valueText(value: Long) = "${number(value)} ${metric.unitText(value)}"
+
     private fun fileCount(files: Int) = "${number(files.toLong())} ${if (files == 1) "file" else "files"}"
+
     private fun chartFont(font: java.awt.Font) = font.deriveFont(font.size2D * FONT_SCALE)
 
     private companion object {
         const val FONT_SCALE = 1.32f
+
         /** Nesting shown below the directory: its entries and two more levels. */
         const val MAX_DEPTH = 3
         const val MARGIN = 4

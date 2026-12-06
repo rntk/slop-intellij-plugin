@@ -26,9 +26,18 @@ import java.lang.ref.WeakReference
  * Computes, caches, and applies IDE lexer-based syntax highlighting to [SourceTextView]s across zoom rebuilds and
  * color-scheme changes.
  */
-internal class SourceSyntaxHighlights(private val project: Project?) : Disposable {
-    private data class Key(val path: String, val text: String)
-    private class Entry(val key: Key, val ref: WeakReference<SourceTextView>)
+internal class SourceSyntaxHighlights(
+    private val project: Project?,
+) : Disposable {
+    private data class Key(
+        val path: String,
+        val text: String,
+    )
+
+    private class Entry(
+        val key: Key,
+        val ref: WeakReference<SourceTextView>,
+    )
 
     private val cached = mutableMapOf<Key, List<List<WallSpan>>?>()
     private val pending = linkedMapOf<Key, Int>()
@@ -39,7 +48,11 @@ internal class SourceSyntaxHighlights(private val project: Project?) : Disposabl
     private var disposed = false
     private var generation = 0
 
-    fun attach(path: String, text: String?, view: SourceTextView) {
+    fun attach(
+        path: String,
+        text: String?,
+        view: SourceTextView,
+    ) {
         if (disposed || text.isNullOrEmpty()) return
         val key = Key(path, text)
         attached.removeAll { it.ref.get() == null }
@@ -52,9 +65,12 @@ internal class SourceSyntaxHighlights(private val project: Project?) : Disposabl
         if (!subscribed) {
             subscribed = true
             val bus = project?.messageBus ?: app.messageBus
-            bus.connect(this).subscribe(EditorColorsManager.TOPIC, EditorColorsListener {
-                app.invokeLater({ if (!disposed) rehighlight() }, ModalityState.any())
-            })
+            bus.connect(this).subscribe(
+                EditorColorsManager.TOPIC,
+                EditorColorsListener {
+                    app.invokeLater({ if (!disposed) rehighlight() }, ModalityState.any())
+                },
+            )
         }
         pending.putIfAbsent(key, view.lineCount)
         startWorker()
@@ -63,30 +79,32 @@ internal class SourceSyntaxHighlights(private val project: Project?) : Disposabl
     private fun startWorker() {
         if (pending.isEmpty() || worker?.isActive == true) return
         val scope = ownedScope ?: uiCoroutineScope(project).also { ownedScope = it }
-        worker = scope.launch(ModalityState.defaultModalityState().asContextElement()) {
-            while (pending.isNotEmpty()) {
-                ensureActive()
-                val gen = generation
-                val scheme = EditorColorsManager.getInstance().globalScheme
-                val (key, lineCount) = pending.entries.first()
-                try {
-                    val spans = runCatchingReported(LOG, "Could not highlight ${key.path}") {
-                        withContext(Dispatchers.Default) {
-                            readAction { WallSyntax.side(project, key.path, key.text, lineCount, scheme)?.spans }
+        worker =
+            scope.launch(ModalityState.defaultModalityState().asContextElement()) {
+                while (pending.isNotEmpty()) {
+                    ensureActive()
+                    val gen = generation
+                    val scheme = EditorColorsManager.getInstance().globalScheme
+                    val (key, lineCount) = pending.entries.first()
+                    try {
+                        val spans =
+                            runCatchingReported(LOG, "Could not highlight ${key.path}") {
+                                withContext(Dispatchers.Default) {
+                                    readAction { WallSyntax.side(project, key.path, key.text, lineCount, scheme)?.spans }
+                                }
+                            }.getOrNull()
+                        if (gen == generation && !disposed) {
+                            cached[key] = spans
+                            attached.removeAll { it.ref.get() == null }
+                            for (entry in attached) {
+                                if (entry.key == key) entry.ref.get()?.syntaxSpans = spans
+                            }
                         }
-                    }.getOrNull()
-                    if (gen == generation && !disposed) {
-                        cached[key] = spans
-                        attached.removeAll { it.ref.get() == null }
-                        for (entry in attached) {
-                            if (entry.key == key) entry.ref.get()?.syntaxSpans = spans
-                        }
+                    } finally {
+                        if (gen == generation && !disposed) pending.remove(key)
                     }
-                } finally {
-                    if (gen == generation && !disposed) pending.remove(key)
                 }
             }
-        }
     }
 
     private fun rehighlight() {

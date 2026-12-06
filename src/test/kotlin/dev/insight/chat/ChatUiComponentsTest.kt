@@ -14,14 +14,16 @@ import javax.swing.JPanel
 import javax.swing.JScrollPane
 
 class ChatUiComponentsTest {
-    private fun htmlPane(htmlBody: String): JEditorPane = JEditorPane().apply {
-        editorKit = HTMLEditorKitBuilder().withWordWrapViewFactory().build()
-        isEditable = false
-        isOpaque = false
-        border = JBUI.Borders.empty()
-        putClientProperty(JEditorPane.HONOR_DISPLAY_PROPERTIES, true)
-        text = "<html><head><style>pre { font-family: monospace; } table { border-collapse: collapse; }</style></head><body>$htmlBody</body></html>"
-    }
+    private fun htmlPane(htmlBody: String): JEditorPane =
+        JEditorPane().apply {
+            editorKit = HTMLEditorKitBuilder().withWordWrapViewFactory().build()
+            isEditable = false
+            isOpaque = false
+            border = JBUI.Borders.empty()
+            putClientProperty(JEditorPane.HONOR_DISPLAY_PROPERTIES, true)
+            text =
+                "<html><head><style>pre { font-family: monospace; } table { border-collapse: collapse; }</style></head><body>$htmlBody</body></html>"
+        }
 
     private fun layoutAll(container: Container) {
         container.doLayout()
@@ -31,13 +33,17 @@ class ChatUiComponentsTest {
     @Test
     fun `wrapping prose keeps viewport width tracking enabled`() {
         val transcript = ChatTranscriptPanel(8)
-        val prose = htmlPane("<p>This is a reasonably long paragraph of wrapping text that should wrap cleanly inside a narrow chat viewport without horizontal scrolling.</p>")
+        val prose =
+            htmlPane(
+                "<p>This is a reasonably long paragraph of wrapping text that should wrap cleanly inside a narrow chat viewport without horizontal scrolling.</p>",
+            )
         val card = ChatMessageCard(ChatRole.ASSISTANT, prose, rawMarkdown = "prose", showCopy = false)
         transcript.add(card)
-        val scroll = JScrollPane(transcript).apply {
-            horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED
-            setSize(300, 300)
-        }
+        val scroll =
+            JScrollPane(transcript).apply {
+                horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED
+                setSize(300, 300)
+            }
         layoutAll(scroll)
         assertTrue(transcript.scrollableTracksViewportWidth)
         assertTrue("Prose card width ${card.width} should fit viewport ${scroll.viewport.width}", card.width <= scroll.viewport.width)
@@ -54,15 +60,18 @@ class ChatUiComponentsTest {
         transcript.add(proseCard)
         transcript.add(codeCard)
 
-        val scroll = JScrollPane(transcript).apply {
-            horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED
-            setSize(300, 300)
-        }
+        val scroll =
+            JScrollPane(transcript).apply {
+                horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED
+                setSize(300, 300)
+            }
         layoutAll(scroll)
 
         assertFalse("Wide code block should disable viewport width tracking", transcript.scrollableTracksViewportWidth)
-        assertTrue("Transcript preferred width (${transcript.preferredSize.width}) should exceed viewport (${scroll.viewport.width})",
-            transcript.preferredSize.width > scroll.viewport.width)
+        assertTrue(
+            "Transcript preferred width (${transcript.preferredSize.width}) should exceed viewport (${scroll.viewport.width})",
+            transcript.preferredSize.width > scroll.viewport.width,
+        )
         assertTrue("Code card (${codeCard.width}) should expand to fit wide code", codeCard.width > scroll.viewport.width)
         assertEquals("Prose card should stay wrapped at viewport width", scroll.viewport.width, proseCard.width)
     }
@@ -73,10 +82,11 @@ class ChatUiComponentsTest {
         val headers = (1..10).joinToString("") { "<th>ColumnHeader$it</th>" }
         val tablePane = htmlPane("<table><tr>$headers</tr><tr>${(1..10).joinToString("") { "<td>value_$it</td>" }}</tr></table>")
         transcript.add(ChatMessageCard(ChatRole.ASSISTANT, tablePane, rawMarkdown = "table", showCopy = false))
-        val scroll = JScrollPane(transcript).apply {
-            horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED
-            setSize(280, 300)
-        }
+        val scroll =
+            JScrollPane(transcript).apply {
+                horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED
+                setSize(280, 300)
+            }
         layoutAll(scroll)
         assertFalse(transcript.scrollableTracksViewportWidth)
         assertTrue(transcript.preferredSize.width > scroll.viewport.width)

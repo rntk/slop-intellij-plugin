@@ -17,12 +17,14 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import java.io.StringReader
 import javax.swing.JComponent
-import javax.swing.text.AttributeSet
 import javax.swing.text.html.HTML
 import javax.swing.text.html.HTMLDocument
 import javax.swing.text.html.HTMLEditorKit
 
-internal data class WalkNoteContent(val text: String, val links: List<LineLinkMatch>)
+internal data class WalkNoteContent(
+    val text: String,
+    val links: List<LineLinkMatch>,
+)
 
 /** Projects the report's rendered text and anchors onto the canvas's plain, wrapped note text. */
 internal fun walkNoteContent(report: RenderedReport): WalkNoteContent {
@@ -41,7 +43,10 @@ internal fun walkNoteContent(report: RenderedReport): WalkNoteContent {
     return WalkNoteContent(text, matches)
 }
 
-internal data class WalkNoteSource(val markdown: String, val rootPath: String?)
+internal data class WalkNoteSource(
+    val markdown: String,
+    val rootPath: String?,
+)
 
 /** Resolves links only for the notes open on this canvas. All stored results and callbacks are EDT-owned. */
 internal class WalkNoteLinks(
@@ -55,13 +60,18 @@ internal class WalkNoteLinks(
     private var paths = emptyList<String>()
     private val refresh: () -> Unit = { notes.values.forEach(::render) }
 
-    private class Note(val source: WalkNoteSource) {
+    private class Note(
+        val source: WalkNoteSource,
+    ) {
         var job: Job? = null
         var result: WalkNoteContent? = null
         var follower: LinkedTextFollower? = null
     }
 
-    fun show(sources: Map<String, WalkNoteSource>, extraPaths: List<String>) {
+    fun show(
+        sources: Map<String, WalkNoteSource>,
+        extraPaths: List<String>,
+    ) {
         val pathsChanged = paths != extraPaths
         paths = extraPaths
         notes.entries.removeIf { (id, note) ->
@@ -79,34 +89,37 @@ internal class WalkNoteLinks(
     }
 
     fun content(id: String): WalkNoteContent? = notes[id]?.result
+
     fun follower(id: String): LinkedTextFollower? = notes[id]?.follower
 
     fun watch() = links.addListener(refresh)
+
     fun unwatch() = links.removeListener(refresh)
 
     private fun render(note: Note) {
         note.job?.cancel()
         val (markdown, rootPath) = note.source
         val extraPaths = paths
-        note.job = scope.launch {
-            try {
-                var rendered = links.cached(markdown, rootPath, extraPaths)
-                while (rendered == null) {
-                    try {
-                        rendered = links.render(markdown, rootPath, extraPaths)
-                    } catch (_: CancellationException) {
-                        ensureActive()
+        note.job =
+            scope.launch {
+                try {
+                    var rendered = links.cached(markdown, rootPath, extraPaths)
+                    while (rendered == null) {
+                        try {
+                            rendered = links.render(markdown, rootPath, extraPaths)
+                        } catch (_: CancellationException) {
+                            ensureActive()
+                        }
                     }
+                    val resolved = rendered
+                    note.result = walkNoteContent(resolved.rendered)
+                    note.follower = LinkedTextFollower(project, scope, canvas, { null }, { resolved.index })
+                    onUpdated()
+                } catch (exception: Exception) {
+                    if (exception is CancellationException || exception is ControlFlowException) throw exception
+                    logger<WalkNoteLinks>().warn("Could not render walkthrough note links", exception)
                 }
-                val resolved = rendered
-                note.result = walkNoteContent(resolved.rendered)
-                note.follower = LinkedTextFollower(project, scope, canvas, { null }, { resolved.index })
-                onUpdated()
-            } catch (exception: Exception) {
-                if (exception is CancellationException || exception is ControlFlowException) throw exception
-                logger<WalkNoteLinks>().warn("Could not render walkthrough note links", exception)
             }
-        }
     }
 
     fun dispose() {

@@ -27,7 +27,9 @@ internal data class WallLabels(
     /** The row noting how many rows the line cap cut. */
     val hiddenLines: (Int) -> String,
     /** The row noting how many rows the skim column's initial cap cut when clicking loads the rest. */
-    val hiddenSkimLines: (Int) -> String = { count -> "⋯ $count more ${if (count == 1) "line" else "lines"}; click to load remaining lines" },
+    val hiddenSkimLines: (
+        Int,
+    ) -> String = { count -> "⋯ $count more ${if (count == 1) "line" else "lines"}; click to load remaining lines" },
     /** The Compact switch's tooltip while compact, and while whole. */
     val expandTooltip: String,
     val compactTooltip: String,
@@ -52,11 +54,13 @@ internal data class WallLabels(
 internal val WALL_MENU_KEY: String = if (SystemInfo.isMac) "⌘" else "Ctrl+"
 
 /** The skim column's controls, shared by every wall. */
-internal val WALL_SKIM_CONTROLS: String = """<html>Skim: every file in one column, whole, its header sticky while it scrolls<br>
+internal val WALL_SKIM_CONTROLS: String =
+    """<html>Skim: every file in one column, whole, its header sticky while it scrolls<br>
     |Wheel, arrows, Page Up/Down, Space / Shift+Space and Home/End scroll<br>
     |N / Shift+N jump to the next or previous hunk; Tab / Shift+Tab to the next or previous file<br>
     |Double-click a line, or press Enter, to open the file at the top in its own view; right-click for more views<br>
     |Fold in a header, or C, folds the file at the top to its header; Shift+C folds or unfolds them all<br>
     |Summary in a header, or S, shows the file's summary above its rows<br>
     |${WALL_MENU_KEY}wheel or $WALL_MENU_KEY= / $WALL_MENU_KEY− zooms the text, ${WALL_MENU_KEY}0 resets to 100%<br>
-    |M switches back to the cards</html>""".trimMargin()
+    |M switches back to the cards</html>
+    """.trimMargin()

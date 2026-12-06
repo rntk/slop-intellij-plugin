@@ -27,7 +27,10 @@ internal class CanvasStorageContributor : StorageContributor {
             project.basePath?.let { legacyItems(Path.of(it)) }.orEmpty()
     }
 
-    private fun sessionItem(store: CanvasSessionStore, entry: CanvasSessionEntry): StoredDataItem? {
+    private fun sessionItem(
+        store: CanvasSessionStore,
+        entry: CanvasSessionEntry,
+    ): StoredDataItem? {
         val file = store.file(entry.id) ?: return null
         val stats = measurePath(file)
         return StoredDataItem(
@@ -41,37 +44,43 @@ internal class CanvasStorageContributor : StorageContributor {
             location = file.toString(),
             diskPath = file,
             description = InsightBundle.message("storage.canvas.session.description", entry.rootPath, entry.cards),
-            details = storageDetails(stats, file,
-                InsightBundle.message("storage.canvas.session.details.title", entry.title),
-                InsightBundle.message("storage.canvas.session.details.root", entry.rootPath),
-                InsightBundle.message("storage.canvas.session.details.cards", entry.cards),
-            ),
-            delete = StorageDelete { context ->
-                deleteCanvasSession(context.requireProject(), entry.id).failureMessage?.let { throw IOException(it) }
-            },
+            details =
+                storageDetails(
+                    stats,
+                    file,
+                    InsightBundle.message("storage.canvas.session.details.title", entry.title),
+                    InsightBundle.message("storage.canvas.session.details.root", entry.rootPath),
+                    InsightBundle.message("storage.canvas.session.details.cards", entry.cards),
+                ),
+            delete =
+                StorageDelete { context ->
+                    deleteCanvasSession(context.requireProject(), entry.id).failureMessage?.let { throw IOException(it) }
+                },
         )
     }
 
-    private fun legacyItems(projectRoot: Path): List<StoredDataItem> = listOf(
-        Triple("legacy:canvas-sessions", InsightPaths.legacyCanvasSessionsDir(projectRoot), "storage.legacy.description"),
-        Triple("legacy:boards", InsightPaths.legacyBoardsDir(projectRoot), "storage.canvas.legacy.boards.description"),
-    ).mapNotNull { (id, dir, descriptionKey) ->
-        val stats = measurePath(dir) ?: return@mapNotNull null
-        pathItem(
-            id = id,
-            name = InsightBundle.message("storage.legacy.name", projectRoot.relativize(dir)),
-            scope = StorageScope.CURRENT_PROJECT,
-            kind = StorageKind.SAVED_DATA,
-            path = dir,
-            stats = stats,
-            description = InsightBundle.message(descriptionKey),
-            delete = StorageDelete { context ->
-                withContext(Dispatchers.IO) {
-                    val path = validateStoragePath(projectRoot, dir)
-                    deletePathTree(path, pruneEmptyParentDir = path.parent.takeIf(InsightPaths::isProjectLocalDir))
-                    context.refreshVfs(dir)
-                }
-            },
-        )
-    }
+    private fun legacyItems(projectRoot: Path): List<StoredDataItem> =
+        listOf(
+            Triple("legacy:canvas-sessions", InsightPaths.legacyCanvasSessionsDir(projectRoot), "storage.legacy.description"),
+            Triple("legacy:boards", InsightPaths.legacyBoardsDir(projectRoot), "storage.canvas.legacy.boards.description"),
+        ).mapNotNull { (id, dir, descriptionKey) ->
+            val stats = measurePath(dir) ?: return@mapNotNull null
+            pathItem(
+                id = id,
+                name = InsightBundle.message("storage.legacy.name", projectRoot.relativize(dir)),
+                scope = StorageScope.CURRENT_PROJECT,
+                kind = StorageKind.SAVED_DATA,
+                path = dir,
+                stats = stats,
+                description = InsightBundle.message(descriptionKey),
+                delete =
+                    StorageDelete { context ->
+                        withContext(Dispatchers.IO) {
+                            val path = validateStoragePath(projectRoot, dir)
+                            deletePathTree(path, pruneEmptyParentDir = path.parent.takeIf(InsightPaths::isProjectLocalDir))
+                            context.refreshVfs(dir)
+                        }
+                    },
+            )
+        }
 }

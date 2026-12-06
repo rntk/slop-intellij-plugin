@@ -1,19 +1,28 @@
 package dev.insight.review
 
 import dev.insight.codereview.CodeFile
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReviewTreeBoardTest {
-    private fun file(path: String, text: String, counts: RadarSymbols? = null) =
-        CodeFile(path, "/repo/$path", text, symbolCounts = counts)
+    private fun file(
+        path: String,
+        text: String,
+        counts: RadarSymbols? = null,
+    ) = CodeFile(path, "/repo/$path", text, symbolCounts = counts)
 
     @Test fun `flattens whole tree expanded by default with depths and sibling continuation flags`() {
-        val tree = buildSummaryTree(listOf(
-            file("src/a.kt", "1\n2\n3\n"),
-            file("src/nested/b.kt", "1\n2\n"),
-            file("docs/readme.md", "1\n"),
-        ))
+        val tree =
+            buildSummaryTree(
+                listOf(
+                    file("src/a.kt", "1\n2\n3\n"),
+                    file("src/nested/b.kt", "1\n2\n"),
+                    file("docs/readme.md", "1\n"),
+                ),
+            )
         val board = ReviewTreeBoard(ReviewLineChart(tree))
         assertEquals(
             listOf("" to 0, "src" to 1, "src/a.kt" to 2, "src/nested" to 2, "src/nested/b.kt" to 3, "docs" to 1, "docs/readme.md" to 2),
@@ -37,11 +46,14 @@ class ReviewTreeBoardTest {
     }
 
     @Test fun `collapsing directories hides descendants and computes collapsible paths and cursor fallback`() {
-        val tree = buildSummaryTree(listOf(
-            file("src/a.kt", "1\n2\n3\n"),
-            file("src/nested/b.kt", "1\n2\n"),
-            file("docs/readme.md", "1\n"),
-        ))
+        val tree =
+            buildSummaryTree(
+                listOf(
+                    file("src/a.kt", "1\n2\n3\n"),
+                    file("src/nested/b.kt", "1\n2\n"),
+                    file("docs/readme.md", "1\n"),
+                ),
+            )
         val chart = ReviewLineChart(tree)
         val board = ReviewTreeBoard(chart, collapsed = setOf("src"))
 
@@ -57,12 +69,15 @@ class ReviewTreeBoardTest {
     }
 
     @Test fun `highlight covers ancestors, expanded descendants, connectors, and sibling trunk segments`() {
-        val tree = buildSummaryTree(listOf(
-            file("alpha/one.kt", "1\n2\n3\n4\n"),
-            file("alpha/two.kt", "1\n2\n3\n"),
-            file("beta/sub/deep.kt", "1\n2\n"),
-            file("gamma/end.kt", "1\n"),
-        ))
+        val tree =
+            buildSummaryTree(
+                listOf(
+                    file("alpha/one.kt", "1\n2\n3\n4\n"),
+                    file("alpha/two.kt", "1\n2\n3\n"),
+                    file("beta/sub/deep.kt", "1\n2\n"),
+                    file("gamma/end.kt", "1\n"),
+                ),
+            )
         val chart = ReviewLineChart(tree)
         val board = ReviewTreeBoard(chart)
 
@@ -101,11 +116,14 @@ class ReviewTreeBoardTest {
     }
 
     @Test fun `lenses and search filter hide empty and unmatched branches`() {
-        val tree = buildSummaryTree(listOf(
-            file("src/a.kt", "fun a() {}", RadarSymbols(mapOf(RadarSymbolKind.FUNCTION to 2))),
-            file("src/b.kt", "class B", RadarSymbols(mapOf(RadarSymbolKind.CLASS to 1))),
-            file("docs/readme.md", "hello"),
-        ))
+        val tree =
+            buildSummaryTree(
+                listOf(
+                    file("src/a.kt", "fun a() {}", RadarSymbols(mapOf(RadarSymbolKind.FUNCTION to 2))),
+                    file("src/b.kt", "class B", RadarSymbols(mapOf(RadarSymbolKind.CLASS to 1))),
+                    file("docs/readme.md", "hello"),
+                ),
+            )
         val fnBoard = ReviewTreeBoard(ReviewLineChart(tree, LineChartMetric.lens(RadarSymbolKind.FUNCTION)))
         assertEquals(listOf("", "src", "src/a.kt"), fnBoard.nodes.map { it.entry.path })
 
@@ -135,13 +153,16 @@ class ReviewTreeBoardTest {
     }
 
     @Test fun `visibleFiles reduces tree to compact subtree while preserving structure and topology`() {
-        val tree = buildSummaryTree(listOf(
-            file("alpha/one.kt", "1\n2\n"),
-            file("alpha/two.kt", "1\n"),
-            file("beta/sub/deep.kt", "1\n"),
-            file("beta/sub/other.kt", "1\n"),
-            file("gamma/unused.kt", "1\n"),
-        ))
+        val tree =
+            buildSummaryTree(
+                listOf(
+                    file("alpha/one.kt", "1\n2\n"),
+                    file("alpha/two.kt", "1\n"),
+                    file("beta/sub/deep.kt", "1\n"),
+                    file("beta/sub/other.kt", "1\n"),
+                    file("gamma/unused.kt", "1\n"),
+                ),
+            )
         val chart = ReviewLineChart(tree)
         val focused = ReviewTreeBoard(chart, visibleFiles = setOf("alpha/two.kt", "beta/sub/deep.kt"))
 
@@ -171,25 +192,30 @@ class ReviewTreeBoardTest {
 
     @Test fun `collectRelatedFiles resolves file and directory links and handles isolated or missing entries`() {
         val site = TreeConnectionSite(1, 1)
-        val links = mapOf(
-            "api/Api.kt" to TreeFileConnections(
-                incoming = mapOf("client/Client.kt" to site),
-                outgoing = mapOf("model/Model.kt" to site),
-            ),
-            "client/Client.kt" to TreeFileConnections(
-                incoming = emptyMap(),
-                outgoing = mapOf("api/Api.kt" to site),
-            ),
-            "model/Model.kt" to TreeFileConnections(
-                incoming = mapOf("api/Api.kt" to site),
-                outgoing = mapOf("model/Helper.kt" to site),
-            ),
-            "model/Helper.kt" to TreeFileConnections(
-                incoming = mapOf("model/Model.kt" to site),
-                outgoing = emptyMap(),
-            ),
-            "alone/Solo.kt" to TreeFileConnections(emptyMap(), emptyMap()),
-        )
+        val links =
+            mapOf(
+                "api/Api.kt" to
+                    TreeFileConnections(
+                        incoming = mapOf("client/Client.kt" to site),
+                        outgoing = mapOf("model/Model.kt" to site),
+                    ),
+                "client/Client.kt" to
+                    TreeFileConnections(
+                        incoming = emptyMap(),
+                        outgoing = mapOf("api/Api.kt" to site),
+                    ),
+                "model/Model.kt" to
+                    TreeFileConnections(
+                        incoming = mapOf("api/Api.kt" to site),
+                        outgoing = mapOf("model/Helper.kt" to site),
+                    ),
+                "model/Helper.kt" to
+                    TreeFileConnections(
+                        incoming = mapOf("model/Model.kt" to site),
+                        outgoing = emptyMap(),
+                    ),
+                "alone/Solo.kt" to TreeFileConnections(emptyMap(), emptyMap()),
+            )
 
         val single = checkNotNull(collectRelatedFiles(listOf("api/Api.kt"), links))
         assertEquals(setOf("api/Api.kt"), single.targets)
@@ -235,11 +261,20 @@ class ReviewTreeBoardTest {
         val symStart = text.indexOf("computeHelper")
         val fileStart = text.indexOf("src/pkg/Service.kt")
         val lineStart = text.indexOf("L2")
-        val matches = listOf(
-            LineLinkMatch(symStart, symStart + "computeHelper".length, ReportLink(0, "computeHelper", ReportTargetKind.SYMBOL)),
-            LineLinkMatch(fileStart, fileStart + "src/pkg/Service.kt".length, ReportLink(1, "src/pkg/Service.kt", ReportTargetKind.FILE, listOf("src/pkg/Service.kt"))),
-            LineLinkMatch(lineStart, lineStart + 2, ReportLink(2, "L2", ReportTargetKind.FILE, listOf("src/A.kt"), lines = 2..2, contextual = true)),
-        )
+        val matches =
+            listOf(
+                LineLinkMatch(symStart, symStart + "computeHelper".length, ReportLink(0, "computeHelper", ReportTargetKind.SYMBOL)),
+                LineLinkMatch(
+                    fileStart,
+                    fileStart + "src/pkg/Service.kt".length,
+                    ReportLink(1, "src/pkg/Service.kt", ReportTargetKind.FILE, listOf("src/pkg/Service.kt")),
+                ),
+                LineLinkMatch(
+                    lineStart,
+                    lineStart + 2,
+                    ReportLink(2, "L2", ReportTargetKind.FILE, listOf("src/A.kt"), lines = 2..2, contextual = true),
+                ),
+            )
         val spans0 = lineLinkSpans(wrapped[0], matches)
         assertEquals(1, spans0.size)
         assertEquals("computeHelper", wrapped[0].text.substring(spans0[0].startCol, spans0[0].endCol))
@@ -251,9 +286,10 @@ class ReviewTreeBoardTest {
 
         // A link spanning across a wrap boundary highlights its portion on both lines.
         val splitWrapped = wrapSummaryText(text, 100, measure)
-        val fileSpans = splitWrapped.mapNotNull { line ->
-            lineLinkSpans(line, listOf(matches[1])).firstOrNull()?.let { line.text.substring(it.startCol, it.endCol) }
-        }
+        val fileSpans =
+            splitWrapped.mapNotNull { line ->
+                lineLinkSpans(line, listOf(matches[1])).firstOrNull()?.let { line.text.substring(it.startCol, it.endCol) }
+            }
         assertEquals("src/pkg/Service.kt", fileSpans.joinToString(""))
     }
 }

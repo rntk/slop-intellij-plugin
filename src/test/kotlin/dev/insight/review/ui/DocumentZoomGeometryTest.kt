@@ -1,14 +1,18 @@
 package dev.insight.review.ui
 
-import java.awt.geom.Point2D
-import java.awt.geom.Rectangle2D
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import java.awt.geom.Point2D
+import java.awt.geom.Rectangle2D
 
 class DocumentZoomGeometryTest {
     private val screen = Rectangle2D.Double(10.0, 20.0, 400.0, 300.0)
-    private fun view(x: Double, y: Double, zoom: Double) =
-        DocumentZoomView(Rectangle2D.Double(x, y, screen.width / zoom, screen.height / zoom), screen)
+
+    private fun view(
+        x: Double,
+        y: Double,
+        zoom: Double,
+    ) = DocumentZoomView(Rectangle2D.Double(x, y, screen.width / zoom, screen.height / zoom), screen)
 
     @Test
     fun `transition ends exactly at both views and changes scale geometrically`() {
@@ -25,8 +29,12 @@ class DocumentZoomGeometryTest {
         val from = view(100.0, 200.0, 1.0)
         val anchor = Point2D.Double(110.0, 120.0)
         val to = documentZoomAround(from, anchor, 2.0)
-        fun contentAt(v: DocumentZoomView) = Point2D.Double(
-            v.content.x + (anchor.x - v.screen.x) / v.zoom, v.content.y + (anchor.y - v.screen.y) / v.zoom)
+
+        fun contentAt(v: DocumentZoomView) =
+            Point2D.Double(
+                v.content.x + (anchor.x - v.screen.x) / v.zoom,
+                v.content.y + (anchor.y - v.screen.y) / v.zoom,
+            )
         val expected = contentAt(from)
         listOf(0.25, 0.5, 0.9).forEach { t ->
             val actual = contentAt(documentZoomViewAt(from, to, t))
@@ -47,8 +55,12 @@ class DocumentZoomGeometryTest {
 
     @Test
     fun `rebased snapshot stays where it was drawn`() {
-        val snapshot = DocumentZoomSnapshot(java.awt.image.BufferedImage(1, 1, java.awt.image.BufferedImage.TYPE_INT_RGB), 1.0,
-            view(50.0, 80.0, 0.5))
+        val snapshot =
+            DocumentZoomSnapshot(
+                java.awt.image.BufferedImage(1, 1, java.awt.image.BufferedImage.TYPE_INT_RGB),
+                1.0,
+                view(50.0, 80.0, 0.5),
+            )
         val shown = view(60.0, 100.0, 1.0)
         val into = view(400.0, 900.0, 2.5)
         val rebased = documentZoomRebase(snapshot, shown, into)

@@ -16,7 +16,12 @@ import java.io.IOException
 class CodeHeatmapTest {
     private val text = (1..100).joinToString("\n") { "line $it" }
 
-    private fun atom(name: String, lines: IntRange, file: String = "A.kt", source: String = text) = DeepTopicSource(
+    private fun atom(
+        name: String,
+        lines: IntRange,
+        file: String = "A.kt",
+        source: String = text,
+    ) = DeepTopicSource(
         path = "$file#$name:${lines.first}",
         filePath = file,
         absolutePath = "/root/$file",
@@ -64,7 +69,8 @@ class CodeHeatmapTest {
 
     @Test
     fun `files sort by their best score and hits by score then document order`() {
-        val files = heatFiles(listOf(atom("a", 1..10, "A.kt"), atom("b", 1..10, "B.kt"), atom("c", 1..10, "C.kt")), minGapLines = Int.MAX_VALUE)
+        val files =
+            heatFiles(listOf(atom("a", 1..10, "A.kt"), atom("b", 1..10, "B.kt"), atom("c", 1..10, "C.kt")), minGapLines = Int.MAX_VALUE)
         val (a, b, c) = files.map { it.blocks.single() }
         val scores = mapOf(a.id to 0.2, b.id to 0.9, c.id to 0.9)
         assertEquals(listOf("B.kt", "C.kt", "A.kt"), heatFileOrder(files, scores).map { it.filePath })
@@ -72,31 +78,45 @@ class CodeHeatmapTest {
     }
 
     @Test
-    fun `ranker asks one noul per block with its query and code`() = runBlocking {
-        val requests = mutableListOf<DecisionRequest>()
-        val ranker = CodeHeatmapRanker({ request ->
-            synchronized(requests) { requests += request }
-            DecisionResponse("jev", request.questions.keys.associateWith { DecisionAnswer.Noul(0.7) }, DecisionUsage(1, 1))
-        }, batchSize = 2)
-        val blocks = heatFiles(listOf(atom("a", 5..10), atom("b", 20..30))).single().blocks
-        val results = mutableListOf<RankBatchResult>()
-        ranker.rank("  where are   retries? ", blocks) { results += it }
+    fun `ranker asks one noul per block with its query and code`() =
+        runBlocking {
+            val requests = mutableListOf<DecisionRequest>()
+            val ranker =
+                CodeHeatmapRanker({ request ->
+                    synchronized(requests) { requests += request }
+                    DecisionResponse("jev", request.questions.keys.associateWith { DecisionAnswer.Noul(0.7) }, DecisionUsage(1, 1))
+                }, batchSize = 2)
+            val blocks = heatFiles(listOf(atom("a", 5..10), atom("b", 20..30))).single().blocks
+            val results = mutableListOf<RankBatchResult>()
+            ranker.rank("  where are   retries? ", blocks) { results += it }
 
-        assertEquals(3, requests.size)
-        val question = requests.first().questions.values.first()
-        assertTrue(question is DecisionQuestion.Noul && question.criteria != null)
-        val instructions = question.instructions.asJsonObject
-        assertEquals("where are retries?", instructions["query"].asString)
-        assertEquals("1 | line 1", instructions.getAsJsonObject("block")["code"].asString.lines().first())
-        assertEquals(blocks.associate { it.id to 0.7 }, results.flatMap { it.scores.entries }.associate { it.key to it.value })
-    }
+            assertEquals(3, requests.size)
+            val question =
+                requests
+                    .first()
+                    .questions.values
+                    .first()
+            assertTrue(question is DecisionQuestion.Noul && question.criteria != null)
+            val instructions = question.instructions.asJsonObject
+            assertEquals("where are retries?", instructions["query"].asString)
+            assertEquals(
+                "1 | line 1",
+                instructions
+                    .getAsJsonObject("block")["code"]
+                    .asString
+                    .lines()
+                    .first(),
+            )
+            assertEquals(blocks.associate { it.id to 0.7 }, results.flatMap { it.scores.entries }.associate { it.key to it.value })
+        }
 
     @Test
-    fun `failed requests are failures, not low scores`() = runBlocking {
-        val blocks = heatFiles(listOf(atom("a", 5..10))).single().blocks
-        val results = mutableListOf<RankBatchResult>()
-        CodeHeatmapRanker({ throw IOException("down") }).rank("q", blocks) { results += it }
-        assertTrue(results.single().scores.isEmpty())
-        assertEquals(blocks.map { it.id }.toSet(), results.single().failures.keys)
-    }
+    fun `failed requests are failures, not low scores`() =
+        runBlocking {
+            val blocks = heatFiles(listOf(atom("a", 5..10))).single().blocks
+            val results = mutableListOf<RankBatchResult>()
+            CodeHeatmapRanker({ throw IOException("down") }).rank("q", blocks) { results += it }
+            assertTrue(results.single().scores.isEmpty())
+            assertEquals(blocks.map { it.id }.toSet(), results.single().failures.keys)
+        }
 }

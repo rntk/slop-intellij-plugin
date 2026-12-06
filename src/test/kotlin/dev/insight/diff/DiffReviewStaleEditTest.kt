@@ -8,6 +8,7 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.review.ui.ReviewTabsController
 
 /** An edit to a reviewed file blocks stale-data actions at once, while stopping and redrawing tabs waits for the callback to end. */
+@Suppress("ktlint:standard:function-naming")
 class DiffReviewStaleEditTest : BasePlatformTestCase() {
     fun `test an edit marks tabs stale in the callback and invalidates them after it`() {
         val panel = DiffReviewPanel(project)
@@ -35,7 +36,9 @@ class DiffReviewStaleEditTest : BasePlatformTestCase() {
             assertTrue("A burst of edits invalidates the tabs once, after the callback", field<Set<String>>(panel, "stalePaths").isEmpty())
             assertFalse(field<Boolean>(panel, "staleFlushQueued"))
             assertTrue(tab.state.refreshing)
-        } finally { Disposer.dispose(panel) }
+        } finally {
+            Disposer.dispose(panel)
+        }
     }
 
     private fun edit(file: com.intellij.openapi.vfs.VirtualFile) {
@@ -44,6 +47,12 @@ class DiffReviewStaleEditTest : BasePlatformTestCase() {
     }
 
     @Suppress("UNCHECKED_CAST")
-    private fun <T> field(owner: Any, name: String): T =
-        owner.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(owner) as T
+    private fun <T> field(
+        owner: Any,
+        name: String,
+    ): T =
+        owner.javaClass
+            .getDeclaredField(name)
+            .apply { isAccessible = true }
+            .get(owner) as T
 }

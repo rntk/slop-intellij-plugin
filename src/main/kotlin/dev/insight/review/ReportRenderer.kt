@@ -22,18 +22,19 @@ internal data class ReportThemeColors(
     val tableHeaderBg: String,
 ) {
     companion object {
-        val DEFAULT = ReportThemeColors(
-            text = "#1E1F22",
-            muted = "#6C707E",
-            background = "#FFFFFF",
-            codeBg = "#F2F4F7",
-            codeBlockBg = "#F6F8FA",
-            border = "#DFE1E5",
-            linkFg = "#2459D6",
-            linkBg = "#EEF4FF",
-            ambiguousLinkBg = "#FFF4E5",
-            tableHeaderBg = "#F5F7FA",
-        )
+        val DEFAULT =
+            ReportThemeColors(
+                text = "#1E1F22",
+                muted = "#6C707E",
+                background = "#FFFFFF",
+                codeBg = "#F2F4F7",
+                codeBlockBg = "#F6F8FA",
+                border = "#DFE1E5",
+                linkFg = "#2459D6",
+                linkBg = "#EEF4FF",
+                ambiguousLinkBg = "#FFF4E5",
+                tableHeaderBg = "#F5F7FA",
+            )
     }
 }
 
@@ -69,7 +70,11 @@ internal fun looksLikeMarkdown(text: String): Boolean {
 internal fun parseReportLinkHref(href: String?): Int? =
     href?.removePrefix(LINK_HREF_PREFIX)?.takeIf { href.startsWith(LINK_HREF_PREFIX) }?.toIntOrNull()
 
-internal fun formatLinkLocation(path: String, lines: IntRange?, column: Int? = null): String {
+internal fun formatLinkLocation(
+    path: String,
+    lines: IntRange?,
+    column: Int? = null,
+): String {
     if (lines == null) return path
     return when {
         lines.first == lines.last && column != null -> "$path:${lines.first}:$column"
@@ -78,32 +83,37 @@ internal fun formatLinkLocation(path: String, lines: IntRange?, column: Int? = n
     }
 }
 
-internal fun linkTooltip(link: ReportLink, inReviewScope: Boolean, isDiffReview: Boolean): String = when (link.kind) {
-    ReportTargetKind.EXTERNAL_URL -> link.externalUrl.orEmpty()
-    ReportTargetKind.SYMBOL -> {
-        val name = link.symbol?.let { (it.qualifier + it.name).joinToString(".") } ?: link.displayText
-        "Symbol: $name · Click to go to its declaration · Right-click for Context…"
-    }
-    ReportTargetKind.DIRECTORY -> {
-        val path = link.primaryPath.orEmpty().ifEmpty { "." }
-        if (link.isAmbiguous) {
-            "Matches ${link.candidates.size} directories: ${link.candidates.take(4).joinToString(", ")}" +
-                "${if (link.candidates.size > 4) ", …" else ""} · Click or right-click for Context…"
-        } else {
-            "Directory: $path · Click or right-click for Context…"
+internal fun linkTooltip(
+    link: ReportLink,
+    inReviewScope: Boolean,
+    isDiffReview: Boolean,
+): String =
+    when (link.kind) {
+        ReportTargetKind.EXTERNAL_URL -> link.externalUrl.orEmpty()
+        ReportTargetKind.SYMBOL -> {
+            val name = link.symbol?.let { (it.qualifier + it.name).joinToString(".") } ?: link.displayText
+            "Symbol: $name · Click to go to its declaration · Right-click for Context…"
+        }
+        ReportTargetKind.DIRECTORY -> {
+            val path = link.primaryPath.orEmpty().ifEmpty { "." }
+            if (link.isAmbiguous) {
+                "Matches ${link.candidates.size} directories: ${link.candidates.take(4).joinToString(", ")}" +
+                    "${if (link.candidates.size > 4) ", …" else ""} · Click or right-click for Context…"
+            } else {
+                "Directory: $path · Click or right-click for Context…"
+            }
+        }
+        ReportTargetKind.FILE -> {
+            if (link.isAmbiguous) {
+                "Matches ${link.candidates.size} files: ${link.candidates.take(4).joinToString(", ")}" +
+                    "${if (link.candidates.size > 4) ", …" else ""} · Click to choose · Shift+Click or right-click for Context…"
+            } else {
+                val location = formatLinkLocation(link.primaryPath.orEmpty(), link.lines, link.column)
+                val scopeTag = if (inReviewScope) (if (isDiffReview) " · in diff" else " · in scope") else ""
+                "$location$scopeTag · Click to open · Shift+Click or right-click for Context…"
+            }
         }
     }
-    ReportTargetKind.FILE -> {
-        if (link.isAmbiguous) {
-            "Matches ${link.candidates.size} files: ${link.candidates.take(4).joinToString(", ")}" +
-                "${if (link.candidates.size > 4) ", …" else ""} · Click to choose · Shift+Click or right-click for Context…"
-        } else {
-            val location = formatLinkLocation(link.primaryPath.orEmpty(), link.lines, link.column)
-            val scopeTag = if (inReviewScope) (if (isDiffReview) " · in diff" else " · in scope") else ""
-            "$location$scopeTag · Click to open · Shift+Click or right-click for Context…"
-        }
-    }
-}
 
 /** Renders a Markdown report to HTML with clickable project links resolved through [index]. */
 internal fun renderMarkdownReport(
@@ -188,7 +198,8 @@ internal fun renderMarkdownReport(
             val headingRange = heading.groups[2]!!.range
             val headingText = line.trim().slice(headingRange.first, headingRange.last + 1).trim()
             val content = headingText.slice(0, HEADING_SUFFIX.find(headingText.text)?.range?.first ?: headingText.text.length)
-            body.append("<h$level>")
+            body
+                .append("<h$level>")
                 .append(renderInline(content, collector, inHeading = true, inListItem = false))
                 .append("</h$level>\n")
             line.recordMarkup(content)
@@ -220,7 +231,8 @@ internal fun renderMarkdownReport(
             collector.context.withTableRow {
                 for (col in 0 until headerLimit) {
                     val alignAttr = alignments.getOrNull(col)?.let { " align=\"$it\"" }.orEmpty()
-                    body.append("<th$alignAttr>")
+                    body
+                        .append("<th$alignAttr>")
                         .append(renderInline(headerCells[col], collector, inHeading = false, inListItem = false))
                         .append("</th>")
                 }
@@ -240,7 +252,8 @@ internal fun renderMarkdownReport(
                 collector.context.withTableRow {
                     for (col in 0 until rowLimit) {
                         val alignAttr = alignments.getOrNull(col)?.let { " align=\"$it\"" }.orEmpty()
-                        body.append("<td$alignAttr>")
+                        body
+                            .append("<td$alignAttr>")
                             .append(renderInline(rowCells[col], collector, inHeading = false, inListItem = false))
                             .append("</td>")
                     }
@@ -295,7 +308,9 @@ internal fun renderMarkdownReport(
                 BLOCKQUOTE_LINE.containsMatchIn(next.text) ||
                 parseListItem(next) != null ||
                 (i + 1 < lines.size && isTableLine(nextTrim) && TABLE_SEPARATOR_LINE.matches(lines[i + 1].text.trim()))
-            ) break
+            ) {
+                break
+            }
             paragraphLines += next.trim()
             i++
         }
@@ -312,8 +327,16 @@ internal fun renderMarkdownReport(
         body.append("<p class=\"muted\">Report truncated at ${formatNumber(maxChars)} characters.</p>\n")
     }
     val truncated = textTruncated || anyTableTruncated
-    return buildRenderedReport(body.toString(), collector.links, index, colors, truncated, isPlainText = false, sourceMap = sourceMap,
-        embedded = embedded)
+    return buildRenderedReport(
+        body.toString(),
+        collector.links,
+        index,
+        colors,
+        truncated,
+        isPlainText = false,
+        sourceMap = sourceMap,
+        embedded = embedded,
+    )
 }
 
 /** Renders a plain-text or log report with line numbers and smart clickable project links. */
@@ -336,7 +359,11 @@ internal fun renderPlainTextReport(
     val collector = ReportLinkCollector(index, symbols = symbols)
     val sourceMap = if (mapSource) ReportSourceMap(bounded) else null
     val lines = reportSourceLines(bounded, sourceMap)
-    val width = lines.size.toString().length.coerceAtLeast(2)
+    val width =
+        lines.size
+            .toString()
+            .length
+            .coerceAtLeast(2)
     val body = StringBuilder("<pre class=\"raw-text\">")
     lines.forEachIndexed { idx, line ->
         val trimmed = line.text.trim()
@@ -346,8 +373,11 @@ internal fun renderPlainTextReport(
             RULE_LINE.matches(trimmed) -> collector.context.onRule()
             else -> {
                 val list = parseListItem(line)
-                if (list != null) collector.context.onListItem(list.indent)
-                else collector.context.onPlainLine()
+                if (list != null) {
+                    collector.context.onListItem(list.indent)
+                } else {
+                    collector.context.onPlainLine()
+                }
             }
         }
         if (idx > 0) body.append('\n')
@@ -357,7 +387,17 @@ internal fun renderPlainTextReport(
             body.append(" id=\"report-newline-").append(line.offset + line.text.length).append('"')
         }
         body.append('>').append(lineNo).append("  </span>")
-        body.append(renderTextWithLinks(line, collector, inBackticks = false, allowContextualLines = true, inHeading = HEADING_LINE.matches(trimmed), inListItem = parseListItem(line) != null))
+        body.append(
+            renderTextWithLinks(
+                line,
+                collector,
+                inBackticks = false,
+                allowContextualLines = true,
+                inHeading = HEADING_LINE.matches(trimmed),
+                inListItem =
+                    parseListItem(line) != null,
+            ),
+        )
     }
     body.append("</pre>\n")
     if (truncated) {
@@ -366,7 +406,13 @@ internal fun renderPlainTextReport(
     return buildRenderedReport(body.toString(), collector.links, index, colors, truncated, isPlainText = true, sourceMap = sourceMap)
 }
 
-private data class ListItemParse(val indent: Int, val ordered: Boolean, val startNumber: Int?, val checkbox: Boolean?, val content: ReportSourceText)
+private data class ListItemParse(
+    val indent: Int,
+    val ordered: Boolean,
+    val startNumber: Int?,
+    val checkbox: Boolean?,
+    val content: ReportSourceText,
+)
 
 private fun parseListItem(line: ReportSourceText): ListItemParse? {
     val unordered = UNORDERED_LIST_ITEM.matchEntire(line.text)
@@ -391,7 +437,12 @@ private fun parseListItem(line: ReportSourceText): ListItemParse? {
     return null
 }
 
-private fun renderListBlock(lines: List<ReportSourceText>, startIndex: Int, collector: ReportLinkCollector, out: StringBuilder): Int {
+private fun renderListBlock(
+    lines: List<ReportSourceText>,
+    startIndex: Int,
+    collector: ReportLinkCollector,
+    out: StringBuilder,
+): Int {
     val first = parseListItem(lines[startIndex]) ?: return startIndex + 1
     val ordered = first.ordered
     val tag = if (ordered) "ol" else "ul"
@@ -430,12 +481,16 @@ private fun renderListBlock(lines: List<ReportSourceText>, startIndex: Int, coll
                 if (nextItem.indent > item.indent) {
                     i = renderListBlock(lines, i, collector, out)
                     continue
-                } else break
+                } else {
+                    break
+                }
             }
             if (next.text.startsWith("  ") || next.text.startsWith("\t")) {
                 out.append(' ').append(renderInline(next.trim(), collector, inHeading = false, inListItem = true))
                 i++
-            } else break
+            } else {
+                break
+            }
         }
         out.append("</li>\n")
     }
@@ -457,7 +512,16 @@ private fun renderInline(
 
     fun flushPlain(end: Int) {
         if (end > plainStart) {
-            out.append(renderTextWithLinks(source.slice(plainStart, end), collector, inBackticks = false, allowContextualLines = true, inHeading = inHeading, inListItem = inListItem))
+            out.append(
+                renderTextWithLinks(
+                    source.slice(plainStart, end),
+                    collector,
+                    inBackticks = false,
+                    allowContextualLines = true,
+                    inHeading = inHeading,
+                    inListItem = inListItem,
+                ),
+            )
         }
         plainStart = end
     }
@@ -479,12 +543,24 @@ private fun renderInline(
             if (close != null) {
                 flushPlain(i)
                 val rawInner = text.substring(i + ticks, close)
-                val inner = if (rawInner.length >= 2 && rawInner.startsWith(' ') && rawInner.endsWith(' ') && rawInner.any { it != ' ' }) {
-                    source.slice(i + ticks + 1, close - 1)
-                } else source.slice(i + ticks, close)
-                out.append("<code>")
-                    .append(renderTextWithLinks(inner, collector, inBackticks = true, allowContextualLines = true, inHeading = inHeading, inListItem = inListItem))
-                    .append("</code>")
+                val inner =
+                    if (rawInner.length >= 2 && rawInner.startsWith(' ') && rawInner.endsWith(' ') && rawInner.any { it != ' ' }) {
+                        source.slice(i + ticks + 1, close - 1)
+                    } else {
+                        source.slice(i + ticks, close)
+                    }
+                out
+                    .append("<code>")
+                    .append(
+                        renderTextWithLinks(
+                            inner,
+                            collector,
+                            inBackticks = true,
+                            allowContextualLines = true,
+                            inHeading = inHeading,
+                            inListItem = inListItem,
+                        ),
+                    ).append("</code>")
                 source.slice(i, close + ticks).recordMarkup(inner)
                 i = close + ticks
                 plainStart = i
@@ -517,7 +593,8 @@ private fun renderInline(
             if (close != null && close > i + 2 && !text[i + 2].isWhitespace() && !text[close - 1].isWhitespace()) {
                 flushPlain(i)
                 val inner = source.slice(i + 2, close)
-                out.append("<b>")
+                out
+                    .append("<b>")
                     .append(renderInline(inner, collector, inHeading, inListItem))
                     .append("</b>")
                 source.slice(i, close + 2).recordMarkup(inner)
@@ -533,7 +610,8 @@ private fun renderInline(
             if (close != null && close > i + 2 && !text[i + 2].isWhitespace() && !text[close - 1].isWhitespace()) {
                 flushPlain(i)
                 val inner = source.slice(i + 2, close)
-                out.append("<s>")
+                out
+                    .append("<s>")
                     .append(renderInline(inner, collector, inHeading, inListItem))
                     .append("</s>")
                 source.slice(i, close + 2).recordMarkup(inner)
@@ -549,7 +627,8 @@ private fun renderInline(
             if (close != null && close > i + 1 && !text[i + 1].isWhitespace() && !text[close - 1].isWhitespace()) {
                 flushPlain(i)
                 val inner = source.slice(i + 1, close)
-                out.append("<i>")
+                out
+                    .append("<i>")
                     .append(renderInline(inner, collector, inHeading, inListItem))
                     .append("</i>")
                 source.slice(i, close + 1).recordMarkup(inner)
@@ -565,7 +644,8 @@ private fun renderInline(
             if (close != null && close > i + 1 && !text[i + 1].isWhitespace() && !text[close - 1].isWhitespace()) {
                 flushPlain(i)
                 val inner = source.slice(i + 1, close)
-                out.append("<i>")
+                out
+                    .append("<i>")
                     .append(renderInline(inner, collector, inHeading, inListItem))
                     .append("</i>")
                 source.slice(i, close + 1).recordMarkup(inner)
@@ -603,18 +683,26 @@ private fun renderTextWithLinks(
     return out.toString()
 }
 
-private fun wrapAnchor(link: ReportLink, escapedInnerHtml: String): String {
-    val cls = when {
-        link.kind == ReportTargetKind.EXTERNAL_URL -> "rl-ext"
-        link.kind == ReportTargetKind.DIRECTORY -> "rl-dir"
-        link.kind == ReportTargetKind.SYMBOL -> "rl-sym"
-        link.isAmbiguous -> "rl-ambig"
-        else -> "rl"
-    }
+private fun wrapAnchor(
+    link: ReportLink,
+    escapedInnerHtml: String,
+): String {
+    val cls =
+        when {
+            link.kind == ReportTargetKind.EXTERNAL_URL -> "rl-ext"
+            link.kind == ReportTargetKind.DIRECTORY -> "rl-dir"
+            link.kind == ReportTargetKind.SYMBOL -> "rl-sym"
+            link.isAmbiguous -> "rl-ambig"
+            else -> "rl"
+        }
     return "<a class=\"$cls\" href=\"$LINK_HREF_PREFIX${link.id}\">$escapedInnerHtml</a>"
 }
 
-private fun findClosingBackticks(text: String, start: Int, count: Int): Int? {
+private fun findClosingBackticks(
+    text: String,
+    start: Int,
+    count: Int,
+): Int? {
     var i = start
     while (i < text.length) {
         if (text[i] == '`') {
@@ -629,17 +717,30 @@ private fun findClosingBackticks(text: String, start: Int, count: Int): Int? {
     return null
 }
 
-private data class ParsedMdLink(val label: String, val target: String, val end: Int)
+private data class ParsedMdLink(
+    val label: String,
+    val target: String,
+    val end: Int,
+)
 
-private fun parseMarkdownLinkAt(text: String, start: Int): ParsedMdLink? {
+private fun parseMarkdownLinkAt(
+    text: String,
+    start: Int,
+): ParsedMdLink? {
     // Do not match inside `[ ]` task checkboxes or `[CS-016]` labels without `(...)`.
     var i = start + 1
     var depth = 1
     while (i < text.length && depth > 0) {
         when (text[i]) {
             '\\' -> i += 2
-            '[' -> { depth++; i++ }
-            ']' -> { depth--; if (depth == 0) break else i++ }
+            '[' -> {
+                depth++
+                i++
+            }
+            ']' -> {
+                depth--
+                if (depth == 0) break else i++
+            }
             '`' -> {
                 var ticks = 0
                 while (i + ticks < text.length && text[i + ticks] == '`') ticks++
@@ -656,23 +757,34 @@ private fun parseMarkdownLinkAt(text: String, start: Int): ParsedMdLink? {
     while (j < text.length && parenDepth > 0) {
         when (text[j]) {
             '\\' -> j += 2
-            '(' -> { parenDepth++; j++ }
-            ')' -> { parenDepth--; if (parenDepth == 0) break else j++ }
+            '(' -> {
+                parenDepth++
+                j++
+            }
+            ')' -> {
+                parenDepth--
+                if (parenDepth == 0) break else j++
+            }
             else -> j++
         }
     }
     if (parenDepth != 0) return null
     val rawTarget = text.substring(i + 2, j).trim()
     // Optional Markdown title after whitespace: `(url "title")`
-    val target = if (rawTarget.startsWith("<")) {
-        rawTarget.substringAfter('<').substringBefore('>')
-    } else {
-        rawTarget.substringBefore(' ').substringBefore('\t')
-    }
+    val target =
+        if (rawTarget.startsWith("<")) {
+            rawTarget.substringAfter('<').substringBefore('>')
+        } else {
+            rawTarget.substringBefore(' ').substringBefore('\t')
+        }
     return ParsedMdLink(label, target, j + 1)
 }
 
-private fun findClosingDelimiter(text: String, start: Int, delim: String): Int? {
+private fun findClosingDelimiter(
+    text: String,
+    start: Int,
+    delim: String,
+): Int? {
     var i = start
     while (i + delim.length <= text.length) {
         if (text[i] == '`') {
@@ -688,7 +800,10 @@ private fun findClosingDelimiter(text: String, start: Int, delim: String): Int? 
     return null
 }
 
-private fun findClosingSingleStar(text: String, start: Int): Int? {
+private fun findClosingSingleStar(
+    text: String,
+    start: Int,
+): Int? {
     var i = start
     while (i < text.length) {
         if (text[i] == '`') {
@@ -699,13 +814,19 @@ private fun findClosingSingleStar(text: String, start: Int): Int? {
             continue
         }
         if (text[i] == '*' && !text.startsWith("**", i)) return i
-        if (text.startsWith("**", i)) { i += 2; continue }
+        if (text.startsWith("**", i)) {
+            i += 2
+            continue
+        }
         i++
     }
     return null
 }
 
-private fun findClosingBoundaryUnderscore(text: String, start: Int): Int? {
+private fun findClosingBoundaryUnderscore(
+    text: String,
+    start: Int,
+): Int? {
     var i = start
     while (i < text.length) {
         if (text[i] == '`') {
@@ -723,11 +844,12 @@ private fun findClosingBoundaryUnderscore(text: String, start: Int): Int? {
 
 private fun isWordChar(c: Char): Boolean = c.isLetterOrDigit() || c == '_'
 
-private fun fencePrefix(trimmed: String): String? = when {
-    trimmed.startsWith("```") -> "```"
-    trimmed.startsWith("~~~") -> "~~~"
-    else -> null
-}
+private fun fencePrefix(trimmed: String): String? =
+    when {
+        trimmed.startsWith("```") -> "```"
+        trimmed.startsWith("~~~") -> "~~~"
+        else -> null
+    }
 
 private fun isTableLine(trimmed: String): Boolean = '|' in trimmed && !trimmed.startsWith('>')
 
@@ -759,7 +881,10 @@ private fun splitTableRow(row: ReportSourceText): List<ReportSourceText> {
     return cells
 }
 
-private fun parseTableAlignments(separatorLine: String, columns: Int): List<String?> {
+private fun parseTableAlignments(
+    separatorLine: String,
+    columns: Int,
+): List<String?> {
     val cells = splitTableRow(ReportSourceText(separatorLine, 0, null))
     return (0 until columns).map { idx ->
         val cell = cells.getOrNull(idx)?.text.orEmpty()
@@ -772,10 +897,12 @@ private fun parseTableAlignments(separatorLine: String, columns: Int): List<Stri
     }
 }
 
-private fun normalizeLineEndings(text: String): String =
-    text.replace("\r\n", "\n").replace('\r', '\n')
+private fun normalizeLineEndings(text: String): String = text.replace("\r\n", "\n").replace('\r', '\n')
 
-private fun truncateReportText(text: String, maxChars: Int): Pair<String, Boolean> {
+private fun truncateReportText(
+    text: String,
+    maxChars: Int,
+): Pair<String, Boolean> {
     if (text.length <= maxChars) return text to false
     val cut = text.lastIndexOf('\n', maxChars).takeIf { it > 0 } ?: maxChars
     return text.substring(0, cut) to true
@@ -798,22 +925,29 @@ private fun buildRenderedReport(
             counts[path] = (counts[path] ?: 0) + 1
         }
     }
-    val referenced = counts.entries
-        .map { (path, count) -> ReferencedFile(path, count, path in index.reviewScopeFiles) }
-        .sortedWith(compareByDescending<ReferencedFile> { it.inReviewScope }.thenByDescending { it.mentions }.thenBy { it.path })
+    val referenced =
+        counts.entries
+            .map { (path, count) -> ReferencedFile(path, count, path in index.reviewScopeFiles) }
+            .sortedWith(compareByDescending<ReferencedFile> { it.inReviewScope }.thenByDescending { it.mentions }.thenBy { it.path })
     val ambiguous = links.count { it.isAmbiguous }
-    val html = buildString {
-        append("<html><head><style>")
-        append(reportCss(colors, isPlainText, embedded))
-        append("</style></head><body>")
-        append(bodyHtml)
-        append("</body></html>")
-    }
+    val html =
+        buildString {
+            append("<html><head><style>")
+            append(reportCss(colors, isPlainText, embedded))
+            append("</style></head><body>")
+            append(bodyHtml)
+            append("</body></html>")
+        }
     return RenderedReport(html, links, referenced, ambiguous, truncated, isPlainText, sourceMap)
 }
 
 /** [embedded] text sits inside another view, such as a card, so it keeps that view's background and adds no margin. */
-private fun reportCss(c: ReportThemeColors, isPlainText: Boolean, embedded: Boolean): String = """
+private fun reportCss(
+    c: ReportThemeColors,
+    isPlainText: Boolean,
+    embedded: Boolean,
+): String =
+    """
     body { color: ${c.text}; ${if (embedded) "margin: 0;" else "background-color: ${c.background}; margin: 12px 16px;"} ${if (isPlainText) "" else "line-height: 1.45;"} }
     h1 { ${if (embedded) "font-size: 1.25em; margin: 8px 0 4px 0;" else "font-size: 1.45em; margin: 14px 0 8px 0;"} border-bottom: 1px solid ${c.border}; padding-bottom: 4px; }
     h2 { ${if (embedded) "font-size: 1.15em; margin: 8px 0 4px 0;" else "font-size: 1.25em; margin: 14px 0 6px 0;"} border-bottom: 1px solid ${c.border}; padding-bottom: 3px; }
@@ -837,7 +971,7 @@ private fun reportCss(c: ReportThemeColors, isPlainText: Boolean, embedded: Bool
     a.rl-ext { color: ${c.linkFg}; text-decoration: underline; }
     a.rl-sym { color: ${c.linkFg}; text-decoration: none; }
     .muted { color: ${c.muted}; font-style: italic; }
-""".trimIndent()
+    """.trimIndent()
 
 internal fun escapeHtml(text: String): String {
     val out = StringBuilder(text.length)

@@ -23,14 +23,19 @@ data class OutlineDeclaration(
 )
 
 /** The declarations of a parsed file: types, callables, and the properties and variables outside function bodies. */
-data class SourceOutline(val declarations: List<OutlineDeclaration>) {
+data class SourceOutline(
+    val declarations: List<OutlineDeclaration>,
+) {
     companion object {
         val EMPTY = SourceOutline(emptyList())
     }
 }
 
 /** A file's counts and outline from one PSI walk. */
-data class SourceStructure(val symbols: RadarSymbols, val outline: SourceOutline)
+data class SourceStructure(
+    val symbols: RadarSymbols,
+    val outline: SourceOutline,
+)
 
 /**
  * Outlines parsed on demand, since an outline per file in scope would hold every declaration in memory. Implementations
@@ -41,5 +46,8 @@ interface SourceOutlines {
     fun cached(file: ReviewSource): SourceOutline?
 
     /** Parses [file] in the background, then calls [done] on the UI thread; at once when already cached. */
-    fun load(file: ReviewSource, done: () -> Unit)
+    fun load(
+        file: ReviewSource,
+        done: () -> Unit,
+    )
 }

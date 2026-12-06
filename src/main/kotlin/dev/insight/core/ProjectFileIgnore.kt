@@ -9,7 +9,9 @@ import com.intellij.openapi.vfs.VirtualFile
  * Shared platform ignore check (ignored file types and VCS-ignored files) for project file walks.
  * Callers layer their own scope rules (generated sources, user exclusion globs, private Insight data) on top.
  */
-class ProjectFileIgnore(project: Project) {
+class ProjectFileIgnore(
+    project: Project,
+) {
     private val changes = ChangeListManager.getInstance(project)
     private val types = FileTypeRegistry.getInstance()
 

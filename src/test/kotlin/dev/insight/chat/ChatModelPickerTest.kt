@@ -6,12 +6,20 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ChatModelPickerTest {
-    private val state = ChatSettings.State().apply {
-        modelList = mutableListOf("a" to "Fast", "b" to "Deep").map { (id, name) ->
-            ChatSettings.ModelState().apply { this.id = id; this.name = name; provider = LlmProvider.ANTHROPIC; model = id }
-        }.toMutableList()
-        defaultModelId = "b"
-    }
+    private val state =
+        ChatSettings.State().apply {
+            modelList =
+                mutableListOf("a" to "Fast", "b" to "Deep")
+                    .map { (id, name) ->
+                        ChatSettings.ModelState().apply {
+                            this.id = id
+                            this.name = name
+                            provider = LlmProvider.ANTHROPIC
+                            model = id
+                        }
+                    }.toMutableList()
+            defaultModelId = "b"
+        }
 
     @Test
     fun `choices offer the default every model and the settings`() {

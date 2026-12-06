@@ -13,7 +13,10 @@ import dev.insight.review.reviewFingerprint
  */
 
 /** A project declaration an import resolves to: its file and its name as the outline qualifies it, such as `Outer.Inner`. */
-internal data class DeepTopicImportTarget(val absolutePath: String, val qualifiedName: String)
+internal data class DeepTopicImportTarget(
+    val absolutePath: String,
+    val qualifiedName: String,
+)
 
 /**
  * One imported name: [path] as written without keywords or aliases, such as `com.example.Storage`; [lines] are its own
@@ -28,7 +31,10 @@ internal data class DeepTopicImport(
 )
 
 /** A topic composed without a model, and the reason shown beside it. */
-internal data class DeepTopicDerivation(val label: String, val reason: String)
+internal data class DeepTopicDerivation(
+    val label: String,
+    val reason: String,
+)
 
 internal const val DEEP_TOPIC_IMPORTS = "Imports"
 private const val DEEP_TOPIC_IMPORTS_FALLBACK = "$DEEP_TOPIC_IMPORTS > Other"
@@ -44,7 +50,12 @@ private val IMPORT_SEGMENT = Regex("""[^./:\\]+""")
 
 /** The imported path of an import statement's [text], such as `a.b.C` for `import a.b.C as D;` or `fmt` for `f "fmt"`. */
 internal fun deepTopicImportPath(text: String): String {
-    val flat = text.replace(Regex("\\s+"), " ").trim().removeSuffix(";").trim()
+    val flat =
+        text
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .removeSuffix(";")
+            .trim()
     Regex("""["'<]([^"'>]+)["'>]""").find(flat)?.let { return it.groupValues[1].trim() }
     Regex("""^from (\S+) import \(?\s*([\w.]+)""").find(flat)?.let { match ->
         val (module, name) = match.destructured
@@ -52,9 +63,13 @@ internal fun deepTopicImportPath(text: String): String {
     }
     var words = flat.split(' ')
     while (words.size > 1 && words.first().lowercase() in IMPORT_KEYWORDS) words = words.drop(1)
-    val path = words.first()
-        .substringBefore('{').substringBefore(',')
-        .removeSuffix("*").trimEnd('.', ':', ';')
+    val path =
+        words
+            .first()
+            .substringBefore('{')
+            .substringBefore(',')
+            .removeSuffix("*")
+            .trimEnd('.', ':', ';')
     return path.ifEmpty { flat }
 }
 
@@ -103,7 +118,10 @@ private val COMMENT_PREFIXES = listOf("//", "/*", "*", "#", "--")
  * The topic of [target]: the most common topic among the [entries] of its file, `(qualified name, topic)`, that belong to
  * the declaration or its members; the file's most common topic when none does.
  */
-internal fun deepTopicOfTarget(target: DeepTopicImportTarget, entries: List<Pair<String, String>>): String? {
+internal fun deepTopicOfTarget(
+    target: DeepTopicImportTarget,
+    entries: List<Pair<String, String>>,
+): String? {
     val name = target.qualifiedName
     val own = entries.filter { (qualified, _) -> name.isNotEmpty() && (qualified == name || qualified.startsWith("$name.")) }
     return mostCommon(own.map { it.second }) ?: mostCommon(entries.map { it.second })
@@ -117,7 +135,12 @@ internal fun deepTopicImportGroups(importUnits: List<DeepTopicSource>): List<Lis
     val groups = mutableListOf<List<DeepTopicSource>>()
     for (atoms in importUnits.groupBy { it.absolutePath }.values) {
         val sorted = atoms.sortedBy { it.lines.first }
-        val lines = sorted.first().fileText?.split('\n').orEmpty()
+        val lines =
+            sorted
+                .first()
+                .fileText
+                ?.split('\n')
+                .orEmpty()
         var group = mutableListOf<DeepTopicSource>()
         for (atom in sorted) {
             val previous = group.lastOrNull()
@@ -132,7 +155,11 @@ internal fun deepTopicImportGroups(importUnits: List<DeepTopicSource>): List<Lis
     return groups
 }
 
-private fun neighbours(above: DeepTopicSource, below: DeepTopicSource, lines: List<String>): Boolean {
+private fun neighbours(
+    above: DeepTopicSource,
+    below: DeepTopicSource,
+    lines: List<String>,
+): Boolean {
     val statements = (above.imports + below.imports).map { it.statement }
     return (above.lines.last + 1 until below.lines.first).all { line ->
         val trimmed = lines.getOrNull(line - 1)?.trim().orEmpty()
@@ -180,16 +207,27 @@ internal fun deriveImportGroupTopics(
     val name = deepTopicImportName(paths)
     val label = normalizeTopic("$DEEP_TOPIC_IMPORTS > ${topicPart(name)}") ?: DEEP_TOPIC_IMPORTS_FALLBACK
     val count = paths.distinct().size
-    val header = if (count > 1) "One of $count neighbouring imports grouped under $name without a model."
-    else "Labeled by its path without a model."
+    val header =
+        if (count > 1) {
+            "One of $count neighbouring imports grouped under $name without a model."
+        } else {
+            "Labeled by its path without a model."
+        }
     return group.associate { atom ->
-        atom.path to DeepTopicDerivation(label, buildString {
-            append(header)
-            for (import in atom.imports) {
-                append("\n• ${import.path}")
-                import.target?.let(topicOf)?.let(::normalizeTopic)?.let { append(" → $it") }
-            }
-        })
+        atom.path to
+            DeepTopicDerivation(
+                label,
+                buildString {
+                    append(header)
+                    for (import in atom.imports) {
+                        append("\n• ${import.path}")
+                        import.target
+                            ?.let(topicOf)
+                            ?.let(::normalizeTopic)
+                            ?.let { append(" → $it") }
+                    }
+                },
+            )
     }
 }
 
@@ -206,11 +244,15 @@ internal fun deriveImportTopics(
     if (importUnits.isEmpty()) return emptyMap()
     val shown = units.groupBy { it.absolutePath }
     val entries = HashMap<String, List<Pair<String, String>>>()
-    fun entriesOf(absolutePath: String) = entries.getOrPut(absolutePath) {
-        shown[absolutePath]?.mapNotNull { unit -> labels[unit.path]?.let { unit.qualifiedName to it } } ?: saved[absolutePath].orEmpty()
-    }
+
+    fun entriesOf(absolutePath: String) =
+        entries.getOrPut(absolutePath) {
+            shown[absolutePath]?.mapNotNull { unit -> labels[unit.path]?.let { unit.qualifiedName to it } } ?: saved[absolutePath].orEmpty()
+        }
     val topicOf = { target: DeepTopicImportTarget -> deepTopicOfTarget(target, entriesOf(target.absolutePath)) }
-    return deepTopicImportGroups(importUnits).fold(HashMap()) { all, group -> all.apply { putAll(deriveImportGroupTopics(group, topicOf)) } }
+    return deepTopicImportGroups(
+        importUnits,
+    ).fold(HashMap()) { all, group -> all.apply { putAll(deriveImportGroupTopics(group, topicOf)) } }
 }
 
 /**
@@ -218,7 +260,12 @@ internal fun deriveImportTopics(
  * of which a long path keeps its end.
  */
 private fun topicPart(value: String): String {
-    val clean = value.replace("::", ".").replace(':', '.').replace('>', ' ').trim()
+    val clean =
+        value
+            .replace("::", ".")
+            .replace(':', '.')
+            .replace('>', ' ')
+            .trim()
     return if (clean.length <= 60) clean else "…" + clean.takeLast(59).trim()
 }
 

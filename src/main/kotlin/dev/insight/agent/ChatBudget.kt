@@ -39,16 +39,20 @@ data class ChatBudget(
         const val MAX_TOOL_RESULT_CHARS = 16_000
 
         /** The budget of [profile] over a window of [contextChars]; the profile's fallback window when the provider's is unknown. */
-        fun of(profile: ChatProfile, contextChars: Int = profile.fallbackContextChars): ChatBudget = ChatBudget(
-            contextChars = contextChars,
-            historyChars = (contextChars * HISTORY_SHARE).toInt(),
-            historyMessages = profile.historyMessages,
-            pinnedChars = (contextChars * PINNED_SHARE).toInt(),
-            snapshotChars = (contextChars * SNAPSHOT_SHARE).toInt(),
-            toolResultChars = minOf(MAX_TOOL_RESULT_CHARS, contextChars / 4).coerceAtLeast(1),
-            toolRounds = profile.toolRounds,
-            evictionTarget = profile.evictionTarget,
-        )
+        fun of(
+            profile: ChatProfile,
+            contextChars: Int = profile.fallbackContextChars,
+        ): ChatBudget =
+            ChatBudget(
+                contextChars = contextChars,
+                historyChars = (contextChars * HISTORY_SHARE).toInt(),
+                historyMessages = profile.historyMessages,
+                pinnedChars = (contextChars * PINNED_SHARE).toInt(),
+                snapshotChars = (contextChars * SNAPSHOT_SHARE).toInt(),
+                toolResultChars = minOf(MAX_TOOL_RESULT_CHARS, contextChars / 4).coerceAtLeast(1),
+                toolRounds = profile.toolRounds,
+                evictionTarget = profile.evictionTarget,
+            )
     }
 }
 
@@ -62,8 +66,10 @@ enum class ChatProfile(
 ) {
     /** A chat about one file or a wall of files, whose data is pinned: short turns, few reads. */
     FOCUSED(fallbackContextChars = 64_000, historyMessages = 40, toolRounds = 40, evictionTarget = 0.85),
+
     /** The project and chart assistants: tools find the evidence, nothing is pinned. */
     ASSISTANT(fallbackContextChars = 64_000, historyMessages = 40, toolRounds = 100, evictionTarget = 0.85),
+
     /** Review and schematic chats, which accumulate evidence over many rounds; evict in chunks so the prefix stays cacheable. */
     REVIEW(fallbackContextChars = 160_000, historyMessages = 40, toolRounds = 100, evictionTarget = 0.7),
 }

@@ -1,8 +1,8 @@
 package dev.insight.callgraph
 
 import com.intellij.openapi.project.Project
-import com.intellij.util.messages.Topic
 import com.intellij.openapi.wm.ToolWindowManager
+import com.intellij.util.messages.Topic
 import dev.insight.graph.CallGraphResult
 import dev.insight.graph.FlowStart
 import java.util.EventListener
@@ -36,10 +36,15 @@ interface ApplicationGraphListener : EventListener {
 
     /** Commands routed to whichever panel owns them. */
     fun rebuildRequested() {}
+
     fun enrichRequested() {}
+
     fun reportRequested() {}
+
     fun showInGraph(source: Int) {}
+
     fun addToChart(start: FlowStart) {}
+
     fun openInCanvas(source: Int) {}
 }
 

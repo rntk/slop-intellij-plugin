@@ -70,10 +70,11 @@ internal class CodeHeatmapDocumentPanel(
     private val rulerHeight = rulerMetrics.height + rulerTickHeight + JBUI.scale(4)
     private val tickLabelWidth = rulerMetrics.stringWidth(percent(1.0))
     private val axisInset = (tickLabelWidth + 1) / 2 + JBUI.scale(2)
-    private val railWidth = maxOf(
-        zoomScaled(RAIL_WIDTH, maxOf(zoom, 1.0)),
-        2 * axisInset + (TICK_COUNT - 1) * (tickLabelWidth + JBUI.scale(4)) + 1,
-    )
+    private val railWidth =
+        maxOf(
+            zoomScaled(RAIL_WIDTH, maxOf(zoom, 1.0)),
+            2 * axisInset + (TICK_COUNT - 1) * (tickLabelWidth + JBUI.scale(4)) + 1,
+        )
     private var hovered: HeatBlock? = null
     private var heat = HeatScores()
 
@@ -97,10 +98,11 @@ internal class CodeHeatmapDocumentPanel(
         }
         railX = width + gap
         for ((index, section) in sections.withIndex()) {
-            val rail = HeatRail(index).apply {
-                setBounds(railX, section.y, railWidth, section.height)
-                doLayout()
-            }
+            val rail =
+                HeatRail(index).apply {
+                    setBounds(railX, section.y, railWidth, section.height)
+                    doLayout()
+                }
             rails += rail
             add(rail)
         }
@@ -115,15 +117,16 @@ internal class CodeHeatmapDocumentPanel(
         for ((index, file) in files.withIndex()) {
             val view = views[index]
             view.marks = file.blocks.map { SourceTextView.LineBand(it.lines, markColor(it)) }
-            view.bands = file.blocks.mapNotNull { block ->
-                val score = heat.scores[block.id]
-                when {
-                    block === hovered -> SourceTextView.LineBand(block.lines, HOVER)
-                    block.key == heat.current -> SourceTextView.LineBand(block.lines, CURRENT)
-                    score != null && score >= heat.threshold -> SourceTextView.LineBand(block.lines, heatColor(score, BAND_ALPHA))
-                    else -> null
+            view.bands =
+                file.blocks.mapNotNull { block ->
+                    val score = heat.scores[block.id]
+                    when {
+                        block === hovered -> SourceTextView.LineBand(block.lines, HOVER)
+                        block.key == heat.current -> SourceTextView.LineBand(block.lines, CURRENT)
+                        score != null && score >= heat.threshold -> SourceTextView.LineBand(block.lines, heatColor(score, BAND_ALPHA))
+                        else -> null
+                    }
                 }
-            }
             headers[index].text = fileFacts(file)
             rails[index].repaint()
         }
@@ -135,7 +138,10 @@ internal class CodeHeatmapDocumentPanel(
         return blockBounds(file, block)
     }
 
-    private fun blockBounds(file: Int, block: HeatBlock): Rectangle {
+    private fun blockBounds(
+        file: Int,
+        block: HeatBlock,
+    ): Rectangle {
         val view = views[file]
         val top = codeTops[file] + view.lineTop(block.lines.first)
         val bottom = codeTops[file] + view.lineTop(block.lines.last) + view.rowHeight
@@ -156,14 +162,20 @@ internal class CodeHeatmapDocumentPanel(
     override fun focusTopInset(file: Int): Int =
         (sections.getOrNull(file)?.getClientProperty(HEADER_HEIGHT) as? Int ?: 0) + (views.getOrNull(file)?.lineTop(1) ?: 0)
 
-    override fun zoomAnchor(x: Double, y: Double): DeepTopicsZoomAnchor? {
+    override fun zoomAnchor(
+        x: Double,
+        y: Double,
+    ): DeepTopicsZoomAnchor? {
         val (rows, owners) = zoomRows()
         if (rows.isEmpty()) return null
         val row = documentBandAnchor(rows, y.coerceIn(rows.first().first.toDouble(), rows.last().second.toDouble())) ?: return null
         return DeepTopicsZoomAnchor(row, documentBandAnchor(zoomColumns(owners[row.band]), x))
     }
 
-    override fun resolveZoomAnchor(anchor: DeepTopicsZoomAnchor, fallbackX: Double): Point2D.Double? {
+    override fun resolveZoomAnchor(
+        anchor: DeepTopicsZoomAnchor,
+        fallbackX: Double,
+    ): Point2D.Double? {
         val (rows, owners) = zoomRows()
         val y = resolveDocumentBandAnchor(anchor.row, rows) ?: return null
         val x = anchor.column?.let { resolveDocumentBandAnchor(it, zoomColumns(owners[anchor.row.band])) } ?: fallbackX
@@ -176,10 +188,12 @@ internal class CodeHeatmapDocumentPanel(
         for ((index, section) in sections.withIndex()) {
             val view = views[index]
             val code = codeTops[index]
-            rows += section.y to code + view.lineTop(1); owners += index
+            rows += section.y to code + view.lineTop(1)
+            owners += index
             for (line in 1..view.lineCount) {
                 val top = code + view.lineTop(line)
-                rows += top to top + view.rowHeight; owners += index
+                rows += top to top + view.rowHeight
+                owners += index
             }
         }
         return rows to owners
@@ -190,64 +204,100 @@ internal class CodeHeatmapDocumentPanel(
         return listOf(section.x to section.x + section.width, railX to railX + railWidth)
     }
 
-    private fun section(index: Int, file: HeatFile): JComponent = JPanel(stickyHeaders.layout()).apply {
-        name = "heat-file:${file.absolutePath}"
-        background = UIUtil.getListBackground()
-        border = JBUI.Borders.compound(JBUI.Borders.customLine(JBColor.border(), 1), JBUI.Borders.empty(1))
-        val heading = fileHeader(file)
-        add(heading, BorderLayout.NORTH)
-        stickyHeaders.add(this, heading)
-        val view = SourceTextView(file.text, 0, zoom) { line -> hover(line?.let(file::blockAt)) }.apply {
-            name = "heat-source:${file.absolutePath}"
-            enableNavigation(project, file.filePath, file.text, file.absolutePath, SourceSide.CURRENT, null)
-            addMouseListener(clicks { e -> lineAt(e.y)?.let(file::blockAt) })
+    private fun section(
+        index: Int,
+        file: HeatFile,
+    ): JComponent =
+        JPanel(stickyHeaders.layout()).apply {
+            name = "heat-file:${file.absolutePath}"
+            background = UIUtil.getListBackground()
+            border = JBUI.Borders.compound(JBUI.Borders.customLine(JBColor.border(), 1), JBUI.Borders.empty(1))
+            val heading = fileHeader(file)
+            add(heading, BorderLayout.NORTH)
+            stickyHeaders.add(this, heading)
+            val view =
+                SourceTextView(file.text, 0, zoom) { line -> hover(line?.let(file::blockAt)) }.apply {
+                    name = "heat-source:${file.absolutePath}"
+                    enableNavigation(project, file.filePath, file.text, file.absolutePath, SourceSide.CURRENT, null)
+                    addMouseListener(clicks { e -> lineAt(e.y)?.let(file::blockAt) })
+                }
+            syntaxHighlights?.attach(file.filePath, file.text, view)
+            views += view
+            add(view, BorderLayout.CENTER)
+            putClientProperty(HEADER_HEIGHT, heading.preferredSize.height)
         }
-        syntaxHighlights?.attach(file.filePath, file.text, view)
-        views += view
-        add(view, BorderLayout.CENTER)
-        putClientProperty(HEADER_HEIGHT, heading.preferredSize.height)
-    }
 
     /** Single click focuses the block after the double-click interval; double click opens it in the editor. */
-    private fun clicks(blockAt: (MouseEvent) -> HeatBlock?) = object : MouseAdapter() {
-        private var pending: Timer? = null
+    private fun clicks(blockAt: (MouseEvent) -> HeatBlock?) =
+        object : MouseAdapter() {
+            private var pending: Timer? = null
 
-        override fun mouseClicked(e: MouseEvent) {
-            if (!SwingUtilities.isLeftMouseButton(e) || e.modifiersEx != 0 || e.isConsumed) return
-            pending?.stop()
-            pending = null
-            val block = blockAt(e) ?: return
-            if (e.clickCount == 2) openBlock(block)
-            else if (e.clickCount == 1) pending = Timer(codeClickDelay) { pending = null; focus(block) }.apply { isRepeats = false; start() }
+            override fun mouseClicked(e: MouseEvent) {
+                if (!SwingUtilities.isLeftMouseButton(e) || e.modifiersEx != 0 || e.isConsumed) return
+                pending?.stop()
+                pending = null
+                val block = blockAt(e) ?: return
+                if (e.clickCount == 2) {
+                    openBlock(block)
+                } else if (e.clickCount ==
+                    1
+                ) {
+                    pending =
+                        Timer(codeClickDelay) {
+                            pending = null
+                            focus(block)
+                        }.apply {
+                            isRepeats = false
+                            start()
+                        }
+                }
+            }
         }
-    }
 
-    private fun fileHeader(file: HeatFile): JComponent = object : JPanel(BorderLayout(scaled(6), 0)) {
-        override fun getPreferredSize(): Dimension =
-            super.getPreferredSize().apply { height = maxOf(height, rulerHeight) }
-    }.apply {
-        background = UIUtil.getPanelBackground()
-        border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(JBColor.border()), pixelBorder(scaled(4), scaled(8), scaled(4), scaled(4)))
-        toolTipText = file.filePath
-        add(JPanel().apply {
-            layout = BoxLayout(this, BoxLayout.X_AXIS)
-            isOpaque = false
-            val fileName = file.filePath.substringAfterLast('/')
-            add(JLabel(FileTypeManager.getInstance().getFileTypeByFileName(fileName).icon ?: AllIcons.FileTypes.Any_type))
-            add(Box.createHorizontalStrut(scaled(6)))
-            add(ActionLink(file.filePath) { file.blocks.firstOrNull()?.let(openBlock) }.apply {
-                font = JBFont.label().asBold().forReviewName().zoomed(zoom); toolTipText = "Open ${file.filePath}"
-                minimumSize = Dimension(0, preferredSize.height)
-            })
-            add(Box.createHorizontalStrut(scaled(6)))
-            add(JLabel(fileFacts(file)).apply {
-                name = "heat-file-facts"
-                font = JBFont.small().zoomed(zoom); foreground = UIUtil.getContextHelpForeground()
-                minimumSize = Dimension(0, preferredSize.height)
-                headers += this
-            })
-        }, BorderLayout.CENTER)
-    }
+    private fun fileHeader(file: HeatFile): JComponent =
+        object : JPanel(BorderLayout(scaled(6), 0)) {
+            override fun getPreferredSize(): Dimension = super.getPreferredSize().apply { height = maxOf(height, rulerHeight) }
+        }.apply {
+            background = UIUtil.getPanelBackground()
+            border =
+                JBUI.Borders.compound(
+                    JBUI.Borders.customLineBottom(JBColor.border()),
+                    pixelBorder(scaled(4), scaled(8), scaled(4), scaled(4)),
+                )
+            toolTipText = file.filePath
+            add(
+                JPanel().apply {
+                    layout = BoxLayout(this, BoxLayout.X_AXIS)
+                    isOpaque = false
+                    val fileName = file.filePath.substringAfterLast('/')
+                    add(JLabel(FileTypeManager.getInstance().getFileTypeByFileName(fileName).icon ?: AllIcons.FileTypes.Any_type))
+                    add(Box.createHorizontalStrut(scaled(6)))
+                    add(
+                        ActionLink(file.filePath) { file.blocks.firstOrNull()?.let(openBlock) }.apply {
+                            font =
+                                JBFont
+                                    .label()
+                                    .asBold()
+                                    .forReviewName()
+                                    .zoomed(zoom)
+                            toolTipText = "Open ${file.filePath}"
+                            minimumSize = Dimension(0, preferredSize.height)
+                        },
+                    )
+                    add(Box.createHorizontalStrut(scaled(6)))
+                    add(
+                        JLabel(fileFacts(file)).apply {
+                            name = "heat-file-facts"
+                            font = JBFont.small().zoomed(zoom)
+                            foreground = UIUtil.getContextHelpForeground()
+                            minimumSize = Dimension(0, preferredSize.height)
+                            headers += this
+                        },
+                    )
+                },
+                BorderLayout.CENTER,
+            )
+        }
 
     private fun fileFacts(file: HeatFile): String {
         val scored = file.blocks.mapNotNull { heat.scores[it.id] }
@@ -272,11 +322,14 @@ internal class CodeHeatmapDocumentPanel(
         return "${block.name} · lines ${block.lines.first}-${block.lines.last} · $score"
     }
 
-    private fun markColor(block: HeatBlock): Color = heat.scores[block.id]?.let { heatColor(it, 255) }
-        ?: if (block.id in heat.failures) JBColor.RED else JBColor.border()
+    private fun markColor(block: HeatBlock): Color =
+        heat.scores[block.id]?.let { heatColor(it, 255) }
+            ?: if (block.id in heat.failures) JBColor.RED else JBColor.border()
 
     /** One file's histogram: a bar per block beside its lines, as long as its score. */
-    private inner class HeatRail(private val file: Int) : JPanel(stickyHeaders.layout()) {
+    private inner class HeatRail(
+        private val file: Int,
+    ) : JPanel(stickyHeaders.layout()) {
         private val ruler: JComponent
 
         init {
@@ -284,38 +337,41 @@ internal class CodeHeatmapDocumentPanel(
             isOpaque = false
             val section = sections[file]
             border = pixelBorder(section.insets.top, 0, section.insets.bottom, 0)
-            ruler = object : JPanel() {
-                override fun paintComponent(g: Graphics) {
-                    super.paintComponent(g)
-                    val g2 = g as Graphics2D
-                    g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
-                    g2.font = font
-                    val baseline = height - rulerTickHeight - JBUI.scale(2) - rulerMetrics.descent
-                    for (tick in 0 until TICK_COUNT) {
-                        val fraction = tick.toDouble() / (TICK_COUNT - 1)
-                        val x = scoreX(fraction)
-                        val label = percent(fraction)
-                        g2.color = UIUtil.getContextHelpForeground()
-                        g2.drawString(label, x - rulerMetrics.stringWidth(label) / 2, baseline)
-                        g2.color = JBColor.border()
-                        g2.drawLine(x, height - rulerTickHeight, x, height - 1)
+            ruler =
+                object : JPanel() {
+                    override fun paintComponent(g: Graphics) {
+                        super.paintComponent(g)
+                        val g2 = g as Graphics2D
+                        g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+                        g2.font = font
+                        val baseline = height - rulerTickHeight - JBUI.scale(2) - rulerMetrics.descent
+                        for (tick in 0 until TICK_COUNT) {
+                            val fraction = tick.toDouble() / (TICK_COUNT - 1)
+                            val x = scoreX(fraction)
+                            val label = percent(fraction)
+                            g2.color = UIUtil.getContextHelpForeground()
+                            g2.drawString(label, x - rulerMetrics.stringWidth(label) / 2, baseline)
+                            g2.color = JBColor.border()
+                            g2.drawLine(x, height - rulerTickHeight, x, height - 1)
+                        }
+                        g2.drawLine(scoreX(0.0), height - 1, scoreX(1.0), height - 1)
                     }
-                    g2.drawLine(scoreX(0.0), height - 1, scoreX(1.0), height - 1)
+                }.apply {
+                    name = "heat-ruler:$file"
+                    font = rulerFont
+                    background = UIUtil.getPanelBackground()
+                    cursor = Cursor.getDefaultCursor()
+                    preferredSize = Dimension(railWidth, section.getClientProperty(HEADER_HEIGHT) as Int)
                 }
-            }.apply {
-                name = "heat-ruler:$file"
-                font = rulerFont
-                background = UIUtil.getPanelBackground()
-                cursor = Cursor.getDefaultCursor()
-                preferredSize = Dimension(railWidth, section.getClientProperty(HEADER_HEIGHT) as Int)
-            }
             add(ruler, BorderLayout.NORTH)
             stickyHeaders.add(this, ruler)
             cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-            val listener = object : MouseAdapter() {
-                override fun mouseMoved(e: MouseEvent) = hover(blockAt(e.y))
-                override fun mouseExited(e: MouseEvent) = hover(null)
-            }
+            val listener =
+                object : MouseAdapter() {
+                    override fun mouseMoved(e: MouseEvent) = hover(blockAt(e.y))
+
+                    override fun mouseExited(e: MouseEvent) = hover(null)
+                }
             addMouseListener(listener)
             addMouseMotionListener(listener)
             addMouseListener(clicks { blockAt(it.y) })
@@ -403,9 +459,16 @@ internal class CodeHeatmapDocumentPanel(
         private val HOT = Color(0xe0, 0x3a, 0x2f)
 
         /** Yellow for a weak match through red for a strong one, at [alpha]. */
-        internal fun heatColor(score: Double, alpha: Int): Color {
+        internal fun heatColor(
+            score: Double,
+            alpha: Int,
+        ): Color {
             val t = score.coerceIn(0.0, 1.0)
-            fun mix(a: Int, b: Int) = (a + (b - a) * t).roundToInt()
+
+            fun mix(
+                a: Int,
+                b: Int,
+            ) = (a + (b - a) * t).roundToInt()
             return Color(mix(COLD.red, HOT.red), mix(COLD.green, HOT.green), mix(COLD.blue, HOT.blue), alpha)
         }
 

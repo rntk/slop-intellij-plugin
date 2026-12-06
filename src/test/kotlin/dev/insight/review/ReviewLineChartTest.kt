@@ -1,15 +1,29 @@
 package dev.insight.review
 
 import dev.insight.codereview.CodeFile
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReviewLineChartTest {
-    private fun file(path: String, text: String) = CodeFile(path, "/repo/$path", text)
+    private fun file(
+        path: String,
+        text: String,
+    ) = CodeFile(path, "/repo/$path", text)
 
     @Test fun `shows immediate entries and aggregates scoped files without counting chunks twice`() {
-        val tree = buildSummaryTree(listOf(file("src/a.kt", "a\nb\n"), file("src/nested/b.kt", "c"),
-            file("README.md", "")), maxChildren = 2, chunks = { listOf(SourceChunk(0, 1..1, "part")) })
+        val tree =
+            buildSummaryTree(
+                listOf(
+                    file("src/a.kt", "a\nb\n"),
+                    file("src/nested/b.kt", "c"),
+                    file("README.md", ""),
+                ),
+                maxChildren = 2,
+                chunks = { listOf(SourceChunk(0, 1..1, "part")) },
+            )
         val chart = ReviewLineChart(tree)
         assertEquals(3L, chart.root.value)
         assertEquals(3, chart.root.files)
@@ -22,14 +36,26 @@ class ReviewLineChartTest {
     }
 
     @Test fun `unfolded directories list their entries beneath them, one level deeper`() {
-        val chart = ReviewLineChart(buildSummaryTree(listOf(file("src/a.kt", "a\nb\n"), file("src/nested/b.kt", "c"),
-            file("README.md", ""))))
+        val chart =
+            ReviewLineChart(
+                buildSummaryTree(
+                    listOf(
+                        file("src/a.kt", "a\nb\n"),
+                        file("src/nested/b.kt", "c"),
+                        file("README.md", ""),
+                    ),
+                ),
+            )
         assertEquals(listOf("src" to 0, "README.md" to 0), chart.rows(chart.root, emptySet()).map { it.entry.path to it.depth })
         // A nested directory stays folded until it is unfolded too; folded ancestors hide unfolded descendants.
-        assertEquals(listOf("src" to 0, "src/a.kt" to 1, "src/nested" to 1, "README.md" to 0),
-            chart.rows(chart.root, setOf("src")).map { it.entry.path to it.depth })
-        assertEquals(listOf("src" to 0, "src/a.kt" to 1, "src/nested" to 1, "src/nested/b.kt" to 2, "README.md" to 0),
-            chart.rows(chart.root, setOf("src", "src/nested")).map { it.entry.path to it.depth })
+        assertEquals(
+            listOf("src" to 0, "src/a.kt" to 1, "src/nested" to 1, "README.md" to 0),
+            chart.rows(chart.root, setOf("src")).map { it.entry.path to it.depth },
+        )
+        assertEquals(
+            listOf("src" to 0, "src/a.kt" to 1, "src/nested" to 1, "src/nested/b.kt" to 2, "README.md" to 0),
+            chart.rows(chart.root, setOf("src", "src/nested")).map { it.entry.path to it.depth },
+        )
         assertEquals(listOf("src", "README.md"), chart.rows(chart.root, setOf("src/nested")).map { it.entry.path })
         assertEquals(listOf(true, false), chart.rows(chart.root, setOf("src", "README.md")).take(2).map { it.expanded })
     }
@@ -46,19 +72,24 @@ class ReviewLineChartTest {
     }
 
     @Test fun `size uses UTF-8 bytes and items count each file including empty ones`() {
-        val tree = buildSummaryTree(
-            listOf(file("src/a.kt", "é\n"), file("src/nested/b.kt", "😀"), file("README.md", "")),
-            maxChildren = 2,
-            chunks = { listOf(SourceChunk(0, 1..1, "part")) },
-        )
+        val tree =
+            buildSummaryTree(
+                listOf(file("src/a.kt", "é\n"), file("src/nested/b.kt", "😀"), file("README.md", "")),
+                maxChildren = 2,
+                chunks = { listOf(SourceChunk(0, 1..1, "part")) },
+            )
         val size = ReviewLineChart(tree, LineChartMetric.SIZE)
         val items = ReviewLineChart(tree, LineChartMetric.ITEMS)
         assertEquals(7L, size.root.value)
         assertEquals(3L, items.root.value)
-        assertEquals(listOf("src/nested" to 4L, "src/a.kt" to 3L),
-            size.children(size.directory("src")).map { it.path to it.value })
-        assertEquals(listOf("src" to 2L, "README.md" to 1L),
-            items.children(items.root).map { it.path to it.value })
+        assertEquals(
+            listOf("src/nested" to 4L, "src/a.kt" to 3L),
+            size.children(size.directory("src")).map { it.path to it.value },
+        )
+        assertEquals(
+            listOf("src" to 2L, "README.md" to 1L),
+            items.children(items.root).map { it.path to it.value },
+        )
     }
 
     @Test fun `removed directory falls back to surviving parent and empty scope is safe`() {
@@ -71,13 +102,25 @@ class ReviewLineChartTest {
     }
 
     @Test fun `diff counts selected patch rows and aggregates directories`() {
-        fun patch(path: String, rows: String) = dev.insight.diff.ReviewFile(
-            path, "/repo/$path", null, "modified",
-            "--- a/$path\n+++ b/$path\n@@ -1,2 +1,2 @@\n$rows", path)
-        val tree = buildSummaryTree(listOf(
-            patch("src/a.kt", "-old\n+new\n+extra\n context"),
-            patch("src/nested/b.kt", "-one\n-two\n+three"),
-            patch("readme.md", "+hello")))
+        fun patch(
+            path: String,
+            rows: String,
+        ) = dev.insight.diff.ReviewFile(
+            path,
+            "/repo/$path",
+            null,
+            "modified",
+            "--- a/$path\n+++ b/$path\n@@ -1,2 +1,2 @@\n$rows",
+            path,
+        )
+        val tree =
+            buildSummaryTree(
+                listOf(
+                    patch("src/a.kt", "-old\n+new\n+extra\n context"),
+                    patch("src/nested/b.kt", "-one\n-two\n+three"),
+                    patch("readme.md", "+hello"),
+                ),
+            )
         val added = ReviewLineChart(tree, LineChartMetric.ADDED)
         val removed = ReviewLineChart(tree, LineChartMetric.REMOVED)
         assertEquals(4L, added.root.value)
@@ -111,25 +154,50 @@ class ReviewLineChartTest {
         assertTrue(absorbed.files("picked/src/gone").isEmpty())
     }
 
-    private class FakeOutlines(val outlines: Map<String, SourceOutline>) : SourceOutlines {
+    private class FakeOutlines(
+        val outlines: Map<String, SourceOutline>,
+    ) : SourceOutlines {
         val loaded = mutableListOf<String>()
         var ready = false
+
         override fun cached(file: ReviewSource) = outlines[file.path]?.takeIf { ready }
-        override fun load(file: ReviewSource, done: () -> Unit) { loaded += file.path; ready = true; done() }
+
+        override fun load(
+            file: ReviewSource,
+            done: () -> Unit,
+        ) {
+            loaded += file.path
+            ready = true
+            done()
+        }
     }
 
     private fun symbols(vararg counts: Pair<RadarSymbolKind, Int>) = RadarSymbols(counts.toMap())
 
     private val method = OutlineDeclaration(RadarSymbolKind.FUNCTION, "run", 3..7, 40, symbols(RadarSymbolKind.FUNCTION to 1))
     private val field = OutlineDeclaration(RadarSymbolKind.CONSTANT, "LIMIT", 2..2, 10, symbols(RadarSymbolKind.CONSTANT to 1))
-    private val type = OutlineDeclaration(RadarSymbolKind.CLASS, "Worker", 1..8, 60,
-        symbols(RadarSymbolKind.CLASS to 1, RadarSymbolKind.FUNCTION to 1, RadarSymbolKind.CONSTANT to 1), listOf(field, method))
+    private val type =
+        OutlineDeclaration(
+            RadarSymbolKind.CLASS,
+            "Worker",
+            1..8,
+            60,
+            symbols(RadarSymbolKind.CLASS to 1, RadarSymbolKind.FUNCTION to 1, RadarSymbolKind.CONSTANT to 1),
+            listOf(field, method),
+        )
 
-    private fun parsed(path: String, text: String, counts: RadarSymbols) = CodeFile(path, "/repo/$path", text, symbolCounts = counts)
+    private fun parsed(
+        path: String,
+        text: String,
+        counts: RadarSymbols,
+    ) = CodeFile(path, "/repo/$path", text, symbolCounts = counts)
 
     @Test fun `lenses are offered for the kinds in scope, in lens order`() {
-        val files = listOf(parsed("a.kt", "x", symbols(RadarSymbolKind.FUNCTION to 2, RadarSymbolKind.TEST to 1, RadarSymbolKind.CLASS to 1)),
-            file("notes.txt", "y"))
+        val files =
+            listOf(
+                parsed("a.kt", "x", symbols(RadarSymbolKind.FUNCTION to 2, RadarSymbolKind.TEST to 1, RadarSymbolKind.CLASS to 1)),
+                file("notes.txt", "y"),
+            )
         assertEquals(listOf("Classes", "Functions", "Tests"), LineChartMetric.lenses(files).map { it.label })
         assertEquals(LineChartMetric.lens(RadarSymbolKind.TEST), LineChartMetric.lenses(files).last())
         assertEquals("1 class", "1 ${LineChartMetric.lens(RadarSymbolKind.CLASS).unitText(1)}")
@@ -137,10 +205,14 @@ class ReviewLineChartTest {
     }
 
     @Test fun `a lens counts captured symbols and hides entries without them`() {
-        val tree = buildSummaryTree(listOf(
-            parsed("src/a.kt", "a", symbols(RadarSymbolKind.FUNCTION to 3)),
-            parsed("src/b.kt", "b", symbols(RadarSymbolKind.CLASS to 1)),
-            file("docs/readme.md", "c")))
+        val tree =
+            buildSummaryTree(
+                listOf(
+                    parsed("src/a.kt", "a", symbols(RadarSymbolKind.FUNCTION to 3)),
+                    parsed("src/b.kt", "b", symbols(RadarSymbolKind.CLASS to 1)),
+                    file("docs/readme.md", "c"),
+                ),
+            )
         val chart = ReviewLineChart(tree, LineChartMetric.lens(RadarSymbolKind.FUNCTION))
         assertEquals(3L, chart.root.value)
         assertEquals(listOf("src"), chart.children(chart.root).map { it.path })
@@ -162,8 +234,10 @@ class ReviewLineChartTest {
 
         outlines.ready = true
         val rows = chart.rows(src, setOf("src/a.kt", "src/a.kt#0"))
-        assertEquals(listOf("src/a.kt" to 0, "src/a.kt#0" to 1, "src/a.kt#0/1" to 2, "src/a.kt#0/0" to 2, "src/plain.txt" to 0),
-            rows.map { it.entry.path to it.depth })
+        assertEquals(
+            listOf("src/a.kt" to 0, "src/a.kt#0" to 1, "src/a.kt#0/1" to 2, "src/a.kt#0/0" to 2, "src/plain.txt" to 0),
+            rows.map { it.entry.path to it.depth },
+        )
         val worker = rows.single { it.entry.path == "src/a.kt#0" }.entry
         assertEquals(8L, worker.value)
         assertTrue(worker.expandable)
@@ -175,8 +249,13 @@ class ReviewLineChartTest {
 
         // A lens hides members without what it counts; sizes use declaration bytes.
         val functions = ReviewLineChart(tree, LineChartMetric.lens(RadarSymbolKind.FUNCTION), outlines)
-        assertEquals(listOf("run"), functions.rows(functions.directory("src"), setOf("src/a.kt", "src/a.kt#0"))
-            .filter { it.depth == 2 }.map { it.entry.label })
+        assertEquals(
+            listOf("run"),
+            functions
+                .rows(functions.directory("src"), setOf("src/a.kt", "src/a.kt#0"))
+                .filter { it.depth == 2 }
+                .map { it.entry.label },
+        )
         val size = ReviewLineChart(tree, LineChartMetric.SIZE, outlines)
         assertEquals(60L, size.declaration("src/a.kt#0")?.value)
         // File counts and diff rows have no per-declaration value, so files stay leaves.

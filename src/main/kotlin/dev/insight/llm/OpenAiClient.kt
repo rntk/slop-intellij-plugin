@@ -31,22 +31,31 @@ class OpenAiClient(
         require(model.isNotBlank()) { "Model is required" }
     }
 
-    private val http = LlmHttp(
-        chatCompletionsUri(baseUrl), apiKey, mapOf("Authorization" to "Bearer $apiKey"),
-        requestTimeout, maxRetries, httpClient, traffic,
-    )
+    private val http =
+        LlmHttp(
+            chatCompletionsUri(baseUrl),
+            apiKey,
+            mapOf("Authorization" to "Bearer $apiKey"),
+            requestTimeout,
+            maxRetries,
+            httpClient,
+            traffic,
+        )
     override val endpoint: URI get() = http.endpoint
 
     override suspend fun complete(request: CompletionRequest): Completion {
-        val body = LlmJson.encode(
-            request.copy(responseFormat = request.responseFormat?.let(::namedSchema)), model, cachePrompt = false,
-            maxTokensKey = "max_completion_tokens",
-            // Chat Completions never returns reasoning text, so there is nothing to echo back.
-            replayReasoning = false,
-        ) {
-            serviceTier?.takeIf { it.isNotBlank() }?.let { addProperty("service_tier", it) }
-            promptCacheKey?.takeIf { it.isNotBlank() }?.let { addProperty("prompt_cache_key", it) }
-        }
+        val body =
+            LlmJson.encode(
+                request.copy(responseFormat = request.responseFormat?.let(::namedSchema)),
+                model,
+                cachePrompt = false,
+                maxTokensKey = "max_completion_tokens",
+                // Chat Completions never returns reasoning text, so there is nothing to echo back.
+                replayReasoning = false,
+            ) {
+                serviceTier?.takeIf { it.isNotBlank() }?.let { addProperty("service_tier", it) }
+                promptCacheKey?.takeIf { it.isNotBlank() }?.let { addProperty("prompt_cache_key", it) }
+            }
         return http.post(body, LlmJson::decode)
     }
 

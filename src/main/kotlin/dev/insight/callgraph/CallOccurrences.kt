@@ -26,14 +26,18 @@ data class CallResolution(
 )
 
 /** Safe range of [reference] within its element, or null when a PSI implementation reports an invalid range. */
-internal fun referenceRange(reference: PsiReference): TextRange? = try {
-    reference.rangeInElement.shiftRight(reference.element.textRange.startOffset)
-} catch (_: IllegalArgumentException) {
-    null
-}
+internal fun referenceRange(reference: PsiReference): TextRange? =
+    try {
+        reference.rangeInElement.shiftRight(reference.element.textRange.startOffset)
+    } catch (_: IllegalArgumentException) {
+        null
+    }
 
 /** Reference candidates split by [ResolveResult.isValidResult]: [targets] are confirmed, [rejected] only match by name or shape. */
-internal data class ResolvedCandidates(val targets: List<PsiElement>, val rejected: List<PsiElement> = emptyList())
+internal data class ResolvedCandidates(
+    val targets: List<PsiElement>,
+    val rejected: List<PsiElement> = emptyList(),
+)
 
 /**
  * Resolve every candidate, keeping cancellation visible and isolating failures in individual references.
@@ -42,29 +46,49 @@ internal data class ResolvedCandidates(val targets: List<PsiElement>, val reject
  */
 internal fun resolveTargets(reference: PsiReference): List<PsiElement> = resolveTargets(reference, inferredOnly = false)
 
-internal fun resolveTargets(reference: PsiReference, inferredOnly: Boolean): List<PsiElement> =
-    resolveCandidates(reference, inferredOnly).targets
+internal fun resolveTargets(
+    reference: PsiReference,
+    inferredOnly: Boolean,
+): List<PsiElement> = resolveCandidates(reference, inferredOnly).targets
 
 /**
  * Like [resolveTargets], but keeps the unconfirmed candidates, such as the overloads of a Java call whose arguments
  * match none of them, so a caller that offers choices can still use them without presenting them as resolved.
  */
-internal fun resolveCandidates(reference: PsiReference, inferredOnly: Boolean = false): ResolvedCandidates = try {
-    val supports = CallGraphLanguageSupport.EP_NAME.extensionList
-    fun unwrap(target: PsiElement) = supports.firstNotNullOfOrNull { it.unwrapImport(target) } ?: target
-    if (reference is PsiPolyVariantReference) {
-        val results = reference.multiResolve(false)
-            .filter { result -> !inferredOnly || supports.none { it.isNameMatch(result) } }
-        val (confirmed, unconfirmed) = results.partition { result -> supports.firstNotNullOfOrNull { it.isConfirmed(result) } ?: result.isValidResult }
-        val targets = confirmed.mapNotNull { it.element }.map(::unwrap).distinct()
-        ResolvedCandidates(targets, unconfirmed.mapNotNull { it.element }.map(::unwrap).distinct().filter { it !in targets })
-    } else {
-        ResolvedCandidates(listOfNotNull(reference.resolve()).map(::unwrap).distinct())
+internal fun resolveCandidates(
+    reference: PsiReference,
+    inferredOnly: Boolean = false,
+): ResolvedCandidates =
+    try {
+        val supports = CallGraphLanguageSupport.EP_NAME.extensionList
+
+        fun unwrap(target: PsiElement) = supports.firstNotNullOfOrNull { it.unwrapImport(target) } ?: target
+        if (reference is PsiPolyVariantReference) {
+            val results =
+                reference
+                    .multiResolve(false)
+                    .filter { result -> !inferredOnly || supports.none { it.isNameMatch(result) } }
+            val (confirmed, unconfirmed) =
+                results.partition { result ->
+                    supports.firstNotNullOfOrNull { it.isConfirmed(result) }
+                        ?: result.isValidResult
+                }
+            val targets = confirmed.mapNotNull { it.element }.map(::unwrap).distinct()
+            ResolvedCandidates(
+                targets,
+                unconfirmed
+                    .mapNotNull { it.element }
+                    .map(::unwrap)
+                    .distinct()
+                    .filter { it !in targets },
+            )
+        } else {
+            ResolvedCandidates(listOfNotNull(reference.resolve()).map(::unwrap).distinct())
+        }
+    } catch (e: ProcessCanceledException) {
+        throw e
+    } catch (e: Exception) {
+        if (e is CancellationException || e is ControlFlowException) throw e
+        LOG.warn("Call graph reference resolution failed (${reference.javaClass.name})", e)
+        ResolvedCandidates(emptyList())
     }
-} catch (e: ProcessCanceledException) {
-    throw e
-} catch (e: Exception) {
-    if (e is CancellationException || e is ControlFlowException) throw e
-    LOG.warn("Call graph reference resolution failed (${reference.javaClass.name})", e)
-    ResolvedCandidates(emptyList())
-}

@@ -38,16 +38,23 @@ data class ErrorExportContext(
 )
 
 /** Formats [range] inside [path] as `path:line` or `path:start-end`. */
-fun formatErrorLineRef(path: String, range: ErrorHandlingRange): String =
-    if (range.startLine == range.endLine) "$path:${range.startLine}" else "$path:${range.startLine}-${range.endLine}"
+fun formatErrorLineRef(
+    path: String,
+    range: ErrorHandlingRange,
+): String = if (range.startLine == range.endLine) "$path:${range.startLine}" else "$path:${range.startLine}-${range.endLine}"
 
 /** Returns the default filename for saving an export in [format], optionally scoped to [topicLabel]. */
-fun suggestedExportFileName(format: ErrorHandlingExportFormat, topicLabel: String? = null): String {
+fun suggestedExportFileName(
+    format: ErrorHandlingExportFormat,
+    topicLabel: String? = null,
+): String {
     if (topicLabel.isNullOrBlank()) return format.defaultFileName
-    val slug = topicLabel.lowercase()
-        .replace(Regex("[^a-z0-9._-]+"), "-")
-        .trim('-')
-        .ifEmpty { "locations" }
+    val slug =
+        topicLabel
+            .lowercase()
+            .replace(Regex("[^a-z0-9._-]+"), "-")
+            .trim('-')
+            .ifEmpty { "locations" }
     return "construct-$slug.${format.extension}"
 }
 
@@ -56,11 +63,12 @@ fun formatErrorExport(
     entries: List<ErrorExportEntry>,
     format: ErrorHandlingExportFormat,
     context: ErrorExportContext = ErrorExportContext(),
-): String = when (format) {
-    ErrorHandlingExportFormat.PATHS_AND_LINES -> formatPathsAndLines(entries)
-    ErrorHandlingExportFormat.MARKDOWN -> formatMarkdown(entries, context)
-    ErrorHandlingExportFormat.JSON -> formatJson(entries, context)
-}
+): String =
+    when (format) {
+        ErrorHandlingExportFormat.PATHS_AND_LINES -> formatPathsAndLines(entries)
+        ErrorHandlingExportFormat.MARKDOWN -> formatMarkdown(entries, context)
+        ErrorHandlingExportFormat.JSON -> formatJson(entries, context)
+    }
 
 private fun formatPathsAndLines(entries: List<ErrorExportEntry>): String {
     if (entries.isEmpty()) return ""
@@ -70,7 +78,10 @@ private fun formatPathsAndLines(entries: List<ErrorExportEntry>): String {
     }
 }
 
-private fun formatMarkdown(entries: List<ErrorExportEntry>, context: ErrorExportContext): String {
+private fun formatMarkdown(
+    entries: List<ErrorExportEntry>,
+    context: ErrorExportContext,
+): String {
     val count = entries.size
     val fileCount = entries.map { it.file.path }.distinct().size
     val lines = mutableListOf<String>()
@@ -85,15 +96,19 @@ private fun formatMarkdown(entries: List<ErrorExportEntry>, context: ErrorExport
     if (context.ignorePatterns.isNotEmpty()) {
         metadata += "- Ignored: ${context.ignorePatterns.joinToString(", ") { "`$it`" }}"
     }
-    context.search?.let { metadata += "- Search: \"${it.query.trim()}\" in ${it.fields.sortedBy(ConstructSearchField::ordinal).joinToString(", ") { f -> f.label }}" }
+    context.search?.let {
+        metadata +=
+            "- Search: \"${it.query.trim()}\" in ${it.fields.sortedBy(ConstructSearchField::ordinal).joinToString(", ") { f -> f.label }}"
+    }
     context.question?.let { q ->
-        val suffix = buildString {
-            context.thresholdPercent?.let { threshold ->
-                append(" (threshold ≥ $threshold%")
-                if (context.rankedByScore) append(", ranked by score")
-                append(")")
+        val suffix =
+            buildString {
+                context.thresholdPercent?.let { threshold ->
+                    append(" (threshold ≥ $threshold%")
+                    if (context.rankedByScore) append(", ranked by score")
+                    append(")")
+                }
             }
-        }
         metadata += "- Question: \"$q\"$suffix"
     }
     if (metadata.isNotEmpty()) {
@@ -128,19 +143,23 @@ private fun formatMarkdownEntry(
     entry: ErrorExportEntry,
     isDiff: Boolean,
     scoreBeforeLabel: Boolean,
-): String = buildString {
-    val range = entry.range
-    append("`").append(formatErrorLineRef(entry.file.path, range)).append("`")
-    val scorePart = entry.score?.let { " (${(it * 100).toInt()}%)" }
-    if (scoreBeforeLabel && scorePart != null) append(scorePart)
-    append(" [${range.label}]")
-    if (!scoreBeforeLabel && scorePart != null) append(scorePart)
-    if (isDiff && range.inDiff) append(" [diff]")
-    if (range.side == ErrorHandlingSide.BEFORE) append(" (removed)")
-    if (range.summary.isNotBlank()) append(" — ${range.summary}")
-}
+): String =
+    buildString {
+        val range = entry.range
+        append("`").append(formatErrorLineRef(entry.file.path, range)).append("`")
+        val scorePart = entry.score?.let { " (${(it * 100).toInt()}%)" }
+        if (scoreBeforeLabel && scorePart != null) append(scorePart)
+        append(" [${range.label}]")
+        if (!scoreBeforeLabel && scorePart != null) append(scorePart)
+        if (isDiff && range.inDiff) append(" [diff]")
+        if (range.side == ErrorHandlingSide.BEFORE) append(" (removed)")
+        if (range.summary.isNotBlank()) append(" — ${range.summary}")
+    }
 
-private fun formatJson(entries: List<ErrorExportEntry>, context: ErrorExportContext): String {
+private fun formatJson(
+    entries: List<ErrorExportEntry>,
+    context: ErrorExportContext,
+): String {
     val root = JsonObject()
     root.addProperty("totalOccurrences", entries.size)
     root.addProperty("totalFiles", entries.map { it.file.path }.distinct().size)
@@ -200,5 +219,9 @@ private fun formatJson(entries: List<ErrorExportEntry>, context: ErrorExportCont
     }
     root.add("occurrences", occurrences)
 
-    return GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(root)
+    return GsonBuilder()
+        .setPrettyPrinting()
+        .disableHtmlEscaping()
+        .create()
+        .toJson(root)
 }

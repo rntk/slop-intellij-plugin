@@ -6,23 +6,26 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 /** The counting engine feeding the views, without hand-built metrics. */
 class SemanticChangesIntegrationTest : BasePlatformTestCase() {
     fun testCountedChangesDriveTableScatterAndConstructCloud() {
-        val before = """
+        val before =
+            """
             fun check(x: Int): Int {
                 return x
             }
             fun gone() = 2
-        """.trimIndent() + "\n"
-        val after = """
+            """.trimIndent() + "\n"
+        val after =
+            """
             fun check(x: Int): Int {
                 if (x > 10 && x < 20) return 1
                 for (i in 0 until x) { if (i == 5) break }
                 return x
             }
             fun fresh(a: String) = a.length
-        """.trimIndent() + "\n"
-        val changes = ApplicationManager.getApplication().runReadAction<SemanticChanges> {
-            semanticChanges(project, listOf(ReviewFile("a.kt", "/missing/a.kt", null, "modified", "patch", "a", before, after)))
-        }
+            """.trimIndent() + "\n"
+        val changes =
+            ApplicationManager.getApplication().runReadAction<SemanticChanges> {
+                semanticChanges(project, listOf(ReviewFile("a.kt", "/missing/a.kt", null, "modified", "patch", "a", before, after)))
+            }
         assertNull(changes.files.single().skipped)
 
         val rows = SemanticMetricsTable(changes, 900) {}.rows().filter { it.metric != null }.associateBy { it.metric }
@@ -30,7 +33,13 @@ class SemanticChangesIntegrationTest : BasePlatformTestCase() {
         assertEquals("+1", rows.getValue(Metric.LOOPS).deltaText)
         assertTrue(rows.getValue(Metric.CYCLOMATIC).delta > 0)
 
-        val points = SemanticComplexityChart(changes, Metric.CYCLOMATIC, 900, 500) {}.placedPoints().associateBy { it.declaration.qualifiedName }
+        val points =
+            SemanticComplexityChart(
+                changes,
+                Metric.CYCLOMATIC,
+                900,
+                500,
+            ) {}.placedPoints().associateBy { it.declaration.qualifiedName }
         assertEquals(setOf("check", "gone", "fresh"), points.keys)
         val check = points.getValue("check").declaration
         assertEquals(1, check.value(Metric.CYCLOMATIC, false))

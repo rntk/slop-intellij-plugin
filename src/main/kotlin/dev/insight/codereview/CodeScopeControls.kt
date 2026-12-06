@@ -35,18 +35,25 @@ internal class CodeScopeControls(
     internal val excludeField = JBTextField()
     private var current: CodeScope? = null
     internal val applyButton = JButton("Load").apply { addActionListener { apply() } }
-    private val rootButton = JButton("Project root").apply {
-        toolTipText = "Review the whole project"
-        addActionListener { field.text = ""; apply() }
-    }
+    private val rootButton =
+        JButton("Project root").apply {
+            toolTipText = "Review the whole project"
+            addActionListener {
+                field.text = ""
+                apply()
+            }
+        }
 
     init {
-        val descriptor = FileChooserDescriptorFactory.createSingleFileOrFolderDescriptor()
-            .withTitle("Code Review Scope")
-            .withDescription("Choose a project folder to review, or an entry file to review with the files it depends on")
+        val descriptor =
+            FileChooserDescriptorFactory
+                .createSingleFileOrFolderDescriptor()
+                .withTitle("Code Review Scope")
+                .withDescription("Choose a project folder to review, or an entry file to review with the files it depends on")
         project.guessProjectDir()?.let { descriptor.withRoots(it) }
         field.addBrowseFolderListener(project, descriptor)
-        field.toolTipText = "Project-relative or absolute folder to review, or an entry file to review with the project files it depends on " +
+        field.toolTipText =
+            "Project-relative or absolute folder to review, or an entry file to review with the project files it depends on " +
             "(imports, calls and references, transitively); empty for the project root"
         (field.textField as? JBTextField)?.emptyText?.text = "Project root"
         excludeField.emptyText.text = "Nothing excluded, e.g. *.js, test/, src/legacy, web/**/*.min.css"
@@ -56,36 +63,55 @@ internal class CodeScopeControls(
             "a trailing <code>/</code> matches folders only, <code>**</code> spans folders. An excluded folder excludes everything in it.</html>"
         for (text in listOf(field.textField, excludeField)) {
             text.addActionListener { apply() }
-            text.document.addDocumentListener(object : DocumentAdapter() {
-                override fun textChanged(e: DocumentEvent) = updateButton()
-            })
+            text.document.addDocumentListener(
+                object : DocumentAdapter() {
+                    override fun textChanged(e: DocumentEvent) = updateButton()
+                },
+            )
         }
         // Labels in one column so both fields start at the same x; the buttons line up with the fields at their natural width.
         val rows = listOf(JLabel("Folder or file") to field, JLabel("Exclude") to excludeField)
-        add(JPanel(GridBagLayout()).apply {
-            rows.forEachIndexed { index, (label, input) ->
-                label.labelFor = input
-                add(label, GridBagConstraints().apply {
-                    gridx = 0; gridy = index
-                    anchor = GridBagConstraints.WEST
-                    insets = JBUI.insets(0, 0, 6, 8)
-                })
-                add(input, GridBagConstraints().apply {
-                    gridx = 1; gridy = index; weightx = 1.0
-                    fill = GridBagConstraints.HORIZONTAL
-                    insets = JBUI.insetsBottom(6)
-                })
-            }
-            add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
-                add(applyButton)
-                add(Box.createHorizontalStrut(JBUI.scale(8)))
-                add(rootButton)
-            }, GridBagConstraints().apply {
-                gridx = 1; gridy = rows.size; weightx = 1.0
-                fill = GridBagConstraints.HORIZONTAL
-                insets = JBUI.insetsTop(4)
-            })
-        }, BorderLayout.NORTH)
+        add(
+            JPanel(GridBagLayout()).apply {
+                rows.forEachIndexed { index, (label, input) ->
+                    label.labelFor = input
+                    add(
+                        label,
+                        GridBagConstraints().apply {
+                            gridx = 0
+                            gridy = index
+                            anchor = GridBagConstraints.WEST
+                            insets = JBUI.insets(0, 0, 6, 8)
+                        },
+                    )
+                    add(
+                        input,
+                        GridBagConstraints().apply {
+                            gridx = 1
+                            gridy = index
+                            weightx = 1.0
+                            fill = GridBagConstraints.HORIZONTAL
+                            insets = JBUI.insetsBottom(6)
+                        },
+                    )
+                }
+                add(
+                    JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
+                        add(applyButton)
+                        add(Box.createHorizontalStrut(JBUI.scale(8)))
+                        add(rootButton)
+                    },
+                    GridBagConstraints().apply {
+                        gridx = 1
+                        gridy = rows.size
+                        weightx = 1.0
+                        fill = GridBagConstraints.HORIZONTAL
+                        insets = JBUI.insetsTop(4)
+                    },
+                )
+            },
+            BorderLayout.NORTH,
+        )
         updateButton()
     }
 
@@ -99,36 +125,46 @@ internal class CodeScopeControls(
 
     /** Validates the draft and applies it; the folder or file must be project content and not excluded. */
     fun apply() {
-        val scope = try {
-            val excludes = CodeExclusions.parse(excludeField.text)
-            readSynchronously { codeScope(project, field.text) }.copy(excludes = excludes)
-        } catch (e: IllegalArgumentException) {
-            LOG.debug("Invalid code review scope", e)
-            onError(e.message ?: "Choose a project folder or file.")
-            return
-        }
+        val scope =
+            try {
+                val excludes = CodeExclusions.parse(excludeField.text)
+                readSynchronously { codeScope(project, field.text) }.copy(excludes = excludes)
+            } catch (e: IllegalArgumentException) {
+                LOG.debug("Invalid code review scope", e)
+                onError(e.message ?: "Choose a project folder or file.")
+                return
+            }
         show(scope)
         onScope(scope)
     }
 
     private fun pathIs(scope: CodeScope): Boolean {
-        val text = field.text.trim().replace('\\', '/').trimEnd('/').removePrefix("./").let { if (it == ".") "" else it }
+        val text =
+            field.text
+                .trim()
+                .replace('\\', '/')
+                .trimEnd('/')
+                .removePrefix("./")
+                .let { if (it == ".") "" else it }
         return text == scope.path || text == scope.absolutePath.trimEnd('/')
     }
 
     /** The draft patterns; null while they are invalid. */
-    private fun draftExcludes(): List<String>? = runCatching { CodeExclusions.parse(excludeField.text) }
-        .onFailure { LOG.debug("Exclude draft is invalid", it) }.getOrNull()
+    private fun draftExcludes(): List<String>? =
+        runCatching { CodeExclusions.parse(excludeField.text) }
+            .onFailure { LOG.debug("Exclude draft is invalid", it) }
+            .getOrNull()
 
     private fun draftIs(scope: CodeScope): Boolean = pathIs(scope) && draftExcludes() == scope.excludes
 
     private fun updateButton() {
         val refresh = current?.let(::draftIs) == true
         applyButton.text = if (refresh) "Refresh" else "Load"
-        applyButton.toolTipText = when {
-            refresh && current?.entry == true -> "Find the dependencies of this file again and reload them"
-            refresh -> "Reload the files of this folder"
-            else -> "Review the code in this folder, or this file and its dependencies, without the excluded files"
-        }
+        applyButton.toolTipText =
+            when {
+                refresh && current?.entry == true -> "Find the dependencies of this file again and reload them"
+                refresh -> "Reload the files of this folder"
+                else -> "Review the code in this folder, or this file and its dependencies, without the excluded files"
+            }
     }
 }

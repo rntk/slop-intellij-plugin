@@ -1,25 +1,42 @@
 package dev.insight.review
 
 /** Offsets in the report's normalized source text, tracked through Markdown rendering. */
-internal class ReportSourceMap(private val source: String) {
+internal class ReportSourceMap(
+    private val source: String,
+) {
     val spans = mutableListOf<ReportSourceText>()
     private val markup = mutableListOf<Markup>()
     private val omissionBoundaries = mutableListOf<Int>()
 
-    private data class Markup(val source: IntRange, val content: IntRange, val isLink: Boolean, val copyOnly: Boolean)
+    private data class Markup(
+        val source: IntRange,
+        val content: IntRange,
+        val isLink: Boolean,
+        val copyOnly: Boolean,
+    )
 
-    fun render(text: ReportSourceText, display: String): String {
+    fun render(
+        text: ReportSourceText,
+        display: String,
+    ): String {
         if (display.isEmpty()) return ""
         val id = spans.size
         spans += text
         return "<span id=\"report-source-$id\">${escapeHtml(display)}</span>"
     }
 
-    fun recordMarkup(source: ReportSourceText, content: ReportSourceText, isLink: Boolean) {
+    fun recordMarkup(
+        source: ReportSourceText,
+        content: ReportSourceText,
+        isLink: Boolean,
+    ) {
         markup += Markup(source.range, content.range, isLink, copyOnly = false)
     }
 
-    fun recordCopyMarkup(source: IntRange, content: IntRange) {
+    fun recordCopyMarkup(
+        source: IntRange,
+        content: IntRange,
+    ) {
         if (!content.isEmpty()) markup += Markup(source, content, isLink = false, copyOnly = true)
     }
 
@@ -85,10 +102,17 @@ internal class ReportSourceMap(private val source: String) {
     }
 }
 
-internal data class ReportSourceText(val text: String, val offset: Int, val map: ReportSourceMap?) {
+internal data class ReportSourceText(
+    val text: String,
+    val offset: Int,
+    val map: ReportSourceMap?,
+) {
     val range: IntRange get() = offset until offset + text.length
 
-    fun slice(start: Int, end: Int = text.length) = ReportSourceText(text.substring(start, end), offset + start, map)
+    fun slice(
+        start: Int,
+        end: Int = text.length,
+    ) = ReportSourceText(text.substring(start, end), offset + start, map)
 
     fun trim(): ReportSourceText {
         val start = text.indexOfFirst { !it.isWhitespace() }.takeIf { it >= 0 } ?: text.length
@@ -98,12 +122,18 @@ internal data class ReportSourceText(val text: String, val offset: Int, val map:
 
     fun html(display: String = text): String = map?.render(this, display) ?: escapeHtml(display)
 
-    fun recordMarkup(content: ReportSourceText, isLink: Boolean = false) {
+    fun recordMarkup(
+        content: ReportSourceText,
+        isLink: Boolean = false,
+    ) {
         if (content.text.isNotEmpty()) map?.recordMarkup(this, content, isLink)
     }
 }
 
-internal fun reportSourceLines(text: String, map: ReportSourceMap?): List<ReportSourceText> {
+internal fun reportSourceLines(
+    text: String,
+    map: ReportSourceMap?,
+): List<ReportSourceText> {
     var offset = 0
     return text.split('\n').map { line ->
         ReportSourceText(line, offset, map).also { offset += line.length + 1 }

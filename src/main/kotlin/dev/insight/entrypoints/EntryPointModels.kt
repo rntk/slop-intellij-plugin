@@ -1,10 +1,26 @@
 package dev.insight.entrypoints
 
-enum class EntryPointApi(val label: String) { LLM("LLM API"), DECISIONS("Decisions API") }
+enum class EntryPointApi(
+    val label: String,
+) {
+    LLM("LLM API"),
+    DECISIONS("Decisions API"),
+}
 
-enum class EntryPointKind(val label: String) {
-    APPLICATION("Application"), SERVER("Server"), CLI("Command line"), SCRIPT("Script"), PLUGIN("Plugin / extension"),
-    HANDLER("Handler"), JOB("Scheduled job"), BUILD("Build / run task"), CONTAINER("Container"), OTHER("Other");
+enum class EntryPointKind(
+    val label: String,
+) {
+    APPLICATION("Application"),
+    SERVER("Server"),
+    CLI("Command line"),
+    SCRIPT("Script"),
+    PLUGIN("Plugin / extension"),
+    HANDLER("Handler"),
+    JOB("Scheduled job"),
+    BUILD("Build / run task"),
+    CONTAINER("Container"),
+    OTHER("Other"),
+    ;
 
     override fun toString() = label
 
@@ -26,7 +42,12 @@ data class EntryPoint(
 )
 
 /** What the model concluded about one file it read, kept while the file's content is unchanged. */
-data class FileNote(val path: String, val hash: String, val note: String, val entryPoints: List<EntryPoint>)
+data class FileNote(
+    val path: String,
+    val hash: String,
+    val note: String,
+    val entryPoints: List<EntryPoint>,
+)
 
 data class EntryPointResult(
     val entryPoints: List<EntryPoint>,
@@ -41,7 +62,11 @@ data class EntryPointResult(
 )
 
 /** A project file identified by its canonical project-relative path and a hash of its current content. */
-data class FileId(val path: String, val hash: String, val lineCount: Int? = null)
+data class FileId(
+    val path: String,
+    val hash: String,
+    val lineCount: Int? = null,
+)
 
 /** The project as the finder sees it. Paths are project-relative. */
 interface ProjectSnapshot {

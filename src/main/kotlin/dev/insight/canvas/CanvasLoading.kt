@@ -27,29 +27,46 @@ internal data class CanvasDeferredBranch(
     val total: Int get() = deferredCards + pendingFiles
     val id: String get() = "$CANVAS_MORE_PREFIX$parentId"
 
-    fun title(): String = buildList {
-        if (deferredCards > 0) add("+$deferredCards more ${if (deferredCards == 1) "card" else "cards"}")
-        if (pendingFiles > 0) add("+$pendingFiles more ${if (pendingFiles == 1) "file" else "files"}")
-    }.joinToString(", ")
+    fun title(): String =
+        buildList {
+            if (deferredCards > 0) add("+$deferredCards more ${if (deferredCards == 1) "card" else "cards"}")
+            if (pendingFiles > 0) add("+$pendingFiles more ${if (pendingFiles == 1) "file" else "files"}")
+        }.joinToString(", ")
 
-    fun actionLabel(chunkSize: Int = CANVAS_LOAD_CHUNK): String =
-        if (total <= chunkSize) "Load all $total" else "Load next $chunkSize"
+    fun actionLabel(chunkSize: Int = CANVAS_LOAD_CHUNK): String = if (total <= chunkSize) "Load all $total" else "Load next $chunkSize"
 }
 
 /** Bounds of one loaded card on the canvas, in viewport-relative canvas coordinates. */
-internal data class CanvasCardBounds(val id: String, val x: Int, val y: Int, val width: Int, val height: Int)
+internal data class CanvasCardBounds(
+    val id: String,
+    val x: Int,
+    val y: Int,
+    val width: Int,
+    val height: Int,
+)
 
 /** Visible canvas viewport rectangle, in the same coordinate space as [CanvasCardBounds]. */
-internal data class CanvasViewportRect(val x: Int, val y: Int, val width: Int, val height: Int)
+internal data class CanvasViewportRect(
+    val x: Int,
+    val y: Int,
+    val width: Int,
+    val height: Int,
+)
 
 /** Editors to instantiate ([materialize]) or release ([hibernate]) for the current viewport. */
-internal data class CanvasEditorPlan(val materialize: Set<String>, val hibernate: Set<String>)
+internal data class CanvasEditorPlan(
+    val materialize: Set<String>,
+    val hibernate: Set<String>,
+)
 
 /**
  * Selects the initial rooted BFS subset of card ids containing [CANVAS_ROOT] and up to [limit] non-root cards.
  * The returned set is always ancestor-closed.
  */
-internal fun selectInitialLoadedCards(cards: List<CanvasCard>, limit: Int = CANVAS_LOAD_CHUNK): LinkedHashSet<String> {
+internal fun selectInitialLoadedCards(
+    cards: List<CanvasCard>,
+    limit: Int = CANVAS_LOAD_CHUNK,
+): LinkedHashSet<String> {
     val loaded = LinkedHashSet<String>()
     loaded += CANVAS_ROOT
     val maxNonRoot = limit.coerceAtLeast(0)
@@ -127,7 +144,11 @@ internal fun selectNextLoadedCards(
  * Returns the unloaded ancestor chain leading to [targetId] in root-first order, or empty when [targetId] is already
  * loaded, unknown, or disconnected from any loaded card or [CANVAS_ROOT].
  */
-internal fun selectChainToLoad(cards: List<CanvasCard>, loadedIds: Set<String>, targetId: String): List<CanvasCard> {
+internal fun selectChainToLoad(
+    cards: List<CanvasCard>,
+    loadedIds: Set<String>,
+    targetId: String,
+): List<CanvasCard> {
     if (targetId in loadedIds) return emptyList()
     val byId = cards.associateBy { it.id }
     val chain = mutableListOf<CanvasCard>()
@@ -160,6 +181,7 @@ internal fun deferredBranches(
     val ancestorCache = HashMap<String, String?>(cards.size)
     val path = ArrayList<String>()
     val inPath = HashSet<String>()
+
     fun loadedAncestor(card: CanvasCard): String? {
         if (card.id in ancestorCache) return ancestorCache[card.id]
         path.clear()
@@ -205,6 +227,7 @@ internal fun deferredBranches(
     val rootPendingNotDir = pendingByParent[CANVAS_ROOT] ?: 0
     val branches = mutableListOf<CanvasDeferredBranch>()
     val emitted = hashSetOf<String>()
+
     fun buildBranch(parentId: String): CanvasDeferredBranch? {
         val deferred = deferredCounts[parentId] ?: 0
         val pending = pendingCounts[parentId] ?: 0
@@ -231,7 +254,10 @@ internal fun deferredBranches(
 }
 
 /** Approximate source viewer height at zoom 1 before an `EditorEx` has been constructed or while hibernated. */
-internal fun estimateBaseSourceHeight(text: String, maxHeight: Int = CARD_SOURCE_MAX_HEIGHT): Int {
+internal fun estimateBaseSourceHeight(
+    text: String,
+    maxHeight: Int = CARD_SOURCE_MAX_HEIGHT,
+): Int {
     val lines = if (text.isEmpty()) 1 else text.count { it == '\n' } + 1
     return (lines * CANVAS_ESTIMATED_LINE_HEIGHT + 16).coerceIn(48, maxHeight)
 }
@@ -258,13 +284,20 @@ internal fun selectActiveEditorCards(
 
     val cx = viewport.x + viewport.width / 2.0
     val cy = viewport.y + viewport.height / 2.0
+
     fun distSq(card: CanvasCardBounds): Double {
         val dx = (card.x + card.width / 2.0) - cx
         val dy = (card.y + card.height / 2.0) - cy
         return dx * dx + dy * dy
     }
 
-    fun intersects(card: CanvasCardBounds, left: Long, top: Long, right: Long, bottom: Long): Boolean {
+    fun intersects(
+        card: CanvasCardBounds,
+        left: Long,
+        top: Long,
+        right: Long,
+        bottom: Long,
+    ): Boolean {
         if (right <= left || bottom <= top || card.width <= 0 || card.height <= 0) return false
         val cardRight = card.x.toLong() + card.width
         val cardBottom = card.y.toLong() + card.height
@@ -283,15 +316,19 @@ internal fun selectActiveEditorCards(
     val pRight = vRight + padX
     val pBottom = vBottom + padY
 
-    val visible = cards.asSequence()
-        .filter { it.id !in activePinned && intersects(it, vLeft, vTop, vRight, vBottom) }
-        .sortedBy(::distSq)
-        .toList()
+    val visible =
+        cards
+            .asSequence()
+            .filter { it.id !in activePinned && intersects(it, vLeft, vTop, vRight, vBottom) }
+            .sortedBy(::distSq)
+            .toList()
     val visibleIds = visible.mapTo(hashSetOf()) { it.id }
-    val prefetch = cards.asSequence()
-        .filter { it.id !in activePinned && it.id !in visibleIds && intersects(it, pLeft, pTop, pRight, pBottom) }
-        .sortedBy(::distSq)
-        .toList()
+    val prefetch =
+        cards
+            .asSequence()
+            .filter { it.id !in activePinned && it.id !in visibleIds && intersects(it, pLeft, pTop, pRight, pBottom) }
+            .sortedBy(::distSq)
+            .toList()
 
     val maxKeep = maxOf(limit, activePinned.size)
     val desired = LinkedHashSet<String>()
@@ -314,7 +351,8 @@ internal fun selectActiveEditorCards(
     val keepLimit = maxOf(target.coerceAtMost(limit), desired.size).coerceAtMost(maxKeep)
     val keep = LinkedHashSet(desired)
     val byId = cards.associateBy { it.id }
-    current.asSequence()
+    current
+        .asSequence()
         .filter { it !in keep }
         .sortedBy { byId[it]?.let(::distSq) ?: Double.MAX_VALUE }
         .forEach { id ->
@@ -326,7 +364,10 @@ internal fun selectActiveEditorCards(
 }
 
 /** Reconciles [cards] (ordered parent-before-child) against currently open [existingIds], reparenting orphaned roots to [CANVAS_ROOT]. */
-internal fun reconcileBatchParents(existingIds: Set<String>, cards: List<CanvasCard>): List<CanvasCard> {
+internal fun reconcileBatchParents(
+    existingIds: Set<String>,
+    cards: List<CanvasCard>,
+): List<CanvasCard> {
     val acceptedIds = HashSet(existingIds)
     return cards.map { card ->
         val parentId = if (card.parentId != null && card.parentId in acceptedIds) card.parentId else CANVAS_ROOT
@@ -343,16 +384,21 @@ internal data class PendingLoadResult(
 )
 
 /** Formats a concise status-bar notice for [result], or null when all files loaded cleanly. */
-internal fun formatPendingLoadNotice(result: PendingLoadResult): String? = when {
-    result.error != null && result.unavailable.isNotEmpty() ->
-        "Could not load more: ${result.error} · Unavailable: ${result.unavailable.joinToString(", ")}"
-    result.error != null -> "Could not load more: ${result.error}"
-    result.unavailable.isNotEmpty() -> "Not shown: ${result.unavailable.joinToString(", ")}"
-    else -> null
-}
+internal fun formatPendingLoadNotice(result: PendingLoadResult): String? =
+    when {
+        result.error != null && result.unavailable.isNotEmpty() ->
+            "Could not load more: ${result.error} · Unavailable: ${result.unavailable.joinToString(", ")}"
+        result.error != null -> "Could not load more: ${result.error}"
+        result.unavailable.isNotEmpty() -> "Not shown: ${result.unavailable.joinToString(", ")}"
+        else -> null
+    }
 
 /** Start offset of 0-based document [line] within [text] starting at [firstLine], or null when out of range. */
-internal fun sourceLineOffset(text: String, firstLine: Int, line: Int): Int? {
+internal fun sourceLineOffset(
+    text: String,
+    firstLine: Int,
+    line: Int,
+): Int? {
     if (text.isEmpty()) return null
     val index = line - firstLine
     if (index < 0) return null

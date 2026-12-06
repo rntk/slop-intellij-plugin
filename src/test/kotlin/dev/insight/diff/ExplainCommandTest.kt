@@ -1,6 +1,5 @@
 package dev.insight.diff
 
-import dev.insight.review.summarize
 import dev.insight.review.ExplainTarget
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.SummaryLevel
@@ -9,13 +8,18 @@ import dev.insight.review.chainTo
 import dev.insight.review.explainCommand
 import dev.insight.review.explainRequest
 import dev.insight.review.isExplainRequest
+import dev.insight.review.summarize
 import dev.insight.review.textOf
 import dev.insight.review.typedExplainTarget
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExplainCommandTest {
     private fun file(path: String) = ReviewFile(path, "/repo/$path", null, "modified", "-old\n+new\n", "1")
+
     private val paths = listOf("src/app/Cache.kt", "src/app/Store.kt", "docs/README.md")
     private val tree = buildSummaryTree(paths.map(::file))
     private val summaries = ReviewSummaries(tree).summarize(tree.nodes.associate { it.id to "Summary of ${it.identity}." })
@@ -37,7 +41,10 @@ class ExplainCommandTest {
         val target = typedExplainTarget("/explain src/app/ why is the store separate?", summaries, paths)
         assertEquals("src/app/", target.label)
         assertEquals(listOf("src/app/Cache.kt", "src/app/Store.kt"), target.files)
-        assertEquals(listOf("Summary of root.", "Summary of directory:src.", "Summary of directory:src/app."), target.context.map { it.text })
+        assertEquals(
+            listOf("Summary of root.", "Summary of directory:src.", "Summary of directory:src/app."),
+            target.context.map { it.text },
+        )
         assertEquals("why is the store separate?", target.instructions)
         assertNull(target.lines)
     }
@@ -74,12 +81,19 @@ class ExplainCommandTest {
     @Test fun `the context chains the summaries from the root down to the entry`() {
         val node = tree.nodes.single { it.location == "src/app/Store.kt" }
         assertEquals(listOf("All changes", "src/", "src/app/", "src/app/Store.kt"), summaries.chainTo(node).map { it.label })
-        assertEquals(listOf("Summary of root.", "Summary of directory:src.", "Summary of directory:src/app.", "Summary of file:src/app/Store.kt."),
-            summaries.chainTo(node).map { it.text })
+        assertEquals(
+            listOf("Summary of root.", "Summary of directory:src.", "Summary of directory:src/app.", "Summary of file:src/app/Store.kt."),
+            summaries.chainTo(node).map { it.text },
+        )
         // Missing levels are skipped, and a level that repeats the one below adds nothing.
         val folder = tree.nodes.single { it.location == "src/app/" }
-        val partial = ReviewSummaries(tree).summarize(tree.nodes.filter { it.id != tree.root.id }
-            .associate { it.id to if (it.id == folder.id) "Same." else "Summary of ${it.identity}." }, reuseSingleChildren = false)
+        val partial =
+            ReviewSummaries(tree).summarize(
+                tree.nodes
+                    .filter { it.id != tree.root.id }
+                    .associate { it.id to if (it.id == folder.id) "Same." else "Summary of ${it.identity}." },
+                reuseSingleChildren = false,
+            )
         assertEquals(listOf("src/", "src/app/", "src/app/Store.kt"), partial.chainTo(node).map { it.label })
         val repeated = summaries.summarize(mapOf(node.id to "Same.", folder.id to "Same."), reuseSingleChildren = false)
         assertEquals(listOf("All changes", "src/", "src/app/Store.kt"), repeated.chainTo(node).map { it.label })
@@ -87,9 +101,13 @@ class ExplainCommandTest {
     }
 
     @Test fun `the request asks what, how and why, with the context chain and the user's instructions first`() {
-        val target = ExplainTarget("src/app/", listOf("src/app/Cache.kt", "src/app/Store.kt"),
-            context = listOf(SummaryLevel("All changes", "Adds offline mode."), SummaryLevel("src/app/", "Caches reads.")),
-            instructions = "Why is the store separate?")
+        val target =
+            ExplainTarget(
+                "src/app/",
+                listOf("src/app/Cache.kt", "src/app/Store.kt"),
+                context = listOf(SummaryLevel("All changes", "Adds offline mode."), SummaryLevel("src/app/", "Caches reads.")),
+                instructions = "Why is the store separate?",
+            )
         val request = explainRequest(target, diff = true, chart = """{"revision":3,"functions":[]}""", chartNotice = null)
         assertTrue(request.startsWith("Explain src/app/ (2 files):\n- src/app/Cache.kt\n- src/app/Store.kt"))
         assertTrue(request.contains("1. All changes: Adds offline mode.\n2. src/app/ (this entry): Caches reads."))
@@ -101,7 +119,13 @@ class ExplainCommandTest {
         assertTrue(request.contains("add_diff_notes"))
         assertTrue(request.contains("present_story"))
         assertTrue(request.contains("""{"revision":3,"functions":[]}"""))
-        val code = explainRequest(target.copy(lines = 5..9, context = emptyList(), instructions = ""), diff = false, chart = null, chartNotice = "the graph is building.")
+        val code =
+            explainRequest(
+                target.copy(lines = 5..9, context = emptyList(), instructions = ""),
+                diff = false,
+                chart = null,
+                chartNotice = "the graph is building.",
+            )
         assertTrue(code.startsWith("Explain src/app/, lines 5-9"))
         assertTrue(code.contains("read_code"))
         assertTrue(code.contains("add_code_notes"))

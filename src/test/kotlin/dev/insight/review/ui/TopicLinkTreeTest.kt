@@ -13,8 +13,13 @@ class TopicLinkTreeTest {
 
     private fun card(): TopicsCard {
         val tree = buildSummaryTree(files)
-        val summaries = ReviewSummaries(tree, tree.nodes.filter { it.path != "docs/readme.md" }
-            .associate { it.id to "Summary for ${it.path.ifEmpty { "root" }}" })
+        val summaries =
+            ReviewSummaries(
+                tree,
+                tree.nodes
+                    .filter { it.path != "docs/readme.md" }
+                    .associate { it.id to "Summary for ${it.path.ifEmpty { "root" }}" },
+            )
         var topics = ReviewTopics(files)
         topics = topics.assign("src/a.kt", "Core > Engine")
         topics = topics.assign("src/b.kt", "Core > Engine")

@@ -9,6 +9,9 @@ import javax.swing.JLabel
 val accent: Color = JBColor.namedColor("InsightWorkbench.accent", JBColor(Color(91, 91, 214), Color(156, 156, 255)))
 
 /** A bold heading in a semantic IDE heading font (follows the IDE font size, custom font and UI scale). */
-fun heading(text: String, font: JBFont = JBFont.h1()) = JLabel(text).apply {
+fun heading(
+    text: String,
+    font: JBFont = JBFont.h1(),
+) = JLabel(text).apply {
     this.font = font.asBold()
 }

@@ -21,13 +21,23 @@ import javax.swing.JPanel
  * A native read-only viewer of a file's changed hunks, [rows], highlighted like [path]'s file type. Added and removed lines
  * are tinted as in the IDE's diff; the gutter numbers new-side lines, leaving removed lines unnumbered.
  */
-internal class CanvasDiffPane(project: Project, path: String, val rows: List<CanvasDiffRow>, wheel: (MouseWheelEvent) -> Unit) :
-    JPanel(BorderLayout()), Disposable {
-    val editor = EditorFactory.getInstance().createViewer(
-        EditorFactory.getInstance().createDocument(rows.joinToString("\n") { it.text }), project) as EditorEx
+internal class CanvasDiffPane(
+    project: Project,
+    path: String,
+    val rows: List<CanvasDiffRow>,
+    wheel: (MouseWheelEvent) -> Unit,
+) : JPanel(BorderLayout()),
+    Disposable {
+    val editor =
+        EditorFactory.getInstance().createViewer(
+            EditorFactory.getInstance().createDocument(rows.joinToString("\n") { it.text }),
+            project,
+        ) as EditorEx
     private val baseFontSize = editor.colorsScheme.editorFontSize2D
+
     /** The widest the pane grows before its lines scroll sideways, in pixels. */
     var maxWidth = Int.MAX_VALUE
+
     /** The tallest the pane grows, in pixels; longer diffs scroll vertically inside the pane. */
     var maxHeight = Int.MAX_VALUE
         set(value) {
@@ -36,23 +46,36 @@ internal class CanvasDiffPane(project: Project, path: String, val rows: List<Can
         }
 
     init {
-        editor.highlighter = EditorHighlighterFactory.getInstance().createEditorHighlighter(project,
-            FileTypeManager.getInstance().getFileTypeByFileName(path.substringAfterLast('/')))
+        editor.highlighter =
+            EditorHighlighterFactory.getInstance().createEditorHighlighter(
+                project,
+                FileTypeManager.getInstance().getFileTypeByFileName(path.substringAfterLast('/')),
+            )
         configureCanvasViewer(editor, wheel)
-        editor.gutter.setLineNumberConverter(object : LineNumberConverter {
-            override fun convert(editor: Editor, lineNumber: Int): Int? = rows.getOrNull(lineNumber - 1)?.new
-            override fun getMaxLineNumber(editor: Editor): Int = rows.maxOfOrNull { it.new ?: 0 } ?: 0
-        })
+        editor.gutter.setLineNumberConverter(
+            object : LineNumberConverter {
+                override fun convert(
+                    editor: Editor,
+                    lineNumber: Int,
+                ): Int? = rows.getOrNull(lineNumber - 1)?.new
+
+                override fun getMaxLineNumber(editor: Editor): Int = rows.maxOfOrNull { it.new ?: 0 } ?: 0
+            },
+        )
         val scheme = editor.colorsScheme
         rows.forEachIndexed { line, row ->
-            val background = when (row.kind) {
-                CanvasDiffRow.Kind.ADDED -> scheme.getAttributes(DiffColors.DIFF_INSERTED)?.backgroundColor ?: ADDED
-                CanvasDiffRow.Kind.REMOVED -> scheme.getAttributes(DiffColors.DIFF_DELETED)?.backgroundColor ?: REMOVED
-                CanvasDiffRow.Kind.GAP -> GAP
-                CanvasDiffRow.Kind.CONTEXT -> null
-            } ?: return@forEachIndexed
-            editor.markupModel.addLineHighlighter(line, HighlighterLayer.SELECTION - 2,
-                TextAttributes().apply { backgroundColor = background })
+            val background =
+                when (row.kind) {
+                    CanvasDiffRow.Kind.ADDED -> scheme.getAttributes(DiffColors.DIFF_INSERTED)?.backgroundColor ?: ADDED
+                    CanvasDiffRow.Kind.REMOVED -> scheme.getAttributes(DiffColors.DIFF_DELETED)?.backgroundColor ?: REMOVED
+                    CanvasDiffRow.Kind.GAP -> GAP
+                    CanvasDiffRow.Kind.CONTEXT -> null
+                } ?: return@forEachIndexed
+            editor.markupModel.addLineHighlighter(
+                line,
+                HighlighterLayer.SELECTION - 2,
+                TextAttributes().apply { backgroundColor = background },
+            )
         }
         add(editor.component, BorderLayout.CENTER)
     }

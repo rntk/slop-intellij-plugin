@@ -4,6 +4,7 @@ import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase
+import dev.insight.testing.runBlockingWithTimeout
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -11,7 +12,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
-import dev.insight.testing.runBlockingWithTimeout
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 
@@ -58,7 +58,11 @@ class TreeFileConnectionIndexTest : LightJavaCodeInsightFixtureTestCase() {
         try {
             val first = scope.async { index.links() }
             val second = scope.async { index.links() }
-            PlatformTestUtil.waitWithEventsDispatching("Concurrent requests should resolve", { first.isCompleted && second.isCompleted }, 20)
+            PlatformTestUtil.waitWithEventsDispatching(
+                "Concurrent requests should resolve",
+                { first.isCompleted && second.isCompleted },
+                20,
+            )
             val before = runBlockingWithTimeout { first.await() }
             assertSame(before, runBlockingWithTimeout { second.await() })
             assertTrue(before.getValue("A.java").outgoing.containsKey("B.java"))
@@ -95,25 +99,37 @@ class TreeFileConnectionIndexTest : LightJavaCodeInsightFixtureTestCase() {
     }
 
     fun testJavaScriptMemberMatchedOnlyByNameIsNotALink() {
-        val view = myFixture.addFileToProject("view.js", """
-            export class View {
-              render() {}
-              update(data) {}
-            }
-            export const widget = { title: 't' }
-        """.trimIndent())
+        val view =
+            myFixture.addFileToProject(
+                "view.js",
+                """
+                export class View {
+                  render() {}
+                  update(data) {}
+                }
+                export const widget = { title: 't' }
+                """.trimIndent(),
+            )
         // No import or typed receiver: `cfg` and `el` are untyped, so the IDE can only match members by name.
-        val loader = myFixture.addFileToProject("loader.js", """
-            export function load(cfg, el) {
-              cfg.render()
-              el.update({})
-              return cfg.title
-            }
-        """.trimIndent())
-        val app = myFixture.addFileToProject("app.js", """
-            import { View } from './view'
-            export function start() { new View().render() }
-        """.trimIndent())
+        val loader =
+            myFixture.addFileToProject(
+                "loader.js",
+                """
+                export function load(cfg, el) {
+                  cfg.render()
+                  el.update({})
+                  return cfg.title
+                }
+                """.trimIndent(),
+            )
+        val app =
+            myFixture.addFileToProject(
+                "app.js",
+                """
+                import { View } from './view'
+                export function start() { new View().render() }
+                """.trimIndent(),
+            )
         val sources = listOf(view, loader, app).associate { it.name to it.virtualFile.path }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val index = TreeFileConnectionIndex(project, sources, scope)

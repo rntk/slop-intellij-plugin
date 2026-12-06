@@ -7,7 +7,13 @@ import kotlin.math.min
 internal enum class PreviewSide { LEFT, RIGHT }
 
 /** Screen bounds of the source preview window, and the side it docks to. */
-internal data class PreviewPlacement(val x: Int, val y: Int, val width: Int, val height: Int, val side: PreviewSide) {
+internal data class PreviewPlacement(
+    val x: Int,
+    val y: Int,
+    val width: Int,
+    val height: Int,
+    val side: PreviewSide,
+) {
     val right: Int get() = x + width
     val bottom: Int get() = y + height
 }
@@ -65,7 +71,7 @@ internal fun treePreviewPlacement(
 internal const val FOLLOW_FRACTION = 0.35
 
 /**
- * Whether the pointer, moving from [fromX],[fromY] to [toX],[toY], is heading for the preview window [placement], so
+ * Whether the pointer, moving from [fromX], [fromY] to [toX], [toY], is heading for the preview window [placement], so
  * crossing other rows on the way shouldn't replace what it shows. The corridor is the triangle between the starting
  * point and the window's near edge, widened by [slack] pixels.
  */
@@ -82,21 +88,35 @@ internal fun headingToPreview(
     if (!towardEdge) return false
     if (fromX == toX && fromY == toY) return false
     return pointInTriangle(
-        toX.toDouble(), toY.toDouble(),
-        fromX.toDouble(), fromY.toDouble(),
-        edgeX.toDouble(), (placement.y - slack).toDouble(),
-        edgeX.toDouble(), (placement.bottom + slack).toDouble(),
+        toX.toDouble(),
+        toY.toDouble(),
+        fromX.toDouble(),
+        fromY.toDouble(),
+        edgeX.toDouble(),
+        (placement.y - slack).toDouble(),
+        edgeX.toDouble(),
+        (placement.bottom + slack).toDouble(),
     )
 }
 
 private fun pointInTriangle(
-    px: Double, py: Double,
-    ax: Double, ay: Double,
-    bx: Double, by: Double,
-    cx: Double, cy: Double,
+    px: Double,
+    py: Double,
+    ax: Double,
+    ay: Double,
+    bx: Double,
+    by: Double,
+    cx: Double,
+    cy: Double,
 ): Boolean {
-    fun sign(x1: Double, y1: Double, x2: Double, y2: Double, x3: Double, y3: Double) =
-        (x1 - x3) * (y2 - y3) - (x2 - x3) * (y1 - y3)
+    fun sign(
+        x1: Double,
+        y1: Double,
+        x2: Double,
+        y2: Double,
+        x3: Double,
+        y3: Double,
+    ) = (x1 - x3) * (y2 - y3) - (x2 - x3) * (y1 - y3)
     val d1 = sign(px, py, ax, ay, bx, by)
     val d2 = sign(px, py, bx, by, cx, cy)
     val d3 = sign(px, py, cx, cy, ax, ay)

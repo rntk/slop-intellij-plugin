@@ -8,7 +8,10 @@ class ReviewedFiles {
     var revision: Int = 0
         private set
 
-    internal fun restore(sources: List<ReviewSource>, saved: Set<String> = keys) {
+    internal fun restore(
+        sources: List<ReviewSource>,
+        saved: Set<String> = keys,
+    ) {
         fileKeys = sources.associate { it.path to key(it) }
         marks.clear()
         marks.addAll(saved.intersect(fileKeys.values.toSet()))
@@ -20,7 +23,10 @@ class ReviewedFiles {
     fun isReviewed(node: SummaryNode): Boolean = node.files.isNotEmpty() && node.files.all(::isReviewed)
 
     /** Returns every targeted evidence key, including marks already in the requested local state. */
-    fun set(paths: List<String>, reviewed: Boolean): List<String> {
+    fun set(
+        paths: List<String>,
+        reviewed: Boolean,
+    ): List<String> {
         val targeted = paths.mapNotNull(fileKeys::get)
         targeted.forEach { if (reviewed) marks.add(it) else marks.remove(it) }
         revision++
@@ -31,4 +37,3 @@ class ReviewedFiles {
         internal fun key(file: ReviewSource): String = reviewFingerprint("reviewed", file.path, file.fingerprint)
     }
 }
-

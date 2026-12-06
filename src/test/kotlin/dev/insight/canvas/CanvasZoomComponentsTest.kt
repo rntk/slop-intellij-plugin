@@ -2,10 +2,10 @@ package dev.insight.canvas
 
 import com.intellij.util.ui.JBUI
 import dev.insight.ui.zoomed
-import java.awt.Font
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.awt.Font
 
 class CanvasZoomComponentsTest {
     @Test fun `titles stay readable and grow when zooming in`() {

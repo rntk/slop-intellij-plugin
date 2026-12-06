@@ -123,12 +123,52 @@ class StoredDataModelTest {
     fun `summarizeStorage aggregates bytes by kind without double counting`() {
         val p = Path.of("/tmp/fake")
         val delete = StorageDelete {}
-        val items = listOf(
-            StoredDataItem("1", "Review cache", StorageScope.CURRENT_PROJECT, StorageKind.CACHE, 1000L, 2, null, "a", p, "d", "d", delete),
-            StoredDataItem("2", "API log", StorageScope.IDE_WIDE, StorageKind.LOG, 500L, 1, null, "b", p, "d", "d", delete),
-            StoredDataItem("3", "Canvas session", StorageScope.CURRENT_PROJECT, StorageKind.SAVED_DATA, 250L, 3, null, "c", p, "d", "d", delete),
-            StoredDataItem("4", "Pref", StorageScope.CURRENT_PROJECT, StorageKind.PREFERENCE, 10L, null, null, "d", null, "d", "d", delete),
-        )
+        val items =
+            listOf(
+                StoredDataItem(
+                    "1",
+                    "Review cache",
+                    StorageScope.CURRENT_PROJECT,
+                    StorageKind.CACHE,
+                    1000L,
+                    2,
+                    null,
+                    "a",
+                    p,
+                    "d",
+                    "d",
+                    delete,
+                ),
+                StoredDataItem("2", "API log", StorageScope.IDE_WIDE, StorageKind.LOG, 500L, 1, null, "b", p, "d", "d", delete),
+                StoredDataItem(
+                    "3",
+                    "Canvas session",
+                    StorageScope.CURRENT_PROJECT,
+                    StorageKind.SAVED_DATA,
+                    250L,
+                    3,
+                    null,
+                    "c",
+                    p,
+                    "d",
+                    "d",
+                    delete,
+                ),
+                StoredDataItem(
+                    "4",
+                    "Pref",
+                    StorageScope.CURRENT_PROJECT,
+                    StorageKind.PREFERENCE,
+                    10L,
+                    null,
+                    null,
+                    "d",
+                    null,
+                    "d",
+                    "d",
+                    delete,
+                ),
+            )
         val summary = summarizeStorage(items)
         assertEquals(1760L, summary.totalBytes)
         assertEquals(1000L, summary.cacheBytes)
@@ -187,47 +227,80 @@ class StoredDataModelTest {
     }
 
     @Test
-    fun `manager reports a failure instead of a deletion when the item's project is unavailable`() = runBlocking {
-        val needsProject = StoredDataItem("p", "Marks", StorageScope.CURRENT_PROJECT, StorageKind.SAVED_DATA, null, null, null,
-            "workspace", null, "d", "d", StorageDelete { it.requireProject() })
-        var deletedFile = false
-        val diskOnly = StoredDataItem("f", "File", StorageScope.IDE_WIDE, StorageKind.LOG, 1L, 1, null, "f", null, "d", "d",
-            StorageDelete { deletedFile = true })
-        val readOnly = needsProject.copy(id = "r", delete = null)
-        val manager = IdeStoredDataManager(
-            project = null,
-            contributors = { listOf(object : StorageContributor {
-                override suspend fun scan(context: StorageContext) = listOf(needsProject, diskOnly, readOnly)
-            }) },
-            createContext = { StorageContext(it, temp.root.toPath(), emptyMap()) { null } },
-        )
+    fun `manager reports a failure instead of a deletion when the item's project is unavailable`() =
+        runBlocking {
+            val needsProject =
+                StoredDataItem(
+                    "p",
+                    "Marks",
+                    StorageScope.CURRENT_PROJECT,
+                    StorageKind.SAVED_DATA,
+                    null,
+                    null,
+                    null,
+                    "workspace",
+                    null,
+                    "d",
+                    "d",
+                    StorageDelete { it.requireProject() },
+                )
+            var deletedFile = false
+            val diskOnly =
+                StoredDataItem(
+                    "f",
+                    "File",
+                    StorageScope.IDE_WIDE,
+                    StorageKind.LOG,
+                    1L,
+                    1,
+                    null,
+                    "f",
+                    null,
+                    "d",
+                    "d",
+                    StorageDelete { deletedFile = true },
+                )
+            val readOnly = needsProject.copy(id = "r", delete = null)
+            val manager =
+                IdeStoredDataManager(
+                    project = null,
+                    contributors = {
+                        listOf(
+                            object : StorageContributor {
+                                override suspend fun scan(context: StorageContext) = listOf(needsProject, diskOnly, readOnly)
+                            },
+                        )
+                    },
+                    createContext = { StorageContext(it, temp.root.toPath(), emptyMap()) { null } },
+                )
 
-        val items = manager.scan()
-        assertEquals(3, items.size)
-        val result = manager.deleteItems(items)
-        assertEquals(1, result.deletedCount)
-        assertTrue(deletedFile)
-        assertEquals(listOf("Marks"), result.failures.map { it.item.name })
-        assertEquals(InsightBundle.message("storage.error.project.unavailable"), result.failures.single().message)
-    }
+            val items = manager.scan()
+            assertEquals(3, items.size)
+            val result = manager.deleteItems(items)
+            assertEquals(1, result.deletedCount)
+            assertTrue(deletedFile)
+            assertEquals(listOf("Marks"), result.failures.map { it.item.name })
+            assertEquals(InsightBundle.message("storage.error.project.unavailable"), result.failures.single().message)
+        }
 
     @Test
-    fun `closed project caches are deleted from disk and the empty project directory is pruned`() = runBlocking {
-        val systemDir = temp.root.toPath()
-        val hash = "closed"
-        Files.createDirectories(InsightPaths.reviewCacheDir(systemDir, hash))
-        Files.write(InsightPaths.reviewCacheDir(systemDir, hash).resolve("a.json"), ByteArray(10))
-        Files.createDirectories(InsightPaths.deepTopicsDir(systemDir, hash))
-        Files.write(InsightPaths.deepTopicsDir(systemDir, hash).resolve("dt.json"), ByteArray(7))
-        Files.createDirectories(InsightPaths.enrichmentRoot(systemDir))
-        Files.write(InsightPaths.enrichmentReportFile(systemDir, hash), ByteArray(5))
-        val item = scanOtherProjectsDiskData(systemDir, null, emptyMap()).single()
-        assertEquals("other-project-cache:$hash", item.id)
-        assertEquals(22L, item.sizeBytes)
+    fun `closed project caches are deleted from disk and the empty project directory is pruned`() =
+        runBlocking {
+            val systemDir = temp.root.toPath()
+            val hash = "closed"
+            Files.createDirectories(InsightPaths.reviewCacheDir(systemDir, hash))
+            Files.write(InsightPaths.reviewCacheDir(systemDir, hash).resolve("a.json"), ByteArray(10))
+            Files.createDirectories(InsightPaths.deepTopicsDir(systemDir, hash))
+            Files.write(InsightPaths.deepTopicsDir(systemDir, hash).resolve("dt.json"), ByteArray(7))
+            Files.createDirectories(InsightPaths.enrichmentRoot(systemDir))
+            Files.write(InsightPaths.enrichmentReportFile(systemDir, hash), ByteArray(5))
+            val item = scanOtherProjectsDiskData(systemDir, null, emptyMap()).single()
+            assertEquals("other-project-cache:$hash", item.id)
+            assertEquals(22L, item.sizeBytes)
 
-        val manager = IdeStoredDataManager(null, { emptyList() }, { StorageContext(it, systemDir, emptyMap()) { null } })
-        assertEquals(1, manager.cleanCaches(listOf(item)).deletedCount)
-        assertFalse(Files.exists(InsightPaths.projectDir(systemDir, hash)))
-        assertFalse(Files.exists(InsightPaths.enrichmentReportFile(systemDir, hash)))
-    }
+            val manager = IdeStoredDataManager(null, { emptyList() }, { StorageContext(it, systemDir, emptyMap()) { null } })
+            assertEquals(1, manager.cleanCaches(listOf(item)).deletedCount)
+            assertFalse(Files.exists(InsightPaths.projectDir(systemDir, hash)))
+            assertFalse(Files.exists(InsightPaths.enrichmentReportFile(systemDir, hash)))
+        }
 }

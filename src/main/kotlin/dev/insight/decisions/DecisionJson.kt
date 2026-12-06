@@ -8,7 +8,9 @@ import com.google.gson.JsonParser
 import java.io.IOException
 
 /** A successful HTTP response did not match the requested decision contract. */
-class DecisionProtocolException(message: String) : IOException(message)
+class DecisionProtocolException(
+    message: String,
+) : IOException(message)
 
 internal object DecisionJson {
     fun encode(request: DecisionRequest): String {
@@ -24,76 +26,100 @@ internal object DecisionJson {
                 is DecisionQuestion.Noul -> {
                     json.addProperty("type", "noul")
                     question.criteria?.let { criteria ->
-                        json.add("criteria", JsonObject().apply {
-                            criteria.forEach { (key, value) -> description(value); add(key.toString(), value) }
-                        })
+                        json.add(
+                            "criteria",
+                            JsonObject().apply {
+                                criteria.forEach { (key, value) ->
+                                    description(value)
+                                    add(key.toString(), value)
+                                }
+                            },
+                        )
                     }
                 }
                 is DecisionQuestion.Choice -> {
                     require(question.criteria.size in 1..255) { "Choice requires 1–255 options" }
                     json.addProperty("type", "choice")
-                    json.add("criteria", JsonObject().apply {
-                        question.criteria.forEach { (key, value) ->
-                            if (value != null && !value.isJsonNull) description(value)
-                            add(key, value ?: JsonNull.INSTANCE)
-                        }
-                    })
+                    json.add(
+                        "criteria",
+                        JsonObject().apply {
+                            question.criteria.forEach { (key, value) ->
+                                if (value != null && !value.isJsonNull) description(value)
+                                add(key, value ?: JsonNull.INSTANCE)
+                            }
+                        },
+                    )
                 }
                 is DecisionQuestion.Score -> {
                     require(question.criteria.size in 2..10) { "Score requires 2–10 levels" }
                     json.addProperty("type", "score")
-                    json.add("criteria", JsonArray().apply {
-                        question.criteria.forEach { description(it); add(it) }
-                    })
+                    json.add(
+                        "criteria",
+                        JsonArray().apply {
+                            question.criteria.forEach {
+                                description(it)
+                                add(it)
+                            }
+                        },
+                    )
                 }
             }
             questions.add(id, json)
         }
-        return JsonObject().apply {
-            add("state", request.state)
-            addProperty("model", request.model)
-            add("questions", questions)
-        }.toString()
+        return JsonObject()
+            .apply {
+                add("state", request.state)
+                addProperty("model", request.model)
+                add("questions", questions)
+            }.toString()
     }
 
-    fun decode(body: String, questions: Map<String, DecisionQuestion>): DecisionResponse = try {
-        val root = JsonParser.parseString(body).asJsonObject
-        val answers = root.getAsJsonObject("answers")
-        require(answers.keySet() == questions.keys) { "Answer IDs do not match question IDs" }
-        val parsed = questions.mapValues { (id, question) ->
-            val answer = answers.getAsJsonObject(id)
-            when (question) {
-                is DecisionQuestion.Noul -> {
-                    require(answer.string("type") == "noul") { "Answer type mismatch" }
-                    DecisionAnswer.Noul(answer.probability("noul"))
-                }
-                is DecisionQuestion.Choice -> {
-                    require(answer.string("type") == "choice") { "Answer type mismatch" }
-                    val choice = answer.string("choice")
-                    val probabilities = answer.probabilities()
-                    require(choice in question.criteria && probabilities.keys == question.criteria.keys) {
-                        "Choice options do not match criteria"
+    fun decode(
+        body: String,
+        questions: Map<String, DecisionQuestion>,
+    ): DecisionResponse =
+        try {
+            val root = JsonParser.parseString(body).asJsonObject
+            val answers = root.getAsJsonObject("answers")
+            require(answers.keySet() == questions.keys) { "Answer IDs do not match question IDs" }
+            val parsed =
+                questions.mapValues { (id, question) ->
+                    val answer = answers.getAsJsonObject(id)
+                    when (question) {
+                        is DecisionQuestion.Noul -> {
+                            require(answer.string("type") == "noul") { "Answer type mismatch" }
+                            DecisionAnswer.Noul(answer.probability("noul"))
+                        }
+                        is DecisionQuestion.Choice -> {
+                            require(answer.string("type") == "choice") { "Answer type mismatch" }
+                            val choice = answer.string("choice")
+                            val probabilities = answer.probabilities()
+                            require(choice in question.criteria && probabilities.keys == question.criteria.keys) {
+                                "Choice options do not match criteria"
+                            }
+                            DecisionAnswer.Choice(choice, probabilities, answer.probability("confidence"))
+                        }
+                        is DecisionQuestion.Score -> {
+                            require(answer.string("type") == "score") { "Answer type mismatch" }
+                            val score = answer.number("score")
+                            val legend = answer.getAsJsonObject("legend").entrySet().associate { it.key to it.value }
+                            val probabilities = answer.probabilities()
+                            val levels =
+                                question.criteria.indices
+                                    .map { it.toString() }
+                                    .toSet()
+                            require(score in 0.0..question.criteria.lastIndex.toDouble()) { "Score outside rubric" }
+                            require(legend.keys == levels && probabilities.keys == levels) { "Score levels do not match criteria" }
+                            DecisionAnswer.Score(score, legend, probabilities, answer.probability("confidence"))
+                        }
                     }
-                    DecisionAnswer.Choice(choice, probabilities, answer.probability("confidence"))
                 }
-                is DecisionQuestion.Score -> {
-                    require(answer.string("type") == "score") { "Answer type mismatch" }
-                    val score = answer.number("score")
-                    val legend = answer.getAsJsonObject("legend").entrySet().associate { it.key to it.value }
-                    val probabilities = answer.probabilities()
-                    val levels = question.criteria.indices.map { it.toString() }.toSet()
-                    require(score in 0.0..question.criteria.lastIndex.toDouble()) { "Score outside rubric" }
-                    require(legend.keys == levels && probabilities.keys == levels) { "Score levels do not match criteria" }
-                    DecisionAnswer.Score(score, legend, probabilities, answer.probability("confidence"))
-                }
-            }
+            val usage = root.getAsJsonObject("usage")
+            DecisionResponse(root.string("model"), parsed, DecisionUsage(usage.tokens("input_tokens"), usage.tokens("output_tokens")))
+        } catch (_: RuntimeException) {
+            // Do not include response content: it may contain source text or credentials.
+            throw DecisionProtocolException("Invalid decisions API response")
         }
-        val usage = root.getAsJsonObject("usage")
-        DecisionResponse(root.string("model"), parsed, DecisionUsage(usage.tokens("input_tokens"), usage.tokens("output_tokens")))
-    } catch (_: RuntimeException) {
-        // Do not include response content: it may contain source text or credentials.
-        throw DecisionProtocolException("Invalid decisions API response")
-    }
 
     private fun description(value: JsonElement) {
         require(value.isJsonObject || value.isJsonArray || (value.isJsonPrimitive && value.asJsonPrimitive.isString)) {
@@ -113,13 +139,15 @@ internal object DecisionJson {
         return value.asDouble.also { require(it.isFinite()) { "Expected finite number" } }
     }
 
-    private fun JsonObject.probability(key: String): Double = number(key).also {
-        require(it in 0.0..1.0) { "Probability outside 0–1" }
-    }
+    private fun JsonObject.probability(key: String): Double =
+        number(key).also {
+            require(it in 0.0..1.0) { "Probability outside 0–1" }
+        }
 
-    private fun JsonObject.probabilities(): Map<String, Double> = getAsJsonObject("probabilities").let { values ->
-        values.keySet().associateWith { values.probability(it) }
-    }
+    private fun JsonObject.probabilities(): Map<String, Double> =
+        getAsJsonObject("probabilities").let { values ->
+            values.keySet().associateWith { values.probability(it) }
+        }
 
     private fun JsonObject.tokens(key: String): Long {
         val value = getAsJsonPrimitive(key)

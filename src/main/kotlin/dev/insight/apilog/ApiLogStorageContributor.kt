@@ -16,20 +16,22 @@ import kotlinx.coroutines.withContext
 /** The IDE-wide LLM and Decisions API traffic logs. */
 internal class ApiLogStorageContributor : StorageContributor {
     override suspend fun scan(context: StorageContext): List<StoredDataItem> {
-        val recording = InsightBundle.message(
-            if (ChatSettings.getInstance().recordApiTraffic) "storage.apilog.recording.on" else "storage.apilog.recording.off",
-        )
+        val recording =
+            InsightBundle.message(
+                if (ChatSettings.getInstance().recordApiTraffic) "storage.apilog.recording.on" else "storage.apilog.recording.off",
+            )
         return ApiLogKind.entries.mapNotNull { kind ->
             val file = ApiLogs.file(kind)
             val stats = measurePath(file) ?: return@mapNotNull null
             pathItem(
                 id = "ide:apilog:${kind.name.lowercase()}",
-                name = InsightBundle.message(
-                    when (kind) {
-                        ApiLogKind.LLM -> "storage.apilog.llm.name"
-                        ApiLogKind.DECISIONS -> "storage.apilog.decisions.name"
-                    },
-                ),
+                name =
+                    InsightBundle.message(
+                        when (kind) {
+                            ApiLogKind.LLM -> "storage.apilog.llm.name"
+                            ApiLogKind.DECISIONS -> "storage.apilog.decisions.name"
+                        },
+                    ),
                 scope = StorageScope.IDE_WIDE,
                 kind = StorageKind.LOG,
                 path = file,

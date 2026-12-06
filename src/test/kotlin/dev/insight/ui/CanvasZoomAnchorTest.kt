@@ -1,9 +1,9 @@
 package dev.insight.ui
 
-import java.awt.Point
-import javax.swing.JPanel
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import java.awt.Point
+import javax.swing.JPanel
 
 class CanvasZoomAnchorTest {
     @Test fun followsActualLayoutInsteadOfAssumingUniformScaling() {

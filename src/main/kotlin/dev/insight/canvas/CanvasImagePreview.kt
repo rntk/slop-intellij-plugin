@@ -11,12 +11,19 @@ import javax.imageio.ImageIO
 import javax.swing.JComponent
 
 /** A bounded snapshot painted at canvas zoom; the original opens through the card's Open file link. */
-internal class CanvasImagePreview(base64: String, private val zoom: () -> Double) : JComponent() {
-    private val image = runCatching {
-        ImageIO.read(ByteArrayInputStream(Base64.getDecoder().decode(base64)))
-    }.getOrNull()
+internal class CanvasImagePreview(
+    base64: String,
+    private val zoom: () -> Double,
+) : JComponent() {
+    private val image =
+        runCatching {
+            ImageIO.read(ByteArrayInputStream(Base64.getDecoder().decode(base64)))
+        }.getOrNull()
 
-    init { name = "canvas-image-preview"; toolTipText = "Image snapshot; Open file shows the original in the IDE" }
+    init {
+        name = "canvas-image-preview"
+        toolTipText = "Image snapshot; Open file shows the original in the IDE"
+    }
 
     override fun getPreferredSize(): Dimension {
         val bitmap = image ?: return Dimension(zoomScaled(200, zoom()), zoomScaled(30, zoom()))
@@ -32,6 +39,8 @@ internal class CanvasImagePreview(base64: String, private val zoom: () -> Double
             graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
             val scale = minOf(width.toDouble() / bitmap.width, height.toDouble() / bitmap.height)
             graphics.drawImage(bitmap, 0, 0, (bitmap.width * scale).toInt(), (bitmap.height * scale).toInt(), null)
-        } finally { graphics.dispose() }
+        } finally {
+            graphics.dispose()
+        }
     }
 }

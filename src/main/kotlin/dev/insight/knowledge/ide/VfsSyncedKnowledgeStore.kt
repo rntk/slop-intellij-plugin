@@ -11,7 +11,9 @@ import dev.insight.knowledge.LedgerEntry
  * asynchronously, so an open editor, the VCS views and project-wide listeners see the new entries without waiting for
  * the next external-change scan. Reads go straight to the file.
  */
-class VfsSyncedKnowledgeStore(private val delegate: FileKnowledgeStore) : KnowledgeStore {
+class VfsSyncedKnowledgeStore(
+    private val delegate: FileKnowledgeStore,
+) : KnowledgeStore {
     val file get() = delegate.file
 
     override fun load(): List<LedgerEntry> = delegate.load()
@@ -23,8 +25,10 @@ class VfsSyncedKnowledgeStore(private val delegate: FileKnowledgeStore) : Knowle
         refresh()
     }
 
-    override fun appendIfUnchanged(expected: List<LedgerEntry>, entry: LedgerEntry): Boolean =
-        delegate.appendIfUnchanged(expected, entry).also { if (it) refresh() }
+    override fun appendIfUnchanged(
+        expected: List<LedgerEntry>,
+        entry: LedgerEntry,
+    ): Boolean = delegate.appendIfUnchanged(expected, entry).also { if (it) refresh() }
 
     private fun refresh() {
         val files = LocalFileSystem.getInstance()

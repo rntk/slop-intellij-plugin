@@ -18,14 +18,23 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 
-internal suspend fun directoryCanvasFiles(project: Project, directory: VirtualFile): List<VirtualFile> {
+internal suspend fun directoryCanvasFiles(
+    project: Project,
+    directory: VirtualFile,
+): List<VirtualFile> {
     val rootPaths = ProjectPaths.rootPathsSuspending(project)
     return readAction {
         check(directory.isValid && directory.isDirectory) { "The directory is no longer available." }
         val projectFiles = ProjectFiles(project, filterModelContext = false)
-        val roots = if (projectFiles.index.isInContent(directory)) listOf(directory)
-            else ProjectRootManager.getInstance(project).contentRoots.filter { VfsUtilCore.isAncestor(directory, it, false) }
-        roots.flatMap { projectFiles.contentFiles(it, null) }.distinct()
+        val roots =
+            if (projectFiles.index.isInContent(directory)) {
+                listOf(directory)
+            } else {
+                ProjectRootManager.getInstance(project).contentRoots.filter { VfsUtilCore.isAncestor(directory, it, false) }
+            }
+        roots
+            .flatMap { projectFiles.contentFiles(it, null) }
+            .distinct()
             .sortedBy { ProjectPaths.relativeToRoots(it.path, rootPaths) }
     }
 }
@@ -36,12 +45,16 @@ internal data class DirectoryCards(
     val sources: Map<String, CanvasSource>,
 )
 
-internal suspend fun buildDirectoryCards(project: Project, files: List<VirtualFile>,
-    onProgress: (Int, Int) -> Unit): DirectoryCards = withContext(Dispatchers.Default) {
-    val exploration = ProgressiveSchematic.openFiles(project, files)
-    val (cards, sources) = populateDirectoryBatch(project, exploration, emptyMap(), emptyMap(), files, onProgress)
-    DirectoryCards(exploration, cards, sources)
-}
+internal suspend fun buildDirectoryCards(
+    project: Project,
+    files: List<VirtualFile>,
+    onProgress: (Int, Int) -> Unit,
+): DirectoryCards =
+    withContext(Dispatchers.Default) {
+        val exploration = ProgressiveSchematic.openFiles(project, files)
+        val (cards, sources) = populateDirectoryBatch(project, exploration, emptyMap(), emptyMap(), files, onProgress)
+        DirectoryCards(exploration, cards, sources)
+    }
 
 /**
  * Adds [files] to an existing directory [exploration] and builds cards connected to [existingCards] (keyed by absolute
@@ -54,11 +67,12 @@ internal suspend fun buildDirectoryBatch(
     existingSources: Map<String, CanvasSource>,
     files: List<VirtualFile>,
     onProgress: (Int, Int) -> Unit,
-): Pair<List<CanvasCard>, Map<String, CanvasSource>> = withContext(Dispatchers.Default) {
-    if (files.isEmpty()) return@withContext emptyList<CanvasCard>() to emptyMap()
-    exploration.addFiles(files)
-    populateDirectoryBatch(project, exploration, existingCards, existingSources, files, onProgress)
-}
+): Pair<List<CanvasCard>, Map<String, CanvasSource>> =
+    withContext(Dispatchers.Default) {
+        if (files.isEmpty()) return@withContext emptyList<CanvasCard>() to emptyMap()
+        exploration.addFiles(files)
+        populateDirectoryBatch(project, exploration, existingCards, existingSources, files, onProgress)
+    }
 
 private suspend fun populateDirectoryBatch(
     project: Project,
@@ -72,7 +86,10 @@ private suspend fun populateDirectoryBatch(
     val byPath = files.associateBy { it.path }
     val allPaths = (existingCards.keys + byPath.keys).associateWith { it }
     val result = exploration.result
-    val nodes = result.graph.nodes.filter { it.kind == SymbolKind.FILE && it.filePath in byPath }.associateBy { it.filePath }
+    val nodes =
+        result.graph.nodes
+            .filter { it.kind == SymbolKind.FILE && it.filePath in byPath }
+            .associateBy { it.filePath }
     val connections = smartReadAction(project) { fileConnections(result, allPaths) }
     val cards = linkedMapOf<String, CanvasCard>()
     val sources = linkedMapOf<String, CanvasSource>()
@@ -84,23 +101,48 @@ private suspend fun populateDirectoryBatch(
         val schematic = node?.let { exploration.schematic(it.id, whole = true) }
         val parent = entry.parent?.let { cards[it] ?: existingCards[it] }
         val parentSource = parent?.let { sources[it.id] ?: existingSources[it.id] }
-        val anchor = if (parent != null && parentSource != null) {
-            fileConnectionAnchor(parentSource, file.path, entry.offset, result.graph.nodes::getOrNull)
-        } else CardAnchor(0, 0, 0)
+        val anchor =
+            if (parent != null && parentSource != null) {
+                fileConnectionAnchor(parentSource, file.path, entry.offset, result.graph.nodes::getOrNull)
+            } else {
+                CardAnchor(0, 0, 0)
+            }
         val id = newCanvasId()
-        val card = if (schematic != null) {
-            val shown = schematicSource(schematic, path, schematic.scope)
-            val (text, truncated) = boundCardText(shown.text)
-            sources[id] = shown
-            CanvasCard(id, parent?.id ?: CANVAS_ROOT, CardKind.SYMBOL, anchor,
-                SymbolRef(path, file.name, SymbolKind.FILE.name, line = 0), path, shown.firstLine, text, truncated,
-                wholeFile = true, openedBy = CardOpenedBy.DIRECTORY)
-        } else {
-            val content = directoryAttachment(file)
-            sources[id] = CanvasSource(content.text, emptyList(), 0, path, file, notice = attachmentNotice(content.attachment))
-            CanvasCard(id, parent?.id ?: CANVAS_ROOT, CardKind.ATTACHMENT, anchor, null, path, 0, content.text, content.truncated,
-                openedBy = CardOpenedBy.DIRECTORY, attachment = content.attachment)
-        }
+        val card =
+            if (schematic != null) {
+                val shown = schematicSource(schematic, path, schematic.scope)
+                val (text, truncated) = boundCardText(shown.text)
+                sources[id] = shown
+                CanvasCard(
+                    id,
+                    parent?.id ?: CANVAS_ROOT,
+                    CardKind.SYMBOL,
+                    anchor,
+                    SymbolRef(path, file.name, SymbolKind.FILE.name, line = 0),
+                    path,
+                    shown.firstLine,
+                    text,
+                    truncated,
+                    wholeFile = true,
+                    openedBy = CardOpenedBy.DIRECTORY,
+                )
+            } else {
+                val content = directoryAttachment(file)
+                sources[id] = CanvasSource(content.text, emptyList(), 0, path, file, notice = attachmentNotice(content.attachment))
+                CanvasCard(
+                    id,
+                    parent?.id ?: CANVAS_ROOT,
+                    CardKind.ATTACHMENT,
+                    anchor,
+                    null,
+                    path,
+                    0,
+                    content.text,
+                    content.truncated,
+                    openedBy = CardOpenedBy.DIRECTORY,
+                    attachment = content.attachment,
+                )
+            }
         cards[entry.path] = card
     }
     exploration.ensureSourcesCurrent()

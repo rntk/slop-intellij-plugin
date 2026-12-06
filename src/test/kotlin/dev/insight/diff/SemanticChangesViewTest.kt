@@ -2,51 +2,89 @@ package dev.insight.diff
 
 import com.intellij.openapi.util.Disposer
 import dev.insight.graph.SymbolKind
-import dev.insight.review.ui.CanvasState
 import dev.insight.review.ui.NoteCanvas
 import dev.insight.review.ui.selectView
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
 import java.awt.Container
 import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
 import javax.swing.JComboBox
 import javax.swing.JLabel
-import org.junit.Assert.*
-import org.junit.Test
 
 class SemanticChangesViewTest {
     private fun file(path: String) = ReviewFile(path, "/$path", null, "modified", "", path)
 
-    private val modified = DeclarationMetrics(
-        "a.kt", "A.run", SymbolKind.FUNCTION, 5,
-        mapOf(Metric.CYCLOMATIC to 3, Metric.BRANCHES to 2, Metric.LOOPS to 1, Metric.CODE_LINES to 10),
-        mapOf(Metric.CYCLOMATIC to 6, Metric.BRANCHES to 5, Metric.CODE_LINES to 12),
-    )
-    private val added = DeclarationMetrics("a.kt", "A.fresh", SymbolKind.FUNCTION, 20, null, mapOf(Metric.CYCLOMATIC to 2, Metric.BRANCHES to 1, Metric.CODE_LINES to 4))
-    private val removed = DeclarationMetrics("a.kt", "A.gone", SymbolKind.FUNCTION, 30, mapOf(Metric.CYCLOMATIC to 4, Metric.CODE_LINES to 6), null)
+    private val modified =
+        DeclarationMetrics(
+            "a.kt",
+            "A.run",
+            SymbolKind.FUNCTION,
+            5,
+            mapOf(Metric.CYCLOMATIC to 3, Metric.BRANCHES to 2, Metric.LOOPS to 1, Metric.CODE_LINES to 10),
+            mapOf(Metric.CYCLOMATIC to 6, Metric.BRANCHES to 5, Metric.CODE_LINES to 12),
+        )
+    private val added =
+        DeclarationMetrics(
+            "a.kt",
+            "A.fresh",
+            SymbolKind.FUNCTION,
+            20,
+            null,
+            mapOf(
+                Metric.CYCLOMATIC to 2,
+                Metric.BRANCHES to 1,
+                Metric.CODE_LINES to 4,
+            ),
+        )
+    private val removed =
+        DeclarationMetrics("a.kt", "A.gone", SymbolKind.FUNCTION, 30, mapOf(Metric.CYCLOMATIC to 4, Metric.CODE_LINES to 6), null)
     private val owner = DeclarationMetrics("a.kt", "A", SymbolKind.CLASS, 1, mapOf(Metric.CYCLOMATIC to 1), mapOf(Metric.CYCLOMATIC to 9))
 
-    private val changes = SemanticChanges(listOf(
-        FileMetrics(
-            "a.kt", "modified",
-            mapOf(Metric.BRANCHES to 2, Metric.LOOPS to 1, Metric.CYCLOMATIC to 3, Metric.CODE_LINES to 20, Metric.COMMENT_LINES to 0),
-            mapOf(Metric.BRANCHES to 5, Metric.CYCLOMATIC to 6, Metric.CODE_LINES to 22, Metric.COMMENT_LINES to 0),
-            listOf(owner, modified, added, removed),
-        ),
-        FileMetrics("b.kt", "added", null, mapOf(Metric.TODOS to 2, Metric.CODE_LINES to 3), emptyList()),
-        FileMetrics("logo.png", "modified", null, null, emptyList(), skipped = "binary file"),
-    ))
+    private val changes =
+        SemanticChanges(
+            listOf(
+                FileMetrics(
+                    "a.kt",
+                    "modified",
+                    mapOf(
+                        Metric.BRANCHES to 2,
+                        Metric.LOOPS to 1,
+                        Metric.CYCLOMATIC to 3,
+                        Metric.CODE_LINES to 20,
+                        Metric.COMMENT_LINES to 0,
+                    ),
+                    mapOf(Metric.BRANCHES to 5, Metric.CYCLOMATIC to 6, Metric.CODE_LINES to 22, Metric.COMMENT_LINES to 0),
+                    listOf(owner, modified, added, removed),
+                ),
+                FileMetrics("b.kt", "added", null, mapOf(Metric.TODOS to 2, Metric.CODE_LINES to 3), emptyList()),
+                FileMetrics("logo.png", "modified", null, null, emptyList(), skipped = "binary file"),
+            ),
+        )
 
     @Test
     fun testConstructChangesSumDeclarationDeltasAndFallBackToFileDeltas() {
         val words = constructChanges(changes)
-        assertEquals(listOf(
-            WordChange("if", 0, 4, setOf("a.kt")),
-            WordChange("TODO", 0, 2, setOf("b.kt")),
-            WordChange("loop", 1, 0, setOf("a.kt")),
-        ), words.words)
+        assertEquals(
+            listOf(
+                WordChange("if", 0, 4, setOf("a.kt")),
+                WordChange("TODO", 0, 2, setOf("b.kt")),
+                WordChange("loop", 1, 0, setOf("a.kt")),
+            ),
+            words.words,
+        )
         assertEquals(1, words.removedWords)
         assertEquals(6, words.addedWords)
-        assertTrue("unchanged and non-construct metrics are omitted", words.words.none { it.word == "cyclomatic complexity" || it.word == "return" })
+        assertTrue(
+            "unchanged and non-construct metrics are omitted",
+            words.words.none {
+                it.word == "cyclomatic complexity" ||
+                    it.word == "return"
+            },
+        )
         assertTrue(constructChanges(SemanticChanges(emptyList())).words.isEmpty())
     }
 
@@ -64,13 +102,32 @@ class SemanticChangesViewTest {
             val modes = descendants(canvas).filterIsInstance<javax.swing.JComboBox<*>>().single { it.name == "semantic-mode" }
             assertEquals(listOf("Metrics", "Complexity"), (0 until modes.itemCount).map { (modes.getItemAt(it) as SemanticMode).label })
             assertEquals("1 file skipped", descendants(canvas).filterIsInstance<JLabel>().single { it.name == "semantic-skipped" }.text)
-            assertTrue(descendants(canvas).filterIsInstance<JLabel>().single { it.name == "semantic-skipped" }.toolTipText.contains("logo.png"))
+            assertTrue(
+                descendants(canvas)
+                    .filterIsInstance<JLabel>()
+                    .single { it.name == "semantic-skipped" }
+                    .toolTipText
+                    .contains("logo.png"),
+            )
 
             val table = descendants(canvas).filterIsInstance<SemanticMetricsTable>().single()
+
             fun click(metric: Metric) {
                 val index = table.rows().indexOfFirst { it.metric == metric }
                 val bounds = table.rowBounds(index)
-                table.dispatchEvent(MouseEvent(table, MouseEvent.MOUSE_CLICKED, 0, 0, bounds.centerX.toInt(), bounds.centerY.toInt(), 1, false, MouseEvent.BUTTON1))
+                table.dispatchEvent(
+                    MouseEvent(
+                        table,
+                        MouseEvent.MOUSE_CLICKED,
+                        0,
+                        0,
+                        bounds.centerX.toInt(),
+                        bounds.centerY.toInt(),
+                        1,
+                        false,
+                        MouseEvent.BUTTON1,
+                    ),
+                )
             }
             click(Metric.TODOS)
             assertEquals(listOf("b.kt"), opened)
@@ -82,13 +139,17 @@ class SemanticChangesViewTest {
             assertEquals(Metric.CYCLOMATIC, descendants(canvas).filterIsInstance<SemanticComplexityChart>().single().metric)
             @Suppress("UNCHECKED_CAST")
             val selector = descendants(canvas).filterIsInstance<JComboBox<*>>().single { it.name == "semantic-metric" } as JComboBox<Metric>
-            assertEquals(listOf(Metric.CYCLOMATIC, Metric.COGNITIVE, Metric.MAX_NESTING, Metric.CODE_LINES, Metric.PARAMETERS, Metric.FAN_OUT),
-                (0 until selector.itemCount).map { selector.getItemAt(it) })
+            assertEquals(
+                listOf(Metric.CYCLOMATIC, Metric.COGNITIVE, Metric.MAX_NESTING, Metric.CODE_LINES, Metric.PARAMETERS, Metric.FAN_OUT),
+                (0 until selector.itemCount).map { selector.getItemAt(it) },
+            )
             selector.selectedItem = Metric.CODE_LINES
             assertEquals(Metric.CODE_LINES, descendants(canvas).filterIsInstance<SemanticComplexityChart>().single().metric)
 
             assertTrue("constructs moved to Words", descendants(canvas).none { it is WordChangeChart })
-        } finally { Disposer.dispose(canvas) }
+        } finally {
+            Disposer.dispose(canvas)
+        }
     }
 
     @Test
@@ -102,14 +163,19 @@ class SemanticChangesViewTest {
         var semantic: SemanticResult? = null
         lateinit var canvas: NoteCanvas
         lateinit var cards: DiffCanvasCards
-        cards = DiffCanvasCards({ opened += it }, metricActions = MetricCardActions(
-            chooseWordView = {
-                if (model.selectView(it)) {
-                    if (it == DiffWordView.CONSTRUCTS && semantic == null) requested += Unit
-                    canvas.showNotes(cards, DiffCanvasContent(words = model.page(semantic), wordFiles = files))
-                }
-            },
-        ))
+        cards =
+            DiffCanvasCards(
+                { opened += it },
+                metricActions =
+                    MetricCardActions(
+                        chooseWordView = {
+                            if (model.selectView(it)) {
+                                if (it == DiffWordView.CONSTRUCTS && semantic == null) requested += Unit
+                                canvas.showNotes(cards, DiffCanvasContent(words = model.page(semantic), wordFiles = files))
+                            }
+                        },
+                    ),
+            )
         canvas = NoteCanvas({ opened += it }, {}, extension = cards).apply { setSize(1200, 800) }
         try {
             canvas.showNotes(cards, DiffCanvasContent(words = model.page(semantic), wordFiles = files))
@@ -124,14 +190,31 @@ class SemanticChangesViewTest {
 
             semantic = SemanticResult.Ready(changes)
             canvas.showNotes(cards, DiffCanvasContent(words = model.page(semantic), wordFiles = files))
-            assertEquals(listOf("if", "TODO", "loop"), descendants(canvas).filterIsInstance<WordChangeChart>().single().changes.words.map { it.word })
+            assertEquals(
+                listOf("if", "TODO", "loop"),
+                descendants(canvas)
+                    .filterIsInstance<WordChangeChart>()
+                    .single()
+                    .changes.words
+                    .map { it.word },
+            )
             canvas.showNotes(cards, DiffCanvasContent(words = model.page(semantic), wordFiles = files))
             assertEquals("the view survives a rebuild", 1, descendants(canvas).filterIsInstance<WordChangeChart>().size)
 
             semantic = SemanticResult.Failed("boom")
             canvas.showNotes(cards, DiffCanvasContent(words = model.page(semantic), wordFiles = files))
-            assertEquals("Could not count constructs: boom", descendants(canvas).filterIsInstance<JLabel>().single { it.name == "semantic-error" }.text)
-        } finally { Disposer.dispose(canvas) }
+            assertEquals(
+                "Could not count constructs: boom",
+                descendants(canvas)
+                    .filterIsInstance<JLabel>()
+                    .single {
+                        it.name ==
+                            "semantic-error"
+                    }.text,
+            )
+        } finally {
+            Disposer.dispose(canvas)
+        }
     }
 
     @Test
@@ -142,11 +225,21 @@ class SemanticChangesViewTest {
             canvas.showNotes(cards, DiffCanvasContent(semantic = SemanticResult.Counting))
             assertEquals("Counting…", descendants(canvas).filterIsInstance<JLabel>().single { it.name == "semantic-counting" }.text)
             canvas.showNotes(cards, DiffCanvasContent(semantic = SemanticResult.Failed("boom")))
-            assertEquals("Could not count semantic changes: boom", descendants(canvas).filterIsInstance<JLabel>().single { it.name == "semantic-error" }.text)
+            assertEquals(
+                "Could not count semantic changes: boom",
+                descendants(canvas)
+                    .filterIsInstance<JLabel>()
+                    .single {
+                        it.name ==
+                            "semantic-error"
+                    }.text,
+            )
             assertEquals("Semantic changes", canvas.tabs.getTitleAt(0))
             canvas.showNotes(cards, DiffCanvasContent())
             assertTrue(descendants(canvas).none { it.name == "semantic-error" })
-        } finally { Disposer.dispose(canvas) }
+        } finally {
+            Disposer.dispose(canvas)
+        }
     }
 
     @Test
@@ -160,7 +253,26 @@ class SemanticChangesViewTest {
         assertEquals(listOf("+5", "+3", "−1", "+3", "+2"), metrics.map { it.deltaText })
         assertEquals(listOf(20 to 25, 2 to 5, 1 to 0, 3 to 6, 0 to 2), metrics.map { it.before to it.after })
         assertTrue("comment lines are 0 on both sides", rows.none { it.metric == Metric.COMMENT_LINES })
-        val tooltip = table.getToolTipText(MouseEvent(table, MouseEvent.MOUSE_MOVED, 0, 0, 10, table.rowBounds(rows.indexOfFirst { it.metric == Metric.BRANCHES }).centerY.toInt(), 0, false))!!
+        val tooltip =
+            table.getToolTipText(
+                MouseEvent(
+                    table,
+                    MouseEvent.MOUSE_MOVED,
+                    0,
+                    0,
+                    10,
+                    table
+                        .rowBounds(
+                            rows.indexOfFirst {
+                                it.metric ==
+                                    Metric.BRANCHES
+                            },
+                        ).centerY
+                        .toInt(),
+                    0,
+                    false,
+                ),
+            )!!
         assertTrue(tooltip, tooltip.contains(Metric.BRANCHES.description))
         assertNull(table.getToolTipText(MouseEvent(table, MouseEvent.MOUSE_MOVED, 0, 0, 10, table.rowBounds(0).centerY.toInt(), 0, false)))
         assertEquals("0", signed(0))
@@ -169,7 +281,8 @@ class SemanticChangesViewTest {
 
     @Test
     fun testApproximateMetricsAreMarkedInTheTooltip() {
-        val fanOut = SemanticChanges(listOf(FileMetrics("a.kt", "modified", mapOf(Metric.FAN_OUT to 1), mapOf(Metric.FAN_OUT to 4), emptyList())))
+        val fanOut =
+            SemanticChanges(listOf(FileMetrics("a.kt", "modified", mapOf(Metric.FAN_OUT to 1), mapOf(Metric.FAN_OUT to 4), emptyList())))
         val table = SemanticMetricsTable(fanOut, 900) {}
         val y = table.rowBounds(1).centerY.toInt()
         assertTrue(table.getToolTipText(MouseEvent(table, MouseEvent.MOUSE_MOVED, 0, 0, 10, y, 0, false))!!.contains("≈"))
@@ -206,6 +319,7 @@ class SemanticChangesViewTest {
     fun testKeyboardMovesBetweenPointsAndEnterOpensTheCurrentOneLikeAClick() {
         val opened = mutableListOf<DeclarationMetrics>()
         val chart = SemanticComplexityChart(changes, Metric.CYCLOMATIC, 900, 500) { opened += it }.apply { setSize(preferredSize) }
+
         fun press(action: String) = chart.actionMap.get(action).actionPerformed(java.awt.event.ActionEvent(chart, 0, action))
         assertTrue(chart.isFocusable)
         press("insight.item.next")
@@ -224,9 +338,26 @@ class SemanticChangesViewTest {
 
     @Test
     fun testScatterSeparatesFunctionsWithTheSameValuesDeterministically() {
-        val twins = (1..6).map { DeclarationMetrics("a.kt", "T.f$it", SymbolKind.FUNCTION, it, mapOf(Metric.CYCLOMATIC to 2), mapOf(Metric.CYCLOMATIC to 5)) }
+        val twins =
+            (1..6).map {
+                DeclarationMetrics(
+                    "a.kt",
+                    "T.f$it",
+                    SymbolKind.FUNCTION,
+                    it,
+                    mapOf(Metric.CYCLOMATIC to 2),
+                    mapOf(
+                        Metric.CYCLOMATIC to 5,
+                    ),
+                )
+            }
         val data = SemanticChanges(listOf(FileMetrics("a.kt", "modified", null, null, twins)))
-        fun centers() = SemanticComplexityChart(data, Metric.CYCLOMATIC, 900, 500) {}.placedPoints().map { it.declaration.qualifiedName to it.center }
+
+        fun centers() =
+            SemanticComplexityChart(data, Metric.CYCLOMATIC, 900, 500) {}.placedPoints().map {
+                it.declaration.qualifiedName to
+                    it.center
+            }
         assertEquals(6, centers().map { it.second }.toSet().size)
         assertEquals(centers(), centers())
     }
@@ -241,10 +372,13 @@ class SemanticChangesViewTest {
             selectView(descendants(canvas), "semantic-mode", "COMPLEXITY")
             assertTrue(descendants(canvas).none { it is SemanticComplexityChart })
             assertTrue(descendants(canvas).filterIsInstance<JLabel>().any { it.text == "No functions in the changed files." })
-        } finally { Disposer.dispose(canvas) }
+        } finally {
+            Disposer.dispose(canvas)
+        }
     }
 
-    private fun descendants(component: Container): List<java.awt.Component> = component.components.flatMap {
-        listOf(it) + if (it is Container) descendants(it) else emptyList()
-    }
+    private fun descendants(component: Container): List<java.awt.Component> =
+        component.components.flatMap {
+            listOf(it) + if (it is Container) descendants(it) else emptyList()
+        }
 }

@@ -4,15 +4,19 @@ import dev.insight.graph.CallGraph
 import dev.insight.graph.CallGraphEdge
 import dev.insight.graph.RelationKind
 import dev.insight.graph.SymbolKind
-import kotlin.random.Random
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.random.Random
 
 class StructuralAnalysisTest {
     @Test fun `betweenness, fan-in, fan-out and roots on a known graph`() {
         val nodes = (0..9).map { EnricherFakes.node(it, "n$it", inProject = it != 9) }
-        val edges = listOf(0 to 1, 1 to 2, 2 to 3, 4 to 1, 5 to 6, 5 to 7, 6 to 8, 7 to 8, 3 to 9, 1 to 1)
-            .map { (a, b) -> CallGraphEdge(a, b) }.toSet() + CallGraphEdge(3, 0, RelationKind.REFERENCE)
+        val edges =
+            listOf(0 to 1, 1 to 2, 2 to 3, 4 to 1, 5 to 6, 5 to 7, 6 to 8, 7 to 8, 3 to 9, 1 to 1)
+                .map { (a, b) -> CallGraphEdge(a, b) }
+                .toSet() + CallGraphEdge(3, 0, RelationKind.REFERENCE)
         val metrics = StructuralAnalysis.metrics(CallGraph(nodes, edges, false))
         assertEquals((0..8).toSet(), metrics.keys)
         // Shortest paths through 1: 0→2, 0→3, 4→2, 4→3; through 2: 0→3, 1→3, 4→3; through 6 and 7: half of 5→8 each.
@@ -51,10 +55,17 @@ class StructuralAnalysisTest {
     @Test fun `test tags`() {
         assertEquals(emptySet<String>(), HeuristicRules.tags(facts()))
         listOf(
-            facts(path = "src/test/kotlin/AppTest.kt"), facts(path = "pkg/app_test.go"), facts(path = "tests/conftest.py"),
-            facts(path = "test_app.py"), facts(path = "web/app.spec.ts"), facts(path = "lib/AppTests.java"),
-            facts(name = "testLoad"), facts(name = "test_load"), facts(annotations = listOf("Test")),
-            facts(annotations = listOf("org.junit.jupiter.params.ParameterizedTest")), facts(annotations = listOf("pytest.fixture")),
+            facts(path = "src/test/kotlin/AppTest.kt"),
+            facts(path = "pkg/app_test.go"),
+            facts(path = "tests/conftest.py"),
+            facts(path = "test_app.py"),
+            facts(path = "web/app.spec.ts"),
+            facts(path = "lib/AppTests.java"),
+            facts(name = "testLoad"),
+            facts(name = "test_load"),
+            facts(annotations = listOf("Test")),
+            facts(annotations = listOf("org.junit.jupiter.params.ParameterizedTest")),
+            facts(annotations = listOf("pytest.fixture")),
             facts(annotations = listOf("pytest.mark.parametrize")),
         ).forEach { assertTrue(it.toString(), "test" in HeuristicRules.tags(it)) }
         listOf(facts(name = "testimony"), facts(path = "src/contest/Main.kt"), facts(path = "src/Testing.kt"))
@@ -65,8 +76,10 @@ class StructuralAnalysisTest {
         assertEquals(setOf("entry:main"), HeuristicRules.tags(facts(name = "main")))
         assertFalse("entry:main" in HeuristicRules.tags(facts(name = "main", kind = SymbolKind.CLASS)))
         listOf(
-            facts(annotations = listOf("GetMapping")), facts(annotations = listOf("org.springframework.web.bind.annotation.PostMapping")),
-            facts(annotations = listOf("app.route")), facts(annotations = listOf("router.get")),
+            facts(annotations = listOf("GetMapping")),
+            facts(annotations = listOf("org.springframework.web.bind.annotation.PostMapping")),
+            facts(annotations = listOf("app.route")),
+            facts(annotations = listOf("router.get")),
             facts(signature = "func handle(w http.ResponseWriter, r *http.Request)"),
         ).forEach { assertTrue(it.toString(), "entry:route" in HeuristicRules.tags(it)) }
         assertFalse("entry:route" in HeuristicRules.tags(facts(annotations = listOf("get", "Override"))))
@@ -78,25 +91,49 @@ class StructuralAnalysisTest {
             facts(name = "Clicker", kind = SymbolKind.CLASS, signature = "public class Clicker extends MouseAdapter"),
         ).forEach { assertTrue(it.toString(), "entry:listener" in HeuristicRules.tags(it)) }
         assertFalse("entry:listener" in HeuristicRules.tags(facts(name = "actionPerformed")))
-        assertFalse("entry:listener" in HeuristicRules.tags(facts(name = "Plain", kind = SymbolKind.CLASS, signature = "class Plain : Runnable")))
+        assertFalse(
+            "entry:listener" in HeuristicRules.tags(facts(name = "Plain", kind = SymbolKind.CLASS, signature = "class Plain : Runnable")),
+        )
     }
 
     @Test fun `import concerns need a mention in the symbol's own code`() {
-        val imports = listOf("java.sql.Connection", "okhttp3.OkHttpClient", "com.google.gson.Gson", "org.slf4j.LoggerFactory",
-            "kotlinx.coroutines.launch", "java.util.concurrent.*", "import requests", "from json import loads", "net/http")
+        val imports =
+            listOf(
+                "java.sql.Connection",
+                "okhttp3.OkHttpClient",
+                "com.google.gson.Gson",
+                "org.slf4j.LoggerFactory",
+                "kotlinx.coroutines.launch",
+                "java.util.concurrent.*",
+                "import requests",
+                "from json import loads",
+                "net/http",
+            )
         assertEquals(emptySet<String>(), HeuristicRules.tags(facts(imports = imports, code = "fun run() = 1 + 1")))
-        assertEquals(setOf("concern:storage", "concern:network"),
-            HeuristicRules.tags(facts(imports = imports, signature = "fun run(c: Connection)", code = "OkHttpClient().newCall(x)")))
-        assertEquals(setOf("concern:serialization", "concern:logging", "concern:concurrency"),
-            HeuristicRules.tags(facts(imports = imports, code = "launch { LoggerFactory.getLogger(x); Gson() }")))
-        assertEquals(setOf("concern:network", "concern:serialization"),
-            HeuristicRules.tags(facts(imports = imports, code = "loads(requests.get(u).text)")))
+        assertEquals(
+            setOf("concern:storage", "concern:network"),
+            HeuristicRules.tags(facts(imports = imports, signature = "fun run(c: Connection)", code = "OkHttpClient().newCall(x)")),
+        )
+        assertEquals(
+            setOf("concern:serialization", "concern:logging", "concern:concurrency"),
+            HeuristicRules.tags(facts(imports = imports, code = "launch { LoggerFactory.getLogger(x); Gson() }")),
+        )
+        assertEquals(
+            setOf("concern:network", "concern:serialization"),
+            HeuristicRules.tags(facts(imports = imports, code = "loads(requests.get(u).text)")),
+        )
         assertEquals(setOf("concern:network"), HeuristicRules.tags(facts(imports = imports, code = "http.Get(u)")))
-        assertFalse("partial word does not count", "concern:storage" in HeuristicRules.tags(facts(imports = imports, code = "ConnectionPool()")))
+        assertFalse(
+            "partial word does not count",
+            "concern:storage" in HeuristicRules.tags(facts(imports = imports, code = "ConnectionPool()")),
+        )
     }
 
     @Test fun `python imports as stored by the extractor`() {
-        val imports = SymbolFactsExtractor.imports("from json import loads\nimport requests\nfrom threading import (Lock,\n    Thread as T)\n")
+        val imports =
+            SymbolFactsExtractor.imports(
+                "from json import loads\nimport requests\nfrom threading import (Lock,\n    Thread as T)\n",
+            )
         assertEquals(listOf("json import loads", "requests", "threading import (Lock, Thread as T)"), imports)
         assertEquals(setOf("concern:serialization"), HeuristicRules.tags(facts(imports = imports, code = "return loads(text)")))
         assertEquals(setOf("concern:network"), HeuristicRules.tags(facts(imports = imports, code = "requests.get(u)")))
@@ -105,16 +142,32 @@ class StructuralAnalysisTest {
 
     @Test fun `function names with parameter lists`() {
         assertEquals(setOf("entry:main"), HeuristicRules.tags(facts(name = "main(String[])")))
-        assertTrue("entry:listener" in HeuristicRules.tags(
-            facts(name = "actionPerformed(AnActionEvent)", signature = "override fun actionPerformed(e: AnActionEvent)")))
+        assertTrue(
+            "entry:listener" in
+                HeuristicRules.tags(
+                    facts(name = "actionPerformed(AnActionEvent)", signature = "override fun actionPerformed(e: AnActionEvent)"),
+                ),
+        )
         assertTrue("test" in HeuristicRules.tags(facts(name = "testParse()")))
     }
 
     @Test fun `visibility is bounded, neutral without data and monotonic`() {
         assertEquals(0.5, visibility(null, null, null), 1e-9)
-        fun annotation(importance: Double = 2.0, utility: Double? = null, test: Double? = null) =
-            NodeAnnotation(importance = ScoreValue(importance, 4, 0.9), utility = utility, concerns = listOfNotNull(test?.let { "test" to it }).toMap())
-        fun metrics(fanIn: Int = 2, betweenness: Double = 0.1) = StructuralMetrics(fanIn, 1, betweenness, fanIn == 0)
+
+        fun annotation(
+            importance: Double = 2.0,
+            utility: Double? = null,
+            test: Double? = null,
+        ) = NodeAnnotation(
+            importance = ScoreValue(importance, 4, 0.9),
+            utility = utility,
+            concerns = listOfNotNull(test?.let { "test" to it }).toMap(),
+        )
+
+        fun metrics(
+            fanIn: Int = 2,
+            betweenness: Double = 0.1,
+        ) = StructuralMetrics(fanIn, 1, betweenness, fanIn == 0)
         val base = visibility(annotation(), metrics(), null)
         assertTrue(visibility(annotation(importance = 4.0), metrics(), null) > base)
         assertTrue(visibility(annotation(), metrics(fanIn = 10), null) > base)
@@ -126,9 +179,19 @@ class StructuralAnalysisTest {
         assertEquals(0.0, visibility(annotation(importance = 0.0), metrics(fanIn = 0, betweenness = 0.0), null), 1e-9)
         val random = Random(1)
         repeat(200) {
-            val value = visibility(annotation(random.nextDouble() * 4, random.nextDouble(), random.nextDouble()),
-                metrics(random.nextInt(1000), random.nextDouble()), Heuristics(if (random.nextBoolean()) setOf("test") else emptySet()),
-                VisibilityWeights(random.nextDouble(), random.nextDouble(), random.nextDouble(), random.nextDouble(), random.nextDouble()))
+            val value =
+                visibility(
+                    annotation(random.nextDouble() * 4, random.nextDouble(), random.nextDouble()),
+                    metrics(random.nextInt(1000), random.nextDouble()),
+                    Heuristics(if (random.nextBoolean()) setOf("test") else emptySet()),
+                    VisibilityWeights(
+                        random.nextDouble(),
+                        random.nextDouble(),
+                        random.nextDouble(),
+                        random.nextDouble(),
+                        random.nextDouble(),
+                    ),
+                )
             assertTrue(value in 0.0..1.0)
         }
     }

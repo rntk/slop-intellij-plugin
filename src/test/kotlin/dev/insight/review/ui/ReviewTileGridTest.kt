@@ -1,28 +1,29 @@
 package dev.insight.review.ui
 
 import com.intellij.util.ui.JBUI
-import java.awt.Component
-import java.awt.Container
-import javax.swing.JLabel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.awt.Component
+import java.awt.Container
+import javax.swing.JLabel
 
 class ReviewTileGridTest {
     private val opened = mutableListOf<String>()
 
-    private fun grid(count: Int = 3, hint: (Int) -> String = { "Hint $it" }): ReviewTileGrid =
-        ReviewTileGrid((1..count).map { i -> ReviewTile("t$i", "Tile $i", hint(i)) { opened += "t$i" } })
+    private fun grid(
+        count: Int = 3,
+        hint: (Int) -> String = { "Hint $it" },
+    ): ReviewTileGrid = ReviewTileGrid((1..count).map { i -> ReviewTile("t$i", "Tile $i", hint(i)) { opened += "t$i" } })
 
     private fun descendants(c: Component): List<Component> =
         if (c is Container) c.components.flatMap { listOf(it) + descendants(it) } else emptyList()
 
     private fun labels(c: Component): List<String> = descendants(c).filterIsInstance<JLabel>().map { it.text }
 
-    private fun twoColumnWidth(): Int =
-        2 * JBUI.scale(ReviewTileGrid.MIN_TILE_WIDTH) + JBUI.scale(ReviewTileGrid.TILE_GAP)
+    private fun twoColumnWidth(): Int = 2 * JBUI.scale(ReviewTileGrid.MIN_TILE_WIDTH) + JBUI.scale(ReviewTileGrid.TILE_GAP)
 
     @Test
     fun tileComponentsAreNamedAndAccessible() {

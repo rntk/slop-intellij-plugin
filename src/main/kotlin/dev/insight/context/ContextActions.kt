@@ -28,6 +28,7 @@ interface ContextAction {
     /** Unique; a programmatic action with the id of an extension replaces it. */
     val id: String
     val title: String
+
     /** The section the menu lists the action under, such as `Open`, `Explore`, `Ask`, `Edit` or `Copy`. */
     val group: String
     val order: Int get() = 0
@@ -48,10 +49,22 @@ private val GROUP_ORDER = listOf("Open", "Explore", "Ask", "Edit", "Copy")
 
 /** [actions] in menu sections: known groups first in [GROUP_ORDER], then by [ContextAction.order] and title within each. */
 fun arrangeActions(actions: List<ContextAction>): List<Pair<String, List<ContextAction>>> =
-    actions.groupBy { it.group }.entries
-        .sortedWith(compareBy<Map.Entry<String, List<ContextAction>>> { GROUP_ORDER.indexOf(it.key).let { i -> if (i < 0) GROUP_ORDER.size else i } }
-            .thenBy { it.key })
-        .map { (group, members) -> group to members.sortedWith(compareBy<ContextAction> { it.order }.thenBy { it.title }) }
+    actions
+        .groupBy { it.group }
+        .entries
+        .sortedWith(
+            compareBy<Map.Entry<String, List<ContextAction>>> {
+                GROUP_ORDER.indexOf(it.key).let { i ->
+                    if (i <
+                        0
+                    ) {
+                        GROUP_ORDER.size
+                    } else {
+                        i
+                    }
+                }
+            }.thenBy { it.key },
+        ).map { (group, members) -> group to members.sortedWith(compareBy<ContextAction> { it.order }.thenBy { it.title }) }
 
 /** Extension and view-local context actions. */
 @Service(Service.Level.APP)
@@ -59,7 +72,10 @@ class ContextActionRegistry {
     private val local = CopyOnWriteArrayList<ContextAction>()
 
     /** Adds a view-local [action] until [parentDisposable] is disposed. */
-    fun register(action: ContextAction, parentDisposable: Disposable) {
+    fun register(
+        action: ContextAction,
+        parentDisposable: Disposable,
+    ) {
         local += action
         Disposer.register(parentDisposable) { local.remove(action) }
     }
@@ -68,18 +84,20 @@ class ContextActionRegistry {
     fun all(): List<ContextAction> = (ContextAction.EP_NAME.extensionList + local).associateBy { it.id }.values.toList()
 
     /** The actions available for [request]; one that throws from [ContextAction.isAvailable] is logged and left out. */
-    fun actions(request: ContextRequest): List<ContextAction> = all().filter { action ->
-        try {
-            action.isAvailable(request)
-        } catch (e: Exception) {
-            if (e is ProcessCanceledException) throw e
-            LOG.warn("Context action ${action.id} failed its availability check", e)
-            false
+    fun actions(request: ContextRequest): List<ContextAction> =
+        all().filter { action ->
+            try {
+                action.isAvailable(request)
+            } catch (e: Exception) {
+                if (e is ProcessCanceledException) throw e
+                LOG.warn("Context action ${action.id} failed its availability check", e)
+                false
+            }
         }
-    }
 
     companion object {
         private val LOG = logger<ContextActionRegistry>()
+
         fun getInstance(): ContextActionRegistry = ApplicationManager.getApplication().getService(ContextActionRegistry::class.java)
     }
 }

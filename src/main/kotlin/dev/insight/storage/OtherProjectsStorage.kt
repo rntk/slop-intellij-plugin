@@ -32,7 +32,8 @@ internal fun scanOtherProjectsDiskData(
     val enrichmentRoot = InsightPaths.enrichmentRoot(systemDir)
     val hashes = linkedSetOf<String>()
     listDirectory(insightRoot).filter { it.isDirectory() }.forEach { hashes += it.name }
-    listDirectory(enrichmentRoot).filter { Files.isRegularFile(it) }
+    listDirectory(enrichmentRoot)
+        .filter { Files.isRegularFile(it) }
         .mapNotNullTo(hashes) { InsightPaths.enrichmentProjectHash(it.name) }
     currentLocationHash?.let(hashes::remove)
 
@@ -46,7 +47,11 @@ internal fun scanOtherProjectsDiskData(
     return result
 }
 
-private fun projectCacheItem(systemDir: Path, owner: OtherProjectRef, projectDir: Path?): StoredDataItem? {
+private fun projectCacheItem(
+    systemDir: Path,
+    owner: OtherProjectRef,
+    projectDir: Path?,
+): StoredDataItem? {
     val hash = owner.hash
     val reviewCacheDir = InsightPaths.reviewCacheDir(systemDir, hash).takeIf { projectDir != null && Files.exists(it) }
     val deepTopicsDir = InsightPaths.deepTopicsDir(systemDir, hash).takeIf { projectDir != null && Files.exists(it) }
@@ -67,38 +72,46 @@ private fun projectCacheItem(systemDir: Path, owner: OtherProjectRef, projectDir
         location = location.toString(),
         diskPath = location,
         description = InsightBundle.message("storage.other.cache.description"),
-        details = storageDetails(total, null,
-            InsightBundle.message("storage.details.project", owner.label),
-            InsightBundle.message(if (owner.isOpen) "storage.other.status.open" else "storage.other.status.closed"),
-        ) + "\n" + InsightBundle.message("storage.details.paths") + "\n" + paths.joinToString("\n"),
-        delete = StorageDelete { context ->
-            withContext(Dispatchers.IO) {
-                // A project opened since the scan has these caches loaded; clear them through its live stores.
-                val live = context.openProject(hash)
-                reviewCacheDir?.let { dir ->
-                    val path = validateStoragePath(systemDir, dir)
-                    if (live != null) ReviewDiskCache.forProject(live).clear() else ReviewDiskCache.clearDirectory(path)
+        details =
+            storageDetails(
+                total,
+                null,
+                InsightBundle.message("storage.details.project", owner.label),
+                InsightBundle.message(if (owner.isOpen) "storage.other.status.open" else "storage.other.status.closed"),
+            ) + "\n" + InsightBundle.message("storage.details.paths") + "\n" + paths.joinToString("\n"),
+        delete =
+            StorageDelete { context ->
+                withContext(Dispatchers.IO) {
+                    // A project opened since the scan has these caches loaded; clear them through its live stores.
+                    val live = context.openProject(hash)
+                    reviewCacheDir?.let { dir ->
+                        val path = validateStoragePath(systemDir, dir)
+                        if (live != null) ReviewDiskCache.forProject(live).clear() else ReviewDiskCache.clearDirectory(path)
+                    }
+                    deepTopicsDir?.let { dir ->
+                        val path = validateStoragePath(systemDir, dir)
+                        if (live != null) live.service<DeepTopicsIndex>().clear() else ReviewDiskCache.clearDirectory(path)
+                    }
+                    enrichmentFile?.let { file ->
+                        val path = validateStoragePath(systemDir, file)
+                        if (live != null) live.service<EnrichmentService>().clearCache() else Files.deleteIfExists(path)
+                    }
+                    reportFile?.let { file ->
+                        val path = validateStoragePath(systemDir, file)
+                        if (live != null) live.service<EnrichmentService>().deleteReport() else Files.deleteIfExists(path)
+                    }
+                    projectDir?.let { pruneEmptyDirectory(validateStoragePath(systemDir, it)) }
                 }
-                deepTopicsDir?.let { dir ->
-                    val path = validateStoragePath(systemDir, dir)
-                    if (live != null) live.service<DeepTopicsIndex>().clear() else ReviewDiskCache.clearDirectory(path)
-                }
-                enrichmentFile?.let { file ->
-                    val path = validateStoragePath(systemDir, file)
-                    if (live != null) live.service<EnrichmentService>().clearCache() else Files.deleteIfExists(path)
-                }
-                reportFile?.let { file ->
-                    val path = validateStoragePath(systemDir, file)
-                    if (live != null) live.service<EnrichmentService>().deleteReport() else Files.deleteIfExists(path)
-                }
-                projectDir?.let { pruneEmptyDirectory(validateStoragePath(systemDir, it)) }
-            }
-        },
+            },
         otherProject = owner,
     )
 }
 
-private fun canvasSessionsItem(systemDir: Path, owner: OtherProjectRef, projectDir: Path?): StoredDataItem? {
+private fun canvasSessionsItem(
+    systemDir: Path,
+    owner: OtherProjectRef,
+    projectDir: Path?,
+): StoredDataItem? {
     if (projectDir == null) return null
     val sessionsDir = InsightPaths.canvasSessionsDir(systemDir, owner.hash)
     val stats = measurePath(sessionsDir) ?: return null
@@ -109,25 +122,31 @@ private fun canvasSessionsItem(systemDir: Path, owner: OtherProjectRef, projectD
         kind = StorageKind.SAVED_DATA,
         path = sessionsDir,
         stats = stats,
-        description = InsightBundle.message(
-            if (owner.isOpen) "storage.other.sessions.description.open" else "storage.other.sessions.description",
-        ),
-        delete = StorageDelete { context ->
-            withContext(Dispatchers.IO) {
-                val path = validateStoragePath(systemDir, sessionsDir)
-                if (context.openProject(owner.hash) != null) {
-                    throw IOException(InsightBundle.message("storage.other.sessions.description.open"))
+        description =
+            InsightBundle.message(
+                if (owner.isOpen) "storage.other.sessions.description.open" else "storage.other.sessions.description",
+            ),
+        delete =
+            StorageDelete { context ->
+                withContext(Dispatchers.IO) {
+                    val path = validateStoragePath(systemDir, sessionsDir)
+                    if (context.openProject(owner.hash) != null) {
+                        throw IOException(InsightBundle.message("storage.other.sessions.description.open"))
+                    }
+                    deletePathTree(path, pruneEmptyParentDir = path.parent)
+                    context.refreshVfs(sessionsDir)
                 }
-                deletePathTree(path, pruneEmptyParentDir = path.parent)
-                context.refreshVfs(sessionsDir)
-            }
-        },
+            },
         otherProject = owner,
         detailLines = listOf(InsightBundle.message("storage.details.project", owner.label)),
     )
 }
 
-private fun extraDataItems(systemDir: Path, owner: OtherProjectRef, projectDir: Path): List<StoredDataItem> =
+private fun extraDataItems(
+    systemDir: Path,
+    owner: OtherProjectRef,
+    projectDir: Path,
+): List<StoredDataItem> =
     listDirectory(projectDir)
         .filter { it.name != InsightPaths.REVIEW_CACHE && it.name != InsightPaths.DEEP_TOPICS && it.name != InsightPaths.CANVAS_SESSIONS }
         .sortedBy { it.name }
@@ -141,13 +160,14 @@ private fun extraDataItems(systemDir: Path, owner: OtherProjectRef, projectDir: 
                 path = extra,
                 stats = stats,
                 description = InsightBundle.message("storage.other.extra.description", extra.name),
-                delete = StorageDelete { context ->
-                    withContext(Dispatchers.IO) {
-                        val path = validateStoragePath(systemDir, extra)
-                        deletePathTree(path, pruneEmptyParentDir = validateStoragePath(systemDir, projectDir))
-                        context.refreshVfs(extra)
-                    }
-                },
+                delete =
+                    StorageDelete { context ->
+                        withContext(Dispatchers.IO) {
+                            val path = validateStoragePath(systemDir, extra)
+                            deletePathTree(path, pruneEmptyParentDir = validateStoragePath(systemDir, projectDir))
+                            context.refreshVfs(extra)
+                        }
+                    },
                 otherProject = owner,
                 detailLines = listOf(InsightBundle.message("storage.details.project", owner.label)),
             )

@@ -7,10 +7,15 @@ import com.google.gson.JsonParser
 import java.io.IOException
 
 /** A successful HTTP response was not a usable chat completion. */
-open class LlmProtocolException(message: String, cause: Throwable? = null) : IOException(message, cause)
+open class LlmProtocolException(
+    message: String,
+    cause: Throwable? = null,
+) : IOException(message, cause)
 
 /** The output-token limit cut the answer short: a plain retry fails the same way, a larger budget or smaller request may not. */
-class LlmTruncatedException(message: String) : LlmProtocolException(message)
+class LlmTruncatedException(
+    message: String,
+) : LlmProtocolException(message)
 
 /**
  * OpenAI-compatible `/chat/completions` wire format, as served by llama.cpp's `llama-server`, OpenAI, and DeepSeek.
@@ -24,11 +29,17 @@ internal object LlmJson {
     /** Checks shared by every provider's encoder, so invalid requests fail before network work. */
     fun validate(request: CompletionRequest) {
         require(request.messages.isNotEmpty()) { "At least one message is required" }
-        require(request.tools.map { it.name }.toSet().size == request.tools.size) { "Tool names must be unique" }
+        require(
+            request.tools
+                .map { it.name }
+                .toSet()
+                .size == request.tools.size,
+        ) { "Tool names must be unique" }
         request.tools.forEach { require(toolName.matches(it.name)) { "Invalid tool name: ${it.name}" } }
         request.temperature?.let { require(it.isFinite() && it >= 0) { "Temperature must be a non-negative number" } }
         request.maxTokens?.let { require(it > 0) { "Max tokens must be positive" } }
-        request.messages.filter { it.role == LlmRole.TOOL }
+        request.messages
+            .filter { it.role == LlmRole.TOOL }
             .forEach { require(!it.toolCallId.isNullOrBlank()) { "Tool messages require a tool call ID" } }
     }
 
@@ -63,78 +74,122 @@ internal object LlmJson {
         return body.toString()
     }
 
-    private fun message(message: LlmMessage, replayReasoning: Boolean) = JsonObject().apply {
+    private fun message(
+        message: LlmMessage,
+        replayReasoning: Boolean,
+    ) = JsonObject().apply {
         addProperty("role", message.role.wire)
-        if (message.images.isEmpty()) addProperty("content", message.content)
-        else add("content", JsonArray().apply {
-            add(JsonObject().apply { addProperty("type", "text"); addProperty("text", message.content) })
-            message.images.forEach { image ->
-                add(JsonObject().apply {
-                    addProperty("type", "image_url")
-                    add("image_url", JsonObject().apply { addProperty("url", "data:${image.mediaType};base64,${image.base64}") })
-                })
-            }
-        })
+        if (message.images.isEmpty()) {
+            addProperty("content", message.content)
+        } else {
+            add(
+                "content",
+                JsonArray().apply {
+                    add(
+                        JsonObject().apply {
+                            addProperty("type", "text")
+                            addProperty("text", message.content)
+                        },
+                    )
+                    message.images.forEach { image ->
+                        add(
+                            JsonObject().apply {
+                                addProperty("type", "image_url")
+                                add(
+                                    "image_url",
+                                    JsonObject().apply { addProperty("url", "data:${image.mediaType};base64,${image.base64}") },
+                                )
+                            },
+                        )
+                    }
+                },
+            )
+        }
         if (message.role == LlmRole.TOOL) addProperty("tool_call_id", message.toolCallId)
         if (replayReasoning && !message.reasoning.isNullOrEmpty()) addProperty("reasoning_content", message.reasoning)
         if (message.toolCalls.isNotEmpty()) {
-            add("tool_calls", JsonArray().apply {
-                message.toolCalls.forEach { call ->
-                    add(JsonObject().apply {
-                        call.id?.let { addProperty("id", it) }
-                        addProperty("type", "function")
-                        add("function", JsonObject().apply {
-                            addProperty("name", call.name)
-                            addProperty("arguments", call.arguments.toString())
-                        })
-                    })
-                }
-            })
+            add(
+                "tool_calls",
+                JsonArray().apply {
+                    message.toolCalls.forEach { call ->
+                        add(
+                            JsonObject().apply {
+                                call.id?.let { addProperty("id", it) }
+                                addProperty("type", "function")
+                                add(
+                                    "function",
+                                    JsonObject().apply {
+                                        addProperty("name", call.name)
+                                        addProperty("arguments", call.arguments.toString())
+                                    },
+                                )
+                            },
+                        )
+                    }
+                },
+            )
         }
     }
 
-    private fun tool(tool: LlmTool) = JsonObject().apply {
-        addProperty("type", "function")
-        add("function", JsonObject().apply {
-            addProperty("name", tool.name)
-            addProperty("description", tool.description)
-            add("parameters", tool.parameters)
-        })
-    }
-
-    private fun toolChoice(choice: ToolChoice): JsonElement = when (choice) {
-        ToolChoice.Auto -> JsonParser.parseString("\"auto\"")
-        ToolChoice.None -> JsonParser.parseString("\"none\"")
-        ToolChoice.Required -> JsonParser.parseString("\"required\"")
-        is ToolChoice.Function -> JsonObject().apply {
+    private fun tool(tool: LlmTool) =
+        JsonObject().apply {
             addProperty("type", "function")
-            add("function", JsonObject().apply { addProperty("name", choice.name) })
+            add(
+                "function",
+                JsonObject().apply {
+                    addProperty("name", tool.name)
+                    addProperty("description", tool.description)
+                    add("parameters", tool.parameters)
+                },
+            )
         }
-    }
 
-    fun decode(body: String): Completion = try {
-        val root = JsonParser.parseString(body).asJsonObject
-        val choice = root.getAsJsonArray("choices")?.firstOrNull()?.asJsonObject
-            ?: throw LlmProtocolException("Response has no choices")
-        val message = choice.getAsJsonObject("message") ?: throw LlmProtocolException("Response has no message")
-        val rawContent = message.string("content").orEmpty()
-        val reasoning = (listOf("reasoning_content", "reasoning", "thinking").mapNotNull { message.string(it) } +
-            thinkTag.findAll(rawContent).map { it.groupValues[1] })
-            .map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n\n").ifEmpty { null }
-        val content = rawContent.replace(thinkTag, "").trim()
-        val toolCalls = message.getAsJsonArray("tool_calls")?.map { toolCall(it.asJsonObject) }.orEmpty()
-        val finishReason = FinishReason.fromWire(choice.string("finish_reason"))
-        if (content.isEmpty() && toolCalls.isEmpty()) {
-            // Reasoning tokens count toward the output limit, so a reply can stop before any text.
-            if (finishReason == FinishReason.TRUNCATED) throw LlmTruncatedException("LLM response was truncated at the output-token limit")
-            throw LlmProtocolException("Empty LLM response")
+    private fun toolChoice(choice: ToolChoice): JsonElement =
+        when (choice) {
+            ToolChoice.Auto -> JsonParser.parseString("\"auto\"")
+            ToolChoice.None -> JsonParser.parseString("\"none\"")
+            ToolChoice.Required -> JsonParser.parseString("\"required\"")
+            is ToolChoice.Function ->
+                JsonObject().apply {
+                    addProperty("type", "function")
+                    add("function", JsonObject().apply { addProperty("name", choice.name) })
+                }
         }
-        Completion(content, reasoning, toolCalls, finishReason, root.string("model"), usage(root))
-    } catch (e: LlmProtocolException) {
-        throw e
-    } catch (e: RuntimeException) {
-        throw LlmProtocolException("Malformed chat completion response", e)
-    }
+
+    fun decode(body: String): Completion =
+        try {
+            val root = JsonParser.parseString(body).asJsonObject
+            val choice =
+                root.getAsJsonArray("choices")?.firstOrNull()?.asJsonObject
+                    ?: throw LlmProtocolException("Response has no choices")
+            val message = choice.getAsJsonObject("message") ?: throw LlmProtocolException("Response has no message")
+            val rawContent = message.string("content").orEmpty()
+            val reasoning =
+                (
+                    listOf("reasoning_content", "reasoning", "thinking").mapNotNull { message.string(it) } +
+                        thinkTag.findAll(rawContent).map { it.groupValues[1] }
+                ).map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .joinToString("\n\n")
+                    .ifEmpty { null }
+            val content = rawContent.replace(thinkTag, "").trim()
+            val toolCalls = message.getAsJsonArray("tool_calls")?.map { toolCall(it.asJsonObject) }.orEmpty()
+            val finishReason = FinishReason.fromWire(choice.string("finish_reason"))
+            if (content.isEmpty() && toolCalls.isEmpty()) {
+                // Reasoning tokens count toward the output limit, so a reply can stop before any text.
+                if (finishReason ==
+                    FinishReason.TRUNCATED
+                ) {
+                    throw LlmTruncatedException("LLM response was truncated at the output-token limit")
+                }
+                throw LlmProtocolException("Empty LLM response")
+            }
+            Completion(content, reasoning, toolCalls, finishReason, root.string("model"), usage(root))
+        } catch (e: LlmProtocolException) {
+            throw e
+        } catch (e: RuntimeException) {
+            throw LlmProtocolException("Malformed chat completion response", e)
+        }
 
     private fun toolCall(call: JsonObject): LlmToolCall {
         val function = call.getAsJsonObject("function") ?: call
@@ -142,17 +197,22 @@ internal object LlmJson {
         return LlmToolCall(call.string("id") ?: call.string("call_id"), name, arguments(function.get("arguments"), name))
     }
 
-    private fun arguments(value: JsonElement?, name: String): JsonObject {
+    private fun arguments(
+        value: JsonElement?,
+        name: String,
+    ): JsonObject {
         if (value == null || value.isJsonNull) return JsonObject()
         if (value.isJsonObject) return value.asJsonObject
-        val text = value.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
-            ?: throw LlmProtocolException("Arguments for tool call '$name' must be a JSON object")
+        val text =
+            value.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+                ?: throw LlmProtocolException("Arguments for tool call '$name' must be a JSON object")
         if (text.isBlank()) return JsonObject()
-        val parsed = try {
-            JsonParser.parseString(text)
-        } catch (e: RuntimeException) {
-            throw LlmProtocolException("Invalid arguments JSON for tool call '$name'", e)
-        }
+        val parsed =
+            try {
+                JsonParser.parseString(text)
+            } catch (e: RuntimeException) {
+                throw LlmProtocolException("Invalid arguments JSON for tool call '$name'", e)
+            }
         if (!parsed.isJsonObject) throw LlmProtocolException("Arguments for tool call '$name' must be a JSON object")
         return parsed.asJsonObject
     }
@@ -162,13 +222,15 @@ internal object LlmJson {
         val timings = root.objectOrNull("timings")
         val cacheN = timings?.int("cache_n")
         val promptN = timings?.int("prompt_n")
-        val input = usage?.int("prompt_tokens")
-            ?: if (cacheN != null || promptN != null) (cacheN ?: 0) + (promptN ?: 0) else null
+        val input =
+            usage?.int("prompt_tokens")
+                ?: if (cacheN != null || promptN != null) (cacheN ?: 0) + (promptN ?: 0) else null
         val output = usage?.int("completion_tokens") ?: timings?.int("predicted_n")
         val total = usage?.int("total_tokens") ?: if (input != null || output != null) (input ?: 0) + (output ?: 0) else null
         // DeepSeek reports cache hits at the top level of `usage`; OpenAI nests them under prompt_tokens_details.
-        val cached = usage?.int("prompt_cache_hit_tokens")
-            ?: usage?.objectOrNull("prompt_tokens_details")?.int("cached_tokens") ?: cacheN
+        val cached =
+            usage?.int("prompt_cache_hit_tokens")
+                ?: usage?.objectOrNull("prompt_tokens_details")?.int("cached_tokens") ?: cacheN
         val reasoning = usage?.objectOrNull("completion_tokens_details")?.int("reasoning_tokens")
         return LlmUsage(input, output, total, cached, reasoningTokens = reasoning)
             .takeIf { input != null || output != null || cached != null }
@@ -176,8 +238,12 @@ internal object LlmJson {
 }
 
 internal fun JsonObject.objectOrNull(key: String): JsonObject? = get(key)?.takeIf { it.isJsonObject }?.asJsonObject
-internal fun JsonObject.string(key: String): String? =
-    get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+
+internal fun JsonObject.string(key: String): String? = get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+
 internal fun JsonObject.int(key: String): Int? =
-    get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asDouble
-        ?.takeIf { it.isFinite() && it >= 0 && it <= Int.MAX_VALUE }?.toInt()
+    get(key)
+        ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }
+        ?.asDouble
+        ?.takeIf { it.isFinite() && it >= 0 && it <= Int.MAX_VALUE }
+        ?.toInt()

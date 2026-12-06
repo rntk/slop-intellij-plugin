@@ -34,7 +34,9 @@ internal fun wallLines(patch: String): List<WallLine> {
         val hunk = HUNK.find(line)
         when {
             hunk != null -> {
-                old = hunk.groupValues[1].toInt(); new = hunk.groupValues[2].toInt(); inHunk = true
+                old = hunk.groupValues[1].toInt()
+                new = hunk.groupValues[2].toInt()
+                inHunk = true
                 WallLine(WallLine.Kind.HUNK, text)
             }
             // Text before the first hunk and the loader's bracketed notes are not file lines.
@@ -50,8 +52,10 @@ internal fun wallLines(patch: String): List<WallLine> {
  * Displays at most [maxLines] rows, keeping up to [WALL_MAX_SKIM_LINES] total rows for the skim column while still counting
  * added and removed lines across the whole patch, with an `old → new` title for renames.
  */
-internal fun wallBlock(file: ReviewFile, maxLines: Int = WALL_MAX_LINES): WallBlock =
-    wallBlock(file, maxLines, WALL_MAX_SKIM_LINES)
+internal fun wallBlock(
+    file: ReviewFile,
+    maxLines: Int = WALL_MAX_LINES,
+): WallBlock = wallBlock(file, maxLines, WALL_MAX_SKIM_LINES)
 
 /**
  * Displays at most [maxLines] rows, keeping up to [maxSkimLines] total rows for the skim column while still counting added
@@ -72,11 +76,12 @@ internal fun wallBlock(
     var added = 0
     var removed = 0
     if (patch.isNotEmpty()) {
-        val end = when {
-            patch.endsWith("\r\n") -> patch.length - 2
-            patch.endsWith('\n') -> patch.length - 1
-            else -> patch.length
-        }
+        val end =
+            when {
+                patch.endsWith("\r\n") -> patch.length - 2
+                patch.endsWith('\n') -> patch.length - 1
+                else -> patch.length
+            }
         var start = 0
         while (start <= end) {
             val nl = patch.indexOf('\n', start)
@@ -86,26 +91,44 @@ internal fun wallBlock(
                 val rawLine = patch.substring(start, cleanEnd)
                 val text = if ('\t' in rawLine) rawLine.replace("\t", "    ") else rawLine
                 val hunk = HUNK.find(rawLine)
-                val wallLine = when {
-                    hunk != null -> {
-                        old = hunk.groupValues[1].toInt(); new = hunk.groupValues[2].toInt(); inHunk = true
-                        WallLine(WallLine.Kind.HUNK, text)
+                val wallLine =
+                    when {
+                        hunk != null -> {
+                            old = hunk.groupValues[1].toInt()
+                            new = hunk.groupValues[2].toInt()
+                            inHunk = true
+                            WallLine(WallLine.Kind.HUNK, text)
+                        }
+                        !inHunk || rawLine.startsWith("[") || rawLine.startsWith("\\") -> WallLine(WallLine.Kind.NOTE, text)
+                        rawLine.startsWith("+") -> {
+                            added++
+                            WallLine(WallLine.Kind.ADDED, text, new = new++)
+                        }
+                        rawLine.startsWith("-") -> {
+                            removed++
+                            WallLine(WallLine.Kind.REMOVED, text, old = old++)
+                        }
+                        else -> WallLine(WallLine.Kind.CONTEXT, if (rawLine.isEmpty()) " " else text, old++, new++)
                     }
-                    !inHunk || rawLine.startsWith("[") || rawLine.startsWith("\\") -> WallLine(WallLine.Kind.NOTE, text)
-                    rawLine.startsWith("+") -> { added++; WallLine(WallLine.Kind.ADDED, text, new = new++) }
-                    rawLine.startsWith("-") -> { removed++; WallLine(WallLine.Kind.REMOVED, text, old = old++) }
-                    else -> WallLine(WallLine.Kind.CONTEXT, if (rawLine.isEmpty()) " " else text, old++, new++)
-                }
                 parsed += wallLine
             } else {
                 remainingLines++
                 val len = cleanEnd - start
-                if (len >= 4 && patch[start] == '@' && patch[start + 1] == '@' && patch[start + 2] == ' ' &&
-                    patch[start + 3] == '-' && HUNK.find(patch.subSequence(start, cleanEnd)) != null) {
+                if (len >= 4 &&
+                    patch[start] == '@' &&
+                    patch[start + 1] == '@' &&
+                    patch[start + 2] == ' ' &&
+                    patch[start + 3] == '-' &&
+                    HUNK.find(patch.subSequence(start, cleanEnd)) != null
+                ) {
                     inHunk = true
                 } else if (inHunk && len > 0) {
                     val ch = patch[start]
-                    if (ch == '+') added++ else if (ch == '-') removed++
+                    if (ch == '+') {
+                        added++
+                    } else if (ch == '-') {
+                        removed++
+                    }
                 }
             }
             if (nl < 0 || nl >= end) break
@@ -115,9 +138,12 @@ internal fun wallBlock(
     val title = file.previousPath?.takeIf { it != file.path }?.let { "$it → ${file.path}" } ?: file.path
     val shown = parsed.take(maxLines)
     val totalLines = parsed.size + remainingLines
-    val loadMore: ((Int) -> WallBlock)? = if (remainingLines > 0) {
-        { nextMaxSkim -> wallBlock(file, maxLines, maxOf(parseLimit, nextMaxSkim)) }
-    } else null
+    val loadMore: ((Int) -> WallBlock)? =
+        if (remainingLines > 0) {
+            { nextMaxSkim -> wallBlock(file, maxLines, maxOf(parseLimit, nextMaxSkim)) }
+        } else {
+            null
+        }
     return WallBlock(
         file.path,
         title,
@@ -133,13 +159,18 @@ internal fun wallBlock(
  * Finds the 0-based row index in unified [patch] matching 1-based [targetLine] by tracking hunk coordinates,
  * using [side] when given, otherwise preferring the first new-side match and falling back to the first old-side match.
  */
-internal fun wallPatchTargetRow(patch: String, targetLine: Int, side: SourceSide = SourceSide.CURRENT): Int? {
+internal fun wallPatchTargetRow(
+    patch: String,
+    targetLine: Int,
+    side: SourceSide = SourceSide.CURRENT,
+): Int? {
     if (patch.isEmpty() || targetLine <= 0) return null
-    val end = when {
-        patch.endsWith("\r\n") -> patch.length - 2
-        patch.endsWith('\n') -> patch.length - 1
-        else -> patch.length
-    }
+    val end =
+        when {
+            patch.endsWith("\r\n") -> patch.length - 2
+            patch.endsWith('\n') -> patch.length - 1
+            else -> patch.length
+        }
     var start = 0
     var row = 0
     var old = 0
@@ -151,8 +182,17 @@ internal fun wallPatchTargetRow(patch: String, targetLine: Int, side: SourceSide
         val lineEnd = if (nl < 0 || nl > end) end else nl
         val cleanEnd = if (lineEnd > start && patch[lineEnd - 1] == '\r') lineEnd - 1 else lineEnd
         val len = cleanEnd - start
-        val hunk = if (len >= 4 && patch[start] == '@' && patch[start + 1] == '@' && patch[start + 2] == ' ' &&
-            patch[start + 3] == '-') HUNK.find(patch.subSequence(start, cleanEnd)) else null
+        val hunk =
+            if (len >= 4 &&
+                patch[start] == '@' &&
+                patch[start + 1] == '@' &&
+                patch[start + 2] == ' ' &&
+                patch[start + 3] == '-'
+            ) {
+                HUNK.find(patch.subSequence(start, cleanEnd))
+            } else {
+                null
+            }
         when {
             hunk != null -> {
                 old = hunk.groupValues[1].toInt()

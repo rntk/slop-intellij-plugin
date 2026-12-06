@@ -1,6 +1,6 @@
 package dev.insight.callgraph
 
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /** Hunks from the IDE's line comparison, the way [DiffService] computes them for a modified file. */

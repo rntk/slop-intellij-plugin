@@ -8,9 +8,9 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.ui.ColoredListCellRenderer
-import dev.insight.ui.labelListCellRenderer
 import com.intellij.ui.SimpleTextAttributes
 import com.intellij.ui.awt.RelativePoint
+import dev.insight.ui.labelListCellRenderer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -53,9 +53,10 @@ object SymbolLinkNavigator {
                         when {
                             openFile == null -> picked?.let(open) ?: choose(mention.name, ranked, at(), open)
                             picked != null -> openFile(symbolCandidateFileFor(ranked, picked))
-                            else -> symbolCandidateFiles(ranked).let { files ->
-                                if (files.size == 1) openFile(files.single()) else chooseFile(mention.name, files, at(), openFile)
-                            }
+                            else ->
+                                symbolCandidateFiles(ranked).let { files ->
+                                    if (files.size == 1) openFile(files.single()) else chooseFile(mention.name, files, at(), openFile)
+                                }
                         }
                     }
                 }
@@ -68,8 +69,14 @@ object SymbolLinkNavigator {
     }
 
     /** Lists [candidates] in a popup at [point] and passes the chosen one to [onChosen]. */
-    fun choose(name: String, candidates: List<SymbolCandidate>, point: RelativePoint, onChosen: (SymbolCandidate) -> Unit) {
-        JBPopupFactory.getInstance()
+    fun choose(
+        name: String,
+        candidates: List<SymbolCandidate>,
+        point: RelativePoint,
+        onChosen: (SymbolCandidate) -> Unit,
+    ) {
+        JBPopupFactory
+            .getInstance()
             .createPopupChooserBuilder(candidates)
             .setTitle(symbolCandidatesTitle(name, candidates.size))
             .setRenderer(CandidateRenderer())
@@ -80,8 +87,14 @@ object SymbolLinkNavigator {
     }
 
     /** Lists one entry per file of [files] in a popup at [point] and passes the chosen file to [onChosen]. */
-    fun chooseFile(name: String, files: List<SymbolCandidateFile>, point: RelativePoint, onChosen: (SymbolCandidateFile) -> Unit) {
-        JBPopupFactory.getInstance()
+    fun chooseFile(
+        name: String,
+        files: List<SymbolCandidateFile>,
+        point: RelativePoint,
+        onChosen: (SymbolCandidateFile) -> Unit,
+    ) {
+        JBPopupFactory
+            .getInstance()
             .createPopupChooserBuilder(files)
             .setTitle(symbolCandidateFilesTitle(name, files.size))
             .setRenderer(labelListCellRenderer { file: SymbolCandidateFile -> symbolCandidateFileLabel(file) })
@@ -91,20 +104,35 @@ object SymbolLinkNavigator {
             .show(point)
     }
 
-    fun openDeclaration(project: Project, candidate: SymbolCandidate, scope: CoroutineScope? = null) {
+    fun openDeclaration(
+        project: Project,
+        candidate: SymbolCandidate,
+        scope: CoroutineScope? = null,
+    ) {
         val path = candidate.absolutePath.replace('\\', '/')
         val cached = LocalFileSystem.getInstance().findFileByPath(path)?.takeIf { it.isValid }
         if (cached != null) {
-            OpenFileDescriptor(project, cached, (candidate.line - 1).coerceAtLeast(0), (candidate.column - 1).coerceAtLeast(0)).navigate(true)
+            OpenFileDescriptor(
+                project,
+                cached,
+                (candidate.line - 1).coerceAtLeast(0),
+                (candidate.column - 1).coerceAtLeast(0),
+            ).navigate(true)
             return
         }
         scope?.launch(Dispatchers.EDT) {
             try {
-                val refreshed = withContext(Dispatchers.IO) {
-                    LocalFileSystem.getInstance().refreshAndFindFileByPath(path)
-                }?.takeIf { it.isValid }
+                val refreshed =
+                    withContext(Dispatchers.IO) {
+                        LocalFileSystem.getInstance().refreshAndFindFileByPath(path)
+                    }?.takeIf { it.isValid }
                 if (!project.isDisposed && refreshed != null) {
-                    OpenFileDescriptor(project, refreshed, (candidate.line - 1).coerceAtLeast(0), (candidate.column - 1).coerceAtLeast(0)).navigate(true)
+                    OpenFileDescriptor(
+                        project,
+                        refreshed,
+                        (candidate.line - 1).coerceAtLeast(0),
+                        (candidate.column - 1).coerceAtLeast(0),
+                    ).navigate(true)
                 }
             } catch (e: Throwable) {
                 if (e is CancellationException || e is ControlFlowException) throw e
@@ -114,7 +142,13 @@ object SymbolLinkNavigator {
     }
 
     private class CandidateRenderer : ColoredListCellRenderer<SymbolCandidate>() {
-        override fun customizeCellRenderer(list: JList<out SymbolCandidate>, value: SymbolCandidate, index: Int, selected: Boolean, hasFocus: Boolean) {
+        override fun customizeCellRenderer(
+            list: JList<out SymbolCandidate>,
+            value: SymbolCandidate,
+            index: Int,
+            selected: Boolean,
+            hasFocus: Boolean,
+        ) {
             append(value.name)
             append("  " + symbolCandidateDetail(value), SimpleTextAttributes.GRAYED_ATTRIBUTES)
             append("  " + symbolCandidateLocation(value), SimpleTextAttributes.GRAYED_SMALL_ATTRIBUTES)

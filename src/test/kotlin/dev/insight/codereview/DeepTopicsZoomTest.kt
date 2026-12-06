@@ -41,13 +41,17 @@ class DeepTopicsZoomTest {
 
     @Test
     fun anchoredScrollKeepsThePointUnderTheAnchor() {
-        assertEquals(250 to 650,DeepTopicsZoom.anchoredScroll(100, 300, 50, 50, 1.0, 2.0))
+        assertEquals(250 to 650, DeepTopicsZoom.anchoredScroll(100, 300, 50, 50, 1.0, 2.0))
         assertEquals(0 to 0, DeepTopicsZoom.anchoredScroll(0, 0, 100, 100, 2.0, 1.0))
     }
 
     @Test
     fun keysScrollByStepsAndPagesWithinTheContent() {
-        fun key(k: DeepTopicsKey, x: Int = 50, y: Int = 500) = DeepTopicsZoom.keyScroll(k, x, y, 40, 400, 200, 1000, 2000)
+        fun key(
+            k: DeepTopicsKey,
+            x: Int = 50,
+            y: Int = 500,
+        ) = DeepTopicsZoom.keyScroll(k, x, y, 40, 400, 200, 1000, 2000)
         assertEquals(50 to 460, key(DeepTopicsKey.UP))
         assertEquals(50 to 540, key(DeepTopicsKey.DOWN))
         assertEquals(10 to 500, key(DeepTopicsKey.LEFT))

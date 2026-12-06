@@ -13,24 +13,43 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CanvasLinksTest {
-    private val lines = listOf(
-        "class App {",                       // 10, offsets 0..10
-        "    fun run() {",                   // 11, offsets 12..26
-        "        store.save(load())",        // 12, offsets 28..53
-        "    }",                             // 13
-        "}",                                 // 14
-    )
-    private val rows = listOf(
-        CodeRow(10, 10),
-        BlockRow(11, 13, 11, declared = 1, calls = emptyList()),
-        CodeRow(14, 14),
-    )
+    private val lines =
+        listOf(
+            "class App {", // 10, offsets 0..10
+            "    fun run() {", // 11, offsets 12..26
+            "        store.save(load())", // 12, offsets 28..53
+            "    }", // 13
+            "}", // 14
+        )
+    private val rows =
+        listOf(
+            CodeRow(10, 10),
+            BlockRow(11, 13, 11, declared = 1, calls = emptyList()),
+            CodeRow(14, 14),
+        )
 
     @Test
     fun `whole-row links cover the trimmed headline and placed links their columns`() {
-        val split = listOf(CodeRow(10, 11), BlockRow(12, 12, 12, null, listOf(2, 3, 4), links = listOf(
-            SchematicLink(listOf(2), 14..17), SchematicLink(listOf(3), 19..22), SchematicLink(listOf(5), 8..12, reference = true),
-            SchematicLink(listOf(4), null), SchematicLink(emptyList(), 0..1))), CodeRow(13, 14))
+        val split =
+            listOf(
+                CodeRow(10, 11),
+                BlockRow(
+                    12,
+                    12,
+                    12,
+                    null,
+                    listOf(2, 3, 4),
+                    links =
+                        listOf(
+                            SchematicLink(listOf(2), 14..17),
+                            SchematicLink(listOf(3), 19..22),
+                            SchematicLink(listOf(5), 8..12, reference = true),
+                            SchematicLink(listOf(4), null),
+                            SchematicLink(emptyList(), 0..1),
+                        ),
+                ),
+                CodeRow(13, 14),
+            )
         val text = lines.joinToString("\n")
         val links = canvasLinks(10, lines, split)
         assertEquals(listOf("store", "store.save(load())", "save", "load"), links.map { text.substring(it.range.first, it.range.last + 1) })
@@ -46,15 +65,27 @@ class CanvasLinksTest {
 
     @Test
     fun `mentions link names in folded bodies without doubling placed row links`() {
-        val split = listOf(CodeRow(10, 10), BlockRow(11, 13, 11, declared = 1, calls = emptyList(),
-            links = listOf(SchematicLink(listOf(1), 8..10))), CodeRow(14, 14))
-        val mentions = listOf(
-            SchematicMention(1, line = 11, columns = 8..10, reference = false),
-            SchematicMention(7, line = 12, columns = 8..12),
-            SchematicMention(8, line = 12, columns = 8..12),
-            SchematicMention(2, line = 12, columns = 14..17, reference = false),
-            SchematicMention(9, line = 30, columns = 0..2),
-        )
+        val split =
+            listOf(
+                CodeRow(10, 10),
+                BlockRow(
+                    11,
+                    13,
+                    11,
+                    declared = 1,
+                    calls = emptyList(),
+                    links = listOf(SchematicLink(listOf(1), 8..10)),
+                ),
+                CodeRow(14, 14),
+            )
+        val mentions =
+            listOf(
+                SchematicMention(1, line = 11, columns = 8..10, reference = false),
+                SchematicMention(7, line = 12, columns = 8..12),
+                SchematicMention(8, line = 12, columns = 8..12),
+                SchematicMention(2, line = 12, columns = 14..17, reference = false),
+                SchematicMention(9, line = 30, columns = 0..2),
+            )
         val text = lines.joinToString("\n")
         val links = canvasLinks(10, lines, split, mentions)
         assertEquals(listOf("run", "store", "save"), links.map { text.substring(it.range.first, it.range.last + 1) })
@@ -68,8 +99,16 @@ class CanvasLinksTest {
 
     @Test
     fun `a symbol's own declared name is a definition link`() {
-        val links = canvasLinks(10, lines, rows, listOf(SchematicMention(1, line = 11, columns = 8..10, reference = false, definition = true),
-            SchematicMention(7, line = 12, columns = 8..12)))
+        val links =
+            canvasLinks(
+                10,
+                lines,
+                rows,
+                listOf(
+                    SchematicMention(1, line = 11, columns = 8..10, reference = false, definition = true),
+                    SchematicMention(7, line = 12, columns = 8..12),
+                ),
+            )
         assertTrue(linkAt(links, 12 + 9)!!.definition)
         assertFalse(linkAt(links, 28 + 9)!!.definition)
         assertTrue("Slices keep the flag", linksInSlice(links, 12, 28).any { it.definition })

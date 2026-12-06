@@ -1,10 +1,10 @@
 package dev.insight.llm
 
 import dev.insight.core.ApiRequestLimits
+import dev.insight.core.ApiTrafficLog
 import dev.insight.core.http.JsonPostTransport
 import dev.insight.core.http.RetryPolicy
 import dev.insight.core.http.Transports
-import dev.insight.core.ApiTrafficLog
 import java.net.URI
 import java.net.http.HttpClient
 import java.time.Duration
@@ -47,13 +47,22 @@ internal class LlmHttp(
         require(httpClient.followRedirects() == HttpClient.Redirect.NEVER) { "Transport must disable redirects" }
     }
 
-    private val transport = JsonPostTransport(
-        endpoint, headers, requestTimeout, httpClient, ApiRequestLimits.llm,
-        RetryPolicy(maxRetries, 1000, retryAfterIsMinimum = true), traffic, ::LlmApiException,
-    )
+    private val transport =
+        JsonPostTransport(
+            endpoint,
+            headers,
+            requestTimeout,
+            httpClient,
+            ApiRequestLimits.llm,
+            RetryPolicy(maxRetries, 1000, retryAfterIsMinimum = true),
+            traffic,
+            ::LlmApiException,
+        )
 
-    suspend fun post(body: String, decode: (String) -> Completion): Completion =
-        transport.post(body, decode) { it is LlmProtocolException && it !is LlmTruncatedException }
+    suspend fun post(
+        body: String,
+        decode: (String) -> Completion,
+    ): Completion = transport.post(body, decode) { it is LlmProtocolException && it !is LlmTruncatedException }
 
     companion object {
         private val localHosts = setOf("localhost", "127.0.0.1", "[::1]", "::1")

@@ -12,21 +12,27 @@ internal enum class ChartType {
     LINES,
     TREE,
     CIRCLES,
-    RADAR;
+    RADAR,
+    ;
 
     /** Whether the chart sits under the metric tabs and the search; only the radar has its own controls. */
     val tabbed: Boolean get() = this != RADAR
 
-    fun label(diff: Boolean): String = when (this) {
-        LINES -> if (diff) "Changed lines" else "File metrics"
-        TREE -> "Tree"
-        CIRCLES -> "Circles"
-        RADAR -> "Radar"
-    }
+    fun label(diff: Boolean): String =
+        when (this) {
+            LINES -> if (diff) "Changed lines" else "File metrics"
+            TREE -> "Tree"
+            CIRCLES -> "Circles"
+            RADAR -> "Radar"
+        }
 
     companion object {
         fun labels(diff: Boolean): List<String> = entries.map { it.label(diff) }
-        fun fromLabel(label: String, diff: Boolean): ChartType = entries.firstOrNull { it.label(diff) == label } ?: LINES
+
+        fun fromLabel(
+            label: String,
+            diff: Boolean,
+        ): ChartType = entries.firstOrNull { it.label(diff) == label } ?: LINES
     }
 }
 
@@ -52,13 +58,20 @@ internal class ChartsPresentation(
      * have removed or changed them, so its result and status are dropped. A metric that is no longer offered, such as a
      * lens whose declarations disappeared, falls back to the first metric.
      */
-    fun page(files: List<ReviewSource>, revision: Int): ChartsPage {
+    fun page(
+        files: List<ReviewSource>,
+        revision: Int,
+    ): ChartsPage {
         if (view.searchResult?.let { it.revision != revision } == true) {
             view.searchResult = null
             view.searchStatus = null
         }
-        val base = if (diff) listOf(LineChartMetric.ADDED, LineChartMetric.REMOVED)
-            else listOf(LineChartMetric.LINES, LineChartMetric.SIZE, LineChartMetric.ITEMS) + LineChartMetric.lenses(files)
+        val base =
+            if (diff) {
+                listOf(LineChartMetric.ADDED, LineChartMetric.REMOVED)
+            } else {
+                listOf(LineChartMetric.LINES, LineChartMetric.SIZE, LineChartMetric.ITEMS) + LineChartMetric.lenses(files)
+            }
         val metrics = base + listOfNotNull(LineChartMetric.FOUND.takeIf { searchable && view.searchResult?.files?.isNotEmpty() == true })
         val metric = view.lineMetric?.takeIf { it in metrics } ?: metrics.first()
         return ChartsPage(view.chart, metrics, metric)
@@ -69,12 +82,13 @@ internal class ChartsPresentation(
 
     /** The line hierarchy's open preview while [hierarchy] still has its entry; a preview of a vanished entry is closed. */
     fun preview(hierarchy: ReviewLineChart): LineChartPreview? =
-        view.linesPreview?.takeIf {
-            when (it.kind) {
-                LineChartPreviewKind.CIRCLES, LineChartPreviewKind.RADAR -> hierarchy.entry(it.path) != null
-                else -> hierarchy.hasEntry(it.path)
-            }
-        }.also { view.linesPreview = it }
+        view.linesPreview
+            ?.takeIf {
+                when (it.kind) {
+                    LineChartPreviewKind.CIRCLES, LineChartPreviewKind.RADAR -> hierarchy.entry(it.path) != null
+                    else -> hierarchy.hasEntry(it.path)
+                }
+            }.also { view.linesPreview = it }
 
     /** Opens [selection], or closes it when it is already open. */
     fun togglePreview(selection: LineChartPreview) {
@@ -85,7 +99,13 @@ internal class ChartsPresentation(
      * Records a finished search for [query] that ran against [searchRevision] and named [paths]. When the review moved on
      * to [currentRevision] meanwhile, the result is rejected; a search without matches keeps the previous result.
      */
-    fun searchFinished(query: String, paths: List<String>, files: List<ReviewSource>, searchRevision: Int, currentRevision: Int?) {
+    fun searchFinished(
+        query: String,
+        paths: List<String>,
+        files: List<ReviewSource>,
+        searchRevision: Int,
+        currentRevision: Int?,
+    ) {
         if (searchRevision != currentRevision) {
             view.searchResult = view.searchResult?.takeIf { it.revision == currentRevision }
             view.searchStatus = "The review changed during the search. Send again to search the current files."
@@ -93,8 +113,12 @@ internal class ChartsPresentation(
         }
         val found = matchChartPaths(paths, files)
         if (found.isNotEmpty()) view.searchResult = ChartSearchResult(query, paths, found, searchRevision)
-        view.searchStatus = if (found.isEmpty()) "No matching files for “${query.ellipsized(SEARCH_TAB_CHARS)}”."
-            else "${found.size} ${if (found.size == 1) "file" else "files"} found — see the Search tab."
+        view.searchStatus =
+            if (found.isEmpty()) {
+                "No matching files for “${query.ellipsized(SEARCH_TAB_CHARS)}”."
+            } else {
+                "${found.size} ${if (found.size == 1) "file" else "files"} found — see the Search tab."
+            }
     }
 
     companion object {

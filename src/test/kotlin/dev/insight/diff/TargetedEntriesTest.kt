@@ -1,20 +1,30 @@
 package dev.insight.diff
 
-import dev.insight.review.summarize
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopics
 import dev.insight.review.buildTopicSummaryTree
+import dev.insight.review.summarize
 import dev.insight.review.targetedEntries
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TargetedEntriesTest {
-    private val files = listOf("app/a.kt", "app/b.kt", "docs/c.kt", "docs/d.kt").map {
-        ReviewFile(it, "/repo/$it", null, "modified", "-old\n+new", "1")
-    }
-    private val tree = buildTopicSummaryTree(ReviewTopics(files, files.associate {
-        it.path to if (it.path.startsWith("app/")) "App" else "Docs"
-    }))
+    private val files =
+        listOf("app/a.kt", "app/b.kt", "docs/c.kt", "docs/d.kt").map {
+            ReviewFile(it, "/repo/$it", null, "modified", "-old\n+new", "1")
+        }
+    private val tree =
+        buildTopicSummaryTree(
+            ReviewTopics(
+                files,
+                files.associate {
+                    it.path to if (it.path.startsWith("app/")) "App" else "Docs"
+                },
+            ),
+        )
     private val app = tree.nodes.single { it.identity == "topic:app" }
     private val docs = tree.nodes.single { it.identity == "topic:docs" }
 
@@ -41,8 +51,10 @@ class TargetedEntriesTest {
         assertTrue(targetedEntries(current, partial, setOf(app.id)).isEmpty())
 
         val complete = ReviewSummaries(tree, tree.nodes.associate { it.id to "New ${it.identity}" })
-        val entries = targetedEntries(current, complete, setOf(app.id)).flatMap { it.entries }
-            .associate { it.key to it.value }
+        val entries =
+            targetedEntries(current, complete, setOf(app.id))
+                .flatMap { it.entries }
+                .associate { it.key to it.value }
         assertEquals(setOf(app.id) + app.children.drop(1), entries.keys)
         assertFalse(entries.containsKey(first))
         assertTrue(targetedEntries(current, complete, emptySet()).isEmpty())

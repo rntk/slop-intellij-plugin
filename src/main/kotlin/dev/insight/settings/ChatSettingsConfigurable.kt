@@ -20,18 +20,21 @@ import com.intellij.ui.dsl.builder.panel
 import com.intellij.util.ui.DialogUtil
 import dev.insight.InsightBundle
 import dev.insight.decisions.DEFAULT_DECISIONS_URL
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import javax.swing.AbstractButton
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPasswordField
 import javax.swing.JTextField
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 private val LOG = logger<ChatSettingsConfigurable>()
 
-internal fun settingsMnemonicLabel(text: String, field: JComponent? = null): JLabel {
+internal fun settingsMnemonicLabel(
+    text: String,
+    field: JComponent? = null,
+): JLabel {
     val label = TextWithMnemonic.parse(text)
     return JLabel(label.text).apply {
         displayedMnemonic = label.mnemonicCode
@@ -50,6 +53,7 @@ class ChatSettingsConfigurable internal constructor(
     constructor() : this(::withCredentialProgress)
 
     private val settings = ChatSettings.getInstance()
+
     /** API keys as stored, by password-safe entry. */
     private val storedApiKeys = mutableMapOf<String, String>()
     private var storedDecisionsApiKey = ""
@@ -62,6 +66,7 @@ class ChatSettingsConfigurable internal constructor(
     private var decisionsLimitField: JTextField? = null
     private var decisionsContextField: JTextField? = null
     private var decisionsUrlField: JTextField? = null
+
     /** The models being edited; null before the panel exists or when keys could not be loaded. */
     internal var modelEditor: ModelListEditor? = null
         private set
@@ -89,13 +94,14 @@ class ChatSettingsConfigurable internal constructor(
         } catch (failure: Exception) {
             storedApiKeys.clear()
             storedDecisionsApiKey = ""
-            val message = if (failure is ProcessCanceledException || failure is CancellationException) {
-                LOG.info("API key loading was cancelled", failure)
-                InsightBundle.message("settings.keys.load.cancelled")
-            } else {
-                LOG.warn("Could not load API keys", failure)
-                InsightBundle.message("settings.keys.load.failed")
-            }
+            val message =
+                if (failure is ProcessCanceledException || failure is CancellationException) {
+                    LOG.info("API key loading was cancelled", failure)
+                    InsightBundle.message("settings.keys.load.cancelled")
+                } else {
+                    LOG.warn("Could not load API keys", failure)
+                    InsightBundle.message("settings.keys.load.failed")
+                }
             credentialLoadError = message
             return panel { row { label(message) } }
         }
@@ -105,18 +111,20 @@ class ChatSettingsConfigurable internal constructor(
         return panel {
             group(InsightBundle.message("settings.group.concurrency")) {
                 row(settingsMnemonicLabel(InsightBundle.message("settings.concurrency.llm"))) {
-                    llmLimitField = intTextField(1..Int.MAX_VALUE)
-                        .bindIntText({ state.maxConcurrentLlmRequests }, { state.maxConcurrentLlmRequests = it })
-                        .comment(InsightBundle.message("settings.concurrency.llm.comment"))
-                        .validationOnApply { concurrencyLimitError(it.text)?.let { message -> error(message) } }
-                        .component
+                    llmLimitField =
+                        intTextField(1..Int.MAX_VALUE)
+                            .bindIntText({ state.maxConcurrentLlmRequests }, { state.maxConcurrentLlmRequests = it })
+                            .comment(InsightBundle.message("settings.concurrency.llm.comment"))
+                            .validationOnApply { concurrencyLimitError(it.text)?.let { message -> error(message) } }
+                            .component
                 }
                 row(settingsMnemonicLabel(InsightBundle.message("settings.concurrency.decisions"))) {
-                    decisionsLimitField = intTextField(1..Int.MAX_VALUE)
-                        .bindIntText({ state.maxConcurrentDecisionRequests }, { state.maxConcurrentDecisionRequests = it })
-                        .comment(InsightBundle.message("settings.concurrency.decisions.comment"))
-                        .validationOnApply { concurrencyLimitError(it.text)?.let { message -> error(message) } }
-                        .component
+                    decisionsLimitField =
+                        intTextField(1..Int.MAX_VALUE)
+                            .bindIntText({ state.maxConcurrentDecisionRequests }, { state.maxConcurrentDecisionRequests = it })
+                            .comment(InsightBundle.message("settings.concurrency.decisions.comment"))
+                            .validationOnApply { concurrencyLimitError(it.text)?.let { message -> error(message) } }
+                            .component
                 }
             }
             row {
@@ -127,31 +135,35 @@ class ChatSettingsConfigurable internal constructor(
             }
             group(InsightBundle.message("settings.group.decisions")) {
                 row(settingsMnemonicLabel(InsightBundle.message("settings.decisions.context.window"))) {
-                    decisionsContextField = intTextField(0..Int.MAX_VALUE)
-                        .bindIntText({ state.decisionsContextWindowTokens }, { state.decisionsContextWindowTokens = it })
-                        .validationOnApply { decisionsContextError(it.text)?.let { message -> error(message) } }
-                        .comment(InsightBundle.message("settings.decisions.context.comment"))
-                        .component
+                    decisionsContextField =
+                        intTextField(0..Int.MAX_VALUE)
+                            .bindIntText({ state.decisionsContextWindowTokens }, { state.decisionsContextWindowTokens = it })
+                            .validationOnApply { decisionsContextError(it.text)?.let { message -> error(message) } }
+                            .comment(InsightBundle.message("settings.decisions.context.comment"))
+                            .component
                 }
                 row(settingsMnemonicLabel(InsightBundle.message("settings.decisions.server.url"))) {
-                    decisionsUrlField = textField()
-                        .bindText({ state.decisionsUrl.orEmpty() }, { state.decisionsUrl = it.trim() })
-                        .columns(COLUMNS_LARGE)
-                        .comment(InsightBundle.message("settings.decisions.url.comment", DEFAULT_DECISIONS_URL))
-                        .validationOnApply { field ->
-                            decisionsPairError(field.text, decisionsApiKeyField?.let { String(it.password) }.orEmpty())?.let { error(it) }
-                        }
-                        .component
+                    decisionsUrlField =
+                        textField()
+                            .bindText({ state.decisionsUrl.orEmpty() }, { state.decisionsUrl = it.trim() })
+                            .columns(COLUMNS_LARGE)
+                            .comment(InsightBundle.message("settings.decisions.url.comment", DEFAULT_DECISIONS_URL))
+                            .validationOnApply { field ->
+                                decisionsPairError(
+                                    field.text,
+                                    decisionsApiKeyField?.let { String(it.password) }.orEmpty(),
+                                )?.let { error(it) }
+                            }.component
                 }
                 row(settingsMnemonicLabel(InsightBundle.message("settings.decisions.api.key"))) {
-                    decisionsApiKeyField = passwordField()
-                        .bindText({ decisionsApiKey }, { decisionsApiKey = it })
-                        .columns(COLUMNS_LARGE)
-                        .comment(InsightBundle.message("settings.decisions.api.key.comment"))
-                        .validationOnApply { field ->
-                            decisionsPairError(decisionsUrlField?.text.orEmpty(), String(field.password))?.let { error(it) }
-                        }
-                        .component
+                    decisionsApiKeyField =
+                        passwordField()
+                            .bindText({ decisionsApiKey }, { decisionsApiKey = it })
+                            .columns(COLUMNS_LARGE)
+                            .comment(InsightBundle.message("settings.decisions.api.key.comment"))
+                            .validationOnApply { field ->
+                                decisionsPairError(decisionsUrlField?.text.orEmpty(), String(field.password))?.let { error(it) }
+                            }.component
                 }
             }
             group(InsightBundle.message("settings.group.models")) {
@@ -167,18 +179,30 @@ class ChatSettingsConfigurable internal constructor(
     }
 
     /** The stored models as form values, with their stored keys. */
-    private fun storedModels(): List<ModelDraft> = settings.state.models.map { model ->
-        ModelDraft(
-            id = model.id.orEmpty(), name = model.name.orEmpty(), provider = model.provider, serverUrl = model.serverUrl.orEmpty(),
-            model = model.model.orEmpty(), apiKey = storedApiKeys[model.credentialName].orEmpty(),
-            contextWindowTokens = model.contextWindowTokens.toString(), maxOutputTokens = model.maxOutputTokens.toString(),
-            requestTimeoutSeconds = model.requestTimeoutSeconds.toString(), maxRetries = model.maxRetries.toString(),
-            cachePrompt = model.cachePrompt, serviceTier = model.serviceTier.orEmpty(), promptCacheKey = model.promptCacheKey.orEmpty(),
-            credential = model.credential.orEmpty(),
-        )
-    }
+    private fun storedModels(): List<ModelDraft> =
+        settings.state.models.map { model ->
+            ModelDraft(
+                id = model.id.orEmpty(),
+                name = model.name.orEmpty(),
+                provider = model.provider,
+                serverUrl = model.serverUrl.orEmpty(),
+                model = model.model.orEmpty(),
+                apiKey = storedApiKeys[model.credentialName].orEmpty(),
+                contextWindowTokens = model.contextWindowTokens.toString(),
+                maxOutputTokens = model.maxOutputTokens.toString(),
+                requestTimeoutSeconds = model.requestTimeoutSeconds.toString(),
+                maxRetries = model.maxRetries.toString(),
+                cachePrompt = model.cachePrompt,
+                serviceTier = model.serviceTier.orEmpty(),
+                promptCacheKey = model.promptCacheKey.orEmpty(),
+                credential = model.credential.orEmpty(),
+            )
+        }
 
-    private fun storedDefaultId(): String = settings.state.defaultModel?.id.orEmpty()
+    private fun storedDefaultId(): String =
+        settings.state.defaultModel
+            ?.id
+            .orEmpty()
 
     private fun modelsModified(): Boolean {
         val editor = modelEditor ?: return false
@@ -193,15 +217,16 @@ class ChatSettingsConfigurable internal constructor(
     }
 
     /** The values currently in the form, not yet committed to state or the password safe. */
-    private fun assembleDraft(): ChatSettingsDraft = ChatSettingsDraft(
-        maxConcurrentLlmRequests = llmLimitField?.text.orEmpty(),
-        maxConcurrentDecisionRequests = decisionsLimitField?.text.orEmpty(),
-        decisionsContextWindowTokens = decisionsContextField?.text.orEmpty(),
-        decisionsUrl = decisionsUrlField?.text.orEmpty(),
-        decisionsApiKey = decisionsApiKeyField?.let { String(it.password) } ?: decisionsApiKey,
-        defaultModelId = modelEditor?.defaultModelId ?: storedDefaultId(),
-        models = modelEditor?.models?.items ?: storedModels(),
-    )
+    private fun assembleDraft(): ChatSettingsDraft =
+        ChatSettingsDraft(
+            maxConcurrentLlmRequests = llmLimitField?.text.orEmpty(),
+            maxConcurrentDecisionRequests = decisionsLimitField?.text.orEmpty(),
+            decisionsContextWindowTokens = decisionsContextField?.text.orEmpty(),
+            decisionsUrl = decisionsUrlField?.text.orEmpty(),
+            decisionsApiKey = decisionsApiKeyField?.let { String(it.password) } ?: decisionsApiKey,
+            defaultModelId = modelEditor?.defaultModelId ?: storedDefaultId(),
+            models = modelEditor?.models?.items ?: storedModels(),
+        )
 
     override fun apply() {
         credentialLoadError?.let { throw ConfigurationException(it) }
@@ -212,8 +237,9 @@ class ChatSettingsConfigurable internal constructor(
         if (problems.isNotEmpty()) throw ConfigurationException(problems.joinToString("; "))
         val keys = draft.models.associate { credentialName(it) to it.apiKey.trim() }
         // Keys of removed models are deleted unless a remaining model shares the entry.
-        val keysToSave = storedApiKeys.keys.filter { it !in keys }.associateWith { "" } +
-            keys.filter { (credential, key) -> key != storedApiKeys[credential].orEmpty() }
+        val keysToSave =
+            storedApiKeys.keys.filter { it !in keys }.associateWith { "" } +
+                keys.filter { (credential, key) -> key != storedApiKeys[credential].orEmpty() }
         val decisionsKey = decisionsApiKeyField?.let { String(it.password).trim() } ?: decisionsApiKey.trim()
         val saveDecisionsKey = decisionsKey != storedDecisionsApiKey
         val savedKeys = mutableMapOf<String, String>()
@@ -238,7 +264,9 @@ class ChatSettingsConfigurable internal constructor(
             decisionsApiKey = storedDecisionsApiKey
             if (failure is ProcessCanceledException) throw failure
             if (failure is CancellationException) throw failure
-            throw ConfigurationException(InsightBundle.message("settings.keys.save.failed", failure.message ?: failure.javaClass.simpleName))
+            throw ConfigurationException(
+                InsightBundle.message("settings.keys.save.failed", failure.message ?: failure.javaClass.simpleName),
+            )
         }
         recordSaved(savedKeys)
         if (savedDecisionsKey) storedDecisionsApiKey = decisionsKey
@@ -252,9 +280,10 @@ class ChatSettingsConfigurable internal constructor(
         settings.updateRequestLimits()
     }
 
-    private fun recordSaved(saved: Map<String, String>) = saved.forEach { (credential, key) ->
-        if (key.isEmpty()) storedApiKeys.remove(credential) else storedApiKeys[credential] = key
-    }
+    private fun recordSaved(saved: Map<String, String>) =
+        saved.forEach { (credential, key) ->
+            if (key.isEmpty()) storedApiKeys.remove(credential) else storedApiKeys[credential] = key
+        }
 
     // Don't keep plaintext keys around after the dialog closes.
     override fun disposeUIResources() {
@@ -267,28 +296,35 @@ class ChatSettingsConfigurable internal constructor(
     }
 }
 
-private fun credentialName(draft: ModelDraft): String = ChatSettings.ModelState().apply {
-    id = draft.id
-    credential = draft.credential
-}.credentialName
+private fun credentialName(draft: ModelDraft): String =
+    ChatSettings
+        .ModelState()
+        .apply {
+            id = draft.id
+            credential = draft.credential
+        }.credentialName
 
-private fun ModelDraft.toState() = ChatSettings.ModelState().also { model ->
-    model.id = id
-    model.name = name.trim()
-    model.provider = provider
-    model.credential = credential
-    model.serverUrl = serverUrl.trim()
-    model.model = this.model.trim()
-    model.contextWindowTokens = contextWindowTokens.trim().toInt()
-    model.maxOutputTokens = maxOutputTokens.trim().toInt()
-    model.requestTimeoutSeconds = requestTimeoutSeconds.trim().toInt()
-    model.maxRetries = maxRetries.trim().toInt()
-    model.cachePrompt = cachePrompt
-    model.serviceTier = serviceTier
-    model.promptCacheKey = promptCacheKey.trim()
-}
+private fun ModelDraft.toState() =
+    ChatSettings.ModelState().also { model ->
+        model.id = id
+        model.name = name.trim()
+        model.provider = provider
+        model.credential = credential
+        model.serverUrl = serverUrl.trim()
+        model.model = this.model.trim()
+        model.contextWindowTokens = contextWindowTokens.trim().toInt()
+        model.maxOutputTokens = maxOutputTokens.trim().toInt()
+        model.requestTimeoutSeconds = requestTimeoutSeconds.trim().toInt()
+        model.maxRetries = maxRetries.trim().toInt()
+        model.cachePrompt = cachePrompt
+        model.serviceTier = serviceTier
+        model.promptCacheKey = promptCacheKey.trim()
+    }
 
-internal fun withCredentialProgress(title: String, operation: () -> Unit) {
+internal fun withCredentialProgress(
+    title: String,
+    operation: () -> Unit,
+) {
     runWithModalProgressBlocking(ModalTaskOwner.guess(), title, TaskCancellation.cancellable()) {
         withContext(Dispatchers.IO) { operation() }
     }

@@ -6,6 +6,6 @@ Readers can adjust the visible depth, filter to **Show only unviewed** entries, 
 
 Entry points for further exploration:
 
-- [HierarchyColumns.kt](../src/main/kotlin/dev/insight/review/ui/HierarchyColumns.kt) — shared hierarchy presentation
+- [HierarchyColumnsPanel.kt](../src/main/kotlin/dev/insight/review/ui/HierarchyColumnsPanel.kt) — shared hierarchy presentation
 - [ChangeSummaryHierarchyView.kt](../src/main/kotlin/dev/insight/review/ui/ChangeSummaryHierarchyView.kt) — folder and file summary hierarchy
-- [ChangeTopicHierarchyView.kt](../src/main/kotlin/dev/insight/review/ui/ChangeTopicHierarchyView.kt) — topic and change-group hierarchy
+- [ChangeTopicHierarchyPanel.kt](../src/main/kotlin/dev/insight/review/ui/ChangeTopicHierarchyPanel.kt) — topic and change-group hierarchy

@@ -9,35 +9,38 @@ import org.junit.Test
 class WallModelTest {
     private val metrics = WallMetrics(charWidth = 8, lineHeight = 16, headerHeight = 24, padding = 4, gap = 20)
 
-    private fun block(vararg rows: String, hidden: Int = 0) =
-        WallBlock("a", "a", "", rows.map { WallLine(WallLine.Kind.CONTEXT, it) }, hidden)
+    private fun block(
+        vararg rows: String,
+        hidden: Int = 0,
+    ) = WallBlock("a", "a", "", rows.map { WallLine(WallLine.Kind.CONTEXT, it) }, hidden)
 
     @Test
     fun skimBlockShowsTheKeptCutRowsAndNotesOnlyTheRest() {
         var extraLoaded = false
-        val kept = WallBlock(
-            "a",
-            "a",
-            "",
-            listOf(WallLine(WallLine.Kind.CONTEXT, " a")),
-            3,
-            listOf(WallLine(WallLine.Kind.ADDED, "+b")),
-            loadMore = { limit ->
-                extraLoaded = true
-                WallBlock(
-                    "a",
-                    "a",
-                    "",
-                    listOf(WallLine(WallLine.Kind.CONTEXT, " a")),
-                    3,
-                    listOf(
-                        WallLine(WallLine.Kind.ADDED, "+b"),
-                        WallLine(WallLine.Kind.ADDED, "+c"),
-                        WallLine(WallLine.Kind.ADDED, "+d"),
-                    ).take(limit - 1),
-                )
-            },
-        )
+        val kept =
+            WallBlock(
+                "a",
+                "a",
+                "",
+                listOf(WallLine(WallLine.Kind.CONTEXT, " a")),
+                3,
+                listOf(WallLine(WallLine.Kind.ADDED, "+b")),
+                loadMore = { limit ->
+                    extraLoaded = true
+                    WallBlock(
+                        "a",
+                        "a",
+                        "",
+                        listOf(WallLine(WallLine.Kind.CONTEXT, " a")),
+                        3,
+                        listOf(
+                            WallLine(WallLine.Kind.ADDED, "+b"),
+                            WallLine(WallLine.Kind.ADDED, "+c"),
+                            WallLine(WallLine.Kind.ADDED, "+d"),
+                        ).take(limit - 1),
+                    )
+                },
+            )
         val skim = wallSkimBlock(kept)
         assertEquals(listOf(" a", "+b"), skim.lines.map { it.text })
         assertEquals(2, skim.hiddenLines)
@@ -95,8 +98,14 @@ class WallModelTest {
     @Test
     fun sourceLinesAreNumberedWithTabsExpanded() {
         val lines = wallSourceLines("fun a() {\n\treturn 1\n}\n", firstLine = 9)
-        assertEquals(listOf(WallLine(WallLine.Kind.SOURCE, "fun a() {", new = 9), WallLine(WallLine.Kind.SOURCE, "    return 1", new = 10),
-            WallLine(WallLine.Kind.SOURCE, "}", new = 11)), lines)
+        assertEquals(
+            listOf(
+                WallLine(WallLine.Kind.SOURCE, "fun a() {", new = 9),
+                WallLine(WallLine.Kind.SOURCE, "    return 1", new = 10),
+                WallLine(WallLine.Kind.SOURCE, "}", new = 11),
+            ),
+            lines,
+        )
         assertEquals(2, wallSourceLines("a\r\nb\r\nc", maxLines = 2).size)
         assertTrue(wallSourceLines("").isEmpty())
     }
@@ -130,8 +139,15 @@ class WallModelTest {
     @Test
     fun layoutFillsTheShortestColumnInOrder() {
         val rects = wallLayout(listOf(100, 30, 30, 30), width = 200, columns = 2, gap = 10)
-        assertEquals(listOf(WallRect(10, 10, 200, 100), WallRect(220, 10, 200, 30), WallRect(220, 50, 200, 30),
-            WallRect(220, 90, 200, 30)), rects)
+        assertEquals(
+            listOf(
+                WallRect(10, 10, 200, 100),
+                WallRect(220, 10, 200, 30),
+                WallRect(220, 50, 200, 30),
+                WallRect(220, 90, 200, 30),
+            ),
+            rects,
+        )
         assertEquals(WallRect(0, 0, 430, 130), wallExtent(rects, 10))
     }
 
@@ -311,13 +327,14 @@ class WallModelTest {
         val all = (0 until 8).map { "f$it.kt" }.toSet()
         assertEquals(all, selectActiveSummaryPaths(all, emptyMap(), null, "f0.kt", limit = 8))
 
-        val rects = mapOf(
-            "f0.kt" to WallRect(5000, 0, 200, 200),
-            "f1.kt" to WallRect(10, 10, 200, 200),
-            "f2.kt" to WallRect(250, 10, 200, 200),
-            "f3.kt" to WallRect(1200, 0, 200, 200),
-            "f4.kt" to WallRect(3000, 0, 200, 200),
-        )
+        val rects =
+            mapOf(
+                "f0.kt" to WallRect(5000, 0, 200, 200),
+                "f1.kt" to WallRect(10, 10, 200, 200),
+                "f2.kt" to WallRect(250, 10, 200, 200),
+                "f3.kt" to WallRect(1200, 0, 200, 200),
+                "f4.kt" to WallRect(3000, 0, 200, 200),
+            )
         val viewport = WallRect(0, 0, 500, 500)
         val selected = selectActiveSummaryPaths(rects.keys, rects, viewport, activePath = "f0.kt", limit = 3)
         assertEquals(setOf("f0.kt", "f1.kt", "f2.kt"), selected)
@@ -340,4 +357,3 @@ class WallModelTest {
         assertEquals(15, capped.last().new)
     }
 }
-

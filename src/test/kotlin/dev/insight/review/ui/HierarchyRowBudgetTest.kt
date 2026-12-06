@@ -5,12 +5,17 @@ import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopics
 import dev.insight.review.buildSummaryTree
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** A huge scope places a bounded number of cards and offers to show more, a page at a time. */
 class HierarchyRowBudgetTest {
-    private data class Source(override val path: String, override val facts: List<String> = emptyList()) : ReviewSource {
+    private data class Source(
+        override val path: String,
+        override val facts: List<String> = emptyList(),
+    ) : ReviewSource {
         override val absolutePath: String get() = "/repo/$path"
         override val fingerprint: String get() = "1"
         override val text: String get() = "val answer = 42\n"
@@ -20,28 +25,42 @@ class HierarchyRowBudgetTest {
     private val files = List(2 * page + 300) { Source("pkg/f${it.toString().padStart(5, '0')}.kt") }
     private var refreshes = 0
 
-    private fun cards(panel: HierarchyColumnsPanel) = panel.components.count {
-        val name = it.name.orEmpty()
-        name.startsWith("node:") || name.startsWith("file:") || name.startsWith("topic:")
-    }
+    private fun cards(panel: HierarchyColumnsPanel) =
+        panel.components.count {
+            val name = it.name.orEmpty()
+            name.startsWith("node:") || name.startsWith("file:") || name.startsWith("topic:")
+        }
 
     private fun links(panel: HierarchyColumnsPanel) = panel.components.filter { it.name?.startsWith("more:") == true }
 
-    private fun summaryPanel(state: ChangeSummariesViewState, scope: List<Source> = files): ChangeSummaryHierarchyPanel {
+    private fun summaryPanel(
+        state: ChangeSummariesViewState,
+        scope: List<Source> = files,
+    ): ChangeSummaryHierarchyPanel {
         val tree = buildSummaryTree(scope, maxChildren = scope.size + 1)
         state.update(tree)
-        return ChangeSummaryHierarchyPanel(SummariesCard(ReviewSummaries(tree), false, true), state, 1200, 1.0,
-            ChangeSummaryActions({}, {}, {}, {}, refresh = { refreshes++ }))
+        return ChangeSummaryHierarchyPanel(
+            SummariesCard(ReviewSummaries(tree), false, true),
+            state,
+            1200,
+            1.0,
+            ChangeSummaryActions({}, {}, {}, {}, refresh = { refreshes++ }),
+        )
     }
 
-    private fun topicCard(scope: List<Source>, label: (Int) -> String): TopicsCard {
+    private fun topicCard(
+        scope: List<Source>,
+        label: (Int) -> String,
+    ): TopicsCard {
         var topics = ReviewTopics(scope)
         scope.forEachIndexed { index, file -> topics = topics.assign(file.path, label(index)) }
         return TopicsCard(topics, ReviewSummaries(buildSummaryTree(scope, maxChildren = scope.size + 1)), canRun = true)
     }
 
-    private fun topicPanel(state: ChangeTopicsViewState, card: TopicsCard) =
-        ChangeTopicHierarchyPanel(card, state, 1200, 1.0, ChangeTopicActions({}, {}, refresh = { refreshes++ }))
+    private fun topicPanel(
+        state: ChangeTopicsViewState,
+        card: TopicsCard,
+    ) = ChangeTopicHierarchyPanel(card, state, 1200, 1.0, ChangeTopicActions({}, {}, refresh = { refreshes++ }))
 
     @Test
     fun testSummaryHierarchyShowMoreRefreshesThePanelWithMoreCards() {

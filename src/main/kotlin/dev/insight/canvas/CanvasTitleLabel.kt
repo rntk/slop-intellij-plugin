@@ -1,7 +1,7 @@
 package dev.insight.canvas
 
-import com.intellij.util.ui.JBUI
 import com.intellij.ide.ui.UISettings
+import com.intellij.util.ui.JBUI
 import java.awt.Font
 import java.awt.Graphics
 import java.awt.Graphics2D
@@ -15,7 +15,10 @@ import javax.swing.SwingUtilities
  * below a readable size. When that is wider than the card, the title shrinks back toward the zoomed size to fit, and
  * only then ends with "…"; the tooltip keeps the whole name.
  */
-internal class CanvasTitleLabel(text: String, icon: Icon?) : JLabel(text, icon, LEFT) {
+internal class CanvasTitleLabel(
+    text: String,
+    icon: Icon?,
+) : JLabel(text, icon, LEFT) {
     /** The size the zoom asked for, which the title may shrink to when the readable size does not fit. */
     private var zoomedSize = 0f
 
@@ -44,8 +47,21 @@ internal class CanvasTitleLabel(text: String, icon: Icon?) : JLabel(text, icon, 
             val inner = Rectangle(insets.left, insets.top, width - insets.left - insets.right, height - insets.top - insets.bottom)
             val iconBounds = Rectangle()
             val textBounds = Rectangle()
-            val shown = SwingUtilities.layoutCompoundLabel(this, metrics, text, icon, verticalAlignment, horizontalAlignment,
-                verticalTextPosition, horizontalTextPosition, inner, iconBounds, textBounds, iconTextGap)
+            val shown =
+                SwingUtilities.layoutCompoundLabel(
+                    this,
+                    metrics,
+                    text,
+                    icon,
+                    verticalAlignment,
+                    horizontalAlignment,
+                    verticalTextPosition,
+                    horizontalTextPosition,
+                    inner,
+                    iconBounds,
+                    textBounds,
+                    iconTextGap,
+                )
             icon?.paintIcon(this, g2, iconBounds.x, iconBounds.y)
             g2.color = foreground
             g2.drawString(shown, textBounds.x, textBounds.y + metrics.ascent)

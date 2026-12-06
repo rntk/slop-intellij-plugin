@@ -5,8 +5,16 @@ import com.intellij.openapi.project.Project
 import dev.insight.graph.SymbolKind
 
 /** What a semantic metric measures; [group] orders the rows of the metrics table. */
-internal enum class MetricGroup(val label: String) {
-    STRUCTURE("Structure"), CONTROL_FLOW("Control flow"), COMPLEXITY("Complexity"), DATA("Data"), HYGIENE("Hygiene"), DEPENDENCIES("Dependencies"), API("API surface")
+internal enum class MetricGroup(
+    val label: String,
+) {
+    STRUCTURE("Structure"),
+    CONTROL_FLOW("Control flow"),
+    COMPLEXITY("Complexity"),
+    DATA("Data"),
+    HYGIENE("Hygiene"),
+    DEPENDENCIES("Dependencies"),
+    API("API surface"),
 }
 
 /**
@@ -32,6 +40,7 @@ internal enum class Metric(
     STATEMENTS(MetricGroup.STRUCTURE, "statements", "Statements and expressions at statement level"),
     CODE_LINES(MetricGroup.STRUCTURE, "code lines", "Lines with code, excluding blank and comment-only lines"),
     COMMENT_LINES(MetricGroup.STRUCTURE, "comment lines", "Lines with comments"),
+
     // Control flow
     BRANCHES(MetricGroup.CONTROL_FLOW, "if", "if / else if branches, ternaries and elvis operators", construct = true),
     CASES(MetricGroup.CONTROL_FLOW, "case", "when / switch / match cases", construct = true),
@@ -41,12 +50,14 @@ internal enum class Metric(
     RETURNS(MetricGroup.CONTROL_FLOW, "return", "return statements", construct = true),
     JUMPS(MetricGroup.CONTROL_FLOW, "break/continue", "break and continue", construct = true),
     LOGICAL_OPERATORS(MetricGroup.CONTROL_FLOW, "&& ||", "Short-circuit logical operators", construct = true),
+
     // Complexity
     CYCLOMATIC(MetricGroup.COMPLEXITY, "cyclomatic complexity", "McCabe: 1 + decisions + logical operators, per function"),
     COGNITIVE(MetricGroup.COMPLEXITY, "cognitive complexity", "Sonar-style: decisions weighted by nesting, per function"),
     MAX_NESTING(MetricGroup.COMPLEXITY, "max nesting", "Deepest nesting of control structures", summed = false),
     MAX_PARAMETERS(MetricGroup.COMPLEXITY, "max parameters", "Most parameters of one function", summed = false),
     MAX_FUNCTION_LINES(MetricGroup.COMPLEXITY, "longest function", "Lines of the longest function", summed = false),
+
     // Data
     MUTABLE_VARIABLES(MetricGroup.DATA, "var", "Mutable local variables (var, let, plain assignment declarations)", construct = true),
     IMMUTABLE_VARIABLES(MetricGroup.DATA, "val", "Immutable local variables (val, final, const)", construct = true),
@@ -54,15 +65,23 @@ internal enum class Metric(
     NUMBER_LITERALS(MetricGroup.DATA, "number literals", "Numeric literals other than 0 and 1", construct = true),
     STRING_LITERALS(MetricGroup.DATA, "string literals", "String literals", construct = true),
     NULL_ASSERTIONS(MetricGroup.DATA, "!!", "Non-null assertions and unsafe casts", construct = true),
+
     // Hygiene
     TODOS(MetricGroup.HYGIENE, "TODO", "TODO / FIXME / HACK comments", construct = true),
     SUPPRESSIONS(MetricGroup.HYGIENE, "suppressions", "@Suppress, @SuppressWarnings, noinspection, noqa, eslint-disable", construct = true),
     DOCUMENTED(MetricGroup.HYGIENE, "documented declarations", "Declarations with a doc comment"),
+
     // Dependencies (resolved)
     IMPORTS(MetricGroup.DEPENDENCIES, "imports", "Import statements"),
     FAN_OUT(MetricGroup.DEPENDENCIES, "fan-out", "Distinct functions called, summed over functions", approximate = true),
     EXTERNAL_CALLS(MetricGroup.DEPENDENCIES, "external calls", "Calls resolving outside the project (libraries, SDK)", approximate = true),
-    PACKAGES_USED(MetricGroup.DEPENDENCIES, "packages used", "Distinct packages or directories of resolved call targets", approximate = true),
+    PACKAGES_USED(
+        MetricGroup.DEPENDENCIES,
+        "packages used",
+        "Distinct packages or directories of resolved call targets",
+        approximate = true,
+    ),
+
     // API surface
     PUBLIC_DECLARATIONS(MetricGroup.API, "public declarations", "Declarations visible outside their file or module"),
     OVERRIDES(MetricGroup.API, "overrides", "Functions overriding or implementing a super declaration", approximate = true),
@@ -84,7 +103,11 @@ internal data class DeclarationMetrics(
     val before: MetricVector?,
     val after: MetricVector?,
 ) {
-    fun value(metric: Metric, side: Boolean): Int? = (if (side) after else before)?.let { it[metric] ?: 0 }
+    fun value(
+        metric: Metric,
+        side: Boolean,
+    ): Int? = (if (side) after else before)?.let { it[metric] ?: 0 }
+
     fun delta(metric: Metric): Int = (after?.get(metric) ?: 0) - (before?.get(metric) ?: 0)
 }
 
@@ -101,19 +124,26 @@ internal data class FileMetrics(
 }
 
 /** Semantic metrics of a review snapshot, counted by code from both sides of every file. */
-internal data class SemanticChanges(val files: List<FileMetrics>) {
+internal data class SemanticChanges(
+    val files: List<FileMetrics>,
+) {
     val before: MetricVector by lazy { total { it.before } }
     val after: MetricVector by lazy { total { it.after } }
+
     fun delta(metric: Metric): Int = (after[metric] ?: 0) - (before[metric] ?: 0)
+
     /** Declarations of every file with metrics on at least one side. */
     val declarations: List<DeclarationMetrics> get() = files.flatMap { it.declarations }
+
     /** Files whose value of [metric] differs between the sides. */
     fun filesChanging(metric: Metric): List<FileMetrics> = files.filter { it.skipped == null && it.delta(metric) != 0 }
 
     private fun total(side: (FileMetrics) -> MetricVector?): MetricVector {
         val result = linkedMapOf<Metric, Int>()
-        for (file in files) for ((metric, value) in side(file).orEmpty()) {
-            result[metric] = if (metric.summed) (result[metric] ?: 0) + value else maxOf(result[metric] ?: 0, value)
+        for (file in files) {
+            for ((metric, value) in side(file).orEmpty()) {
+                result[metric] = if (metric.summed) (result[metric] ?: 0) + value else maxOf(result[metric] ?: 0, value)
+            }
         }
         return result
     }
@@ -123,10 +153,16 @@ internal data class SemanticChanges(val files: List<FileMetrics>) {
  * Parses both sides of every file and counts [Metric]s per file and per declaration.
  * Runs in a background read action; checks for cancellation.
  */
-internal fun semanticChanges(project: Project, files: List<ReviewFile>): SemanticChanges = SemanticMetrics(project).changes(files)
+internal fun semanticChanges(
+    project: Project,
+    files: List<ReviewFile>,
+): SemanticChanges = SemanticMetrics(project).changes(files)
 
 /** Like [semanticChanges], but each file is parsed in its own smart read action, so a write restarts only the file being parsed. */
-internal suspend fun countSemanticChanges(project: Project, files: List<ReviewFile>): SemanticChanges {
+internal suspend fun countSemanticChanges(
+    project: Project,
+    files: List<ReviewFile>,
+): SemanticChanges {
     val metrics = SemanticMetrics(project)
     return SemanticChanges(files.map { file -> smartReadAction(project) { metrics.file(file) } })
 }

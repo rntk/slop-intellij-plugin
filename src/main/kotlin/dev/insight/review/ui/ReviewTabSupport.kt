@@ -12,19 +12,15 @@ import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.ui.SimpleTextAttributes
 import com.intellij.ui.treeStructure.Tree
-import dev.insight.core.openInTextEditor
-import dev.insight.InsightBundle
-import dev.insight.core.withCountProgress
 import com.intellij.util.ui.JBUI
+import dev.insight.InsightBundle
+import dev.insight.core.openInTextEditor
+import dev.insight.core.withCountProgress
 import dev.insight.review.ContextSummaryLauncher
 import dev.insight.review.ContextSummaryRequest
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummarizer
 import dev.insight.review.ReviewSummaryRun
-import java.awt.BorderLayout
-import javax.swing.JComponent
-import javax.swing.JLabel
-import javax.swing.JPanel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,21 +29,34 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.awt.BorderLayout
+import javax.swing.JComponent
+import javax.swing.JLabel
+import javax.swing.JPanel
 
 private val LOG = logger<ReviewContextSummaryLauncher>()
 
-internal fun Tree.showReviewFileLoading(loading: Boolean, emptyMessage: String, refresh: () -> Unit) {
+internal fun Tree.showReviewFileLoading(
+    loading: Boolean,
+    emptyMessage: String,
+    refresh: () -> Unit,
+) {
     setPaintBusy(loading)
     if (loading) {
         emptyText.text = InsightBundle.message("review.files.loading")
     } else {
-        emptyText.setText(emptyMessage)
+        emptyText
+            .setText(emptyMessage)
             .appendSecondaryText(InsightBundle.message("review.files.refresh"), SimpleTextAttributes.LINK_ATTRIBUTES) { refresh() }
     }
 }
 
 /** Opens [file] with [lines] centered and highlighted like search results, until Escape or an edit. */
-internal fun openHighlightedLines(project: Project, file: VirtualFile, lines: List<Int>) {
+internal fun openHighlightedLines(
+    project: Project,
+    file: VirtualFile,
+    lines: List<Int>,
+) {
     val first = lines.minOrNull() ?: return
     val editor = OpenFileDescriptor(project, file, first - 1, 0).openInTextEditor(focus = true) ?: return
     highlightLines(project, editor, lines)
@@ -55,15 +64,25 @@ internal fun openHighlightedLines(project: Project, file: VirtualFile, lines: Li
 }
 
 /** Highlights each run of consecutive 1-based [lines] of [editor]; lines past its end are skipped. */
-internal fun highlightLines(project: Project, editor: Editor, lines: List<Int>) {
+internal fun highlightLines(
+    project: Project,
+    editor: Editor,
+    lines: List<Int>,
+) {
     val document = editor.document
     val manager = HighlightManager.getInstance(project)
     val sorted = lines.filter { it in 1..document.lineCount }.distinct().sorted()
     var start = 0
     for (index in sorted.indices) {
         if (index + 1 < sorted.size && sorted[index + 1] == sorted[index] + 1) continue
-        manager.addRangeHighlight(editor, document.getLineStartOffset(sorted[start] - 1), document.getLineEndOffset(sorted[index] - 1),
-            EditorColors.SEARCH_RESULT_ATTRIBUTES, true, null)
+        manager.addRangeHighlight(
+            editor,
+            document.getLineStartOffset(sorted[start] - 1),
+            document.getLineEndOffset(sorted[index] - 1),
+            EditorColors.SEARCH_RESULT_ATTRIBUTES,
+            true,
+            null,
+        )
         start = index + 1
     }
 }
@@ -74,37 +93,54 @@ internal class ReviewContextSummaryLauncher(
     private val scope: CoroutineScope,
     private val create: suspend () -> ReviewSummarizer,
 ) : ContextSummaryLauncher {
-    override fun launch(start: ReviewSummaries, request: ContextSummaryRequest,
-                        updated: (ReviewSummaries) -> Unit, done: (Result<ReviewSummaryRun>) -> Unit): Job {
-        return scope.launch {
-            val result = try {
-                // Capture the review's evidence on the EDT, before starting background work.
-                val summarizer = create()
-                val title = request.progressTitle ?: if (request.regenerate) "Resummarizing" else "Filling summaries"
-                Result.success(withBackgroundProgress(project, title, cancellable = true) {
-                    withContext(Dispatchers.Default) {
-                        withCountProgress(if (request.regenerate) "Resummarizing summaries…" else "Filling missing summaries…", "summaries") { onProgress ->
-                            var current = start
-                            summarizer.run(start, "", save = { entries ->
-                                current = current.summarize(entries, reuseSingleChildren = false)
-                                withContext(Dispatchers.EDT) { updated(current) }
-                                current
-                            }, onProgress = onProgress, nodeIds = request.nodeIds, queryContext = request.query,
-                                instructions = request.instructions, reuseSingleChildren = !request.regenerate)
-                        }
-                    }
-                })
-            } catch (e: CancellationException) {
-                // Progress-only cancellation completes the card; tab/job cancellation must propagate.
-                currentCoroutineContext().ensureActive()
-                Result.failure(e)
-            } catch (e: Exception) {
-                LOG.warn("Summary generation failed", e)
-                Result.failure(e)
-            }
+    override fun launch(
+        start: ReviewSummaries,
+        request: ContextSummaryRequest,
+        updated: (ReviewSummaries) -> Unit,
+        done: (Result<ReviewSummaryRun>) -> Unit,
+    ): Job =
+        scope.launch {
+            val result =
+                try {
+                    // Capture the review's evidence on the EDT, before starting background work.
+                    val summarizer = create()
+                    val title = request.progressTitle ?: if (request.regenerate) "Resummarizing" else "Filling summaries"
+                    Result.success(
+                        withBackgroundProgress(project, title, cancellable = true) {
+                            withContext(Dispatchers.Default) {
+                                withCountProgress(
+                                    if (request.regenerate) "Resummarizing summaries…" else "Filling missing summaries…",
+                                    "summaries",
+                                ) { onProgress ->
+                                    var current = start
+                                    summarizer.run(
+                                        start,
+                                        "",
+                                        save = { entries ->
+                                            current = current.summarize(entries, reuseSingleChildren = false)
+                                            withContext(Dispatchers.EDT) { updated(current) }
+                                            current
+                                        },
+                                        onProgress = onProgress,
+                                        nodeIds = request.nodeIds,
+                                        queryContext = request.query,
+                                        instructions = request.instructions,
+                                        reuseSingleChildren = !request.regenerate,
+                                    )
+                                }
+                            }
+                        },
+                    )
+                } catch (e: CancellationException) {
+                    // Progress-only cancellation completes the card; tab/job cancellation must propagate.
+                    currentCoroutineContext().ensureActive()
+                    Result.failure(e)
+                } catch (e: Exception) {
+                    LOG.warn("Summary generation failed", e)
+                    Result.failure(e)
+                }
             done(result)
         }
-    }
 }
 
 /**
@@ -124,7 +160,11 @@ internal class ReviewSidePages : JPanel(BorderLayout()) {
     }
 
     /** Shows [chat], the conversation of the review tab named [name], focused through [input]; null leaves the page empty. */
-    fun showChat(chat: JComponent?, input: JComponent?, name: String) {
+    fun showChat(
+        chat: JComponent?,
+        input: JComponent?,
+        name: String,
+    ) {
         chatTitle.text = if (chat == null) "" else "Review tab: $name"
         this.input = input
         if (this.chat === chat) return
@@ -136,5 +176,7 @@ internal class ReviewSidePages : JPanel(BorderLayout()) {
     }
 
     /** Focuses the shown chat's input, once the tool window has been activated to show it. */
-    fun selectChat() { input?.requestFocusInWindow() }
+    fun selectChat() {
+        input?.requestFocusInWindow()
+    }
 }

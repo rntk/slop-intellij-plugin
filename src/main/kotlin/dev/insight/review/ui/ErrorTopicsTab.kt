@@ -88,29 +88,48 @@ internal class ErrorTopicsTab(
     private var shownFor: Pair<List<ErrorSiteSource>, ErrorHandlingReport?>? = null
     private var card: TopicsCard? = null
 
-    private val topicsCard: TopicsCanvasCard = TopicsCanvasCard(
-        ReviewVocabulary.CODE, reviewed,
-        sourceActions = SourceCanvasActions(showDiffCard = ::reveal),
-        summaryActions = SummaryCanvasActions(),
-        topicActions = TopicCanvasActions(generateTopics = ::classifyOrStop, removeTopics = ::removeTopics),
-        canvasActions = TopicsCanvasActions(
-            openFile = ::open,
-            openNode = { open(it.path) },
-            showNode = { reveal(it.path) },
-            openLines = { node, _ -> open(node.path) },
-            toggleReviewed = { node, value -> reviewed.set(node.files, value); topicsSyncReview() },
-            refresh = ::render,
-        ),
-        project = project,
-        labels = TopicsCardLabels("Construct topics", "Construct sites grouped by their role and what they act on",
-            command = "Classify", closeText = "Remove construct topics", entry = "site", entries = "sites"),
-        stickHeadersToBodyViewport = true,
-    )
+    private val topicsCard: TopicsCanvasCard =
+        TopicsCanvasCard(
+            ReviewVocabulary.CODE,
+            reviewed,
+            sourceActions = SourceCanvasActions(showDiffCard = ::reveal),
+            summaryActions = SummaryCanvasActions(),
+            topicActions = TopicCanvasActions(generateTopics = ::classifyOrStop, removeTopics = ::removeTopics),
+            canvasActions =
+                TopicsCanvasActions(
+                    openFile = ::open,
+                    openNode = { open(it.path) },
+                    showNode = { reveal(it.path) },
+                    openLines = { node, _ -> open(node.path) },
+                    toggleReviewed = { node, value ->
+                        reviewed.set(node.files, value)
+                        topicsSyncReview()
+                    },
+                    refresh = ::render,
+                ),
+            project = project,
+            labels =
+                TopicsCardLabels(
+                    "Construct topics",
+                    "Construct sites grouped by their role and what they act on",
+                    command = "Classify",
+                    closeText = "Remove construct topics",
+                    entry = "site",
+                    entries = "sites",
+                ),
+            stickHeadersToBodyViewport = true,
+        )
 
-    private fun topicsSyncReview() { topicsCard.syncReview() }
+    private fun topicsSyncReview() {
+        topicsCard.syncReview()
+    }
 
     /** Shows the sites of [filtered], a view of [report], whose file texts come from [files]. */
-    fun update(report: ErrorHandlingReport?, filtered: ErrorHandlingReport?, files: List<ReviewSource>) {
+    fun update(
+        report: ErrorHandlingReport?,
+        filtered: ErrorHandlingReport?,
+        files: List<ReviewSource>,
+    ) {
         if (report == null) {
             if (sitesFor != null) {
                 sitesFor = null
@@ -132,10 +151,13 @@ internal class ErrorTopicsTab(
         val key = allSites to filtered
         if (shownFor != key) {
             shownFor = key
-            shown = if (filtered == null) emptyList() else {
-                val kept = filtered.files.flatMapTo(HashSet()) { file -> file.ranges.map { file.path to it } }
-                allSites.filter { (it.file.path to it.range) in kept }
-            }
+            shown =
+                if (filtered == null) {
+                    emptyList()
+                } else {
+                    val kept = filtered.files.flatMapTo(HashSet()) { file -> file.ranges.map { file.path to it } }
+                    allSites.filter { (it.file.path to it.range) in kept }
+                }
             card = null
         }
         render()
@@ -156,20 +178,36 @@ internal class ErrorTopicsTab(
         topicsCard.update(content)
         component.removeAll()
         if (content == null || sitesFor == null) {
-            component.add(JBLabel("Topics appear once the scan finishes.", SwingConstants.CENTER).apply {
-                foreground = UIUtil.getContextHelpForeground()
-            }, BorderLayout.CENTER)
-        } else {
-            component.add(topicsCard.card(content, 1.0, JPanel().apply { isOpaque = false }, job?.isActive == true,
-                status, entryMenu = entryMenu(content), installWheelZoom = {}), BorderLayout.CENTER)
-            if (job?.isActive != true && status != null) {
-                component.add(JBLabel(status!!).apply {
-                    name = "error-topics-status"
+            component.add(
+                JBLabel("Topics appear once the scan finishes.", SwingConstants.CENTER).apply {
                     foreground = UIUtil.getContextHelpForeground()
-                    border = JBUI.Borders.empty(4, 10)
-                    setAllowAutoWrapping(true)
-                    setCopyable(true)
-                }, BorderLayout.SOUTH)
+                },
+                BorderLayout.CENTER,
+            )
+        } else {
+            component.add(
+                topicsCard.card(
+                    content,
+                    1.0,
+                    JPanel().apply { isOpaque = false },
+                    job?.isActive == true,
+                    status,
+                    entryMenu = entryMenu(content),
+                    installWheelZoom = {},
+                ),
+                BorderLayout.CENTER,
+            )
+            if (job?.isActive != true && status != null) {
+                component.add(
+                    JBLabel(status!!).apply {
+                        name = "error-topics-status"
+                        foreground = UIUtil.getContextHelpForeground()
+                        border = JBUI.Borders.empty(4, 10)
+                        setAllowAutoWrapping(true)
+                        setCopyable(true)
+                    },
+                    BorderLayout.SOUTH,
+                )
             }
         }
         component.revalidate()
@@ -178,39 +216,54 @@ internal class ErrorTopicsTab(
 
     private fun entryMenu(content: TopicsCard): ((String) -> JPopupMenu)? {
         val ownerProject = project ?: return null
-        val nodes by lazy { content.reading.tree.nodes.associateBy { it.identity } }
+        val nodes by lazy {
+            content.reading.tree.nodes
+                .associateBy { it.identity }
+        }
         return { identity ->
             JPopupMenu().apply {
                 val node = nodes[identity] ?: return@apply
                 val sites = node.files.mapNotNull(sitesByPath::get)
                 addErrorTopicContextItem(
-                    this, ownerProject, node.label, sites, sourcesByPath,
-                    openOnCanvas, openOnWall, reviewDestinations(), summaryActions,
+                    this,
+                    ownerProject,
+                    node.label,
+                    sites,
+                    sourcesByPath,
+                    openOnCanvas,
+                    openOnWall,
+                    reviewDestinations(),
+                    summaryActions,
                 )
                 val single = sites.singleOrNull()
                 if (single != null && onChatOccurrence != null) {
-                    add(javax.swing.JMenuItem("Chat about occurrence", AllIcons.Toolwindows.ToolWindowMessages).apply {
-                        addActionListener { onChatOccurrence.invoke(single.file, single.range) }
-                    })
+                    add(
+                        javax.swing.JMenuItem("Chat about occurrence", AllIcons.Toolwindows.ToolWindowMessages).apply {
+                            addActionListener { onChatOccurrence.invoke(single.file, single.range) }
+                        },
+                    )
                 }
                 if (sites.isNotEmpty()) {
-                    add(JMenu("Export").apply {
-                        icon = AllIcons.ToolbarDecorator.Export
-                        name = "error-topics-export"
-                        val isDiff = sourcesByPath.values.any { it is PatchSource }
-                        populateErrorExportMenu(
-                            menu = this,
-                            project = ownerProject,
-                            scope = { scope.value },
-                            isDisposed = { disposed },
-                            entriesProvider = {
-                                sites.map { ErrorExportEntry(it.file, it.range) } to ErrorExportContext(
-                                    isDiff = isDiff,
-                                    topicLabel = node.label,
-                                )
-                            },
-                        )
-                    })
+                    add(
+                        JMenu("Export").apply {
+                            icon = AllIcons.ToolbarDecorator.Export
+                            name = "error-topics-export"
+                            val isDiff = sourcesByPath.values.any { it is PatchSource }
+                            populateErrorExportMenu(
+                                menu = this,
+                                project = ownerProject,
+                                scope = { scope.value },
+                                isDisposed = { disposed },
+                                entriesProvider = {
+                                    sites.map { ErrorExportEntry(it.file, it.range) } to
+                                        ErrorExportContext(
+                                            isDiff = isDiff,
+                                            topicLabel = node.label,
+                                        )
+                                },
+                            )
+                        },
+                    )
                 }
             }
         }
@@ -263,66 +316,77 @@ internal class ErrorTopicsTab(
             reasons.keys.removeAll(paths)
         }
         val current = ++run
+
         fun current() = current == run
         status = "Classifying ${sites.size - start.labels.size} sites…"
         card = null
-        job = scope.value.launch {
-            var running = start
-            suspend fun classify(progress: RawProgressReporter?) {
-                val complete = completion()
-                if (complete == null) {
-                    status = "No model is configured. Set one up in Insight Chat settings."
-                    return
+        job =
+            scope.value.launch {
+                var running = start
+
+                suspend fun classify(progress: RawProgressReporter?) {
+                    val complete = completion()
+                    if (complete == null) {
+                        status = "No model is configured. Set one up in Insight Chat settings."
+                        return
+                    }
+                    val generator = errorTopicGenerator(complete, tools())
+                    val result =
+                        withContext(Dispatchers.Default) {
+                            generator.run(
+                                running,
+                                focus = "",
+                                save = { path, topic ->
+                                    withContext(Dispatchers.EDT) {
+                                        running = running.assign(path, topic)
+                                        if (current()) {
+                                            // A rescan may have dropped the site; its topic then has nowhere to go.
+                                            topics = topics?.let { known -> runCatching { known.assign(path, topic) }.getOrDefault(known) }
+                                            card = null
+                                            render()
+                                        }
+                                        running
+                                    }
+                                },
+                                onProgress = { done, total ->
+                                    withContext(Dispatchers.EDT) {
+                                        progress?.fraction(if (total == 0) 1.0 else done.toDouble() / total)
+                                        progress?.text("$done of $total sites classified")
+                                        if (current()) status = "Classifying… $done of $total sites"
+                                    }
+                                },
+                                onAnswer = { path, answer ->
+                                    withContext(Dispatchers.EDT) { if (current()) errorTopicReason(answer)?.let { reasons[path] = it } }
+                                },
+                            )
+                        }
+                    if (current()) {
+                        status = "${result.topics.labels.size} of ${result.topics.files.size} sites classified · " +
+                            "${result.requests} requests" + (result.error?.let { " · Last failure: ${it.take(300)}" } ?: "")
+                    }
                 }
-                val generator = errorTopicGenerator(complete, tools())
-                val result = withContext(Dispatchers.Default) {
-                    generator.run(running, focus = "",
-                        save = { path, topic ->
-                            withContext(Dispatchers.EDT) {
-                                running = running.assign(path, topic)
-                                if (current()) {
-                                    // A rescan may have dropped the site; its topic then has nowhere to go.
-                                    topics = topics?.let { known -> runCatching { known.assign(path, topic) }.getOrDefault(known) }
-                                    card = null
-                                    render()
-                                }
-                                running
-                            }
-                        },
-                        onProgress = { done, total ->
-                            withContext(Dispatchers.EDT) {
-                                progress?.fraction(if (total == 0) 1.0 else done.toDouble() / total)
-                                progress?.text("$done of $total sites classified")
-                                if (current()) status = "Classifying… $done of $total sites"
-                            }
-                        },
-                        onAnswer = { path, answer ->
-                            withContext(Dispatchers.EDT) { if (current()) errorTopicReason(answer)?.let { reasons[path] = it } }
-                        },
-                    )
+                try {
+                    if (project == null) {
+                        classify(null)
+                    } else {
+                        withBackgroundProgress(project, "Classifying construct sites", cancellable = true) {
+                            reportRawProgress { classify(it) }
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    if (current()) status = "Stopped. Classify again to continue."
+                    throw e
+                } catch (e: Exception) {
+                    LOG.warn("Error topic classification failed", e)
+                    if (current()) status = "Classification failed: ${e.message ?: e.javaClass.simpleName}"
+                } finally {
+                    if (current()) {
+                        job = null
+                        card = null
+                        render()
+                    }
                 }
-                if (current()) status = "${result.topics.labels.size} of ${result.topics.files.size} sites classified · " +
-                    "${result.requests} requests" + (result.error?.let { " · Last failure: ${it.take(300)}" } ?: "")
             }
-            try {
-                if (project == null) classify(null)
-                else withBackgroundProgress(project, "Classifying construct sites", cancellable = true) {
-                    reportRawProgress { classify(it) }
-                }
-            } catch (e: CancellationException) {
-                if (current()) status = "Stopped. Classify again to continue."
-                throw e
-            } catch (e: Exception) {
-                LOG.warn("Error topic classification failed", e)
-                if (current()) status = "Classification failed: ${e.message ?: e.javaClass.simpleName}"
-            } finally {
-                if (current()) {
-                    job = null
-                    card = null
-                    render()
-                }
-            }
-        }
         render()
     }
 

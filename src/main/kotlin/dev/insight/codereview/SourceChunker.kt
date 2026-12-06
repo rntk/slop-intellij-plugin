@@ -1,7 +1,7 @@
 package dev.insight.codereview
 
-import dev.insight.review.SourceChunk
 import dev.insight.core.Hashing
+import dev.insight.review.SourceChunk
 
 /**
  * Limits for splitting a large source file into parts. A file of at most [singleChars] characters is read whole. Parts hold
@@ -29,7 +29,10 @@ data class ChunkOptions(
  * enough to read whole. Boundaries depend only on indentation, blank lines and the text around them, so an edit moves only
  * the boundaries near it and later parts keep their hashes. Language-agnostic: no parser is involved.
  */
-fun chunkSource(text: String, o: ChunkOptions = ChunkOptions()): List<SourceChunk> {
+fun chunkSource(
+    text: String,
+    o: ChunkOptions = ChunkOptions(),
+): List<SourceChunk> {
     val source = normalizeLineSeparators(text)
     if (source.length <= o.singleChars) return emptyList()
     val lines = sourceLines(source)
@@ -39,7 +42,11 @@ fun chunkSource(text: String, o: ChunkOptions = ChunkOptions()): List<SourceChun
     val prefix = IntArray(n + 1)
     for (i in 0 until n) prefix[i + 1] = prefix[i] + lines[i].length + 1
     val scores = boundaryScores(lines)
-    fun big(chars: Int, count: Int) = chars >= o.minChars || count >= o.minLines
+
+    fun big(
+        chars: Int,
+        count: Int,
+    ) = chars >= o.minChars || count >= o.minLines
 
     fun nextEnd(start: Int): Int {
         val restChars = prefix[n] - prefix[start]
@@ -61,10 +68,15 @@ fun chunkSource(text: String, o: ChunkOptions = ChunkOptions()): List<SourceChun
             val score = scores[end]
             if (score < 0 || !restBig || !big(chars, end - start)) continue
             if (score > bestScore) {
-                best = end; bestScore = score; bestHash = boundaryHash(lines, end)
+                best = end
+                bestScore = score
+                bestHash = boundaryHash(lines, end)
             } else if (score == bestScore) {
                 val hash = boundaryHash(lines, end)
-                if (java.lang.Long.compareUnsigned(hash, bestHash) < 0) { best = end; bestHash = hash }
+                if (java.lang.Long.compareUnsigned(hash, bestHash) < 0) {
+                    best = end
+                    bestHash = hash
+                }
             }
         }
         if (best > 0) return best
@@ -99,18 +111,19 @@ internal fun boundaryScores(lines: List<String>): IntArray {
     val indents = IntArray(n) { indentWidth(lines[it], unit) }
     val blank = BooleanArray(n) { lines[it].isBlank() }
     val closer = BooleanArray(n) { !blank[it] && isCloser(lines[it].trimStart()) }
-    val intrinsic = IntArray(n) { i ->
-        val previousBlank = i > 0 && blank[i - 1]
-        val previousTopCloser = i > 0 && closer[i - 1] && indents[i - 1] == 0
-        when {
-            blank[i] -> -1
-            indents[i] == 0 && !closer[i] && (previousBlank || previousTopCloser) -> 4
-            indents[i] == 0 && !closer[i] -> 3
-            indents[i] <= unit && previousBlank && !closer[i] -> 2
-            previousBlank -> 1
-            else -> 0
+    val intrinsic =
+        IntArray(n) { i ->
+            val previousBlank = i > 0 && blank[i - 1]
+            val previousTopCloser = i > 0 && closer[i - 1] && indents[i - 1] == 0
+            when {
+                blank[i] -> -1
+                indents[i] == 0 && !closer[i] && (previousBlank || previousTopCloser) -> 4
+                indents[i] == 0 && !closer[i] -> 3
+                indents[i] <= unit && previousBlank && !closer[i] -> 2
+                previousBlank -> 1
+                else -> 0
+            }
         }
-    }
     val scores = intrinsic.copyOf()
     val comment = BooleanArray(n) { !blank[it] && isCommentOrAnnotation(lines[it].trimStart()) }
     for (i in 1 until n) {
@@ -126,7 +139,10 @@ internal fun boundaryScores(lines: List<String>): IntArray {
 }
 
 /** Minified or generated-looking text that would waste a reader's budget: one very long line, or very long lines on average. */
-fun isMinified(text: String, o: ChunkOptions = ChunkOptions()): Boolean {
+fun isMinified(
+    text: String,
+    o: ChunkOptions = ChunkOptions(),
+): Boolean {
     var lines = 0
     var lineStart = 0
     for (i in 0..text.length) {
@@ -147,8 +163,7 @@ internal fun sourceLines(text: String): List<String> {
     return if (text.endsWith('\n')) lines.dropLast(1) else lines
 }
 
-internal fun normalizeLineSeparators(text: String): String =
-    if ('\r' !in text) text else text.replace("\r\n", "\n").replace('\r', '\n')
+internal fun normalizeLineSeparators(text: String): String = if ('\r' !in text) text else text.replace("\r\n", "\n").replace('\r', '\n')
 
 /** The smallest indentation of two or more spaces, so one-space KDoc continuation lines do not count; a tab is one unit. */
 private fun indentUnit(lines: List<String>): Int {
@@ -161,12 +176,17 @@ private fun indentUnit(lines: List<String>): Int {
     return if (unit == Int.MAX_VALUE) 4 else unit
 }
 
-private fun indentWidth(line: String, unit: Int): Int {
+private fun indentWidth(
+    line: String,
+    unit: Int,
+): Int {
     var width = 0
-    for (c in line) when (c) {
-        ' ' -> width++
-        '\t' -> width += unit
-        else -> return width
+    for (c in line) {
+        when (c) {
+            ' ' -> width++
+            '\t' -> width += unit
+            else -> return width
+        }
     }
     return width
 }
@@ -179,12 +199,21 @@ private fun isCloser(trimmed: String): Boolean {
 }
 
 private fun isCommentOrAnnotation(trimmed: String): Boolean =
-    trimmed.startsWith("//") || trimmed.startsWith("/*") || trimmed.startsWith("*") || trimmed.startsWith("#") ||
-        trimmed.startsWith("--") || trimmed.startsWith("@") || trimmed.startsWith("\"\"\"")
+    trimmed.startsWith("//") ||
+        trimmed.startsWith("/*") ||
+        trimmed.startsWith("*") ||
+        trimmed.startsWith("#") ||
+        trimmed.startsWith("--") ||
+        trimmed.startsWith("@") ||
+        trimmed.startsWith("\"\"\"")
 
 /** FNV-1a 64 of the line before [index], a line separator and the line at [index]: content-defined, so stable across edits elsewhere. */
-private fun boundaryHash(lines: List<String>, index: Int): Long {
+private fun boundaryHash(
+    lines: List<String>,
+    index: Int,
+): Long {
     var hash = -0x340d631b7bdddcdbL // 0xcbf29ce484222325
+
     fun add(c: Char) {
         hash = hash xor (c.code.toLong() and 0xffff)
         hash *= 0x100000001b3L
@@ -195,5 +224,8 @@ private fun boundaryHash(lines: List<String>, index: Int): Long {
     return hash
 }
 
-private fun sha256(lines: List<String>, start: Int, end: Int): String =
-    Hashing.sha256Of(lines.subList(start, end).joinToString("\n"))
+private fun sha256(
+    lines: List<String>,
+    start: Int,
+    end: Int,
+): String = Hashing.sha256Of(lines.subList(start, end).joinToString("\n"))

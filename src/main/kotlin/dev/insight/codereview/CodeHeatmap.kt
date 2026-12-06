@@ -32,12 +32,18 @@ internal class HeatBlock(
     val code: String,
 ) {
     val id: String = reviewFingerprint("heat", filePath, name, kind?.name.orEmpty(), code)
+
     /** Unique among the shown blocks, since two blocks never share a file and a first line. */
     val key: String = "$absolutePath:${lines.first}"
 }
 
 /** A shown file: its whole text and its blocks top to bottom. */
-internal class HeatFile(val filePath: String, val absolutePath: String, val text: String, val blocks: List<HeatBlock>) {
+internal class HeatFile(
+    val filePath: String,
+    val absolutePath: String,
+    val text: String,
+    val blocks: List<HeatBlock>,
+) {
     fun blockAt(line: Int): HeatBlock? = blocks.firstOrNull { line in it.lines }
 }
 
@@ -56,37 +62,54 @@ internal fun heatFiles(
     maxLines: Int = HEAT_MAX_BLOCK_LINES,
     window: Int = HEAT_WINDOW_LINES,
     minGapLines: Int = HEAT_MIN_GAP_LINES,
-): List<HeatFile> = units.groupBy { it.absolutePath }.values.map { atoms ->
-    val first = atoms.first()
-    val text = first.fileText ?: atoms.joinToString("\n") { it.text.orEmpty() }
-    val lines = text.split('\n').let { if (it.size > 1 && it.last().isEmpty()) it.dropLast(1) else it }
-    fun slice(range: IntRange) = lines.subList((range.first - 1).coerceIn(0, lines.size), range.last.coerceIn(0, lines.size)).joinToString("\n")
-    val blocks = mutableListOf<HeatBlock>()
-    fun emit(name: String, kind: RadarSymbolKind?, range: IntRange) {
-        for (part in heatWindows(range, maxLines, window)) {
-            val label = if (part == range) name else "$name (lines ${part.first}-${part.last})"
-            blocks += HeatBlock(first.filePath, first.absolutePath, label, kind, part, slice(part))
+): List<HeatFile> =
+    units.groupBy { it.absolutePath }.values.map { atoms ->
+        val first = atoms.first()
+        val text = first.fileText ?: atoms.joinToString("\n") { it.text.orEmpty() }
+        val lines = text.split('\n').let { if (it.size > 1 && it.last().isEmpty()) it.dropLast(1) else it }
+
+        fun slice(range: IntRange) =
+            lines.subList((range.first - 1).coerceIn(0, lines.size), range.last.coerceIn(0, lines.size)).joinToString("\n")
+        val blocks = mutableListOf<HeatBlock>()
+
+        fun emit(
+            name: String,
+            kind: RadarSymbolKind?,
+            range: IntRange,
+        ) {
+            for (part in heatWindows(range, maxLines, window)) {
+                val label = if (part == range) name else "$name (lines ${part.first}-${part.last})"
+                blocks += HeatBlock(first.filePath, first.absolutePath, label, kind, part, slice(part))
+            }
         }
+        val sorted = atoms.distinctBy { it.lines.first }.sortedBy { it.lines.first }
+        var next = 1
+
+        fun gap(until: Int) {
+            if (until < next) return
+            val range = next..until
+            if (range.count { lines.getOrNull(it - 1)?.isNotBlank() == true } >=
+                minGapLines
+            ) {
+                emit("other code", null, trimBlank(range, lines))
+            }
+        }
+        for (atom in sorted) {
+            if (atom.lines.first < next) continue // nested inside a block already emitted
+            gap(atom.lines.first - 1)
+            emit(atom.qualifiedName, atom.symbolKind, atom.lines)
+            next = atom.lines.last + 1
+        }
+        gap(lines.size)
+        HeatFile(first.filePath, first.absolutePath, text, blocks)
     }
-    val sorted = atoms.distinctBy { it.lines.first }.sortedBy { it.lines.first }
-    var next = 1
-    fun gap(until: Int) {
-        if (until < next) return
-        val range = next..until
-        if (range.count { lines.getOrNull(it - 1)?.isNotBlank() == true } >= minGapLines) emit("other code", null, trimBlank(range, lines))
-    }
-    for (atom in sorted) {
-        if (atom.lines.first < next) continue // nested inside a block already emitted
-        gap(atom.lines.first - 1)
-        emit(atom.qualifiedName, atom.symbolKind, atom.lines)
-        next = atom.lines.last + 1
-    }
-    gap(lines.size)
-    HeatFile(first.filePath, first.absolutePath, text, blocks)
-}
 
 /** [range] in windows of about [window] lines once it is longer than [maxLines]; a short tail joins the window before it. */
-internal fun heatWindows(range: IntRange, maxLines: Int, window: Int): List<IntRange> {
+internal fun heatWindows(
+    range: IntRange,
+    maxLines: Int,
+    window: Int,
+): List<IntRange> {
     if (range.count() <= maxLines) return listOf(range)
     val parts = mutableListOf<IntRange>()
     var start = range.first
@@ -102,7 +125,10 @@ internal fun heatWindows(range: IntRange, maxLines: Int, window: Int): List<IntR
     return parts
 }
 
-private fun trimBlank(range: IntRange, lines: List<String>): IntRange {
+private fun trimBlank(
+    range: IntRange,
+    lines: List<String>,
+): IntRange {
     var first = range.first
     var last = range.last
     while (first < last && lines.getOrNull(first - 1)?.isBlank() != false) first++
@@ -111,15 +137,26 @@ private fun trimBlank(range: IntRange, lines: List<String>): IntRange {
 }
 
 /** Files ordered by their best score, then in scope order; unscored files keep their place after scored ones. */
-internal fun heatFileOrder(files: List<HeatFile>, scores: Map<String, Double>): List<HeatFile> =
-    files.withIndex().sortedWith(
-        compareByDescending<IndexedValue<HeatFile>> { (_, file) -> file.blocks.maxOfOrNull { scores[it.id] ?: -1.0 } ?: -1.0 }
-            .thenBy { it.index },
-    ).map { it.value }
+internal fun heatFileOrder(
+    files: List<HeatFile>,
+    scores: Map<String, Double>,
+): List<HeatFile> =
+    files
+        .withIndex()
+        .sortedWith(
+            compareByDescending<IndexedValue<HeatFile>> { (_, file) -> file.blocks.maxOfOrNull { scores[it.id] ?: -1.0 } ?: -1.0 }
+                .thenBy { it.index },
+        ).map { it.value }
 
 /** The blocks at or above [threshold], best first and, at equal scores, in document order. */
-internal fun heatHits(files: List<HeatFile>, scores: Map<String, Double>, threshold: Double): List<HeatBlock> =
-    files.flatMap { it.blocks }.withIndex()
+internal fun heatHits(
+    files: List<HeatFile>,
+    scores: Map<String, Double>,
+    threshold: Double,
+): List<HeatBlock> =
+    files
+        .flatMap { it.blocks }
+        .withIndex()
         .filter { (_, block) -> (scores[block.id] ?: -1.0) >= threshold }
         .sortedWith(compareByDescending<IndexedValue<HeatBlock>> { scores.getValue(it.value.id) }.thenBy { it.index })
         .map { it.value }
@@ -133,80 +170,106 @@ internal class CodeHeatmapRanker(
     private val batchSize: Int = 10,
     private val parallelism: Int = 4,
 ) {
-    init { require(batchSize > 0 && parallelism > 0) }
+    init {
+        require(batchSize > 0 && parallelism > 0)
+    }
 
     /** Scores [blocks]; [onBatch] runs after each request, serialized, in the caller's context. */
-    suspend fun rank(query: String, blocks: List<HeatBlock>, onBatch: suspend (RankBatchResult) -> Unit) {
+    suspend fun rank(
+        query: String,
+        blocks: List<HeatBlock>,
+        onBatch: suspend (RankBatchResult) -> Unit,
+    ) {
         val asked = normalizeRankQuestion(query)
         require(asked.isNotEmpty()) { "Query must not be blank" }
         if (blocks.isEmpty()) return
         val permits = Semaphore(parallelism)
         val report = Mutex()
         coroutineScope {
-            blocks.chunked(batchSize).map { batch ->
-                async {
-                    val result = permits.withPermit { evaluate(asked, batch) }
-                    report.withLock { onBatch(result) }
-                }
-            }.awaitAll()
+            blocks
+                .chunked(batchSize)
+                .map { batch ->
+                    async {
+                        val result = permits.withPermit { evaluate(asked, batch) }
+                        report.withLock { onBatch(result) }
+                    }
+                }.awaitAll()
         }
     }
 
-    private suspend fun evaluate(query: String, batch: List<HeatBlock>): RankBatchResult = try {
-        val questions = batch.withIndex().associate { (index, block) ->
-            "block_${index + 1}" to DecisionQuestion.Noul(instructions(query, block), CRITERIA)
-        }
-        val response = decide(DecisionRequest(STATE, questions))
-        val scores = LinkedHashMap<String, Double>()
-        val failures = LinkedHashMap<String, String>()
-        batch.forEachIndexed { index, block ->
-            when (val answer = response.answers["block_${index + 1}"]) {
-                is DecisionAnswer.Noul -> scores[block.id] = answer.noul.coerceIn(0.0, 1.0)
-                else -> failures[block.id] = "No answer for this block"
+    private suspend fun evaluate(
+        query: String,
+        batch: List<HeatBlock>,
+    ): RankBatchResult =
+        try {
+            val questions =
+                batch.withIndex().associate { (index, block) ->
+                    "block_${index + 1}" to DecisionQuestion.Noul(instructions(query, block), CRITERIA)
+                }
+            val response = decide(DecisionRequest(STATE, questions))
+            val scores = LinkedHashMap<String, Double>()
+            val failures = LinkedHashMap<String, String>()
+            batch.forEachIndexed { index, block ->
+                when (val answer = response.answers["block_${index + 1}"]) {
+                    is DecisionAnswer.Noul -> scores[block.id] = answer.noul.coerceIn(0.0, 1.0)
+                    else -> failures[block.id] = "No answer for this block"
+                }
             }
+            RankBatchResult(scores, failures)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val message = e.message ?: e.javaClass.simpleName
+            RankBatchResult(emptyMap(), batch.associate { it.id to message })
         }
-        RankBatchResult(scores, failures)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        val message = e.message ?: e.javaClass.simpleName
-        RankBatchResult(emptyMap(), batch.associate { it.id to message })
-    }
 
     companion object {
-        private val STATE = JsonObject().apply {
-            addProperty(
-                "about",
-                "Blocks of source code from a project a reader is exploring. Each question shows one block: its file, the " +
-                    "declaration it belongs to, and its code with line numbers. The reader typed `query` to find the parts " +
-                    "of the code it is about; it may be a yes/no question or a description of what they look for.",
+        private val STATE =
+            JsonObject().apply {
+                addProperty(
+                    "about",
+                    "Blocks of source code from a project a reader is exploring. Each question shows one block: its file, the " +
+                        "declaration it belongs to, and its code with line numbers. The reader typed `query` to find the parts " +
+                        "of the code it is about; it may be a yes/no question or a description of what they look for.",
+                )
+            }
+
+        private val CRITERIA =
+            mapOf(
+                true to
+                    JsonPrimitive(
+                        "The block's own code does what the query describes, or answers yes to it: a reader following the query " +
+                            "would want to read this block.",
+                    ),
+                false to
+                    JsonPrimitive(
+                        "The block does something else; it may only name the subject in passing, such as an import, a type in a " +
+                            "signature, or a word in a log message or comment.",
+                    ),
+            )
+
+        internal fun instructions(
+            query: String,
+            block: HeatBlock,
+        ) = JsonObject().apply {
+            addProperty("query", query)
+            addProperty("question", "Is this block one of the places in the code that `query` is about?")
+            add(
+                "block",
+                JsonObject().apply {
+                    addProperty("file", block.filePath)
+                    addProperty("declaration", block.name)
+                    block.kind?.let { addProperty("kind", it.unit) }
+                    addProperty("code", numbered(block))
+                },
             )
         }
 
-        private val CRITERIA = mapOf(
-            true to JsonPrimitive(
-                "The block's own code does what the query describes, or answers yes to it: a reader following the query " +
-                    "would want to read this block.",
-            ),
-            false to JsonPrimitive(
-                "The block does something else; it may only name the subject in passing, such as an import, a type in a " +
-                    "signature, or a word in a log message or comment.",
-            ),
-        )
-
-        internal fun instructions(query: String, block: HeatBlock) = JsonObject().apply {
-            addProperty("query", query)
-            addProperty("question", "Is this block one of the places in the code that `query` is about?")
-            add("block", JsonObject().apply {
-                addProperty("file", block.filePath)
-                addProperty("declaration", block.name)
-                block.kind?.let { addProperty("kind", it.unit) }
-                addProperty("code", numbered(block))
-            })
-        }
-
         private fun numbered(block: HeatBlock): String {
-            val width = block.lines.last.toString().length
+            val width =
+                block.lines.last
+                    .toString()
+                    .length
             val out = StringBuilder()
             for ((index, line) in block.code.split('\n').withIndex()) {
                 val formatted = "${(block.lines.first + index).toString().padStart(width)} | $line"

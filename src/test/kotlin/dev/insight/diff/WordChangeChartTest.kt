@@ -1,18 +1,27 @@
 package dev.insight.diff
 
-import java.awt.image.BufferedImage
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.awt.image.BufferedImage
 
 class WordChangeChartTest {
-    private fun file(path: String, patch: String) = ReviewFile(path, "/$path", null, "modified", patch, path)
+    private fun file(
+        path: String,
+        patch: String,
+    ) = ReviewFile(path, "/$path", null, "modified", patch, path)
 
     @Test
     fun testCountsOnlyRemovedAndAddedLinesOfEveryHunk() {
-        val changes = wordChanges(listOf(
-            file("a.kt", "@@ -1,3 +1,3 @@\n context stays\n-val oldName = load()\n+val newName = load()\n"),
-            file("b.kt", "@@ -1,1 +1,2 @@\n+val newName = 2\n+x\n"),
-        ))
+        val changes =
+            wordChanges(
+                listOf(
+                    file("a.kt", "@@ -1,3 +1,3 @@\n context stays\n-val oldName = load()\n+val newName = load()\n"),
+                    file("b.kt", "@@ -1,1 +1,2 @@\n+val newName = 2\n+x\n"),
+                ),
+            )
         val byWord = changes.words.associateBy { it.word }
         assertNull("context lines are not counted", byWord["context"])
         assertNull("single letters are not counted", byWord["x"])
@@ -56,12 +65,19 @@ class WordChangeChartTest {
 
     @Test
     fun testLineCountsIncludeBlankAndPunctuationLinesAndIgnoreHeadersContextAndTheWordLimit() {
-        val changes = wordChanges(listOf(
-            file("a.kt", "diff --git a/a.kt b/a.kt\n--- a/a.kt\n+++ b/a.kt\n" +
-                "@@ -1,3 +1,4 @@\n context ignored\n-oldWord oldWord\n-\n+newWord\n+\n+{}\n" +
-                "\\ No newline at end of file\n@@ -10 +11 @@\n-x\n+123\n"),
-            file("b.kt", "--- /dev/null\n+++ b/b.kt\n@@ -0,0 +1,2 @@\n+otherName\n+}\n"),
-        ), limit = 1)
+        val changes =
+            wordChanges(
+                listOf(
+                    file(
+                        "a.kt",
+                        "diff --git a/a.kt b/a.kt\n--- a/a.kt\n+++ b/a.kt\n" +
+                            "@@ -1,3 +1,4 @@\n context ignored\n-oldWord oldWord\n-\n+newWord\n+\n+{}\n" +
+                            "\\ No newline at end of file\n@@ -10 +11 @@\n-x\n+123\n",
+                    ),
+                    file("b.kt", "--- /dev/null\n+++ b/b.kt\n@@ -0,0 +1,2 @@\n+otherName\n+}\n"),
+                ),
+                limit = 1,
+            )
         assertEquals(listOf("oldWord"), changes.words.map { it.word })
         assertEquals(ChangedLineCounts(deleted = 3, added = 6), changes.lines)
     }

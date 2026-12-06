@@ -6,13 +6,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReportRendererTest {
-    private val index = ReportProjectIndex(
-        files = listOf("src/Foo.kt", "src/Bar.kt", "docs/notes.md"),
-        reviewScopeFiles = setOf("src/Foo.kt"),
-    )
+    private val index =
+        ReportProjectIndex(
+            files = listOf("src/Foo.kt", "src/Bar.kt", "docs/notes.md"),
+            reviewScopeFiles = setOf("src/Foo.kt"),
+        )
 
     @Test fun `escapes dangerous HTML in prose, headings, code spans, and tables`() {
-        val md = """
+        val md =
+            """
             # Title <script>alert(1)</script>
 
             Prose with <img src=x onerror=alert(1)> & `src/Foo.kt` <tag>.
@@ -20,7 +22,7 @@ class ReportRendererTest {
             | Col & 1 | Col "2" |
             | --- | ---: |
             | `<b>` | `src/Bar.kt:L12` |
-        """.trimIndent()
+            """.trimIndent()
         val rendered = renderMarkdownReport(md, index)
         assertFalse(rendered.html.contains("<script>"))
         assertFalse(rendered.html.contains("<img"))
@@ -32,14 +34,15 @@ class ReportRendererTest {
     }
 
     @Test fun `renders markdown headings, task lists, blockquotes, fenced code, and explicit links`() {
-        val md = """
+        val md =
+            """
             ## Summary
 
             - [ ] Fix [Foo](src/Foo.kt#L10-L20)
             - [x] Check **bold `src/Bar.kt:5`** and `snake_case_name`
 
             > Note about `src/Foo.kt`
-        """.trimIndent()
+            """.trimIndent()
         val rendered = renderMarkdownReport(md, index)
         assertTrue(rendered.html.contains("<h2>Summary</h2>"))
         assertTrue(rendered.html.contains("&#9744; Fix <a class=\"rl\" href=\"report-link:0\">Foo</a>"))
@@ -63,10 +66,11 @@ class ReportRendererTest {
     }
 
     @Test fun `renders plain text with line numbers and smart contextual links`() {
-        val text = """
+        val text =
+            """
             Error in src/Foo.kt:L15:
               see L22-L25 for details
-        """.trimIndent()
+            """.trimIndent()
         val rendered = renderPlainTextReport(text, index)
         assertTrue(rendered.html.contains("<pre class=\"raw-text\">"))
         assertTrue(rendered.html.contains("<span class=\"ln\"> 1  </span>"))

@@ -107,8 +107,22 @@ internal fun PsiElement.navigationReferences(
 
 /** PSI roles used to group calls and branch-ending exits. */
 enum class ControlNode {
-    IF, IF_PART, ELSE_PART, CONDITIONAL, SWITCH, CASE, LABEL, TRY, HANDLER, LOOP, BLOCK, LAMBDA,
-    RETURN, THROW, RAISE, OTHER,
+    IF,
+    IF_PART,
+    ELSE_PART,
+    CONDITIONAL,
+    SWITCH,
+    CASE,
+    LABEL,
+    TRY,
+    HANDLER,
+    LOOP,
+    BLOCK,
+    LAMBDA,
+    RETURN,
+    THROW,
+    RAISE,
+    OTHER,
 }
 
 internal fun PsiFile.callGraphSupports(): List<CallGraphLanguageSupport> =
@@ -122,6 +136,9 @@ internal fun leadingDocComment(element: PsiElement): PsiComment? {
 
 internal fun commentAbove(element: PsiElement): PsiComment? {
     val previous = element.prevSibling
-    return if (previous is PsiWhiteSpace && previous.text.count { it == '\n' } <= 1)
-        previous.prevSibling as? PsiComment else previous as? PsiComment
+    return if (previous is PsiWhiteSpace && previous.text.count { it == '\n' } <= 1) {
+        previous.prevSibling as? PsiComment
+    } else {
+        previous as? PsiComment
+    }
 }

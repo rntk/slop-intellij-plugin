@@ -7,19 +7,21 @@ import com.intellij.testFramework.PsiTestUtil
 import com.intellij.testFramework.TestActionEvent
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 
+@Suppress("ktlint:standard:function-naming")
 class ReviewDirectoryActionTest : BasePlatformTestCase() {
     fun `test update restores directory wording and reflects changed exclusions`() {
         val file = myFixture.addFileToProject("scope/Main.java", "class Main {}").virtualFile
         val directory = file.parent
         var selected: VirtualFile? = file
         val action = ReviewDirectoryAction()
-        val context = DataContext { key ->
-            when (key) {
-                CommonDataKeys.PROJECT.name -> project
-                CommonDataKeys.VIRTUAL_FILE.name -> selected
-                else -> null
+        val context =
+            DataContext { key ->
+                when (key) {
+                    CommonDataKeys.PROJECT.name -> project
+                    CommonDataKeys.VIRTUAL_FILE.name -> selected
+                    else -> null
+                }
             }
-        }
         val event = TestActionEvent.createTestEvent(action, context)
         action.update(event)
         assertTrue(event.presentation.isEnabledAndVisible)

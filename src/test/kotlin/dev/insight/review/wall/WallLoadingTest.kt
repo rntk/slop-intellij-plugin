@@ -7,8 +7,10 @@ import org.junit.Test
 class WallLoadingTest {
     private val paths = (1..6).map { "src/F$it.kt" }
 
-    private fun block(path: String, loadMore: ((Int) -> WallBlock)? = null) =
-        WallBlock(path, path, "", listOf(WallLine(WallLine.Kind.CONTEXT, " $path")), if (loadMore != null) 1 else 0, loadMore = loadMore)
+    private fun block(
+        path: String,
+        loadMore: ((Int) -> WallBlock)? = null,
+    ) = WallBlock(path, path, "", listOf(WallLine(WallLine.Kind.CONTEXT, " $path")), if (loadMore != null) 1 else 0, loadMore = loadMore)
 
     @Test
     fun listedPathsDropViewedFilesOnlyWhenFilteringToUnviewed() {
@@ -21,7 +23,10 @@ class WallLoadingTest {
     fun newScopeOrFirstContentLoadsTheFirstChunk() {
         val previous = linkedSetOf("src/F5.kt")
         assertEquals(paths.take(3).toSet(), wallLoadedPaths(paths, paths, previous, shownCount = 1, scopeChanged = true, chunk = 3))
-        assertEquals(paths.take(3).toSet(), wallLoadedPaths(paths, emptyList(), emptySet(), shownCount = 0, scopeChanged = false, chunk = 3))
+        assertEquals(
+            paths.take(3).toSet(),
+            wallLoadedPaths(paths, emptyList(), emptySet(), shownCount = 0, scopeChanged = false, chunk = 3),
+        )
     }
 
     @Test
@@ -48,7 +53,16 @@ class WallLoadingTest {
 
     @Test
     fun shownBlocksFollowListedOrderAndSkipUnloadedOrMissingPaths() {
-        val content = WallContent(WallScope(null, "t"), emptyList(), allPaths = paths, blockFor = { p -> if (p == "src/F3.kt") null else block(p) })
+        val content =
+            WallContent(WallScope(null, "t"), emptyList(), allPaths = paths, blockFor = { p ->
+                if (p ==
+                    "src/F3.kt"
+                ) {
+                    null
+                } else {
+                    block(p)
+                }
+            })
         val shown = wallShownBlocks(content, paths, setOf("src/F4.kt", "src/F1.kt", "src/F3.kt"), emptySet(), mutableMapOf())
         assertEquals(listOf("src/F1.kt", "src/F4.kt"), shown.map { it.path })
     }
@@ -56,7 +70,11 @@ class WallLoadingTest {
     @Test
     fun expandedPathsShowAllTheirLinesAndReuseTheExpansionForAnUnchangedBlock() {
         var loads = 0
-        val raw = block("src/F1.kt") { loads++; block("src/F1.kt").copy(lines = List(3) { WallLine(WallLine.Kind.CONTEXT, " $it") }) }
+        val raw =
+            block("src/F1.kt") {
+                loads++
+                block("src/F1.kt").copy(lines = List(3) { WallLine(WallLine.Kind.CONTEXT, " $it") })
+            }
         val content = WallContent(WallScope(null, "t"), listOf(raw))
         val cache = mutableMapOf<String, Pair<WallBlock, WallBlock>>()
         val first = wallShownBlocks(content, listOf("src/F1.kt"), setOf("src/F1.kt"), setOf("src/F1.kt"), cache).single()

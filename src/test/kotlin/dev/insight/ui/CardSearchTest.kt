@@ -5,11 +5,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CardSearchTest {
-    private val cards = listOf(
-        CardCandidate(1, "loadRoot", context = listOf("CanvasSessionController")),
-        CardCandidate(2, "rootLoaded", text = "Called once the file is shown."),
-        CardCandidate(3, "reveal", context = listOf("CanvasSessionPanel", "CanvasSessionPanel.kt"), text = "Scrolls to a card."),
-    )
+    private val cards =
+        listOf(
+            CardCandidate(1, "loadRoot", context = listOf("CanvasSessionController")),
+            CardCandidate(2, "rootLoaded", text = "Called once the file is shown."),
+            CardCandidate(3, "reveal", context = listOf("CanvasSessionPanel", "CanvasSessionPanel.kt"), text = "Scrolls to a card."),
+        )
 
     private fun search(query: String) = searchCards(cards, query).map { it.key }
 

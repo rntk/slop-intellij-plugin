@@ -25,13 +25,25 @@ data class ClaimClass(
 /** Storage for classifications, keyed by [ClaimClassifier.cacheKey]. */
 interface ClaimClassCache {
     fun get(key: String): ClaimClass?
-    fun put(key: String, value: ClaimClass)
+
+    fun put(
+        key: String,
+        value: ClaimClass,
+    )
 }
 
 class InMemoryClaimClassCache : ClaimClassCache {
     private val map = ConcurrentHashMap<String, ClaimClass>()
+
     override fun get(key: String): ClaimClass? = map[key]
-    override fun put(key: String, value: ClaimClass) { map[key] = value }
+
+    override fun put(
+        key: String,
+        value: ClaimClass,
+    ) {
+        map[key] = value
+    }
+
     val size: Int get() = map.size
 }
 
@@ -45,7 +57,9 @@ class ClaimClassifier(
     private val cache: ClaimClassCache = InMemoryClaimClassCache(),
     private val batchSize: Int = 8,
 ) {
-    init { require(batchSize > 0) { "batchSize must be positive" } }
+    init {
+        require(batchSize > 0) { "batchSize must be positive" }
+    }
 
     internal val usesDecisions: Boolean get() = decide != null
 
@@ -59,9 +73,10 @@ class ClaimClassifier(
         }
         val fn = decide ?: return result
         for (batch in pending.distinctBy { it.id }.chunked(batchSize)) {
-            val answers = runCatchingReported(LOG, "Could not classify a batch of ${batch.size} claims with Decisions") {
-                fn(request(batch)).answers
-            }.getOrNull() ?: continue
+            val answers =
+                runCatchingReported(LOG, "Could not classify a batch of ${batch.size} claims with Decisions") {
+                    fn(request(batch)).answers
+                }.getOrNull() ?: continue
             for (claim in batch) {
                 val decided = fromAnswers(claim, answers) ?: continue
                 result[claim.id] = decided
@@ -72,30 +87,43 @@ class ClaimClassifier(
     }
 
     private fun request(batch: List<Claim>): DecisionRequest {
-        val state = JsonObject().apply {
-            batch.forEach { claim ->
-                add(claim.id, JsonObject().apply {
-                    addProperty("text", claim.text)
-                    addProperty("level", claim.level.name.lowercase())
-                    addProperty("area", claim.area)
-                })
+        val state =
+            JsonObject().apply {
+                batch.forEach { claim ->
+                    add(
+                        claim.id,
+                        JsonObject().apply {
+                            addProperty("text", claim.text)
+                            addProperty("level", claim.level.name.lowercase())
+                            addProperty("area", claim.area)
+                        },
+                    )
+                }
             }
-        }
         val questions = LinkedHashMap<String, DecisionQuestion>()
         for (claim in batch) {
-            questions[key(DETAIL, claim)] = DecisionQuestion.Noul(
-                "Is the claim `${claim.id}` an implementation detail, something a newcomer reading a high-level overview of the " +
-                    "code does not need and that is tied to how one piece of code is written?")
-            questions[key(VOLATILE, claim)] = DecisionQuestion.Noul(
-                "Does the claim `${claim.id}` mention frequently changing values (counts, limits, defaults, version numbers)?")
-            questions[key(STABILITY, claim)] = DecisionQuestion.Score(
-                "How long will the claim `${claim.id}` stay true as the code evolves through small changes?",
-                STABILITY_LEVELS.map { com.google.gson.JsonPrimitive(it) })
+            questions[key(DETAIL, claim)] =
+                DecisionQuestion.Noul(
+                    "Is the claim `${claim.id}` an implementation detail, something a newcomer reading a high-level overview of the " +
+                        "code does not need and that is tied to how one piece of code is written?",
+                )
+            questions[key(VOLATILE, claim)] =
+                DecisionQuestion.Noul(
+                    "Does the claim `${claim.id}` mention frequently changing values (counts, limits, defaults, version numbers)?",
+                )
+            questions[key(STABILITY, claim)] =
+                DecisionQuestion.Score(
+                    "How long will the claim `${claim.id}` stay true as the code evolves through small changes?",
+                    STABILITY_LEVELS.map { com.google.gson.JsonPrimitive(it) },
+                )
         }
         return DecisionRequest(state, questions)
     }
 
-    private fun fromAnswers(claim: Claim, answers: Map<String, DecisionAnswer>): ClaimClass? {
+    private fun fromAnswers(
+        claim: Claim,
+        answers: Map<String, DecisionAnswer>,
+    ): ClaimClass? {
         val detail = answers[key(DETAIL, claim)] as? DecisionAnswer.Noul ?: return null
         val volatile = answers[key(VOLATILE, claim)] as? DecisionAnswer.Noul ?: return null
         val stability = answers[key(STABILITY, claim)] as? DecisionAnswer.Score ?: return null
@@ -110,29 +138,40 @@ class ClaimClassifier(
     }
 
     private fun certainty(noul: Double) = (kotlin.math.abs(noul - 0.5) * 2).coerceIn(0.0, 1.0)
-    private fun key(kind: String, claim: Claim) = "$kind:${claim.id}"
+
+    private fun key(
+        kind: String,
+        claim: Claim,
+    ) = "$kind:${claim.id}"
 
     companion object {
         private val LOG = logger<ClaimClassifier>()
         private const val DETAIL = "detail"
         private const val VOLATILE = "volatile"
         private const val STABILITY = "stability"
-        private val STABILITY_LEVELS = listOf(
-            "Changes with almost any edit nearby",
-            "Likely to change within weeks",
-            "Holds across several refactorings",
-            "Holds until the feature is redesigned",
-            "Holds for the life of the feature",
-        )
+        private val STABILITY_LEVELS =
+            listOf(
+                "Changes with almost any edit nearby",
+                "Likely to change within weeks",
+                "Holds across several refactorings",
+                "Holds until the feature is redesigned",
+                "Holds for the life of the feature",
+            )
 
         fun cacheKey(claim: Claim): String = claim.id + "\u0000" + normalizeClaimText(claim.text)
 
-        private val NUMBER_UNIT = Regex(
-            "\\b\\d+(?:[.,]\\d+)?\\s?(?:ms|s|sec|seconds?|minutes?|min|hours?|kb|mb|gb|kib|mib|px|%|chars?|characters|items|lines|tokens|files|times|retries|threads|entries|bytes)\\b",
-            RegexOption.IGNORE_CASE)
+        private val NUMBER_UNIT =
+            Regex(
+                "\\b\\d+(?:[.,]\\d+)?\\s?(?:ms|s|sec|seconds?|minutes?|min|hours?|kb|mb|gb|kib|mib|px|%|chars?|characters|items|lines|tokens|files|times|retries|threads|entries|bytes)\\b",
+                RegexOption.IGNORE_CASE,
+            )
         private val VERSION = Regex("\\bv?\\d+\\.\\d+(?:\\.\\d+)*\\b")
         private val CONSTANT = Regex("\\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\\b")
-        private val LIMIT_WORDS = Regex("\\b(?:defaults? (?:to|of|is)|at most|at least|up to|limited to|capped at|maximum of|minimum of|timeout of)\\b", RegexOption.IGNORE_CASE)
+        private val LIMIT_WORDS =
+            Regex(
+                "\\b(?:defaults? (?:to|of|is)|at most|at least|up to|limited to|capped at|maximum of|minimum of|timeout of)\\b",
+                RegexOption.IGNORE_CASE,
+            )
         private val BARE_NUMBER = Regex("(?<![\\w`.-])\\d{2,}(?![\\w`])")
         private val BACKTICKED = Regex("`[^`]+`")
 
@@ -146,20 +185,23 @@ class ClaimClassifier(
             val volatile = volatileTag || valueHits > 0
             val words = text.split(Regex("\\s+")).count { it.isNotBlank() }.coerceAtLeast(1)
             val density = BACKTICKED.findAll(text).count().toDouble() / words
-            val levelWeight = when (claim.level) {
-                ClaimLevel.SYMBOL -> 0.4
-                ClaimLevel.FILE -> 0.15
-                ClaimLevel.MODULE, ClaimLevel.FLOW -> 0.0
-            }
+            val levelWeight =
+                when (claim.level) {
+                    ClaimLevel.SYMBOL -> 0.4
+                    ClaimLevel.FILE -> 0.15
+                    ClaimLevel.MODULE, ClaimLevel.FLOW -> 0.0
+                }
             val detail = detailTag || levelWeight + (density * 2).coerceAtMost(0.5) >= 0.5
-            val base = when (claim.level) {
-                ClaimLevel.FLOW -> 0.8
-                ClaimLevel.MODULE -> 0.7
-                ClaimLevel.FILE -> 0.5
-                ClaimLevel.SYMBOL -> 0.3
-            }
-            val stability = claim.stability
-                ?: (base - (if (volatile) 0.3 else 0.0) - (if (detail) 0.2 else 0.0)).coerceIn(0.0, 1.0)
+            val base =
+                when (claim.level) {
+                    ClaimLevel.FLOW -> 0.8
+                    ClaimLevel.MODULE -> 0.7
+                    ClaimLevel.FILE -> 0.5
+                    ClaimLevel.SYMBOL -> 0.3
+                }
+            val stability =
+                claim.stability
+                    ?: (base - (if (volatile) 0.3 else 0.0) - (if (detail) 0.2 else 0.0)).coerceIn(0.0, 1.0)
             val confidence = if (volatileTag || detailTag) 0.9 else 0.4
             return ClaimClass(detail, volatile, stability, confidence)
         }

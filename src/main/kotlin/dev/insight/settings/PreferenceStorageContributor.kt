@@ -13,24 +13,35 @@ import dev.insight.storage.StoredDataItem
 internal class PreferenceStorageContributor : StorageContributor {
     override suspend fun scan(context: StorageContext): List<StoredDataItem> {
         val project = context.liveProject
-        val (projectValues, appValues) = context.onEdt {
-            val projectProps = project?.let { PropertiesComponent.getInstance(it) }
-            val projectValues = projectProps?.let { setValues(it, PreferenceKeys.allProjectPreferences()) }.orEmpty()
-            projectValues to setValues(PropertiesComponent.getInstance(), PreferenceKeys.allApplicationPreferences())
-        }
+        val (projectValues, appValues) =
+            context.onEdt {
+                val projectProps = project?.let { PropertiesComponent.getInstance(it) }
+                val projectValues = projectProps?.let { setValues(it, PreferenceKeys.allProjectPreferences()) }.orEmpty()
+                projectValues to setValues(PropertiesComponent.getInstance(), PreferenceKeys.allApplicationPreferences())
+            }
         return projectValues.map { (pref, value) ->
-            item(pref, value, StorageScope.CURRENT_PROJECT, "current:pref:", "storage.preference.project.name", "storage.location.workspace") {
+            item(
+                pref,
+                value,
+                StorageScope.CURRENT_PROJECT,
+                "current:pref:",
+                "storage.preference.project.name",
+                "storage.location.workspace",
+            ) {
                 PropertiesComponent.getInstance(it.requireProject())
             }
-        } + appValues.map { (pref, value) ->
-            item(pref, value, StorageScope.IDE_WIDE, "ide:pref:", "storage.preference.app.name", "storage.location.ide.preferences") {
-                PropertiesComponent.getInstance()
+        } +
+            appValues.map { (pref, value) ->
+                item(pref, value, StorageScope.IDE_WIDE, "ide:pref:", "storage.preference.app.name", "storage.location.ide.preferences") {
+                    PropertiesComponent.getInstance()
+                }
             }
-        }
     }
 
-    private fun setValues(props: PropertiesComponent, prefs: List<PreferenceKeys.KnownPreference>) =
-        prefs.mapNotNull { pref -> if (props.isValueSet(pref.key)) pref to props.getValue(pref.key).orEmpty() else null }
+    private fun setValues(
+        props: PropertiesComponent,
+        prefs: List<PreferenceKeys.KnownPreference>,
+    ) = prefs.mapNotNull { pref -> if (props.isValueSet(pref.key)) pref to props.getValue(pref.key).orEmpty() else null }
 
     private fun item(
         pref: PreferenceKeys.KnownPreference,
@@ -51,11 +62,17 @@ internal class PreferenceStorageContributor : StorageContributor {
         location = InsightBundle.message(locationKey, pref.key),
         diskPath = null,
         description = pref.description,
-        details = InsightBundle.message("storage.preference.details", pref.key,
-            value.ifBlank { InsightBundle.message("storage.preference.empty") }, pref.description),
-        delete = StorageDelete { context ->
-            val props = properties(context)
-            context.onEdt { props.unsetValue(pref.key) }
-        },
+        details =
+            InsightBundle.message(
+                "storage.preference.details",
+                pref.key,
+                value.ifBlank { InsightBundle.message("storage.preference.empty") },
+                pref.description,
+            ),
+        delete =
+            StorageDelete { context ->
+                val props = properties(context)
+                context.onEdt { props.unsetValue(pref.key) }
+            },
     )
 }

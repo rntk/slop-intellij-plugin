@@ -14,13 +14,16 @@ class ExploredGraphTest {
     @Test
     fun `queries reuse edge indexes until the snapshot changes`() {
         var scans = 0
-        fun counted(edges: Set<CallGraphEdge>) = object : AbstractSet<CallGraphEdge>() {
-            override val size get() = edges.size
-            override fun iterator(): Iterator<CallGraphEdge> {
-                scans++
-                return edges.iterator()
+
+        fun counted(edges: Set<CallGraphEdge>) =
+            object : AbstractSet<CallGraphEdge>() {
+                override val size get() = edges.size
+
+                override fun iterator(): Iterator<CallGraphEdge> {
+                    scans++
+                    return edges.iterator()
+                }
             }
-        }
         var current = graph.copy(edges = counted(graph.edges))
         val occurrences = emptyList<CallOccurrence>()
         val explored = ExploredGraph({ current to occurrences })
@@ -54,24 +57,39 @@ class ExploredGraphTest {
         assertEquals(listOf(listOf(0, 1, 2)), shortestCallPaths(listOf(0), 2, 8, 3) { calls[it].orEmpty() })
     }
 
-    private val graph = CallGraph(listOf(
-        node(0, "Server.kt", SymbolKind.FILE),
-        node(1, "start"),
-        node(2, "addHandler"),
-        node(3, "Router", SymbolKind.CLASS),
-        node(4, "register"),
-        CallGraphNode(5, "println", "kotlin.io", "", 0, inProject = false, filePath = null),
-    ), setOf(
-        CallGraphEdge(0, 1, RelationKind.CONTAINS),
-        CallGraphEdge(3, 4, RelationKind.CONTAINS),
-        CallGraphEdge(1, 2), CallGraphEdge(2, 4), CallGraphEdge(2, 5),
-    ), truncated = false, projectGraph = true)
+    private val graph =
+        CallGraph(
+            listOf(
+                node(0, "Server.kt", SymbolKind.FILE),
+                node(1, "start"),
+                node(2, "addHandler"),
+                node(3, "Router", SymbolKind.CLASS),
+                node(4, "register"),
+                CallGraphNode(5, "println", "kotlin.io", "", 0, inProject = false, filePath = null),
+            ),
+            setOf(
+                CallGraphEdge(0, 1, RelationKind.CONTAINS),
+                CallGraphEdge(3, 4, RelationKind.CONTAINS),
+                CallGraphEdge(1, 2),
+                CallGraphEdge(2, 4),
+                CallGraphEdge(2, 5),
+            ),
+            truncated = false,
+            projectGraph = true,
+        )
 
-    private fun node(id: Int, name: String, kind: SymbolKind = SymbolKind.FUNCTION) =
-        CallGraphNode(id, name, "", "Server.kt:${id + 1}", 0, inProject = true, kind = kind, filePath = "/project/src/Server.kt")
+    private fun node(
+        id: Int,
+        name: String,
+        kind: SymbolKind = SymbolKind.FUNCTION,
+    ) = CallGraphNode(id, name, "", "Server.kt:${id + 1}", 0, inProject = true, kind = kind, filePath = "/project/src/Server.kt")
 
-    private val explored = ExploredGraph({ graph to emptyList() }, summaries = { if (it == 2) "Registers a handler." else null },
-        relative = { it.removePrefix("/project/") })
+    private val explored =
+        ExploredGraph(
+            { graph to emptyList() },
+            summaries = { if (it == 2) "Registers a handler." else null },
+            relative = { it.removePrefix("/project/") },
+        )
 
     @Test
     fun `symbols are described with ids, relative paths, summaries and their calls`() {

@@ -18,11 +18,16 @@ import dev.insight.review.ui.patchLines
  * Deterministic PSI-based scanner for code constructs (error handling, control flow, resources, concurrency) across Code Review and Diff Review files.
  * Each file is parsed/read inside its own `smartReadAction` so write actions never stall.
  */
-internal class ErrorHandlingAnalyzer(private val project: Project) {
+internal class ErrorHandlingAnalyzer(
+    private val project: Project,
+) {
     private val supports: List<ErrorHandlingLanguageSupport>
         get() = ErrorHandlingLanguageSupport.EP_NAME.extensionList
 
-    suspend fun analyze(files: List<ReviewSource>, checkCanceled: () -> Unit = {}): ErrorHandlingReport {
+    suspend fun analyze(
+        files: List<ReviewSource>,
+        checkCanceled: () -> Unit = {},
+    ): ErrorHandlingReport {
         val results = ArrayList<FileErrorHandling>(files.size)
         var unsupported = 0
         for (source in files) {
@@ -47,22 +52,26 @@ internal class ErrorHandlingAnalyzer(private val project: Project) {
         if (target.text.length > MAX_TEXT) return skipped("Not analyzed: over the 1 MB size limit")
 
         val fileName = target.path.substringAfterLast('/')
-        val fileType = FileTypeManager.getInstance().getFileTypeByFileName(fileName) as? LanguageFileType
-            ?: return skipped("Not source code")
+        val fileType =
+            FileTypeManager.getInstance().getFileTypeByFileName(fileName) as? LanguageFileType
+                ?: return skipped("Not source code")
 
         val psiFile = findOrParsePsi(target.path, source.absolutePath, fileType, target.text, target.side)
-        val support = supports.firstOrNull { it.supportsFile(psiFile) }
-            ?: return skipped(UNSUPPORTED_LANGUAGE_REASON)
+        val support =
+            supports.firstOrNull { it.supportsFile(psiFile) }
+                ?: return skipped(UNSUPPORTED_LANGUAGE_REASON)
 
         val rawRanges = support.findErrorHandling(psiFile)
-        val tagged = rawRanges.map { range ->
-            val inDiff = when {
-                !target.isDiff -> false
-                target.side == ErrorHandlingSide.BEFORE -> true
-                else -> (range.startLine..range.endLine).any { it in target.changedAfterLines }
+        val tagged =
+            rawRanges.map { range ->
+                val inDiff =
+                    when {
+                        !target.isDiff -> false
+                        target.side == ErrorHandlingSide.BEFORE -> true
+                        else -> (range.startLine..range.endLine).any { it in target.changedAfterLines }
+                    }
+                range.copy(side = target.side, inDiff = inDiff)
             }
-            range.copy(side = target.side, inDiff = inDiff)
-        }
         return FileErrorHandling(
             path = source.path,
             absolutePath = source.absolutePath,
@@ -78,10 +87,13 @@ internal class ErrorHandlingAnalyzer(private val project: Project) {
         side: ErrorHandlingSide,
     ): PsiFile {
         if (side == ErrorHandlingSide.AFTER && absolutePath.isNotEmpty()) {
-            val live = LocalFileSystem.getInstance().findFileByPath(absolutePath)
-                ?.let { PsiManager.getInstance(project).findFile(it) }
-                // textMatches compares against the PSI tree without building the full file text.
-                ?.takeIf { it.textMatches(text) && CallGraphAnalyzer.isInProject(project, it) }
+            val live =
+                LocalFileSystem
+                    .getInstance()
+                    .findFileByPath(absolutePath)
+                    ?.let { PsiManager.getInstance(project).findFile(it) }
+                    // textMatches compares against the PSI tree without building the full file text.
+                    ?.takeIf { it.textMatches(text) && CallGraphAnalyzer.isInProject(project, it) }
             if (live != null) return live
         }
         return PsiFileFactory.getInstance(project).createFileFromText(path.substringAfterLast('/'), fileType, text)
@@ -108,9 +120,10 @@ internal class ErrorHandlingAnalyzer(private val project: Project) {
                     changedAfterLines = emptySet(),
                 )
             } else if (!after.isNullOrEmpty()) {
-                val changed = patchLines(source.patch)
-                    .filter { it.side == LineSide.AFTER && it.marker == '+' }
-                    .mapTo(HashSet()) { it.number }
+                val changed =
+                    patchLines(source.patch)
+                        .filter { it.side == LineSide.AFTER && it.marker == '+' }
+                        .mapTo(HashSet()) { it.number }
                 AnalysisTarget(
                     path = source.path,
                     text = after,

@@ -17,10 +17,12 @@ class ContextSummaryScopesTest {
         val fileA = reviewFile("src/A.kt")
         val fileB = reviewFile("src/B.kt")
         val candidates = diffScopes(fileA, line = 1, side = SourceSide.AFTER, symbols = emptyList(), allFiles = listOf(fileA, fileB))
-        val lookup = object : ContextSummaryLookup {
-            override fun fileDiffSummary(path: String) = if (path == "src/A.kt") "Updates A." else null
-            override fun changeSummary(files: List<String>) = if (files == listOf("src/A.kt", "src/B.kt")) "Overall change." else null
-        }
+        val lookup =
+            object : ContextSummaryLookup {
+                override fun fileDiffSummary(path: String) = if (path == "src/A.kt") "Updates A." else null
+
+                override fun changeSummary(files: List<String>) = if (files == listOf("src/A.kt", "src/B.kt")) "Overall change." else null
+            }
 
         val enriched = appendSummaryScopes(candidates, lookup)
         assertEquals(
@@ -50,14 +52,39 @@ class ContextSummaryScopesTest {
 
     @Test
     fun sourceFileAndDirectoryScopesInsertSummaries() {
-        val fileCandidates = sourceScopes("src/A.kt", "/repo/src/A.kt", "val x = 1\n", line = 1, selection = null,
-            symbols = emptyList(), vcsHunk = null)
-        val dirScope = CodeContext(ContextScopeKind.DIRECTORY, "Directory src", "src", "/repo/src", null,
-            SourceSide.CURRENT, "A.kt\n", files = listOf("src/A.kt"))
-        val lookup = object : ContextSummaryLookup {
-            override fun fileSummary(path: String, absolutePath: String?) = "Defines x."
-            override fun directorySummary(path: String, absolutePath: String?) = "Holds A."
-        }
+        val fileCandidates =
+            sourceScopes(
+                "src/A.kt",
+                "/repo/src/A.kt",
+                "val x = 1\n",
+                line = 1,
+                selection = null,
+                symbols = emptyList(),
+                vcsHunk = null,
+            )
+        val dirScope =
+            CodeContext(
+                ContextScopeKind.DIRECTORY,
+                "Directory src",
+                "src",
+                "/repo/src",
+                null,
+                SourceSide.CURRENT,
+                "A.kt\n",
+                files = listOf("src/A.kt"),
+            )
+        val lookup =
+            object : ContextSummaryLookup {
+                override fun fileSummary(
+                    path: String,
+                    absolutePath: String?,
+                ) = "Defines x."
+
+                override fun directorySummary(
+                    path: String,
+                    absolutePath: String?,
+                ) = "Holds A."
+            }
 
         val enrichedFile = appendSummaryScopes(fileCandidates, lookup)
         assertEquals(listOf(ContextScopeKind.LINE, ContextScopeKind.FILE, ContextScopeKind.SUMMARY), enrichedFile.map { it.kind })
@@ -72,14 +99,35 @@ class ContextSummaryScopesTest {
 
     @Test
     fun standaloneDiffAttachesDiffSummaryToFileScopeAndBeforeSideSkipsCodeSummary() {
-        val fileAfter = CodeContext(ContextScopeKind.FILE, "File A.kt", "src/A.kt", "/repo/src/A.kt", null,
-            SourceSide.AFTER, "new\n")
-        val fileBefore = CodeContext(ContextScopeKind.FILE, "File A.kt", "src/A.kt", "/repo/src/A.kt", null,
-            SourceSide.BEFORE, "old\n")
-        val lookup = object : ContextSummaryLookup {
-            override fun fileDiffSummary(path: String) = "Diff prose."
-            override fun fileSummary(path: String, absolutePath: String?) = "Code prose."
-        }
+        val fileAfter =
+            CodeContext(
+                ContextScopeKind.FILE,
+                "File A.kt",
+                "src/A.kt",
+                "/repo/src/A.kt",
+                null,
+                SourceSide.AFTER,
+                "new\n",
+            )
+        val fileBefore =
+            CodeContext(
+                ContextScopeKind.FILE,
+                "File A.kt",
+                "src/A.kt",
+                "/repo/src/A.kt",
+                null,
+                SourceSide.BEFORE,
+                "old\n",
+            )
+        val lookup =
+            object : ContextSummaryLookup {
+                override fun fileDiffSummary(path: String) = "Diff prose."
+
+                override fun fileSummary(
+                    path: String,
+                    absolutePath: String?,
+                ) = "Code prose."
+            }
 
         val enrichedAfter = appendSummaryScopes(listOf(fileAfter), lookup)
         assertEquals(listOf("File A.kt", "Diff summary of A.kt", "Summary of A.kt"), enrichedAfter.map { it.label })
@@ -106,27 +154,57 @@ class ContextSummaryScopesTest {
 
     @Test
     fun blankOrMissingSummariesReturnOriginalListAndPreserveDefaultIndex() {
-        val candidates = sourceScopes("src/A.kt", null, "val x = 1\n", line = 1, selection = null,
-            symbols = emptyList(), vcsHunk = null)
-        val blankLookup = object : ContextSummaryLookup {
-            override fun fileSummary(path: String, absolutePath: String?) = "   \n"
-        }
+        val candidates =
+            sourceScopes(
+                "src/A.kt",
+                null,
+                "val x = 1\n",
+                line = 1,
+                selection = null,
+                symbols = emptyList(),
+                vcsHunk = null,
+            )
+        val blankLookup =
+            object : ContextSummaryLookup {
+                override fun fileSummary(
+                    path: String,
+                    absolutePath: String?,
+                ) = "   \n"
+            }
         assertSame(candidates, appendSummaryScopes(candidates, blankLookup))
 
         val dirFirst = CodeContext(ContextScopeKind.DIRECTORY, "Directory src", "src", null, null, SourceSide.CURRENT, "")
         val lineSecond = CodeContext(ContextScopeKind.LINE, "Line 1", "src/A.kt", null, 1..1, SourceSide.CURRENT, "x")
         val pick = ContextPick(ContextOrigin.OTHER, listOf(dirFirst, lineSecond), ContextData(), defaultIndex = 1)
-        val enrichedPick = withSummaryScopes(pick, object : ContextSummaryLookup {
-            override fun directorySummary(path: String, absolutePath: String?) = "Dir summary"
-        })
-        assertEquals(listOf(ContextScopeKind.DIRECTORY, ContextScopeKind.SUMMARY, ContextScopeKind.LINE),
-            enrichedPick.candidates.map { it.kind })
+        val enrichedPick =
+            withSummaryScopes(
+                pick,
+                object : ContextSummaryLookup {
+                    override fun directorySummary(
+                        path: String,
+                        absolutePath: String?,
+                    ) = "Dir summary"
+                },
+            )
+        assertEquals(
+            listOf(ContextScopeKind.DIRECTORY, ContextScopeKind.SUMMARY, ContextScopeKind.LINE),
+            enrichedPick.candidates.map { it.kind },
+        )
         assertEquals(2, enrichedPick.defaultIndex)
         assertSame(lineSecond, enrichedPick.candidates[enrichedPick.defaultIndex])
 
         // Already-enriched lists are returned unchanged.
-        assertSame(enrichedPick.candidates, appendSummaryScopes(enrichedPick.candidates, object : ContextSummaryLookup {
-            override fun directorySummary(path: String, absolutePath: String?) = "Another"
-        }))
+        assertSame(
+            enrichedPick.candidates,
+            appendSummaryScopes(
+                enrichedPick.candidates,
+                object : ContextSummaryLookup {
+                    override fun directorySummary(
+                        path: String,
+                        absolutePath: String?,
+                    ) = "Another"
+                },
+            ),
+        )
     }
 }

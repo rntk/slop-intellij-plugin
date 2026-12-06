@@ -9,9 +9,15 @@ internal object Hashing {
     /** Lowercase hex SHA-256 of [parts], each followed by a NUL so that `("ab", "c")` and `("a", "bc")` differ. */
     fun sha256(vararg parts: String): String {
         val digest = MessageDigest.getInstance("SHA-256")
-        parts.forEach { digest.update(it.toByteArray(Charsets.UTF_8)); digest.update(0) }
+        parts.forEach {
+            digest.update(it.toByteArray(Charsets.UTF_8))
+            digest.update(0)
+        }
         return hex(digest.digest())
     }
 
-    private fun hex(bytes: ByteArray): String = java.util.HexFormat.of().formatHex(bytes)
+    private fun hex(bytes: ByteArray): String =
+        java.util.HexFormat
+            .of()
+            .formatHex(bytes)
 }

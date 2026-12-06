@@ -19,21 +19,34 @@ interface EmbeddedDiffPanel : Disposable {
     val activeViewer: FrameDiffTool.DiffViewer?
 
     /** Calls [listener] on the EDT whenever the viewer is replaced, for example when the user switches diff tools. */
-    fun addViewerChangedListener(parent: Disposable, listener: () -> Unit)
+    fun addViewerChangedListener(
+        parent: Disposable,
+        listener: () -> Unit,
+    )
 
     /** Shows the request with [tool], as the viewer's tool switcher does. EDT only. */
     fun switchToDiffTool(tool: DiffTool)
 }
 
 /** An [EmbeddedDiffPanel] showing [request]; dispose it (or register it with a parent) when its component goes away. */
-fun createEmbeddedDiffPanel(project: Project?, request: DiffRequest): EmbeddedDiffPanel = RequestProcessorPanel(project, request)
+fun createEmbeddedDiffPanel(
+    project: Project?,
+    request: DiffRequest,
+): EmbeddedDiffPanel = RequestProcessorPanel(project, request)
 
-private class RequestProcessorPanel(project: Project?, private val request: DiffRequest) : EmbeddedDiffPanel {
-    private val processor = object : DiffRequestProcessor(project) {
-        override fun updateRequest(force: Boolean, scrollToChangePolicy: ScrollToPolicy?) {
-            applyRequest(request, force, scrollToChangePolicy)
+private class RequestProcessorPanel(
+    project: Project?,
+    private val request: DiffRequest,
+) : EmbeddedDiffPanel {
+    private val processor =
+        object : DiffRequestProcessor(project) {
+            override fun updateRequest(
+                force: Boolean,
+                scrollToChangePolicy: ScrollToPolicy?,
+            ) {
+                applyRequest(request, force, scrollToChangePolicy)
+            }
         }
-    }
 
     init {
         processor.updateRequest()
@@ -43,15 +56,22 @@ private class RequestProcessorPanel(project: Project?, private val request: Diff
 
     override val activeViewer: FrameDiffTool.DiffViewer? get() = processor.activeViewer
 
-    override fun addViewerChangedListener(parent: Disposable, listener: () -> Unit) {
-        processor.addListener(object : DiffRequestProcessorListener {
-            override fun onViewerChanged() = listener()
-        }, parent)
+    override fun addViewerChangedListener(
+        parent: Disposable,
+        listener: () -> Unit,
+    ) {
+        processor.addListener(
+            object : DiffRequestProcessorListener {
+                override fun onViewerChanged() = listener()
+            },
+            parent,
+        )
     }
 
     override fun switchToDiffTool(tool: DiffTool) {
         // The processor switches tools from its own toolbar action; the method is not part of its public API.
-        DiffRequestProcessor::class.java.getDeclaredMethod("switchToDiffTool", DiffTool::class.java)
+        DiffRequestProcessor::class.java
+            .getDeclaredMethod("switchToDiffTool", DiffTool::class.java)
             .apply { isAccessible = true }
             .invoke(processor, tool)
     }

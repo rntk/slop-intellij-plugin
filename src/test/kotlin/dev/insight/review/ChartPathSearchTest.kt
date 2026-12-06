@@ -8,34 +8,64 @@ import dev.insight.llm.CompletionRequest
 import dev.insight.llm.JsonSchemas
 import dev.insight.llm.LlmToolCall
 import dev.insight.testing.runBlockingWithTimeout
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChartPathSearchTest {
-    private fun file(path: String, text: String = "x\n") = CodeFile(path, "/repo/$path", text)
+    private fun file(
+        path: String,
+        text: String = "x\n",
+    ) = CodeFile(path, "/repo/$path", text)
 
-    private val files = listOf(file("src/main/review/ui/Charts.kt"), file("src/main/review/Model.kt"),
-        file("src/main/chat/Chat.kt"), file("README.md"))
-
-    @Test fun `the model explores with the review's tools and answers with paths`() = runBlockingWithTimeout {
-        val requests = mutableListOf<CompletionRequest>()
-        val listed = mutableListOf<String>()
-        val list = objectTool("list_code_files", "List files.", JsonSchemas.obj(required = emptyList())) {
-            files.joinToString("\n") { it.path }.also(listed::add)
-        }
-        val replies = listOf(
-            Completion("", toolCalls = listOf(LlmToolCall("c1", "list_code_files", JsonParser.parseString("{}").asJsonObject))),
-            Completion("Found them:\n```json\n{\"paths\": [\"src/main/review/ui\", \"./README.md\"]}\n```"),
+    private val files =
+        listOf(
+            file("src/main/review/ui/Charts.kt"),
+            file("src/main/review/Model.kt"),
+            file("src/main/chat/Chat.kt"),
+            file("README.md"),
         )
-        val search = ChartPathSearch({ request -> requests += request; replies[requests.size - 1] }, listOf(list), "files in scope")
-        val paths = search.find("charts UI")
-        assertEquals(listOf("src/main/review/ui", "README.md"), paths)
-        assertEquals(1, listed.size)
-        assertEquals(listOf("list_code_files"), requests.first().tools.map { it.name })
-        assertEquals("charts UI", requests.first().messages.last().content)
-        assertTrue(requests.first().messages.first().content!!.contains("files in scope"))
-        assertEquals(setOf("src/main/review/ui/Charts.kt", "README.md"), matchChartPaths(paths, files))
-    }
+
+    @Test fun `the model explores with the review's tools and answers with paths`() =
+        runBlockingWithTimeout {
+            val requests = mutableListOf<CompletionRequest>()
+            val listed = mutableListOf<String>()
+            val list =
+                objectTool("list_code_files", "List files.", JsonSchemas.obj(required = emptyList())) {
+                    files.joinToString("\n") { it.path }.also(listed::add)
+                }
+            val replies =
+                listOf(
+                    Completion("", toolCalls = listOf(LlmToolCall("c1", "list_code_files", JsonParser.parseString("{}").asJsonObject))),
+                    Completion("Found them:\n```json\n{\"paths\": [\"src/main/review/ui\", \"./README.md\"]}\n```"),
+                )
+            val search =
+                ChartPathSearch({ request ->
+                    requests += request
+                    replies[requests.size - 1]
+                }, listOf(list), "files in scope")
+            val paths = search.find("charts UI")
+            assertEquals(listOf("src/main/review/ui", "README.md"), paths)
+            assertEquals(1, listed.size)
+            assertEquals(listOf("list_code_files"), requests.first().tools.map { it.name })
+            assertEquals(
+                "charts UI",
+                requests
+                    .first()
+                    .messages
+                    .last()
+                    .content,
+            )
+            assertTrue(
+                requests
+                    .first()
+                    .messages
+                    .first()
+                    .content!!
+                    .contains("files in scope"),
+            )
+            assertEquals(setOf("src/main/review/ui/Charts.kt", "README.md"), matchChartPaths(paths, files))
+        }
 
     @Test fun `replies without JSON fall back to path-like lines`() {
         assertEquals(listOf("src/a.kt", "src/b"), parseChartSearchPaths("These match:\n- `src/a.kt:12`\n* src/b/\nnothing else"))
@@ -79,10 +109,12 @@ class ChartPathSearchTest {
 
     @Test fun `scoped radar measures only search matches inside its directory`() {
         val match = "src/main/review/ui/Charts.kt"
-        val sources = files.filterNot { it.path == match } + listOf(
-            file(match, "one\ntwo\n"),
-            file("src/main/review/ui/Other.kt"),
-        )
+        val sources =
+            files.filterNot { it.path == match } +
+                listOf(
+                    file(match, "one\ntwo\n"),
+                    file("src/main/review/ui/Other.kt"),
+                )
         val chart = ReviewLineChart(buildSummaryTree(sources), LineChartMetric.FOUND, only = setOf(match, "README.md"))
         val radar = scopedRadar(chart, chart.directory("src/main/review/ui"))
         val axis = radar.chart.axes.single()

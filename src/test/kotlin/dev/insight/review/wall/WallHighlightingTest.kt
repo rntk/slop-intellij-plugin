@@ -12,9 +12,13 @@ class WallHighlightingTest {
     private val comment = WallStyle(Color.GRAY, Font.ITALIC)
 
     /** Styles every occurrence of [words] in [text] as a keyword. */
-    private fun keywords(text: String, vararg words: String): List<WallToken> = words.flatMap { word ->
-        Regex("\\b$word\\b").findAll(text).map { WallToken(it.range.first, it.range.last + 1, keyword) }.toList()
-    }
+    private fun keywords(
+        text: String,
+        vararg words: String,
+    ): List<WallToken> =
+        words.flatMap { word ->
+            Regex("\\b$word\\b").findAll(text).map { WallToken(it.range.first, it.range.last + 1, keyword) }.toList()
+        }
 
     @Test
     fun tokensAreCutAtLineBreaksAndTabsWidenColumns() {
@@ -54,8 +58,12 @@ class WallHighlightingTest {
     @Test
     fun rowsThatDoNotMatchTheirSideOrLackOneStayPlain() {
         val side = WallSideHighlight.of("val a", keywords("val a", "val"))
-        val rows = listOf(WallLine(WallLine.Kind.ADDED, "+var a", new = 1), WallLine(WallLine.Kind.REMOVED, "-val a", old = 1),
-            WallLine(WallLine.Kind.ADDED, "+val a", new = 7))
+        val rows =
+            listOf(
+                WallLine(WallLine.Kind.ADDED, "+var a", new = 1),
+                WallLine(WallLine.Kind.REMOVED, "-val a", old = 1),
+                WallLine(WallLine.Kind.ADDED, "+val a", new = 7),
+            )
         assertEquals(listOf(null, null, null), wallRowSpans(rows, null, side))
     }
 
@@ -75,9 +83,13 @@ class WallHighlightingTest {
     @Test
     fun segmentsCoverTheRowAndClipBadSpans() {
         assertEquals(listOf("+val x" to null), wallSegments("+val x", null))
-        assertEquals(listOf("+" to null, "val" to keyword, " x" to null),
-            wallSegments("+val x", listOf(WallSpan(1, 4, keyword))))
-        assertEquals(listOf("ab" to keyword, "c" to comment),
-            wallSegments("abc", listOf(WallSpan(0, 2, keyword), WallSpan(1, 9, comment))))
+        assertEquals(
+            listOf("+" to null, "val" to keyword, " x" to null),
+            wallSegments("+val x", listOf(WallSpan(1, 4, keyword))),
+        )
+        assertEquals(
+            listOf("ab" to keyword, "c" to comment),
+            wallSegments("abc", listOf(WallSpan(0, 2, keyword), WallSpan(1, 9, comment))),
+        )
     }
 }

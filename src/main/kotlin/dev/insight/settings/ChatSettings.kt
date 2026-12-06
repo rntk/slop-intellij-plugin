@@ -27,11 +27,11 @@ import dev.insight.llm.CompletionFn
 import dev.insight.llm.LlmClient
 import dev.insight.llm.LlmConfiguration
 import dev.insight.llm.LlmProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.Duration
 import java.util.Optional
 import java.util.concurrent.ConcurrentHashMap
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 /**
  * Shared by chat and background analyses. Settings hold any number of named [ModelState]s, several of one provider included,
@@ -48,25 +48,29 @@ class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State())
         var openAi by property(ProviderState())
         var deepSeek by property(ProviderState())
         var anthropic by property(ProviderState())
+
         @get:XCollection(style = XCollection.Style.v2)
         var modelList by list<ModelState>()
+
         /** True once [modelList] replaced the legacy per-provider fields. */
         var modelsMigrated by property(false)
         var defaultModelId by string("")
         var maxConcurrentLlmRequests by property(ApiRequestLimits.DEFAULT_MAX_CONCURRENT_REQUESTS)
         var maxConcurrentDecisionRequests by property(ApiRequestLimits.DEFAULT_MAX_CONCURRENT_REQUESTS)
         var recordApiTraffic by property(false)
+
         /** Server address; blank uses [DEFAULT_DECISIONS_URL]. */
         var decisionsUrl by string("")
         var decisionsContextWindowTokens by property(0)
 
         /** Legacy per-provider options, read only to migrate them into [models]. */
-        fun options(provider: LlmProvider): ProviderState = when (provider) {
-            LlmProvider.LLAMA_CPP -> this
-            LlmProvider.OPENAI -> openAi
-            LlmProvider.DEEPSEEK -> deepSeek
-            LlmProvider.ANTHROPIC -> anthropic
-        }
+        fun options(provider: LlmProvider): ProviderState =
+            when (provider) {
+                LlmProvider.LLAMA_CPP -> this
+                LlmProvider.OPENAI -> openAi
+                LlmProvider.DEEPSEEK -> deepSeek
+                LlmProvider.ANTHROPIC -> anthropic
+            }
 
         /**
          * The configured models. Settings saved before models were named read as one model per legacy provider that has
@@ -74,9 +78,10 @@ class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State())
          */
         val models: List<ModelState> get() = if (migrated) modelList.toList() else legacyModels()
 
-        val defaultModel: ModelState? get() = models.let { all ->
-            all.firstOrNull { it.id == (if (migrated) defaultModelId.orEmpty() else legacyId(provider)) } ?: all.firstOrNull()
-        }
+        val defaultModel: ModelState? get() =
+            models.let { all ->
+                all.firstOrNull { it.id == (if (migrated) defaultModelId.orEmpty() else legacyId(provider)) } ?: all.firstOrNull()
+            }
 
         /** The model with [id], or the default model when [id] is null or no longer configured. */
         fun model(id: String?): ModelState? = id?.let { wanted -> models.firstOrNull { it.id == wanted } } ?: defaultModel
@@ -113,8 +118,9 @@ class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State())
         }
 
         /** True when the per-provider fields read before models were named still hold values after migration. */
-        internal val hasLegacyProviderFields: Boolean get() = modelsMigrated &&
-            (listOf(this, openAi, deepSeek, anthropic).any { !it.serverUrl.isNullOrBlank() || !it.model.isNullOrBlank() })
+        internal val hasLegacyProviderFields: Boolean get() =
+            modelsMigrated &&
+                (listOf(this, openAi, deepSeek, anthropic).any { !it.serverUrl.isNullOrBlank() || !it.model.isNullOrBlank() })
 
         /** Clears the per-provider fields that migration to named models no longer reads. */
         internal fun clearLegacyProviderFields() {
@@ -125,17 +131,18 @@ class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State())
             anthropic = ProviderState()
         }
 
-        private fun legacyModels(): List<ModelState> = LlmProvider.entries.mapNotNull { legacy ->
-            val options = options(legacy)
-            if (legacy != LlmProvider.LLAMA_CPP && legacy != provider && options.model.isNullOrBlank()) return@mapNotNull null
-            ModelState().also { model ->
-                model.copyOptions(options)
-                model.id = legacyId(legacy)
-                model.name = legacy.displayName
-                model.provider = legacy
-                model.credential = legacyCredential(legacy)
+        private fun legacyModels(): List<ModelState> =
+            LlmProvider.entries.mapNotNull { legacy ->
+                val options = options(legacy)
+                if (legacy != LlmProvider.LLAMA_CPP && legacy != provider && options.model.isNullOrBlank()) return@mapNotNull null
+                ModelState().also { model ->
+                    model.copyOptions(options)
+                    model.id = legacyId(legacy)
+                    model.name = legacy.displayName
+                    model.provider = legacy
+                    model.credential = legacyCredential(legacy)
+                }
             }
-        }
     }
 
     open class ProviderState : BaseState() {
@@ -149,8 +156,19 @@ class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State())
         var serviceTier by string("")
         var promptCacheKey by string("")
 
-        fun configuration(provider: LlmProvider) = LlmConfiguration(provider, serverUrl.orEmpty(), model.orEmpty(),
-            requestTimeoutSeconds, maxRetries, maxOutputTokens, cachePrompt, serviceTier.orEmpty(), promptCacheKey.orEmpty(), contextWindowTokens)
+        fun configuration(provider: LlmProvider) =
+            LlmConfiguration(
+                provider,
+                serverUrl.orEmpty(),
+                model.orEmpty(),
+                requestTimeoutSeconds,
+                maxRetries,
+                maxOutputTokens,
+                cachePrompt,
+                serviceTier.orEmpty(),
+                promptCacheKey.orEmpty(),
+                contextWindowTokens,
+            )
 
         fun copyOptions(from: ProviderState) {
             serverUrl = from.serverUrl
@@ -171,6 +189,7 @@ class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State())
         var id by string("")
         var name by string("")
         var provider by enum(LlmProvider.LLAMA_CPP)
+
         /** The API key's password-safe entry; blank derives one from [id]. Migrated models keep their provider's entry. */
         var credential by string("")
 
@@ -206,8 +225,18 @@ class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State())
 
     /** Reading the password safe can block; call on IO outside settings dialogs. */
     @RequiresBackgroundThread
-    fun createDecisionsClient(requestTimeout: Duration = Duration.ofSeconds(120), maxRetries: Int = 4): DecisionsClient =
-        decisionsClient(state.decisionsUrl.orEmpty(), decisionsApiKey, requestTimeout, maxRetries, ApiLogs.decisions, state.decisionsContextWindowTokens)
+    fun createDecisionsClient(
+        requestTimeout: Duration = Duration.ofSeconds(120),
+        maxRetries: Int = 4,
+    ): DecisionsClient =
+        decisionsClient(
+            state.decisionsUrl.orEmpty(),
+            decisionsApiKey,
+            requestTimeout,
+            maxRetries,
+            ApiLogs.decisions,
+            state.decisionsContextWindowTokens,
+        )
 
     @Volatile
     private var apiTrafficRecordingEnabled = false
@@ -245,9 +274,10 @@ class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State())
      * changes on the EDT, and the model's API key is deleted on IO unless another model shares its entry.
      */
     internal suspend fun removeModel(id: String): ModelRemoval {
-        val (result, orphanedCredential) = withContext(Dispatchers.EDT) {
-            state.removeModel(id).also { updateRequestLimits() }
-        }
+        val (result, orphanedCredential) =
+            withContext(Dispatchers.EDT) {
+                state.removeModel(id).also { updateRequestLimits() }
+            }
         if (orphanedCredential != null) withContext(Dispatchers.IO) { setApiKey(orphanedCredential, null) }
         return result
     }
@@ -263,11 +293,15 @@ class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State())
     private val keyCache = ConcurrentHashMap<CredentialAttributes, Optional<String>>()
 
     private fun read(attributes: CredentialAttributes): String? =
-        keyCache.computeIfAbsent(attributes) {
-            Optional.ofNullable(PasswordSafe.instance.getPassword(it)?.takeIf { key -> key.isNotBlank() })
-        }.orElse(null)
+        keyCache
+            .computeIfAbsent(attributes) {
+                Optional.ofNullable(PasswordSafe.instance.getPassword(it)?.takeIf { key -> key.isNotBlank() })
+            }.orElse(null)
 
-    private fun write(attributes: CredentialAttributes, value: String?) {
+    private fun write(
+        attributes: CredentialAttributes,
+        value: String?,
+    ) {
         val key = value?.trim()?.takeIf { it.isNotEmpty() }
         PasswordSafe.instance.setPassword(attributes, key)
         keyCache[attributes] = Optional.ofNullable(key)
@@ -282,10 +316,14 @@ class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State())
 
     /** Writes the password safe, which can block: background threads only. A blank [value] removes the key. */
     @RequiresBackgroundThread
-    fun setApiKey(credential: String, value: String?) = write(credentials(credential), value)
+    fun setApiKey(
+        credential: String,
+        value: String?,
+    ) = write(credentials(credential), value)
 
     var decisionsApiKey: String?
         @RequiresBackgroundThread get() = read(decisionsCredentials)
+
         @RequiresBackgroundThread set(value) = write(decisionsCredentials, value)
 
     companion object {
@@ -293,6 +331,7 @@ class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State())
         internal const val STORAGE_FILE = "insight-chat.xml"
 
         private fun credentials(name: String) = CredentialAttributes(generateServiceName("Insight Workbench", name))
+
         private val decisionsCredentials = CredentialAttributes(generateServiceName("Insight Workbench", "Decisions API key"))
 
         /** The password-safe entry each provider's key used before models were named. */
@@ -302,8 +341,14 @@ class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State())
         internal fun legacyId(provider: LlmProvider) = "legacy-${provider.name.lowercase()}"
 
         /** Validates without making a request. Also used by the settings dialog on Apply. Blank [url] uses the default. */
-        fun decisionsClient(url: String, apiKey: String?, requestTimeout: Duration = Duration.ofSeconds(120),
-                            maxRetries: Int = 4, traffic: ApiTrafficLog? = null, contextWindowTokens: Int = 0): DecisionsClient {
+        fun decisionsClient(
+            url: String,
+            apiKey: String?,
+            requestTimeout: Duration = Duration.ofSeconds(120),
+            maxRetries: Int = 4,
+            traffic: ApiTrafficLog? = null,
+            contextWindowTokens: Int = 0,
+        ): DecisionsClient {
             val key = apiKey?.trim()?.ifEmpty { null }
             val trimmed = url.trim().ifEmpty { DEFAULT_DECISIONS_URL }
             val baseUrl = if ("://" in trimmed) trimmed else "http://$trimmed"
@@ -313,8 +358,16 @@ class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State())
                 InsightBundle.message("settings.error.insecure.api.key")
             }
             // DecisionsClient requires a bearer token; local servers accept any, so a blank key sends "local".
-            return DecisionsClient(key ?: "local", baseUrl, requestTimeout, maxRetries, traffic = traffic, contextWindowTokens = contextWindowTokens)
+            return DecisionsClient(
+                key ?: "local",
+                baseUrl,
+                requestTimeout,
+                maxRetries,
+                traffic = traffic,
+                contextWindowTokens = contextWindowTokens,
+            )
         }
+
         private val localHosts = setOf("localhost", "127.0.0.1", "[::1]", "::1")
 
         fun getInstance(): ChatSettings = service()
@@ -340,4 +393,5 @@ internal fun configuredContextCharsForOutput(fallback: Int = 64_000): (Int) -> I
 }
 
 /** The budget of a chat of [profile] over the selected model's context window, or the profile's fallback window. */
-internal fun configuredChatBudget(profile: ChatProfile): ChatBudget = ChatBudget.of(profile, configuredContextChars(profile.fallbackContextChars))
+internal fun configuredChatBudget(profile: ChatProfile): ChatBudget =
+    ChatBudget.of(profile, configuredContextChars(profile.fallbackContextChars))

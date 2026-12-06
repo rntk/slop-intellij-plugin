@@ -19,7 +19,10 @@ internal interface CanvasExtension : Disposable {
     fun update()
 
     /** Supplies the shared reviewed state and toggle callback once the canvas attaches. */
-    fun attachReviewed(reviewed: ReviewedFiles, toggleReviewed: (List<String>, Boolean) -> Unit) {}
+    fun attachReviewed(
+        reviewed: ReviewedFiles,
+        toggleReviewed: (List<String>, Boolean) -> Unit,
+    ) {}
 
     /** Notifies extension pages that reviewed marks changed. */
     fun syncReviewed() {}
@@ -31,16 +34,29 @@ internal interface CanvasExtension : Disposable {
     fun trailingCards(snapshots: SnapshotCanvasCards): Map<CanvasTabKey, JPanel>
 
     /** A fresh card for one of this extension's pages; null when [key] is not one of them. */
-    fun card(key: CanvasTabKey, snapshots: SnapshotCanvasCards): JPanel?
+    fun card(
+        key: CanvasTabKey,
+        snapshots: SnapshotCanvasCards,
+    ): JPanel?
 
     /** The tab title of one of this extension's pages; null when [key] is not one of them. */
     fun title(key: CanvasTabKey): String?
 
     /** The summaries Diff mode; null shows the summaries as an outline instead. */
-    fun summaryDiffView(card: SummariesCard, state: ChangeSummariesViewState, zoom: Double, actions: ChangeSummaryActions): SummaryDiffView?
+    fun summaryDiffView(
+        card: SummariesCard,
+        state: ChangeSummariesViewState,
+        zoom: Double,
+        actions: ChangeSummaryActions,
+    ): SummaryDiffView?
 }
 
 /** The content of the summaries Diff mode beside its file tree. */
 internal interface SummaryDiffView : Disposable {
-    fun withTree(width: Int, height: Int, treeWidth: Int?, rememberTreeWidth: (Int) -> Unit): JComponent
+    fun withTree(
+        width: Int,
+        height: Int,
+        treeWidth: Int?,
+        rememberTreeWidth: (Int) -> Unit,
+    ): JComponent
 }

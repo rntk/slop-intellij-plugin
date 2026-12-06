@@ -69,7 +69,11 @@ internal class WallCardStore<F : ReviewSource>(
         return addedSources[path]?.let { wallAddedSourceBlock(it.path, it.text, it.targetLine, badge = addedSourceBadge) }
     }
 
-    private fun expandForTargetLine(path: String, current: WallBlock, targetLine: Int): WallBlock? {
+    private fun expandForTargetLine(
+        path: String,
+        current: WallBlock,
+        targetLine: Int,
+    ): WallBlock? {
         val scopeFile = scopeFileFor(path)
         if (scopeFile != null) return expandScopeBlock(scopeFile, current, targetLine)
         if (wallTargetRow(current.lines, targetLine..targetLine)?.exact == true) return null
@@ -83,7 +87,10 @@ internal class WallCardStore<F : ReviewSource>(
         return larger.takeIf { it.lines.size > current.lines.size }
     }
 
-    fun putExpandedBlock(path: String, block: WallBlock) {
+    fun putExpandedBlock(
+        path: String,
+        block: WallBlock,
+    ) {
         expandedBlocks[path] = block
         rebuildAndShow()
     }
@@ -95,7 +102,11 @@ internal class WallCardStore<F : ReviewSource>(
         rebuildAndShow()
     }
 
-    fun show(scope: WallScope, files: List<F>, summaries: FileSummaries) {
+    fun show(
+        scope: WallScope,
+        files: List<F>,
+        summaries: FileSummaries,
+    ) {
         val scopeChanged = scope != currentScope
         if (scopeChanged) {
             addedScopeFiles.clear()
@@ -128,11 +139,12 @@ internal class WallCardStore<F : ReviewSource>(
 
     fun toWallContent(): WallContent? {
         val scope = currentScope ?: return null
-        val allPaths = buildList(files.size + addedScopeFiles.size + addedSources.size) {
-            files.forEach { add(it.path) }
-            addedScopeFiles.keys.forEach { add(it) }
-            addedSources.keys.forEach { add(it) }
-        }
+        val allPaths =
+            buildList(files.size + addedScopeFiles.size + addedSources.size) {
+                files.forEach { add(it.path) }
+                addedScopeFiles.keys.forEach { add(it) }
+                addedSources.keys.forEach { add(it) }
+            }
         return WallContent(
             scope = scope,
             blocks = emptyList(),
@@ -149,18 +161,26 @@ internal class WallCardStore<F : ReviewSource>(
     override fun scopePaths(): List<String> = snapshotFiles().map { it.path }
 
     override fun previousPaths(): Map<String, String> =
-        (files + addedScopeFiles.values + snapshotFiles()).mapNotNull { f ->
-            previousPathOf(f)?.takeIf { it != f.path }?.let { it to f.path }
-        }.toMap()
+        (files + addedScopeFiles.values + snapshotFiles())
+            .mapNotNull { f ->
+                previousPathOf(f)?.takeIf { it != f.path }?.let { it to f.path }
+            }.toMap()
 
-    override fun wallPathFor(path: String, absolutePath: String?): String {
+    override fun wallPathFor(
+        path: String,
+        absolutePath: String?,
+    ): String {
         val normAbs = absolutePath?.let(ReportProjectIndex::normalizeAbsPath)
         val all = snapshotFiles()
         if (normAbs != null) {
-            all.firstOrNull { it.absolutePath.isNotBlank() && ReportProjectIndex.normalizeAbsPath(it.absolutePath) == normAbs }
+            all
+                .firstOrNull { it.absolutePath.isNotBlank() && ReportProjectIndex.normalizeAbsPath(it.absolutePath) == normAbs }
                 ?.let { return it.path }
-            addedSources.values.firstOrNull { !it.absolutePath.isNullOrBlank() && ReportProjectIndex.normalizeAbsPath(it.absolutePath) == normAbs }
-                ?.let { return it.path }
+            addedSources.values
+                .firstOrNull {
+                    !it.absolutePath.isNullOrBlank() &&
+                        ReportProjectIndex.normalizeAbsPath(it.absolutePath) == normAbs
+                }?.let { return it.path }
         }
         val norm = normalizeWallPath(path)
         all.firstOrNull { normalizeWallPath(it.path) == norm }?.let { return it.path }
@@ -168,24 +188,33 @@ internal class WallCardStore<F : ReviewSource>(
         return norm
     }
 
-    override fun ensureCard(path: String, absolutePath: String?, lines: IntRange?): String? {
+    override fun ensureCard(
+        path: String,
+        absolutePath: String?,
+        lines: IntRange?,
+    ): String? {
         val all = snapshotFiles()
-        val matching = matchingReviewSource(all, path, absolutePath)?.let { match -> all.firstOrNull { it === match } }
-            ?: all.firstOrNull { previousPathOf(it)?.let(::normalizeWallPath) == normalizeWallPath(path) }
-            ?: return null
+        val matching =
+            matchingReviewSource(all, path, absolutePath)?.let { match -> all.firstOrNull { it === match } }
+                ?: all.firstOrNull { previousPathOf(it)?.let(::normalizeWallPath) == normalizeWallPath(path) }
+                ?: return null
         val inBase = matching.path in filesByPath
         if (!inBase) addedScopeFiles[matching.path] = matching
-        val expanded = lines?.first?.let { target ->
-            val current = expandedBlocks[matching.path] ?: baseBlockFor(matching)
-            expandForTargetLine(matching.path, current, target)
-        }
+        val expanded =
+            lines?.first?.let { target ->
+                val current = expandedBlocks[matching.path] ?: baseBlockFor(matching)
+                expandForTargetLine(matching.path, current, target)
+            }
         if (expanded != null) expandedBlocks[matching.path] = expanded
         if (!inBase || expanded != null) rebuildAndShow()
         return matching.path
     }
 
-    override suspend fun loadProjectSource(path: String, absolutePath: String?, lines: IntRange?): AddedWallSource? =
-        project?.let { p -> withContext(Dispatchers.IO) { readAddedWallSource(p, path, absolutePath, lines) } }
+    override suspend fun loadProjectSource(
+        path: String,
+        absolutePath: String?,
+        lines: IntRange?,
+    ): AddedWallSource? = project?.let { p -> withContext(Dispatchers.IO) { readAddedWallSource(p, path, absolutePath, lines) } }
 
     override fun addProjectSource(source: AddedWallSource): String? {
         addedSources[source.path] = source
@@ -194,7 +223,10 @@ internal class WallCardStore<F : ReviewSource>(
         return source.path
     }
 
-    override fun ensureLineLoaded(path: String, targetLine: Int): Boolean {
+    override fun ensureLineLoaded(
+        path: String,
+        targetLine: Int,
+    ): Boolean {
         val current = currentDisplayedBlock(path) ?: blockForPath(path) ?: return false
         val expanded = expandForTargetLine(path, current, targetLine) ?: return false
         expandedBlocks[path] = expanded
@@ -204,10 +236,17 @@ internal class WallCardStore<F : ReviewSource>(
 
     override fun isAddedCard(path: String): Boolean = path in addedScopeFiles || path in addedSources
 
-    override fun captureContextPick(link: ReportLink, path: String, absolutePath: String?): (() -> ContextPick?)? {
+    override fun captureContextPick(
+        link: ReportLink,
+        path: String,
+        absolutePath: String?,
+    ): (() -> ContextPick?)? {
         val p = project ?: return null
         return captureReportLinkContextPick(
-            p, link.kind, path, link.lines,
+            p,
+            link.kind,
+            path,
+            link.lines,
             reviewFiles = snapshotFiles(),
             summaryTree = summaryTree?.invoke(),
             reviewDestinations = reviewDestinations?.invoke().orEmpty(),

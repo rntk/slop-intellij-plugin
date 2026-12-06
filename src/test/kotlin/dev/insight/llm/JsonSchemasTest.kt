@@ -1,20 +1,28 @@
 package dev.insight.llm
 
 import com.google.gson.JsonParser
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class JsonSchemasTest {
     @Test fun `optional tool fields and nested limits survive serialization with special characters`() {
         val description = "Use \"quoted\" paths\\names\nfrom the snapshot."
-        val schema = JsonSchemas.obj(
-            "paths" to JsonSchemas.array(JsonSchemas.string(minLength = 1, maxLength = 500, pattern = "^.+\\.kt$"),
-                minItems = 1, maxItems = 30, description = description),
-            "offset" to JsonSchemas.integer(minimum = 0, maximum = 100, description = description),
-            "side" to JsonSchemas.enum(listOf("before", "after"), description = description),
-            "expand" to JsonSchemas.boolean(description = description),
-            required = listOf("paths"), additionalProperties = false,
-        )
+        val schema =
+            JsonSchemas.obj(
+                "paths" to
+                    JsonSchemas.array(
+                        JsonSchemas.string(minLength = 1, maxLength = 500, pattern = "^.+\\.kt$"),
+                        minItems = 1,
+                        maxItems = 30,
+                        description = description,
+                    ),
+                "offset" to JsonSchemas.integer(minimum = 0, maximum = 100, description = description),
+                "side" to JsonSchemas.enum(listOf("before", "after"), description = description),
+                "expand" to JsonSchemas.boolean(description = description),
+                required = listOf("paths"),
+                additionalProperties = false,
+            )
         val parsed = JsonParser.parseString(schema.toString()).asJsonObject
         assertEquals(listOf("paths"), parsed.getAsJsonArray("required").map { it.asString })
         assertFalse(parsed["additionalProperties"].asBoolean)

@@ -41,7 +41,10 @@ import javax.swing.JLabel
 import javax.swing.KeyStroke
 
 class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
-    private fun clickRowAction(board: TreeBoardPanel, bounds: Rectangle) {
+    private fun clickRowAction(
+        board: TreeBoardPanel,
+        bounds: Rectangle,
+    ) {
         val x = bounds.centerX.toInt()
         val y = bounds.centerY.toInt()
         board.canvas.dispatchEvent(MouseEvent(board.canvas, MouseEvent.MOUSE_MOVED, 0, 0, x, y, 0, false))
@@ -50,24 +53,36 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
 
     fun testConnectionWindowShowsEachOccurrenceBriefBesideItsSnippets() {
         val target = CodeSnippet(1, 1, listOf("class B {}"))
-        val site = TreeConnectionSite(1, 1, listOf(
-            TreeConnectionOccurrence(RelationKind.CALL, 1, 1, CodeSnippet(1, 1, listOf("B.run();")), target),
-            TreeConnectionOccurrence(RelationKind.REFERENCE, 2, 1, CodeSnippet(2, 2, listOf("B value;")), target),
-        ))
+        val site =
+            TreeConnectionSite(
+                1,
+                1,
+                listOf(
+                    TreeConnectionOccurrence(RelationKind.CALL, 1, 1, CodeSnippet(1, 1, listOf("B.run();")), target),
+                    TreeConnectionOccurrence(RelationKind.REFERENCE, 2, 1, CodeSnippet(2, 2, listOf("B value;")), target),
+                ),
+            )
         val briefs = listOf("calls `B.run`", "declares a `B` value")
-        val panel = TreeConnectionPreviewPanel(
-            "src/A.java", "src/B.java", site, pinned = true, project = project,
-            briefing = TreeConnectionBriefing(
-                link = { _, _, edge -> "uses `B`".also { edge.brief = it } },
-                occurrence = { _, _, edge, index -> briefs[index].also { edge.occurrenceBriefs[index] = it } },
-            ),
-        )
+        val panel =
+            TreeConnectionPreviewPanel(
+                "src/A.java",
+                "src/B.java",
+                site,
+                pinned = true,
+                project = project,
+                briefing =
+                    TreeConnectionBriefing(
+                        link = { _, _, edge -> "uses `B`".also { edge.brief = it } },
+                        occurrence = { _, _, edge, index -> briefs[index].also { edge.occurrenceBriefs[index] = it } },
+                    ),
+            )
         try {
             val cards = descendants(panel).filter { it.name == "charts-tree-connection-occurrence" }
             assertEquals(2, cards.size)
-            val lines = cards.map { card ->
-                descendants(card).filterIsInstance<TreeConnectionBriefLine>().single()
-            }
+            val lines =
+                cards.map { card ->
+                    descendants(card).filterIsInstance<TreeConnectionBriefLine>().single()
+                }
             assertTrue(lines.none { it.isVisible })
             descendants(panel).filterIsInstance<JButton>().single { it.name == "charts-tree-summarize-connection" }.doClick()
             PlatformTestUtil.waitWithEventsDispatching("Occurrence briefs appear", {
@@ -93,36 +108,45 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
         val model = "model/Model.java"
         val imported = "model/Imported.java"
         myFixture.addFileToProject("outside/Outside.java", "package outside; public class Outside {}")
-        val files = mapOf(
-            api to """
-                package api;
-                import model.Imported;
-                import outside.Outside;
-                public class Api {
-                    public static void run() { new model.Model(); new model.Model(); }
-                }
-            """.trimIndent(),
-            client to """
-                package client;
-                import api.Api;
-                class Client {
-                    void run() {
-                        Api.run();
-                        Api.run();
+        val files =
+            mapOf(
+                api to
+                    """
+                    package api;
+                    import model.Imported;
+                    import outside.Outside;
+                    public class Api {
+                        public static void run() { new model.Model(); new model.Model(); }
                     }
-                }
-            """.trimIndent(),
-            model to "package model; public class Model {}",
-            imported to "package model;\n\npublic class Imported {}",
-        ).map { (path, source) ->
-            val psi = myFixture.addFileToProject(path, source)
-            CodeFile(path, psi.virtualFile.path, source)
-        }
+                    """.trimIndent(),
+                client to
+                    """
+                    package client;
+                    import api.Api;
+                    class Client {
+                        void run() {
+                            Api.run();
+                            Api.run();
+                        }
+                    }
+                    """.trimIndent(),
+                model to "package model; public class Model {}",
+                imported to "package model;\n\npublic class Imported {}",
+            ).map { (path, source) ->
+                val psi = myFixture.addFileToProject(path, source)
+                CodeFile(path, psi.virtualFile.path, source)
+            }
         val opened = mutableListOf<String>()
         val canvas = NoteCanvas({ opened += it }, {}, project = project, vocabulary = ReviewVocabulary.CODE)
+
         fun panel() = descendants(canvas).filterIsInstance<TreeBoardPanel>().single()
+
         fun status() = descendants(canvas).filterIsInstance<JLabel>().single { it.name == "charts-tree-connections" }.text
-        fun clickConnections(board: TreeBoardPanel, path: String) {
+
+        fun clickConnections(
+            board: TreeBoardPanel,
+            path: String,
+        ) {
             val button = checkNotNull(board.connectionButtonScreenBounds(path))
             clickRowAction(board, button)
         }
@@ -133,8 +157,11 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
             val initial = panel()
             assertNull(initial.connectionButtonScreenBounds("api"))
             clickConnections(initial, api)
-            PlatformTestUtil.waitWithEventsDispatching("Tree code connections should resolve",
-                { initial.connectionSelection?.connections != null }, 20)
+            PlatformTestUtil.waitWithEventsDispatching(
+                "Tree code connections should resolve",
+                { initial.connectionSelection?.connections != null },
+                20,
+            )
             val connections = checkNotNull(initial.connectionSelection?.connections)
             val incomingClient = checkNotNull(connections.incoming[client])
             assertEquals(5, incomingClient.fromLine)
@@ -148,24 +175,68 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
                 ),
                 incomingClient.occurrences.map { Triple(it.kind, it.fromLine, it.toLine) },
             )
-            assertTrue(incomingClient.occurrences[0].fromSnippet?.lines?.any { it.contains("Api.run();") } == true)
-            assertTrue(incomingClient.occurrences[0].toSnippet?.lines?.any { it.contains("public static void run()") } == true)
-            assertTrue(incomingClient.occurrences[2].fromSnippet?.lines?.any { it.contains("import api.Api;") } == true)
-            assertTrue(incomingClient.occurrences[2].toSnippet?.lines?.any { it.contains("public class Api") } == true)
+            assertTrue(
+                incomingClient.occurrences[0]
+                    .fromSnippet
+                    ?.lines
+                    ?.any { it.contains("Api.run();") } == true,
+            )
+            assertTrue(
+                incomingClient.occurrences[0]
+                    .toSnippet
+                    ?.lines
+                    ?.any { it.contains("public static void run()") } == true,
+            )
+            assertTrue(
+                incomingClient.occurrences[2]
+                    .fromSnippet
+                    ?.lines
+                    ?.any { it.contains("import api.Api;") } == true,
+            )
+            assertTrue(
+                incomingClient.occurrences[2]
+                    .toSnippet
+                    ?.lines
+                    ?.any { it.contains("public class Api") } == true,
+            )
 
             val outgoingModel = checkNotNull(connections.outgoing[model])
             assertEquals(5, outgoingModel.fromLine)
             assertEquals(1, outgoingModel.toLine)
             assertTrue(outgoingModel.occurrences.isNotEmpty())
-            assertTrue(outgoingModel.occurrences.first().fromSnippet?.lines?.any { it.contains("new model.Model()") } == true)
-            assertTrue(outgoingModel.occurrences.first().toSnippet?.lines?.any { it.contains("public class Model") } == true)
+            assertTrue(
+                outgoingModel.occurrences
+                    .first()
+                    .fromSnippet
+                    ?.lines
+                    ?.any { it.contains("new model.Model()") } == true,
+            )
+            assertTrue(
+                outgoingModel.occurrences
+                    .first()
+                    .toSnippet
+                    ?.lines
+                    ?.any { it.contains("public class Model") } == true,
+            )
 
             val outgoingImported = checkNotNull(connections.outgoing[imported])
             assertEquals(2, outgoingImported.fromLine)
             assertEquals(3, outgoingImported.toLine)
             assertEquals(RelationKind.IMPORT, outgoingImported.occurrences.single().kind)
-            assertTrue(outgoingImported.occurrences.single().fromSnippet?.lines?.any { it.contains("import model.Imported;") } == true)
-            assertTrue(outgoingImported.occurrences.single().toSnippet?.lines?.any { it.contains("public class Imported") } == true)
+            assertTrue(
+                outgoingImported.occurrences
+                    .single()
+                    .fromSnippet
+                    ?.lines
+                    ?.any { it.contains("import model.Imported;") } == true,
+            )
+            assertTrue(
+                outgoingImported.occurrences
+                    .single()
+                    .toSnippet
+                    ?.lines
+                    ?.any { it.contains("public class Imported") } == true,
+            )
             assertTrue(opened.isEmpty())
 
             descendants(canvas).filterIsInstance<JBTabbedPane>().single { it.name == "charts-lines-metric-tabs" }.selectedIndex = 1
@@ -177,9 +248,11 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
             assertFalse(status().contains("hidden"))
 
             resized.canvas.setSize(900, 500)
-            val gutter = resized.board.nodes.maxOf {
-                checkNotNull(resized.rowScreenBounds(it.entry.path)).let { bounds -> bounds.x + bounds.width }
-            } + 10
+            val gutter =
+                resized.board.nodes.maxOf {
+                    checkNotNull(resized.rowScreenBounds(it.entry.path)).let { bounds -> bounds.x + bounds.width }
+                } + 10
+
             fun paintGutter(): IntArray {
                 val image = BufferedImage(900, 500, BufferedImage.TYPE_INT_ARGB)
                 val graphics = image.createGraphics()
@@ -192,15 +265,31 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
             }
             val connected = paintGutter()
             val clientRow = checkNotNull(resized.rowScreenBounds(client))
-            val nearIncoming = MouseEvent(resized.canvas, MouseEvent.MOUSE_MOVED, 0, 0, gutter,
-                clientRow.centerY.toInt() - JBUI.scale(8), 0, false)
+            val nearIncoming =
+                MouseEvent(
+                    resized.canvas,
+                    MouseEvent.MOUSE_MOVED,
+                    0,
+                    0,
+                    gutter,
+                    clientRow.centerY.toInt() - JBUI.scale(8),
+                    0,
+                    false,
+                )
             resized.canvas.dispatchEvent(nearIncoming)
-            assertTrue(resized.canvas.getToolTipText(nearIncoming).orEmpty().contains("$client → $api"))
+            assertTrue(
+                resized.canvas
+                    .getToolTipText(nearIncoming)
+                    .orEmpty()
+                    .contains("$client → $api"),
+            )
             assertFalse("Hover should highlight the incoming link", connected.contentEquals(paintGutter()))
             resized.canvas.dispatchEvent(MouseEvent(resized.canvas, MouseEvent.MOUSE_EXITED, 0, 0, -1, -1, 0, false))
             assertTrue(connected.contentEquals(paintGutter()))
-            val binding = resized.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
-                .get(KeyStroke.getKeyStroke(KeyEvent.VK_C, 0))
+            val binding =
+                resized
+                    .getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
+                    .get(KeyStroke.getKeyStroke(KeyEvent.VK_C, 0))
             resized.actionMap.get(binding).actionPerformed(ActionEvent(resized, 0, binding.toString()))
             assertNull(resized.connectionSelection)
             assertFalse("Connections should render to the right of the file rows", connected.contentEquals(paintGutter()))
@@ -217,14 +306,22 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
         val board = TreeBoardPanel(chart, "Project", {}, sourcePreview = true)
         val canvas = board.canvas
         canvas.setSize(1000, 500)
-        board.connectionSelection = TreeConnectionSelection(a.path,
-            TreeFileConnections(mapOf(b.path to TreeConnectionSite(3, 7)), mapOf(b.path to TreeConnectionSite(4, 9))))
+        board.connectionSelection =
+            TreeConnectionSelection(
+                a.path,
+                TreeFileConnections(mapOf(b.path to TreeConnectionSite(3, 7)), mapOf(b.path to TreeConnectionSite(4, 9))),
+            )
         val row = checkNotNull(board.rowScreenBounds(b.path))
-        val x = board.board.nodes.maxOf {
-            checkNotNull(board.rowScreenBounds(it.entry.path)).let { r -> r.x + r.width }
-        } + JBUI.scale(12)
-        fun event(id: Int, y: Int, button: Int = MouseEvent.NOBUTTON) =
-            MouseEvent(canvas, id, 0, 0, x, y, 1, false, button)
+        val x =
+            board.board.nodes.maxOf {
+                checkNotNull(board.rowScreenBounds(it.entry.path)).let { r -> r.x + r.width }
+            } + JBUI.scale(12)
+
+        fun event(
+            id: Int,
+            y: Int,
+            button: Int = MouseEvent.NOBUTTON,
+        ) = MouseEvent(canvas, id, 0, 0, x, y, 1, false, button)
         val onLink = row.centerY.toInt() - JBUI.scale(8)
         try {
             // Hovering a link waits, then docks its window to the board's right edge, inside the canvas.
@@ -236,14 +333,30 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
             assertEquals(b.path to a.path, board.connectionPreview.activePair)
             assertFalse(board.connectionPreview.isPinned)
             assertEquals(canvas.width - JBUI.scale(TreeSourcePreviewController.MARGIN), window.bounds.x + window.bounds.width)
-            assertTrue("The window overlaps the linked row's height",
-                window.y <= row.y + row.height && window.y + window.height >= row.y)
+            assertTrue(
+                "The window overlaps the linked row's height",
+                window.y <= row.y + row.height && window.y + window.height >= row.y,
+            )
             // The source preview steps aside while the link window holds the dock.
             assertTrue(board.sourcePreview.yielding)
 
             // Panning keeps the window steady rather than closing it.
-            fun pan(rotation: Int) = canvas.dispatchEvent(java.awt.event.MouseWheelEvent(canvas, MouseEvent.MOUSE_WHEEL, 0,
-                java.awt.event.InputEvent.SHIFT_DOWN_MASK, x, onLink, 0, false, java.awt.event.MouseWheelEvent.WHEEL_UNIT_SCROLL, 1, rotation))
+            fun pan(rotation: Int) =
+                canvas.dispatchEvent(
+                    java.awt.event.MouseWheelEvent(
+                        canvas,
+                        MouseEvent.MOUSE_WHEEL,
+                        0,
+                        java.awt.event.InputEvent.SHIFT_DOWN_MASK,
+                        x,
+                        onLink,
+                        0,
+                        false,
+                        java.awt.event.MouseWheelEvent.WHEEL_UNIT_SCROLL,
+                        1,
+                        rotation,
+                    ),
+                )
             pan(1)
             assertSame(window, board.connectionPreview.activePanel)
             pan(-1)
@@ -259,7 +372,11 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
 
             // Escape closes the link window first, and the source preview may return.
             canvas.dispatchEvent(event(MouseEvent.MOUSE_CLICKED, onLink, MouseEvent.BUTTON1))
-            val binding = board.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).get(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0))
+            val binding =
+                board
+                    .getInputMap(
+                        JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT,
+                    ).get(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0))
             board.actionMap.get(binding).actionPerformed(ActionEvent(board, 0, binding.toString()))
             assertNull(board.connectionPreview.activePanel)
             assertNull(window.parent)
@@ -280,13 +397,20 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
         val board = TreeBoardPanel(chart, "Project", {}, openConnection = { from, to, site, _ -> opened += Triple(from, to, site) })
         val canvas = board.canvas
         canvas.setSize(800, 400)
-        board.connectionSelection = TreeConnectionSelection(a.path, TreeFileConnections(mapOf(b.path to incoming), mapOf(b.path to outgoing)))
+        board.connectionSelection =
+            TreeConnectionSelection(a.path, TreeFileConnections(mapOf(b.path to incoming), mapOf(b.path to outgoing)))
         val bounds = checkNotNull(board.rowScreenBounds(b.path))
-        val x = board.board.nodes.maxOf {
-            checkNotNull(board.rowScreenBounds(it.entry.path)).let { row -> row.x + row.width }
-        } + JBUI.scale(12)
-        fun event(id: Int, offset: Int, button: Int, popup: Boolean = false) =
-            MouseEvent(canvas, id, 0, 0, x, bounds.centerY.toInt() + JBUI.scale(offset), 1, popup, button)
+        val x =
+            board.board.nodes.maxOf {
+                checkNotNull(board.rowScreenBounds(it.entry.path)).let { row -> row.x + row.width }
+            } + JBUI.scale(12)
+
+        fun event(
+            id: Int,
+            offset: Int,
+            button: Int,
+            popup: Boolean = false,
+        ) = MouseEvent(canvas, id, 0, 0, x, bounds.centerY.toInt() + JBUI.scale(offset), 1, popup, button)
         // Four pixels beyond either horizontal stroke, including the gaps in the dashed incoming link.
         val hover = event(MouseEvent.MOUSE_MOVED, -8, MouseEvent.NOBUTTON)
         canvas.dispatchEvent(hover)
@@ -299,7 +423,8 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
         assertEquals(b.path to a.path, board.connectionPreview.activePair)
         val preview = checkNotNull(board.connectionPreview.activePanel)
         assertTrue(opened.isEmpty())
-        descendants(preview).filterIsInstance<ActionLink>()
+        descendants(preview)
+            .filterIsInstance<ActionLink>()
             .single { it.name == "charts-tree-connection-open-context" }
             .doClick()
         assertNull(board.connectionPreview.activePanel)
@@ -334,16 +459,19 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
         val b = CodeFile("b.kt", "/src/b.kt", "val b = a")
         val chart = ReviewLineChart(buildSummaryTree(listOf(a, b)))
         val site = TreeConnectionSite(1, 1)
-        val board = TreeBoardPanel(
-            chart,
-            "Project",
-            {},
-            fileSummaries = mapOf(
-                a.path to "Adds a detailed diff summary explaining the validation and formatting changes across the file so the summary block extends well past the file row.",
-            ),
-            expandedSummaries = setOf(a.path),
-            diffMode = true,
-        )
+        val board =
+            TreeBoardPanel(
+                chart,
+                "Project",
+                {},
+                fileSummaries =
+                    mapOf(
+                        a.path to
+                            "Adds a detailed diff summary explaining the validation and formatting changes across the file so the summary block extends well past the file row.",
+                    ),
+                expandedSummaries = setOf(a.path),
+                diffMode = true,
+            )
         val canvas = board.canvas
         canvas.setSize(1000, 500)
         board.connectionSelection = TreeConnectionSelection(a.path, TreeFileConnections(emptyMap(), mapOf(b.path to site)))
@@ -355,7 +483,17 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
         val insideSummary = MouseEvent(canvas, MouseEvent.MOUSE_MOVED, 0, 0, aSummary.centerX.toInt(), aSummary.centerY.toInt(), 0, false)
         assertNull(canvas.getToolTipText(insideSummary))
 
-        val onLane = MouseEvent(canvas, MouseEvent.MOUSE_MOVED, 0, 0, aSummary.x + aSummary.width + JBUI.scale(24), aSummary.centerY.toInt(), 0, false)
+        val onLane =
+            MouseEvent(
+                canvas,
+                MouseEvent.MOUSE_MOVED,
+                0,
+                0,
+                aSummary.x + aSummary.width + JBUI.scale(24),
+                aSummary.centerY.toInt(),
+                0,
+                false,
+            )
         assertTrue(canvas.getToolTipText(onLane).orEmpty().contains("a.kt → b.kt"))
     }
 
@@ -365,47 +503,66 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
         val model = "model/Model.java"
         val helper = "model/Helper.java"
         val unrelated = "unrelated/Other.java"
-        val files = mapOf(
-            api to """
-                package api;
-                public class Api {
-                    public static void run() { new model.Model(); }
-                }
-            """.trimIndent(),
-            client to """
-                package client;
-                import api.Api;
-                class Client {
-                    void go() { Api.run(); }
-                }
-            """.trimIndent(),
-            model to """
-                package model;
-                public class Model {
-                    public Model() { new Helper(); }
-                }
-            """.trimIndent(),
-            helper to "package model; public class Helper {}",
-            unrelated to "package unrelated; public class Other {}",
-        ).map { (path, source) ->
-            val psi = myFixture.addFileToProject(path, source)
-            CodeFile(path, psi.virtualFile.path, source)
-        }
+        val files =
+            mapOf(
+                api to
+                    """
+                    package api;
+                    public class Api {
+                        public static void run() { new model.Model(); }
+                    }
+                    """.trimIndent(),
+                client to
+                    """
+                    package client;
+                    import api.Api;
+                    class Client {
+                        void go() { Api.run(); }
+                    }
+                    """.trimIndent(),
+                model to
+                    """
+                    package model;
+                    public class Model {
+                        public Model() { new Helper(); }
+                    }
+                    """.trimIndent(),
+                helper to "package model; public class Helper {}",
+                unrelated to "package unrelated; public class Other {}",
+            ).map { (path, source) ->
+                val psi = myFixture.addFileToProject(path, source)
+                CodeFile(path, psi.virtualFile.path, source)
+            }
         val canvas = NoteCanvas({}, {}, project = project, vocabulary = ReviewVocabulary.CODE)
+
         fun panel() = descendants(canvas).filterIsInstance<TreeBoardPanel>().single()
+
         fun paths(board: TreeBoardPanel) = board.board.nodes.map { it.entry.path }
-        fun clickFocus(board: TreeBoardPanel, path: String) {
+
+        fun clickFocus(
+            board: TreeBoardPanel,
+            path: String,
+        ) {
             val button = checkNotNull(board.focusButtonScreenBounds(path))
             clickRowAction(board, button)
         }
-        fun clickConnections(board: TreeBoardPanel, path: String) {
+
+        fun clickConnections(
+            board: TreeBoardPanel,
+            path: String,
+        ) {
             val button = checkNotNull(board.connectionButtonScreenBounds(path))
             clickRowAction(board, button)
         }
-        fun triggerKey(board: TreeBoardPanel, keyCode: Int) {
+
+        fun triggerKey(
+            board: TreeBoardPanel,
+            keyCode: Int,
+        ) {
             val stroke = KeyStroke.getKeyStroke(keyCode, 0)
-            val actionId = board.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).get(stroke)
-                ?: error("No binding for $keyCode")
+            val actionId =
+                board.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).get(stroke)
+                    ?: error("No binding for $keyCode")
             board.actionMap.get(actionId).actionPerformed(ActionEvent(board, 0, actionId.toString()))
         }
         try {
@@ -427,15 +584,22 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
 
             // Focus on file `api/Api.java`: keeps api, client, model and their parent folders; hides helper and unrelated.
             clickFocus(initial, api)
-            PlatformTestUtil.waitWithEventsDispatching("Tree focus should resolve for file",
-                { initial.focusSelection?.links != null }, 20)
+            PlatformTestUtil.waitWithEventsDispatching(
+                "Tree focus should resolve for file",
+                { initial.focusSelection?.links != null },
+                20,
+            )
             assertEquals(listOf("", "client", client, "model", model, "api", api), paths(initial))
 
-            val exitButton = descendants(canvas).filterIsInstance<JButton>()
-                .single { it.name == "charts-tree-exit-focus" }
+            val exitButton =
+                descendants(canvas)
+                    .filterIsInstance<JButton>()
+                    .single { it.name == "charts-tree-exit-focus" }
             assertTrue(exitButton.isVisible)
-            val focusLabel = descendants(canvas).filterIsInstance<JLabel>()
-                .single { it.name == "charts-tree-focus-status" }
+            val focusLabel =
+                descendants(canvas)
+                    .filterIsInstance<JLabel>()
+                    .single { it.name == "charts-tree-focus-status" }
             assertTrue(focusLabel.text.contains("Focused: $api"))
 
             // Focus persists across metric tab switches and composes with code connections.
@@ -443,8 +607,11 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
             val afterTab = panel()
             assertEquals(listOf("", "model", model, "api", api, "client", client), paths(afterTab))
             clickConnections(afterTab, api)
-            PlatformTestUtil.waitWithEventsDispatching("Connections should resolve while focused",
-                { afterTab.connectionSelection?.connections != null }, 20)
+            PlatformTestUtil.waitWithEventsDispatching(
+                "Connections should resolve while focused",
+                { afterTab.connectionSelection?.connections != null },
+                20,
+            )
             assertEquals(api, afterTab.connectionSelection?.path)
 
             // Exit via clicking the focus icon again.
@@ -458,8 +625,11 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
 
             // Focus on directory `model`: includes `model/Model.java`, `model/Helper.java`, and incoming `api/Api.java`.
             clickFocus(afterTab, "model")
-            PlatformTestUtil.waitWithEventsDispatching("Tree focus should resolve for directory",
-                { afterTab.focusSelection?.links != null }, 20)
+            PlatformTestUtil.waitWithEventsDispatching(
+                "Tree focus should resolve for directory",
+                { afterTab.focusSelection?.links != null },
+                20,
+            )
             assertEquals(listOf("", "model", model, helper, "api", api), paths(afterTab))
 
             // Exit via "Show all" button.
@@ -470,15 +640,21 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
             // Toggle focus on and off via `F` key, and exit via `Esc` key.
             afterTab.moveCursor(afterTab.board.indexOf(api))
             triggerKey(afterTab, KeyEvent.VK_F)
-            PlatformTestUtil.waitWithEventsDispatching("F key should enable focus",
-                { afterTab.focusSelection?.links != null }, 20)
+            PlatformTestUtil.waitWithEventsDispatching(
+                "F key should enable focus",
+                { afterTab.focusSelection?.links != null },
+                20,
+            )
             assertEquals(listOf("", "model", model, "api", api, "client", client), paths(afterTab))
             triggerKey(afterTab, KeyEvent.VK_F)
             assertNull(afterTab.focusSelection)
 
             triggerKey(afterTab, KeyEvent.VK_F)
-            PlatformTestUtil.waitWithEventsDispatching("F key should re-enable focus",
-                { afterTab.focusSelection?.links != null }, 20)
+            PlatformTestUtil.waitWithEventsDispatching(
+                "F key should re-enable focus",
+                { afterTab.focusSelection?.links != null },
+                20,
+            )
             triggerKey(afterTab, KeyEvent.VK_ESCAPE)
             assertNull(afterTab.focusSelection)
         } finally {
@@ -490,43 +666,55 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
         val api = "api/Api.java"
         val client = "client/Client.java"
         val model = "model/Model.java"
-        val files = mapOf(
-            api to "package api;\npublic class Api {\n    public static void run() { new model.Model(); }\n}",
-            client to "package client;\nclass Client {\n    void go() { api.Api.run(); }\n}",
-            model to "package model; public class Model {}",
-        ).map { (path, source) ->
-            val psi = myFixture.addFileToProject(path, source)
-            CodeFile(path, psi.virtualFile.path, source)
-        }
+        val files =
+            mapOf(
+                api to "package api;\npublic class Api {\n    public static void run() { new model.Model(); }\n}",
+                client to "package client;\nclass Client {\n    void go() { api.Api.run(); }\n}",
+                model to "package model; public class Model {}",
+            ).map { (path, source) ->
+                val psi = myFixture.addFileToProject(path, source)
+                CodeFile(path, psi.virtualFile.path, source)
+            }
         val requests = AtomicInteger()
-        val briefer = TreeBriefer({ request ->
-            requests.incrementAndGet()
-            val input = request.messages.last().content
-            Completion(when {
-                input.lineSequence().first().endsWith("Client.java") -> "calls `Api.run` to start at api/Api.java:L3"
-                else -> "- creates `Model` instances"
-            })
-        }, emptyList())
+        val briefer =
+            TreeBriefer({ request ->
+                requests.incrementAndGet()
+                val input = request.messages.last().content
+                Completion(
+                    when {
+                        input.lineSequence().first().endsWith("Client.java") -> "calls `Api.run` to start at api/Api.java:L3"
+                        else -> "- creates `Model` instances"
+                    },
+                )
+            }, emptyList())
         val tree = buildSummaryTree(files)
         val clientId = tree.scopeNode(client, SummaryKind.FILE)!!.id
         val clientSummary = Summary.plain("Starts the API\nfor clients")
         var summaries = ReviewSummaries(tree).summarize(mapOf(clientId to clientSummary))
         var fills = 0
         lateinit var canvas: NoteCanvas
-        val actions = ContextSummaryActions({ _, _ -> true }, { path, kind ->
-            assertEquals(api, path)
-            assertEquals(SummaryKind.FILE, kind)
-            fills++
-            val id = tree.scopeNode(path, kind)!!.id
-            canvas.updateCharts(ChartsCard(summaries, pendingEntries = setOf(id)))
-            javax.swing.SwingUtilities.invokeLater {
-                summaries = summaries.summarize(mapOf(id to Summary.plain("Starts the service\nand creates models")))
-                canvas.updateCharts(ChartsCard(summaries))
-            }
-            true
-        })
-        canvas = NoteCanvas({}, {}, project = project, vocabulary = ReviewVocabulary.CODE,
-            summaryActions = SummaryCanvasActions(contextSummaryActions = actions, treeBriefer = { briefer }))
+        val actions =
+            ContextSummaryActions({ _, _ -> true }, { path, kind ->
+                assertEquals(api, path)
+                assertEquals(SummaryKind.FILE, kind)
+                fills++
+                val id = tree.scopeNode(path, kind)!!.id
+                canvas.updateCharts(ChartsCard(summaries, pendingEntries = setOf(id)))
+                javax.swing.SwingUtilities.invokeLater {
+                    summaries = summaries.summarize(mapOf(id to Summary.plain("Starts the service\nand creates models")))
+                    canvas.updateCharts(ChartsCard(summaries))
+                }
+                true
+            })
+        canvas =
+            NoteCanvas(
+                {},
+                {},
+                project = project,
+                vocabulary = ReviewVocabulary.CODE,
+                summaryActions = SummaryCanvasActions(contextSummaryActions = actions, treeBriefer = { briefer }),
+            )
+
         fun panel() = descendants(canvas).filterIsInstance<TreeBoardPanel>().single()
         try {
             canvas.setSize(1200, 800)
@@ -536,19 +724,52 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
             assertNull(board.briefButtonScreenBounds("api"))
             val button = checkNotNull(board.briefButtonScreenBounds(api))
             assertFalse(button.intersects(checkNotNull(board.connectionButtonScreenBounds(api))))
-            board.canvas.dispatchEvent(MouseEvent(board.canvas, MouseEvent.MOUSE_MOVED, 0, 0,
-                button.centerX.toInt(), button.centerY.toInt(), 0, false))
-            assertTrue(board.canvas.getToolTipText(MouseEvent(board.canvas, MouseEvent.MOUSE_MOVED, 0, 0,
-                button.centerX.toInt(), button.centerY.toInt(), 0, false)).orEmpty().contains("Summarize"))
+            board.canvas.dispatchEvent(
+                MouseEvent(
+                    board.canvas,
+                    MouseEvent.MOUSE_MOVED,
+                    0,
+                    0,
+                    button.centerX.toInt(),
+                    button.centerY.toInt(),
+                    0,
+                    false,
+                ),
+            )
+            assertTrue(
+                board.canvas
+                    .getToolTipText(
+                        MouseEvent(
+                            board.canvas,
+                            MouseEvent.MOUSE_MOVED,
+                            0,
+                            0,
+                            button.centerX.toInt(),
+                            button.centerY.toInt(),
+                            0,
+                            false,
+                        ),
+                    ).orEmpty()
+                    .contains("Summarize"),
+            )
             clickRowAction(board, button)
-            PlatformTestUtil.waitWithEventsDispatching("Briefs should finish",
-                { panel().briefs?.let { !it.running && it.total == 3 } == true }, 20)
+            PlatformTestUtil.waitWithEventsDispatching(
+                "Briefs should finish",
+                { panel().briefs?.let { !it.running && it.total == 3 } == true },
+                20,
+            )
             board = panel()
             // Clicking briefs also shows the file's links, so the briefs explain what is drawn.
             assertEquals(api, board.connectionSelection?.path)
             assertEquals(1, fills)
             assertEquals(2, requests.get())
-            val summarizedClientSite = checkNotNull(board.connectionSelection?.connections?.incoming?.get(client))
+            val summarizedClientSite =
+                checkNotNull(
+                    board.connectionSelection
+                        ?.connections
+                        ?.incoming
+                        ?.get(client),
+                )
 
             val apiBrief = board.canvas.briefSegments(api).single()
             assertEquals("Starts the service and creates models", apiBrief.text)
@@ -561,16 +782,26 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
             assertEquals(clientSummary, summaries.summary(clientId))
             assertNull(summaries.fileTexts[model])
             assertTrue(board.canvas.briefSegments("").isEmpty())
-            assertTrue(descendants(canvas).filterIsInstance<JLabel>()
-                .single { it.name == "charts-tree-connections" }.text.contains("Summarized"))
+            assertTrue(
+                descendants(canvas)
+                    .filterIsInstance<JLabel>()
+                    .single { it.name == "charts-tree-connections" }
+                    .text
+                    .contains("Summarized"),
+            )
 
             val clientRow = checkNotNull(board.rowScreenBounds(client))
             val y = clientRow.centerY.toInt()
-            fun linkX(text: String): Int? = (clientRow.x + clientRow.width until clientRow.x + clientRow.width + JBUI.scale(600))
-                .firstOrNull { x ->
-                    val event = MouseEvent(board.canvas, MouseEvent.MOUSE_MOVED, 0, 0, x, y, 0, false)
-                    board.canvas.getToolTipText(event).orEmpty().contains(text)
-                }
+
+            fun linkX(text: String): Int? =
+                (clientRow.x + clientRow.width until clientRow.x + clientRow.width + JBUI.scale(600))
+                    .firstOrNull { x ->
+                        val event = MouseEvent(board.canvas, MouseEvent.MOUSE_MOVED, 0, 0, x, y, 0, false)
+                        board.canvas
+                            .getToolTipText(event)
+                            .orEmpty()
+                            .contains(text)
+                    }
 
             board.addNotify()
             try {
@@ -580,8 +811,19 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
                 val fileLinkX = checkNotNull(linkX("api/Api.java:L3"))
                 board.canvas.dispatchEvent(MouseEvent(board.canvas, MouseEvent.MOUSE_MOVED, 0, 0, fileLinkX, y, 0, false))
                 assertEquals(Cursor.HAND_CURSOR, board.canvas.cursor.type)
-                board.canvas.dispatchEvent(MouseEvent(board.canvas, MouseEvent.MOUSE_CLICKED, 0, 0,
-                    fileLinkX, y, 1, false, MouseEvent.BUTTON1))
+                board.canvas.dispatchEvent(
+                    MouseEvent(
+                        board.canvas,
+                        MouseEvent.MOUSE_CLICKED,
+                        0,
+                        0,
+                        fileLinkX,
+                        y,
+                        1,
+                        false,
+                        MouseEvent.BUTTON1,
+                    ),
+                )
                 PlatformTestUtil.waitWithEventsDispatching("Clicking a brief link should open Api.java", {
                     FileEditorManager.getInstance(project).selectedFiles.any { it.path.endsWith(api) }
                 }, 20)
@@ -590,10 +832,24 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
             }
 
             // Connection routes start to the right of the longest row brief.
-            val justAfterRow = MouseEvent(board.canvas, MouseEvent.MOUSE_MOVED, 0, 0,
-                board.board.nodes.maxOf { checkNotNull(board.rowScreenBounds(it.entry.path)).let { r -> r.x + r.width } } + JBUI.scale(12),
-                clientRow.centerY.toInt() - JBUI.scale(4), 0, false)
-            assertFalse(board.canvas.getToolTipText(justAfterRow).orEmpty().contains("→"))
+            val justAfterRow =
+                MouseEvent(
+                    board.canvas,
+                    MouseEvent.MOUSE_MOVED,
+                    0,
+                    0,
+                    board.board.nodes.maxOf { checkNotNull(board.rowScreenBounds(it.entry.path)).let { r -> r.x + r.width } } +
+                        JBUI.scale(12),
+                    clientRow.centerY.toInt() - JBUI.scale(4),
+                    0,
+                    false,
+                )
+            assertFalse(
+                board.canvas
+                    .getToolTipText(justAfterRow)
+                    .orEmpty()
+                    .contains("→"),
+            )
 
             // Briefs survive a metric change, reuse cached results, and S toggles them off.
             descendants(canvas).filterIsInstance<JBTabbedPane>().single { it.name == "charts-lines-metric-tabs" }.selectedIndex = 1
@@ -604,8 +860,11 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
             rebuilt.actionMap.get(binding).actionPerformed(ActionEvent(rebuilt, 0, binding.toString()))
             assertNull(rebuilt.briefs)
             rebuilt.actionMap.get(binding).actionPerformed(ActionEvent(rebuilt, 0, binding.toString()))
-            PlatformTestUtil.waitWithEventsDispatching("Cached briefs should reappear",
-                { rebuilt.briefs?.running == false }, 20)
+            PlatformTestUtil.waitWithEventsDispatching(
+                "Cached briefs should reappear",
+                { rebuilt.briefs?.running == false },
+                20,
+            )
             assertEquals(1, fills)
             assertEquals(2, requests.get())
 
@@ -617,7 +876,13 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
             PlatformTestUtil.waitWithEventsDispatching("Client links should resolve", {
                 rebuilt.connectionSelection?.path == client && rebuilt.connectionSelection?.connections != null
             }, 20)
-            assertSame(summarizedClientSite, rebuilt.connectionSelection?.connections?.outgoing?.get(api))
+            assertSame(
+                summarizedClientSite,
+                rebuilt.connectionSelection
+                    ?.connections
+                    ?.outgoing
+                    ?.get(api),
+            )
             assertEquals("calls `Api.run` to start at api/Api.java:L3", summarizedClientSite.brief)
 
             // A new review revision with the same file scope retains the live-source graph and its cached briefs.
@@ -629,21 +894,46 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
             PlatformTestUtil.waitWithEventsDispatching("Links should resolve after review refresh", {
                 refreshed.connectionSelection?.path == client && refreshed.connectionSelection?.connections != null
             }, 20)
-            assertSame(summarizedClientSite, refreshed.connectionSelection?.connections?.outgoing?.get(api))
+            assertSame(
+                summarizedClientSite,
+                refreshed.connectionSelection
+                    ?.connections
+                    ?.outgoing
+                    ?.get(api),
+            )
 
             clickRowAction(refreshed, checkNotNull(refreshed.briefButtonScreenBounds(client)))
             PlatformTestUtil.waitWithEventsDispatching("Existing file and link summaries should reappear", {
                 refreshed.briefs?.running == false
             }, 20)
-            assertEquals("Starts the API for clients", refreshed.canvas.briefSegments(client).single().text)
-            assertEquals(clientBrief.text, refreshed.canvas.briefSegments(api).single().text)
+            assertEquals(
+                "Starts the API for clients",
+                refreshed.canvas
+                    .briefSegments(client)
+                    .single()
+                    .text,
+            )
+            assertEquals(
+                clientBrief.text,
+                refreshed.canvas
+                    .briefSegments(api)
+                    .single()
+                    .text,
+            )
             assertEquals(1, fills)
             assertEquals(2, requests.get())
 
             // Removing a file from the review scope discards the old graph, including links to that file.
-            canvas.showNotes(CanvasState(emptyList(), charts = ChartsCard(
-                ReviewSummaries(buildSummaryTree(files.filter { it.path != client })), revision = 2,
-            )))
+            canvas.showNotes(
+                CanvasState(
+                    emptyList(),
+                    charts =
+                        ChartsCard(
+                            ReviewSummaries(buildSummaryTree(files.filter { it.path != client })),
+                            revision = 2,
+                        ),
+                ),
+            )
             val narrower = panel()
             checkNotNull(narrower.connectionButtonScreenBounds(api)).let {
                 clickRowAction(narrower, it)
@@ -661,14 +951,15 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
         val api = "api/Api.java"
         val client = "client/Client.java"
         val model = "model/Model.java"
-        val files = mapOf(
-            api to "package api;\npublic class Api {\n    public static void run() { new model.Model(); }\n}",
-            client to "package client;\nclass Client {\n    void go() { api.Api.run(); }\n}",
-            model to "package model; public class Model {}",
-        ).map { (path, source) ->
-            val psi = myFixture.addFileToProject(path, source)
-            CodeFile(path, psi.virtualFile.path, source)
-        }
+        val files =
+            mapOf(
+                api to "package api;\npublic class Api {\n    public static void run() { new model.Model(); }\n}",
+                client to "package client;\nclass Client {\n    void go() { api.Api.run(); }\n}",
+                model to "package model; public class Model {}",
+            ).map { (path, source) ->
+                val psi = myFixture.addFileToProject(path, source)
+                CodeFile(path, psi.virtualFile.path, source)
+            }
         val requests = AtomicInteger()
         val clients = AtomicInteger()
         val newBriefer = {
@@ -680,18 +971,30 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
             }, emptyList())
         }
         val summaries = ReviewSummaries(buildSummaryTree(files))
-        val canvas = NoteCanvas({}, {}, project = project, vocabulary = ReviewVocabulary.CODE,
-            summaryActions = SummaryCanvasActions(
-                contextSummaryActions = ContextSummaryActions({ _, _ -> true }, { _, _ -> true }), treeBriefer = newBriefer,
-            ))
+        val canvas =
+            NoteCanvas(
+                {},
+                {},
+                project = project,
+                vocabulary = ReviewVocabulary.CODE,
+                summaryActions =
+                    SummaryCanvasActions(
+                        contextSummaryActions = ContextSummaryActions({ _, _ -> true }, { _, _ -> true }),
+                        treeBriefer = newBriefer,
+                    ),
+            )
+
         fun panel() = descendants(canvas).filterIsInstance<TreeBoardPanel>().single()
         try {
             canvas.setSize(1200, 800)
             canvas.showNotes(CanvasState(emptyList(), charts = ChartsCard(summaries)))
             descendants(canvas).filterIsInstance<JComboBox<*>>().single { it.name == "charts-type-selector" }.selectedItem = "Tree"
             clickRowAction(panel(), checkNotNull(panel().connectionButtonScreenBounds(api)))
-            PlatformTestUtil.waitWithEventsDispatching("Api links should resolve",
-                { panel().connectionSelection?.connections != null }, 20)
+            PlatformTestUtil.waitWithEventsDispatching(
+                "Api links should resolve",
+                { panel().connectionSelection?.connections != null },
+                20,
+            )
             val board = panel()
             val connections = checkNotNull(board.connectionSelection?.connections)
             assertNull(board.briefs)
@@ -702,9 +1005,18 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
                 descendants(window).filterIsInstance<JButton>().single { it.name == "charts-tree-summarize-connection" }.doClick()
             }
             summarizeIn(TreeConnectionTarget(client, api, checkNotNull(connections.incoming[client]), client))
-            PlatformTestUtil.waitWithEventsDispatching("The window's brief should show beside its row",
-                { board.canvas.briefSegments(client).isNotEmpty() }, 20)
-            assertEquals("calls `Api.run` to start", board.canvas.briefSegments(client).single().text)
+            PlatformTestUtil.waitWithEventsDispatching(
+                "The window's brief should show beside its row",
+                { board.canvas.briefSegments(client).isNotEmpty() },
+                20,
+            )
+            assertEquals(
+                "calls `Api.run` to start",
+                board.canvas
+                    .briefSegments(client)
+                    .single()
+                    .text,
+            )
             // Only the window's link shows: the file itself and its other links were not summarized.
             assertFalse(checkNotNull(board.briefs).requested)
             assertTrue(board.canvas.briefSegments(api).isEmpty())
@@ -713,9 +1025,18 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
 
             // The next Summarize action creates its own client, so it follows changed settings.
             summarizeIn(TreeConnectionTarget(api, model, checkNotNull(connections.outgoing[model]), model))
-            PlatformTestUtil.waitWithEventsDispatching("The second window's brief should show beside its row",
-                { board.canvas.briefSegments(model).isNotEmpty() }, 20)
-            assertEquals("creates `Model`", board.canvas.briefSegments(model).single().text)
+            PlatformTestUtil.waitWithEventsDispatching(
+                "The second window's brief should show beside its row",
+                { board.canvas.briefSegments(model).isNotEmpty() },
+                20,
+            )
+            assertEquals(
+                "creates `Model`",
+                board.canvas
+                    .briefSegments(model)
+                    .single()
+                    .text,
+            )
             assertEquals(2, clients.get())
             assertEquals(2, requests.get())
         } finally {
@@ -727,7 +1048,9 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
         val line = TreeConnectionBriefLine("brief", project, project.service<LinkedTextLinks>().coroutineScope, 520) {}
         line.show(TreeBrief.Ready(List(30) { "word$it" }.joinToString(" ")))
         val pane = descendants(line).filterIsInstance<LinkedTextPane>().single()
-        PlatformTestUtil.waitWithEventsDispatching("The brief should render", { pane.document.getText(0, pane.document.length).contains("word29") }, 20)
+        PlatformTestUtil.waitWithEventsDispatching("The brief should render", {
+            pane.document.getText(0, pane.document.length).contains("word29")
+        }, 20)
         val wide = line.preferredSize.height
         line.setBounds(0, 0, JBUI.scale(520), wide)
         assertEquals(wide, line.preferredSize.height)
@@ -737,7 +1060,12 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
 
     fun testBriefsAlignPerDirectoryWithLeaderLinesAndFullRowHoverBand() {
         val shortA = CodeFile("dirA/a.kt", "/src/dirA/a.kt", "val a = 1")
-        val longA = CodeFile("dirA/very_long_target_file_name_for_alignment.kt", "/src/dirA/very_long_target_file_name_for_alignment.kt", "val l = 1")
+        val longA =
+            CodeFile(
+                "dirA/very_long_target_file_name_for_alignment.kt",
+                "/src/dirA/very_long_target_file_name_for_alignment.kt",
+                "val l = 1",
+            )
         val targetA = CodeFile("dirA/target.kt", "/src/dirA/target.kt", "val t = 1")
         val shortB = CodeFile("dirB/b.kt", "/src/dirB/b.kt", "val b = 1")
         val chart = ReviewLineChart(buildSummaryTree(listOf(shortA, longA, targetA, shortB)))
@@ -747,22 +1075,25 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
         board.canvas.setSize(1200, 600)
 
         val site = TreeConnectionSite(1, 1)
-        board.connectionSelection = TreeConnectionSelection(
-            targetA.path,
-            TreeFileConnections(
-                incoming = mapOf(shortA.path to site, shortB.path to site),
-                outgoing = mapOf(longA.path to site),
-            ),
-        )
-        board.briefs = TreeBriefs(
-            path = targetA.path,
-            file = TreeBrief.Ready("Coordinates dirA flow"),
-            incoming = mapOf(
-                shortA.path to TreeBrief.Ready("Calls target"),
-                shortB.path to TreeBrief.Ready("Calls target from dirB"),
-            ),
-            outgoing = mapOf(longA.path to TreeBrief.Ready("Reads aligned helper")),
-        )
+        board.connectionSelection =
+            TreeConnectionSelection(
+                targetA.path,
+                TreeFileConnections(
+                    incoming = mapOf(shortA.path to site, shortB.path to site),
+                    outgoing = mapOf(longA.path to site),
+                ),
+            )
+        board.briefs =
+            TreeBriefs(
+                path = targetA.path,
+                file = TreeBrief.Ready("Coordinates dirA flow"),
+                incoming =
+                    mapOf(
+                        shortA.path to TreeBrief.Ready("Calls target"),
+                        shortB.path to TreeBrief.Ready("Calls target from dirB"),
+                    ),
+                outgoing = mapOf(longA.path to TreeBrief.Ready("Reads aligned helper")),
+            )
 
         val shortABriefX = checkNotNull(board.briefStartScreenX(shortA.path))
         val longABriefX = checkNotNull(board.briefStartScreenX(longA.path))
@@ -773,14 +1104,15 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
         assertEquals(longABriefX, targetABriefX)
         assertTrue("Separate directory should align tighter ($shortBBriefX < $shortABriefX)", shortBBriefX < shortABriefX)
 
-        fun render(): BufferedImage = BufferedImage(1200, 600, BufferedImage.TYPE_INT_ARGB).also { img ->
-            val g = img.createGraphics()
-            try {
-                board.canvas.paint(g)
-            } finally {
-                g.dispose()
+        fun render(): BufferedImage =
+            BufferedImage(1200, 600, BufferedImage.TYPE_INT_ARGB).also { img ->
+                val g = img.createGraphics()
+                try {
+                    board.canvas.paint(g)
+                } finally {
+                    g.dispose()
+                }
             }
-        }
 
         val beforeHover = render()
         val aRow = checkNotNull(board.rowScreenBounds(shortA.path))
@@ -790,9 +1122,10 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
         val leaderProbeStart = aRow.x + aRow.width + JBUI.scale(8)
         val leaderProbeEnd = shortABriefX - JBUI.scale(8)
         assertTrue(leaderProbeEnd > leaderProbeStart)
-        val hasLeaderPixels = (leaderProbeStart..leaderProbeEnd).any { x ->
-            beforeHover.getRGB(x, aRow.centerY.toInt()) != bgRgb
-        }
+        val hasLeaderPixels =
+            (leaderProbeStart..leaderProbeEnd).any { x ->
+                beforeHover.getRGB(x, aRow.centerY.toInt()) != bgRgb
+            }
         assertTrue("Gap between short sibling row and aligned brief should contain leader line", hasLeaderPixels)
 
         val bandProbeX = rootRow.x.coerceAtLeast(0)
@@ -831,9 +1164,10 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
             g.dispose()
         }
         val bgRgb = image.getRGB(0, rootRow.centerY.toInt())
-        val hasMetricPixels = (0 until (rootRow.x - JBUI.scale(4))).any { x ->
-            image.getRGB(x, rootRow.centerY.toInt()) != bgRgb
-        }
+        val hasMetricPixels =
+            (0 until (rootRow.x - JBUI.scale(4))).any { x ->
+                image.getRGB(x, rootRow.centerY.toInt()) != bgRgb
+            }
         assertTrue("Left column should render dot-leader metric numbers", hasMetricPixels)
 
         val aRow = checkNotNull(board.rowScreenBounds("src/a.kt"))
@@ -843,6 +1177,7 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
         assertEquals("src/a.kt", board.hoveredPath)
     }
 
-    private fun descendants(component: Component): List<Component> = listOf(component) +
-        if (component is Container) component.components.flatMap(::descendants) else emptyList()
+    private fun descendants(component: Component): List<Component> =
+        listOf(component) +
+            if (component is Container) component.components.flatMap(::descendants) else emptyList()
 }

@@ -24,8 +24,13 @@ internal object WallSyntax {
      * [text] of a file named like [path], lexed through its line [lastLine] with the IDE's highlighter for its file type and
      * coloured by [scheme]; null when the IDE has no highlighting for the type, or there is no text.
      */
-    fun side(project: Project?, path: String, text: String?, lastLine: Int,
-             scheme: EditorColorsScheme = EditorColorsManager.getInstance().globalScheme): WallSideHighlight? {
+    fun side(
+        project: Project?,
+        path: String,
+        text: String?,
+        lastLine: Int,
+        scheme: EditorColorsScheme = EditorColorsManager.getInstance().globalScheme,
+    ): WallSideHighlight? {
         if (text == null || lastLine <= 0) return null
         val type = FileTypeManager.getInstance().getFileTypeByFileName(path.substringAfterLast('/'))
         if (type.isBinary || type == PlainTextFileType.INSTANCE || type is UnknownFileType) return null

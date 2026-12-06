@@ -6,6 +6,9 @@ import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.agent.ChatBackend
+import dev.insight.agent.ChatMessage
+import dev.insight.agent.ToolCallEvent
 import dev.insight.diff.DiffCanvasCards
 import dev.insight.diff.DiffCanvasContent
 import dev.insight.diff.DiffReviewState
@@ -22,9 +25,6 @@ import dev.insight.diff.walk.scopedTo
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.FileSummaries
 import dev.insight.review.ui.NoteCanvas
-import dev.insight.agent.ChatBackend
-import dev.insight.agent.ChatMessage
-import dev.insight.agent.ToolCallEvent
 import dev.insight.review.wall.WALL_CANVAS_CHAT
 import dev.insight.review.wall.WallChats
 import dev.insight.review.wall.WallLine
@@ -51,7 +51,11 @@ class WalkthroughPageTest : BasePlatformTestCase() {
     private fun paint(canvas: WalkCanvas) {
         val image = BufferedImage(canvas.width, canvas.height, BufferedImage.TYPE_INT_ARGB)
         val g = image.createGraphics()
-        try { canvas.paint(g) } finally { g.dispose() }
+        try {
+            canvas.paint(g)
+        } finally {
+            g.dispose()
+        }
     }
 
     fun testAScopedWalkthroughOpensOnItsPickAndTheSelectorSwitchesBack() {
@@ -62,9 +66,14 @@ class WalkthroughPageTest : BasePlatformTestCase() {
             page.show(WalkthroughContent(WalkedFixture.finished, files, built = true, runs = listOf(WalkRunChoice.WHOLE_CHANGE)))
             assertFalse(page.runSelector.isVisible)
             page.activate(page.listRows().first())
-            assertTrue(page.canvas.board.cards.isNotEmpty())
+            assertTrue(
+                page.canvas.board.cards
+                    .isNotEmpty(),
+            )
 
-            val scope = dev.insight.diff.walk.WalkScope("Call in a", listOf(WalkedFixture.A))
+            val scope =
+                dev.insight.diff.walk
+                    .WalkScope("Call in a", listOf(WalkedFixture.A))
             val scoped = WalkedFixture.finished.scopedTo(scope)
             val runs = listOf(WalkRunChoice.WHOLE_CHANGE, WalkRunChoice(scope.key, scope.label))
             page.show(WalkthroughContent(scoped, files, built = true, runs = runs))
@@ -111,7 +120,13 @@ class WalkthroughPageTest : BasePlatformTestCase() {
             val board = page.canvas.board
             assertEquals(listOf(walkNoteId("S1"), WalkedFixture.DECL), board.cards.map { it.id })
             assertEquals(WalkedFixture.DECL, board.focused)
-            assertTrue("The step's hunks unfold under it", page.listRows().filterIsInstance<WalkListRow.Hunk>().any { it.hunk.id == WalkedFixture.A })
+            assertTrue(
+                "The step's hunks unfold under it",
+                page.listRows().filterIsInstance<WalkListRow.Hunk>().any {
+                    it.hunk.id ==
+                        WalkedFixture.A
+                },
+            )
             assertTrue(page.trail.components.isNotEmpty())
 
             page.canvas.openGroup(WalkedFixture.DECL, WalkGroupKey(WalkRelation.CAUSES, LinkDirection.OUTGOING))
@@ -123,10 +138,33 @@ class WalkthroughPageTest : BasePlatformTestCase() {
             // A later snapshot keeps the cards; one whose hunk changed is dropped.
             page.show(WalkthroughContent(WalkedFixture.finished, files, built = true))
             assertEquals(4, board.cards.size)
-            assertTrue(page.listRows().filterIsInstance<WalkListRow.Group>().last().flagged)
+            assertTrue(
+                page
+                    .listRows()
+                    .filterIsInstance<WalkListRow.Group>()
+                    .last()
+                    .flagged,
+            )
             assertTrue(page.messageLabel.text.contains("budget"))
-            val edited = files.map { if (it.path == "src/B.kt") reviewFile("src/B.kt", "@@ -7,3 +7,3 @@ fun b\n fun b() {\n-    x()\n+    y()\n }\n") else it }
-            page.show(WalkthroughContent(Walkthrough.pending(dev.insight.diff.walk.walkHunks(edited)), edited))
+            val edited =
+                files.map {
+                    if (it.path ==
+                        "src/B.kt"
+                    ) {
+                        reviewFile("src/B.kt", "@@ -7,3 +7,3 @@ fun b\n fun b() {\n-    x()\n+    y()\n }\n")
+                    } else {
+                        it
+                    }
+                }
+            page.show(
+                WalkthroughContent(
+                    Walkthrough.pending(
+                        dev.insight.diff.walk
+                            .walkHunks(edited),
+                    ),
+                    edited,
+                ),
+            )
             assertFalse(WalkedFixture.B in board)
             assertTrue(WalkedFixture.A in board)
         } finally {
@@ -137,27 +175,41 @@ class WalkthroughPageTest : BasePlatformTestCase() {
     fun testTheCanvasPaintsCardsAndOffersDiffAndContextNavigation() {
         val opened = mutableListOf<Pair<String, WallLine?>>()
         val contexts = mutableListOf<Pair<String, WallLine?>>()
-        val canvas = WalkCanvas(null, WalkCanvasActions(
-            openDiff = { hunk, line -> opened += hunk.id to line },
-            showContext = { hunk, line, _ -> contexts += hunk.id to line },
-        ))
+        val canvas =
+            WalkCanvas(
+                null,
+                WalkCanvasActions(
+                    openDiff = { hunk, line -> opened += hunk.id to line },
+                    showContext = { hunk, line, _ -> contexts += hunk.id to line },
+                ),
+            )
         try {
             canvas.setSize(1200, 900)
             canvas.show(WalkedFixture.finished, files)
             paint(canvas)
             canvas.openStep("S1")
             canvas.openAllLinked(WalkedFixture.DECL)
-            assertEquals(setOf(walkNoteId("S1"), WalkedFixture.DECL, WalkedFixture.A, WalkedFixture.B, WalkedFixture.TEST),
-                canvas.board.cards.map { it.id }.toSet())
+            assertEquals(
+                setOf(walkNoteId("S1"), WalkedFixture.DECL, WalkedFixture.A, WalkedFixture.B, WalkedFixture.TEST),
+                canvas.board.cards
+                    .map { it.id }
+                    .toSet(),
+            )
             canvas.openStepHunks("S1")
             canvas.openStep("unlinked")
             canvas.reveal(WalkedFixture.DECL, glide = false)
             paint(canvas)
-            canvas.dispatchEvent(MouseEvent(canvas, MouseEvent.MOUSE_CLICKED, 0, 0, canvas.width / 2, canvas.height / 2, 2, false, MouseEvent.BUTTON1))
+            canvas.dispatchEvent(
+                MouseEvent(canvas, MouseEvent.MOUSE_CLICKED, 0, 0, canvas.width / 2, canvas.height / 2, 2, false, MouseEvent.BUTTON1),
+            )
             assertEquals(WalkedFixture.DECL, opened.single().first)
-            canvas.dispatchEvent(MouseEvent(canvas, MouseEvent.MOUSE_RELEASED, 0, 0, canvas.width / 2, canvas.height / 2, 1, true, MouseEvent.BUTTON3))
+            canvas.dispatchEvent(
+                MouseEvent(canvas, MouseEvent.MOUSE_RELEASED, 0, 0, canvas.width / 2, canvas.height / 2, 1, true, MouseEvent.BUTTON3),
+            )
             assertEquals(opened.single(), contexts.single())
-            canvas.dispatchEvent(MouseEvent(canvas, MouseEvent.MOUSE_RELEASED, 0, 0, canvas.width / 2, canvas.height / 2, 1, false, MouseEvent.BUTTON3))
+            canvas.dispatchEvent(
+                MouseEvent(canvas, MouseEvent.MOUSE_RELEASED, 0, 0, canvas.width / 2, canvas.height / 2, 1, false, MouseEvent.BUTTON3),
+            )
             assertEquals("Only a platform popup trigger opens the picker", 1, contexts.size)
             canvas.zoomTo(0.2)
             paint(canvas)
@@ -191,7 +243,9 @@ class WalkthroughPageTest : BasePlatformTestCase() {
             page.canvas.openGroup(WalkedFixture.A, WalkGroupKey(WalkRelation.SAME_EDIT, LinkDirection.SYMMETRIC))
             assertEquals(3, board.edges.size)
 
-            page.show(WalkthroughContent(walkthrough.copy(links = walkthrough.links.filterNot { it.to == WalkedFixture.A }), files, built = true))
+            page.show(
+                WalkthroughContent(walkthrough.copy(links = walkthrough.links.filterNot { it.to == WalkedFixture.A }), files, built = true),
+            )
             assertEquals(2, board.edges.size)
         } finally {
             Disposer.dispose(page)
@@ -202,7 +256,10 @@ class WalkthroughPageTest : BasePlatformTestCase() {
         val canvas = WalkCanvas(project, highlight = false)
         try {
             canvas.setSize(1200, 900)
-            val step = WalkedFixture.finished.steps.first().copy(explanation = "[the caller](src/A.kt#L6)")
+            val step =
+                WalkedFixture.finished.steps
+                    .first()
+                    .copy(explanation = "[the caller](src/A.kt#L6)")
             canvas.show(WalkedFixture.finished.copy(steps = listOf(step)), files)
             canvas.openStep(step.id)
             val noteId = walkNoteId(step.id)
@@ -225,6 +282,7 @@ class WalkthroughPageTest : BasePlatformTestCase() {
         val canvas = WalkCanvas(null)
         try {
             canvas.setSize(800, 600)
+
             fun press(stroke: String) {
                 val key = canvas.getInputMap(JComponent.WHEN_FOCUSED).get(KeyStroke.getKeyStroke(stroke))
                 assertNotNull("Missing binding for $stroke", key)
@@ -270,14 +328,18 @@ class WalkthroughPageTest : BasePlatformTestCase() {
     fun testCardsAndTheCanvasOpenTheirOwnChatsBesideTheCanvas() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
         val asked = mutableListOf<String>()
-        val chats = WallChats(project, scope, backend = { key ->
-            object : ChatBackend {
-                override suspend fun reply(messages: List<ChatMessage>, onToolCall: suspend (ToolCallEvent) -> Unit): String {
-                    asked += key
-                    return "ok"
+        val chats =
+            WallChats(project, scope, backend = { key ->
+                object : ChatBackend {
+                    override suspend fun reply(
+                        messages: List<ChatMessage>,
+                        onToolCall: suspend (ToolCallEvent) -> Unit,
+                    ): String {
+                        asked += key
+                        return "ok"
+                    }
                 }
-            }
-        }, welcome = { "" })
+            }, welcome = { "" })
         val page = WalkthroughPage(project, scope, WalkthroughActions(chats = chats))
         try {
             page.card.setSize(1400, 900)
@@ -291,10 +353,17 @@ class WalkthroughPageTest : BasePlatformTestCase() {
             page.toggleChat(WalkedFixture.DECL)
             assertEquals(WalkedFixture.DECL, page.shownChat())
             val window = page.chatWindow(WalkedFixture.DECL)!!
-            assertTrue("The dock shows the card's chat", generateSequence<java.awt.Component>(window) { it.parent }.any { it === page.card })
+            assertTrue(
+                "The dock shows the card's chat",
+                generateSequence<java.awt.Component>(window) { it.parent }.any { it === page.card },
+            )
             paint(page.canvas)
             window.send("What does this change cause?")
-            PlatformTestUtil.waitWithEventsDispatching("The card's chat answers", { asked.isNotEmpty() && !chats.busy(WalkedFixture.DECL) }, 10)
+            PlatformTestUtil.waitWithEventsDispatching(
+                "The card's chat answers",
+                { asked.isNotEmpty() && !chats.busy(WalkedFixture.DECL) },
+                10,
+            )
             assertEquals(listOf(WalkedFixture.DECL), asked)
             assertTrue(chats.hasConversation(WalkedFixture.DECL))
 
@@ -339,29 +408,45 @@ class WalkthroughPageTest : BasePlatformTestCase() {
         val page = WalkthroughPage(null, null, WalkthroughActions())
         try {
             page.card.setSize(1400, 900)
-            page.show(WalkthroughContent(
-                WalkedFixture.finished,
-                files,
-                built = true,
-                summaries = FileSummaries(texts = mapOf("src/User.kt" to "Declares the renamed helper.")),
-            ))
+            page.show(
+                WalkthroughContent(
+                    WalkedFixture.finished,
+                    files,
+                    built = true,
+                    summaries = FileSummaries(texts = mapOf("src/User.kt" to "Declares the renamed helper.")),
+                ),
+            )
             page.openStep("S1")
             page.canvas.openHunk(WalkedFixture.A)
             assertTrue(page.summariesLink.isVisible)
             assertEquals("Summaries", page.summariesLink.text)
 
-            val initialHeight = page.canvas.board.card(WalkedFixture.DECL)!!.rect.height
+            val initialHeight =
+                page.canvas.board
+                    .card(WalkedFixture.DECL)!!
+                    .rect.height
             page.canvas.toggleSummary(WalkedFixture.DECL)
             assertTrue(page.canvas.showsSummary(WalkedFixture.DECL))
-            assertTrue(page.canvas.board.card(WalkedFixture.DECL)!!.rect.height > initialHeight)
+            assertTrue(
+                page.canvas.board
+                    .card(WalkedFixture.DECL)!!
+                    .rect.height > initialHeight,
+            )
             assertEquals("Hide summaries", page.summariesLink.text)
 
             page.canvas.focus(WalkedFixture.DECL)
             val key = page.canvas.getInputMap(JComponent.WHEN_FOCUSED).get(KeyStroke.getKeyStroke("typed s"))
             assertNotNull(key)
-            page.canvas.actionMap.get(key).actionPerformed(null)
+            page.canvas.actionMap
+                .get(key)
+                .actionPerformed(null)
             assertFalse(page.canvas.showsSummary(WalkedFixture.DECL))
-            assertEquals(initialHeight, page.canvas.board.card(WalkedFixture.DECL)!!.rect.height)
+            assertEquals(
+                initialHeight,
+                page.canvas.board
+                    .card(WalkedFixture.DECL)!!
+                    .rect.height,
+            )
             assertEquals("Summaries", page.summariesLink.text)
 
             page.canvas.toggleAllSummaries()
@@ -380,30 +465,45 @@ class WalkthroughPageTest : BasePlatformTestCase() {
         val requested = mutableListOf<String>()
         lateinit var page: WalkthroughPage
         var content = WalkthroughContent(WalkedFixture.finished, files, built = true)
-        page = WalkthroughPage(null, null, WalkthroughActions(summarize = { path ->
-            requested += path
-            content = content.copy(summaries = FileSummaries(pending = setOf(path)))
-            page.show(content)
-            true
-        }))
+        page =
+            WalkthroughPage(
+                null,
+                null,
+                WalkthroughActions(summarize = { path ->
+                    requested += path
+                    content = content.copy(summaries = FileSummaries(pending = setOf(path)))
+                    page.show(content)
+                    true
+                }),
+            )
         try {
             page.card.setSize(1400, 900)
             page.canvas.setSize(900, 700)
             page.show(content)
             page.openStep("S1")
-            val baseHeight = page.canvas.board.card(WalkedFixture.DECL)!!.rect.height
+            val baseHeight =
+                page.canvas.board
+                    .card(WalkedFixture.DECL)!!
+                    .rect.height
 
             page.canvas.toggleSummary(WalkedFixture.DECL)
             assertEquals(listOf("src/User.kt"), requested)
             assertTrue(page.canvas.showsSummary(WalkedFixture.DECL))
-            val pendingHeight = page.canvas.board.card(WalkedFixture.DECL)!!.rect.height
+            val pendingHeight =
+                page.canvas.board
+                    .card(WalkedFixture.DECL)!!
+                    .rect.height
             assertTrue(pendingHeight > baseHeight)
             paint(page.canvas)
 
             content = content.copy(summaries = FileSummaries(texts = mapOf("src/User.kt" to "Line 1\nLine 2\nLine 3\nLine 4")))
             page.show(content)
             assertTrue(page.canvas.showsSummary(WalkedFixture.DECL))
-            assertTrue(page.canvas.board.card(WalkedFixture.DECL)!!.rect.height > pendingHeight)
+            assertTrue(
+                page.canvas.board
+                    .card(WalkedFixture.DECL)!!
+                    .rect.height > pendingHeight,
+            )
             paint(page.canvas)
         } finally {
             Disposer.dispose(page)
@@ -438,5 +538,4 @@ class WalkthroughPageTest : BasePlatformTestCase() {
             Disposer.dispose(canvas)
         }
     }
-
 }
