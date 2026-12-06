@@ -7,6 +7,8 @@ import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
 plugins {
     id("org.jetbrains.kotlin.jvm") version "2.4.20"
     id("org.jetbrains.intellij.platform") version "2.20.1"
+    id("org.jlleitschuh.gradle.ktlint") version "14.2.0"
+    id("org.jetbrains.kotlinx.kover") version "0.9.11"
 }
 
 group = "dev.insight"
@@ -44,6 +46,15 @@ kotlin {
         jvmTarget.set(JvmTarget.JVM_21)
         apiVersion.set(KotlinVersion.KOTLIN_2_1)
         languageVersion.set(KotlinVersion.KOTLIN_2_1)
+    }
+}
+
+kover {
+    currentProject {
+        instrumentation {
+            // IntelliJ Platform tests also load SDK and bundled plugin classes.
+            includedClasses.add("dev.insight.*")
+        }
     }
 }
 

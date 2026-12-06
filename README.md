@@ -48,6 +48,10 @@ For containerized builds and checks without a local toolchain, use the Docker he
 ./docker.sh check
 ```
 
+Both helpers accept `lint` to check Kotlin style, `format` to apply fixes in place, and `coverage` to run tests and generate Kover reports. Lint is opt-in while existing style violations are addressed.
+
+`coverage` and `check` write HTML to `build/reports/kover/html/index.html` and XML to `build/reports/kover/report.xml`. Coverage runs report the current results without a minimum threshold. `./docker.sh export` also copies the coverage reports into `docker-artifacts/reports/`.
+
 ## Entry Points
 
 - [`build.gradle.kts`](build.gradle.kts) — Build configuration, target platform settings, and Gradle tasks.

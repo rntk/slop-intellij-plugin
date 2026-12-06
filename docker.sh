@@ -12,13 +12,16 @@ Commands:
   image    Build the development Docker image
   compile  Compile the Kotlin source
   test     Run unit tests
+  lint     Check Kotlin source and Gradle script style with ktlint
+  format   Apply ktlint formatting in place
+  coverage Run tests and generate Kover HTML and XML reports
   build    Package the plugin and verify its structure
-  check    Run tests, package the plugin, and verify its structure (default)
+  check    Run tests with coverage, package, and verify the plugin (default)
   verify   Run binary API compatibility checks (downloads additional IDEs)
   clean    Remove Gradle build output
   tasks    List all Gradle tasks
   gradle   Run arbitrary Gradle tasks supplied as arguments
-  export   Test, package, and copy ZIPs/reports to docker-artifacts/
+  export   Test with coverage, package, and copy ZIPs/reports to docker-artifacts/
   help     Show this help
 
 Examples:
@@ -58,12 +61,15 @@ case "$action" in
       printf 'The export command does not accept extra arguments.\n' >&2
       exit 2
     fi
-    set -- test buildPlugin verifyPluginStructure
+    set -- koverHtmlReport koverXmlReport buildPlugin verifyPluginStructure
     ;;
   compile) set -- compileKotlin "$@" ;;
   test) set -- test "$@" ;;
+  lint) set -- ktlintCheck "$@" ;;
+  format) set -- ktlintFormat "$@" ;;
+  coverage) set -- koverHtmlReport koverXmlReport "$@" ;;
   build) set -- buildPlugin verifyPluginStructure "$@" ;;
-  check) set -- test buildPlugin verifyPluginStructure "$@" ;;
+  check) set -- koverHtmlReport koverXmlReport buildPlugin verifyPluginStructure "$@" ;;
   verify) set -- verifyPlugin "$@" ;;
   clean) set -- clean "$@" ;;
   tasks) set -- tasks --all "$@" ;;

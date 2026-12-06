@@ -10,8 +10,11 @@ Usage: ./build.sh [command] [extra Gradle arguments]
 Commands:
   compile  Compile the Kotlin sources (main and test)
   test     Run unit tests
+  lint     Check Kotlin source and Gradle script style with ktlint
+  format   Apply ktlint formatting in place
+  coverage Run tests and generate Kover HTML and XML reports
   build    Package the plugin and verify its structure
-  check    Run tests, package the plugin, and verify its structure (default)
+  check    Run tests with coverage, package, and verify the plugin (default)
   verify   Run binary API compatibility checks (downloads additional IDEs)
   release  Run check and verify; use before every release
   clean    Remove Gradle build output
@@ -46,10 +49,13 @@ case "$action" in
   help|-h|--help) usage; exit 0 ;;
   compile) set -- compileKotlin compileTestKotlin "$@" ;;
   test) set -- test "$@" ;;
+  lint) set -- ktlintCheck "$@" ;;
+  format) set -- ktlintFormat "$@" ;;
+  coverage) set -- koverHtmlReport koverXmlReport "$@" ;;
   build) set -- buildPlugin verifyPluginStructure "$@" ;;
-  check) set -- test buildPlugin verifyPluginStructure "$@" ;;
+  check) set -- koverHtmlReport koverXmlReport buildPlugin verifyPluginStructure "$@" ;;
   verify) set -- verifyPlugin "$@" ;;
-  release) set -- test buildPlugin verifyPluginStructure verifyPlugin "$@" ;;
+  release) set -- koverHtmlReport koverXmlReport buildPlugin verifyPluginStructure verifyPlugin "$@" ;;
   clean) set -- clean "$@" ;;
   tasks) set -- tasks --all "$@" ;;
   gradle)
