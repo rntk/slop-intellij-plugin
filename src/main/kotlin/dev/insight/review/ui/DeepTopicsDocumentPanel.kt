@@ -58,7 +58,7 @@ internal class DeepTopicsDocumentPanel(
     private val actions: ChangeTopicActions,
     private val project: Project? = null,
     private val syntaxHighlights: SourceSyntaxHighlights? = null,
-) : JPanel(null) {
+) : ZoomableDocumentPanel() {
     private val depth = maxOf(state.railDepth(outline), if (outline.pending != null) 1 else 0)
     internal val document: DeepTopicDocument = deepTopicDocument(outline.files, card.topics.labels, depth)
     private val labels = card.topics.labels
@@ -146,14 +146,14 @@ internal class DeepTopicsDocumentPanel(
     }
 
     /** Space to leave above a focused block in [file] so the sticky file header stays clear of its first line. */
-    fun focusTopInset(file: Int): Int =
+    override fun focusTopInset(file: Int): Int =
         (sections.getOrNull(file)?.getClientProperty(HEADER_HEIGHT) as? Int ?: 0) + (views.getOrNull(file)?.lineTop(1) ?: 0)
 
     /**
      * The content at [x], [y] in this panel's pixels as its file row (header or source line) and its column (margin, code
      * or a rail level), so it can be found again after a rebuild at another zoom, whose layout does not scale uniformly.
      */
-    fun zoomAnchor(x: Double, y: Double): DeepTopicsZoomAnchor? {
+    override fun zoomAnchor(x: Double, y: Double): DeepTopicsZoomAnchor? {
         val (rows, files) = zoomRows()
         if (rows.isEmpty()) return null
         val row = documentBandAnchor(rows, y.coerceIn(rows.first().first.toDouble(), rows.last().second.toDouble())) ?: return null
@@ -161,7 +161,7 @@ internal class DeepTopicsDocumentPanel(
     }
 
     /** Where [anchor] lies in this panel's pixels; without a column, x stays [fallbackX]. */
-    fun resolveZoomAnchor(anchor: DeepTopicsZoomAnchor, fallbackX: Double): Point2D.Double? {
+    override fun resolveZoomAnchor(anchor: DeepTopicsZoomAnchor, fallbackX: Double): Point2D.Double? {
         val (rows, files) = zoomRows()
         val y = resolveDocumentBandAnchor(anchor.row, rows) ?: return null
         val x = anchor.column?.let { resolveDocumentBandAnchor(it, zoomColumns(files[anchor.row.band])) } ?: fallbackX

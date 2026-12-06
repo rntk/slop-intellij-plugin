@@ -93,6 +93,7 @@
                         testServiceImplementation="dev.insight.links.UnfilteredSymbolIdFilter"/>
         <fileEditorProvider implementation="dev.insight.chat.SourcePointsEditorProvider"/>
         <fileEditorProvider implementation="dev.insight.codereview.DeepTopicsEditorProvider"/>
+        <fileEditorProvider implementation="dev.insight.codereview.CodeHeatmapEditorProvider"/>
         <codeInsight.daemonBoundCodeVisionProvider implementation="dev.insight.codereview.DeepTopicsCodeVisionProvider"/>
         <config.codeVisionGroupSettingProvider implementation="dev.insight.codereview.DeepTopicsCodeVisionSettings"/>
     </extensions>
@@ -141,6 +142,7 @@
         <contextAction implementation="dev.insight.context.actions.OpenSideBySideContextAction"/>
         <contextAction implementation="dev.insight.context.actions.ShowInSummaryTreeContextAction"/>
         <contextAction implementation="dev.insight.context.actions.OpenDeepTopicsContextAction"/>
+        <contextAction implementation="dev.insight.context.actions.OpenCodeHeatmapContextAction"/>
         <contextAction implementation="dev.insight.context.actions.SummarizeFileContextAction"/>
         <contextAction implementation="dev.insight.context.actions.SummarizeFileDiffContextAction"/>
         <contextAction implementation="dev.insight.context.actions.SummarizeDirectoryContextAction"/>

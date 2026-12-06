@@ -64,7 +64,7 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
         val request = request(pick(), ContextScopeKind.SYMBOL, "render")
         val ids = ContextActionRegistry.getInstance().actions(request).map { it.id }
         assertEquals(setOf("open.editor", "explore.canvas", "explore.codeWall", "explore.callGraph", "explore.flowChart", "explore.sideBySide",
-            "explore.deepTopics", "explore.summarizeFile", "ask.chat", "copy.markdown"),
+            "explore.deepTopics", "explore.codeHeatmap", "explore.summarizeFile", "ask.chat", "copy.markdown"),
             ids.toSet())
     }
 

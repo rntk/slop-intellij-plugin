@@ -32,6 +32,7 @@ import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JLayeredPane
+import javax.swing.JPanel
 import javax.swing.JScrollPane
 import javax.swing.KeyStroke
 import javax.swing.MenuSelectionManager
@@ -43,6 +44,20 @@ import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.roundToInt
+
+/**
+ * A zoomable document the navigation can keep its place in across rebuilds at another zoom: rows and columns for the zoom
+ * anchor, and the space a sticky file header takes above a focused block.
+ */
+internal abstract class ZoomableDocumentPanel : JPanel(null) {
+    abstract fun zoomAnchor(x: Double, y: Double): DeepTopicsZoomAnchor?
+    abstract fun resolveZoomAnchor(anchor: DeepTopicsZoomAnchor, fallbackX: Double): Point2D.Double?
+    abstract fun focusTopInset(file: Int): Int
+    /** Set by the navigation. The lookup receives the current panel so it can run again after a zoom rebuild. */
+    var focusBlock: ((targetIn: (ZoomableDocumentPanel) -> DocumentFocusTarget?) -> Unit)? = null
+}
+
+internal data class DocumentFocusTarget(val file: Int, val bounds: Rectangle)
 
 /**
  * Zoom, keyboard scrolling and a jump in/out memory for the Deep topics Document view. Clicking a topic card or a code block
@@ -65,7 +80,7 @@ internal class DeepTopicsDocumentNavigation(
         private set
     private val viewReturn = DeepTopicsViewReturn()
     private var scroll: JScrollPane? = null
-    private var panel: DeepTopicsDocumentPanel? = null
+    private var panel: ZoomableDocumentPanel? = null
     private var backButton: JButton? = null
     private var zoomLabel: JLabel? = null
     private var glide: Timer? = null
@@ -81,6 +96,16 @@ internal class DeepTopicsDocumentNavigation(
 
     val hasReturnPoint: Boolean get() = viewReturn.hasReturnPoint
     private val shortcuts = mutableListOf<DumbAwareAction>()
+    /** Keys a host view adds, such as jumping between hits; installed with the navigation keys. */
+    private val extraKeys = mutableListOf<Triple<String, List<String>, () -> Unit>>()
+
+    /** Binds [strokes] to [action] while the document has focus, like the navigation keys. */
+    fun addKey(name: String, strokes: List<String>, action: () -> Unit) {
+        val key = Triple(name, strokes, action)
+        extraKeys += key
+        installKeys(host, listOf(key))
+        scroll?.let { installKeys(it, listOf(key)) }
+    }
 
     init {
         host.isFocusable = true
@@ -152,10 +177,13 @@ internal class DeepTopicsDocumentNavigation(
         // A refresh from outside (new answers, filters) replaces the layout the overlay was showing.
         if (!rebuilding) stopAll()
         this.scroll = scroll
-        val panel = descendants(scroll.viewport).filterIsInstance<DeepTopicsDocumentPanel>().firstOrNull()
+        val panel = descendants(scroll.viewport).filterIsInstance<ZoomableDocumentPanel>().firstOrNull()
         this.panel = panel
-        panel?.focusTopic = ::focusTopic
-        panel?.focusCode = ::focusCode
+        panel?.focusBlock = ::focus
+        (panel as? DeepTopicsDocumentPanel)?.let {
+            it.focusTopic = ::focusTopic
+            it.focusCode = ::focusCode
+        }
         installWheel(scroll)
         installKeys(scroll)
         if (panel != null) {
@@ -194,21 +222,25 @@ internal class DeepTopicsDocumentNavigation(
     }
 
     /** Zooms to [DeepTopicsZoom.FOCUS] and scrolls to the beginning of [span]'s code and card, remembering the way back. */
-    fun focusTopic(span: DeepTopicSpan) = focus(span.file) { it.topicBounds(span.key) }
+    fun focusTopic(span: DeepTopicSpan) = focus { panel ->
+        (panel as? DeepTopicsDocumentPanel)?.topicBounds(span.key)?.let { DocumentFocusTarget(span.file, it) }
+    }
 
     /** Zooms to [DeepTopicsZoom.FOCUS] and scrolls to the beginning of [atom]'s code block in [file], remembering the way back. */
-    fun focusCode(file: Int, atom: DeepTopicSource) = focus(file) { it.codeBounds(file, atom.path) }
+    fun focusCode(file: Int, atom: DeepTopicSource) = focus { panel ->
+        (panel as? DeepTopicsDocumentPanel)?.codeBounds(file, atom.path)?.let { DocumentFocusTarget(file, it) }
+    }
 
-    private fun focus(file: Int, boundsOf: (DeepTopicsDocumentPanel) -> Rectangle?) {
+    private fun focus(targetIn: (ZoomableDocumentPanel) -> DocumentFocusTarget?) {
         finishWheel()
         val scroll = scroll ?: return
         val panel = panel ?: return
-        boundsOf(panel) ?: return
+        targetIn(panel) ?: return
         viewReturn.capture(current() ?: return)
         backButton?.isEnabled = true
         val next = DeepTopicsZoom.FOCUS
-        if (abs(next - zoom) < FOCUS_EPSILON) { focusTarget(file, boundsOf)?.let { animateTo(it.x, it.y) }; return }
-        transition(next, null, scroll.viewport.viewPosition) { focusTarget(file, boundsOf)?.let { place(it.x, it.y) } }
+        if (abs(next - zoom) < FOCUS_EPSILON) { focusTarget(targetIn)?.let { animateTo(it.x, it.y) }; return }
+        transition(next, null, scroll.viewport.viewPosition) { focusTarget(targetIn)?.let { place(it.x, it.y) } }
     }
 
     /**
@@ -287,16 +319,17 @@ internal class DeepTopicsDocumentNavigation(
         place((x - anchor.viewportPoint.x).roundToInt(), (y - anchor.viewportPoint.y).roundToInt())
     }
 
-    /** The scroll offset that shows the beginning of [boundsOf]'s block in [file] in the current view. */
-    private fun focusTarget(file: Int, boundsOf: (DeepTopicsDocumentPanel) -> Rectangle?): Point? {
+    /** The scroll offset that shows the beginning of the block in the current view. */
+    private fun focusTarget(targetIn: (ZoomableDocumentPanel) -> DocumentFocusTarget?): Point? {
         val viewport = scroll?.viewport ?: return null
         val panel = panel ?: return null
         val view = viewport.view ?: return null
-        val rect = SwingUtilities.convertRectangle(panel, boundsOf(panel) ?: return null, view)
+        val target = targetIn(panel) ?: return null
+        val rect = SwingUtilities.convertRectangle(panel, target.bounds, view)
         val (x, y) = DeepTopicsZoom.focusScroll(
             rect.x, rect.y, rect.x + rect.width,
             viewport.extentSize.width, viewport.extentSize.height, view.width, view.height,
-            topInset = panel.focusTopInset(file),
+            topInset = panel.focusTopInset(target.file),
         )
         return Point(x, y)
     }
@@ -609,7 +642,7 @@ internal class DeepTopicsDocumentNavigation(
         return owner !is JTextComponent && (owner === host || SwingUtilities.isDescendingFrom(owner, host))
     }
 
-    private fun installKeys(component: JComponent) {
+    private fun installKeys(component: JComponent, only: List<Triple<String, List<String>, () -> Unit>>? = null) {
         fun bind(name: String, strokes: List<String>, enabled: () -> Boolean = { true }, action: () -> Unit) {
             val keys = strokes.map { KeyStroke.getKeyStroke(it) }
             for (key in keys) {
@@ -631,6 +664,8 @@ internal class DeepTopicsDocumentNavigation(
                 shortcuts += shortcut
             }
         }
+        for ((name, strokes, action) in only ?: extraKeys) bind(name, strokes, action = action)
+        if (only != null) return
         val keys = mapOf(
             DeepTopicsKey.UP to "UP", DeepTopicsKey.DOWN to "DOWN", DeepTopicsKey.LEFT to "LEFT", DeepTopicsKey.RIGHT to "RIGHT",
             DeepTopicsKey.PAGE_UP to "PAGE_UP", DeepTopicsKey.PAGE_DOWN to "PAGE_DOWN", DeepTopicsKey.HOME to "HOME", DeepTopicsKey.END to "END",
