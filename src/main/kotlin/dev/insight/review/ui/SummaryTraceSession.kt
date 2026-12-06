@@ -144,7 +144,7 @@ internal fun tracePath(tree: ReviewSummaryTree, trace: SummaryTrace): TracePath?
         above.take(toTraced + 1).forEach { path += it.identity; open += it.identity }
     }
     val fold = trace.related.mapNotNullTo(hashSetOf()) { match ->
-        match.identity.takeIf { it in path && it !in open && byIdentity[it]?.children?.isNotEmpty() == true }
+        match.identity.takeIf { it in path && it !in open && byIdentity[it]?.let(::isFolderBranch) == true }
     }
     return TracePath(traced.identity, path, open, fold)
 }
@@ -527,7 +527,7 @@ internal class SummaryTraceSession(
         val current = state.tracing?.takeIf { it.identity == identity && it.summary == text }
         val context = links.context(node, word) ?: return
         if (current != null && current.word.index == word && current.context == context && !search) return
-        val file = node.path.takeIf { node.children.isEmpty() && node.file != null }
+        val file = node.path.takeIf { !isFolderBranch(node) && node.file != null }
         state.tracing = if (current != null && current.word.index == word && current.context == context) current
             else SummaryTracing(identity, text, context.word, context, file = file)
         if (search) search() else updatePresentation()
@@ -545,7 +545,7 @@ internal class SummaryTraceSession(
         val links = currentLinks() ?: return
         val node = links.node(context.identity) ?: return
         val text = links.summaries.text(node.id)?.takeIf { it == context.summary } ?: return
-        val file = node.path.takeIf { node.children.isEmpty() && node.file != null }
+        val file = node.path.takeIf { !isFolderBranch(node) && node.file != null }
         state.tracing = SummaryTracing(context.identity, text, context.word, context, file = file)
         search()
     }

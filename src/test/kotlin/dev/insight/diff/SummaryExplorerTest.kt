@@ -204,7 +204,7 @@ class SummaryExplorerTest {
     }
 
     @Test
-    fun testFilesOpenTheirSourceAndPartsRemainAvailableOnTheirOwnPages() {
+    fun testChunkedFilesOpenTheirSourceAndHaveNoPartPages() {
         val tree = buildSummaryTree(listOf(file("big.kt")), chunks = {
             listOf(SourceChunk(0, 1..10, "first"), SourceChunk(1, 11..20, "second"))
         })
@@ -216,12 +216,11 @@ class SummaryExplorerTest {
             canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(ReviewSummaries(tree), false, false)))
             click(named("summary:file:big.kt"))
             assertEquals(SummaryKind.FILE, opened.single().kind)
-            descendants(canvas).filterIsInstance<ActionLink>().single { it.text == "Browse parts" }.doClick()
-            click(named("summary:chunk:big.kt:1"))
-            assertEquals(11..20, opened.last().lines)
+            assertTrue(descendants(canvas).filterIsInstance<ActionLink>().none { it.text == "Browse parts" })
+            assertTrue(descendants(canvas).none { it.name?.contains("chunk") == true })
+            // Browsing into a part's identity lands on the file that holds it.
+            canvas.summariesView.browse("chunk:big.kt:1", tree)
             assertEquals("file:big.kt", canvas.summariesView.explorerBreadcrumbs(tree).last().identity)
-            (named("summary-explorer-back") as JButton).doClick()
-            assertNotNull(named("summary:file:big.kt"))
         } finally { canvas.dispose() }
     }
 

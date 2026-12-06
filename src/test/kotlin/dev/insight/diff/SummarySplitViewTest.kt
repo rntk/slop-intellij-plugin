@@ -9,6 +9,7 @@ import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummariesMode
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ReviewedFiles
+import dev.insight.review.SourceChunk
 import dev.insight.review.buildSummaryTree
 import java.awt.Component
 import java.awt.Container
@@ -40,6 +41,18 @@ import dev.insight.ui.zoomScaled
 class SummarySplitViewTest : BasePlatformTestCase() {
     private fun file(path: String) = ReviewFile(path, "/repo/$path", null, "modified", "-old\n+new\n", "1")
     private val files get() = listOf("src/a.kt", "src/nested/b.kt", "docs/readme.md").map(::file)
+
+    fun testChunkedFileMenuHasNoFoldAction() {
+        val tree = buildSummaryTree(listOf(file("big.kt")), chunks = { listOf(SourceChunk(0, 1..2, "part")) })
+        val canvas = NoteCanvas({}, {}).apply { setSize(1600, 900); summariesView.mode = ReviewSummariesMode.SPLIT }
+        try {
+            canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(ReviewSummaries(tree), false, false)))
+            val row = descendants(canvas).filterIsInstance<JComponent>().single { it.name == "summary-tree:file:big.kt" }
+            val actions = row.componentPopupMenu.components.filterIsInstance<JMenuItem>().map { it.text }
+            assertTrue("Open diff" in actions)
+            assertFalse(actions.any { it == "Fold" || it == "Unfold" })
+        } finally { canvas.dispose() }
+    }
 
     fun testSoftWrapExpandsAlignedRowsAndCanBeTurnedOff() {
         val tree = buildSummaryTree(files)

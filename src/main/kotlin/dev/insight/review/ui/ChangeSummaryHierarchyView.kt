@@ -74,7 +74,7 @@ internal class ChangeSummaryHierarchyPanel(
         fun walk(node: SummaryNode): Boolean {
             if (node.identity == target) return true
             count++
-            if (node.children.isEmpty() || !state.isOpen(node, summaries)) return false
+            if (!isFolderBranch(node) || !state.isOpen(node, summaries)) return false
             return tree.shownChildren(node).any { state.shows(it, summaries) && walk(it) }
         }
         return if (walk(tree.root)) count else null
@@ -82,7 +82,7 @@ internal class ChangeSummaryHierarchyPanel(
 
     /** Lays out [node] with its top-left at column [column] and row [y], and returns its height. */
     private fun place(node: SummaryNode, column: Int, y: Int, family: String?): Int =
-        if (node.children.isEmpty()) fileRow(node, column, y, family) else branch(node, column, y, family)
+        if (!isFolderBranch(node)) fileRow(node, column, y, family) else branch(node, column, y, family)
 
     private fun branch(node: SummaryNode, column: Int, y: Int, family: String?): Int {
         // A branch whose entries are all hidden by a search reads as folded, with its own summary beside it.
@@ -95,7 +95,6 @@ internal class ChangeSummaryHierarchyPanel(
         val mark = marks[node.identity]
         val component = branchCard("node:${node.identity}", title(node), family, column, node.files.size,
             node.identity == state.selected, node.location, toggle, icon(node), mark = mark, badge = badge(node),
-            caption = if (node.kind == SummaryKind.CHUNK) "${node.children.size} parts" else null,
             levelLabel = "Level ${column + 1}",
             openDiff = actions.directoryAction(node),
             summarize = actions.fillLink(node, font(JBFont.small())),
@@ -137,12 +136,10 @@ internal class ChangeSummaryHierarchyPanel(
         rowsPlaced++
         val summary = summaries.text(node.id)
         val mark = marks[node.identity]
-        val part = node.kind == SummaryKind.CHUNK
         val leaf = fileCard(file, node.label, family, column, node.identity in active,
             { actions.openNode(node) }, actions.showNode?.let { show -> { show(node) } }, mark, badge(node),
             select = { actions.select(node.identity) },
-            name = if (part) node.identity else "file:${file.path}", tooltip = if (part) node.location else file.path,
-            icon = if (part) AllIcons.FileTypes.Text else null, details = if (part) listOf(node.path) else null,
+            name = "file:${file.path}", tooltip = file.path,
             levelLabel = "Level ${column + 1}",
             openWholeFile = actions.wholeFileAction(node),
             summarize = actions.fillLink(node, font(JBFont.small())),
@@ -204,7 +201,7 @@ internal class ChangeSummaryDocumentPanel(
     val files: List<ReviewSource> = fileNodes.map { requireNotNull(it.file) }
     private val nodesByPath = fileNodes.associateBy { it.path }
     private val indexByPath = files.withIndex().associate { (index, file) -> file.path to index }
-    private val branches = tree.nodes.filter { it.children.isNotEmpty() }.mapTo(hashSetOf()) { it.identity }
+    private val branches = tree.nodes.filter(::isFolderBranch).mapTo(hashSetOf()) { it.identity }
 
     init {
         state.update(tree)
@@ -240,7 +237,6 @@ internal class ChangeSummaryDocumentPanel(
                     missingSummary = missing,
                     summaryLabel = when (node.kind) {
                         SummaryKind.ROOT -> if (files.firstOrNull() is PatchSource) "Change summary" else "Scope summary"
-                        SummaryKind.GROUP -> "Group summary"
                         else -> "Folder summary"
                     },
                 )

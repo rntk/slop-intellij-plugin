@@ -192,6 +192,34 @@ class ReviewSummaryFoundationTest {
         assertEquals(2, sub["totals"].asJsonObject["summarized"].asInt)
     }
 
+    @Test fun `views show real files and folders but never groups or parts of files`() {
+        val files = (1..10).map { Source("src/F$it.kt") } + Source("src/Big.kt")
+        val tree = buildSummaryTree(files, maxChildren = 4, chunks = { file ->
+            if (file.path == "src/Big.kt") (0 until 6).map { SourceChunk(it, it * 10 + 1..it * 10 + 10, "h$it") } else emptyList()
+        })
+        // The summarizer still writes groups and parts: generation needs them.
+        assertTrue(tree.nodes.any { it.kind == SummaryKind.GROUP })
+        assertTrue(tree.nodes.any { it.kind == SummaryKind.CHUNK })
+        assertTrue(tree.summarizable.any { it.kind == SummaryKind.GROUP })
+
+        val src = tree.scopeNode("src", SummaryKind.DIRECTORY)!!
+        val shown = tree.shownChildren(tree.root)
+        assertEquals(files.map { it.path }.sorted(), shown.map { it.path }.sorted())
+        assertTrue(shown.all { it.kind == SummaryKind.FILE })
+        val big = tree.scopeNode("src/Big.kt", SummaryKind.FILE)!!
+        assertTrue(tree.shownChildren(big).isEmpty())
+        for (node in tree.nodes.filter { it.kind == SummaryKind.GROUP || it.kind == SummaryKind.CHUNK }) {
+            assertTrue(tree.isIntermediate(node.id))
+            assertTrue(tree.isHidden(node.id))
+            val holder = tree.shown(node.id)
+            assertTrue(holder.kind == SummaryKind.FILE || holder.kind == SummaryKind.ROOT)
+            if (node.kind == SummaryKind.CHUNK) assertEquals(big, holder)
+        }
+        // `src` is absorbed into the root; files sit one level below it.
+        assertTrue(tree.isAbsorbed(src.id))
+        assertTrue(shown.all { tree.shownDepth(it.id) == 1 && tree.shownParent(it) == tree.root })
+    }
+
     @Test fun `tree lists reviewed files once and finds nodes by identity`() {
         val tree = buildSummaryTree(listOf(Source("src/b/Two.kt"), Source("src/a/One.kt"), Source("src/a/One.kt")))
         assertEquals(listOf("src/a/One.kt", "src/b/Two.kt"), tree.files.map { it.path })

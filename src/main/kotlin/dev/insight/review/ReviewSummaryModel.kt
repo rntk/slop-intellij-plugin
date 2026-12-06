@@ -109,8 +109,15 @@ class ReviewSummaryTree(val nodes: List<SummaryNode>) {
     /** A folder that is the root's only entry, or the only entry of one that is; the root's entry stands for it. */
     fun isAbsorbed(id: Int): Boolean = id in absorbed
 
-    /** Whether views leave the node out of their rows: folded into the root, or into the folder it holds. */
-    fun isHidden(id: Int): Boolean = isAbsorbed(id) || isMerged(id)
+    /**
+     * A group of folder entries or topics, or a part of a large file (or a group of parts): structure the summarizer adds so
+     * each summary condenses a few entries. Views never show these intermediate entries; their prose still feeds the
+     * summaries above them, and citations read through them to the real files and folders beneath.
+     */
+    fun isIntermediate(id: Int): Boolean = nodes[id].kind.let { it == SummaryKind.GROUP || it == SummaryKind.CHUNK }
+
+    /** Whether views leave the node out of their rows: an intermediate entry, or folded into the root or the folder it holds. */
+    fun isHidden(id: Int): Boolean = isIntermediate(id) || isAbsorbed(id) || isMerged(id)
 
     /** A folder (or the root) whose only entry is a file repeats that file's summary; an open one can leave its summary to the file. */
     fun holdsOnlyFile(id: Int): Boolean {
@@ -119,13 +126,25 @@ class ReviewSummaryTree(val nodes: List<SummaryNode>) {
         return shownChildren(node).singleOrNull()?.kind == SummaryKind.FILE
     }
 
-    /** The entry [id] shows as: the root for an absorbed folder, else the last folder of its merged chain, else the node itself. */
-    fun shown(id: Int): SummaryNode =
-        if (isAbsorbed(id)) nodes[0]
-        else generateSequence(nodes[id]) { node -> if (isMerged(node.id)) nodes[node.children.single()] else null }.last()
+    /**
+     * The entry [id] shows as: for an intermediate entry, the folder, topic or file holding it; the root for an absorbed
+     * folder; else the last folder of its merged chain; else the node itself.
+     */
+    fun shown(id: Int): SummaryNode {
+        val visible = generateSequence(nodes[id]) { node -> if (isIntermediate(node.id)) node.parent?.let(nodes::get) else null }.last()
+        return if (isAbsorbed(visible.id)) nodes[0]
+        else generateSequence(visible) { node -> if (isMerged(node.id)) nodes[node.children.single()] else null }.last()
+    }
 
-    fun shownChildren(node: SummaryNode): List<SummaryNode> =
-        (if (node.id == 0) rootChain.lastOrNull() ?: node else node).children.map(::shown)
+    /** The entries shown beneath [node]: groups are replaced by their members, and parts of a file are left out. */
+    fun shownChildren(node: SummaryNode): List<SummaryNode> {
+        fun entries(id: Int): List<Int> = when (nodes[id].kind) {
+            SummaryKind.GROUP -> nodes[id].children.flatMap(::entries)
+            SummaryKind.CHUNK -> emptyList()
+            else -> listOf(id)
+        }
+        return (if (node.id == 0) rootChain.lastOrNull() ?: node else node).children.flatMap(::entries).map(::shown)
+    }
 
     fun shownParent(node: SummaryNode): SummaryNode? = generateSequence(node.parent) { nodes[it].parent }.firstOrNull { !isHidden(it) }?.let(nodes::get)
 

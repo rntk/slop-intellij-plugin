@@ -62,7 +62,7 @@ class SummaryLinkTreeTest {
         assertTrue(result.children.all { it.file })
     }
 
-    @Test fun unsummarizedChunkedFileKeepsItsChunkProse() {
+    @Test fun unsummarizedChunkedFileIsAFileLeafWithoutItsPartsProse() {
         val big = files.first()
         val chunked = buildSummaryTree(listOf(big), chunks = { listOf(SourceChunk(0, 1..10, "h0"), SourceChunk(1, 11..20, "h1")) })
         val file = chunked.nodes.single { it.kind == SummaryKind.FILE }
@@ -71,9 +71,21 @@ class SummaryLinkTreeTest {
             SummarySegment("Parses input", listOf(SummarySource.Rows(1, 1))))))))
         val entry = generateSequence(result) { it.children.singleOrNull() }.first { it.owner == file }
         assertEquals(big.path, entry.text)
-        val chunk = entry.children.single()
-        assertEquals("Parses input", chunk.text)
-        assertTrue(chunk.file && chunk.children.isEmpty())
+        assertTrue(entry.file && entry.children.isEmpty())
+    }
+
+    @Test fun summarizedChunkedFileClaimsLeadToTheFileNotItsParts() {
+        val big = files.first()
+        val chunked = buildSummaryTree(listOf(big), chunks = { listOf(SourceChunk(0, 1..10, "h0"), SourceChunk(1, 11..20, "h1")) })
+        val file = chunked.nodes.single { it.kind == SummaryKind.FILE }
+        val parts = file.children.map(chunked::get)
+        val texts = parts.associate { it.id to Summary(listOf(SummarySegment("Part ${it.id}", listOf(SummarySource.Rows(1, 1))))) } +
+            (file.id to Summary(listOf(SummarySegment("Whole file", listOf(SummarySource.Claim(0, 0), SummarySource.Claim(1, 0))))))
+        val result = summaryLinkTree(ReviewSummaries(chunked, texts))
+        fun all(node: SummaryLinkNode): List<SummaryLinkNode> = listOf(node) + node.children.flatMap(::all)
+        assertTrue(all(result).none { it.owner.kind == SummaryKind.CHUNK })
+        assertTrue(all(result).none { it.text.startsWith("Part ") })
+        assertTrue(all(result).any { it.owner == file && it.text == "Whole file" })
     }
 
     @Test fun missingDirectoriesRemainEntriesWithTheirFiles() {
@@ -146,5 +158,21 @@ class SummaryLinkTreeTest {
         )))) { it.path != "a.kt" }
         assertEquals(listOf("Another theme", "Third theme"), multi.children.map { it.text })
         assertEquals(listOf("b.kt", "b.kt"), multi.children.flatMap { it.children }.map { it.owner.path })
+    }
+
+    @Test fun fuzzyFilteringFollowsClaimsThroughHiddenGroups() {
+        val grouped = buildSummaryTree(listOf("Target.kt", "other.kt", "extra.kt").map { files.first().copy(path = it) },
+            maxChildren = 2)
+        val group = grouped.nodes.first { it.kind == SummaryKind.GROUP }
+        assertEquals("Target.kt", grouped[group.children.first()].path)
+        val summaries = ReviewSummaries(grouped, grouped.nodes.associate { node ->
+            val sources = if (node.kind == SummaryKind.FILE) listOf(SummarySource.Rows(1, 1))
+                else node.children.indices.map { SummarySource.Claim(it, 0) }
+            node.id to Summary(listOf(SummarySegment("Handles input at level ${node.id}", sources)))
+        })
+        val state = ChangeSummariesViewState().apply { fuzzy = "Target.kt" }
+        assertFalse(state.shows(group, summaries))
+        val result = summaryLinkTree(summaries) { state.shows(it, summaries) }
+        assertEquals("Target.kt", generateSequence(result) { it.children.singleOrNull() }.last().owner.path)
     }
 }

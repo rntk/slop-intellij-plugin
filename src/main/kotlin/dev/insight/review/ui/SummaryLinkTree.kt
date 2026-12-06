@@ -46,33 +46,34 @@ internal data class SummaryPart(val node: Int, val segment: Int)
 internal fun summaryLinkTree(summaries: ReviewSummaries, visible: (SummaryNode) -> Boolean = { true }): SummaryLinkNode {
     val tree = summaries.tree
     fun build(node: SummaryNode, selected: List<Int>?, key: String): List<SummaryLinkNode> {
-        if (!visible(node)) return emptyList()
+        val group = node.kind == SummaryKind.GROUP
+        if (!group && !visible(node)) return emptyList()
         val summary = summaries.summary(node.id)
         val claims = selected ?: summary?.claims.orEmpty()
+        // A file's parts are intermediate: the file's claims lead to the file itself, never to its parts.
+        val file = node.kind == SummaryKind.FILE
         val parts = claims.mapNotNull { index ->
             val segment = summary?.segments?.getOrNull(index) ?: return@mapNotNull null
-            val links = segment.sources.filterIsInstance<SummarySource.Claim>()
-                .groupBy { it.child }
+            val links = if (file) emptyMap() else segment.sources.filterIsInstance<SummarySource.Claim>().groupBy { it.child }
             val children = links.flatMap { (position, sources) ->
                 node.children.getOrNull(position)?.let { build(tree[it], sources.map { it.segment }.distinct(), "$key/$index/$position") }.orEmpty()
             }.ifEmpty {
-                if (node.kind == SummaryKind.FILE || node.kind == SummaryKind.CHUNK) {
-                    val file = if (node.kind == SummaryKind.FILE) node else tree.nodes.firstOrNull { it.kind == SummaryKind.FILE && it.path == node.path }
-                    file?.let { listOf(SummaryLinkNode("$key/$index/file", it.label, it, file = true)) }.orEmpty()
-                } else emptyList()
+                if (file) listOf(SummaryLinkNode("$key/$index/file", node.label, node, file = true)) else emptyList()
             }
             if (links.isNotEmpty() && children.isEmpty()) return@mapNotNull null
             SummaryLinkNode("$key/$index", segment.text.trim(), node, children = children, parts = listOf(SummaryPart(node.id, index)))
         }
-        if (selected != null) return parts
+        // A group's own claims are intermediate: what they cite takes their place beneath the entry that cites them.
+        if (selected != null) return if (group) parts.flatMap { it.children } else parts
         // Missing summaries and uncited children remain reachable while generation is in progress.
         val cited = claims.flatMap { summary?.segments?.getOrNull(it)?.sources.orEmpty() }
             .filterIsInstance<SummarySource.Claim>().map { it.child }.toSet()
-        val rest = node.children.withIndex().filter { it.index !in cited }.flatMap { (position, id) ->
+        val rest = if (file) emptyList() else node.children.withIndex().filter { it.index !in cited }.flatMap { (position, id) ->
             build(tree[id], null, "$key/uncited/$position")
         }
-        if (node.kind == SummaryKind.FILE && (summary == null || parts.isEmpty() && rest.isEmpty()))
-            return listOf(SummaryLinkNode("$key/file", node.label, node, file = rest.isEmpty(), children = rest))
+        if (group) return parts.flatMap { it.children } + rest
+        if (file && (summary == null || parts.isEmpty()))
+            return listOf(SummaryLinkNode("$key/file", node.label, node, file = true))
         if (summary == null && node.kind == SummaryKind.DIRECTORY && !node.isTopicBranch)
             return listOf(SummaryLinkNode("$key/folder", "${node.label}/", node, children = rest))
         return parts + rest

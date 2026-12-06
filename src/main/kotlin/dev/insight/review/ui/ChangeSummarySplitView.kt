@@ -174,13 +174,13 @@ internal class ChangeSummarySplitPanel(
 
     private fun addNode(node: SummaryNode, depth: Int) {
         pairs += row(node, depth)
-        if (node.children.isEmpty() || !state.isOpen(node, summaries)) return
+        if (!isFolderBranch(node) || !state.isOpen(node, summaries)) return
         val children = tree.shownChildren(node).filter { state.shows(it, summaries) }
         for (child in children) addNode(child, depth + 1)
     }
 
     private fun row(node: SummaryNode, depth: Int): Pair<SplitRow, SplitRow> {
-        val branch = node.children.isNotEmpty()
+        val branch = isFolderBranch(node)
         val open = branch && state.isOpen(node, summaries)
         val activate = { if (branch) actions.toggle(node.identity) else actions.select(node.identity) }
         val match = matches[node.identity]
@@ -298,7 +298,7 @@ internal class ChangeSummarySplitPanel(
 
     /** Entry actions are available from either half of the row. */
     private fun menu(node: SummaryNode): JPopupMenu = summaryEntryMenu(
-        node, card, state, actions, vocabulary, "summary-split-action",
+        node, card, state, actions, vocabulary, "summary-split-action", canFold = isFolderBranch(node),
     )
 
     private fun message(text: String, name: String = "no-matches") {

@@ -112,8 +112,14 @@ class SummaryLinks(val summaries: ReviewSummaries) {
     /** Whether the segment cites anything: child claims, or for a leaf, its lines. */
     fun linked(ref: SegmentRef): Boolean = ref in down || rows(ref).isNotEmpty()
 
-    /** The evidence rows a leaf's segment cites. */
-    fun rows(ref: SegmentRef): List<SummarySource.Rows> =
+    /** The evidence rows a leaf's segment cites; a file summarized in parts reads the lines its parts' segments cite. */
+    fun rows(ref: SegmentRef): List<SummarySource.Rows> {
+        val own = ownRows(ref)
+        if (tree[ref.id].kind != SummaryKind.FILE || ref !in down) return own
+        return (own + descendants(listOf(ref)).filter { tree.isIntermediate(it.id) }.flatMap(::ownRows)).distinct()
+    }
+
+    private fun ownRows(ref: SegmentRef): List<SummarySource.Rows> =
         summaries.summary(ref.id)?.segments?.getOrNull(ref.segment)?.sources?.filterIsInstance<SummarySource.Rows>().orEmpty()
 
     /** Every segment the [refs] cite, at any depth, without the [refs] themselves. */
@@ -184,7 +190,7 @@ class SummaryLinks(val summaries: ReviewSummaries) {
             val segments = reached[child]
             val target = tree[child]
             val next = segments?.toList()?.filter { linked(SegmentRef(child, it)) }
-                ?.takeIf { level == levels && it.isNotEmpty() && target.children.isNotEmpty() }
+                ?.takeIf { level == levels && it.isNotEmpty() && shownChildren(child).isNotEmpty() }
                 ?.let { context(target, words(child, it).firstOrNull { word -> word.meaningful } ?: return@let null, it) }
             SummaryMatch(child, target.identity, segments != null, level, next)
         }.sortedWith(compareBy<SummaryMatch> { !it.related }.thenBy { it.levelsBelow })
@@ -195,10 +201,21 @@ class SummaryLinks(val summaries: ReviewSummaries) {
     private fun repeats(id: Int): Boolean =
         tree[id].children.size == 1 && summaries.text(id) == summaries.text(tree[id].children.single())
 
-    private fun shownChildren(id: Int): List<Int> = tree[id].children.flatMap { if (repeats(it)) shownChildren(it) else listOf(it) }
+    /** Groups pass their members through and parts of a file are left out, as every view shows them. */
+    private fun shownChildren(id: Int): List<Int> = tree[id].children.flatMap { when {
+        tree[it].kind == SummaryKind.FILE -> listOf(it)
+        tree[it].kind == SummaryKind.CHUNK -> emptyList()
+        repeats(it) || tree.isIntermediate(it) -> shownChildren(it)
+        else -> listOf(it)
+    } }
 
     /** The segments [ref] cites, passing through summaries that only repeat their single child's. */
-    private fun cited(ref: SegmentRef): List<SegmentRef> = below(ref).flatMap { if (repeats(it.id)) cited(it) else listOf(it) }
+    private fun cited(ref: SegmentRef): List<SegmentRef> = below(ref).flatMap { when {
+        tree[it.id].kind == SummaryKind.FILE -> listOf(it)
+        tree[it.id].kind == SummaryKind.CHUNK -> emptyList()
+        repeats(it.id) || tree.isIntermediate(it.id) -> cited(it)
+        else -> listOf(it)
+    } }
 
     /**
      * The files ([SummaryKind.FILE]) or folders ([SummaryKind.DIRECTORY]) whose summaries [context]'s segments in [id]'s
@@ -226,7 +243,7 @@ class SummaryLinks(val summaries: ReviewSummaries) {
     fun searchLines(id: Int, context: SummaryContext): LineTrace {
         val node = tree[id]
         val rows = segmentsOf(id, context.context.ifEmpty { listOf(context.word) }).flatMap { rows(SegmentRef(id, it)) }.distinct()
-        val blocks = rows.map { LineMatch(citedLines(node, listOf(it))) }.filter { it.lines.isNotEmpty() }
+        val blocks = citedLineBlocks(node, rows)
         return LineTrace(node.identity, node.path, context.query, blocks, blocks.flatMap { it.lines }.distinct())
     }
 

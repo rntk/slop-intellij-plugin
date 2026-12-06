@@ -254,14 +254,13 @@ class ReviewVocabularyTest {
     }
 
     @Test
-    fun testChunkedFileIsABranchAndItsChunkLeavesOpenTheirNode() {
+    fun testChunkedFileIsALeafAndItsPartsAreNeverShown() {
         val big = Source("src/Big.kt", listOf("30 lines", "3 parts"))
         val tree = buildSummaryTree(listOf(big, Source("src/Small.kt")), rootLabel = "Whole scope",
             chunks = { if (it == big) parts() else emptyList() })
-        val chunk = tree.nodes.single { it.identity == "chunk:src/Big.kt:1" }
+        assertTrue(tree.nodes.any { it.kind == SummaryKind.CHUNK })
         val opened = mutableListOf<SummaryNode>()
-        val shown = mutableListOf<SummaryNode>()
-        val canvas = NoteCanvas({}, {}, vocabulary = ReviewVocabulary.CODE, summaryActions = SummaryCanvasActions(openNode = { opened += it }, showNode = { shown += it }))
+        val canvas = NoteCanvas({}, {}, vocabulary = ReviewVocabulary.CODE, summaryActions = SummaryCanvasActions(openNode = { opened += it }))
             .apply { setSize(1600, 900) }
         fun panel() = descendants(canvas).filterIsInstance<ChangeSummaryHierarchyPanel>().single()
         fun names() = panel().components.mapNotNull { it.name }
@@ -269,49 +268,17 @@ class ReviewVocabularyTest {
             canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(ReviewSummaries(tree), running = false, canRun = true)))
             canvas.showSummariesMode(ReviewSummariesMode.HIERARCHY)
             layoutTree(canvas)
-            // The chunked file is a branch card, folded until the reader opens it; the small file stays a leaf.
-            assertTrue("node:file:src/Big.kt" in names())
+            // The chunked file is a plain file leaf like the small one; its parts are intermediate and stay hidden.
+            assertTrue("file:src/Big.kt" in names())
             assertTrue("file:src/Small.kt" in names())
-            assertTrue(names().none { it.startsWith("chunk:") })
-            val branch = panel().components.single { it.name == "node:file:src/Big.kt" }
-            assertTrue(descendants(branch as Container).filterIsInstance<javax.swing.JLabel>().any { it.text == "1 file" })
+            assertTrue(names().none { it.startsWith("chunk") || it == "node:file:src/Big.kt" })
+            assertTrue(descendants(canvas).none { it.name == "toggle:file:src/Big.kt" })
 
-            // The fold control and the card are Tab stops with accessible names; the fold control announces its state.
-            val fold = panel().named("toggle:file:src/Big.kt") as JComponent
-            assertTrue(fold.isFocusable)
-            assertTrue(fold.accessibleContext.accessibleStateSet.contains(javax.accessibility.AccessibleState.COLLAPSED))
-            assertTrue(fold.accessibleContext.accessibleName, fold.accessibleContext.accessibleName.endsWith(": " + (branch as JComponent).accessibleContext.accessibleName))
-            assertTrue((branch as JComponent).isFocusable)
-            click(canvas, panel().named("toggle:file:src/Big.kt"))
-            val unfolded = panel().named("toggle:file:src/Big.kt") as JComponent
-            assertTrue(unfolded.accessibleContext.accessibleStateSet.contains(javax.accessibility.AccessibleState.EXPANDED))
-            // Enter on the focused fold control folds again, as a click does.
-            unfolded.actionMap.get("insight.activate").actionPerformed(java.awt.event.ActionEvent(unfolded, 0, "insight.activate"))
-            layoutTree(canvas)
-            assertTrue(names().none { it.startsWith("chunk:") })
-            click(canvas, panel().named("toggle:file:src/Big.kt"))
-            assertEquals(3, names().count { it.startsWith("chunk:src/Big.kt:") })
-            val leaf = panel().components.single { it.name == "chunk:src/Big.kt:1" } as JComponent
-            val link = descendants(leaf).filterIsInstance<ActionLink>().single()
-            assertEquals("Lines 11–20", link.text)
-            assertEquals("src/Big.kt:11-20", leaf.toolTipText)
-            link.doClick()
-            assertEquals(listOf(chunk), opened)
-            assertEquals(SummaryKind.CHUNK, opened.single().kind)
-            descendants(leaf).filterIsInstance<InplaceButton>().single().doClick()
-            assertEquals(listOf(chunk), shown)
-
-            // Each part always reads "part 2 of 3" in its header and offers its lines.
-            click(canvas, leaf)
             selectSummariesMode(descendants(canvas), "outline")
             layoutTree(canvas)
-            val header = canvas.named("summary-header:${chunk.identity}") as Container
-            val text = (canvas.named("summary-name:${chunk.identity}") as javax.swing.JLabel).text
-            assertTrue(text, text.startsWith("Lines 11–20 of Big.kt · part 2 of 3"))
-            assertTrue(descendants(canvas).none { it.name?.startsWith("details:") == true })
-            assertTrue(descendants(header).filterIsInstance<ActionLink>().any { it.text == "Open lines" })
-            descendants(header).filterIsInstance<ActionLink>().first { it.text == "Open lines" }.doClick()
-            assertEquals(listOf(chunk, chunk), opened)
+            assertNotNull(canvas.named("summary-header:file:src/Big.kt"))
+            assertTrue(descendants(canvas).none { it.name?.contains("chunk") == true })
+            assertTrue(descendants(canvas).filterIsInstance<ActionLink>().none { it.text == "Open lines" || it.text == "Browse parts" })
         } finally { canvas.dispose() }
     }
 

@@ -1,8 +1,10 @@
 package dev.insight.diff
 
+import dev.insight.codereview.CodeFile
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummaryTree
 import dev.insight.review.ReviewedFiles
+import dev.insight.review.SourceChunk
 import dev.insight.review.Summary
 import dev.insight.review.SummaryKind
 import dev.insight.review.SummarySegment
@@ -267,6 +269,41 @@ class ChangeSummaryTraceTest {
         assertEquals(listOf(LineSide.BEFORE), removed.lines.map { it.side })
         val both = links.searchLines(two.id, links.context(two, wordIndex(two.id, "Caches"))!!)
         assertEquals(listOf("+1", " 2"), both.lines.map { "${it.marker}${it.number}" })
+    }
+
+    @Test fun `a cited file remains searchable when it repeats its only part`() {
+        val tree = buildSummaryTree(listOf(file("big.kt")), chunks = { listOf(SourceChunk(0, 1..4, "part")) })
+        val entry = tree[tree.root.children.single()]
+        val part = tree[entry.children.single()]
+        val summaries = ReviewSummaries(tree).summarize(mapOf(
+            part.id to Summary(listOf(segment("Updates parsing", Rows(2, 3), Rows(3, 4), Rows(1, 1)))),
+        ))
+        assertEquals(summaries.text(part.id), summaries.text(entry.id))
+        val links = SummaryLinks(summaries)
+        val trace = links.search(tree.root.id, links.context(tree.root, 0)!!)
+        assertEquals(listOf(entry.id), trace.related.map { it.id })
+        assertEquals(1, trace.candidates)
+
+        val evidence = links.searchLines(entry.id, links.context(entry, 0)!!)
+        assertEquals(listOf(listOf("-1", "+1"), listOf("+1", " 2")),
+            evidence.blocks.map { block -> block.lines.map { "${it.marker}${it.number}" } })
+        assertEquals(listOf("-1", "+1", " 2"), evidence.lines.map { "${it.marker}${it.number}" })
+    }
+
+    @Test fun `file citations use absolute source lines across parts`() {
+        val source = CodeFile("big.kt", "/repo/big.kt", "first\r\nsecond\r\nthird\r\nfourth\r\n",
+            chunks = listOf(SourceChunk(0, 1..2, "first"), SourceChunk(1, 3..4, "second")))
+        val tree = buildSummaryTree(listOf(source), chunks = { source.chunks })
+        val entry = tree[tree.root.children.single()]
+        val summaries = ReviewSummaries(tree, mapOf(
+            entry.children[0] to Summary(listOf(segment("Reads inputs", Rows(2, 2)))),
+            entry.children[1] to Summary(listOf(segment("Writes output", Rows(3, 4)))),
+            entry.id to Summary(listOf(segment("Processes data", Claim(0, 0), Claim(1, 0)))),
+        ))
+        val links = SummaryLinks(summaries)
+        val evidence = links.searchLines(entry.id, links.context(entry, 0)!!)
+        assertEquals(listOf(listOf(2), listOf(3, 4)), evidence.blocks.map { block -> block.lines.map { it.number } })
+        assertEquals(listOf("second", "third", "fourth"), evidence.lines.map { it.text })
     }
 
     @Test fun `hover echoes the linked segments below and above, but not the unrelated ones`() {

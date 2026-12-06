@@ -10,11 +10,11 @@ import dev.insight.review.SummaryNode
 import dev.insight.review.relatedSummaryNodes
 
 /**
- * A folder, group or the root: the branches that levels and "Files" open. A file with parts is a branch too, but is opened by
- * hand, so reading by level never unfolds every part of every large file.
+ * A folder or the root: the branches that levels and "Files" open. Groups and parts of files are intermediate entries that
+ * views never show, so they and files are never branches.
  */
 internal fun isFolderBranch(node: SummaryNode): Boolean =
-    node.children.isNotEmpty() && node.kind != SummaryKind.FILE && node.kind != SummaryKind.CHUNK
+    node.children.isNotEmpty() && (node.kind == SummaryKind.DIRECTORY || node.kind == SummaryKind.ROOT)
 
 /** One search of a search tab: the summary searched, its query, and the nodes still shown after it. */
 internal data class SearchCrumb(
@@ -165,7 +165,7 @@ internal class ChangeSummariesViewState(
             val kept = hashSetOf<String>()
             for (node in tree.nodes) {
                 if (searched != null && node.identity !in searched) continue
-                if ((node.kind != SummaryKind.FILE && node.kind != SummaryKind.CHUNK) || node.files.isEmpty() || reviewed!!.isReviewed(node)) continue
+                if (node.kind != SummaryKind.FILE || node.files.isEmpty() || reviewed!!.isReviewed(node)) continue
                 kept += node.identity
                 generateSequence(node.parent?.let(tree::get)) { current -> current.parent?.let(tree::get) }.forEach { parent ->
                     val shownIdentity = tree.shown(parent.id).identity
@@ -181,7 +181,8 @@ internal class ChangeSummariesViewState(
             val above = hashSetOf<String>()
             val kept = hashSetOf<String>()
             for (node in tree.nodes) {
-                if (base != null && node.identity !in base || !fuzzyMatches(query, searchableText(node, summaries))) continue
+                // Groups and parts of files are never shown, so their intermediate prose does not match.
+                if (tree.isIntermediate(node.id) || base != null && node.identity !in base || !fuzzyMatches(query, searchableText(node, summaries))) continue
                 // A merged ancestor can have its own summary; its match belongs to the displayed folder.
                 val entry = tree.shown(node.id)
                 if (base != null && entry.identity !in base) continue

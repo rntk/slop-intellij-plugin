@@ -29,7 +29,7 @@ import javax.swing.SwingUtilities
 import kotlin.math.roundToInt
 
 /**
- * The summary tree as an outline: every file, folder and group reads as its summary, so the top levels tell the change
+ * The summary tree as an outline: every file and folder reads as its summary, so the top levels tell the change
  * and deeper levels how it was done. Names, metadata and file actions stay in the header; clicking a summary folds or
  * unfolds its children.
  */
@@ -98,8 +98,8 @@ internal class ChangeSummariesPanel(
         val match = matches[node.identity]
         val activate = {
             if (browse != null) {
-                if (node.file != null) actions.openNode(node) else if (node.children.isNotEmpty()) browse.invoke(node.identity)
-            } else if (node.children.isNotEmpty()) actions.toggle(node.identity) else actions.select(node.identity)
+                if (node.file != null) actions.openNode(node) else if (isFolderBranch(node)) browse.invoke(node.identity)
+            } else if (isFolderBranch(node)) actions.toggle(node.identity) else actions.select(node.identity)
         }
         val header = header(node, textWidth)
         val missing = if (card.running) "summarizing…" else "no summary yet"
@@ -109,7 +109,7 @@ internal class ChangeSummariesPanel(
                 .also { area ->
                     actions.review?.decorate(area, node)
                     if (state.traced(node)) installWordTracing(area, node.identity, summary, state, actions.trace, actions.searchSelection,
-                        actions.searchTab.takeIf { node.children.isNotEmpty() }, actions.follow, select = activate)
+                        actions.searchTab.takeIf { isFolderBranch(node) }, actions.follow, select = activate)
                 }
             else actions.fillLink(node, font(JBFont.small())) ?: text(missing, textWidth, italic(JBFont.label()), help)
         val content = JPanel(VerticalLayout(scaled(4))).apply {
@@ -119,7 +119,7 @@ internal class ChangeSummariesPanel(
         }
         val gutterPanel = JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
             isOpaque = false
-            add(if (node.children.isEmpty() || browse != null && node.file != null) JLabel().apply { preferredSize = Dimension(scaled(TOGGLE), 1) }
+            add(if (!isFolderBranch(node)) JLabel().apply { preferredSize = Dimension(scaled(TOGGLE), 1) }
                 else label(if (browse == null && open) "▾" else "▸", font(JBFont.label()), help).apply {
                     preferredSize = Dimension(scaled(TOGGLE), preferredSize.height)
                     cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
@@ -175,7 +175,7 @@ internal class ChangeSummariesPanel(
         val count = pluralFiles(node.files.size)
         val title = when (node.kind) {
             SummaryKind.FILE -> "${displayName(node)} · ${vocabulary.describeFile(node.file)}"
-            SummaryKind.CHUNK -> "${displayName(node)} of ${node.path.substringAfterLast('/')}" + (partOf(node)?.let { " · $it" } ?: "")
+            SummaryKind.CHUNK -> "${displayName(node)} of ${node.path.substringAfterLast('/')}"
             SummaryKind.DIRECTORY -> "${displayName(node)} · folder · $count"
             SummaryKind.GROUP -> "${displayName(node)} · ${node.children.size} entries of ${node.path.ifEmpty { "." }}/ · $count"
             SummaryKind.ROOT -> "${displayName(node)} · ${vocabulary.rootName} · $count"
@@ -218,8 +218,6 @@ internal class ChangeSummariesPanel(
                 })
             }
             if (node.kind == SummaryKind.FILE || node.kind == SummaryKind.CHUNK) {
-                if (browse != null && node.children.isNotEmpty()) add(ActionLink("Browse parts") { browse.invoke(node.identity) }
-                    .apply { font = font(JBFont.small()) })
                 add(ActionLink(if (node.kind == SummaryKind.CHUNK) "Open lines" else vocabulary.openLabel) { actions.openNode(node) }
                     .apply { font = font(JBFont.small()) })
                 val show = actions.showNode
@@ -243,22 +241,6 @@ internal class ChangeSummariesPanel(
             add(links, BorderLayout.EAST)
             preferredSize = Dimension(width, maxOf(nameText.preferredSize.height, links.preferredSize.height))
         }
-    }
-
-    /** "part i of n" among the parts of a file, or "n parts" for a group of them; null when the tree cannot say. */
-    private fun partOf(node: SummaryNode): String? {
-        val leaves = partLeaves(node)
-        if (leaves.isEmpty()) return null
-        if (node.children.isNotEmpty()) return "${leaves.size} parts"
-        val file = generateSequence(node.parent) { tree[it].parent }.map(tree::get).firstOrNull { it.kind == SummaryKind.FILE } ?: return null
-        val index = partLeaves(file).indexOfFirst { it.id == node.id }
-        return if (index < 0) null else "part ${index + 1} of ${partLeaves(file).size}"
-    }
-
-    /** The leaf parts at or beneath [node], in line order. */
-    private fun partLeaves(node: SummaryNode): List<SummaryNode> {
-        if (node.children.isEmpty()) return if (node.kind == SummaryKind.CHUNK) listOf(node) else emptyList()
-        return node.children.flatMap { partLeaves(tree[it]) }
     }
 
     private fun icon(node: SummaryNode): Icon = when (node.kind) {

@@ -54,26 +54,15 @@ data class LineTrace(
     private fun span(lines: List<Int>) = if (lines.min() == lines.max()) "${lines.min()}" else "${lines.min()}–${lines.max()}"
 }
 
-/**
- * The lines a leaf's summary was written from: a part's lines or the whole source file, or every line of a diff's hunks with
- * the side they open at. A diff without before and after texts opens as its patch, so its lines are numbered in the patch.
- */
-internal fun evidenceLines(node: SummaryNode): List<EvidenceLine> {
-    val file = node.file ?: return emptyList()
-    file.text?.let { text ->
-        val all = text.replace("\r\n", "\n").replace('\r', '\n').removeSuffix("\n").split('\n')
-        val range = node.lines ?: 1..all.size
-        return range.filter { it - 1 in all.indices }.map { EvidenceLine(LineSide.AFTER, it, all[it - 1]) }
-    }
-    val diff = file as? PatchSource ?: return emptyList()
-    return patchLines(diff.patch, inPatch = diff.before == null || diff.after == null)
-}
-
 private val HUNK = Regex("""^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@""")
 
 /** The lines of every hunk of [patch]; headers and "\ No newline" notes are not lines of the file. */
-internal fun patchLines(patch: String, inPatch: Boolean = false): List<EvidenceLine> {
-    val lines = mutableListOf<EvidenceLine>()
+internal fun patchLines(patch: String, inPatch: Boolean = false): List<EvidenceLine> =
+    indexedPatchLines(patch, inPatch).map { it.second }
+
+/** Each patch row and the evidence line it opens at. */
+private fun indexedPatchLines(patch: String, inPatch: Boolean): List<Pair<Int, EvidenceLine>> {
+    val lines = mutableListOf<Pair<Int, EvidenceLine>>()
     var old = 0
     var new = 0
     var hunk = -1
@@ -93,23 +82,40 @@ internal fun patchLines(patch: String, inPatch: Boolean = false): List<EvidenceL
             '-' -> LineSide.BEFORE to old++
             else -> LineSide.AFTER to new++.also { old++ }
         }
-        lines += if (inPatch) EvidenceLine(LineSide.AFTER, index + 1, text, marker, hunk, diff = true)
+        val evidence = if (inPatch) EvidenceLine(LineSide.AFTER, index + 1, text, marker, hunk, diff = true)
             else EvidenceLine(side, number, text, marker, hunk, diff = true)
+        lines += (index + 1) to evidence
     }
     // A trailing newline leaves an empty context line that is not in the file.
-    return if (lines.lastOrNull()?.let { it.marker == ' ' && it.text.isEmpty() } == true) lines.dropLast(1) else lines
+    if (lines.lastOrNull()?.second?.let { it.marker == ' ' && it.text.isEmpty() } == true) lines.removeLast()
+    return lines
 }
 
 
 /**
- * The lines of [node]'s evidence that [rows] cite: file lines of a source, or for a diff the lines of its patch, numbered
- * from 1 as its summary saw them, each opening on its side of the diff. Hunk headers are not lines of the file.
+ * Resolve each citation against the same evidence. Source rows are file line numbers. Diff rows are patch line numbers
+ * even when the evidence opens on one side of the diff.
  */
-internal fun citedLines(node: SummaryNode, rows: List<SummarySource.Rows>): List<EvidenceLine> {
-    fun cited(number: Int) = rows.any { number in it.first..it.last }
-    val lines = evidenceLines(node)
-    val diff = node.file as? PatchSource
-    if (node.file?.text != null || diff == null) return lines.filter { cited(it.number) }
-    val numbered = patchLines(diff.patch, inPatch = true)
-    return lines.filterIndexed { index, _ -> numbered.getOrNull(index)?.let { cited(it.number) } == true }
+internal fun citedLineBlocks(node: SummaryNode, rows: List<SummarySource.Rows>): List<LineMatch> {
+    if (rows.isEmpty()) return emptyList()
+    val file = node.file ?: return emptyList()
+    file.text?.let { text ->
+        val lines = text.replace("\r\n", "\n").replace('\r', '\n').removeSuffix("\n").split('\n')
+        val available = node.lines ?: 1..lines.size
+        return rows.mapNotNull { row ->
+            val first = maxOf(row.first, available.first, 1)
+            val last = minOf(row.last, available.last, lines.size)
+            if (first > last) null
+            else LineMatch((first..last).map { EvidenceLine(LineSide.AFTER, it, lines[it - 1]) })
+        }
+    }
+    val diff = file as? PatchSource ?: return emptyList()
+    val lines = indexedPatchLines(diff.patch, inPatch = diff.before == null || diff.after == null)
+    return rows.mapNotNull { row ->
+        val match = lines.binarySearchBy(row.first) { it.first }
+        val start = if (match >= 0) match else -match - 1
+        val evidence = lines.subList(start, lines.size).asSequence()
+            .takeWhile { it.first <= row.last }.map { it.second }.toList()
+        evidence.takeIf { it.isNotEmpty() }?.let(::LineMatch)
+    }
 }
