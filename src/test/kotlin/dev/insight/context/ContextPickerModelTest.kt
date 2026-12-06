@@ -72,6 +72,8 @@ class ContextPickerModelTest {
         assertEquals("10-20", scopeDetail(context(ContextScopeKind.SYMBOL, 10..20, "x"), lines, files))
         assertEquals("3 lines", scopeDetail(context(ContextScopeKind.FILE, null, "a\nb\nc\n"), lines, files))
         assertEquals("2 files", scopeDetail(context(ContextScopeKind.CHANGE, null, "x", null, true, listOf("a", "b")), lines, files))
+        assertEquals("", scopeDetail(context(ContextScopeKind.SUMMARY, null, "Summary prose"), lines, files))
+        assertEquals("2 files", scopeDetail(context(ContextScopeKind.SUMMARY, null, "Change prose", path = null, files = listOf("a", "b")), lines, files))
     }
 
     @Test

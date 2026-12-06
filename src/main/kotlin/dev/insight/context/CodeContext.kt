@@ -12,7 +12,7 @@ import dev.insight.review.SummaryKind
  * What a context covers, narrow to wide: [CHANGE] is a whole comparison, [FILE_DIFF] one file's diff, [HUNK] one diff hunk, and
  * [SYMBOL] an enclosing declaration, which may appear several times (a method, then its class).
  */
-enum class ContextScopeKind { CHANGE, FILE_DIFF, HUNK, SELECTION, LINE, SYMBOL, FILE, DIRECTORY }
+enum class ContextScopeKind { CHANGE, FILE_DIFF, HUNK, SELECTION, LINE, SYMBOL, FILE, DIRECTORY, SUMMARY }
 
 /** The view the context picker was opened from. */
 enum class ContextOrigin { EDITOR, IDE_DIFF, DIFFS_WALL, CODE_WALL, OTHER }
@@ -41,6 +41,7 @@ data class CodeContext(
 
 /** `path:10-20`, `path:42` or `path`; a multi-file context names its file count. */
 fun CodeContext.location(): String {
+    if (kind == ContextScopeKind.SUMMARY && path == null && files.isEmpty()) return ""
     if (kind == ContextScopeKind.DIRECTORY) return "${path.orEmpty().ifEmpty { "." }}/"
     val where = path ?: files.singleOrNull() ?: "${files.size} files"
     val range = lines ?: return where
@@ -49,6 +50,15 @@ fun CodeContext.location(): String {
 
 /** The context as Markdown for chat or the clipboard: a header naming its label, location and diff side, then a fenced block. */
 fun CodeContext.toMarkdown(): String {
+    if (kind == ContextScopeKind.SUMMARY) {
+        return buildString {
+            append("**").append(label).append("**")
+            val loc = location()
+            if (loc.isNotEmpty()) append(" `").append(loc).append('`')
+            append("\n\n").append(text)
+            if (!text.endsWith('\n')) append('\n')
+        }
+    }
     val sideNote = if (side == SourceSide.CURRENT) "" else " (${side.label})"
     val language = if (isPatch) "diff" else path?.substringAfterLast('/')?.substringAfterLast('.', "")?.lowercase().orEmpty()
     // A fence longer than any backtick run inside the text keeps the block intact.
@@ -82,7 +92,30 @@ internal class ContextSummaryActions(
         generate(path, kind)
         null
     },
-)
+) {
+    /** Existing summary prose for [path] and [kind] in the owning review, if written. */
+    var summary: (String, SummaryKind) -> String? = { _, _ -> null }
+        private set
+
+    /** Existing root summary prose for the exact captured change. */
+    var rootSummary: (List<ReviewFile>) -> String? = { null }
+        private set
+
+    constructor(
+        available: (String, SummaryKind) -> Boolean,
+        generate: (String, SummaryKind) -> Boolean,
+        matchesDiff: (ReviewFile) -> Boolean = { true },
+        generateOwned: (String, SummaryKind) -> (() -> Unit)? = { path, kind ->
+            generate(path, kind)
+            null
+        },
+        summary: (String, SummaryKind) -> String?,
+        rootSummary: (List<ReviewFile>) -> String?,
+    ) : this(available, generate, matchesDiff, generateOwned) {
+        this.summary = summary
+        this.rootSummary = rootSummary
+    }
+}
 
 /** A project file a picked text links to: [path] is project-relative, [lines] the 1-based range the link names, if any. */
 data class LinkedFile(val path: String, val absolutePath: String?, val lines: IntRange? = null)

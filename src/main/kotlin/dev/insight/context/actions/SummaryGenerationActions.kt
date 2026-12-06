@@ -41,7 +41,8 @@ internal abstract class SummaryGenerationAction(
     }
 }
 
-private fun ContextRequest.isFileContext() = context.kind != ContextScopeKind.DIRECTORY && context.kind != ContextScopeKind.CHANGE
+private fun ContextRequest.isFileContext() =
+    context.kind != ContextScopeKind.DIRECTORY && context.kind != ContextScopeKind.CHANGE && context.kind != ContextScopeKind.SUMMARY
 
 private fun ContextRequest.isDiffContext() = ContextKeys.REVIEW_FILE in data || EDITOR_DIFF_SUMMARY in data || context.isPatch
 

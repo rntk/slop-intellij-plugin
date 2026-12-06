@@ -36,7 +36,8 @@ internal class ContextPick(
 /** Opens the picker for [pick] over [owner] at [at]; does nothing for an empty pick. */
 internal fun showContextPicker(project: Project, pick: ContextPick, owner: Component, at: RelativePoint) {
     if (pick.candidates.isEmpty()) return
-    showContextPicker(project, pick.candidates, pick.defaultIndex, pick.origin, pick.data, owner, at)
+    val enriched = withSummaryScopes(pick, projectSummaryLookup(project, pick.candidates, pick.data))
+    showContextPicker(project, enriched.candidates, enriched.defaultIndex, enriched.origin, enriched.data, owner, at)
 }
 
 /** Builds scopes from data captured by the host on the EDT and displays them while the owner is still showing. */

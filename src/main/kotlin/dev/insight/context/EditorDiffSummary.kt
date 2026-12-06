@@ -12,6 +12,7 @@ import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.openapi.util.text.StringUtil
 import dev.insight.agent.SourceSide
 import dev.insight.callgraph.DiffService
 import dev.insight.canvas.relativePath
@@ -35,6 +36,15 @@ internal class EditorDiffSummary(
     fun reviewFile(): ReviewFile = ReviewFile(path, absolutePath ?: path, null, status,
         reviewPatch(before, after, DiffService.lineChanges(before, after)),
         reviewFingerprint(path, "", status, before, after, ""), before, after, beforeLabel, afterLabel)
+
+    internal fun matches(file: ReviewFile): Boolean {
+        val matchesPath = if (absolutePath != null) file.absolutePath == absolutePath else file.path == path
+        if (!matchesPath || file.status != status) return false
+        val fileBefore = file.before ?: return false
+        val fileAfter = file.after ?: return false
+        return StringUtil.convertLineSeparators(fileBefore) == StringUtil.convertLineSeparators(before) &&
+            StringUtil.convertLineSeparators(fileAfter) == StringUtil.convertLineSeparators(after)
+    }
 }
 
 /**

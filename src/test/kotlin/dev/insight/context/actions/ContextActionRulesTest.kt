@@ -52,6 +52,7 @@ class ContextActionRulesTest {
             ContextScopeKind.CHANGE to emptyList(),
             ContextScopeKind.DIRECTORY to listOf("canvas"),
             ContextScopeKind.FILE to listOf("editor", "canvas", "chain", "tree"),
+            ContextScopeKind.SUMMARY to emptyList(),
         )
         for (kind in all - ContextScopeKind.SYMBOL) {
             val lines = if (kind == ContextScopeKind.FILE) null else 3..5

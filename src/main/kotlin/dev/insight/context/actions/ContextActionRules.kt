@@ -36,16 +36,18 @@ private val CHART_SYMBOL_KINDS = setOf("function", "class", "property")
 
 private val ContextFacts.kind get() = context.kind
 
-/** Code whose lines can be found in the file on disk: not the removed side of a diff, and not a comparison of several files. */
-private val ContextFacts.onDisk get() = hasFile && kind != ContextScopeKind.CHANGE && kind != ContextScopeKind.DIRECTORY && context.side != SourceSide.BEFORE
+/** Code whose lines can be found in the file on disk: not the removed side of a diff, not a comparison of several files, and not a summary. */
+private val ContextFacts.onDisk get() = hasFile && kind != ContextScopeKind.CHANGE && kind != ContextScopeKind.DIRECTORY &&
+    kind != ContextScopeKind.SUMMARY && context.side != SourceSide.BEFORE
 
 internal fun canOpenInEditor(f: ContextFacts) = f.onDisk
 
 internal fun canOpenInIdeDiff(f: ContextFacts) = f.hasReviewFile && f.origin != ContextOrigin.IDE_DIFF &&
-    f.kind != ContextScopeKind.CHANGE && f.kind != ContextScopeKind.DIRECTORY
+    f.kind != ContextScopeKind.CHANGE && f.kind != ContextScopeKind.DIRECTORY && f.kind != ContextScopeKind.SUMMARY
 
 /** Directory scopes open live project content. Captured file diffs use their host's canvas. */
 internal fun canOpenOnCanvas(f: ContextFacts) = when {
+    f.kind == ContextScopeKind.SUMMARY -> false
     f.kind == ContextScopeKind.DIRECTORY -> f.hasFile
     f.hasReviewFile -> f.hasCanvasCallback && f.kind != ContextScopeKind.CHANGE && f.context.path != null
     else -> f.onDisk && f.kind in setOf(ContextScopeKind.FILE, ContextScopeKind.SYMBOL, ContextScopeKind.LINE, ContextScopeKind.SELECTION)

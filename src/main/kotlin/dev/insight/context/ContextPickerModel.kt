@@ -63,6 +63,7 @@ internal fun scopeDetail(context: CodeContext, lineCount: (Int) -> String, fileC
         range != null -> "${range.first}-${range.last}"
         context.kind == ContextScopeKind.CHANGE -> fileCount(context.files.size)
         context.kind == ContextScopeKind.DIRECTORY -> if (context.files.isEmpty()) "" else fileCount(context.files.size)
+        context.kind == ContextScopeKind.SUMMARY -> if (context.path == null && context.files.size > 1) fileCount(context.files.size) else ""
         else -> lineCount(textLineCount(context.text))
     }
 }

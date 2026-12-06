@@ -84,6 +84,7 @@ internal fun estimateSummaryRequests(
     restartComplete: Boolean = true,
     nodeIds: Set<Int>? = null,
     reuseSingleChildren: Boolean = true,
+    checkCanceled: () -> Unit = {},
 ): Int {
     val start = if (restartComplete && summaries.complete) ReviewSummaries(summaries.tree) else summaries
     if (start.tree.summarizable.isEmpty()) return 0
@@ -91,11 +92,13 @@ internal fun estimateSummaryRequests(
     var requests = 0
     val token = UUID.randomUUID().toString()
     while (true) {
+        checkCanceled()
         val ready = current.ready().filter { nodeIds == null || it in nodeIds }.sorted()
         if (ready.isEmpty()) break
         val local = planLocalSummaries(current, ready, localSummary, reuseSingleChildren)
         if (local.isNotEmpty()) {
             local.entries.chunked(ReviewSummaries.MAX_PER_CALL).forEach { chunk ->
+                checkCanceled()
                 current = current.summarize(chunk.associate { it.key to it.value }, reuseSingleChildren)
             }
             continue
@@ -104,6 +107,7 @@ internal fun estimateSummaryRequests(
         requests += planSummaryWaveBatches(asked, options, size).size
         // Distinct placeholder prose prevents modeled siblings from matching each other during local-reuse checks.
         asked.chunked(ReviewSummaries.MAX_PER_CALL).forEach { chunk ->
+            checkCanceled()
             current = current.summarize(chunk.associate { it.id to Summary.plain("$token:${it.id}") }, reuseSingleChildren)
         }
     }
@@ -118,6 +122,7 @@ internal fun estimateSummaryRequests(
     restartComplete: Boolean = true,
     nodeIds: Set<Int>? = null,
     reuseSingleChildren: Boolean = true,
+    checkCanceled: () -> Unit = {},
 ): Int = estimateSummaryRequests(
     summaries = summaries,
     options = options,
@@ -126,4 +131,5 @@ internal fun estimateSummaryRequests(
     restartComplete = restartComplete,
     nodeIds = nodeIds,
     reuseSingleChildren = reuseSingleChildren,
+    checkCanceled = checkCanceled,
 )

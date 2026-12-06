@@ -41,7 +41,9 @@ import kotlinx.coroutines.withContext
 /** Provides a scoped review when the picker does not belong to a review tab. */
 internal object ContextSummaryGeneration {
     fun canGenerate(request: ContextRequest): Boolean {
-        if (request.context.path == null || request.context.kind == ContextScopeKind.CHANGE) return false
+        if (request.context.path == null || request.context.kind == ContextScopeKind.CHANGE || request.context.kind == ContextScopeKind.SUMMARY) {
+            return false
+        }
         if (request.context.kind == ContextScopeKind.DIRECTORY) return request.directory() != null
         return request.capturedDiff() != null ||
             EDITOR_DIFF_SUMMARY in request.data ||

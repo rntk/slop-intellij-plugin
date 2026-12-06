@@ -25,7 +25,15 @@ import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.InsightBundle
+import dev.insight.links.SymbolCandidate
+import dev.insight.links.SymbolMention
+import dev.insight.review.ui.ContextualLinkedTextNavigator
+import dev.insight.review.ui.LinkedTextPane
+import dev.insight.review.ui.openReportFile
+import dev.insight.ui.uiCoroutineScope
+import kotlinx.coroutines.cancel
 import java.awt.BorderLayout
+import java.awt.CardLayout
 import java.awt.Component
 import java.awt.Dimension
 import java.awt.event.ActionEvent
@@ -41,6 +49,7 @@ import javax.swing.JList
 import javax.swing.JPanel
 import javax.swing.KeyStroke
 import javax.swing.ListSelectionModel
+import javax.swing.ScrollPaneConstants
 import javax.swing.SwingUtilities
 import javax.swing.event.DocumentEvent
 
@@ -53,7 +62,8 @@ fun showContextPicker(project: Project, candidates: List<CodeContext>, defaultIn
     owner: Component, at: RelativePoint): JBPopup {
     val lifetime = Disposer.newDisposable("insight-context-picker")
     lateinit var popup: JBPopup
-    val picker = buildContextPicker(project, candidates, defaultIndex, origin, data, owner, lifetime) { action, request ->
+    val picker = buildContextPicker(project, candidates, defaultIndex, origin, data, owner, lifetime,
+        onNavigate = { popup.closeOk(null) }) { action, request ->
         popup.closeOk(null)
         // After the popup is gone, so the action's own windows take focus from the editor and not from a closing popup.
         ApplicationManager.getApplication().invokeLater({ if (!project.isDisposed) action.perform(request) }, project.disposed)
@@ -78,7 +88,12 @@ fun showContextPicker(project: Project, candidates: List<CodeContext>, defaultIn
  */
 internal fun buildContextPicker(project: Project, candidates: List<CodeContext>, defaultIndex: Int, origin: ContextOrigin,
     data: ContextData, owner: Component?, parent: Disposable, run: (ContextAction, ContextRequest) -> Unit): ContextPicker =
-    ContextPicker(project, candidates, defaultIndex, origin, data, owner, parent, run)
+    ContextPicker(project, candidates, defaultIndex, origin, data, owner, parent, {}, run)
+
+internal fun buildContextPicker(project: Project, candidates: List<CodeContext>, defaultIndex: Int, origin: ContextOrigin,
+    data: ContextData, owner: Component?, parent: Disposable, onNavigate: () -> Unit,
+    run: (ContextAction, ContextRequest) -> Unit): ContextPicker =
+    ContextPicker(project, candidates, defaultIndex, origin, data, owner, parent, onNavigate, run)
 
 /** The picker's [component] and the parts tests and the popup reach into. */
 internal class ContextPicker(
@@ -89,6 +104,7 @@ internal class ContextPicker(
     private val data: ContextData,
     private val owner: Component?,
     parent: Disposable,
+    private val onNavigate: () -> Unit = {},
     private val run: (ContextAction, ContextRequest) -> Unit,
 ) {
     private val scopeModel = DefaultListModel<CodeContext>().apply { candidates.forEach(::addElement) }
@@ -184,17 +200,34 @@ internal class ContextPicker(
         })
     }
 
+    private val summaryScope = uiCoroutineScope(project)
+    internal val summaryPreview: LinkedTextPane = LinkedTextPane(project, summaryScope).apply {
+        name = "insight-context-summary-preview"
+        border = JBUI.Borders.empty(8, 10)
+    }
+    private val summaryScrollPane = JBScrollPane(summaryPreview).apply {
+        border = JBUI.Borders.empty()
+        horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
+        verticalScrollBarPolicy = ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED
+        background = UIUtil.getListBackground()
+        viewport.background = UIUtil.getListBackground()
+    }
+    private val previewCards = CardLayout()
+    private val previewPane = JPanel(previewCards).apply {
+        preferredSize = Dimension(JBUI.scale(480), JBUI.scale(210))
+        border = BorderFactory.createLineBorder(JBColor.border())
+        add(preview.component, PREVIEW_CODE)
+        add(summaryScrollPane, PREVIEW_SUMMARY)
+    }
+    internal var isShowingSummaryPreview: Boolean = false
+        private set
+
     val component: JPanel = JPanel(BorderLayout(0, JBUI.scale(6))).apply {
         name = "insight-context-picker"
         border = JBUI.Borders.empty(6)
         val scopePane = JBScrollPane(scopes).apply {
             preferredSize = Dimension(JBUI.scale(230), JBUI.scale(210))
             border = BorderFactory.createLineBorder(JBColor.border())
-        }
-        val previewPane = JPanel(BorderLayout()).apply {
-            preferredSize = Dimension(JBUI.scale(480), JBUI.scale(210))
-            border = BorderFactory.createLineBorder(JBColor.border())
-            add(preview.component, BorderLayout.CENTER)
         }
         val top = JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
             add(scopePane, BorderLayout.WEST)
@@ -220,7 +253,10 @@ internal class ContextPicker(
     val listedActions: List<ContextAction> get() = (0 until actionModel.size()).mapNotNull { (actionModel.getElementAt(it) as? PickerRow.Item)?.action }
 
     init {
-        Disposer.register(parent) { if (!preview.isDisposed) EditorFactory.getInstance().releaseEditor(preview) }
+        Disposer.register(parent) {
+            summaryScope.cancel()
+            if (!preview.isDisposed) EditorFactory.getInstance().releaseEditor(preview)
+        }
         scopes.addListSelectionListener { if (!it.valueIsAdjusting) showSelectedScope() }
         filter.addDocumentListener(object : DocumentAdapter() {
             override fun textChanged(e: DocumentEvent) = showActions(keepSelection = false)
@@ -301,7 +337,42 @@ internal class ContextPicker(
         actions.ensureIndexIsVisible(0)
     }
 
+    private fun summaryNavigator(context: CodeContext): ContextualLinkedTextNavigator = object : ContextualLinkedTextNavigator {
+        override fun contextFiles(): List<String> = context.files
+        override fun defaultFile(): String? = context.path
+        override fun extraFiles(): List<String> = context.files
+        override fun openFile(path: String, absolutePath: String?, lines: IntRange?, column: Int?) {
+            onNavigate()
+            ApplicationManager.getApplication().invokeLater({
+                if (!project.isDisposed) openReportFile(project, path, lines, column, absolutePath = absolutePath)
+            }, project.disposed)
+        }
+
+        override fun openDeclaration(declaration: SymbolCandidate, mention: SymbolMention) {
+            onNavigate()
+            ApplicationManager.getApplication().invokeLater({
+                if (!project.isDisposed) {
+                    openReportFile(project, declaration.path, declaration.line..declaration.line, declaration.column,
+                        absolutePath = declaration.absolutePath)
+                }
+            }, project.disposed)
+        }
+    }
+
     private fun showPreview(context: CodeContext?) {
+        if (context?.kind == ContextScopeKind.SUMMARY) {
+            isShowingSummaryPreview = true
+            summaryPreview.navigator = summaryNavigator(context)
+            summaryPreview.markdown = context.text
+            summaryPreview.caretPosition = 0
+            summaryScrollPane.verticalScrollBar.value = 0
+            previewCards.show(previewPane, PREVIEW_SUMMARY)
+            previewPane.revalidate()
+            previewPane.repaint()
+            return
+        }
+        isShowingSummaryPreview = false
+        previewCards.show(previewPane, PREVIEW_CODE)
         previewLine = context?.let(::previewFirstLine) ?: 1
         preview.settings.isLineNumbersShown = context != null && previewFirstLine(context) != null
         val previewText = context?.text.orEmpty()
@@ -354,6 +425,11 @@ internal class ContextPicker(
             e.isMetaDown) return process(e)
         e.consume()
         startFilter(c)
+    }
+
+    private companion object {
+        const val PREVIEW_CODE = "code"
+        const val PREVIEW_SUMMARY = "summary"
     }
 }
 

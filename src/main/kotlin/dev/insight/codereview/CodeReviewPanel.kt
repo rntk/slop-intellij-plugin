@@ -23,6 +23,7 @@ import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.openapi.startup.StartupManager
+import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.openapi.vfs.newvfs.BulkFileListener
@@ -199,6 +200,16 @@ internal suspend fun codeSummaryReview(project: Project, snapshot: CodeSnapshot)
     ToolWindowManager.getInstance(project).getToolWindow(CODE_REVIEW_TOOL_WINDOW)?.contentManager?.contents
         ?.firstNotNullOfOrNull { (it.component as? CodeReviewPanel)?.summaryReview(snapshot) }
         ?.also { it.awaitInitialSnapshot() }
+
+/** Existing file summary in an open Code Review tab, without creating the tool window if closed. */
+internal fun findCodeFileSummary(project: Project, path: String, absolutePath: String?, sourceText: String?): String? =
+    ToolWindowManager.getInstance(project).getToolWindow(CODE_REVIEW_TOOL_WINDOW)?.contentManagerIfCreated?.contents
+        ?.firstNotNullOfOrNull { (it.component as? CodeReviewPanel)?.findFileSummary(path, absolutePath, sourceText) }
+
+/** Existing directory summary in an open Code Review tab, without creating the tool window if closed. */
+internal fun findCodeDirectorySummary(project: Project, path: String, absolutePath: String?): String? =
+    ToolWindowManager.getInstance(project).getToolWindow(CODE_REVIEW_TOOL_WINDOW)?.contentManagerIfCreated?.contents
+        ?.firstNotNullOfOrNull { (it.component as? CodeReviewPanel)?.findDirectorySummary(path, absolutePath) }
 
 /** A folder of the file tree: [path] is project-relative. */
 private data class FolderEntry(val name: String, val path: String) {
@@ -610,6 +621,44 @@ internal class CodeReviewPanel(
             CodeReviewTab(project, setOf(target), { emptyList() },
                 { path, line -> openFile(path, line, snapshot) }, complete = complete, focus = focus, toChat = toChat, cache = reviewCache)
         }) { tab -> tab.initializeSnapshot(snapshot.reviewCacheContext) { tab.update(snapshot) } }
+    }
+
+    internal fun findFileSummary(path: String, absolutePath: String?, sourceText: String?): String? {
+        if (disposed) return null
+        val normalizedSource = sourceText?.let { StringUtil.convertLineSeparators(it) }
+        return (listOfNotNull(tabs.selected) + tabs.all).firstNotNullOfOrNull { tab ->
+            if (tab.state.refreshing) return@firstNotNullOfOrNull null
+            val match = tab.state.snapshot.files.firstOrNull { file ->
+                if (absolutePath != null) file.absolutePath == absolutePath else file.path == path
+            } ?: return@firstNotNullOfOrNull null
+            if (normalizedSource != null && StringUtil.convertLineSeparators(match.text) != normalizedSource) {
+                return@firstNotNullOfOrNull null
+            }
+            tab.state.summaries.textFor(match.path, SummaryKind.FILE)?.takeIf { it.isNotBlank() }
+        }
+    }
+
+    internal fun findDirectorySummary(path: String, absolutePath: String?): String? {
+        if (disposed) return null
+        return (listOfNotNull(tabs.selected) + tabs.all).firstNotNullOfOrNull { tab ->
+            val state = tab.state
+            val scope = state.snapshot.scope
+            if (state.refreshing || scope.entry) return@firstNotNullOfOrNull null
+            val rootAbs = scope.absolutePath.trimEnd('/')
+            val dirAbs = absolutePath?.trimEnd('/')
+            val relPath = when {
+                dirAbs == null -> path.takeIf { it.isNotEmpty() }
+                dirAbs == rootAbs -> scope.path
+                dirAbs.startsWith("$rootAbs/") ->
+                    listOf(scope.path, dirAbs.removePrefix("$rootAbs/")).filter { it.isNotEmpty() }.joinToString("/")
+                else -> null
+            } ?: return@firstNotNullOfOrNull null
+            if (!state.inScope(relPath)) return@firstNotNullOfOrNull null
+            val summaries = state.summaries
+            val summary = summaries.textFor(relPath, SummaryKind.DIRECTORY)
+                ?: if (dirAbs == rootAbs) summaries.textFor("", SummaryKind.ROOT) else null
+            summary?.takeIf { it.isNotBlank() }
+        }
     }
 
     private fun selectedFile(): CodeFile? = (tree.lastSelectedPathComponent as? DefaultMutableTreeNode)?.userObject as? CodeFile

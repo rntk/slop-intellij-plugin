@@ -54,6 +54,7 @@ import javax.swing.tree.DefaultTreeModel
 import javax.swing.tree.TreePath
 import kotlinx.coroutines.*
 import dev.insight.review.ReviewDiskCache
+import dev.insight.review.SummaryKind
 import dev.insight.review.ui.ReviewHubScreen
 import dev.insight.review.ui.ReviewSidePages
 import dev.insight.review.ReviewPipeline
@@ -93,6 +94,21 @@ internal suspend fun diffSummaryReview(project: Project, file: ReviewFile): Diff
     ToolWindowManager.getInstance(project).getToolWindow("Diff Review")?.contentManager?.contents
         ?.firstNotNullOfOrNull { (it.component as? DiffReviewPanel)?.summaryReview(file) }
         ?.also { it.awaitInitialSnapshot() }
+
+/** Existing file diff summary in an open Diff Review tab, without creating the tool window if closed. */
+internal fun findDiffFileSummary(project: Project, file: ReviewFile): String? =
+    ToolWindowManager.getInstance(project).getToolWindow("Diff Review")?.contentManagerIfCreated?.contents
+        ?.firstNotNullOfOrNull { (it.component as? DiffReviewPanel)?.findFileSummary(file) }
+
+/** Existing file diff summary in an open Diff Review tab matching [matcher], without creating the tool window if closed. */
+internal fun findDiffFileSummary(project: Project, matcher: (ReviewFile) -> Boolean): String? =
+    ToolWindowManager.getInstance(project).getToolWindow("Diff Review")?.contentManagerIfCreated?.contents
+        ?.firstNotNullOfOrNull { (it.component as? DiffReviewPanel)?.findFileSummary(matcher) }
+
+/** Existing whole-change summary in an open Diff Review tab covering [files], without creating the tool window if closed. */
+internal fun findDiffChangeSummary(project: Project, files: List<ReviewFile>): String? =
+    ToolWindowManager.getInstance(project).getToolWindow("Diff Review")?.contentManagerIfCreated?.contents
+        ?.firstNotNullOfOrNull { (it.component as? DiffReviewPanel)?.findChangeSummary(files) }
 
 /** Independent from graph analysis: the review is available even before a project graph is built. */
 internal class DiffReviewPanel(
@@ -469,6 +485,36 @@ internal class DiffReviewPanel(
             }, focus = focus, toChat = toChat, cache = reviewCache)
             review
         }) { tab -> tab.initializeSnapshot(snapshot.comparison.request) { tab.update(snapshot) } }
+    }
+
+    internal fun findFileSummary(file: ReviewFile): String? {
+        if (disposed) return null
+        return (listOfNotNull(tabs.selected) + tabs.all).firstNotNullOfOrNull { tab ->
+            if (tab.state.refreshing) return@firstNotNullOfOrNull null
+            val match = tab.state.snapshot.files.firstOrNull { it.path == file.path && it.fingerprint == file.fingerprint }
+                ?: return@firstNotNullOfOrNull null
+            tab.state.summaries.textFor(match.path, SummaryKind.FILE)?.takeIf { it.isNotBlank() }
+        }
+    }
+
+    internal fun findFileSummary(matcher: (ReviewFile) -> Boolean): String? {
+        if (disposed) return null
+        return (listOfNotNull(tabs.selected) + tabs.all).firstNotNullOfOrNull { tab ->
+            if (tab.state.refreshing) return@firstNotNullOfOrNull null
+            val match = tab.state.snapshot.files.firstOrNull(matcher) ?: return@firstNotNullOfOrNull null
+            tab.state.summaries.textFor(match.path, SummaryKind.FILE)?.takeIf { it.isNotBlank() }
+        }
+    }
+
+    internal fun findChangeSummary(files: List<ReviewFile>): String? {
+        if (disposed || files.isEmpty()) return null
+        val target = files.map { it.path to it.fingerprint }.toSet()
+        return (listOfNotNull(tabs.selected) + tabs.all).firstNotNullOfOrNull { tab ->
+            if (tab.state.refreshing) return@firstNotNullOfOrNull null
+            val tabFiles = tab.state.snapshot.files
+            if (tabFiles.isEmpty() || tabFiles.map { it.path to it.fingerprint }.toSet() != target) return@firstNotNullOfOrNull null
+            tab.state.summaries.textFor("", SummaryKind.ROOT)?.takeIf { it.isNotBlank() }
+        }
     }
 
     /** Opens a wall block's file, which need not be the tree's selection. */

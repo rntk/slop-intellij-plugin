@@ -145,6 +145,13 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         ::canFillSummary, ::fillSummary,
         matchesDiff = { file -> state.snapshotFiles.any { it.path == file.path && it.fingerprint == file.fingerprint } },
         generateOwned = { path, kind -> scopedSummaryFill.requestOwned(path, kind) },
+        summary = { path, kind -> state.summaries.textFor(path, kind)?.takeIf { it.isNotBlank() } },
+        rootSummary = { files ->
+            if (!state.refreshing && files.isNotEmpty() &&
+                state.snapshotFiles.map { it.path to it.fingerprint }.toSet() == files.map { it.path to it.fingerprint }.toSet()) {
+                state.summaries.textFor("", SummaryKind.ROOT)?.takeIf { it.isNotBlank() }
+            } else null
+        },
     )
 
     protected open fun embeddedReviewContext(location: ReviewCodeLocation): ContextData =
@@ -155,6 +162,8 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         return ContextSummaryActions(
             { path, kind -> state.revision == revision && contextSummaryActions.available(path, kind) },
             { path, kind -> state.revision == revision && contextSummaryActions.generate(path, kind) },
+            summary = { path, kind -> if (state.revision == revision) contextSummaryActions.summary(path, kind) else null },
+            rootSummary = { files -> if (state.revision == revision) contextSummaryActions.rootSummary(files) else null },
         )
     }
 

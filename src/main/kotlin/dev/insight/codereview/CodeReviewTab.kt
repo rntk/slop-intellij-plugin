@@ -322,10 +322,12 @@ internal class CodeReviewTab(
             if (command == ReviewCommand.SUMMARIES || command == ReviewCommand.TOPIC_SUMMARIES) {
                 val topicSummaries = command == ReviewCommand.TOPIC_SUMMARIES
                 val evidence = CodeSummaryEvidence(context.snapshot)
-                val requests = withContext(Dispatchers.EDT) {
-                    if (topicSummaries) estimateSummaryRequests(seedTopicSummaries(state.topicSummaries, state.summaries),
-                        CODE_SUMMARY_OPTIONS, evidence, restartComplete = false)
-                    else estimateSummaryRequests(state.summaries, CODE_SUMMARY_OPTIONS, evidence)
+                val (summaries, topics) = withContext(Dispatchers.EDT) { state.summaries to state.topicSummaries }
+                val requests = withContext(Dispatchers.Default) {
+                    val job = currentCoroutineContext()
+                    val start = if (topicSummaries) seedTopicSummaries(topics, summaries) else summaries
+                    estimateSummaryRequests(start, CODE_SUMMARY_OPTIONS, evidence, restartComplete = !topicSummaries,
+                        checkCanceled = { job.ensureActive() })
                 }
                 if (!confirm(requests, if (topicSummaries) "topic summaries" else "summaries")) return cancelledReply(requests)
                 // Code walks the tree and batches the requests; the model only writes text, without a chat history or tool loop.

@@ -1,7 +1,10 @@
 package dev.insight.context
 
+import com.intellij.openapi.util.Disposer
+import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.agent.SourceSide
+import dev.insight.review.ReportTargetKind
 import java.awt.Component
 import java.awt.Container
 import java.awt.event.ActionEvent
@@ -174,10 +177,54 @@ class ContextPickerPopupTest : BasePlatformTestCase() {
     }
 
     fun testPreviewEditorIsReleasedWithTheParent() {
-        val parent = com.intellij.openapi.util.Disposer.newDisposable()
+        val parent = Disposer.newDisposable()
         val picker = buildContextPicker(project, candidates, 0, ContextOrigin.EDITOR, ContextData(), null, parent) { _, _ -> }
         assertFalse(picker.preview.isDisposed)
-        com.intellij.openapi.util.Disposer.dispose(parent)
+        Disposer.dispose(parent)
         assertTrue(picker.preview.isDisposed)
+    }
+
+    fun testSummaryScopeRendersLinkedMarkdownAndRestoresCodePreview() {
+        myFixture.addFileToProject("src/A.java", text)
+        val summary = CodeContext(
+            ContextScopeKind.SUMMARY,
+            "Diff summary of A.java",
+            "src/A.java",
+            null,
+            null,
+            SourceSide.AFTER,
+            "Updated `src/A.java:2` to run the task.",
+        )
+        val allCandidates = candidates + summary
+        var navigated = 0
+        val data = ContextData().put(ContextKeys.VIRTUAL_FILE, myFixture.findFileInTempDir("src/A.java"))
+        val picker = buildContextPicker(project, allCandidates, defaultScopeIndex(allCandidates), ContextOrigin.EDITOR, data,
+            null, testRootDisposable, onNavigate = { navigated++ }) { _, _ -> }
+        assertFalse(picker.isShowingSummaryPreview)
+
+        picker.selectScope(allCandidates.lastIndex)
+        assertTrue(picker.isShowingSummaryPreview)
+        assertEquals(summary.text, picker.summaryPreview.markdown)
+        val actionIds = picker.listedActions.map { it.id }.toSet()
+        assertTrue("copy.markdown" in actionIds)
+        assertTrue("ask.chat" in actionIds)
+        assertFalse("open.editor" in actionIds)
+        assertFalse("explore.summarizeFileDiff" in actionIds)
+
+        if (!picker.summaryPreview.isDisplayable) picker.summaryPreview.addNotify()
+        try {
+            PlatformTestUtil.waitWithEventsDispatching("Summary preview should resolve file link", {
+                picker.summaryPreview.renderedLinks.any { it.kind == ReportTargetKind.FILE && "src/A.java" in it.candidates }
+            }, 10)
+            val link = picker.summaryPreview.renderedLinks.first { it.kind == ReportTargetKind.FILE && "src/A.java" in it.candidates }
+            picker.summaryPreview.activateLink(link)
+            assertEquals(1, navigated)
+        } finally {
+            if (picker.summaryPreview.isDisplayable) picker.summaryPreview.removeNotify()
+        }
+
+        picker.selectScope(0)
+        assertFalse(picker.isShowingSummaryPreview)
+        assertEquals(candidates[0].text, picker.preview.document.text)
     }
 }

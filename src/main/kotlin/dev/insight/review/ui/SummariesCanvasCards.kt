@@ -157,6 +157,8 @@ internal class SummariesCanvasCards(
                 { path, kind -> isCurrent() && actions.available(path, kind) },
                 { path, kind -> isCurrent() && actions.generate(path, kind) },
                 matchesDiff = { file -> isCurrent() && actions.matchesDiff(file) },
+                summary = { path, kind -> if (isCurrent()) actions.summary(path, kind) else null },
+                rootSummary = { files -> if (isCurrent()) actions.rootSummary(files) else null },
             )
         }
         summariesView.update(tree)
