@@ -6,7 +6,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReviewSummarizerPunctuationTest {
-    private fun decode(text: String, citation: String, includeClaim: Boolean = true): ReviewSummarizer.Companion.Decoded {
+    private fun decode(text: String, citation: String, includeClaim: Boolean = true): ReviewSummaryCodec.Decoded {
         fun segment(value: String, vararg sources: String) = JsonObject().apply {
             addProperty("text", value)
             add("from", JsonArray().apply { sources.forEach { add(it) } })
@@ -22,9 +22,9 @@ class ReviewSummarizerPunctuationTest {
                 })
             })
         }
-        val allowed = if (citation == "1.1") ReviewSummarizer.Citations.Children(listOf(listOf(0)))
-            else ReviewSummarizer.Citations.Lines(1..3)
-        return ReviewSummarizer.decode(answer, listOf(allowed))
+        val allowed = if (citation == "1.1") ReviewSummaryCodec.Citations.Children(listOf(listOf(0)))
+            else ReviewSummaryCodec.Citations.Lines(1..3)
+        return ReviewSummaryCodec.decode(answer, listOf(allowed))
     }
 
     @Test fun `uncited punctuation preserves cited leaf and parent summaries`() {

@@ -17,16 +17,27 @@ private val WHOLE_FILE_KINDS = setOf(
 )
 
 /**
+ * Whether Git actions apply to [context] without resolving its files, so it is cheap enough for a menu check on the EDT: a whole-file
+ * scope with at least one path, captured from the working tree. [reviewFile] is the captured diff file, if any; all files of one
+ * review share its comparison, and a comparison of two revisions does not show the checkout that Git would stage.
+ */
+internal fun canTargetGit(context: CodeContext, reviewFile: ReviewFile?): Boolean =
+    context.kind in WHOLE_FILE_KINDS && (context.files.isNotEmpty() || context.path != null) && reviewFile?.workingTree != false
+
+/**
  * The files Git actions act on for [context]: every path of a multi-file scope (a topic, group, directory or whole change), or its
- * single file. Absolute paths come from the host's [linked] files and captured [reviewFiles]; empty for a scope of part of a file.
+ * single file. Absolute paths come from the host's [linked] files and captured [reviewFiles]; empty for a scope of part of a file or
+ * for a comparison of two revisions.
  */
 internal fun gitTargets(context: CodeContext, linked: List<LinkedFile>, reviewFiles: List<ReviewFile>): List<GitTarget> {
-    if (context.kind !in WHOLE_FILE_KINDS) return emptyList()
+    if (!canTargetGit(context, reviewFiles.firstOrNull()) || reviewFiles.any { !it.workingTree }) return emptyList()
     val paths = context.files.ifEmpty { listOfNotNull(context.path) }.distinct()
     val linkedByPath = linked.associateBy { it.path }
+    val reviewByPath = reviewFiles.associateBy { it.path }
+    val reviewByPreviousPath = reviewFiles.filter { it.previousPath != null }.associateBy { it.previousPath }
     return paths.map { path ->
         // The before side of a rename names the old path; stage the file under both names.
-        val review = reviewFiles.firstOrNull { it.path == path } ?: reviewFiles.firstOrNull { it.previousPath == path }
+        val review = reviewByPath[path] ?: reviewByPreviousPath[path]
         val absolutePath = review?.absolutePath
             ?: linkedByPath[path]?.absolutePath
             ?: context.absolutePath?.takeIf { context.path == path }

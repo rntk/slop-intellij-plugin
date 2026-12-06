@@ -30,6 +30,8 @@ data class ReviewFile(
     override val after: String? = null,
     val beforeLabel: String = "Before",
     val afterLabel: String = "Working tree",
+    /** Whether the after side is the current checkout; a comparison of two revisions is not, so Git actions must not touch it. */
+    val workingTree: Boolean = true,
 ) : PatchSource {
     override val facts: List<String> get() = listOfNotNull(status, previousPath?.let { "renamed from $it" })
     /** Deleted files have an empty after side; their complete source is on the before side. */

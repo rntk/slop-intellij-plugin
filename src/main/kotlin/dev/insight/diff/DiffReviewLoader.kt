@@ -100,7 +100,8 @@ internal class DiffReviewLoader(private val project: Project) {
         // Project-relative paths and stable versions only, so the key, and every result saved under it, survives a restart.
         return ReviewFile(relativePath, path, previousPath, status, patch,
             reviewFingerprint(relativePath, previousPath.orEmpty(), status, before ?: "[unavailable]", after ?: "[unavailable]", if (readable) "" else unavailableVersion),
-            before.takeIf { readable }, after.takeIf { readable }, comparison.beforeLabel, comparison.afterLabel)
+            before.takeIf { readable }, after.takeIf { readable }, comparison.beforeLabel, comparison.afterLabel,
+            comparison.request.mode.usesWorkingTree)
     }
 
     companion object { private const val MAX_TEXT = 1_000_000 }

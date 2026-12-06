@@ -6,6 +6,7 @@ import dev.insight.context.ContextScopeKind
 import dev.insight.context.LinkedFile
 import dev.insight.diff.ReviewFile
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -43,5 +44,23 @@ class GitTargetsTest {
         val before = CodeContext(ContextScopeKind.FILE_DIFF, "Diff", "src/Old.kt", null, null, SourceSide.BEFORE, "", isPatch = true)
 
         assertEquals(listOf(GitTarget("src/New.kt", "/p/src/New.kt", "/p/src/Old.kt")), gitTargets(before, emptyList(), listOf(renamed)))
+    }
+
+    @Test
+    fun comparisonOfTwoRevisionsIsNotStagedFromTheCheckout() {
+        val historical = ReviewFile("src/A.kt", "/p/src/A.kt", null, "modified", "", "f", afterLabel = "main · abc", workingTree = false)
+        val file = CodeContext(ContextScopeKind.FILE_DIFF, "Diff", "src/A.kt", "/p/src/A.kt", null, SourceSide.AFTER, "", isPatch = true)
+
+        assertFalse(canTargetGit(file, historical))
+        assertTrue(gitTargets(file, emptyList(), listOf(historical)).isEmpty())
+        assertTrue(canTargetGit(file, historical.copy(workingTree = true)))
+    }
+
+    @Test
+    fun availabilityNeedsAWholeFileScopeWithAPath() {
+        val empty = CodeContext(ContextScopeKind.CHANGE, "Topic", null, null, null, SourceSide.CURRENT, "", files = emptyList())
+        assertFalse(canTargetGit(empty, null))
+        val hunk = CodeContext(ContextScopeKind.HUNK, "Hunk", "src/A.kt", "/p/src/A.kt", 1..2, SourceSide.CURRENT, "")
+        assertFalse(canTargetGit(hunk, null))
     }
 }

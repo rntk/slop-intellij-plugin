@@ -2,11 +2,14 @@ package dev.insight.diff.git
 
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
+import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.progress.Task
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.util.io.FileUtil
+import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vcs.FilePath
 import com.intellij.openapi.vcs.VcsException
 import com.intellij.openapi.vcs.changes.VcsDirtyScopeManager
@@ -18,6 +21,7 @@ import dev.insight.context.ContextAction
 import dev.insight.context.ContextKeys
 import dev.insight.context.ContextRequest
 import dev.insight.context.actions.GitTarget
+import dev.insight.context.actions.canTargetGit
 import dev.insight.context.actions.gitTargetList
 import dev.insight.context.actions.gitTargets
 import dev.insight.context.actions.report
@@ -25,11 +29,16 @@ import dev.insight.diff.REVIEW_CONTEXT_FILES
 import git4idea.commands.Git
 import git4idea.commands.GitCommand
 import git4idea.commands.GitLineHandler
+import git4idea.config.GitExecutableManager
+import git4idea.config.GitVersion
 import git4idea.repo.GitRepository
 import git4idea.repo.GitRepositoryManager
 import java.io.File
 
 private const val GIT_GROUP = "Edit"
+
+/** The first Git with `--pathspec-from-file` for `git commit`. */
+private val PATHSPEC_FILE_GIT = GitVersion(2, 25, 0, 0)
 
 private fun ContextRequest.gitTargets(): List<GitTarget> = gitTargets(
     context,
@@ -37,9 +46,10 @@ private fun ContextRequest.gitTargets(): List<GitTarget> = gitTargets(
     data[REVIEW_CONTEXT_FILES] ?: listOfNotNull(data[ContextKeys.REVIEW_FILE]),
 )
 
-/** Cheap: only checks the scope and that the project has a Git repository at all. */
+/** Cheap: checks only the scope and that the project has a Git repository at all; files are resolved when the action runs. */
 private fun ContextRequest.canUseGit(): Boolean =
-    gitTargets().isNotEmpty() && GitRepositoryManager.getInstance(project).repositories.isNotEmpty()
+    canTargetGit(context, data[ContextKeys.REVIEW_FILE] ?: data[REVIEW_CONTEXT_FILES]?.firstOrNull()) &&
+        GitRepositoryManager.getInstance(project).repositories.isNotEmpty()
 
 /** Stages every file of the picked scope, such as all files of a topic or group, with `git add -A`. */
 internal class GitStageContextAction : ContextAction {
@@ -55,10 +65,9 @@ internal class GitStageContextAction : ContextAction {
         if (targets.isEmpty()) return
         val project = request.project
         FileDocumentManager.getInstance().saveAllDocuments()
-        runGit(project, InsightBundle.message("context.action.git.stage.progress", targets.size), targets) { byRepository ->
-            byRepository.forEach { (repository, paths) -> stage(project, repository, paths) }
-            InsightBundle.message("context.action.git.stage.done", targets.size)
-        }
+        runGit(project, InsightBundle.message("context.action.git.stage.progress", targets.size), targets,
+            done = { files, _ -> InsightBundle.message("context.action.git.stage.done", files) },
+        ) { repository, paths -> stage(project, repository, paths) }
     }
 }
 
@@ -83,80 +92,143 @@ internal class GitCommitContextAction : ContextAction {
         )?.trim()
         if (message.isNullOrEmpty()) return
         FileDocumentManager.getInstance().saveAllDocuments()
-        runGit(project, InsightBundle.message("context.action.git.commit.progress", targets.size), targets) { byRepository ->
-            byRepository.forEach { (repository, paths) ->
-                stage(project, repository, paths)
-                commit(project, repository, paths, message)
-            }
-            InsightBundle.message("context.action.git.commit.done", targets.size, byRepository.size)
+        runGit(project, InsightBundle.message("context.action.git.commit.progress", targets.size), targets,
+            done = { files, repositories -> InsightBundle.message("context.action.git.commit.done", files, repositories) },
+        ) { repository, paths ->
+            requirePathspecFile(project)
+            stage(project, repository, paths)
+            commit(project, repository, paths, message)
         }
     }
 }
 
+/** The targets that lie in one [repository]: [files] counts picked files, while [paths] holds both names of a renamed file. */
+private class RepositoryTargets(val repository: GitRepository) {
+    var files = 0
+    val paths = mutableListOf<FilePath>()
+}
+
 /**
- * Runs [work] in the background with [targets] grouped by their Git repository, then refreshes VCS status and reports its result, or
- * the error, to the user. Files outside every repository are left out and counted in the report.
+ * Runs [work] in the background for each Git repository with its share of [targets], then refreshes VCS status and reports the
+ * result. A repository that fails does not stop the others; the report names which succeeded and which failed, so the user knows
+ * what is already staged or committed. [done] describes the files and repositories that succeeded. Files outside every repository
+ * are left out and counted in the report.
  */
-private fun runGit(project: Project, title: String, targets: List<GitTarget>, work: (Map<GitRepository, List<FilePath>>) -> String) {
+private fun runGit(project: Project, title: String, targets: List<GitTarget>, done: (files: Int, repositories: Int) -> String,
+    work: (GitRepository, List<FilePath>) -> Unit) {
     object : Task.Backgroundable(project, title, true) {
         override fun run(indicator: ProgressIndicator) {
-            val (byRepository, outside) = groupByRepository(project, targets)
+            // A relative path is found under the project roots, which needs read access; Git itself runs outside the lock.
+            val resolved = ReadAction.compute<List<List<String>>, RuntimeException> {
+                targets.map { listOfNotNull(absolutePath(project, it), it.previousAbsolutePath) }
+            }
+            val (groups, outside) = groupByRepository(project, resolved)
+            val succeeded = mutableListOf<RepositoryTargets>()
+            val failed = mutableListOf<Pair<RepositoryTargets, String>>()
             try {
-                if (byRepository.isEmpty()) throw VcsException(InsightBundle.message("context.action.git.no.repository"))
-                val done = work(byRepository)
-                report(project, if (outside == 0) done else done + " " + InsightBundle.message("context.action.git.outside", outside))
-            } catch (e: VcsException) {
-                NotificationGroupManager.getInstance().getNotificationGroup("Insight Workbench")
-                    .createNotification(title, e.message.orEmpty(), NotificationType.ERROR)
-                    .notify(project)
+                for (group in groups) {
+                    indicator.checkCanceled()
+                    try {
+                        work(group.repository, group.paths)
+                        succeeded += group
+                    } catch (e: VcsException) {
+                        failed += group to e.message.orEmpty()
+                    }
+                }
             } finally {
-                VcsDirtyScopeManager.getInstance(project).filePathsDirty(byRepository.values.flatten(), null)
-                byRepository.keys.forEach { it.update() }
+                VcsDirtyScopeManager.getInstance(project).filePathsDirty(groups.flatMap { it.paths }, null)
+                groups.forEach { it.repository.update() }
+            }
+            val skipped = if (outside == 0) null else InsightBundle.message("context.action.git.outside", outside)
+            when {
+                groups.isEmpty() -> notifyError(project, title, listOf(InsightBundle.message("context.action.git.no.repository")))
+                failed.isEmpty() -> report(project, listOfNotNull(done(succeeded.sumOf { it.files }, succeeded.size), skipped).joinToString(" "))
+                else -> notifyError(project, title,
+                    succeeded.map { "${it.repository.root.presentableUrl}: ${done(it.files, 1)}" } +
+                        failed.map { (group, error) ->
+                            "${group.repository.root.presentableUrl}: " + InsightBundle.message("context.action.git.failed", group.files, error)
+                        } + listOfNotNull(skipped))
             }
         }
     }.queue()
 }
 
-/** [targets] as file paths under the Git repository that holds each, and how many lie outside every repository. */
-private fun groupByRepository(project: Project, targets: List<GitTarget>): Pair<Map<GitRepository, List<FilePath>>, Int> {
+private fun notifyError(project: Project, title: String, lines: List<String>) {
+    NotificationGroupManager.getInstance().getNotificationGroup("Insight Workbench")
+        .createNotification(title, lines.joinToString("<br>") { StringUtil.escapeXmlEntities(it) }, NotificationType.ERROR)
+        .notify(project)
+}
+
+/** The [resolved] absolute paths of each target under the Git repository that holds it, and how many targets lie outside every repository. */
+private fun groupByRepository(project: Project, resolved: List<List<String>>): Pair<List<RepositoryTargets>, Int> {
     val manager = GitRepositoryManager.getInstance(project)
-    val result = LinkedHashMap<GitRepository, MutableList<FilePath>>()
+    val result = LinkedHashMap<GitRepository, RepositoryTargets>()
     var outside = 0
-    for (target in targets) {
-        val paths = listOfNotNull(absolutePath(project, target), target.previousAbsolutePath)
-            .map { VcsUtil.getFilePath(it, File(it).isDirectory) }
+    for (absolute in resolved) {
+        val paths = absolute.map { VcsUtil.getFilePath(it, File(it).isDirectory) }
         val repository = paths.firstNotNullOfOrNull { manager.getRepositoryForFile(it) }
         if (repository == null) {
             outside++
             continue
         }
-        result.getOrPut(repository) { mutableListOf() } += paths
+        val group = result.getOrPut(repository) { RepositoryTargets(repository) }
+        group.files++
+        group.paths += paths
     }
-    return result to outside
+    return result.values.toList() to outside
 }
 
-/** The host's absolute path of [target], else the path under the project root that holds it, else under the project directory. */
+/** The host's absolute path of [target], else the path under the project root that holds it, else under the project directory. Needs read access. */
 private fun absolutePath(project: Project, target: GitTarget): String? =
     target.absolutePath
         ?: codeScopeRoots(project).firstNotNullOfOrNull { it.findFileByRelativePath(target.path) }?.path
         ?: project.basePath?.let { "$it/${target.path}" }
 
-/** `git add -A` so new, modified, deleted and renamed files are all staged. */
+/** A handler that takes every path literally, so a picked `a[1]` never also matches `a1`. */
+private fun gitHandler(project: Project, repository: GitRepository, command: GitCommand): GitLineHandler =
+    GitLineHandler(project, repository.root, command).apply { addCustomEnvironmentVariable("GIT_LITERAL_PATHSPECS", "1") }
+
+/**
+ * Stages new, modified and deleted files with `git add -A`. A path gone from disk, such as the old name of a rename or a deletion,
+ * is removed from the index with `git rm --cached` instead, which accepts a path already removed there, as after `git mv`.
+ */
 private fun stage(project: Project, repository: GitRepository, paths: List<FilePath>) {
+    val (present, missing) = paths.partition { it.ioFile.exists() }
+    runChunked(project, repository, GitCommand.ADD, listOf("-A"), present)
+    runChunked(project, repository, GitCommand.RM, listOf("--cached", "-r", "--quiet", "--ignore-unmatch"), missing)
+}
+
+/** Runs [command] with [options] on [paths], in as many calls as the command-line length needs; each call is idempotent. */
+private fun runChunked(project: Project, repository: GitRepository, command: GitCommand, options: List<String>, paths: List<FilePath>) {
+    if (paths.isEmpty()) return
     for (chunk in VcsFileUtil.chunkPaths(repository.root, paths)) {
-        val handler = GitLineHandler(project, repository.root, GitCommand.ADD)
-        handler.addParameters("-A")
+        val handler = gitHandler(project, repository, command)
+        handler.addParameters(options)
         handler.endOptions()
         handler.addParameters(chunk)
         Git.getInstance().runCommand(handler).throwOnError()
     }
 }
 
-/** Commits only [paths]: `git commit` with paths takes just those files, leaving other staged changes for later. */
+private fun requirePathspecFile(project: Project) {
+    val version = GitExecutableManager.getInstance().getVersion(project)
+    if (!version.isNull && !version.isLaterOrEqual(PATHSPEC_FILE_GIT)) {
+        throw VcsException(InsightBundle.message("context.action.git.commit.old.git", version.presentation, PATHSPEC_FILE_GIT.presentation))
+    }
+}
+
+/**
+ * Commits only [paths]: `git commit --only` with paths takes just those files, leaving other staged changes for later. The paths go
+ * through a NUL-delimited pathspec file, so any number of them makes one commit without reaching the command-line length limit.
+ */
 private fun commit(project: Project, repository: GitRepository, paths: List<FilePath>, message: String) {
-    val handler = GitLineHandler(project, repository.root, GitCommand.COMMIT)
-    handler.addParameters("--only", "-m", message)
-    handler.endOptions()
-    handler.addParameters(VcsFileUtil.toRelativePaths(repository.root, paths))
-    Git.getInstance().runCommand(handler).throwOnError()
+    val pathspec = FileUtil.createTempFile("insight-commit-paths", ".txt", true)
+    try {
+        pathspec.writeBytes(VcsFileUtil.toRelativePaths(repository.root, paths).joinToString("") { "$it\u0000" }.toByteArray(Charsets.UTF_8))
+        val handler = gitHandler(project, repository, GitCommand.COMMIT)
+        handler.addParameters("--only", "-m", message, "--pathspec-from-file=${pathspec.path}", "--pathspec-file-nul")
+        Git.getInstance().runCommand(handler).throwOnError()
+    } finally {
+        FileUtil.delete(pathspec)
+    }
 }
