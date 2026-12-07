@@ -453,7 +453,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
             // Zooming only moves the camera: the same document, laid out once, keeps its size.
             assertSame(panel, document())
             assertEquals(size, panel.preferredDocumentSize())
-            assertEquals("83%", percentage())
+            assertEquals("21%", percentage())
             // The diff scales with the zoom while the rail keeps a readable width.
             assertEquals(rail.width, panel.railCardOnScreen("1:product > feature")!!.width, 0.5)
             val shownSection = panel.screenOf(java.awt.geom.Point2D.Double(section.maxX, 0.0)).x -
@@ -683,15 +683,15 @@ class NoteCanvasTest : BasePlatformTestCase() {
             assertEquals(under.y, after.y, 0.5)
             button("document-zoom-reset").doClick()
             // A single event is capped, so a flick steps instead of leaping; repeated events still reach the minimum.
-            repeat(12) {
+            repeat(20) {
                 wheel(Point(5, 5), 100)
                 if (it == 0) assertEquals("66%", percentage())
             }
-            assertEquals("25%", percentage())
+            assertEquals("10%", percentage())
             assertFalse(button("document-zoom-out").isEnabled)
             assertTrue(panel.sectionCount > 0)
             button("document-zoom-in").doClick()
-            assertEquals("30%", percentage())
+            assertEquals("12%", percentage())
         } finally {
             canvas.dispose()
         }

@@ -181,6 +181,7 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
 
     fun testZoomedOutTheRailAndMarginKeepTheirWidthWhileTheCodeShrinks() {
         val panel = panel()
+        panel.zoomTo(1.0)
         val span = leafSpan(panel, b)
         val card = panel.cardOnScreen(span).width
         val code = panel.toScreen(panel.codeBounds(0, b.path)!!).width
@@ -265,6 +266,7 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
         val document = panel(width = 360, height = 180)
         host.add(document.withScrollbars())
         layoutZoomContent(host)
+        document.zoomTo(1.0)
         val keys =
             CameraKeys(host).apply {
                 target = document

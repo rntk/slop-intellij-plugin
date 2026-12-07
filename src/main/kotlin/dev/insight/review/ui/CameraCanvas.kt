@@ -77,7 +77,7 @@ internal class CameraMemory {
 internal abstract class CameraCanvas(
     private val memory: CameraMemory = CameraMemory(),
 ) : JComponent() {
-    var camera = memory.camera ?: DocumentCamera(1.0, 0.0, 0.0)
+    var camera = memory.camera ?: DocumentCamera(DeepTopicsZoom.INITIAL, 0.0, 0.0)
         private set
 
     /** Allows instant moves in headless tests; null animates only while the canvas is showing. */
