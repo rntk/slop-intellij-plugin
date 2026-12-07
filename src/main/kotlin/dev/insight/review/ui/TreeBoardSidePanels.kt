@@ -157,8 +157,7 @@ internal class TreeBoardSummaryPanel(
 
     init {
         name = "charts-tree-summary-panel"
-        background = UIUtil.getListBackground()
-        isOpaque = true
+        isOpaque = false
         isVisible = false
         add(header, BorderLayout.NORTH)
         add(scrollPane, BorderLayout.CENTER)
@@ -204,6 +203,25 @@ internal class TreeBoardSummaryPanel(
         kindLabel.addMouseMotionListener(drag)
     }
 
+    override fun paintComponent(graphics: java.awt.Graphics) {
+        val g = graphics.create() as Graphics2D
+        try {
+            g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON)
+            val arc = JBUI.scale(6).toDouble()
+            val shape = RoundRectangle2D.Double(0.0, 0.0, width - 1.0, height - 1.0, arc, arc)
+            g.color = TreeBoardPalette.card
+            g.fill(shape)
+            g.clip(shape)
+            g.color = TreeBoardPalette.cardHeader
+            g.fillRect(0, 0, width, header.y + header.height)
+            g.clip = null
+            g.color = TreeBoardPalette.cardBorder
+            g.draw(shape)
+        } finally {
+            g.dispose()
+        }
+    }
+
     private fun handleWheel(e: MouseWheelEvent) {
         val bar = scrollPane.verticalScrollBar
         val scrollable = bar.isVisible && bar.maximum - bar.visibleAmount > bar.minimum
@@ -219,10 +237,10 @@ internal class TreeBoardSummaryPanel(
     private fun applyScale(scale: Double) {
         currentScale = scale
         kindLabel.font = JBFont.small().scaledBy(scale)
-        border = JBUI.Borders.customLine(JBColor.border(), (1 * scale).roundToInt().coerceAtLeast(1))
+        border = JBUI.Borders.empty((1 * scale).roundToInt().coerceAtLeast(1))
         header.border =
             JBUI.Borders.compound(
-                JBUI.Borders.customLineBottom(JBColor.border()),
+                JBUI.Borders.customLineBottom(TreeBoardPalette.cardBorder),
                 JBUI.Borders.empty((5 * scale).roundToInt(), (10 * scale).roundToInt()),
             )
         contentHost.border = JBUI.Borders.empty((10 * scale).roundToInt())
@@ -439,8 +457,8 @@ internal class TreeBoardRail(
         val lefts = treeRailColumnLefts(startX(), widths, JBUI.scale(COLUMN_GAP), s)
         return placements.mapNotNull { placement ->
             val column = placement.column.takeIf { it in widths.indices } ?: return@mapNotNull null
-            val top = rowScreenY(placement.firstRow).first.roundToInt() + 1
-            val bottom = rowScreenY(placement.lastRow).second.roundToInt() - 1
+            val top = rowScreenY(placement.firstRow).first.roundToInt() + 2
+            val bottom = rowScreenY(placement.lastRow).second.roundToInt() - 2
             placement to Rectangle(lefts[column].roundToInt(), top, (widths[column] * s).roundToInt(), (bottom - top).coerceAtLeast(4))
         }
     }
@@ -509,7 +527,7 @@ internal class TreeBoardRail(
                     hovered ->
                         JBUI.CurrentTheme.List.Hover
                             .background(true)
-                    else -> UIUtil.getListBackground()
+                    else -> TreeBoardPalette.tinted(TreeBoardPalette.card, card.family?.let(DocumentColumnsPanel::accent))
                 }
             g.fill(shape)
 
@@ -560,7 +578,7 @@ internal class TreeBoardRail(
                 g.clip = oldClip
             }
 
-            g.color = if (active) JBUI.CurrentTheme.Focus.focusColor() else JBColor.border()
+            g.color = if (active) JBUI.CurrentTheme.Focus.focusColor() else TreeBoardPalette.cardBorder
             g.stroke = BasicStroke(if (active) 1.5f * s.toFloat() else s.toFloat())
             g.draw(shape)
         }

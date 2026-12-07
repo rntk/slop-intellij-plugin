@@ -124,7 +124,7 @@ class DocumentNavigationTest {
         bodyHeight: Int = 1000,
     ) {
         val panel =
-            object : DocumentColumnsPanel(1.0) {
+            object : DocumentColumnsPanel() {
                 override fun openFile(file: ReviewSource) {}
 
                 override fun isSelected(item: RailItem) = false

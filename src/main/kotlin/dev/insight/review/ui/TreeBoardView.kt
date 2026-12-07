@@ -2542,7 +2542,7 @@ internal class TreeBoardPanel(
                 g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
                 UISettings.setupAntialiasing(g)
 
-                g.color = UIUtil.getListBackground()
+                g.color = TreeBoardPalette.canvas
                 g.fillRect(0, 0, width, height)
 
                 paintGrid(g)
@@ -2849,9 +2849,16 @@ internal class TreeBoardPanel(
                 paintConnections(g)
                 paintRail(g)
                 paintPreviewPointer(g)
+                paintSummaryShadow(g)
             } finally {
                 g.dispose()
             }
+        }
+
+        /** The floating summary card is a child painted after the canvas; its shadow goes beneath it. */
+        private fun paintSummaryShadow(g: Graphics2D) {
+            val panel = summaryPanel?.takeIf { it.isVisible } ?: return
+            TreeBoardPalette.paintShadow(g, panel.bounds, JBUI.scale(6).toDouble(), JBUI.scale(8))
         }
 
         private fun paintRail(g: Graphics2D) {
@@ -3478,7 +3485,7 @@ internal class TreeBoardPanel(
             val stepWorld = rowHeight
             val stepScreen = stepWorld * viewport.zoom
             if (stepScreen < 8.0) return
-            val dotColor = alpha(JBColor.border(), 95)
+            val dotColor = TreeBoardPalette.gridDot
             g.color = dotColor
             val startWX = floor(viewport.screenToWorldX(0.0) / stepWorld) * stepWorld
             val endWX = viewport.screenToWorldX(width.toDouble())
@@ -3551,6 +3558,6 @@ internal class TreeBoardPanel(
         const val METRIC_LEADER_PADDING = 4
         val outgoingColor = JBColor(Color(0x087D76), Color(0x65C9BD))
         val incomingColor = JBColor(Color(0x7050AA), Color(0xBD9BFD))
-        val summaryBgColor = JBColor(Color(0xF6F8FA), Color(0x2B2D30))
+        val summaryBgColor: Color get() = TreeBoardPalette.card
     }
 }
