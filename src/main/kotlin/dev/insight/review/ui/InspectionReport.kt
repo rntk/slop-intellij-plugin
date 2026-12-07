@@ -16,8 +16,8 @@ import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.util.ui.JBUI
+import dev.insight.core.ProjectPaths
 import dev.insight.core.withFractionProgress
-import dev.insight.knowledge.ide.ProjectPaths
 import dev.insight.review.ReviewSource
 import dev.insight.ui.ProjectUiCoroutineScope
 import dev.insight.ui.notifyWorkbench

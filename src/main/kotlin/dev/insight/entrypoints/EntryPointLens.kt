@@ -1,12 +1,12 @@
 package dev.insight.entrypoints
 
+import dev.insight.core.ProjectPaths
 import dev.insight.graph.CallGraph
 import dev.insight.graph.CallGraphNode
 import dev.insight.graph.Emphasis
 import dev.insight.graph.GraphDecorations
 import dev.insight.graph.NodeDecoration
 import dev.insight.graph.SymbolKind
-import dev.insight.knowledge.ide.ProjectPaths
 import java.nio.file.Path
 
 /** Matches discovered source locations, then lifts their start markers into the displayed groups. */

@@ -10,8 +10,8 @@ import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
 import dev.insight.agent.ProjectFiles
 import dev.insight.callgraph.ProgressiveSchematic
+import dev.insight.core.ProjectPaths
 import dev.insight.graph.SymbolKind
-import dev.insight.knowledge.ide.ProjectPaths
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException

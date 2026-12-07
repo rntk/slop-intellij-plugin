@@ -13,7 +13,6 @@ import dev.insight.apilog.ApiLogs
 import dev.insight.codereview.DeepTopicsIndex
 import dev.insight.codereview.extractDeepTopicUnitsFromOutline
 import dev.insight.enrichment.EnrichmentService
-import dev.insight.knowledge.KnowledgeService
 import dev.insight.settings.ChatSettings
 import dev.insight.settings.PreferenceKeys
 import kotlinx.coroutines.CoroutineScope
@@ -32,7 +31,7 @@ import java.nio.file.Path
 class StorageContributorDeletePlatformTest : FileEditorManagerTestCase() {
     private val root: Path get() = Path.of(project.basePath!!)
 
-    fun `test knowledge base is deleted inside the project and read-only outside it`() =
+    fun `test knowledge base is deleted`() =
         runWithEvents {
             val knowledge = Files.createDirectories(InsightPaths.projectLocalDir(root).resolve(InsightPaths.KNOWLEDGE))
             Files.writeString(knowledge.resolve("ledger.jsonl"), "{}")
@@ -42,16 +41,6 @@ class StorageContributorDeletePlatformTest : FileEditorManagerTestCase() {
             assertEquals(1, manager.deleteItems(listOf(item)).deletedCount)
             assertFalse(Files.exists(knowledge))
             assertFalse(Files.exists(InsightPaths.projectLocalDir(root)))
-
-            val outside = Files.createTempDirectory("knowledge-outside")
-            try {
-                Files.writeString(outside.resolve("ledger.jsonl"), "{}")
-                project.service<KnowledgeService>().useDirectory(outside)
-                assertFalse(manager.scan().single { it.id == "current:knowledge-base" }.canDelete)
-            } finally {
-                project.service<KnowledgeService>().useDirectory(null)
-                outside.toFile().deleteRecursively()
-            }
         }
 
     fun `test an unopened API log is deleted`() =

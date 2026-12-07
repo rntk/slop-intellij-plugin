@@ -37,6 +37,7 @@ import dev.insight.chat.ChartChatContext
 import dev.insight.chat.ChatPanel
 import dev.insight.chat.ChatSession
 import dev.insight.context.showElementContext
+import dev.insight.core.ProjectPaths
 import dev.insight.core.describeFailure
 import dev.insight.core.runCatchingReported
 import dev.insight.enrichment.ColorBy
@@ -63,7 +64,6 @@ import dev.insight.graph.SourceSite
 import dev.insight.graph.flowRegionCandidates
 import dev.insight.graph.fuzzyNameSearch
 import dev.insight.graph.stableKey
-import dev.insight.knowledge.ide.ProjectPaths
 import dev.insight.ui.CollapsibleControls
 import dev.insight.ui.PanelCommand
 import dev.insight.ui.childSupervisorScope

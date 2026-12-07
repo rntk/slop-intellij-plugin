@@ -17,8 +17,8 @@ import com.intellij.psi.PsiNamedElement
 import com.intellij.psi.PsiRecursiveElementWalkingVisitor
 import com.intellij.psi.PsiWhiteSpace
 import com.intellij.psi.util.PsiTreeUtil
+import dev.insight.core.ProjectPaths
 import dev.insight.graph.RelationKind
-import dev.insight.knowledge.ide.ProjectPaths
 
 /** Read action only. [unit] of [schematic], as the file is now. */
 internal fun schematicGapSource(

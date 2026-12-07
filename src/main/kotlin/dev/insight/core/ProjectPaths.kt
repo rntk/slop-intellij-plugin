@@ -1,4 +1,4 @@
-package dev.insight.knowledge.ide
+package dev.insight.core
 
 import com.intellij.openapi.application.readAction
 import com.intellij.openapi.project.Project
@@ -164,4 +164,12 @@ internal object ProjectPaths {
                 .toString()
                 .replace('\\', '/')
         }.getOrDefault(path.replace('\\', '/'))
+}
+
+/** A project-relative path with `/` separators and no leading `./` or `/` or trailing `/`; `""` is the project root. */
+private fun normalizeProjectPath(path: String): String {
+    var p = path.trim().replace('\\', '/')
+    while (p.startsWith("./")) p = p.substring(2)
+    p = p.trim('/')
+    return if (p == ".") "" else p
 }

@@ -20,7 +20,7 @@ import com.intellij.ui.content.ContentFactory
 import com.intellij.util.ui.JBUI
 import dev.insight.InsightBundle
 import dev.insight.callgraph.CallGraphService
-import dev.insight.knowledge.ide.ProjectPaths
+import dev.insight.core.ProjectPaths
 import dev.insight.ui.childSupervisorScope
 import dev.insight.ui.labelListCellRenderer
 import kotlinx.coroutines.CancellationException

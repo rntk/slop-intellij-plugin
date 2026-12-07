@@ -20,8 +20,8 @@ import dev.insight.canvas.fileConnectionAnchor
 import dev.insight.canvas.fileConnectionForest
 import dev.insight.canvas.fileConnections
 import dev.insight.canvas.openCanvasSessionFile
+import dev.insight.core.ProjectPaths
 import dev.insight.core.refreshLocalFiles
-import dev.insight.knowledge.ide.ProjectPaths
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 

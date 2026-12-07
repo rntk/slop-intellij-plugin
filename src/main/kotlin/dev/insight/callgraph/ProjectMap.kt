@@ -1,10 +1,10 @@
 package dev.insight.callgraph
 
 import com.google.gson.Gson
+import dev.insight.core.ProjectPaths
 import dev.insight.graph.CallGraph
 import dev.insight.graph.CallGraphNode
 import dev.insight.graph.SymbolKind
-import dev.insight.knowledge.ide.ProjectPaths
 
 /** An entry point on the project map: discovered (with its title and kind) or judged by enrichment. */
 data class MapEntryPoint(

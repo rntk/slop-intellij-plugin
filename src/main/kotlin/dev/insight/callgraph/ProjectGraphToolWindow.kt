@@ -43,6 +43,7 @@ import com.intellij.ui.content.ContentFactory
 import com.intellij.util.ui.JBUI
 import dev.insight.InsightBundle
 import dev.insight.context.showElementContext
+import dev.insight.core.ProjectPaths
 import dev.insight.core.describeFailure
 import dev.insight.core.openInEditor
 import dev.insight.core.runCatchingReported
@@ -66,7 +67,6 @@ import dev.insight.graph.Section
 import dev.insight.graph.SymbolKind
 import dev.insight.graph.hierarchy
 import dev.insight.graph.highlightFile
-import dev.insight.knowledge.ide.ProjectPaths
 import dev.insight.ui.CollapsibleControls
 import dev.insight.ui.PanelCommand
 import kotlinx.coroutines.CancellationException

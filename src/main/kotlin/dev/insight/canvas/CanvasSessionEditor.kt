@@ -32,8 +32,8 @@ import dev.insight.agent.projectContextTools
 import dev.insight.callgraph.CallGraphService
 import dev.insight.callgraph.ProgressiveSchematic
 import dev.insight.chat.LlmChatBackend
+import dev.insight.core.ProjectPaths
 import dev.insight.core.openInEditor
-import dev.insight.knowledge.ide.ProjectPaths
 import dev.insight.llm.CompletionFn
 import dev.insight.settings.ChatSettings
 import dev.insight.settings.configuredChatBudget

@@ -1,4 +1,4 @@
-package dev.insight.knowledge.ide
+package dev.insight.core
 
 import org.junit.Assert.assertEquals
 import org.junit.Test

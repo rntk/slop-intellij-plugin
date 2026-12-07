@@ -27,6 +27,7 @@ import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
+import dev.insight.core.ProjectPaths
 import dev.insight.core.describeFailure
 import dev.insight.core.openInEditor
 import dev.insight.core.runCatchingReported
@@ -35,7 +36,6 @@ import dev.insight.entrypoints.EntryPointService
 import dev.insight.graph.CallDirection
 import dev.insight.graph.CallGraphResult
 import dev.insight.graph.GraphDecorations
-import dev.insight.knowledge.ide.ProjectPaths
 import dev.insight.ui.heading
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job

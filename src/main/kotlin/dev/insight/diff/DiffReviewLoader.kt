@@ -14,7 +14,7 @@ import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
 import dev.insight.agent.ProjectDataPaths
 import dev.insight.callgraph.DiffService
-import dev.insight.knowledge.ide.ProjectPaths
+import dev.insight.core.ProjectPaths
 import dev.insight.review.reviewFingerprint
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive

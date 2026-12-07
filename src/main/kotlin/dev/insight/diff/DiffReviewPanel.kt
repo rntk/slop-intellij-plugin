@@ -48,11 +48,11 @@ import dev.insight.context.ContextPick
 import dev.insight.context.directoryScope
 import dev.insight.context.prepareContextPicker
 import dev.insight.context.reviewDiffPick
+import dev.insight.core.ProjectPaths
 import dev.insight.core.describeFailure
 import dev.insight.core.openInEditor
 import dev.insight.core.runCatchingReported
 import dev.insight.enrichment.EnrichmentService
-import dev.insight.knowledge.ide.ProjectPaths
 import dev.insight.review.ReviewDiskCache
 import dev.insight.review.ReviewPipeline
 import dev.insight.review.ReviewVocabulary

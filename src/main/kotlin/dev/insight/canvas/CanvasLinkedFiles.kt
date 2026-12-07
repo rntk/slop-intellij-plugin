@@ -9,7 +9,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import dev.insight.callgraph.CallGraphService
-import dev.insight.knowledge.ide.ProjectPaths
+import dev.insight.core.ProjectPaths
 import dev.insight.ui.CANVAS_SESSION_NOTIFICATION_GROUP
 import dev.insight.ui.notifyWorkbench
 import kotlinx.coroutines.CancellationException

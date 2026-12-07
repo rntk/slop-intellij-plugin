@@ -106,7 +106,7 @@
         <storageContributor implementation="dev.insight.codereview.DeepTopicsStorageContributor"/>
         <storageContributor implementation="dev.insight.enrichment.EnrichmentStorageContributor"/>
         <storageContributor implementation="dev.insight.canvas.CanvasStorageContributor"/>
-        <storageContributor implementation="dev.insight.knowledge.KnowledgeStorageContributor"/>
+        <storageContributor implementation="dev.insight.storage.KnowledgeStorageContributor"/>
         <storageContributor implementation="dev.insight.callgraph.ChartTourStorageContributor"/>
         <storageContributor implementation="dev.insight.settings.PreferenceStorageContributor"/>
         <storageContributor implementation="dev.insight.apilog.ApiLogStorageContributor"/>

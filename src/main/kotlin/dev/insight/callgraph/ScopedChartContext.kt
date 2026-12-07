@@ -3,10 +3,10 @@ package dev.insight.callgraph
 import com.google.gson.Gson
 import com.intellij.openapi.project.Project
 import dev.insight.core.Hashing
+import dev.insight.core.ProjectPaths
 import dev.insight.core.PsiLines
 import dev.insight.graph.CallGraphResult
 import dev.insight.graph.RelationKind
-import dev.insight.knowledge.ide.ProjectPaths
 
 /** Copy source under a background read action; never retain PSI in a conversation snapshot. */
 internal fun scopedChartContext(

@@ -11,11 +11,11 @@ import dev.insight.agent.ToolChatRunner
 import dev.insight.agent.ToolInputException
 import dev.insight.callgraph.CallGraphAnalyzer
 import dev.insight.callgraph.ProjectGraphAnalyzer
+import dev.insight.core.ProjectPaths
 import dev.insight.core.PsiLines
 import dev.insight.core.refreshLocalFiles
 import dev.insight.graph.RelationKind
 import dev.insight.graph.SymbolKind
-import dev.insight.knowledge.ide.ProjectPaths
 
 /** Immutable source evidence; the canvas never holds PSI or accepts model-authored edges. */
 data class ReviewSymbol(

@@ -15,6 +15,7 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.InsightBundle
 import dev.insight.context.showElementContext
+import dev.insight.core.ProjectPaths
 import dev.insight.core.describeFailure
 import dev.insight.core.runCatchingReported
 import dev.insight.enrichment.ApplicationFlow
@@ -28,7 +29,6 @@ import dev.insight.graph.GraphDecorations
 import dev.insight.graph.NodeDecoration
 import dev.insight.graph.RelationKind
 import dev.insight.graph.Section
-import dev.insight.knowledge.ide.ProjectPaths
 import dev.insight.ui.CollapsibleControls
 import dev.insight.ui.PanelCommand
 import kotlinx.coroutines.CancellationException

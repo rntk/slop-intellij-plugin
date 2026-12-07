@@ -36,10 +36,10 @@ import dev.insight.context.reviewDiffPick
 import dev.insight.context.sourceScopes
 import dev.insight.context.symbolsForCapturedText
 import dev.insight.core.ProjectFileIgnore
+import dev.insight.core.ProjectPaths
 import dev.insight.core.openInTextEditor
 import dev.insight.core.readSynchronously
 import dev.insight.diff.ReviewFile
-import dev.insight.knowledge.ide.ProjectPaths
 import dev.insight.review.PatchSource
 import dev.insight.review.ReportIndexedEntry
 import dev.insight.review.ReportProjectIndex

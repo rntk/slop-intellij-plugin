@@ -22,7 +22,7 @@ import com.intellij.psi.util.PsiModificationTracker
 import com.intellij.util.indexing.FindSymbolParameters
 import com.intellij.util.indexing.IdFilter
 import dev.insight.callgraph.ProjectGraphAnalyzer
-import dev.insight.knowledge.ide.ProjectPaths
+import dev.insight.core.ProjectPaths
 
 /**
  * The project's declarations as the IDE's Go to Class and Go to Symbol find them, so mentions link in every language the IDE

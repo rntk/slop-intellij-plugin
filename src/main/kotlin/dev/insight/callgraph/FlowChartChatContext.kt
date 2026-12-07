@@ -6,6 +6,7 @@ import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
 import dev.insight.agent.ToolInputException
 import dev.insight.chat.ChartReferences
+import dev.insight.core.ProjectPaths
 import dev.insight.enrichment.FlowChartLens
 import dev.insight.enrichment.SymbolFacts
 import dev.insight.enrichment.SymbolFactsExtractor
@@ -17,7 +18,6 @@ import dev.insight.graph.CallGraphResult
 import dev.insight.graph.FlowRegion
 import dev.insight.graph.SourceSite
 import dev.insight.graph.SymbolKind
-import dev.insight.knowledge.ide.ProjectPaths
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 

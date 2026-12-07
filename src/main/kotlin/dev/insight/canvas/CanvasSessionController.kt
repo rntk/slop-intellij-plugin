@@ -20,6 +20,7 @@ import dev.insight.callgraph.ProgressiveSchematic
 import dev.insight.callgraph.Schematic
 import dev.insight.callgraph.StaleSchematicException
 import dev.insight.callgraph.schematicGapSource
+import dev.insight.core.ProjectPaths
 import dev.insight.core.readSynchronously
 import dev.insight.enrichment.liftCalls
 import dev.insight.graph.CallGraph
@@ -28,7 +29,6 @@ import dev.insight.graph.CallGraphResult
 import dev.insight.graph.CallOccurrence
 import dev.insight.graph.RelationKind
 import dev.insight.graph.SymbolKind
-import dev.insight.knowledge.ide.ProjectPaths
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext

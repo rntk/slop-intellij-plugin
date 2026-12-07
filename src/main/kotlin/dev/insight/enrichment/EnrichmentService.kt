@@ -5,13 +5,13 @@ import com.intellij.openapi.components.Service
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.platform.ide.progress.withBackgroundProgress
+import dev.insight.core.ProjectPaths
 import dev.insight.core.withPhaseProgress
 import dev.insight.core.withTextProgress
 import dev.insight.graph.CallGraph
 import dev.insight.graph.CallGraphResult
 import dev.insight.graph.FlowRegionEvidence
 import dev.insight.graph.SymbolKind
-import dev.insight.knowledge.ide.ProjectPaths
 import dev.insight.settings.ChatSettings
 import dev.insight.settings.configuredLlmClient
 import dev.insight.storage.InsightPaths

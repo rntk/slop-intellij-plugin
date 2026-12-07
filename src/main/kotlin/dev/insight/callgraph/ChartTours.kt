@@ -15,6 +15,7 @@ import com.intellij.openapi.components.Storage
 import com.intellij.openapi.components.StoragePathMacros
 import com.intellij.openapi.diagnostic.logger
 import dev.insight.agent.ToolInputException
+import dev.insight.core.ProjectPaths
 import dev.insight.graph.CallGraph
 import dev.insight.graph.CallGraphNode
 import dev.insight.graph.RelationKind
@@ -359,7 +360,7 @@ internal fun tourMarkdown(
 
         fun path(path: String?) =
             path?.let {
-                dev.insight.knowledge.ide.ProjectPaths
+                dev.insight.core.ProjectPaths
                     .relativeToRoots(it, projectRoots)
             }
 

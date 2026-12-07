@@ -7,10 +7,10 @@ import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiWhiteSpace
 import dev.insight.core.Hashing
+import dev.insight.core.ProjectPaths
 import dev.insight.graph.CallGraphResult
 import dev.insight.graph.RelationKind
 import dev.insight.graph.SymbolKind
-import dev.insight.knowledge.ide.ProjectPaths
 
 /** Character and entry limits for the text copied into [SymbolFacts]. */
 data class FactsBudget(
