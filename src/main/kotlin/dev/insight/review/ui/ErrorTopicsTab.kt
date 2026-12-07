@@ -188,12 +188,9 @@ internal class ErrorTopicsTab(
             component.add(
                 topicsCard.card(
                     content,
-                    1.0,
-                    JPanel().apply { isOpaque = false },
                     job?.isActive == true,
                     status,
                     entryMenu = entryMenu(content),
-                    installWheelZoom = {},
                 ),
                 BorderLayout.CENTER,
             )

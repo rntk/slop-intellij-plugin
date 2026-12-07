@@ -560,7 +560,13 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
                 (0 until tab.canvas.tabs.tabCount).map(tab.canvas.tabs::getTitleAt).single { it.startsWith("File") },
             )
             // Worker has no topic yet, so it has a placeholder card on the right rail.
-            assertTrue(descendants(tab.canvas).any { it.name?.startsWith("reached-topic:") == true && it.name.endsWith(":\u0000pending") })
+            assertTrue(
+                descendants(tab.canvas)
+                    .filterIsInstance<dev.insight.review.ui.FileStructurePanel>()
+                    .single()
+                    .railKeys
+                    .any { it.endsWith(":\u0000pending") },
+            )
             tab.update(codeSnapshot(codeFile("other/x.kt", "val x = 1\n")))
             assertTrue((0 until tab.canvas.tabs.tabCount).map(tab.canvas.tabs::getTitleAt).none { it.startsWith("File") })
         } finally {

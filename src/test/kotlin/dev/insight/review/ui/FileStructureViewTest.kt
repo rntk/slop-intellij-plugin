@@ -12,9 +12,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.awt.Component
 import java.awt.Container
-import java.awt.event.MouseEvent
+import java.awt.geom.Point2D
 import javax.swing.JTextArea
 
 class FileStructureViewTest {
@@ -62,29 +61,21 @@ class FileStructureViewTest {
         val opened = mutableListOf<String>()
         for (zoom in listOf(0.5, 1.0, 1.8)) {
             val panel =
-                FileStructurePanel(
-                    card,
-                    structure,
-                    DocumentColumnsPanel.defaultWidth(FileStructurePanel.railDepth(card), zoom),
-                    zoom,
-                    FileStructureActions({ path, _ -> opened += path }, { _, _ -> }),
-                )
-            panel.setSize(panel.preferredSize)
-            layoutTree(panel)
-            val section = panel.components.single { it.name?.startsWith("file:") == true }
-            val source = descendants(panel).filterIsInstance<SourceTextView>().single()
-            val rails = panel.components.filter { it.name?.startsWith("reached-topic:") == true }
+                FileStructurePanel(card, structure, FileStructureActions({ path, _ -> opened += path }, { _, _ -> })).apply {
+                    animated = false
+                    setSize(1800, 900)
+                    zoomTo(zoom)
+                }
+            val section = panel.sectionBounds(0)!!
+            val source = panel.sectionView(0) as SourceTextView
+            val rails = panel.railKeys.map { panel.railCardBounds(it)!! }
             assertEquals(2, rails.size)
             assertTrue(rails.all { it.x >= section.x + section.width && it.y == section.y })
             assertFalse(texts(panel).contains("Coordinates the application."))
             assertFalse(texts(panel).contains("Places an order."))
-            val idleBounds = section.bounds
+            val idleBounds = panel.sectionBounds(0)
 
-            fun hoverLine(line: Int) {
-                val y = (0 until source.height).first { source.lineAt(it) == line }
-                source.dispatchEvent(MouseEvent(source, MouseEvent.MOUSE_MOVED, 0, 0, 5, y, 0, false))
-                layoutTree(panel)
-            }
+            fun hoverLine(line: Int) = movePointer(panel, panel.linePoint(0, line)!!)
             hoverLine(2)
             assertTrue(texts(panel).contains("Places an order."))
             assertFalse(texts(panel).contains("Sends a message."))
@@ -94,24 +85,29 @@ class FileStructureViewTest {
             assertTrue(texts(panel).contains("Sends a message."))
             hoverLine(5)
             assertTrue(texts(panel).containsAll(listOf("Places an order.", "Sends a message.")))
-            assertEquals(idleBounds, section.bounds)
+            assertEquals(idleBounds, panel.sectionBounds(0))
             hoverLine(4)
-            assertFalse(panel.components.any { it.name?.startsWith("card-summary:") == true })
+            assertNull(panel.shownNote())
             assertEquals(emptySet<Int>(), source.highlightedLines)
 
-            val orderCard = rails.single { it.name!!.endsWith("Sales > Orders") }
-            orderCard.dispatchEvent(MouseEvent(orderCard, MouseEvent.MOUSE_ENTERED, 0, 0, 5, 5, 0, false))
-            layoutTree(panel)
+            val orderKey = panel.railKeys.single { it.endsWith("Sales > Orders") }
+            val orderCard = panel.railCardOnScreen(orderKey)!!
+            val onCard = Point2D.Double(orderCard.centerX, orderCard.y + 4)
+            movePointer(panel, onCard)
             assertTrue(texts(panel).contains("Places an order."))
             assertFalse(texts(panel).contains("Sends a message."))
             assertEquals(setOf(2, 5), source.highlightedLines)
-            descendants(panel).filterIsInstance<ActionLink>().single { it.text == orders.path }.doClick()
+            allDescendants(panel).filterIsInstance<ActionLink>().single { it.text == orders.path }.doClick()
             assertEquals(orders.path, opened.last())
-            // Clicks do not leave a summary pinned after the pointer leaves.
-            orderCard.dispatchEvent(MouseEvent(orderCard, MouseEvent.MOUSE_CLICKED, 0, 0, 5, 5, 1, false, MouseEvent.BUTTON1))
-            orderCard.dispatchEvent(MouseEvent(orderCard, MouseEvent.MOUSE_EXITED, 0, 0, -5, -5, 0, false))
-            assertFalse(panel.components.any { it.name?.startsWith("card-summary:") == true })
-            assertFalse(texts(panel).contains("Places an order."))
+            // Leaving the card ends its summary unless a click pinned it; clicking beside the document unpins it.
+            leavePointer(panel)
+            assertNull(panel.shownNote())
+            clickAt(panel, onCard)
+            leavePointer(panel)
+            assertTrue(texts(panel).contains("Places an order."))
+            clickAt(panel, Point2D.Double(panel.width - 2.0, panel.height - 2.0))
+            leavePointer(panel)
+            assertNull(panel.shownNote())
             assertEquals(emptySet<Int>(), source.highlightedLines)
         }
     }
@@ -138,31 +134,22 @@ class FileStructureViewTest {
         val card = FileViewCard(entry, structure, null, ReviewTopics(files), summaries, true)
         assertEquals(1, card.missingTopics)
         assertEquals(1, card.missingSummaries)
-        val panel = FileStructurePanel(card, structure, 1500, 1.0, FileStructureActions({ _, _ -> }, { _, _ -> }))
-        panel.setSize(panel.preferredSize)
-        layoutTree(panel)
-        val source = descendants(panel).filterIsInstance<SourceTextView>().single()
-        val y = (0 until source.height).first { source.lineAt(it) == 1 }
+        val panel =
+            FileStructurePanel(card, structure, FileStructureActions({ _, _ -> }, { _, _ -> })).apply {
+                animated = false
+                setSize(1500, 700)
+            }
+        val source = panel.sectionView(0) as SourceTextView
         assertNull(source.lineAt(0))
         assertNull(source.lineAt(source.height))
-        source.dispatchEvent(MouseEvent(source, MouseEvent.MOUSE_MOVED, 0, 0, 5, y, 0, false))
-        layoutTree(panel)
+        movePointer(panel, panel.linePoint(0, 1)!!)
         assertTrue(texts(panel).containsAll(listOf("Awaiting topic", "No summary yet", "Outside the review scope")))
-        val summary = panel.components.single { it.name?.startsWith("card-summary:") == true }
-        assertTrue(panel.preferredSize.height >= summary.y + summary.height)
-        source.dispatchEvent(MouseEvent(source, MouseEvent.MOUSE_EXITED, 0, 0, -5, -5, 0, false))
-        assertFalse(panel.components.any { it.name?.startsWith("card-summary:") == true })
+        val summary = panel.shownNote()!!
+        assertTrue(summary.name.startsWith("card-summary:"))
+        assertTrue(summary.height >= summary.preferredSize.height)
+        leavePointer(panel)
+        assertNull(panel.shownNote())
     }
 
-    private fun texts(panel: Container) = descendants(panel).filterIsInstance<JTextArea>().map { it.text }
-
-    private fun descendants(component: Container): List<Component> =
-        component.components.flatMap {
-            listOf(it) + if (it is Container) descendants(it) else emptyList()
-        }
-
-    private fun layoutTree(component: Container) {
-        component.doLayout()
-        component.components.filterIsInstance<Container>().forEach(::layoutTree)
-    }
+    private fun texts(panel: Container) = allDescendants(panel).filterIsInstance<JTextArea>().map { it.text }
 }

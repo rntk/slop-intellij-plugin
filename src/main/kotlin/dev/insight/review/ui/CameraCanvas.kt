@@ -629,6 +629,74 @@ internal abstract class CameraCanvas(
 }
 
 /**
+ * Document columns left to right, each [Column.length] document pixels wide and drawn at [Column.scale] screen pixels per
+ * document pixel at a zoom, so side columns can keep a readable width while the rest scales with the camera. Implements
+ * [CameraCanvas.layoutX] and [CameraCanvas.documentX] for such documents.
+ */
+internal class CameraColumns(
+    columns: List<Column>,
+) {
+    class Column(
+        val length: Double,
+        val scale: (Double) -> Double,
+    )
+
+    private val columns = columns.filter { it.length > 0 }
+
+    fun layoutX(
+        x: Double,
+        zoom: Double,
+    ): Double {
+        var document = 0.0
+        var layout = 0.0
+        for ((index, column) in columns.withIndex()) {
+            if (x <= document + column.length || index == columns.lastIndex || (x < 0 && index == 0)) {
+                return layout + (x - document) * column.scale(zoom)
+            }
+            document += column.length
+            layout += column.length * column.scale(zoom)
+        }
+        return x * zoom
+    }
+
+    fun documentX(
+        layout: Double,
+        zoom: Double,
+    ): Double {
+        var document = 0.0
+        var at = 0.0
+        for ((index, column) in columns.withIndex()) {
+            val pixels = column.scale(zoom)
+            if (layout <= at + column.length * pixels || index == columns.lastIndex || (layout < 0 && index == 0)) {
+                return document + (layout - at) / pixels
+            }
+            document += column.length
+            at += column.length * pixels
+        }
+        return layout / zoom
+    }
+
+    companion object {
+        val UNIFORM: (Double) -> Double = { it }
+    }
+}
+
+/**
+ * [canvas] with its scrollbars, as tall as its content ([size], at 100%) up to [maxHeight]; with [keys], the navigation
+ * and zoom keys work while focus is anywhere in it.
+ */
+internal fun cameraReadingArea(
+    canvas: CameraCanvas,
+    size: Dimension,
+    maxHeight: Int,
+    keys: Boolean = true,
+): JComponent =
+    canvas.withScrollbars().apply {
+        preferredSize = Dimension(size.width, minOf(size.height, maxHeight))
+        if (keys) CameraKeys(this).target = canvas
+    }
+
+/**
  * The navigation keys of a camera view, and [extra] keys such as jumping between hits, bound once on [host] for whichever
  * canvas is the current [target]. They work while focus is anywhere in [host] except a text field, and are also registered
  * as IDE shortcuts on [host], since the IDE resolves those before its own editor and tool window shortcuts.
@@ -702,3 +770,16 @@ internal class CameraKeys(
         target = null
     }
 }
+
+/**
+ * What a host keeps for the camera documents it shows across rebuilds: where the camera was, and who takes over each new
+ * document. A host that binds the navigation keys itself, once for its whole view, [ownsKeys].
+ */
+internal class DocumentCameraHost(
+    val memory: CameraMemory,
+    val ownsKeys: Boolean = false,
+    val attach: (CameraCanvas) -> Unit = {},
+)
+
+/** Client property of a card that fills the page it is on, as a camera document does, instead of scrolling with it. */
+internal const val FILLS_VIEWPORT = "insight.fillsViewport"

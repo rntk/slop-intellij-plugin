@@ -41,28 +41,35 @@ internal class FileViewCanvasCard(
 ) {
     private var filePath: String? = null
 
-    /** The canvas also updates this position when zooming around the pointer. */
-    var scroll = 0
+    /** Where the camera is, kept while the same file's analysis, topics or summaries change. */
+    private val camera = CameraMemory()
 
     fun update(content: FileViewCard?) {
         val path = content?.file?.path
-        if (path != filePath) scroll = 0
+        if (path != filePath) camera.clear()
         filePath = path
     }
 
     /**
-     * One file block by block, each beside the topics and summaries of the files its calls end in; zoom, selection and new
+     * One file block by block, each beside the topics and summaries of the files its calls end in; selection and new
      * topics or summaries rebuild only this card, in place.
      */
-    fun card(
-        content: FileViewCard,
-        documentZoom: Double,
-        controls: JComponent,
-        installWheelZoom: (JScrollPane) -> Unit,
-    ): JPanel {
+    fun card(content: FileViewCard): JPanel {
         update(content)
         val structure = content.structure
-        val width = DocumentColumnsPanel.defaultWidth(FileStructurePanel.railDepth(content), documentZoom)
+        val width = DocumentColumnsPanel.defaultWidth(FileStructurePanel.railDepth(content))
+        val panel =
+            structure?.let {
+                FileStructurePanel(
+                    content,
+                    it,
+                    FileStructureActions(openFile = actions.openFileAt, showLines = actions.showFileLines),
+                    vocabulary,
+                    project,
+                    camera,
+                )
+            }
+        val controls = panel?.controls()
         val header =
             JPanel(BorderLayout()).apply {
                 isOpaque = false
@@ -92,7 +99,7 @@ internal class FileViewCanvasCard(
                 add(
                     JPanel(FlowLayout(FlowLayout.LEFT, scaled(4), 0)).apply {
                         isOpaque = false
-                        if (structure != null) add(controls)
+                        controls?.let(::add)
                         if (content.missingTopics > 0) {
                             add(
                                 JButton("Classify").apply {
@@ -126,40 +133,18 @@ internal class FileViewCanvasCard(
                     BorderLayout.WEST,
                 )
             }
-        val inner = width - scaled(2 * PADDING + 4) - scaled(16)
-        val body =
-            JPanel(VerticalLayout(scaled(8))).apply {
-                isOpaque = false
-                border = JBUI.Borders.empty(10, PADDING, 12, PADDING)
-                val status =
-                    when {
-                        content.error != null -> content.error
-                        structure == null -> "Following the calls of ${content.file.path}…"
-                        structure.truncated -> "Some local helper chains reached the analysis limit; neighboring calls may be incomplete."
-                        else -> null
-                    }
-                status?.let {
-                    add(
-                        JLabel(it).apply {
-                            name = "file-view-status"
-                            font = scaledFont(JBFont.small())
-                            foreground =
-                                UIUtil.getContextHelpForeground()
-                        },
-                    )
-                }
-                if (structure != null) {
-                    add(
-                        FileStructurePanel(
-                            content,
-                            structure,
-                            inner,
-                            documentZoom,
-                            FileStructureActions(openFile = actions.openFileAt, showLines = actions.showFileLines),
-                            vocabulary,
-                            project,
-                        ),
-                    )
+        val status =
+            when {
+                content.error != null -> content.error
+                structure == null -> "Following the calls of ${content.file.path}…"
+                structure.truncated -> "Some local helper chains reached the analysis limit; neighboring calls may be incomplete."
+                else -> null
+            }?.let {
+                JLabel(it).apply {
+                    name = "file-view-status"
+                    font = scaledFont(JBFont.small())
+                    foreground = UIUtil.getContextHelpForeground()
+                    border = JBUI.Borders.empty(8, PADDING, 0, PADDING)
                 }
             }
         val card =
@@ -167,25 +152,20 @@ internal class FileViewCanvasCard(
                 background = UIUtil.getListBackground()
                 border = cardBorder()
             }
-        card.add(header, BorderLayout.NORTH)
         card.add(
-            JBScrollPane(body).apply {
-                border = null
+            JPanel(BorderLayout()).apply {
                 isOpaque = false
-                viewport.isOpaque = false
-                // Several neighboring topics may scroll sideways; leave room for that scroll bar.
-                val sideways = if (body.preferredSize.width > width) horizontalScrollBar.preferredSize.height else 0
-                preferredSize = Dimension(width, minOf(body.preferredSize.height + sideways, scaled(MAX_BODY_HEIGHT)))
-                verticalScrollBar.unitIncrement = scaled(16)
-                horizontalScrollBar.unitIncrement = scaled(16)
-                if (structure != null) installWheelZoom(this)
-                // The viewport has no size yet; restore the reading position after layout.
-                val restore = scroll
-                verticalScrollBar.addAdjustmentListener { scroll = it.value }
-                SwingUtilities.invokeLater { verticalScrollBar.value = restore }
+                add(header, BorderLayout.NORTH)
+                status?.let { add(it, BorderLayout.SOUTH) }
             },
-            BorderLayout.CENTER,
+            BorderLayout.NORTH,
         )
+        if (panel != null) {
+            card.putClientProperty(FILLS_VIEWPORT, true)
+            card.add(cameraReadingArea(panel, panel.preferredDocumentSize(), scaled(MAX_BODY_HEIGHT)), BorderLayout.CENTER)
+        } else {
+            card.preferredSize = Dimension(width, card.preferredSize.height)
+        }
         return card
     }
 

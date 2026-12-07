@@ -101,15 +101,14 @@ class ReviewVocabularyTest {
             assertEquals(ChangeTopicsMode.DOCUMENT, canvas.topicsView.mode)
             val panel = descendants(canvas).filterIsInstance<ChangeTopicsPanel>().single()
             assertEquals(listOf("src/auth.kt", "src/wallet.kt", "src/pending.kt"), panel.outline.files.map { it.path })
-            assertEquals(3, descendants(panel).filterIsInstance<SourceTextView>().size)
+            assertEquals(3, (0 until panel.sectionCount).count { panel.sectionView(it) is SourceTextView })
             assertTrue(descendants(canvas).none { it is PatchView || it is ChangeTopicHierarchyPanel })
-            assertTrue(panel.components.any { it.name == "topic:1:storage > auth" })
-            assertTrue(panel.components.any { it.name == "topic:pending" })
-            val previewLabels = setOf("Show source in tab", "Show diff in tab")
-            assertTrue(descendants(panel).filterIsInstance<InplaceButton>().none { it.toolTipText in previewLabels })
-            val link = descendants(canvas).filterIsInstance<ActionLink>().first { it.text == "src/auth.kt" }
-            assertEquals("Open src/auth.kt in the editor", link.toolTipText)
-            link.doClick()
+            assertTrue("1:storage > auth" in panel.railKeys)
+            assertTrue("pending" in panel.railKeys)
+            // Without a source preview, headers offer no show-in-tab link; their title opens the file.
+            val labels = documentLinkLabels(panel)
+            assertTrue(labels.none { it == "Show source in tab" || it == "Show diff in tab" })
+            assertTrue(clickFileLink(panel, "src/auth.kt", "src/auth.kt"))
             assertEquals(listOf("src/auth.kt", "src/auth.kt"), opened)
         } finally {
             canvas.dispose()
@@ -161,6 +160,11 @@ class ReviewVocabularyTest {
                 text: String,
                 cloud: Boolean,
             ) {
+                // The Document shows a summary in its margin note once its file or topic is focused.
+                layoutTree(canvas)
+                descendants(canvas).filterIsInstance<ChangeTopicsPanel>().singleOrNull()?.let { document ->
+                    if (text == "answer purpose") document.focusFile(0) else document.focusItem("0:storage")
+                }
                 val area = descendants(canvas).filterIsInstance<WrappedSummaryText>().first { it.text == text }
                 val answer =
                     javax.swing.text.StyleConstants
@@ -178,18 +182,6 @@ class ReviewVocabularyTest {
                 toggle().doClick()
                 assertTrue(canvas.topicsView.tagsCloud)
                 assertSizes("answer purpose", true)
-                canvas.named("topic:0:storage").dispatchEvent(
-                    MouseEvent(
-                        canvas.named("topic:0:storage"),
-                        MouseEvent.MOUSE_ENTERED,
-                        0,
-                        0,
-                        5,
-                        5,
-                        0,
-                        false,
-                    ),
-                )
                 assertSizes("answer overview", true)
                 selectTopicsMode(descendants(canvas), "Hierarchy")
                 assertTrue(toggle().isSelected)
@@ -280,34 +272,37 @@ class ReviewVocabularyTest {
             canvas.showSummariesMode(ReviewSummariesMode.DOCUMENT)
             layoutTree(canvas)
             assertEquals(files.map { it.path }.toSet(), panel().files.map { it.path }.toSet())
-            assertEquals(3, descendants(panel()).filterIsInstance<SourceTextView>().size)
+            assertEquals(3, (0 until panel().sectionCount).count { panel().sectionView(it) is SourceTextView })
             assertTrue(descendants(canvas).none { it is PatchView })
             for (file in files) {
-                val section = panel().components.single { it.name == "file:${file.path}" } as Container
-                val card = panel().components.single { it.name == "node:file:${file.path}" } as Container
-                val summary = panel().components.single { it.name == "summary:${file.path}" }
+                val document = panel().apply { animated = false }
+                val index = (0 until document.sectionCount).single { document.sectionPath(it) == file.path }
+                val section = document.sectionBounds(index)!!
+                val card = document.railCardBounds("file:${file.path}")!!
                 assertEquals(section.y, card.y)
                 assertEquals(section.height, card.height)
-                assertEquals(section.y, summary.y)
                 assertTrue(card.x >= section.x + section.width)
-                assertTrue(descendants(card).filterIsInstance<JTextComponent>().any { it.text == file.path })
-                assertTrue(descendants(section).filterIsInstance<ActionLink>().any { it.text == file.path })
-                val source = descendants(section).filterIsInstance<SourceTextView>().single()
+                document.focusFile(index)
+                assertEquals("summary:${file.path}", document.shownNote()?.name)
+                assertTrue(linkLabels(document).contains(file.path))
+                val source = document.sectionView(index) as SourceTextView
                 assertEquals(file.lineCount, source.lineCount)
                 if (file == big) assertEquals("val line620 = 620", source.line(619))
             }
             // Level controls keep every file and path card while limiting folder depth.
             (descendants(canvas).single { it.name == "summary-level-selector" } as javax.swing.JComboBox<*>).selectedItem = 1
             layoutTree(canvas)
-            assertEquals(3, descendants(panel()).filterIsInstance<SourceTextView>().size)
-            assertEquals(3, panel().components.count { it.name?.startsWith("node:file:") == true })
-            descendants(panel()).filterIsInstance<ActionLink>().single { it.text == big.path }.doClick()
+            assertEquals(3, (0 until panel().sectionCount).count { panel().sectionView(it) is SourceTextView })
+            assertEquals(3, panel().railKeys.count { it.startsWith("file:") })
+            assertTrue(clickFileLink(panel(), big.path, big.path))
             assertEquals(listOf(bigNode), opened)
 
             val smallNode = tree.nodes.single { it.identity == "file:src/Small.kt" }
             canvas.updateSummaries(SummariesCard(summaries.summarize(mapOf(smallNode.id to "A new small file summary.")), false, false))
-            assertTrue(descendants(panel()).filterIsInstance<JTextComponent>().any { it.text == "A new small file summary." })
-            assertEquals(620, descendants(panel()).filterIsInstance<SourceTextView>().maxOf { it.lineCount })
+            layoutTree(canvas)
+            panel().focusFile((0 until panel().sectionCount).single { panel().sectionPath(it) == "src/Small.kt" })
+            assertTrue(descendants(panel().shownNote()!!).filterIsInstance<JTextComponent>().any { it.text == "A new small file summary." })
+            assertEquals(620, (0 until panel().sectionCount).maxOf { (panel().sectionView(it) as SourceTextView).lineCount })
         } finally {
             canvas.dispose()
         }

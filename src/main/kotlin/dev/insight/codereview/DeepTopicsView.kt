@@ -25,7 +25,7 @@ import dev.insight.review.ReviewedFiles
 import dev.insight.review.SummaryNode
 import dev.insight.review.ui.CameraKeys
 import dev.insight.review.ui.CameraMemory
-import dev.insight.review.ui.DeepDocumentHost
+import dev.insight.review.ui.DocumentCameraHost
 import dev.insight.review.ui.DeepTopicsDocumentPanel
 import dev.insight.review.ui.ReviewTileStat
 import dev.insight.review.ui.SourceCanvasActions
@@ -459,17 +459,14 @@ internal class DeepTopicsView(
             component.add(
                 topicsCard.card(
                     content,
-                    documentZoom = 1.0,
-                    controls = JPanel(),
                     generationRunning = running,
                     status = shownStatus,
                     entryMenu = entryMenu(content),
-                    deepDocument =
-                        DeepDocumentHost(cameraMemory) { panel ->
-                            documentPanel = panel
+                    camera =
+                        DocumentCameraHost(cameraMemory, ownsKeys = true) { panel ->
+                            documentPanel = panel as? DeepTopicsDocumentPanel
                             cameraKeys.target = panel
                         },
-                    installWheelZoom = {},
                 ),
                 BorderLayout.CENTER,
             )

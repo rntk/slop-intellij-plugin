@@ -1,0 +1,1279 @@
+package dev.insight.review.ui
+
+import com.intellij.icons.AllIcons
+import com.intellij.ide.ui.UISettings
+import com.intellij.openapi.fileTypes.FileTypeManager
+import com.intellij.openapi.project.Project
+import com.intellij.ui.JBColor
+import com.intellij.ui.components.panels.VerticalLayout
+import com.intellij.util.ui.JBFont
+import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.UIUtil
+import dev.insight.agent.SourceSide
+import dev.insight.codereview.DeepTopicSource
+import dev.insight.codereview.DeepTopicsZoom
+import dev.insight.diff.ReviewFile
+import dev.insight.review.PatchSource
+import dev.insight.review.ReviewCodeLocation
+import dev.insight.review.ReviewCodeNavigation
+import dev.insight.review.ReviewSource
+import dev.insight.review.ReviewVocabulary
+import dev.insight.review.errors.ErrorHandlingSide
+import dev.insight.review.errors.ErrorSiteSource
+import dev.insight.ui.pixelBorder
+import dev.insight.ui.zoomScaled
+import dev.insight.ui.zoomed
+import java.awt.BasicStroke
+import java.awt.BorderLayout
+import java.awt.Color
+import java.awt.Component
+import java.awt.Container
+import java.awt.Cursor
+import java.awt.Dimension
+import java.awt.Font
+import java.awt.FontMetrics
+import java.awt.Graphics2D
+import java.awt.Point
+import java.awt.Rectangle
+import java.awt.event.ComponentAdapter
+import java.awt.event.ComponentEvent
+import java.awt.event.MouseAdapter
+import java.awt.event.MouseEvent
+import java.awt.geom.Point2D
+import java.awt.geom.Rectangle2D
+import javax.swing.Icon
+import javax.swing.JComponent
+import javax.swing.JLabel
+import javax.swing.JPanel
+import javax.swing.SwingConstants
+import javax.swing.SwingUtilities
+import javax.swing.border.Border
+import javax.swing.border.MatteBorder
+import kotlin.math.roundToInt
+
+/**
+ * A review read as one document: every file's diff or source down the middle, its summary in the left margin and the
+ * hierarchy on the right, broadest level outermost. Each rail card spans its files, and a summary appears in the margin
+ * while its file or card is hovered or was clicked.
+ *
+ * The document is laid out once at 100% and shown through a camera ([CameraCanvas]), as the Deep topics Document view:
+ * zooming, scrolling and focusing only move the camera. Files show whole and scale with the zoom; the rail, the file headers
+ * and the margin note keep a readable size in an overview. The margin note is a live component, so its words can be traced,
+ * its links followed and its text selected.
+ */
+internal abstract class DocumentColumnsPanel(
+    protected val vocabulary: ReviewVocabulary = ReviewVocabulary.DIFF,
+    protected val project: Project? = null,
+    memory: CameraMemory = CameraMemory(),
+) : CameraCanvas(memory) {
+    protected class RailItem(
+        val key: String,
+        val name: String,
+        val title: String,
+        val family: String?,
+        val level: Int,
+        val first: Int,
+        val last: Int,
+        val tooltip: String,
+        val icon: Icon? = null,
+        val placeholder: Boolean = false,
+        /** The card's own summary, shown in the margin beside its files while the card is hovered or selected. */
+        val summary: String? = null,
+        val missingSummary: String = "No summary yet",
+        val summaryLabel: String = "Summary",
+        val levelLabel: String? = null,
+    )
+
+    /** What a context menu or margin note stands for: a file section or a rail card. */
+    protected sealed interface EntryTarget {
+        class OfFile(
+            val file: ReviewSource,
+        ) : EntryTarget
+
+        class OfItem(
+            val item: RailItem,
+        ) : EntryTarget
+    }
+
+    /** One file at 100%: its [bounds] (header band, [body] and an optional [footer]), with the body starting at [bodyTop]. */
+    private class Section(
+        val index: Int,
+        val file: ReviewSource,
+        val body: JComponent,
+        val bounds: Rectangle,
+        val bodyTop: Int,
+        val footer: DocumentLink?,
+    )
+
+    /** A link painted with the document, with [prefix] text before it; [bounds] is the link text in document pixels. */
+    private class DocumentLink(
+        val prefix: String,
+        val label: String,
+        val tooltip: String?,
+        val bounds: Rectangle,
+        val action: () -> Unit,
+    )
+
+    /** A link or control painted in the last frame, in screen pixels; null [action] only explains itself in a tooltip. */
+    private class Hit(
+        val label: String,
+        val area: Rectangle2D,
+        val tooltip: String?,
+        val action: (() -> Unit)?,
+    )
+
+    private class Note(
+        val key: String,
+        val scale: Double,
+        val component: JComponent,
+        val top: Int,
+        val bottom: Int,
+    )
+
+    private val pad = JBUI.scale(PAD)
+    private val gap = JBUI.scale(COLUMN_GAP)
+    private val railGap = JBUI.scale(RAIL_GAP)
+    private val sectionGap = JBUI.scale(SECTION_GAP)
+    private val headerFont = JBFont.label().asBold().forReviewName()
+    private val smallFont = JBFont.small()
+    private val headerHeight = maxOf(getFontMetrics(headerFont).height + JBUI.scale(8), JBUI.scale(24))
+    private val footerHeight = getFontMetrics(smallFont).height + JBUI.scale(8)
+
+    private var sections: List<Section> = emptyList()
+    private var items: List<RailItem> = emptyList()
+    private var depth = 0
+    private var cardWidth = 0
+    private var summaryWidth = 0
+    private var docLeft = 0
+    private var docWidth = 0
+    private var railLeft = 0
+    private var documentSize = Dimension()
+    private var columns = CameraColumns(emptyList())
+    private var summaries: Map<String, String?> = emptyMap()
+    private var missingSummary = ""
+    private var more: DocumentLink? = null
+    private var emptyMessage: String? = null
+
+    private var hoveredRail: RailItem? = null
+    private var hoveredFile: Int? = null
+    private var pinnedRail: RailItem? = null
+    private var pinnedFile: Int? = null
+    private var sourceItem: RailItem? = null
+    private var sourceCards: Set<String> = emptySet()
+    private var hoveredLines: SourceTextView? = null
+    private var activeItem: RailItem? = null
+    private var activeRange: IntRange? = null
+    private var note: Note? = null
+    private val hits = mutableListOf<Hit>()
+    private val headerAreas = mutableListOf<Pair<Rectangle2D, Section>>()
+
+    /** The scale margin notes are built at; [cardFont] and [cardScaled] follow it. */
+    private var noteScale = 1.0
+
+    override val contentSize: Dimension get() = documentSize
+
+    init {
+        name = "document-columns"
+        ReviewCodeNavigation.install(this, project) { point -> locationAt(point) }
+        addMouseListener(
+            object : MouseAdapter() {
+                override fun mousePressed(e: MouseEvent) = menu(e)
+
+                override fun mouseReleased(e: MouseEvent) = menu(e)
+            },
+        )
+        onCameraChange(::placeNote)
+    }
+
+    protected open fun activeChanged(item: RailItem?) {}
+
+    /** Source lines under the pointer stand for [item] and highlight the rail [cards] they reach. */
+    protected fun hoverSource(
+        item: RailItem?,
+        cards: Set<String> = emptySet(),
+    ) {
+        if (sourceItem == item && sourceCards == cards) return
+        sourceItem = item
+        sourceCards = cards
+        applyActive()
+    }
+
+    /** Document geometry at 100%. */
+    protected fun scaled(n: Int) = JBUI.scale(n)
+
+    /** Margin note geometry, at the scale the note is built at. */
+    protected fun cardScaled(n: Int) = zoomScaled(n, noteScale)
+
+    protected fun font(base: Font) = base
+
+    /** Margin note typography, at the scale the note is built at: legible and growing gently on zoom out. */
+    protected fun cardFont(base: Font) = base.zoomed(noteScale)
+
+    protected val help: Color get() = UIUtil.getContextHelpForeground()
+
+    protected abstract fun openFile(file: ReviewSource)
+
+    protected open fun showFileAction(file: ReviewSource): (() -> Unit)? = null
+
+    protected open fun wholeFileAction(file: ReviewSource): (() -> Unit)? = null
+
+    protected open fun directoryDiffAction(item: RailItem): (() -> Unit)? = null
+
+    protected open fun explainFileAction(file: ReviewSource): (() -> Unit)? = null
+
+    protected open fun explainItemAction(item: RailItem): (() -> Unit)? = null
+
+    protected open val explainEnabled: Boolean get() = true
+
+    protected abstract fun isSelected(item: RailItem): Boolean
+
+    protected abstract fun select(item: RailItem)
+
+    protected open fun selectedFiles(): IntRange? = null
+
+    /** Context menu entries for [target], installed on [component] like a summary entry's menu; none by default. */
+    protected open fun installEntryMenu(
+        component: JComponent,
+        target: EntryTarget,
+    ) {}
+
+    /** The rail card a reveal target names; a card's key by default. */
+    protected open fun revealItem(target: String): RailItem? = items.firstOrNull { it.key == target }
+
+    /** Reading views can mark semantic search results beside the source and on the folder rail. */
+    protected open fun resultTrace(): SummaryTrace? = null
+
+    /** The related matches of the last [resultTrace] by identity, so marking every section and card stays linear. */
+    private var resultIndex: Pair<SummaryTrace, Map<String, SummaryMatch>>? = null
+
+    private fun resultMatch(
+        trace: SummaryTrace,
+        identity: String,
+    ): SummaryMatch? {
+        val index =
+            resultIndex?.takeIf { it.first === trace }?.second
+                ?: LinkedHashMap<String, SummaryMatch>().also { map ->
+                    trace.related.forEach { map.putIfAbsent(it.identity, it) }
+                    resultIndex = trace to map
+                }
+        return index[identity]
+    }
+
+    private fun resultColor(identity: String): Color? {
+        val trace = resultTrace() ?: return null
+        if (resultMatch(trace, identity) == null) return null
+        return if (trace.best?.identity == identity) TraceStyle.BEST_MATCH else TraceStyle.RELATED
+    }
+
+    /** "● Best match · 1 level below" and its tooltip, for a search result. */
+    private fun resultBadge(identity: String): Pair<String, String>? {
+        val trace = resultTrace() ?: return null
+        val match = resultMatch(trace, identity) ?: return null
+        val title = if (trace.best?.identity == identity) "● Best match" else "● Related"
+        return "$title · ${levelsBelow(match)}" to matchLabel(match, trace)
+    }
+
+    private fun markResult(
+        component: JComponent,
+        identity: String,
+    ) {
+        val color = resultColor(identity) ?: return
+        component.isOpaque = true
+        component.background = color
+    }
+
+    /** "1 file", "3 files": what a rail card or its summary spans. */
+    protected open fun countLabel(count: Int): String = if (count == 1) "1 file" else "$count files"
+
+    /** A section heading's link text: a source file's full path, or a diff's file name. */
+    protected open fun headerTitle(file: ReviewSource): String = if (file is PatchSource) file.path.substringAfterLast('/') else file.path
+
+    /** The facts after a section heading's link. */
+    protected open fun headerDetails(file: ReviewSource): String =
+        (listOfNotNull(file.path.substringBeforeLast('/', "").takeIf { file is PatchSource && it.isNotEmpty() }) + file.facts)
+            .joinToString(" · ")
+
+    protected open fun headerIcon(file: ReviewSource): Icon? {
+        val name = (file as? DeepTopicSource)?.filePath?.substringAfterLast('/') ?: file.path.substringAfterLast('/')
+        return FileTypeManager.getInstance().getFileTypeByFileName(name).icon ?: AllIcons.FileTypes.Any_type
+    }
+
+    /** What a section shows under its heading; null shows the file's diff or complete source. */
+    protected open fun sectionBody(file: ReviewSource): SourceTextView? = null
+
+    /** Whether hovering or clicking [file]'s section shows a note in the margin. */
+    protected open fun hasFileNote(file: ReviewSource): Boolean = true
+
+    /** The margin beside a section, inside its rule; the file's summary by default. */
+    protected open fun noteBody(
+        file: ReviewSource,
+        summary: String?,
+        missingSummary: String,
+        width: Int,
+    ): JComponent = summaryBody("file:${file.path}", summary, missingSummary, width)
+
+    protected open fun summaryFont(): Font = cardFont(JBFont.label().asPlain())
+
+    protected open fun summaryWordWidth(
+        identity: String,
+        summary: String,
+    ): Int = summary.split(Regex("\\s+")).maxOfOrNull(getFontMetrics(summaryFont())::stringWidth) ?: 0
+
+    /** A file or rail card's summary; reading views attach cached word tracing here. */
+    protected open fun summaryBody(
+        identity: String,
+        summary: String?,
+        missingSummary: String,
+        width: Int,
+    ): JComponent =
+        if (summary != null) {
+            text(summary, width, summaryFont(), null)
+        } else {
+            text(missingSummary, width, cardFont(JBFont.small()).deriveFont(Font.ITALIC), help)
+        }
+
+    /** A rail card's summary in the margin: its title, what it spans, and its text. */
+    protected open fun cardNote(
+        item: RailItem,
+        width: Int,
+    ): JComponent =
+        JPanel(VerticalLayout(cardScaled(4))).apply {
+            background = UIUtil.getListBackground()
+            border = noteBorder()
+            val inner = width - cardScaled(NOTE_INSET) - cardScaled(2)
+            val icon = item.icon
+            val title =
+                text(item.title, inner - if (icon != null) icon.iconWidth + cardScaled(4) else 0, cardFont(JBFont.label().asBold()).forReviewName(), null)
+            add(
+                if (icon == null) {
+                    title
+                } else {
+                    JPanel(BorderLayout(cardScaled(4), 0)).apply {
+                        isOpaque = false
+                        add(JLabel(icon).apply { verticalAlignment = SwingConstants.TOP }, BorderLayout.WEST)
+                        add(title, BorderLayout.CENTER)
+                    }
+                },
+            )
+            add(
+                JLabel("${item.summaryLabel} · ${countLabel(item.last - item.first + 1)}").apply {
+                    font = cardFont(JBFont.small())
+                    foreground = help
+                },
+            )
+            add(summaryBody(item.key, item.summary, item.missingSummary, inner))
+            toolTipText = "Summary of ${item.tooltip} · LLM interpretation"
+            preferredSize = Dimension(width, preferredSize.height)
+        }
+
+    /** A file's summary in the margin. */
+    private fun fileNote(
+        file: ReviewSource,
+        width: Int,
+    ): JComponent =
+        JPanel(BorderLayout()).apply {
+            background = UIUtil.getListBackground()
+            border = noteBorder()
+            toolTipText = "Summary of ${file.path} · LLM interpretation"
+            add(noteBody(file, summaries[file.path], missingSummary, width - cardScaled(NOTE_INSET) - cardScaled(2)), BorderLayout.CENTER)
+            preferredSize = Dimension(width, preferredSize.height)
+        }
+
+    /** A left rule beside the summary. */
+    private fun noteBorder(): Border? =
+        JBUI.Borders.compound(
+            MatteBorder(0, cardScaled(2), 0, 0, JBUI.CurrentTheme.Focus.focusColor()),
+            pixelBorder(cardScaled(2), cardScaled(NOTE_INSET), cardScaled(2), 0),
+        )
+
+    protected fun text(
+        value: String,
+        width: Int,
+        font: Font,
+        color: Color?,
+    ): JComponent =
+        WrappedText(value, width).apply {
+            isEditable = false
+            isOpaque = false
+            lineWrap = true
+            wrapStyleWord = true
+            border = null
+            this.font = font
+            color?.let { foreground = it }
+        }
+
+    // Layout
+
+    /**
+     * Lays out the first [loaded] [files] with the rail cards that start among them; a card reaching past them spans the ones
+     * built. With fewer than all files built, [showMore] receives the next page's count from the link below the last section.
+     */
+    protected fun layoutDocument(
+        files: List<ReviewSource>,
+        summaries: Map<String, String?>,
+        allItems: List<RailItem>,
+        depth: Int,
+        missingSummary: String = "No summary yet",
+        loaded: Int = files.size,
+        showMore: ((Int) -> Unit)? = null,
+    ) = layoutDocumentWithEmpty(files, summaries, allItems, depth, missingSummary, loaded, vocabulary.noFiles, showMore)
+
+    protected fun layoutDocumentWithEmpty(
+        files: List<ReviewSource>,
+        summaries: Map<String, String?>,
+        allItems: List<RailItem>,
+        depth: Int,
+        missingSummary: String = "No summary yet",
+        loaded: Int = files.size,
+        emptyMessage: String = vocabulary.noFiles,
+        showMore: ((Int) -> Unit)? = null,
+    ) {
+        val built = if (showMore == null) files.size else loaded.coerceIn(minOf(files.size, 1), files.size)
+        this.summaries = summaries
+        this.missingSummary = missingSummary
+        this.depth = depth
+        items = if (built == files.size) allItems else allItems.filter { it.first < built }
+        val shown = files.subList(0, built)
+        if (shown.isEmpty()) {
+            this.emptyMessage = emptyMessage
+            documentSize = Dimension(scaled(EMPTY_WIDTH), headerHeight + 2 * pad)
+            contentChanged()
+            applyActive()
+            return
+        }
+        val wordBoundary = Regex("\\s+")
+        val titleMetrics = getFontMetrics(cardFont(JBFont.label().asBold()).forReviewName())
+
+        fun titleWidth(item: RailItem) =
+            (item.title.split(wordBoundary).maxOfOrNull(titleMetrics::stringWidth) ?: 0) +
+                (item.icon?.let { it.iconWidth + scaled(4) } ?: 0)
+        val railInsets = 2 + scaled(RAIL_ACCENT) + scaled(8) + scaled(6)
+        cardWidth = maxOf(scaled(RAIL_CARD_WIDTH), (items.maxOfOrNull(::titleWidth) ?: 0) + railInsets + JBUI.scale(2))
+        val summaryWordWidth =
+            (
+                shown.mapNotNull { file -> summaries[file.path]?.let { summaryWordWidth("file:${file.path}", it) } } +
+                    items.mapNotNull { item -> item.summary?.let { summaryWordWidth(item.key, it) } }
+            ).maxOrNull() ?: 0
+        summaryWidth =
+            maxOf(
+                scaled(SUMMARY_WIDTH),
+                maxOf(summaryWordWidth, items.maxOfOrNull(::titleWidth) ?: 0) + scaled(NOTE_INSET) + scaled(2) + JBUI.scale(2),
+            )
+        val railWidth = if (depth <= 0) 0 else depth * cardWidth + (depth - 1) * railGap
+        val bodies = shown.map { file -> sectionBody(file) ?: defaultBody(file) }
+        docWidth = maxOf(scaled(DOC_WIDTH), (bodies.maxOfOrNull { it.preferredSize.width } ?: 0) + 2).coerceAtMost(scaled(MAX_DOC_WIDTH))
+        docLeft = pad + summaryWidth + gap
+        railLeft = docLeft + docWidth + gap
+        val smallMetrics = getFontMetrics(smallFont)
+        var y = pad
+        sections =
+            shown.mapIndexed { index, file ->
+                val body = bodies[index]
+                body.setSize(docWidth - 2, body.preferredSize.height)
+                (body as? SourceTextView)?.onChange = ::repaint
+                val bodyTop = y + 1 + headerHeight
+                val hidden = (body as? PatchView)?.hiddenLines ?: 0
+                val footer =
+                    if (hidden > 0) {
+                        documentLink("… $hidden more lines", "View full diff", null, bodyTop + body.height, smallMetrics) { openFile(file) }
+                    } else {
+                        null
+                    }
+                val height = 1 + headerHeight + body.height + (if (footer != null) footerHeight else 0) + 1
+                Section(index, file, body, Rectangle(docLeft, y, docWidth, height), bodyTop, footer).also { y += height + sectionGap }
+            }
+        more =
+            if (showMore != null && built < files.size) {
+                val next = minOf(DOCUMENT_PAGE_FILES, files.size - built)
+                documentLink(
+                    "$built of ${countLabel(files.size)} shown",
+                    "Show next ${countLabel(next)}",
+                    "Large documents build ${countLabel(DOCUMENT_PAGE_FILES)} at a time",
+                    y,
+                    smallMetrics,
+                ) { showMore(built + next) }.also { y += footerHeight + sectionGap }
+            } else {
+                null
+            }
+        documentSize = Dimension(railLeft + railWidth + pad, y - sectionGap + pad)
+        val uniform = CameraColumns.UNIFORM
+        columns =
+            CameraColumns(
+                listOf(
+                    CameraColumns.Column(pad.toDouble(), uniform),
+                    CameraColumns.Column(summaryWidth.toDouble()) { z -> cardScale(z) },
+                    CameraColumns.Column((gap + docWidth + gap).toDouble(), uniform),
+                    CameraColumns.Column(railWidth.toDouble()) { z -> railScale(z) },
+                    CameraColumns.Column(pad.toDouble(), uniform),
+                ),
+            )
+        contentChanged()
+        applyActive()
+    }
+
+    private fun documentLink(
+        prefix: String,
+        label: String,
+        tooltip: String?,
+        top: Int,
+        metrics: FontMetrics,
+        action: () -> Unit,
+    ): DocumentLink {
+        val x = docLeft + scaled(8) + metrics.stringWidth(prefix) + scaled(8)
+        return DocumentLink(prefix, label, tooltip, Rectangle(x, top, metrics.stringWidth(label), footerHeight), action)
+    }
+
+    private fun defaultBody(file: ReviewSource): JComponent =
+        when (file) {
+            is PatchSource -> PatchView(file.patch, 0, 1.0).apply { enableNavigation(project, file) }
+            is ErrorSiteSource -> {
+                val side =
+                    if (file.sourceFile is PatchSource) {
+                        if (file.range.side == ErrorHandlingSide.BEFORE) SourceSide.BEFORE else SourceSide.AFTER
+                    } else {
+                        SourceSide.CURRENT
+                    }
+                SourceTextView(file.text, 0, 1.0, firstLine = file.firstLine).apply {
+                    enableNavigation(project, file.file.path, file.fileText ?: file.text, file.absolutePath, side, file.sourceFile as? ReviewFile)
+                }
+            }
+            is DeepTopicSource ->
+                SourceTextView(file.text, 0, 1.0, firstLine = file.firstLine).apply {
+                    enableNavigation(project, file.filePath, file.fileText ?: file.text, file.absolutePath, SourceSide.CURRENT, null)
+                }
+            else -> SourceTextView(file.text, 0, 1.0).apply { enableNavigation(project, file) }
+        }
+
+    // Columns that keep a readable size
+
+    private fun railScale(zoom: Double) = maxOf(zoom, 1.0)
+
+    private fun headerScale(zoom: Double) = maxOf(zoom, HEADER_MIN_SCALE)
+
+    override fun layoutX(
+        x: Double,
+        zoom: Double,
+    ): Double = columns.layoutX(x, zoom)
+
+    override fun documentX(
+        layout: Double,
+        zoom: Double,
+    ): Double = columns.documentX(layout, zoom)
+
+    override fun documentOrigin(zoom: Double): Double = layoutX(docLeft.toDouble(), zoom) - docLeft * zoom
+
+    override fun stickyInset(zoom: Double): Double = headerHeight * headerScale(zoom)
+
+    // Geometry
+
+    /** The last built file of [item]; a card can reach past the files built so far. */
+    private fun shownLast(item: RailItem) = minOf(item.last, sections.size - 1)
+
+    /** [item]'s rail card in document pixels. */
+    private fun cardBounds(item: RailItem): Rectangle {
+        val top = sections[item.first].bounds.y
+        val bottom = sections[shownLast(item)].bounds.let { it.y + it.height }
+        return Rectangle(railLeft + (depth - 1 - item.level) * (cardWidth + railGap), top, cardWidth, bottom - top)
+    }
+
+    private fun cardOnScreen(item: RailItem): Rectangle2D.Double {
+        val card = cardBounds(item)
+        val zoom = camera.zoom
+        return Rectangle2D.Double(screenX(card.x.toDouble()), screenY(card.y.toDouble()), card.width * railScale(zoom), card.height * zoom)
+    }
+
+    /** [item]'s files and card, from the files' left edge to the card's right edge. */
+    private fun itemBounds(item: RailItem): Rectangle {
+        val card = cardBounds(item)
+        return Rectangle(docLeft, card.y, card.x + card.width - docLeft, card.height)
+    }
+
+    /** Built file sections; for tests and hosts. */
+    internal val sectionCount: Int get() = sections.size
+
+    /** The section of file [index] in document pixels. */
+    internal fun sectionBounds(index: Int): Rectangle? = sections.getOrNull(index)?.bounds?.let(::Rectangle)
+
+    /** The diff or source view of file [index], laid out at 100%; for tests. */
+    internal fun sectionView(index: Int): JComponent? = sections.getOrNull(index)?.body
+
+    /** The path of file [index]. */
+    internal fun sectionPath(index: Int): String? = sections.getOrNull(index)?.file?.path
+
+    /** The rail cards' keys top to bottom, outermost level first. */
+    internal val railKeys: List<String> get() = items.map { it.key }
+
+    /** The rail card with [key] in document pixels, or on screen now. */
+    internal fun railCardBounds(key: String): Rectangle? = items.firstOrNull { it.key == key }?.let(::cardBounds)
+
+    internal fun railCardOnScreen(key: String): Rectangle2D.Double? = items.firstOrNull { it.key == key }?.let(::cardOnScreen)
+
+    /** Where [document] (document pixels) is on screen now. */
+    internal fun screenOf(document: Point2D): Point2D.Double = Point2D.Double(screenX(document.x), screenY(document.y))
+
+    /** The document at 100%. */
+    internal fun preferredDocumentSize() = Dimension(documentSize)
+
+    /** The message shown instead of files, if none are. */
+    internal val emptyText: String? get() = emptyMessage.takeIf { sections.isEmpty() }
+
+    /** The margin note shown now, if any. */
+    internal fun shownNote(): JComponent? = note?.component
+
+    /** Labels and screen areas of the links painted in the last frame. */
+    internal fun linkAreas(): List<Pair<String, Rectangle2D>> = hits.filter { it.action != null }.map { it.label to it.area }
+
+    /** Where the middle of [line] of file [index]'s source is on screen now, a little into the text. */
+    internal fun linePoint(
+        index: Int,
+        line: Int,
+    ): Point2D.Double? {
+        val section = sections.getOrNull(index) ?: return null
+        val view = section.body as? SourceTextView ?: return null
+        return screenOf(Point2D.Double(section.bounds.x + view.width / 2.0, section.bodyTop + view.lineTop(line) + view.rowHeight / 2.0))
+    }
+
+    /** Whether file [index] is outlined as part of the active card's range. */
+    internal fun isFileActive(index: Int): Boolean = activeRange?.contains(index) == true
+
+    /** The outlined rail card, if any. */
+    internal val activeKey: String? get() = activeItem?.key
+
+    // Hit testing
+
+    private fun hitAt(screen: Point2D): Hit? = hits.lastOrNull { it.area.contains(screen) }
+
+    private fun itemAt(screen: Point2D): RailItem? =
+        if (headerAreas.any { it.first.contains(screen) }) null else items.lastOrNull { cardOnScreen(it).contains(screen) }
+
+    private fun sectionAt(screen: Point2D): Section? {
+        headerAreas.lastOrNull { it.first.contains(screen) }?.let { return it.second }
+        val point = toDocument(screen)
+        return sections.firstOrNull { it.bounds.contains(point) }
+    }
+
+    /** The body point under [screen] in its view's pixels, with its section. */
+    private fun bodyPoint(screen: Point2D): Pair<Section, Point>? {
+        if (headerAreas.any { it.first.contains(screen) }) return null
+        val point = toDocument(screen)
+        val section = sections.firstOrNull { it.bounds.contains(point) } ?: return null
+        val x = (point.x - section.bounds.x - 1).toInt()
+        val y = (point.y - section.bodyTop).toInt()
+        if (y < 0 || y >= section.body.height || x < 0 || x >= section.body.width) return null
+        return section to Point(x, y)
+    }
+
+    private fun locationAt(screen: Point): ReviewCodeLocation? {
+        val (section, point) = bodyPoint(screen) ?: return null
+        return when (val body = section.body) {
+            is SourceTextView -> body.locator?.invoke(point)
+            is PatchView -> body.locator?.invoke(point)
+            else -> null
+        }
+    }
+
+    /** The entry menu of the rail card [key], or of the file `file:<path>`, as a right click would show it. */
+    internal fun entryMenu(key: String): javax.swing.JPopupMenu? {
+        val target =
+            items.firstOrNull { it.key == key && !it.placeholder }?.let { EntryTarget.OfItem(it) }
+                ?: sections.firstOrNull { "file:${it.file.path}" == key }?.let { EntryTarget.OfFile(it.file) }
+                ?: return null
+        val stub = JPanel()
+        installEntryMenu(stub, target)
+        return stub.componentPopupMenu
+    }
+
+    private fun menu(e: MouseEvent) {
+        if (!e.isPopupTrigger) return
+        // Code shows its own navigation menu.
+        if (project != null && locationAt(e.point) != null) return
+        val target =
+            itemAt(e.point)?.takeUnless { it.placeholder }?.let { EntryTarget.OfItem(it) }
+                ?: sectionAt(e.point)?.let { EntryTarget.OfFile(it.file) }
+                ?: return
+        val stub = JPanel()
+        installEntryMenu(stub, target)
+        val popup = stub.componentPopupMenu ?: return
+        popup.show(this, e.x, e.y)
+        e.consume()
+    }
+
+    override fun hover(
+        document: Point2D.Double?,
+        screen: Point?,
+    ) {
+        if (document == null || screen == null) {
+            // Moving onto the margin note leaves the canvas but keeps what it shows.
+            if (pointerOver(note?.component)) return
+            clearHover()
+            return
+        }
+        val item = itemAt(screen)?.takeUnless { it.placeholder }
+        val section = if (item == null) sectionAt(screen) else null
+        cursor =
+            if (hitAt(screen) != null || item != null) Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) else Cursor.getDefaultCursor()
+        val lines = section?.let { bodyPoint(screen) }?.takeIf { it.first === section }
+        val view = lines?.first?.body as? SourceTextView
+        if (view !== hoveredLines) hoveredLines?.hover(null)
+        hoveredLines = view
+        view?.hover(view.lineAt(lines.second.y))
+        if (item == hoveredRail && section?.index == hoveredFile) return
+        hoveredRail = item
+        hoveredFile = section?.index
+        applyActive()
+    }
+
+    private fun clearHover() {
+        hoveredLines?.hover(null)
+        hoveredLines = null
+        if (hoveredRail == null && hoveredFile == null) return
+        hoveredRail = null
+        hoveredFile = null
+        applyActive()
+    }
+
+    private fun pointerOver(component: Component?): Boolean =
+        component != null &&
+            component.isShowing &&
+            runCatching { ((component as? Container)?.getMousePosition(true) ?: component.mousePosition) != null }.getOrDefault(false)
+
+    override fun click(
+        document: Point2D.Double,
+        screen: Point,
+    ) {
+        hitAt(screen)?.let { hit ->
+            hit.action?.invoke()
+            return
+        }
+        itemAt(screen)?.let { item ->
+            if (item.placeholder) return
+            select(item)
+            pinnedRail = item
+            pinnedFile = null
+            applyActive()
+            focusOn(itemBounds(item), screen)
+            return
+        }
+        val section = sectionAt(screen)
+        pinnedRail = null
+        pinnedFile = section?.index
+        applyActive()
+        if (section == null) return
+        if (headerAreas.any { it.first.contains(screen) }) {
+            focusOn(section.bounds, screen)
+        } else if (camera.zoom < DeepTopicsZoom.FOCUS - ZOOM_EPSILON) {
+            // Zoom into what was clicked, not to the top of a long file.
+            val band = scaled(FOCUS_BAND)
+            val top = (document.y - band / 2.0).toInt().coerceIn(section.bounds.y, maxOf(section.bounds.y, section.bounds.y + section.bounds.height - band))
+            focusOn(Rectangle(section.bounds.x, top, section.bounds.width, minOf(band, section.bounds.height)), screen)
+        }
+    }
+
+    /** Brings file [index] into view at a readable zoom and shows its note. */
+    fun focusFile(index: Int) {
+        val section = sections.getOrNull(index) ?: return
+        pinnedFile = index
+        pinnedRail = null
+        applyActive()
+        focusOn(section.bounds, null)
+    }
+
+    /** Brings the rail card with [key] and its files into view at a readable zoom and shows its note. */
+    fun focusItem(key: String) {
+        val item = items.firstOrNull { it.key == key } ?: return
+        pinnedRail = item
+        pinnedFile = null
+        applyActive()
+        focusOn(itemBounds(item), null)
+    }
+
+    /** Focuses the file (`file:<path>`) or rail card a search [target] names, once the view has a size; false if none. */
+    fun reveal(target: String): Boolean {
+        val index = sections.indexOfFirst { "file:${it.file.path}" == target }
+        val item = if (index < 0) revealItem(target) ?: return false else null
+        whenSized { if (item != null) focusItem(item.key) else focusFile(index) }
+        return true
+    }
+
+    private fun whenSized(action: () -> Unit) {
+        if (width > 0 && height > 0) {
+            action()
+            return
+        }
+        addComponentListener(
+            object : ComponentAdapter() {
+                override fun componentResized(e: ComponentEvent) {
+                    if (width <= 0 || height <= 0) return
+                    removeComponentListener(this)
+                    action()
+                }
+            },
+        )
+    }
+
+    override fun getToolTipText(event: MouseEvent): String? {
+        hitAt(event.point)?.let { return it.tooltip }
+        headerAreas.lastOrNull { it.first.contains(event.point) }?.let { return it.second.file.path }
+        return itemAt(event.point)?.tooltip
+    }
+
+    // State
+
+    /**
+     * The hovered rail card, else the clicked one, the hovered source line's, or the selected one, outlines its card and its
+     * files; the hovered or clicked card, else file, shows its summary in the margin.
+     */
+    private fun applyActive() {
+        val active =
+            hoveredRail ?: pinnedRail ?: sourceItem ?: items.firstOrNull { !it.placeholder && isSelected(it) }
+        activeItem = active
+        activeRange = active?.let { it.first..shownLast(it) } ?: selectedFiles()
+        activeChanged(active)
+        placeNote()
+        repaint()
+    }
+
+    private fun isActive(item: RailItem) = item == activeItem || (hoveredRail == null && item.key in sourceCards)
+
+    private fun noteTarget(): EntryTarget? {
+        (hoveredRail ?: pinnedRail ?: sourceItem)?.takeUnless { it.placeholder }?.let { return EntryTarget.OfItem(it) }
+        val file = (hoveredFile ?: pinnedFile)?.let(sections::getOrNull)?.file ?: return null
+        return if (hasFileNote(file)) EntryTarget.OfFile(file) else null
+    }
+
+    /** Builds the note for what is active at the current scale, and keeps it beside its files and in view. */
+    private fun placeNote() {
+        val target = noteTarget()
+        if (target == null || sections.isEmpty()) {
+            removeNote()
+            return
+        }
+        val scale = (cardScale(camera.zoom) * NOTE_SCALE_STEPS).roundToInt() / NOTE_SCALE_STEPS.toDouble()
+        val key =
+            when (target) {
+                is EntryTarget.OfItem -> "card-summary:${target.item.key}"
+                is EntryTarget.OfFile -> "summary:${target.file.path}"
+            }
+        val shown = note?.takeIf { it.key == key && it.scale == scale } ?: buildNote(target, key, scale)
+        val component = shown.component
+        val left = screenX(pad.toDouble())
+        val width = (screenX((pad + summaryWidth).toDouble()) - left).roundToInt().coerceAtLeast(1)
+        if (component.width != width) {
+            component.setSize(width, Int.MAX_VALUE / 2)
+            component.validate()
+        }
+        val noteHeight = component.preferredSize.height
+        val top = screenY(shown.top.toDouble())
+        val bottom = screenY(shown.bottom.toDouble())
+        // A note sticks to the top of the view while its files continue, then leaves with them.
+        val y = maxOf(top, minOf(0.0, bottom - noteHeight)).roundToInt()
+        component.setBounds(left.roundToInt(), y, width, noteHeight)
+        component.validate()
+        repaint()
+    }
+
+    private fun buildNote(
+        target: EntryTarget,
+        key: String,
+        scale: Double,
+    ): Note {
+        removeNote()
+        val width = (summaryWidth * scale).roundToInt()
+        noteScale = scale
+        val component =
+            try {
+                when (target) {
+                    is EntryTarget.OfItem -> cardNote(target.item, width)
+                    is EntryTarget.OfFile -> fileNote(target.file, width)
+                }
+            } finally {
+                noteScale = 1.0
+            }
+        component.name = key
+        component.isOpaque = true
+        val (identity, range) =
+            when (target) {
+                is EntryTarget.OfItem -> target.item.key to (target.item.first..shownLast(target.item))
+                is EntryTarget.OfFile -> "file:${target.file.path}" to sections.indexOfFirst { it.file === target.file }.let { it..it }
+            }
+        markResult(component, identity)
+        installEntryMenu(component, target)
+        installNoteExit(component)
+        val note = Note(key, scale, component, sections[range.first].bounds.y, sections[range.last].bounds.let { it.y + it.height })
+        this.note = note
+        add(component)
+        return note
+    }
+
+    private fun removeNote() {
+        val shown = note ?: return
+        note = null
+        remove(shown.component)
+        repaint()
+    }
+
+    /** Leaving the note for somewhere outside this view ends the hover that showed it. */
+    private fun installNoteExit(component: Component) {
+        val listener =
+            object : MouseAdapter() {
+                override fun mouseExited(e: MouseEvent) {
+                    SwingUtilities.invokeLater {
+                        if (!pointerOver(note?.component) && !pointerOver(this@DocumentColumnsPanel)) clearHover()
+                    }
+                }
+            }
+
+        fun attach(part: Component) {
+            part.addMouseListener(listener)
+            if (part is Container) part.components.forEach(::attach)
+        }
+        attach(component)
+    }
+
+    // Painting
+
+    override fun paintDocument(
+        g: Graphics2D,
+        visible: Rectangle2D,
+        zoom: Double,
+    ) {
+        hits.clear()
+        headerAreas.clear()
+        UISettings.setupAntialiasing(g)
+        val simplified = (sections.firstOrNull()?.body?.let(::rowHeight) ?: 0) * zoom < JBUI.scale(MIN_READABLE_ROW)
+        for (section in sections) {
+            val bounds = section.bounds
+            if (bounds.y > visible.maxY || bounds.y + bounds.height < visible.y) continue
+            g.color = UIUtil.getListBackground()
+            g.fill(bounds)
+            val body = section.body
+            val code = g.create() as Graphics2D
+            try {
+                code.translate(bounds.x + 1, section.bodyTop)
+                code.clip(Rectangle(0, 0, body.width, body.height))
+                when (body) {
+                    is SourceTextView -> {
+                        body.simplified = simplified
+                        body.paintTo(code)
+                    }
+                    is PatchView -> {
+                        body.simplified = simplified
+                        body.paintTo(code)
+                    }
+                    else -> body.paint(code)
+                }
+            } finally {
+                code.dispose()
+            }
+            section.footer?.let { paintLink(g, it) }
+            val active = section.index in (activeRange ?: IntRange.EMPTY)
+            val stroke = (if (active) 2.0 else 1.0) / zoom
+            g.color = if (active) JBUI.CurrentTheme.Focus.focusColor() else JBColor.border()
+            g.stroke = BasicStroke(stroke.toFloat())
+            g.draw(
+                Rectangle2D.Double(
+                    bounds.x + stroke / 2,
+                    bounds.y + stroke / 2,
+                    bounds.width - stroke,
+                    bounds.height - stroke,
+                ),
+            )
+        }
+        more?.let { paintLink(g, it) }
+    }
+
+    private fun rowHeight(body: JComponent): Int =
+        when (body) {
+            is SourceTextView -> body.rowHeight
+            is PatchView -> body.rowHeight
+            else -> Int.MAX_VALUE / 4
+        }
+
+    private fun paintLink(
+        g: Graphics2D,
+        link: DocumentLink,
+    ) {
+        val metrics = g.getFontMetrics(smallFont)
+        val baseline = link.bounds.y + (link.bounds.height + metrics.ascent - metrics.descent) / 2
+        g.font = smallFont
+        g.color = help
+        g.drawString(link.prefix, docLeft + scaled(8), baseline)
+        g.color = JBUI.CurrentTheme.Link.Foreground.ENABLED
+        g.drawString(link.label, link.bounds.x, baseline)
+        hits += Hit(link.label, toScreen(link.bounds), link.tooltip ?: link.label, link.action)
+    }
+
+    override fun paintScreen(g: Graphics2D) {
+        UISettings.setupAntialiasing(g)
+        emptyText?.let { message ->
+            g.font = JBFont.label()
+            g.color = help
+            g.drawString(message, pad, pad + g.fontMetrics.ascent)
+            return
+        }
+        val zoom = camera.zoom
+        for (item in items) {
+            val bounds = cardOnScreen(item)
+            if (bounds.y > height || bounds.maxY < 0 || bounds.x > width || bounds.maxX < 0) continue
+            paintCard(g, item, bounds, zoom)
+        }
+        for (section in sections) paintHeader(g, section, zoom)
+    }
+
+    /** A line of a rail card: text in a font and color, with an icon before it, or a row of links. */
+    private class CardLine(
+        val text: String,
+        val font: Font,
+        val color: Color,
+        val icon: Icon? = null,
+        val links: List<Hit> = emptyList(),
+        val tooltip: String? = null,
+        val title: Boolean = false,
+    )
+
+    private fun paintCard(
+        g: Graphics2D,
+        item: RailItem,
+        bounds: Rectangle2D.Double,
+        zoom: Double,
+    ) {
+        val r = Rectangle(bounds.x.roundToInt(), bounds.y.roundToInt(), bounds.width.roundToInt(), bounds.height.roundToInt().coerceAtLeast(1))
+        g.color =
+            resultColor(item.key)
+                ?: if (!item.placeholder && isSelected(item)) UIUtil.getListSelectionBackground(false) else UIUtil.getListBackground()
+        g.fill(r)
+        val scale = railScale(zoom)
+        val accent = (JBUI.scale(RAIL_ACCENT) * scale).roundToInt().coerceAtLeast(1)
+        g.color = item.family?.let(::accent) ?: JBColor.border()
+        g.fillRect(r.x, r.y, accent, r.height)
+        g.color = if (isActive(item)) JBUI.CurrentTheme.Focus.focusColor() else JBColor.border()
+        g.drawRect(r.x, r.y, r.width - 1, r.height - 1)
+        val textScale = cardScale(zoom)
+        val inset = (JBUI.scale(6) * scale).roundToInt()
+        val left = r.x + accent + (JBUI.scale(8) * scale).roundToInt()
+        val right = r.x + r.width - inset
+        val titleFont =
+            (if (item.placeholder) JBFont.label().deriveFont(Font.ITALIC) else JBFont.label().asBold())
+                .forReviewName()
+                .let { it.deriveFont((it.size2D * textScale).toFloat()) }
+        val small = smallFont.deriveFont((smallFont.size2D * textScale).toFloat())
+        val lines = mutableListOf<CardLine>()
+        val icon = item.icon
+        val titleLeft = left + if (icon != null) icon.iconWidth + (JBUI.scale(4) * scale).roundToInt() else 0
+        wrap(item.title, g.getFontMetrics(titleFont), right - titleLeft).forEachIndexed { index, line ->
+            lines += CardLine(line, titleFont, if (item.placeholder) help else UIUtil.getLabelForeground(), icon.takeIf { index == 0 }, title = true)
+        }
+        lines += CardLine(listOfNotNull(countLabel(item.last - item.first + 1), item.levelLabel).joinToString(" · "), small, help)
+        resultBadge(item.key)?.let { (badge, tooltip) -> lines += CardLine(badge, small, TraceStyle.MATCH_TEXT, tooltip = tooltip) }
+        val links =
+            listOfNotNull(
+                directoryDiffAction(item)?.let { Hit("View diff", Rectangle2D.Double(), "View the diff of these files", it) },
+                explainItemAction(item)?.let { Hit("Explain", Rectangle2D.Double(), explainTooltip(), it.takeIf { explainEnabled }) },
+            )
+        if (links.isNotEmpty() && !item.placeholder) lines += CardLine("", small, help, links = links)
+        val heights = lines.map { g.getFontMetrics(it.font).height }
+        val bottom = r.y + r.height - inset
+        val block = heights.sum()
+        // The heading sticks to the top of the view while its card is in view.
+        var y = (r.y + inset).coerceAtLeast(0).coerceAtMost(maxOf(r.y + inset, bottom - block))
+        val clip = g.clip
+        g.clipRect(r.x + 1, r.y + 1, r.width - 2, r.height - 2)
+        for ((index, line) in lines.withIndex()) {
+            val lineHeight = heights[index]
+            if (y + lineHeight > bottom) break
+            val metrics = g.getFontMetrics(line.font)
+            val baseline = y + metrics.ascent
+            line.icon?.paintIcon(this, g, left, y + (lineHeight - line.icon.iconHeight) / 2)
+            g.font = line.font
+            if (line.links.isEmpty()) {
+                g.color = line.color
+                g.drawString(line.text, if (line.title) titleLeft else left, baseline)
+                if (line.tooltip != null) {
+                    hits += Hit(line.text, Rectangle2D.Double(left.toDouble(), y.toDouble(), metrics.stringWidth(line.text).toDouble(), lineHeight.toDouble()), line.tooltip, null)
+                }
+            } else {
+                var x = left
+                for (link in line.links) {
+                    val linkWidth = metrics.stringWidth(link.label)
+                    g.color = if (link.action != null) JBUI.CurrentTheme.Link.Foreground.ENABLED else help
+                    g.drawString(link.label, x, baseline)
+                    hits += Hit(link.label, Rectangle2D.Double(x.toDouble(), y.toDouble(), linkWidth.toDouble(), lineHeight.toDouble()), link.tooltip, link.action)
+                    x += linkWidth + (JBUI.scale(8) * scale).roundToInt()
+                }
+            }
+            y += lineHeight
+        }
+        g.clip = clip
+    }
+
+    private fun explainTooltip() =
+        if (explainEnabled) "Ask the chat what this does, how it works and why (/explain)" else "Available when the chat is idle"
+
+    /** [text] broken at spaces into lines no wider than [width]; a word longer than that keeps its own line. */
+    private fun wrap(
+        text: String,
+        metrics: FontMetrics,
+        width: Int,
+    ): List<String> {
+        val lines = mutableListOf<String>()
+        var line = ""
+        for (word in text.split(' ').filter { it.isNotEmpty() }) {
+            val candidate = if (line.isEmpty()) word else "$line $word"
+            if (line.isNotEmpty() && metrics.stringWidth(candidate) > width) {
+                lines += line
+                line = word
+            } else {
+                line = candidate
+            }
+        }
+        if (line.isNotEmpty() || lines.isEmpty()) lines += line
+        return lines
+    }
+
+    private fun paintHeader(
+        g: Graphics2D,
+        section: Section,
+        zoom: Double,
+    ) {
+        val bounds = toScreen(section.bounds)
+        if (bounds.y > height || bounds.maxY < 0) return
+        // A header never covers more than its own section.
+        val scale = minOf(headerScale(zoom), bounds.height / headerHeight)
+        val headerPixels = headerHeight * scale
+        if (headerPixels < JBUI.scale(MIN_HEADER)) return
+        val top = bounds.y.coerceAtLeast(0.0).coerceAtMost(bounds.maxY - headerPixels)
+        val area = Rectangle2D.Double(bounds.x, top, bounds.width, headerPixels)
+        headerAreas += area to section
+        val file = section.file
+        val clip = g.clip
+        g.clip(area)
+        g.color = resultColor("file:${file.path}") ?: UIUtil.getPanelBackground()
+        g.fill(area)
+        g.color = JBColor.border()
+        g.draw(Rectangle2D.Double(area.x, area.y, area.width - 1, area.height - 1))
+        val inset = JBUI.scale(8) * scale
+        val centerY = area.y + area.height / 2
+        val small = smallFont.deriveFont((smallFont.size2D * scale).toFloat())
+        val smallMetrics = g.getFontMetrics(small)
+        val baseline = (centerY + (smallMetrics.ascent - smallMetrics.descent) / 2.0).toFloat()
+        // Actions sit at the right edge, the path fills the rest.
+        var right = area.maxX - inset
+        g.font = small
+
+        fun action(
+            label: String,
+            tooltip: String,
+            enabled: Boolean,
+            run: () -> Unit,
+        ) {
+            val textWidth = smallMetrics.stringWidth(label)
+            val x = right - textWidth
+            g.color = if (enabled) JBUI.CurrentTheme.Link.Foreground.ENABLED else help
+            g.drawString(label, x.toFloat(), baseline)
+            hits += Hit(label, Rectangle2D.Double(x, area.y, textWidth.toDouble(), area.height), tooltip, run.takeIf { enabled })
+            right = x - inset
+        }
+        val show = showFileAction(file)
+        val showLabel = vocabulary.showOnCanvas
+        if (show != null && showLabel != null) {
+            val icon = vocabulary.showOnCanvasIcon
+            val x = right - icon.iconWidth
+            icon.paintIcon(this, g, x.roundToInt(), (centerY - icon.iconHeight / 2.0).roundToInt())
+            hits += Hit(showLabel, Rectangle2D.Double(x, area.y, icon.iconWidth.toDouble(), area.height), showLabel, show)
+            right = x - inset
+        }
+        explainFileAction(file)?.let { action("Explain", explainTooltip(), explainEnabled, it) }
+        wholeFileAction(file)?.let { action("Open file", "Open the whole file", true, it) }
+        resultBadge("file:${file.path}")?.let { (badge, tooltip) ->
+            val textWidth = smallMetrics.stringWidth(badge)
+            val x = right - textWidth
+            g.color = TraceStyle.MATCH_TEXT
+            g.drawString(badge, x.toFloat(), baseline)
+            hits += Hit(badge, Rectangle2D.Double(x, area.y, textWidth.toDouble(), area.height), tooltip, null)
+            right = x - inset
+        }
+        g.clip(Rectangle2D.Double(area.x, area.y, (right - area.x).coerceAtLeast(0.0), area.height))
+        var x = area.x + inset
+        headerIcon(file)?.let { icon ->
+            icon.paintIcon(this, g, x.roundToInt(), (centerY - icon.iconHeight / 2.0).roundToInt())
+            x += icon.iconWidth + JBUI.scale(6) * scale
+        }
+        val titleFont = headerFont.deriveFont((headerFont.size2D * scale).toFloat())
+        val titleMetrics = g.getFontMetrics(titleFont)
+        val title = headerTitle(file)
+        val titleBaseline = (centerY + (titleMetrics.ascent - titleMetrics.descent) / 2.0).toFloat()
+        g.font = titleFont
+        g.color = JBUI.CurrentTheme.Link.Foreground.ENABLED
+        g.drawString(title, x.toFloat(), titleBaseline)
+        val titleWidth = titleMetrics.stringWidth(title).toDouble()
+        hits +=
+            Hit(
+                title,
+                Rectangle2D.Double(x, area.y, titleWidth, area.height).createIntersection(area),
+                vocabulary.openTooltip(file.path),
+            ) { openFile(file) }
+        x += titleWidth + JBUI.scale(6) * scale
+        g.font = small
+        g.color = help
+        g.drawString(headerDetails(file), x.toFloat(), baseline)
+        g.clip = clip
+    }
+
+    companion object {
+        const val SUMMARY_WIDTH = 418
+        const val MIN_DOC_WIDTH = 360
+        const val DOC_WIDTH = 1240
+        const val COLUMN_GAP = 16
+        const val SECTION_GAP = 12
+        const val RAIL_CARD_WIDTH = 240
+        const val RAIL_GAP = 6
+        const val RAIL_ACCENT = 4
+        const val NOTE_INSET = 10
+        private const val PAD = 12
+        private const val EMPTY_WIDTH = 320
+
+        /** Files wider than this many pixels are cut at the right edge rather than widening the whole document. */
+        private const val MAX_DOC_WIDTH = 4000
+
+        /** Clicking zoomed-out code zooms in on this many pixels around the click. */
+        private const val FOCUS_BAND = 160
+
+        /** Headers shrink with the document only down to this scale, so they stay readable in an overview. */
+        private const val HEADER_MIN_SCALE = 0.85
+
+        /** Headers smaller than this many pixels are left out. */
+        private const val MIN_HEADER = 8
+
+        /** Below this many screen pixels per line, code is drawn as bars instead of unreadable text. */
+        private const val MIN_READABLE_ROW = 6
+
+        /** Notes are rebuilt when their scale changes by this fraction (1 / steps) or more. */
+        private const val NOTE_SCALE_STEPS = 20
+        private const val ZOOM_EPSILON = 1e-6
+
+        /** Card geometry and typography must grow together, including during zoom out. */
+        internal fun cardScale(zoom: Double) = maxOf(zoom, 1.25 - 0.25 * zoom)
+
+        /** The width of a document at 100% with [depth] rail levels, for hosts sizing a card around it. */
+        fun defaultWidth(depth: Int): Int {
+            val levels = maxOf(depth, 1)
+            return JBUI.scale(SUMMARY_WIDTH + DOC_WIDTH + 2 * COLUMN_GAP + 2 * PAD) +
+                levels * JBUI.scale(RAIL_CARD_WIDTH) + (levels - 1) * JBUI.scale(RAIL_GAP)
+        }
+
+        /** One hue per top-level branch, so a subsystem reads as one family down the rail. */
+        private val ACCENTS =
+            listOf(
+                JBColor(0x4C7DD9, 0x5F8FE6),
+                JBColor(0x2E9E6B, 0x4DB383),
+                JBColor(0xD9822B, 0xE09A50),
+                JBColor(0xB04FC2, 0xC27AD1),
+                JBColor(0xD04A5A, 0xDB6B78),
+                JBColor(0x1F9AA8, 0x45B4C0),
+                JBColor(0x8A7A2E, 0xB0A050),
+                JBColor(0x6A62D4, 0x8A84E0),
+            )
+
+        internal fun accent(topLevel: String): Color = ACCENTS[Math.floorMod(topLevel.lowercase().hashCode(), ACCENTS.size)]
+    }
+}

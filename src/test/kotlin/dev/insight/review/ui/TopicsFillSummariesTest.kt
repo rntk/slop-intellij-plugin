@@ -13,7 +13,6 @@ import dev.insight.review.summarize
 import java.awt.Component
 import java.awt.Container
 import javax.swing.JButton
-import javax.swing.JPanel
 
 /** Builds real document views, which read the editor color scheme, so it needs the IDE application. */
 class TopicsFillSummariesTest : BasePlatformTestCase() {
@@ -59,7 +58,7 @@ class TopicsFillSummariesTest : BasePlatformTestCase() {
             running: Boolean = false,
         ): JButton {
             card.update(content)
-            val panel = card.card(content, 1.0, JPanel(), running, null, null) {}
+            val panel = card.card(content, running, null, null)
             return descendants(panel).filterIsInstance<JButton>().single { it.text == "Fill summaries" }
         }
         try {

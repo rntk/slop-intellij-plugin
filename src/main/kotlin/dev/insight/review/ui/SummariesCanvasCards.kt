@@ -62,9 +62,6 @@ internal data class SummariesCanvasActions(
     val focus: (CanvasTabKey) -> Unit,
     val restyleReview: (CanvasTabKey) -> Unit,
     val refreshTopics: () -> Unit,
-    val documentZoom: () -> Double,
-    val zoomControls: (CanvasTabKey) -> JComponent,
-    val installWheelZoom: (CanvasTabKey, JScrollPane) -> Unit,
     val requestInstructions: (SummaryNode, Boolean, ResummaryDestination) -> String?,
     val reviewDestinations: () -> Map<dev.insight.context.ReviewDestination, () -> Unit> = { emptyMap() },
 )
@@ -85,7 +82,6 @@ internal class SummariesCanvasCards(
     private var summaries: SummariesCard? = null
     private val currentCards = mutableMapOf<CanvasTabKey, JPanel>()
     private val zoom = 1.0
-    private val documentZoom get() = actions.documentZoom()
     private val summaryGenerationRunning get() = summarySession.running
     private val open get() = actions.open
     private val openSummaryNode get() = actions.openNode
@@ -103,6 +99,9 @@ internal class SummariesCanvasCards(
     ) {
         val review = SummaryReviewSession(reviewed)
         var scroll = 0
+
+        /** Where the Document camera is, kept across rebuilds of this tab. */
+        val camera = CameraMemory()
 
         /** The sideways reading position of the split view's one-line summaries. */
         var scrollX = 0
@@ -213,12 +212,14 @@ internal class SummariesCanvasCards(
         val splitMode = summariesView.mode == ReviewSummariesMode.SPLIT
         val diffMode = summariesView.mode == ReviewSummariesMode.DIFF
         if (explorer) summariesView.updateExplorer(content.summaries)
-        val viewZoom = if (document) documentZoom else zoom
+        val viewZoom = zoom
+        // The Document brings its own zoom controls once it exists.
+        val zoomSlot = JPanel(BorderLayout()).apply { isOpaque = false }
         val branchLevels = ChangeSummariesViewState.branchLevels(tree)
         val width =
             when {
                 hierarchy -> cardWidth(HierarchyColumnsPanel.defaultWidth(branchLevels))
-                document -> DocumentColumnsPanel.defaultWidth(ChangeSummaryDocumentPanel.railDepth(tree, summariesView), viewZoom)
+                document -> DocumentColumnsPanel.defaultWidth(ChangeSummaryDocumentPanel.railDepth(tree, summariesView))
                 else -> cardWidth(SUMMARIES_WIDTH)
             }
         val compactControls = document || hierarchy
@@ -244,7 +245,7 @@ internal class SummariesCanvasCards(
                 )
                 val summaries = content.summaries
                 val toggles = mutableListOf<JComponent>()
-                if (document) toggles += actions.zoomControls(key)
+                if (document) toggles += zoomSlot
                 if (hierarchy) {
                     toggles +=
                         PillCheckBox(
@@ -528,6 +529,21 @@ internal class SummariesCanvasCards(
                 }
             }
         }
+        if (document && linkTree == null && split == null) {
+            val panel = ChangeSummaryDocumentPanel(content, summariesView, panelActions, vocabulary, project, tab.camera)
+            zoomSlot.add(panel.controls())
+            // A jump to a traced summary focuses it once the document has a size.
+            summariesView.reveal?.let { target ->
+                summariesView.reveal = null
+                panel.reveal(target)
+            }
+            card.putClientProperty(FILLS_VIEWPORT, true)
+            card.add(
+                cameraReadingArea(panel, panel.preferredDocumentSize(), scaled(MAX_TOPICS_HEIGHT)),
+                BorderLayout.CENTER,
+            )
+            return card
+        }
         val body =
             if (linkTree != null) {
                 linkTree
@@ -540,16 +556,6 @@ internal class SummariesCanvasCards(
                     add(
                         when {
                             hierarchy -> ChangeSummaryHierarchyPanel(content, summariesView, inner, viewZoom, panelActions, vocabulary)
-                            document ->
-                                ChangeSummaryDocumentPanel(
-                                    content,
-                                    summariesView,
-                                    inner,
-                                    viewZoom,
-                                    panelActions,
-                                    vocabulary,
-                                    project,
-                                )
                             else ->
                                 ChangeSummariesPanel(
                                     content,
@@ -608,7 +614,6 @@ internal class SummariesCanvasCards(
                 preferredSize = Dimension(width, minOf(body.preferredSize.height + sideways, maxBody))
                 verticalScrollBar.unitIncrement = scaled(16)
                 horizontalScrollBar.unitIncrement = scaled(16)
-                if (document) actions.installWheelZoom(key, this)
                 // The viewport has no size yet; restore the reading position after layout.
                 val restore = tab.scroll
                 verticalScrollBar.addAdjustmentListener { if (currentCards[key] === card) tab.scroll = it.value }

@@ -47,6 +47,24 @@ class SummaryReviewViewTest : BasePlatformTestCase() {
             ReviewFile(it, "/repo/$it", null, "modified", "patch", "1")
         }
 
+    /** Paths of the files the Document panels in [root] show. */
+    private fun documentPaths(root: Container): Set<String> =
+        descendants(root)
+            .filterIsInstance<dev.insight.review.ui.DocumentColumnsPanel>()
+            .flatMap { panel -> (0 until panel.sectionCount).mapNotNull(panel::sectionPath) }
+            .toSet()
+
+    /** Shows the margin note of [path] in the Document panels of [root] that have it, unless it already shows. */
+    private fun focusDocumentFile(
+        root: Container,
+        path: String,
+    ) {
+        for (panel in descendants(root).filterIsInstance<dev.insight.review.ui.DocumentColumnsPanel>()) {
+            if (panel.shownNote()?.name == "summary:$path") continue
+            (0 until panel.sectionCount).firstOrNull { panel.sectionPath(it) == path }?.let(panel::focusFile)
+        }
+    }
+
     private fun descendants(root: Container): List<Component> =
         root.components.flatMap {
             listOf(it) + ((it as? Container)?.let(::descendants) ?: emptyList())
@@ -74,7 +92,10 @@ class SummaryReviewViewTest : BasePlatformTestCase() {
             try {
                 canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true)))
 
-                fun control() = descendants(canvas).filterIsInstance<JCheckBox>().single { it.name == "reviewed:${node.identity}" }
+                fun control(): JCheckBox {
+                    if (mode == ReviewSummariesMode.DOCUMENT) focusDocumentFile(canvas, node.path)
+                    return descendants(canvas).filterIsInstance<JCheckBox>().single { it.name == "reviewed:${node.identity}" }
+                }
 
                 fun area() = descendants(canvas).filterIsInstance<WrappedSummaryText>().single { it.text == texts[node.id] }
                 assertFalse(control().isSelected)
@@ -141,7 +162,11 @@ class SummaryReviewViewTest : BasePlatformTestCase() {
             val actions = ChangeTopicActions({}, {}, review = review)
             val panel =
                 if (mode == ChangeTopicsMode.DOCUMENT) {
-                    ChangeTopicsPanel(card, state, 1800, 1.0, actions)
+                    // The Document shows a file's summary in its margin note once the file is focused.
+                    ChangeTopicsPanel(card, state, actions).apply {
+                        setSize(1800, 900)
+                        focusFile((0 until sectionCount).first { sectionPath(it) == files[0].path })
+                    }
                 } else {
                     ChangeTopicHierarchyPanel(card, state, 1800, 1.0, actions)
                 }
@@ -227,10 +252,12 @@ class SummaryReviewViewTest : BasePlatformTestCase() {
 
                 fun toggle() = descendants(canvas).filterIsInstance<JCheckBox>().single { it.name == "summaries-show-only-unviewed" }
 
-                fun hasFile(path: String): Boolean {
-                    val controlName = if (page == CanvasTabKey.Document) "file:$path" else "reviewed:file:$path"
-                    return descendants(canvas).any { it.name == controlName }
-                }
+                fun hasFile(path: String): Boolean =
+                    if (page == CanvasTabKey.Document) {
+                        path in documentPaths(canvas)
+                    } else {
+                        descendants(canvas).any { it.name == "reviewed:file:$path" }
+                    }
 
                 assertTrue("$page should show the reviewed file before filtering", hasFile(reviewedPath))
                 toggle().doClick()
@@ -290,12 +317,13 @@ class SummaryReviewViewTest : BasePlatformTestCase() {
                     fun hasTopic(identity: String) =
                         descendants(canvas).any {
                             it.name?.contains(identity) == true ||
-                                it.name == "summary-tree:topic-tree/topic:${identity.lowercase()}"
+                                it.name == "summary-tree:topic-tree/topic:${identity.lowercase()}" ||
+                                (it as? dev.insight.review.ui.DocumentColumnsPanel)?.railKeys?.any { key -> key.endsWith(identity.lowercase()) } == true
                         }
 
                     fun hasFile(path: String) =
                         when (mode) {
-                            ChangeTopicsMode.DOCUMENT -> descendants(canvas).any { it.name == "file:$path" }
+                            ChangeTopicsMode.DOCUMENT -> path in documentPaths(canvas)
                             ChangeTopicsMode.HIERARCHY -> descendants(canvas).any { it.name == "reviewed:file:$path" }
                             ChangeTopicsMode.TREE -> descendants(canvas).any { it.name == "summary-tree:topic-tree/file:$path" }
                             ChangeTopicsMode.RADAR -> true

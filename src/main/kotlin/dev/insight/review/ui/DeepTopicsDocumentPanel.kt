@@ -94,8 +94,8 @@ internal class DeepTopicsDocumentPanel(
     private val railLeft: Int
     private val documentSize: Dimension
 
-    /** Document lengths of the columns left to right, each with its screen pixels per document pixel at a zoom. */
-    private val columns: List<Pair<Double, (Double) -> Double>>
+    /** The margin and rail keep a readable width; the code scales with the camera. */
+    private val columns: CameraColumns
 
     private var hoveredSpan: DeepTopicSpan? = null
     private var hoveredAtom: Pair<Int, DeepTopicSource>? = null
@@ -140,15 +140,17 @@ internal class DeepTopicsDocumentPanel(
         railLeft = codeLeft + codeWidth + gap
         documentSize =
             Dimension(railLeft + railWidth + pad, if (laid.isEmpty()) 0 else y - JBUI.scale(DocumentColumnsPanel.SECTION_GAP) + pad)
-        val uniform: (Double) -> Double = { it }
+        val uniform = CameraColumns.UNIFORM
         columns =
-            listOf(
-                pad.toDouble() to uniform,
-                marginWidth.toDouble() to { z -> DocumentColumnsPanel.cardScale(z) },
-                (gap + codeWidth + gap).toDouble() to uniform,
-                railWidth.toDouble() to { z -> railScale(z) },
-                pad.toDouble() to uniform,
-            ).filter { it.first > 0 }
+            CameraColumns(
+                listOf(
+                    CameraColumns.Column(pad.toDouble(), uniform),
+                    CameraColumns.Column(marginWidth.toDouble()) { z -> DocumentColumnsPanel.cardScale(z) },
+                    CameraColumns.Column((gap + codeWidth + gap).toDouble(), uniform),
+                    CameraColumns.Column(railWidth.toDouble()) { z -> railScale(z) },
+                    CameraColumns.Column(pad.toDouble(), uniform),
+                ),
+            )
         ReviewCodeNavigation.install(this, project) { point -> locationAt(point) }
         addMouseListener(
             object : MouseAdapter() {
@@ -178,37 +180,12 @@ internal class DeepTopicsDocumentPanel(
     override fun layoutX(
         x: Double,
         zoom: Double,
-    ): Double {
-        var document = 0.0
-        var layout = 0.0
-        for ((index, column) in columns.withIndex()) {
-            val (length, scale) = column
-            if (x <= document + length || index == columns.lastIndex || (x < 0 && index == 0)) {
-                return layout + (x - document) * scale(zoom)
-            }
-            document += length
-            layout += length * scale(zoom)
-        }
-        return x * zoom
-    }
+    ): Double = columns.layoutX(x, zoom)
 
     override fun documentX(
         layout: Double,
         zoom: Double,
-    ): Double {
-        var document = 0.0
-        var at = 0.0
-        for ((index, column) in columns.withIndex()) {
-            val (length, scale) = column
-            val pixels = scale(zoom)
-            if (layout <= at + length * pixels || index == columns.lastIndex || (layout < 0 && index == 0)) {
-                return document + (layout - at) / pixels
-            }
-            document += length
-            at += length * pixels
-        }
-        return layout / zoom
-    }
+    ): Double = columns.documentX(layout, zoom)
 
     override fun documentOrigin(zoom: Double): Double = layoutX(codeLeft.toDouble(), zoom) - codeLeft * zoom
 

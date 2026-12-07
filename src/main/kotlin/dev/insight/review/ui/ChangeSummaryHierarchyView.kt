@@ -259,12 +259,11 @@ internal class ChangeSummaryHierarchyPanel(
 internal class ChangeSummaryDocumentPanel(
     private val card: SummariesCard,
     private val state: ChangeSummariesViewState,
-    width: Int,
-    zoom: Double,
     private val actions: ChangeSummaryActions,
     vocabulary: ReviewVocabulary = ReviewVocabulary.DIFF,
     project: com.intellij.openapi.project.Project? = null,
-) : DocumentColumnsPanel(zoom, vocabulary, project) {
+    memory: CameraMemory = CameraMemory(),
+) : DocumentColumnsPanel(vocabulary, project, memory) {
     private val summaries = card.summaries
     private val wordWeights = SummaryWordWeights(summaries)
     private val tree = summaries.tree
@@ -305,7 +304,6 @@ internal class ChangeSummaryDocumentPanel(
             summaries.fileTexts,
             items,
             page.depth,
-            width,
             missing,
             page.loaded,
             emptyMessage = if (summaries.total == 0) vocabulary.noFiles else state.emptyFilterMessage(),
@@ -313,25 +311,19 @@ internal class ChangeSummaryDocumentPanel(
             state.documentFiles = next
             actions.refresh()
         }
+    }
 
-        // Document cards and margin notes identify the entry they represent.
-        fun install(component: java.awt.Component) {
-            val name = component.name
-            val node =
-                when {
-                    name?.startsWith("node:") == true -> nodesByIdentity[name.removePrefix("node:")]
-                    name?.startsWith("card-summary:") == true -> nodesByIdentity[name.removePrefix("card-summary:")]
-                    name?.startsWith("file:") == true -> nodesByPath[name.removePrefix("file:")]
-                    name?.startsWith("summary:") == true -> nodesByPath[name.removePrefix("summary:")]
-                    else -> null
-                }
-            if (node != null && component is JComponent) {
-                actions.installEntryMenu(component, node)
-            } else if (component is java.awt.Container) {
-                component.components.forEach(::install)
-            }
-        }
-        components.forEach(::install)
+    /** Document cards, file sections and margin notes offer the entry actions of what they represent. */
+    override fun installEntryMenu(
+        component: JComponent,
+        target: EntryTarget,
+    ) {
+        val node =
+            when (target) {
+                is EntryTarget.OfItem -> nodesByIdentity[target.item.key]
+                is EntryTarget.OfFile -> nodesByPath[target.file.path]
+            } ?: return
+        actions.installEntryMenu(component, node)
     }
 
     override fun summaryFont() = super.summaryFont().forSummaryText()

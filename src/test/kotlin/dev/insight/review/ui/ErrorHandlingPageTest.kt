@@ -697,9 +697,7 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                 assertHasContextMenu(descendants(tab).filterIsInstance<JComponent>().first { it.name?.startsWith("file:") == true })
 
                 selectTopicsMode(descendants(tab), "Document")
-                assertHasContextMenu(descendants(tab).filterIsInstance<JComponent>().first { it.name?.startsWith("topic:0:") == true })
-                assertHasContextMenu(descendants(tab).filterIsInstance<JComponent>().first { it.name?.startsWith("file:") == true })
-                assertHasContextMenu(descendants(tab).filterIsInstance<JComponent>().first { it.name?.startsWith("summary:") == true })
+                assertDocumentContextMenus(descendants(tab).filterIsInstance<ChangeTopicsPanel>().single())
 
                 selectTopicsMode(descendants(tab), "Radar")
                 val radar = descendants(tab).filterIsInstance<RadarChartPanel>().single()
@@ -733,8 +731,7 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                 assertHasContextMenu(descendants(canvas).filterIsInstance<JComponent>().first { it.name?.startsWith("file:") == true })
 
                 selectTopicsMode(descendants(canvas), "Document")
-                assertHasContextMenu(descendants(canvas).filterIsInstance<JComponent>().first { it.name?.startsWith("topic:0:") == true })
-                assertHasContextMenu(descendants(canvas).filterIsInstance<JComponent>().first { it.name?.startsWith("file:") == true })
+                assertDocumentContextMenus(descendants(canvas).filterIsInstance<ChangeTopicsPanel>().single())
 
                 selectTopicsMode(descendants(canvas), "Radar")
                 val radar = descendants(canvas).filterIsInstance<RadarChartPanel>().single()
@@ -772,16 +769,31 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
         }, 5)
     }
 
-    private fun assertHasContextMenu(component: JComponent) {
-        val popup = component.componentPopupMenu as? JPopupMenu
-        assertNotNull("Expected popup menu on ${component.name}", popup)
+    /** Topic cards, files and margin notes of the Document all offer Context. */
+    private fun assertDocumentContextMenus(panel: ChangeTopicsPanel) {
+        panel.animated = false
+        assertHasContextMenu(panel.entryMenu(panel.railKeys.first { it.startsWith("0:") }), "topic card")
+        assertHasContextMenu(panel.entryMenu("file:${panel.sectionPath(0)}"), "file")
+        if (panel.width <= 0) panel.setSize(1200, 800)
+        panel.focusFile(0)
+        assertHasContextMenu(panel.shownNote()!!)
+    }
+
+    private fun assertHasContextMenu(component: JComponent) = assertHasContextMenu(component.componentPopupMenu, component.name)
+
+    private fun assertHasContextMenu(
+        menu: JPopupMenu?,
+        name: String?,
+    ) {
+        val popup = menu
+        assertNotNull("Expected popup menu on $name", popup)
         if (popup!!.componentCount == 0) {
             popup.popupMenuListeners.forEach {
                 it.popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent(popup))
             }
         }
         assertTrue(
-            "Expected summary-action:Context in popup menu of ${component.name}",
+            "Expected summary-action:Context in popup menu of $name",
             popup.components.filterIsInstance<JMenuItem>().any { it.name == "summary-action:Context" },
         )
     }
@@ -789,7 +801,24 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
     private fun descendants(container: Container): List<Component> =
         container.components.flatMap { listOf(it) + (it as? Container)?.let(::descendants).orEmpty() }
 
+    /** The Document keeps a long topic's card, and the title painted on it, in view while the camera moves through its files. */
+    private fun assertStickyDocumentTopic(panel: ChangeTopicsPanel) {
+        panel.animated = false
+        panel.setSize(1100, 200)
+        panel.zoomTo(1.0)
+        val key = panel.railKeys.first { it.startsWith("0:") }
+        val card = panel.railCardBounds(key)!!
+        while (panel.toDocument(Point(0, 0)).y < card.y + minOf(100, card.height / 4)) panel.navigate(dev.insight.codereview.DeepTopicsKey.DOWN)
+        val shown = panel.railCardOnScreen(key)!!
+        assertTrue(shown.y < 0)
+        assertTrue(shown.maxY > 0)
+    }
+
     private fun assertStickyTopicHeading(tab: Container) {
+        descendants(tab).filterIsInstance<ChangeTopicsPanel>().firstOrNull()?.let {
+            assertStickyDocumentTopic(it)
+            return
+        }
         val topic = descendants(tab).filterIsInstance<JComponent>().first { it.name?.startsWith("topic:0:") == true }
         val scroll = SwingUtilities.getAncestorOfClass(JScrollPane::class.java, topic) as JScrollPane
         scroll.setSize(1100, 200)

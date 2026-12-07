@@ -1,7 +1,7 @@
 package dev.insight.review.ui
 
-import com.intellij.ui.components.ActionLink
 import dev.insight.codereview.CodeFile
+import dev.insight.codereview.DeepTopicsKey
 import dev.insight.diff.ReviewFile
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopics
@@ -10,8 +10,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.awt.Component
-import java.awt.Container
 
 class DocumentPagingTest {
     private val page = DOCUMENT_PAGE_FILES
@@ -21,16 +19,13 @@ class DocumentPagingTest {
             ReviewFile("src/f$it.kt", "/repo/src/f$it.kt", null, "modified", "@@ -1,1 +1,1 @@\n-a\n+b\n", "1")
         }
 
-    private fun descendants(container: Container): List<Component> =
-        container.components.flatMap { listOf(it) + ((it as? Container)?.let(::descendants) ?: emptyList()) }
-
-    private fun sections(panel: DocumentColumnsPanel) = panel.components.count { it.name?.startsWith("file:") == true }
-
-    private fun moreLinks(panel: DocumentColumnsPanel) =
-        descendants(panel).filterIsInstance<ActionLink>().filter {
-            it.name ==
-                "document-more"
-        }
+    /** Shows the end of [panel], where the link to the next page is, and returns the painted links' labels. */
+    private fun linksAtEnd(panel: DocumentColumnsPanel): List<String> {
+        panel.animated = false
+        panel.setSize(1600, 800)
+        panel.navigate(DeepTopicsKey.END)
+        return linkLabels(panel).filter { it.startsWith("Show next") }
+    }
 
     @Test
     fun testTopicsDocumentBuildsOnePageAndItsLinkLoadsTheRestAcrossRebuilds() {
@@ -41,30 +36,29 @@ class DocumentPagingTest {
         lateinit var panel: ChangeTopicsPanel
 
         fun build() {
-            panel = ChangeTopicsPanel(card, state, 1800, 1.0, ChangeTopicActions({}, {}, refresh = { build() }))
+            panel = ChangeTopicsPanel(card, state, ChangeTopicActions({}, {}, refresh = { build() }))
         }
         build()
-        assertEquals(page, sections(panel))
-        val link = moreLinks(panel).single()
-        assertEquals("Show next 1 file", link.text)
+        assertEquals(page, panel.sectionCount)
+        assertEquals(listOf("Show next 1 file"), linksAtEnd(panel))
         // A topic spanning every file reaches only down to the last built section, above the link.
-        val rail = panel.components.first { it.name?.startsWith("topic:") == true }
-        val bottom = panel.components.filter { it.name?.startsWith("file:") == true }.maxOf { it.y + it.height }
-        assertEquals(bottom, rail.y + rail.height)
-        assertTrue(link.parent.y >= rail.y + rail.height)
+        val rail = panel.railCardBounds(panel.railKeys.first())!!
+        val last = panel.sectionBounds(page - 1)!!
+        assertEquals(last.y + last.height, rail.y + rail.height)
 
-        link.doClick()
-        assertEquals(page + 1, sections(panel))
-        assertTrue(moreLinks(panel).isEmpty())
+        val built = panel
+        assertTrue(clickLink(built, "Show next 1 file"))
+        assertEquals(page + 1, panel.sectionCount)
+        assertTrue(linksAtEnd(panel).isEmpty())
         // A rebuild for new summaries keeps the files loaded so far.
         card = TopicsCard(topics, ReviewSummaries(buildSummaryTree(files)), canRun = false)
         build()
-        assertEquals(page + 1, sections(panel))
+        assertEquals(page + 1, panel.sectionCount)
         // A new search starts again at one page.
         state.summaryFilter = "src"
         build()
-        assertEquals(page, sections(panel))
-        assertEquals(1, moreLinks(panel).size)
+        assertEquals(page, panel.sectionCount)
+        assertEquals(1, linksAtEnd(panel).size)
     }
 
     @Test
@@ -75,13 +69,10 @@ class DocumentPagingTest {
             ChangeTopicsPanel(
                 TopicsCard(topics, ReviewSummaries(buildSummaryTree(files)), canRun = false),
                 ChangeTopicsViewState(mode = ChangeTopicsMode.DOCUMENT),
-                1800,
-                1.0,
                 ChangeTopicActions({}, {}),
             )
-        assertEquals(3, sections(panel))
-        assertTrue(moreLinks(panel).isEmpty())
-        assertTrue(panel.components.none { it.name == "document-more-files" })
+        assertEquals(3, panel.sectionCount)
+        assertTrue(linksAtEnd(panel).isEmpty())
     }
 
     @Test
@@ -92,20 +83,19 @@ class DocumentPagingTest {
         lateinit var panel: ChangeSummaryDocumentPanel
 
         fun build() {
-            panel =
-                ChangeSummaryDocumentPanel(card, state, 1800, 1.0, ChangeSummaryActions({}, {}, {}, {}, refresh = { build() }))
+            panel = ChangeSummaryDocumentPanel(card, state, ChangeSummaryActions({}, {}, {}, {}, refresh = { build() }))
         }
         build()
-        assertEquals(page, sections(panel))
-        moreLinks(panel).single().doClick()
-        assertEquals(page + 5, sections(panel))
-        assertTrue(moreLinks(panel).isEmpty())
+        assertEquals(page, panel.sectionCount)
+        assertTrue(clickLink(panel.also { linksAtEnd(it) }, "Show next 5 files"))
+        assertEquals(page + 5, panel.sectionCount)
+        assertTrue(linksAtEnd(panel).isEmpty())
 
         val revealing = ChangeSummariesViewState().apply { mode = dev.insight.review.ReviewSummariesMode.DOCUMENT }
         val hidden = panel.files.last().path
         revealing.reveal = "file:$hidden"
-        val revealed = ChangeSummaryDocumentPanel(card, revealing, 1800, 1.0, ChangeSummaryActions({}, {}, {}, {}))
-        assertNotNull(revealed.components.singleOrNull { it.name == "file:$hidden" })
+        val revealed = ChangeSummaryDocumentPanel(card, revealing, ChangeSummaryActions({}, {}, {}, {}))
+        assertNotNull(revealed.sectionBounds(panel.files.lastIndex))
     }
 
     @Test

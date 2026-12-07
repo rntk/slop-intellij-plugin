@@ -19,6 +19,7 @@ import java.awt.Dimension
 import java.awt.Font
 import javax.swing.Box
 import javax.swing.BoxLayout
+import javax.swing.Icon
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
@@ -87,12 +88,11 @@ internal class FileStructureActions(
 internal class FileStructurePanel(
     private val card: FileViewCard,
     private val structure: FileStructure,
-    width: Int,
-    zoom: Double,
     private val actions: FileStructureActions,
     vocabulary: ReviewVocabulary = ReviewVocabulary.CODE,
-    private val project: Project? = null,
-) : DocumentColumnsPanel(zoom, vocabulary) {
+    project: Project? = null,
+    memory: CameraMemory = CameraMemory(),
+) : DocumentColumnsPanel(vocabulary, project, memory) {
     /** A block as a document section; its path is unique within the document. */
     private class BlockSource(
         val index: Int,
@@ -116,7 +116,6 @@ internal class FileStructurePanel(
     private val summaryLines = mutableMapOf<String, Set<Int>>()
     private val lineItems = mutableMapOf<Int, RailItem>()
     private val topicItems = mutableListOf<RailItem>()
-    override val hoverSummariesOnly: Boolean = true
 
     init {
         val sources =
@@ -169,65 +168,33 @@ internal class FileStructurePanel(
                         .joinToString(" ")
                         .ifEmpty { null }
             }
-        layoutDocument(sources, margins, topicItems, depth, width, missingSummary = "")
+        layoutDocument(sources, margins, topicItems, depth, missingSummary = "")
     }
 
     override fun countLabel(count: Int) = if (count == 1) "1 block" else "$count blocks"
 
-    override fun sectionHeader(file: ReviewSource): JComponent {
+    override fun headerTitle(file: ReviewSource): String {
         val block = (file as BlockSource).block
-        return JPanel(BorderLayout(scaled(6), 0)).apply {
-            background = UIUtil.getPanelBackground()
-            border =
-                JBUI.Borders.compound(
-                    JBUI.Borders.customLineBottom(JBColor.border()),
-                    pixelBorder(scaled(4), scaled(8), scaled(4), scaled(4)),
-                )
-            add(
-                JPanel().apply {
-                    layout = BoxLayout(this, BoxLayout.X_AXIS)
-                    isOpaque = false
-                    add(
-                        ActionLink(
-                            block.title ?: "Lines ${block.lines.first}–${block.lines.last}",
-                        ) { actions.openFile(card.file.path, block.lines.first) }.apply {
-                            font = cardFont(JBFont.label().asBold())
-                            toolTipText = "Open ${card.file.path} at line ${block.lines.first}"
-                            minimumSize = Dimension(0, preferredSize.height)
-                        },
-                    )
-                    add(Box.createHorizontalStrut(scaled(6)))
-                    val reach =
-                        when (block.reaches.size) {
-                            0 -> "no neighboring calls"
-                            1 -> "calls 1 neighboring file"
-                            else -> "calls ${block.reaches.size} neighboring files"
-                        }
-                    add(
-                        JLabel(
-                            listOfNotNull(
-                                "Lines ${block.lines.first}–${block.lines.last}".takeIf { block.title != null },
-                                reach,
-                            ).joinToString(" · "),
-                        ).apply {
-                            font = font(JBFont.small())
-                            foreground = help
-                            minimumSize = Dimension(0, preferredSize.height)
-                        },
-                    )
-                },
-                BorderLayout.CENTER,
-            )
-        }
+        return block.title ?: "Lines ${block.lines.first}–${block.lines.last}"
     }
 
-    override fun sectionBody(
-        file: ReviewSource,
-        width: Int,
-    ): JComponent {
+    override fun headerDetails(file: ReviewSource): String {
+        val block = (file as BlockSource).block
+        val reach =
+            when (block.reaches.size) {
+                0 -> "no neighboring calls"
+                1 -> "calls 1 neighboring file"
+                else -> "calls ${block.reaches.size} neighboring files"
+            }
+        return listOfNotNull("Lines ${block.lines.first}–${block.lines.last}".takeIf { block.title != null }, reach).joinToString(" · ")
+    }
+
+    override fun headerIcon(file: ReviewSource): Icon? = null
+
+    override fun sectionBody(file: ReviewSource): SourceTextView {
         val source = file as BlockSource
         val index = source.index
-        return SourceTextView(source.text, width, zoom, source.block.lines.first, digits) { line ->
+        return SourceTextView(source.text, 0, 1.0, source.block.lines.first, digits) { line ->
             val paths = line?.let { source.block.lineReaches[it] }.orEmpty()
             hoverSource(
                 lineItems[line],
@@ -242,13 +209,8 @@ internal class FileStructurePanel(
         }
     }
 
-    /** No persistent notes or summary-driven row heights: a hover overlays only the relevant neighboring summaries. */
-    override fun noteBody(
-        file: ReviewSource,
-        summary: String?,
-        missingSummary: String,
-        width: Int,
-    ): JComponent = JPanel()
+    /** No persistent notes: a hover overlays only the relevant neighboring summaries. */
+    override fun hasFileNote(file: ReviewSource): Boolean = false
 
     override fun cardNote(
         item: RailItem,

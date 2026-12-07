@@ -28,7 +28,6 @@ import java.awt.Point
 import java.awt.event.MouseEvent
 import java.awt.geom.Point2D
 import java.awt.image.BufferedImage
-import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.JTextArea
 import javax.swing.KeyStroke
@@ -344,7 +343,7 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
         val panels = mutableListOf<DeepTopicsDocumentPanel>()
 
         fun rebuild(): DeepTopicsDocumentPanel {
-            val card = builder.card(content, 1.0, JLabel(), false, null, null, DeepDocumentHost(memory) { panels += it }) {}
+            val card = builder.card(content, false, null, null, DocumentCameraHost(memory) { panels += it as DeepTopicsDocumentPanel })
             card.setSize(480, 230)
             layoutZoomContent(card)
             return panels.last().apply { animated = false }

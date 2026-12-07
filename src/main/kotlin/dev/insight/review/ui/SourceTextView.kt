@@ -19,6 +19,7 @@ import java.awt.Font
 import java.awt.FontMetrics
 import java.awt.Graphics
 import java.awt.Graphics2D
+import java.awt.Point
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import javax.swing.JComponent
@@ -93,6 +94,15 @@ internal class SourceTextView(
 
     /** Paints this view into [g] (in this view's pixels), for hosts that draw it under their own transform. */
     internal fun paintTo(g: Graphics) = paintComponent(g)
+
+    /** The code location at a point in this view's pixels, once navigation is enabled; for hosts that paint this view. */
+    internal var locator: ((Point) -> ReviewCodeLocation?)? = null
+        private set
+
+    /** Reports the line under the pointer (null when it leaves), for hosts that paint this view and track the pointer. */
+    internal fun hover(line: Int?) {
+        hoverLine?.invoke(line)
+    }
 
     /** The character at [x] (this view's pixels) on [row], or null left of the text. */
     internal fun columnAt(
@@ -195,7 +205,7 @@ internal class SourceTextView(
         side: SourceSide = SourceSide.CURRENT,
         reviewFile: ReviewFile? = null,
     ) {
-        ReviewCodeNavigation.install(this, project) { point ->
+        val locate = { point: Point ->
             val row = lineAt(point.y)
             val column =
                 row?.let {
@@ -207,6 +217,8 @@ internal class SourceTextView(
                 ReviewCodeLocation(path, fullText, row, column, absolutePath, side, reviewFile)
             }
         }
+        locator = locate
+        ReviewCodeNavigation.install(this, project, locate)
     }
 
     /** The snapshot line without its final separator; leading characters, including '+' and '-', stay intact. */

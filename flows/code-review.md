@@ -6,6 +6,6 @@ The workspace supports focused exploration of declarations and relationships, as
 
 Entry points for further exploration:
 
-- [Charts tab flow](charts-tab.md) and [Deep topics flow](deep-topics.md) — ways to explore a scope
+- [Charts tab flow](charts-tab.md), [Deep topics flow](deep-topics.md), and [Document flow](document.md) — ways to explore a scope
 - [CodeReviewPanel.kt](../src/main/kotlin/dev/insight/codereview/CodeReviewPanel.kt) — review workspace
 - [CodeReviewTab.kt](../src/main/kotlin/dev/insight/codereview/CodeReviewTab.kt) — per-scope review experience

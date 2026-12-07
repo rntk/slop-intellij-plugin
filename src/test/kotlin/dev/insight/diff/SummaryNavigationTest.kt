@@ -57,6 +57,16 @@ class SummaryNavigationTest : BasePlatformTestCase() {
                 canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, running = false, canRun = false)))
 
                 fun named(name: String) = descendants(canvas).single { it.name == name } as Container
+                if (mode == ReviewSummariesMode.DOCUMENT) {
+                    // The Document paints its header and card links.
+                    layoutTree(canvas)
+                    assertTrue(dev.insight.review.ui.clickFileLink(canvas, "src/a.kt", "Open file"))
+                    assertEquals(listOf(files[0]), opened)
+                    assertTrue(dev.insight.review.ui.clickCardLink(canvas, folder.identity, "View diff"))
+                    assertEquals(setOf("src/a.kt", "src/nested/b.kt"), directories.single().map { it.path }.toSet())
+                    assertSame(files[0], directories.single().single { it.path == "src/a.kt" })
+                    continue
+                }
                 val fileHeader =
                     named(
                         when (mode) {
@@ -100,8 +110,10 @@ class SummaryNavigationTest : BasePlatformTestCase() {
                     }
             try {
                 canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(ReviewSummaries(tree), false, false)))
-                assertTrue(actions(canvas).none { it.text == "Open file" })
-                assertTrue(actions(canvas).any { it.text == if (mode == ReviewSummariesMode.SPLIT) "Open diff" else "View diff" })
+                layoutTree(canvas)
+                val labels = actions(canvas).map { it.text } + dev.insight.review.ui.documentLinkLabels(canvas)
+                assertTrue(labels.none { it == "Open file" })
+                assertTrue(labels.any { it == if (mode == ReviewSummariesMode.SPLIT) "Open diff" else "View diff" })
             } finally {
                 canvas.dispose()
             }
@@ -170,6 +182,11 @@ class SummaryNavigationTest : BasePlatformTestCase() {
                 .mapNotNull { (it as? javax.swing.JComponent)?.componentPopupMenu }
                 .distinct()
                 .flatMap { it.components.filterIsInstance<javax.swing.JMenuItem>() }
+
+    private fun layoutTree(container: Container) {
+        container.doLayout()
+        container.components.filterIsInstance<Container>().forEach(::layoutTree)
+    }
 
     private fun descendants(container: Container): List<Component> =
         container.components.flatMap {

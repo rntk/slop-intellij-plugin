@@ -42,6 +42,7 @@ class DiffsWallMenuTest : BasePlatformTestCase() {
         descendants(canvas)
             .filterIsInstance<JComponent>()
             .mapNotNull { it.componentPopupMenu }
+            .plus(dev.insight.review.ui.documentEntryMenus(canvas))
             .distinct()
             .flatMap(::wallItems)
 
@@ -125,8 +126,8 @@ class DiffsWallMenuTest : BasePlatformTestCase() {
             val canvas = topicsCanvas(mode, { files, title -> opened += files.map { it.path }.toSet() to title }, topics)
             try {
                 // The tree names its entries by their reading identity: "topic:storage > wallet".
-                fun menu(name: String) =
-                    (
+                fun menu(name: String): JPopupMenu =
+                    if (mode == ChangeTopicsMode.DOCUMENT) dev.insight.review.ui.documentEntryMenu(canvas, name.removePrefix("topic:"))!! else (
                         descendants(canvas).first {
                             it.name ==
                                 if (mode == ChangeTopicsMode.TREE) {

@@ -195,8 +195,16 @@ class ContextSummariesTest {
                         } else {
                             "summary:${app.identity}"
                         }
-                    val entry = named(canvas, 0, name) as javax.swing.JComponent
-                    entry.componentPopupMenu.components
+                    val menu =
+                        if (mode == ReviewSummariesMode.DOCUMENT) {
+                            descendants(canvas.tabs.getComponentAt(0) as Container)
+                                .filterIsInstance<dev.insight.review.ui.ChangeSummaryDocumentPanel>()
+                                .single()
+                                .entryMenu(app.identity)!!
+                        } else {
+                            (named(canvas, 0, name) as javax.swing.JComponent).componentPopupMenu
+                        }
+                    menu.components
                         .filterIsInstance<JMenuItem>()
                         .single { it.text == "Resummarize" }
                         .doClick()
