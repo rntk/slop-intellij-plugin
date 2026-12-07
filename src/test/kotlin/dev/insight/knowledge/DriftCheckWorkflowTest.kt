@@ -81,7 +81,11 @@ class DriftCheckWorkflowTest {
                     resolver = AnchorResolver { if (it == legacy) AnchorState.Gone else AnchorState.Present("v1") },
                     evidence = EvidenceProvider { anchors, _ -> listOf(Evidence(anchors.single().ref, "readJson()")) },
                     decide = { request ->
-                        when (request.state.asJsonObject.get("statement").asString) {
+                        when (
+                            request.state.asJsonObject
+                                .get("statement")
+                                .asString
+                        ) {
                             stale -> verdict(0.2)
                             detailed -> verdict(0.95, DETAIL_VOLATILE)
                             else -> error("Unexpected statement sent for verification")

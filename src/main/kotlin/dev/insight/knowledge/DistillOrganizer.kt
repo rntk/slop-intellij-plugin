@@ -173,83 +173,39 @@ internal class DistillOrganizer(
         val text get() = proposal.text
     }
 
+    /** What to do with the proposals of one area: claims to add, rewrites of generated claims, and the merged anchors and citations. */
+    private class AddPlan(
+        val keep: List<Candidate>,
+        val rewrites: List<Pair<Claim, Candidate>>,
+        val merged: Map<Candidate, Pair<List<Anchor>, List<Citation>>>,
+    )
+
     /** Adds the new claims among [proposals]; returns the claims added and the id pairs judged the same. */
     private suspend fun addNew(
         area: String,
         proposals: List<DistillProposal.Propose>,
     ): Pair<List<Claim>, Set<Set<String>>> {
         if (proposals.isEmpty()) return emptyList<Claim>() to emptySet()
-        val candidates =
-            proposals.mapNotNull { proposal ->
-                val anchors = proposal.anchors.mapNotNull { resolveAnchor(it) }.distinctBy { it.kind to it.ref }
-                if (anchors.isEmpty()) {
-                    warn(
-                        "Dropped a claim proposed by ${proposal.actor}: none of its anchors exist (${proposal.anchors.joinToString {
-                            it.ref
-                        }}).",
-                    )
-                    null
-                } else {
-                    Candidate(proposal, anchors)
-                }
-            }
+        val candidates = resolveCandidates(proposals)
         val existing = base.snapshot().inArea(area)
         val texts = existing.map { it.text } + candidates.map { it.text }
-        val e = existing.size
-        val sets = DisjointSets(texts.size)
-        val sameIndexes = judgedSame(texts) { _, b -> b >= e }
-        sameIndexes.forEach { (a, b) -> sets.union(a, b) }
-
-        val keep = mutableListOf<Candidate>()
-        val rewrites = mutableListOf<Pair<Claim, Candidate>>()
-        val merged = HashMap<Candidate, Pair<List<Anchor>, List<Citation>>>()
-        for (group in texts.indices
-            .groupBy(sets::find)
-            .values
-            .sortedBy { it.first() }) {
-            val cands = group.filter { it >= e }.map { candidates[it - e] }
-            if (cands.isEmpty()) continue
-            val olds = group.filter { it < e }.map { existing[it] }
-            val best = cands.maxWith(compareBy<Candidate>({ claimTokens(it.text).size }, { it.text.length }))
-            val anchors = cands.flatMap { it.anchors }.distinctBy { it.kind to it.ref }.take(MAX_MERGED)
-            val citations = cands.flatMap { it.proposal.citations }.distinct().take(MAX_MERGED)
-            merged[best] = anchors to citations
-            if (olds.isEmpty()) {
-                keep += best
-                duplicates += cands.size - 1
-            } else {
-                duplicates += cands.size
-                val target = olds.first()
-                if (target.origin == ClaimOrigin.GENERATED && isRicher(best.text, target.text)) rewrites += target to best
-            }
-        }
+        val sameIndexes = judgedSame(texts) { _, b -> b >= existing.size }
+        val plan = planAdds(existing, candidates, sameIndexes)
         val claims = mutableListOf<Claim>()
-        for (candidate in keep) {
-            val (anchors, citations) = merged.getValue(candidate)
-            val claim =
-                Claim(
-                    base.snapshot().newId(candidate.text, area),
-                    candidate.text,
-                    candidate.proposal.level,
-                    ClaimOrigin.GENERATED,
-                    area,
-                    anchors,
-                    citations,
-                )
+        for (candidate in plan.keep) {
+            val (anchors, citations) = plan.merged.getValue(candidate)
+            val claim = newClaim(area, candidate, anchors, citations)
             if (submit(KnowledgeOp.Add(claim)).verdict.accepted) claims += claim
         }
-        for ((target, candidate) in rewrites) {
-            val (anchors, citations) = merged.getValue(candidate)
+        for ((target, candidate) in plan.rewrites) {
+            val (anchors, citations) = plan.merged.getValue(candidate)
             val existingAnchors = if (target.status == ClaimStatus.Live) target.anchors else current[target.id].orEmpty()
-            val rewriteAnchors = (anchors + existingAnchors).distinctBy { it.kind to it.ref }.take(MAX_MERGED)
+            val rewriteAnchors = (anchors + existingAnchors).distinctAnchors().take(MAX_MERGED)
             if (!canRewrite(target, candidate.text, rewriteAnchors)) continue
             val to =
-                Claim(
-                    base.snapshot().newId(candidate.text, area),
-                    candidate.text,
-                    candidate.proposal.level,
-                    ClaimOrigin.GENERATED,
+                newClaim(
                     area,
+                    candidate,
                     rewriteAnchors,
                     (citations + target.citations).distinct().take(MAX_MERGED),
                     target.tags,
@@ -261,6 +217,78 @@ internal class DistillOrganizer(
         val same = sameIndexes.mapNotNullTo(HashSet()) { (a, b) -> setOfNotNull(ids[a], ids[b]).takeIf { it.size == 2 } }
         return claims to same
     }
+
+    /** Candidates for [proposals] with their anchors resolved; proposals none of whose anchors exist are dropped with a warning. */
+    private suspend fun resolveCandidates(proposals: List<DistillProposal.Propose>): List<Candidate> =
+        proposals.mapNotNull { proposal ->
+            val anchors = proposal.anchors.mapNotNull { resolveAnchor(it) }.distinctAnchors()
+            if (anchors.isEmpty()) {
+                warn(
+                    "Dropped a claim proposed by ${proposal.actor}: none of its anchors exist (${proposal.anchors.joinToString {
+                        it.ref
+                    }}).",
+                )
+                null
+            } else {
+                Candidate(proposal, anchors)
+            }
+        }
+
+    /**
+     * Groups the texts (the [existing] claims first, then the [candidates]) by [sameIndexes] and decides per group: a group
+     * of candidates only becomes one new claim; a group with an existing claim is a duplicate that may rewrite a poorer
+     * generated one.
+     */
+    private fun planAdds(
+        existing: List<Claim>,
+        candidates: List<Candidate>,
+        sameIndexes: List<Pair<Int, Int>>,
+    ): AddPlan {
+        val e = existing.size
+        val size = e + candidates.size
+        val sets = DisjointSets(size)
+        sameIndexes.forEach { (a, b) -> sets.union(a, b) }
+        val keep = mutableListOf<Candidate>()
+        val rewrites = mutableListOf<Pair<Claim, Candidate>>()
+        val merged = HashMap<Candidate, Pair<List<Anchor>, List<Citation>>>()
+        for (group in (0 until size).groupBy(sets::find).values.sortedBy { it.first() }) {
+            val cands = group.filter { it >= e }.map { candidates[it - e] }
+            if (cands.isEmpty()) continue
+            val olds = group.filter { it < e }.map { existing[it] }
+            val best = cands.maxWith(compareBy<Candidate>({ claimTokens(it.text).size }, { it.text.length }))
+            val anchors = cands.flatMap { it.anchors }.distinctAnchors().take(MAX_MERGED)
+            val citations = cands.flatMap { it.proposal.citations }.distinct().take(MAX_MERGED)
+            merged[best] = anchors to citations
+            if (olds.isEmpty()) {
+                keep += best
+                duplicates += cands.size - 1
+            } else {
+                duplicates += cands.size
+                val target = olds.first()
+                if (target.origin == ClaimOrigin.GENERATED && isRicher(best.text, target.text)) rewrites += target to best
+            }
+        }
+        return AddPlan(keep, rewrites, merged)
+    }
+
+    private fun newClaim(
+        area: String,
+        candidate: Candidate,
+        anchors: List<Anchor>,
+        citations: List<Citation>,
+        tags: Set<String> = emptySet(),
+        stability: Double? = null,
+    ) = Claim(
+        base.snapshot().newId(candidate.text, area),
+        candidate.text,
+        candidate.proposal.level,
+        ClaimOrigin.GENERATED,
+        area,
+        anchors,
+        citations,
+        tags,
+        stability,
+    )
 
     /** Index pairs of [texts] that state the same claim: normalized exact matches and shortlisted pairs judged equivalent. */
     private suspend fun judgedSame(
@@ -286,17 +314,17 @@ internal class DistillOrganizer(
         val judge = judge ?: return
         if (adds.isEmpty()) return
         val addedIds = adds.mapTo(HashSet()) { it.id }
-        val active = base.snapshot().inArea(area)
+        val inArea = base.snapshot().inArea(area)
         val pairs =
-            similarPairs(active.map { it.text }, limits.conflictSimilarity, limits.maxDecisionPairs) { a, b ->
-                (active[a].id in addedIds || active[b].id in addedIds) && setOf(active[a].id, active[b].id) !in same
+            similarPairs(inArea.map { it.text }, limits.conflictSimilarity, limits.maxDecisionPairs) { a, b ->
+                (inArea[a].id in addedIds || inArea[b].id in addedIds) && setOf(inArea[a].id, inArea[b].id) !in same
             }
         if (pairs.isEmpty()) return
-        val answers = judge.contradict(pairs.map { active[it.a].text to active[it.b].text })
+        val answers = judge.contradict(pairs.map { inArea[it.a].text to inArea[it.b].text })
         for ((pair, p) in pairs.zip(answers)) {
             if (p == null || p < limits.contradictThreshold) continue
-            val a = active[pair.a]
-            val b = active[pair.b]
+            val a = inArea[pair.a]
+            val b = inArea[pair.b]
             if (active(a.id) == null || active(b.id) == null) continue
             submit(KnowledgeOp.Contradict(b.id, a.id, "Judged contradictory (${fmt(p)})"))
         }
@@ -343,7 +371,7 @@ internal class DistillOrganizer(
                     level,
                     ClaimOrigin.GENERATED,
                     parent,
-                    members.flatMap { it.anchors }.distinctBy { it.kind to it.ref }.take(MAX_MERGED),
+                    members.flatMap { it.anchors }.distinctAnchors().take(MAX_MERGED),
                     members.flatMap { it.citations }.distinct().take(MAX_MERGED),
                     tags = setOf(LIFTED_TAG),
                 )
@@ -365,7 +393,12 @@ internal class DistillOrganizer(
         members: List<Claim>,
     ): Pair<ClaimLevel, String>? {
         val completion =
-            try {
+            attempt(
+                onFailure = { e ->
+                    warn("Lifting for '${parent.ifEmpty { "(root)" }}' failed: ${e.message ?: e.javaClass.simpleName}")
+                    null
+                },
+            ) {
                 complete(
                     CompletionRequest(
                         listOf(
@@ -374,41 +407,27 @@ internal class DistillOrganizer(
                         ),
                     ),
                 )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (e is ControlFlowException) throw e
-                warn("Lifting for '${parent.ifEmpty { "(root)" }}' failed: ${e.message ?: e.javaClass.simpleName}")
-                return null
-            }
+            } ?: return null
         return DistillPrompts.parseLift(completion.content)
     }
 
     private suspend fun resolveAnchor(anchor: Anchor): Anchor? =
-        try {
+        attempt(onFailure = { null }) {
             when (val state = resolver.resolve(anchor)) {
                 is AnchorState.Present -> anchor.copy(fingerprint = state.fingerprint)
                 is AnchorState.Moved -> anchor.copy(ref = state.newRef, fingerprint = state.fingerprint)
                 AnchorState.Gone -> null
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (e is ControlFlowException) throw e
-            null
         }
 
     private suspend fun evidenceText(anchors: List<Anchor>): String? {
         val excerpts =
-            try {
-                evidence.evidence(anchors, limits.evidenceChars)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (e is ControlFlowException) throw e
-                warn("Could not read evidence for ${anchors.joinToString { it.ref }}: ${e.message ?: e.javaClass.simpleName}")
-                emptyList()
-            }
+            attempt(
+                onFailure = { e ->
+                    warn("Could not read evidence for ${anchors.joinToString { it.ref }}: ${e.message ?: e.javaClass.simpleName}")
+                    emptyList()
+                },
+            ) { evidence.evidence(anchors, limits.evidenceChars) }
         return DistillPrompts.renderEvidence(excerpts.filter { it.text.isNotBlank() }, limits.evidenceChars).ifEmpty { null }
     }
 
@@ -423,3 +442,19 @@ internal class DistillOrganizer(
 }
 
 private fun fmt(p: Double?): String = p?.let { "p=" + "%.2f".format(java.util.Locale.ROOT, it) } ?: "no answer"
+
+private fun List<Anchor>.distinctAnchors(): List<Anchor> = distinctBy { it.kind to it.ref }
+
+/** Runs [block]; cancellation and IDE control flow propagate, any other failure becomes [onFailure]'s result. */
+private inline fun <T> attempt(
+    onFailure: (Exception) -> T,
+    block: () -> T,
+): T =
+    try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        if (e is ControlFlowException) throw e
+        onFailure(e)
+    }

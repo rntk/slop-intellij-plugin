@@ -114,21 +114,29 @@ class FlowChartChatContextTest : BasePlatformTestCase() {
 
             chat.showScene(1, first)
             withContext(Dispatchers.EDT) {
-                val snippet = host.canvas.scene.snippets.single()
+                val snippet =
+                    host.canvas.scene.snippets
+                        .single()
                 assertTrue(snippet.path.orEmpty().endsWith("Order.java"))
                 assertEquals(listOf("    store();"), snippet.lines)
                 assertNotNull(snippet.hash)
             }
 
             chat.presentStory(1, "Order", beats)
-            val storyId = withContext(Dispatchers.EDT) {
-                val id = requireNotNull(chat.storyId)
-                assertEquals("Store the order", chat.beatTitle(1, 2, id))
-                assertNull(chat.openBeat(1, 2, id))
-                assertEquals(1, host.canvas.selectedNode)
-                assertEquals(listOf("  void store() {}"), host.canvas.scene.snippets.single().lines)
-                id
-            }
+            val storyId =
+                withContext(Dispatchers.EDT) {
+                    val id = requireNotNull(chat.storyId)
+                    assertEquals("Store the order", chat.beatTitle(1, 2, id))
+                    assertNull(chat.openBeat(1, 2, id))
+                    assertEquals(1, host.canvas.selectedNode)
+                    assertEquals(
+                        listOf("  void store() {}"),
+                        host.canvas.scene.snippets
+                            .single()
+                            .lines,
+                    )
+                    id
+                }
             chat.clearScene(1)
             withContext(Dispatchers.EDT) {
                 assertNull(chat.storyId)
@@ -151,7 +159,10 @@ class FlowChartChatContextTest : BasePlatformTestCase() {
                 assertTrue(first.restorable)
                 assertTrue(first.restore())
                 assertTrue(host.canvas.scene.isEmpty)
-                assertTrue(host.canvas.board.starts.isEmpty())
+                assertTrue(
+                    host.canvas.board.starts
+                        .isEmpty(),
+                )
                 assertFalse(first.restorable)
                 first.beginReply()
             }
@@ -197,7 +208,14 @@ class FlowChartChatContextTest : BasePlatformTestCase() {
             val reach = json(chat.reachability(1, 1))
             val entry = reach["reaching_entry_points"].asJsonArray.single().asJsonObject
             assertEquals(listOf(0, 1), entry["path"].asJsonArray.map { it.asInt })
-            assertEquals("storage", reach["effects"].asJsonObject["own"].asJsonArray.single().asString)
+            assertEquals(
+                "storage",
+                reach["effects"]
+                    .asJsonObject["own"]
+                    .asJsonArray
+                    .single()
+                    .asString,
+            )
 
             val external = json(chat.suggestExternals(1, listOf(0)))["nodes"].asJsonArray.single().asJsonObject
             val storage = external["effects"].asJsonObject["storage"].asJsonObject
@@ -210,7 +228,14 @@ class FlowChartChatContextTest : BasePlatformTestCase() {
             assertEquals("storage", flow["effects_reached"].asJsonArray.single().asString)
             val map = json(chat.projectMap(0))
             assertEquals(1, map["flows_total"].asInt)
-            assertEquals("enrichment", map["entry_points"].asJsonArray.single().asJsonObject["source"].asString)
+            assertEquals(
+                "enrichment",
+                map["entry_points"]
+                    .asJsonArray
+                    .single()
+                    .asJsonObject["source"]
+                    .asString,
+            )
 
             withContext(Dispatchers.EDT) { host.currentLens = null }
             assertFalse(json(chat.findNodes("save", 0, null, null, null))["semantics_available"].asBoolean)
@@ -229,11 +254,12 @@ class FlowChartChatContextTest : BasePlatformTestCase() {
         runChat {
             withContext(Dispatchers.EDT) { chat.beginReply() }
             chat.groupCalls(1, 0, block.key, listOf(ChartCallGroup(sites.map { it.occurrenceId }, "Store order", null)))
-            val key = withContext(Dispatchers.EDT) {
-                val region = requireNotNull(host.canvas.chart).regions.single()
-                assertFalse(region.expanded)
-                region.plan.evidence.key
-            }
+            val key =
+                withContext(Dispatchers.EDT) {
+                    val region = requireNotNull(host.canvas.chart).regions.single()
+                    assertFalse(region.expanded)
+                    region.plan.evidence.key
+                }
             chat.setRegionExpansion(1, listOf(key), true)
             withContext(Dispatchers.EDT) {
                 assertTrue(requireNotNull(host.canvas.chart).regions.single().expanded)
@@ -285,7 +311,11 @@ class FlowChartChatContextTest : BasePlatformTestCase() {
                 """.trimIndent(),
             ) as PsiJavaFile
         val pointerManager = SmartPointerManager.getInstance(project)
-        val pointers = file.classes.single().methods.map { pointerManager.createSmartPsiElementPointer<PsiElement>(it) }
+        val pointers =
+            file.classes
+                .single()
+                .methods
+                .map { pointerManager.createSmartPsiElementPointer<PsiElement>(it) }
         return TestHost(project, CallGraphResult(graph(file.virtualFile.path), pointers))
     }
 

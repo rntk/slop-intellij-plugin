@@ -1,9 +1,6 @@
 package dev.insight.knowledge
 
-import com.google.gson.JsonArray
-import com.google.gson.JsonElement
 import com.google.gson.JsonObject
-import com.google.gson.JsonParser
 import com.intellij.openapi.diagnostic.ControlFlowException
 import dev.insight.llm.CompletionFn
 import dev.insight.llm.CompletionRequest
@@ -125,9 +122,7 @@ class KnowledgeDocRenderer(
                     paragraphs = draft.paragraphs.take(limits.maxParagraphs)
                     descriptions = draft.descriptions
                 }
-                if (draft.paragraphs.size >
-                    limits.maxParagraphs
-                ) {
+                if (draft.paragraphs.size > limits.maxParagraphs) {
                     warnings += "Dropped paragraphs beyond the limit of ${limits.maxParagraphs}"
                 }
             } catch (e: CancellationException) {
@@ -219,18 +214,6 @@ class KnowledgeDocRenderer(
         return path
     }
 
-    // ---- Paragraphs ----
-
-    private data class DocParagraph(
-        val text: String,
-        val claimIds: List<String>,
-    )
-
-    private fun sentence(text: String): String {
-        val trimmed = text.trim().replace(Regex("\\s+"), " ")
-        return if (trimmed.last() in ".!?") trimmed else "$trimmed."
-    }
-
     /** Claims grouped by area and level tier; the most general group comes first. Surplus groups merge into the last paragraph. */
     private fun deterministic(selected: List<Claim>): List<DocParagraph> {
         val groups =
@@ -254,19 +237,13 @@ class KnowledgeDocRenderer(
 
     // ---- Model path ----
 
-    private data class ModelDraft(
-        val paragraphs: List<DocParagraph>,
-        val descriptions: Map<String, String>,
-        val warnings: List<String>,
-    )
-
     private suspend fun askModel(
         complete: CompletionFn,
         target: DocTarget,
         selected: List<Claim>,
         entries: List<EntryPoint>,
         selectedIds: Set<String>,
-    ): ModelDraft {
+    ): DocDraft {
         val system =
             """
             You write a short, high-level documentation page about one part of a codebase, for a newcomer or a code agent.
@@ -281,7 +258,7 @@ class KnowledgeDocRenderer(
                 appendLine("Topic: ${target.title}")
                 appendLine()
                 appendLine("Claims:")
-                selected.forEach { appendLine("- [${it.id}] ${it.text.trim().replace(Regex("\\s+"), " ")}") }
+                selected.forEach { appendLine("- [${it.id}] ${collapseSpaces(it.text)}") }
                 if (entries.isNotEmpty()) {
                     appendLine()
                     appendLine("Candidate entry points:")
@@ -296,99 +273,8 @@ class KnowledgeDocRenderer(
                     responseFormat = JsonObject().apply { addProperty("type", "json_object") },
                 ),
             )
-        return parseDraft(completion.content, selectedIds, entries.map { it.path }.toSet())
+        return parseDocDraft(completion.content, selectedIds, entries.map { it.path }.toSet())
     }
-
-    private fun parseDraft(
-        content: String,
-        known: Set<String>,
-        entryPaths: Set<String>,
-    ): ModelDraft {
-        val warnings = mutableListOf<String>()
-        val raw = mutableListOf<Pair<String, List<String>>>()
-        val descriptions = LinkedHashMap<String, String>()
-        val json = parseJson(content)
-        if (json != null) {
-            json.getAsJsonArray("paragraphs")?.forEach { element ->
-                val obj = element as? JsonObject ?: return@forEach
-                val text =
-                    obj
-                        .get("text")
-                        ?.takeIf { it.isJsonPrimitive }
-                        ?.asString
-                        .orEmpty()
-                val ids = obj.getAsJsonArray("claimIds")?.mapNotNull { it.takeIf(JsonElement::isJsonPrimitive)?.asString }.orEmpty()
-                raw += text to (ids + commentIds(text))
-            }
-            json.getAsJsonArray("entryPoints")?.forEach { element ->
-                val obj = element as? JsonObject ?: return@forEach
-                val path =
-                    obj
-                        .get("path")
-                        ?.takeIf { it.isJsonPrimitive }
-                        ?.asString
-                        ?.trim()
-                        ?.trim('/') ?: return@forEach
-                val desc =
-                    obj
-                        .get("description")
-                        ?.takeIf { it.isJsonPrimitive }
-                        ?.asString
-                        ?.let(::stripComments)
-                        ?.trim()
-                        .orEmpty()
-                if (path in entryPaths && desc.isNotEmpty() && desc.length <= MAX_DESCRIPTION) descriptions[path] = desc.trimEnd('.')
-            }
-        } else {
-            warnings += "Model reply was not JSON; read paragraphs and citation comments from the text"
-            content
-                .split(Regex("\\n\\s*\\n"))
-                .map { it.trim() }
-                .filter {
-                    it.isNotEmpty() &&
-                        !it.startsWith("#") &&
-                        !it.startsWith("- ") &&
-                        !it.startsWith("* ") &&
-                        !it.startsWith("Entry points")
-                }.forEach { raw += it to commentIds(it) }
-        }
-        val paragraphs = ArrayList<DocParagraph>()
-        for ((text, ids) in raw) {
-            val clean = stripComments(text).trim().replace(Regex("\\s+"), " ")
-            val valid = ids.distinct().filter { it in known }
-            ids.distinct().filter { it !in known }.forEach { warnings += "Dropped citation of unknown claim id '$it'" }
-            when {
-                clean.isEmpty() -> Unit
-                valid.isEmpty() -> warnings += "Dropped a paragraph without valid citations"
-                else -> paragraphs += DocParagraph(sentence(clean), valid)
-            }
-        }
-        return ModelDraft(paragraphs, descriptions, warnings)
-    }
-
-    private fun parseJson(content: String): JsonObject? {
-        val start = content.indexOf('{')
-        val end = content.lastIndexOf('}')
-        if (start < 0 || end <= start) return null
-        return try {
-            JsonParser
-                .parseString(content.substring(start, end + 1))
-                .takeIf { it.isJsonObject }
-                ?.asJsonObject
-                ?.takeIf { it.get("paragraphs") is JsonArray }
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun commentIds(text: String): List<String> =
-        COMMENT
-            .findAll(text)
-            .flatMap { it.groupValues[1].split(Regex("[\\s,;]+")) }
-            .filter { it.isNotBlank() }
-            .toList()
-
-    private fun stripComments(text: String) = COMMENT.replace(text, " ")
 
     // ---- Markdown ----
 
@@ -419,14 +305,11 @@ class KnowledgeDocRenderer(
                 appendLine()
                 appendLine("## Not placed")
                 appendLine()
-                unplaced.forEach { appendLine("- ${it.text.trim().replace(Regex("\\s+"), " ")}") }
+                unplaced.forEach { appendLine("- ${collapseSpaces(it.text)}") }
             }
         }
 
     companion object {
-        private val COMMENT = Regex("<!--\\s*(.*?)\\s*-->", RegexOption.DOT_MATCHES_ALL)
-        private const val MAX_DESCRIPTION = 80
-
         /** Relative Markdown link from the doc at [docPath] to the project-relative [target]. */
         fun relativeLink(
             docPath: String,

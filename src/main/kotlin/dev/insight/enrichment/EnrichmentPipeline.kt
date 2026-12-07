@@ -41,6 +41,8 @@ class EnrichmentPipeline(
     private val complete: CompletionFn?,
     private val cache: EnrichmentCache,
     private val options: EnrichmentOptions = EnrichmentOptions(),
+    /** Pause between retries of timed-out decisions requests; replaced in tests so they need not wait. */
+    private val pause: suspend (Long) -> Unit = { delay(it) },
 ) {
     /** Edge keys of the result refer to [liftCalls] of the input graph. */
     suspend fun run(
@@ -87,7 +89,7 @@ class EnrichmentPipeline(
                     ::evaluateWithRetry,
                     cache,
                     options.decisionConcurrency,
-                ).enrich(input, judgedEdges(input, visibility), progress)
+                ).enrich(input, judgedEdges(input, visibility, options.maxEdges), progress)
             } else {
                 null
             }
@@ -122,20 +124,7 @@ class EnrichmentPipeline(
             visibility = visibility,
             summaries = summaries?.summaries.orEmpty(),
             effects = effects,
-            stats =
-                EnrichmentStats(
-                    nodeRequests = nodes?.requests ?: 0,
-                    edgeRequests = edges?.requests ?: 0,
-                    llmRequests =
-                        (labels?.requests ?: 0) + (if (domains.isNotEmpty()) 1 else 0) + (flows?.llmRequests ?: 0) +
-                            (summaries?.requests ?: 0),
-                    cacheHits = (nodes?.cacheHits ?: 0) + (edges?.cacheHits ?: 0) + (summaries?.cacheHits ?: 0),
-                    failures =
-                        (nodes?.failures ?: 0) + (edges?.failures ?: 0) + (labels?.failures ?: 0) + (flows?.failures ?: 0) +
-                            (summaries?.failures ?: 0),
-                    inputTokens = (nodes?.inputTokens ?: 0) + (edges?.inputTokens ?: 0),
-                    durationMillis = System.currentTimeMillis() - started,
-                ),
+            stats = enrichmentStats(nodes, edges, labels, domains, flows, summaries, System.currentTimeMillis() - started),
         )
     }
 
@@ -146,32 +135,54 @@ class EnrichmentPipeline(
                 return evaluate(request)
             } catch (e: HttpTimeoutException) {
                 LOG.info("Decision request timed out (attempt ${attempt + 1}); retrying", e)
-                delay(2_000L shl attempt)
+                pause(2_000L shl attempt)
             }
         }
         return evaluate(request)
     }
 
-    /** In-project calls between classified symbols, most visible callers first, capped at [EnrichmentOptions.maxEdges]. */
-    private fun judgedEdges(
-        input: EnrichmentInput,
-        visibility: Map<Int, Double>,
-    ): List<CallGraphEdge> =
-        input.graph.edges
-            .filter { edge ->
-                edge.kind == RelationKind.CALL &&
-                    edge.caller != edge.callee &&
-                    input.facts[edge.caller]?.kind in CALLERS &&
-                    input.facts[edge.callee]?.kind in CLASSIFIED
-            }.sortedWith(compareByDescending<CallGraphEdge> { visibility[it.caller] ?: 0.0 }.thenBy { it.caller }.thenBy { it.callee })
-            .take(options.maxEdges)
-
     private companion object {
         val LOG = logger<EnrichmentPipeline>()
-        val CLASSIFIED = setOf(SymbolKind.FUNCTION, SymbolKind.CLASS)
-        val CALLERS = setOf(SymbolKind.FUNCTION, SymbolKind.PROPERTY)
     }
 }
+
+private val CLASSIFIED = setOf(SymbolKind.FUNCTION, SymbolKind.CLASS)
+private val CALLERS = setOf(SymbolKind.FUNCTION, SymbolKind.PROPERTY)
+
+/** Request, cache and failure counts over the phases that ran (null for a skipped phase). The taxonomy is one request when it found areas. */
+internal fun enrichmentStats(
+    nodes: NodeEnrichmentResult?,
+    edges: EdgeEnrichmentResult?,
+    labels: GroupLabelResult?,
+    domains: List<Domain>,
+    flows: FlowResult?,
+    summaries: SummaryResult?,
+    durationMillis: Long,
+) = EnrichmentStats(
+    nodeRequests = nodes?.requests ?: 0,
+    edgeRequests = edges?.requests ?: 0,
+    llmRequests = (labels?.requests ?: 0) + (if (domains.isNotEmpty()) 1 else 0) + (flows?.llmRequests ?: 0) + (summaries?.requests ?: 0),
+    cacheHits = (nodes?.cacheHits ?: 0) + (edges?.cacheHits ?: 0) + (summaries?.cacheHits ?: 0),
+    failures =
+        (nodes?.failures ?: 0) + (edges?.failures ?: 0) + (labels?.failures ?: 0) + (flows?.failures ?: 0) + (summaries?.failures ?: 0),
+    inputTokens = (nodes?.inputTokens ?: 0) + (edges?.inputTokens ?: 0),
+    durationMillis = durationMillis,
+)
+
+/** In-project calls between classified symbols, most visible callers first, capped at [maxEdges]. */
+internal fun judgedEdges(
+    input: EnrichmentInput,
+    visibility: Map<Int, Double>,
+    maxEdges: Int,
+): List<CallGraphEdge> =
+    input.graph.edges
+        .filter { edge ->
+            edge.kind == RelationKind.CALL &&
+                edge.caller != edge.callee &&
+                input.facts[edge.caller]?.kind in CALLERS &&
+                input.facts[edge.callee]?.kind in CLASSIFIED
+        }.sortedWith(compareByDescending<CallGraphEdge> { visibility[it.caller] ?: 0.0 }.thenBy { it.caller }.thenBy { it.callee })
+        .take(maxEdges)
 
 /**
  * The analyzer attributes a call to its nearest declaration, which may be a local variable or parameter

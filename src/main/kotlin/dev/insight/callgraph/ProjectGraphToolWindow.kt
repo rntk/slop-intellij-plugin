@@ -47,7 +47,6 @@ import dev.insight.core.describeFailure
 import dev.insight.core.openInEditor
 import dev.insight.core.runCatchingReported
 import dev.insight.enrichment.ColorBy
-import dev.insight.enrichment.Domain
 import dev.insight.enrichment.EdgeFilter
 import dev.insight.enrichment.EnrichmentLens
 import dev.insight.enrichment.EnrichmentService
@@ -63,7 +62,6 @@ import dev.insight.graph.DetailGraph
 import dev.insight.graph.GraphDecorations
 import dev.insight.graph.GraphDetail
 import dev.insight.graph.GraphHierarchy
-import dev.insight.graph.RelationKind
 import dev.insight.graph.Section
 import dev.insight.graph.SymbolKind
 import dev.insight.graph.hierarchy
@@ -317,12 +315,7 @@ internal class ProjectGraphPanel(
                         focused: Boolean,
                     ): Component =
                         super.getListCellRendererComponent(list, value, index, selected, focused).also {
-                            if (index >= 0 &&
-                                (value as? SectionBy)?.enriched == true &&
-                                enrichment.latest == null
-                            ) {
-                                text = "$value (needs Enrich)"
-                            }
+                            sectionChoiceLabel(value, index, enrichment.latest != null)?.let { text = it }
                         }
                 }
         }
@@ -485,11 +478,7 @@ internal class ProjectGraphPanel(
             addActionListener { stepMatch(1) }
         }
         changesMode.addActionListener {
-            changesSection.hint =
-                changesMode.selectedItem
-                    .takeIf { it != ChangesMode.OFF }
-                    ?.toString()
-                    .orEmpty()
+            changesSection.hint = changesHint(selectedChangesMode())
             changesModeChanged()
         }
         changesBase.addActionListener { refreshChanges() }
@@ -697,23 +686,24 @@ internal class ProjectGraphPanel(
 
     private fun changesModeChanged() {
         if (updatingChanges) return
-        if (changesMode.selectedItem == ChangesMode.OFF) {
-            diffJob?.cancel()
-            changesStatus.text = ""
-            rerender()
-        } else if (diff?.graph?.let { it === result?.graph } == true) {
-            rerender()
-        } else {
-            refreshChanges()
+        when (changesTransition(selectedChangesMode(), diff?.graph?.let { it === result?.graph } == true)) {
+            ChangesTransition.CLEAR -> {
+                diffJob?.cancel()
+                changesStatus.text = ""
+                rerender()
+            }
+            ChangesTransition.RERENDER -> rerender()
+            ChangesTransition.REFRESH -> refreshChanges()
         }
     }
 
+    private fun selectedChangesMode(): ChangesMode? = changesMode.selectedItem as? ChangesMode
+
     /** The current diff while it belongs to the shown graph and the changes are on. */
-    private fun activeDiff(): DiffResult? =
-        diff?.takeIf { changesMode.selectedItem != ChangesMode.OFF && it.graph != null && it.graph === hierarchy?.graph }
+    private fun activeDiff(): DiffResult? = activeDiff(diff, selectedChangesMode(), hierarchy?.graph)
 
     private val changedOnly: Boolean
-        get() = changesMode.selectedItem == ChangesMode.CHANGED_ONLY && activeDiff()?.changed?.isNotEmpty() == true
+        get() = isChangedOnly(selectedChangesMode(), activeDiff())
 
     /** Shows a subset of the graph (search filter or changed only), where groups do not expand in place. */
     private val onlyView: Boolean get() = filtering || changedOnly
@@ -731,24 +721,14 @@ internal class ProjectGraphPanel(
                     val computed = diffService.compute(built, request)
                     if (disposed || result !== built) return@launch
                     diff = computed
-                    changesStatus.text =
-                        when {
-                            computed.files.isEmpty() -> "No changes vs ${computed.base}"
-                            else ->
-                                "${computed.files.size} file(s) vs ${computed.base}: +${computed.added} −${computed.removed} · " +
-                                    if (computed.changed.isEmpty()) {
-                                        "no changed symbols, showing the full graph"
-                                    } else {
-                                        "${computed.changed.size} changed symbol(s), ${computed.neighborhood.size} with callers and callees"
-                                    }
-                        }
+                    changesStatus.text = changesStatusText(computed)
                     rerender()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     thisLogger().info("Mapping changes failed", e)
                     diff = null
-                    changesStatus.text = "Changes unavailable: ${e.message ?: e.javaClass.simpleName}"
+                    changesStatus.text = changesFailureText(e)
                     rerender()
                 }
             }
@@ -776,19 +756,12 @@ internal class ProjectGraphPanel(
         flowChoice.toolTipText = flow?.description
         previousStep.isEnabled = flow != null && enrichment.latest != null
         nextStep.isEnabled = previousStep.isEnabled
-        val active =
-            buildList {
-                if (hideTests.isSelected) add("tests hidden")
-                if (hideUtilities.isSelected) add("utilities hidden")
-                if (edgeFilter.selectedItem != EdgeFilter.ALL) add(edgeFilter.selectedItem?.toString().orEmpty())
-                if (flow != null) add("Flow: ${flowChoice.selectedItem}")
-            }
-        val summary = active.joinToString(" · ")
-        if (::filtersSection.isInitialized) filtersSection.hint = summary
-        filterSummary.text = if (active.isEmpty()) "" else "Active filters: $summary"
-        filterSummary.toolTipText = filterSummary.text
-        filterSummary.isVisible = active.isNotEmpty()
-        resetFilters.isEnabled = active.isNotEmpty()
+        val active = filterSummary(hideTests.isSelected, hideUtilities.isSelected, edgeFilter.selectedItem as? EdgeFilter, flow?.name)
+        if (::filtersSection.isInitialized) filtersSection.hint = active.hint
+        filterSummary.text = active.text
+        filterSummary.toolTipText = active.text
+        filterSummary.isVisible = !active.isEmpty
+        resetFilters.isEnabled = !active.isEmpty
     }
 
     /** Fills the flow list from the latest enrichment, keeping the chosen flow if it still exists, and enables the lens row accordingly. */
@@ -804,7 +777,7 @@ internal class ProjectGraphPanel(
                         .orEmpty()
                         .map(::FlowChoice)
             flowChoice.model = DefaultComboBoxModel(choices.toTypedArray())
-            flowChoice.selectedItem = choices.firstOrNull { it.flow != null && it.flow.id == options.flowId } ?: choices.first()
+            flowChoice.selectedIndex = flowChoiceIndex(choices.mapNotNull { it.flow }, options.flowId)
             options = options.copy(flowId = selectedFlow()?.id)
         } finally {
             updatingLens = false
@@ -815,8 +788,11 @@ internal class ProjectGraphPanel(
 
     /** Redraws with the current options, keeping the selected symbol. */
     private fun rerender() {
-        if (hierarchy != null) render(canvas.selected?.let { view?.sources?.getOrNull(it) })
+        if (hierarchy != null) render(selectedSource())
     }
+
+    /** The hierarchy id of the selected canvas node. */
+    private fun selectedSource(): Int? = canvas.selected?.let { view?.sources?.getOrNull(it) }
 
     /** Runs a lens computation; a failure is logged and replaced by [fallback] so the plain graph still shows. */
     private fun <T> lens(
@@ -841,9 +817,8 @@ internal class ProjectGraphPanel(
         val snapshot = enrichment.latest ?: return
         val nodes = lens(emptyList()) { EnrichmentLens.flowSteps(snapshot, tree.graph, flow.id) }
         if (nodes.isEmpty()) return
-        val current = canvas.selected?.let { view?.sources?.getOrNull(it) }?.let(nodes::indexOf) ?: -1
-        val target = nodes[if (current < 0) (if (delta > 0) 0 else nodes.lastIndex) else (current + delta).coerceIn(nodes.indices)]
-        val shownNow = view?.shownId(target)?.takeIf { view?.sources?.getOrNull(it) == target }
+        val target = nodes[stepIndex(nodes.size, selectionIndex(nodes, selectedSource()), delta, wrap = false)]
+        val shownNow = view?.shownExactly(target)
         navigate(target, focus = false)
         if (shownNow != null) {
             canvas.select(shownNow)
@@ -871,15 +846,9 @@ internal class ProjectGraphPanel(
         val tree = hierarchy ?: return
         if (searchTimer.isRunning) searchChanged()
         if (matches.isEmpty()) return
-        val current =
-            canvas.selected
-                ?.let { view?.sources?.getOrNull(it) }
-                ?.let(matches::indexOf)
-                ?.takeIf { it >= 0 }
-                ?: currentMatch?.let(matches::indexOf) ?: -1
-        val target = matches[if (current < 0) (if (delta > 0) 0 else matches.lastIndex) else Math.floorMod(current + delta, matches.size)]
+        val target = matches[stepIndex(matches.size, selectionIndex(matches, selectedSource(), currentMatch), delta, wrap = true)]
         currentMatch = target
-        if (view?.shownId(target)?.let { view?.sources?.getOrNull(it) } == target) {
+        if (view?.shownExactly(target) != null) {
             markMatches()
         } else {
             render(target, expanded + tree.ancestors(target))
@@ -895,14 +864,8 @@ internal class ProjectGraphPanel(
         val active = search.text.isNotBlank()
         canvas.markMatches(if (active) matches.mapNotNullTo(hashSetOf(), shown::shownId) else null, currentMatch?.let(shown::shownId))
         val index = currentMatch?.let(matches::indexOf) ?: -1
-        matchCount.text =
-            when {
-                !active -> ""
-                matches.isEmpty() -> "No matches"
-                index >= 0 -> "${index + 1} of ${matches.size}"
-                else -> if (matches.size == 1) "1 match" else "${matches.size} matches"
-            }
-        searchSection.hint = if (filtering) "filtering · ${matchCount.text}" else matchCount.text
+        matchCount.text = matchCountText(active, matches.size, index)
+        searchSection.hint = searchHint(filtering, matchCount.text)
         previousMatch.isEnabled = matches.isNotEmpty()
         nextMatch.isEnabled = matches.isNotEmpty()
     }
@@ -920,11 +883,7 @@ internal class ProjectGraphPanel(
         }
         updatingChanges = true
         try {
-            if (changesMode.selectedItem ==
-                ChangesMode.CHANGED_ONLY
-            ) {
-                changesMode.selectedItem = ChangesMode.HIGHLIGHT
-            }
+            if (changesMode.selectedItem == ChangesMode.CHANGED_ONLY) changesMode.selectedItem = ChangesMode.HIGHLIGHT
         } finally {
             updatingChanges = false
         }
@@ -974,13 +933,7 @@ internal class ProjectGraphPanel(
             tree.view(
                 expanded,
                 excluded,
-                if (filter != null &&
-                    affected != null
-                ) {
-                    filter.intersect(affected)
-                } else {
-                    filter ?: affected
-                },
+                combineNodeFilters(filter, affected),
             )
         view = shown
         // Matches hidden by the lens cannot be shown.
@@ -1012,66 +965,17 @@ internal class ProjectGraphPanel(
         val target = focus?.let(shown::shownId)
         target?.let(canvas::select)
         SwingUtilities.invokeLater { if (!disposed) target?.let(canvas::reveal) ?: canvas.revealFile() }
-        val base = tree.graph
-        val files = base.nodes.count { it.kind == SymbolKind.FILE }
-        status.text = "${shown.graph.nodes.size} nodes shown · ${shown.graph.edges.size} relationships · " +
-            "${base.nodes.size - files} symbols in $files files"
+        status.text = graphStatusText(shown.graph, tree.graph)
     }
 
     private fun describe(id: Int?) {
-        val graph = view?.graph
-        val node = id?.let { graph?.nodes?.getOrNull(it) }
-        selection.text =
-            if (graph != null && node != null) {
-                val outgoing =
-                    graph.edges
-                        .filter { it.caller == node.id && it.kind != RelationKind.CONTAINS }
-                        .groupingBy { it.kind }
-                        .eachCount()
-                val incoming = graph.edges.count { it.callee == node.id && it.kind != RelationKind.CONTAINS }
-                val inside =
-                    if (node.hidden >
-                        0
-                    ) {
-                        " · ${node.hidden} inside, Enter to ${if (onlyView) "show in full graph" else "expand"}"
-                    } else {
-                        ""
-                    }
-                "${node.kind.name.lowercase()} ${node.name} · $incoming incoming · " +
-                    outgoing.entries.joinToString { "${it.value} ${it.key.name.lowercase()}" } + inside +
-                    (
-                        view
-                            ?.sources
-                            ?.getOrNull(node.id)
-                            ?.let(::annotationSummary)
-                            ?.let { " · $it" } ?: ""
-                    )
-            } else {
-                HINT
-            }
+        selection.text = selectionText(view?.graph, id, onlyView) { node -> view?.sources?.getOrNull(node)?.let(::annotationSummary) }
     }
 
     /** Model judgments for a node of the analysed graph, while the enrichment still matches it. */
     private fun annotationSummary(source: Int): String? {
         val snapshot = enrichment.latest?.takeIf { it.graph === result?.graph } ?: return null
-        val facts = snapshot.input.facts[source]
-        if (facts?.kind == SymbolKind.FILE) return snapshot.enrichment.groupLabels[facts.path]?.label
-        val annotation = snapshot.enrichment.nodes[source] ?: return null
-        val concerns =
-            annotation.concerns
-                .filterValues { it >= 0.5 }
-                .entries
-                .sortedByDescending { it.value }
-                .joinToString("/") { it.key }
-        val flows = snapshot.enrichment.flows.count { source in it.nodes }
-        return listOfNotNull(
-            annotation.layer?.choice,
-            annotation.phase?.choice,
-            annotation.domain?.choice?.takeIf { it != Domain.NONE },
-            concerns.takeIf { it.isNotEmpty() },
-            annotation.importance?.let { "importance %.1f".format(it.score) },
-            flows.takeIf { it > 0 }?.let { "in $it flow(s)" },
-        ).joinToString(" · ")
+        return annotationSummary(snapshot.enrichment, snapshot.input.facts[source], source)
     }
 
     fun enrich() {
@@ -1083,12 +987,7 @@ internal class ProjectGraphPanel(
             service.scope.launch(Dispatchers.EDT) {
                 try {
                     runCatchingReported(thisLogger(), "Enrichment failed") {
-                        val snapshot = enrichment.enrich(built)
-                        val stats = snapshot.enrichment.stats
-                        status.text = "Enriched ${snapshot.enrichment.nodes.size} symbols, ${snapshot.enrichment.edges.size} calls, " +
-                            "${snapshot.enrichment.flows.size} flows, ${snapshot.enrichment.domains.size} areas " +
-                            "in ${stats.durationMillis / 1000}s " +
-                            "(${stats.cacheHits} cached, ${stats.failures} failed)"
+                        status.text = enrichedStatusText(enrichment.enrich(built).enrichment)
                         reportAction.isEnabled = true
                         refreshLens()
                         project.publishGraphEvent { enrichmentChanged() }
@@ -1126,11 +1025,11 @@ internal class ProjectGraphPanel(
     private fun activate(id: Int) {
         val tree = hierarchy ?: return
         val source = view?.sources?.getOrNull(id) ?: return
-        when {
-            !tree.isGroup(source) -> navigate(source)
-            onlyView -> showInGraph(source)
-            source in expanded -> setExpanded(expanded - source, source)
-            else -> setExpanded(expanded + source, source)
+        when (activateAction(tree.isGroup(source), onlyView) { tree.key(source) in expandedKeys.orEmpty() }) {
+            ActivateAction.OPEN_SOURCE -> navigate(source)
+            ActivateAction.SHOW_IN_GRAPH -> showInGraph(source)
+            ActivateAction.COLLAPSE -> setExpanded(expanded - source, source)
+            ActivateAction.EXPAND -> setExpanded(expanded + source, source)
         }
     }
 
@@ -1153,39 +1052,36 @@ internal class ProjectGraphPanel(
         val source = view?.sources?.getOrNull(id) ?: return null
         val built = result ?: return null
         val open = expanded
+        val entries =
+            menuEntries(
+                source,
+                built.pointers.getOrNull(source) != null,
+                tree.isGroup(source),
+                source in open,
+                onlyView,
+                tree.parent[source],
+            ) { tree.nodes[it].name }
+        if (entries.isEmpty()) return null
+        return JPopupMenu().apply {
+            for (entry in entries) add(JMenuItem(entry.text).apply { addActionListener { perform(entry, tree, built, open) } })
+        }
+    }
 
-        fun item(
-            text: String,
-            action: () -> Unit,
-        ) = JMenuItem(text).apply { addActionListener { action() } }
-        return JPopupMenu()
-            .apply {
-                add(
-                    item("Side by side") {
-                        openSourceCallChain(project, built, tree.sourceCallChain(source), tree.nodes[source].name)
-                    },
-                )
-                if (built.pointers.getOrNull(source) != null) {
-                    add(
-                        item("Context…") {
-                            showElementContext(project, built.pointers.getOrNull(source)?.element, canvas)
-                        },
-                    )
-                }
-                if (onlyView) {
-                    add(item("Show in full graph") { showInGraph(source) })
-                } else if (tree.isGroup(source)) {
-                    if (source in open) {
-                        add(item("Collapse") { setExpanded(open - source, source) })
-                    } else {
-                        add(item("Expand") { setExpanded(open + source, source) })
-                    }
-                    add(item("Expand all inside") { setExpanded(open + tree.groupsWithin(source), source) })
-                }
-                tree.parent[source].takeIf { it >= 0 && !onlyView }?.let { parent ->
-                    add(item("Collapse into ${tree.nodes[parent].name}") { setExpanded(open - parent, parent) })
-                }
-            }.takeIf { it.componentCount > 0 }
+    private fun perform(
+        entry: MenuEntry,
+        tree: GraphHierarchy,
+        built: CallGraphResult,
+        open: Set<Int>,
+    ) {
+        val target = entry.target
+        when (entry.action) {
+            MenuAction.SIDE_BY_SIDE -> openSourceCallChain(project, built, tree.sourceCallChain(target), tree.nodes[target].name)
+            MenuAction.CONTEXT -> showElementContext(project, built.pointers.getOrNull(target)?.element, canvas)
+            MenuAction.SHOW_IN_GRAPH -> showInGraph(target)
+            MenuAction.COLLAPSE, MenuAction.COLLAPSE_INTO -> setExpanded(open - target, target)
+            MenuAction.EXPAND -> setExpanded(open + target, target)
+            MenuAction.EXPAND_ALL -> setExpanded(open + tree.groupsWithin(target), target)
+        }
     }
 
     /** Builds a fresh graph after [debounce] ms. */
@@ -1250,28 +1146,7 @@ internal class ProjectGraphPanel(
         entryPointJob?.cancel()
     }
 
-    private enum class SearchMode(
-        val label: String,
-    ) {
-        HIGHLIGHT("Highlight"),
-        FILTER("Filter"),
-        ;
-
-        override fun toString() = label
-    }
-
-    private enum class ChangesMode(
-        val label: String,
-    ) {
-        OFF("Off"),
-        HIGHLIGHT("Highlight"),
-        CHANGED_ONLY("Changed only"),
-        ;
-
-        override fun toString() = label
-    }
-
     private companion object {
-        const val HINT = "Click a node for Side by side. Enter expands a group or opens a symbol's source."
+        const val HINT = PROJECT_GRAPH_HINT
     }
 }

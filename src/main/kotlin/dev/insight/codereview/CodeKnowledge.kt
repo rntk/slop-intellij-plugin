@@ -38,7 +38,6 @@ import dev.insight.knowledge.KnowledgeState
 import dev.insight.knowledge.KnowledgeStoreException
 import dev.insight.knowledge.LedgerEntry
 import dev.insight.knowledge.RatchetGuard
-import dev.insight.knowledge.RenderedDoc
 import dev.insight.knowledge.RetireEvidence
 import dev.insight.knowledge.Verdict
 import dev.insight.knowledge.accepted
@@ -59,7 +58,6 @@ import dev.insight.knowledge.ui.ReportKind
 import dev.insight.knowledge.ui.describeEvent
 import dev.insight.knowledge.ui.describeFinding
 import dev.insight.knowledge.ui.docTargetFor
-import dev.insight.knowledge.ui.fenced
 import dev.insight.knowledge.ui.fractionOf
 import dev.insight.knowledge.ui.knowledgeCounts
 import dev.insight.knowledge.ui.progressText
@@ -76,9 +74,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val LOG = logger<CodeKnowledge>()
-
-/** The most activity lines kept for the page. */
-private const val MAX_ACTIVITY = 400
 
 /**
  * The Knowledge view of a code review: runs the knowledge workflows (drift check, distillation, doc rendering) on the
@@ -106,7 +101,7 @@ internal class CodeKnowledge(
     private var fraction: Double? = null
     private var status: String? = null
     private var warnings: List<String> = emptyList()
-    private val activity = ArrayDeque<String>()
+    private val activity = ActivityLog()
     private var reports: List<KnowledgeReport> = emptyList()
     private var selectedReport: ReportKind? = null
     private var reportSerial = 0
@@ -175,16 +170,11 @@ internal class CodeKnowledge(
             fraction = fraction,
             status = status,
             warnings = warnings,
-            activity = synchronized(activity) { activity.toList() },
+            activity = activity.snapshot(),
             reports = reports,
             selectedReport = selectedReport,
             reportSerial = reportSerial,
-            docs =
-                if (docSelection.isEmpty()) {
-                    "flows/*.md"
-                } else {
-                    "${docSelection.size} chosen ${if (docSelection.size == 1) "doc" else "docs"}"
-                },
+            docs = docsLabel(docSelection.size),
             location = service.directory()?.toString(),
             error = base?.reloadError ?: loadError,
             canDistill = scopeFiles().isNotEmpty(),
@@ -204,7 +194,7 @@ internal class CodeKnowledge(
     fun checkDocs(): Job? =
         start("Checking docs") { base, progress ->
             val docs = readDocs()
-            if (docs.isEmpty()) return@start Outcome("No docs to check. Add Markdown files under flows/ or choose docs.")
+            if (docs.isEmpty()) return@start Outcome(NO_DOCS_STATUS)
             val completion = completion().getOrNull()
             val resolver = PsiAnchorResolver(project)
             val report =
@@ -218,8 +208,7 @@ internal class CodeKnowledge(
                 ).check(docs, progress) { record(describeFinding(it)) }
             val c = report.counts
             Outcome(
-                "Checked ${c.claims} statements in ${c.docs} ${if (c.docs == 1) "doc" else "docs"}: ${report.issues.size} to look at, " +
-                    "${c[DriftKind.OK]} ok.",
+                checkStatus(c.claims, c.docs, report.issues.size, c[DriftKind.OK]),
                 report.warnings,
                 listOf(KnowledgeReport(ReportKind.DRIFT, "Drift report", report.toMarkdown())),
                 ReportKind.DRIFT,
@@ -230,10 +219,10 @@ internal class CodeKnowledge(
     fun distill(): Job? =
         start("Distilling scope") { base, progress ->
             val files = scopeFiles()
-            if (files.isEmpty()) return@start Outcome("There are no files in scope to distill.")
+            if (files.isEmpty()) return@start Outcome(NO_SCOPE_STATUS)
             val completion =
                 completion().getOrElse {
-                    return@start Outcome("No assistant is configured (${it.message}). Set up a model in Settings, then distill the scope.")
+                    return@start Outcome(noAssistantStatus(it.message))
                 }
             val registry = ToolRegistry().register("locating, reading and searching current project files", projectContextTools(project))
             val result =
@@ -247,8 +236,7 @@ internal class CodeKnowledge(
                     registry = registry,
                 ).run(files, progress) { event -> describeEvent(event)?.let(::record) }
             Outcome(
-                "Distilled ${result.distilled} of ${result.partitions} areas (${result.skipped} unchanged): ${result.submitted} ops, " +
-                    "${result.rejected} rejected by the ratchet.",
+                distillStatus(result.distilled, result.partitions, result.skipped, result.submitted, result.rejected),
                 result.warnings,
             )
         }
@@ -264,7 +252,7 @@ internal class CodeKnowledge(
             val diff = KnowledgeDocDiff.unified(existing, doc.markdown, doc.path)
             progress.report("Rendering ${target.title}", 1, 1)
             Outcome(
-                "Rendered a draft of ${doc.path} from ${doc.usedClaimIds.size} claims; nothing was written.",
+                renderStatus(doc.path, doc.usedClaimIds.size),
                 doc.warnings,
                 listOf(
                     KnowledgeReport(ReportKind.DRAFT, "Draft ${doc.path}", draftMarkdown(doc, existing != null), copyText = doc.markdown),
@@ -290,7 +278,7 @@ internal class CodeKnowledge(
         fraction = null
         status = null
         warnings = emptyList()
-        synchronized(activity) { activity.clear() }
+        activity.clear()
         val run =
             scope.launch(start = CoroutineStart.LAZY) {
                 val self = coroutineContext[Job]!!
@@ -340,8 +328,7 @@ internal class CodeKnowledge(
                             status = outcome?.status ?: note
                             warnings = outcome?.warnings.orEmpty()
                             outcome?.let { done ->
-                                val kinds = done.reports.map { it.kind }.toSet()
-                                reports = (reports.filter { it.kind !in kinds } + done.reports).sortedBy { it.kind.ordinal }
+                                reports = mergeReports(reports, done.reports)
                                 done.selected?.let {
                                     selectedReport = it
                                     reportSerial++
@@ -519,10 +506,7 @@ internal class CodeKnowledge(
 
     /** Adds a line to the activity from any thread; the page follows shortly. */
     private fun record(line: String) {
-        synchronized(activity) {
-            if (activity.size >= MAX_ACTIVITY) activity.removeFirst()
-            activity.addLast(line)
-        }
+        activity.add(line)
         scope.launch { queueRefresh() }
     }
 
@@ -572,60 +556,5 @@ internal class CodeKnowledge(
 
     internal companion object {
         const val REFRESH_MS = 150L
-
-        fun draftMarkdown(
-            doc: RenderedDoc,
-            exists: Boolean,
-        ): String =
-            buildString {
-                appendLine(
-                    "> Draft for `${doc.path}`${if (exists) "" else " (a new doc)"}. Nothing was written to disk; use Copy draft to take it.",
-                )
-                appendLine()
-                append(doc.markdown.trimEnd())
-                appendLine()
-                if (doc.excluded.isNotEmpty()) {
-                    appendLine()
-                    appendLine("---")
-                    appendLine()
-                    appendLine(
-                        "Left out of the draft: " +
-                            doc.excluded
-                                .groupingBy { it.reason }
-                                .eachCount()
-                                .entries
-                                .joinToString(", ") { (reason, n) -> "$n ${reason.name.lowercase().replace('_', ' ')}" } + ".",
-                    )
-                }
-                if (doc.warnings.isNotEmpty()) {
-                    appendLine()
-                    appendLine("Warnings:")
-                    doc.warnings.forEach { appendLine("- $it") }
-                }
-            }
-
-        fun diffMarkdown(
-            path: String,
-            diff: String,
-            exists: Boolean,
-        ): String =
-            buildString {
-                appendLine("# Diff for $path")
-                appendLine()
-                when {
-                    diff.isBlank() -> appendLine("The draft matches the existing doc.")
-                    else -> {
-                        appendLine(
-                            if (exists) {
-                                "What the draft would change in the existing doc. A proposal: the doc is not written."
-                            } else {
-                                "The doc does not exist yet; this is what the draft would add. A proposal: nothing is written."
-                            },
-                        )
-                        appendLine()
-                        append(fenced(diff, "diff"))
-                    }
-                }
-            }
     }
 }
