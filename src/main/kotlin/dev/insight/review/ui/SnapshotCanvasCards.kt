@@ -194,10 +194,11 @@ internal class SnapshotCanvasCards(
                 BorderLayout.CENTER,
             )
             val canvasText = vocabulary.showOnCanvas
-            if (canvasText != null) {
+            val show = sourceActions.showDiffCard
+            if (canvasText != null && show != null) {
                 add(
                     InplaceButton(IconButton(canvasText, vocabulary.showOnCanvasIcon, vocabulary.showOnCanvasIcon)) {
-                        sourceActions.showDiffCard(path)
+                        show(path)
                     }.apply {
                         cursor = Cursor.getDefaultCursor()
                         toolTipText = canvasText

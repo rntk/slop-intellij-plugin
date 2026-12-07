@@ -342,10 +342,14 @@ internal class ChangeSummaryDocumentPanel(
         nodesByPath[file.path]?.let(actions.openNode) ?: actions.openFile(file.path)
     }
 
-    override fun showFile(file: ReviewSource) {
+    override fun showFileAction(file: ReviewSource): (() -> Unit)? {
         val show = actions.showNode
         val node = nodesByPath[file.path]
-        if (show != null && node != null) show(node) else actions.showDiffCard(file.path)
+        return if (show != null && node != null) {
+            { show(node) }
+        } else {
+            actions.showDiffCard?.let { showFile -> { showFile(file.path) } }
+        }
     }
 
     override fun wholeFileAction(file: ReviewSource): (() -> Unit)? = nodesByPath[file.path]?.let(actions::wholeFileAction)

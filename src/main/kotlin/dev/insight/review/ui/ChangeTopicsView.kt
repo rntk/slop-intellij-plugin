@@ -292,12 +292,12 @@ internal class ChangeTopicsViewState(
  */
 internal class ChangeTopicActions(
     val openFile: (String) -> Unit,
-    val showDiffCard: (String) -> Unit,
+    val showDiffCard: ((String) -> Unit)?,
     val refresh: () -> Unit = {},
     val trace: (String, Int, Boolean) -> Unit = { _, _, _ -> },
     /** Open or show a file node of the summary tree; by default by its path. A null [showNode] hides the canvas button. */
     val openNode: (SummaryNode) -> Unit = { openFile(it.path) },
-    val showNode: ((SummaryNode) -> Unit)? = { showDiffCard(it.path) },
+    val showNode: ((SummaryNode) -> Unit)? = showDiffCard?.let { show -> { node -> show(node.path) } },
     val review: SummaryReviewPresentation? = null,
     /** Summary actions for the entry with this reading identity, such as filling or regenerating its summaries; null hides them. */
     val entryMenu: ((String) -> JPopupMenu)? = null,
@@ -416,7 +416,7 @@ internal abstract class DocumentColumnsPanel(
 
     protected abstract fun openFile(file: ReviewSource)
 
-    protected abstract fun showFile(file: ReviewSource)
+    protected open fun showFileAction(file: ReviewSource): (() -> Unit)? = null
 
     protected open fun wholeFileAction(file: ReviewSource): (() -> Unit)? = null
 
@@ -946,9 +946,11 @@ internal abstract class DocumentColumnsPanel(
                         add(ActionLink("Open file") { open() }.apply { font = cardFont(JBFont.small()) })
                     }
                     explainFileAction(file)?.let { add(explainLink(it, explainEnabled, cardFont(JBFont.small()))) }
-                    vocabulary.showOnCanvas?.let { label ->
+                    val label = vocabulary.showOnCanvas
+                    val show = showFileAction(file)
+                    if (label != null && show != null) {
                         add(
-                            InplaceButton(IconButton(label, vocabulary.showOnCanvasIcon, vocabulary.showOnCanvasIcon)) { showFile(file) }
+                            InplaceButton(IconButton(label, vocabulary.showOnCanvasIcon, vocabulary.showOnCanvasIcon)) { show() }
                                 .apply {
                                     cursor = Cursor.getDefaultCursor()
                                     toolTipText = label
@@ -1329,7 +1331,7 @@ internal class ChangeTopicsPanel(
 
     override fun openFile(file: ReviewSource) = actions.openFile(file.path)
 
-    override fun showFile(file: ReviewSource) = actions.showDiffCard(file.path)
+    override fun showFileAction(file: ReviewSource): (() -> Unit)? = actions.showDiffCard?.let { show -> { show(file.path) } }
 
     override fun summaryBody(
         identity: String,

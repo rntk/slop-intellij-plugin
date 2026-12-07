@@ -211,6 +211,14 @@ internal class ChangeTopicHierarchyPanel(
         val node = summaries.tree.scopeNode(file.path, SummaryKind.FILE)
         val summary = summaries.fileTexts[file.path] ?: readingIds[identity]?.let(reading::text)
         val mark = marks[identity]
+        val showOnCanvas =
+            actions.showNode?.let { show ->
+                if (node != null) {
+                    { show(node) }
+                } else {
+                    actions.showDiffCard?.let { showFile -> { showFile(file.path) } }
+                }
+            }
         val leaf =
             fileCard(
                 file,
@@ -219,7 +227,7 @@ internal class ChangeTopicHierarchyPanel(
                 column,
                 active?.contains(index) == true,
                 { node?.let(actions.openNode) ?: actions.openFile(file.path) },
-                actions.showNode?.let { show -> { node?.let(show) ?: actions.showDiffCard(file.path) } },
+                showOnCanvas,
                 mark,
                 badge(identity),
                 review = readingIds[identity]?.let { actions.review?.control(reading.tree[it], summaryFont()) },

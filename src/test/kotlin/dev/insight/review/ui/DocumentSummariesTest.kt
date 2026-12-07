@@ -26,8 +26,6 @@ class DocumentSummariesTest {
 
                 override fun openFile(file: ReviewSource) {}
 
-                override fun showFile(file: ReviewSource) {}
-
                 override fun isSelected(item: RailItem) = false
 
                 override fun select(item: RailItem) {}

@@ -79,7 +79,7 @@ internal class ChangeSummaryActions(
     val toggle: (String) -> Unit,
     val select: (String) -> Unit,
     val openFile: (String) -> Unit,
-    val showDiffCard: (String) -> Unit,
+    val showDiffCard: ((String) -> Unit)?,
     /** Shows the context of word [Int]; with `true`, also searches what its segment cites and selects the best match. */
     val trace: (String, Int, Boolean) -> Unit = { _, _, _ -> },
     /** Searches what the segments holding the selected characters of a summary cite; null hides the selection's context menu. */
@@ -91,7 +91,7 @@ internal class ChangeSummaryActions(
     /** Open the file of a node, at the node's first line for a part; by default the file by its path. */
     val openNode: (SummaryNode) -> Unit = { openFile(it.path) },
     /** Put a node's source on the canvas; null hides the buttons. */
-    val showNode: ((SummaryNode) -> Unit)? = { showDiffCard(it.path) },
+    val showNode: ((SummaryNode) -> Unit)? = showDiffCard?.let { show -> { node -> show(node.path) } },
     val openWholeFile: ((PatchSource) -> Unit)? = null,
     val openDirectory: ((SummaryNode) -> Unit)? = null,
     /** Ask the review chat to explain a summary entry (/explain); null hides Explain. */

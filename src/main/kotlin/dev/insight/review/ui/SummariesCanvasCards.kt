@@ -53,7 +53,7 @@ import javax.swing.event.DocumentEvent
 internal data class SummariesCanvasActions(
     val open: (String) -> Unit,
     val openNode: (SummaryNode) -> Unit,
-    val showNode: (SummaryNode) -> Unit,
+    val showNode: ((SummaryNode) -> Unit)?,
     val openLines: (SummaryNode, LineTrace) -> Unit,
     val toggleReviewed: (SummaryNode, Boolean) -> Unit,
     val replace: (CanvasTabKey, JPanel) -> Unit,

@@ -39,7 +39,7 @@ import javax.swing.event.DocumentEvent
 internal data class TopicsCanvasActions(
     val openFile: (String) -> Unit,
     val openNode: (SummaryNode) -> Unit,
-    val showNode: (SummaryNode) -> Unit,
+    val showNode: ((SummaryNode) -> Unit)?,
     val openLines: (SummaryNode, LineTrace) -> Unit,
     val toggleReviewed: (SummaryNode, Boolean) -> Unit,
     val refresh: () -> Unit,

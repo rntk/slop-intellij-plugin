@@ -74,9 +74,11 @@ internal class NoteCanvas(
 ) : JPanel(BorderLayout()),
     Disposable {
     private val openFileAt: (String, Int?) -> Unit = sourceActions.openFileAt ?: { path, _ -> open(path) }
-    private val showFileLines: (String, IntRange) -> Unit = sourceActions.showFileLines ?: { path, _ -> sourceActions.showDiffCard(path) }
+    private val showFileLines: (String, IntRange) -> Unit =
+        sourceActions.showFileLines ?: { path, _ -> sourceActions.showDiffCard?.invoke(path) }
     private val openSummaryNode: (SummaryNode) -> Unit = summaryActions.openNode ?: { node -> open(node.path) }
-    private val showSummaryNode: (SummaryNode) -> Unit = summaryActions.showNode ?: { node -> sourceActions.showDiffCard(node.path) }
+    private val showSummaryNode: ((SummaryNode) -> Unit)? =
+        summaryActions.showNode ?: sourceActions.showDiffCard?.let { show -> { node -> show(node.path) } }
     private val openSummaryLines: (SummaryNode, LineTrace) -> Unit = summaryActions.openLines ?: { node, _ -> openSummaryNode(node) }
     internal val tabs = ReviewPages()
     internal var reviewDestinations: () -> Map<dev.insight.context.ReviewDestination, () -> Unit> = { emptyMap() }

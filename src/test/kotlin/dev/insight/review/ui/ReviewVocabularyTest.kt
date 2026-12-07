@@ -1,5 +1,6 @@
 package dev.insight.review.ui
 
+import com.intellij.testFramework.ApplicationRule
 import com.intellij.ui.InplaceButton
 import com.intellij.ui.components.ActionLink
 import dev.insight.codereview.CodeFile
@@ -22,6 +23,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.ClassRule
 import org.junit.Test
 import java.awt.Component
 import java.awt.Container
@@ -32,6 +34,12 @@ import javax.swing.text.JTextComponent
 
 /** The canvas serves a code base as well as a diff: other words, parts of large files, and a canvas owned by another tab. */
 class ReviewVocabularyTest {
+    companion object {
+        @ClassRule
+        @JvmField
+        val application = ApplicationRule()
+    }
+
     private data class Source(
         override val path: String,
         override val facts: List<String> = listOf("420 lines"),
@@ -70,24 +78,24 @@ class ReviewVocabularyTest {
         val topics = ReviewTopics(files).assign("src/wallet.kt", "Storage>Wallet").assign("src/auth.kt", "Storage>Auth")
         val summaries = ReviewSummaries(buildSummaryTree(files, rootLabel = ReviewVocabulary.CODE.rootName))
         val opened = mutableListOf<String>()
-        val shown = mutableListOf<String>()
         val canvas =
             NoteCanvas(
                 { opened += it },
                 {},
                 vocabulary = ReviewVocabulary.CODE,
-                sourceActions =
-                    SourceCanvasActions(showDiffCard = {
-                        shown +=
-                            it
-                    }),
+                sourceActions = SourceCanvasActions(showDiffCard = null),
             ).apply { setSize(1600, 900) }
         try {
             canvas.showNotes(CanvasState(emptyList(), topics = TopicsCard(topics, summaries, canRun = true)))
             layoutTree(canvas)
             assertEquals(ChangeTopicsMode.HIERARCHY, canvas.topicsView.mode)
-            assertEquals(1, descendants(canvas).filterIsInstance<ChangeTopicHierarchyPanel>().size)
+            val hierarchy = descendants(canvas).filterIsInstance<ChangeTopicHierarchyPanel>().single()
             assertTrue(descendants(canvas).none { it is SourceTextView })
+            val hierarchyLink = descendants(hierarchy).filterIsInstance<ActionLink>().first { it.text == "auth.kt" }
+            assertEquals("Open src/auth.kt in the editor", hierarchyLink.toolTipText)
+            hierarchyLink.doClick()
+            assertEquals(listOf("src/auth.kt"), opened)
+            assertTrue(descendants(hierarchy).filterIsInstance<InplaceButton>().none { it.toolTipText == "Show source in tab" })
             selectTopicsMode(descendants(canvas), "Document")
             layoutTree(canvas)
             assertEquals(ChangeTopicsMode.DOCUMENT, canvas.topicsView.mode)
@@ -97,16 +105,12 @@ class ReviewVocabularyTest {
             assertTrue(descendants(canvas).none { it is PatchView || it is ChangeTopicHierarchyPanel })
             assertTrue(panel.components.any { it.name == "topic:1:storage > auth" })
             assertTrue(panel.components.any { it.name == "topic:pending" })
-            val buttons = descendants(canvas).filterIsInstance<InplaceButton>().filter { it.toolTipText == "Show source in tab" }
-            assertEquals(3, buttons.size)
-            assertTrue(descendants(canvas).filterIsInstance<InplaceButton>().none { it.toolTipText == "Show diff in tab" })
+            val previewLabels = setOf("Show source in tab", "Show diff in tab")
+            assertTrue(descendants(panel).filterIsInstance<InplaceButton>().none { it.toolTipText in previewLabels })
             val link = descendants(canvas).filterIsInstance<ActionLink>().first { it.text == "src/auth.kt" }
             assertEquals("Open src/auth.kt in the editor", link.toolTipText)
             link.doClick()
-            assertEquals(listOf("src/auth.kt"), opened)
-            // Without a node callback the canvas shows the file by path, as before.
-            buttons.first().doClick()
-            assertEquals(1, shown.size)
+            assertEquals(listOf("src/auth.kt", "src/auth.kt"), opened)
         } finally {
             canvas.dispose()
         }
@@ -212,6 +216,7 @@ class ReviewVocabularyTest {
                 },
                 {},
                 vocabulary = ReviewVocabulary.CODE,
+                sourceActions = SourceCanvasActions(showDiffCard = null),
                 summaryActions =
                     SummaryCanvasActions(
                         openNode = { opened += it },
@@ -224,7 +229,7 @@ class ReviewVocabularyTest {
             val panel = descendants(canvas).filterIsInstance<ChangeSummaryHierarchyPanel>().single()
             val card = panel.components.single { it.name == "file:lib/c.kt" } as Container
             assertTrue(descendants(card).filterIsInstance<javax.swing.JLabel>().any { it.text == "lib · 420 lines" })
-            assertTrue(descendants(card).filterIsInstance<InplaceButton>().any { it.toolTipText == "Show source in tab" })
+            assertTrue(descendants(card).filterIsInstance<InplaceButton>().none { it.toolTipText == "Show source in tab" })
             descendants(card).filterIsInstance<ActionLink>().single().doClick()
             assertEquals(listOf("file:lib/c.kt"), opened.map { it.identity })
         } finally {

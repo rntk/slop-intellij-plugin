@@ -330,9 +330,8 @@ internal class FileStructurePanel(
 
     override fun openFile(file: ReviewSource) = actions.openFile(card.file.path, (file as? BlockSource)?.block?.lines?.first)
 
-    override fun showFile(file: ReviewSource) {
-        (file as? BlockSource)?.let { actions.showLines(card.file.path, it.block.lines) }
-    }
+    override fun showFileAction(file: ReviewSource): (() -> Unit)? =
+        (file as? BlockSource)?.let { source -> { actions.showLines(card.file.path, source.block.lines) } }
 
     override fun isSelected(item: RailItem): Boolean = false
 

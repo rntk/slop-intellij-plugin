@@ -43,7 +43,6 @@ import dev.insight.review.ReviewSymbols
 import dev.insight.review.ReviewTopicGenerator
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ReviewedMarkStore
-import dev.insight.review.SummaryNode
 import dev.insight.review.SymbolFile
 import dev.insight.review.TOPIC_SUMMARIES_MISSING
 import dev.insight.review.TreeBriefer
@@ -225,7 +224,7 @@ internal class CodeReviewTab(
                             symbol.absolutePath,
                         )?.let { OpenFileDescriptor(project, it, symbol.offset).navigate(true) }
                     },
-                    showDiffCard = { path -> showSourceBlock(path, null) },
+                    showDiffCard = null,
                     openFileAt = { path, line -> openFile(path, line) },
                     showFileLines = { path, lines -> showSourceBlock(path, lines) },
                     removeFileView = { closeFileView() },
@@ -257,7 +256,6 @@ internal class CodeReviewTab(
                     contextSummaries = summaryLauncher,
                     deleteOriginalSummaries = ::clearOriginalSummaries,
                     openNode = { node -> openFile(node.path, node.lines?.first) },
-                    showNode = { node: SummaryNode -> showSourceBlock(node.path, node.lines) },
                     openLines = { node, lines ->
                         findSourceFile(project, node.path, node.file?.absolutePath)?.let { openHighlightedLines(project, it, lines.after) }
                     },

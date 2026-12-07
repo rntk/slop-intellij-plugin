@@ -18,7 +18,8 @@ import kotlinx.coroutines.CoroutineScope
 /** Source and file navigation supplied by the review hosting the canvas. */
 internal data class SourceCanvasActions(
     val openSymbol: (ReviewSymbol) -> Unit = {},
-    val showDiffCard: (String) -> Unit = {},
+    /** Put file content on the canvas; null hides this action. */
+    val showDiffCard: ((String) -> Unit)? = {},
     /** Open a file at a line; null falls back to the canvas file opener. */
     val openFileAt: ((String, Int?) -> Unit)? = null,
     /** Put file lines on the canvas; null falls back to showing the file by path. */
