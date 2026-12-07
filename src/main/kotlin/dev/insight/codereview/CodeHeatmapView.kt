@@ -12,7 +12,6 @@ import com.intellij.platform.util.progress.RawProgressReporter
 import com.intellij.platform.util.progress.reportRawProgress
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBLabel
-import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
@@ -22,8 +21,8 @@ import dev.insight.decisions.DecisionFn
 import dev.insight.decisions.configuredDecisions
 import dev.insight.review.errors.ErrorRankingCache
 import dev.insight.review.errors.normalizeRankQuestion
+import dev.insight.review.ui.CameraKeys
 import dev.insight.review.ui.CodeHeatmapDocumentPanel
-import dev.insight.review.ui.DeepTopicsDocumentNavigation
 import dev.insight.review.ui.HeatScores
 import dev.insight.review.ui.PillButton
 import dev.insight.review.ui.PillCheckBox
@@ -41,12 +40,9 @@ import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
 import java.awt.Dimension
 import java.awt.FlowLayout
-import java.awt.Point
 import javax.swing.JPanel
 import javax.swing.JSlider
-import javax.swing.JViewport
 import javax.swing.SwingConstants
-import javax.swing.SwingUtilities
 
 private val LOG = logger<CodeHeatmapView>()
 
@@ -54,8 +50,8 @@ private const val DEFAULT_THRESHOLD = 50
 
 /**
  * Code heatmap: scores every block of the shown files against a free-form query with the Decisions API and shows the
- * answers over the source as a heatmap with a histogram rail ([CodeHeatmapDocumentPanel]). Zoom, keys and the jump in/out
- * memory are the Deep topics Document view's. Answers are cached per query for the life of the view.
+ * answers over the source as a heatmap with a histogram rail ([CodeHeatmapDocumentPanel]), which zooms and scrolls through a
+ * camera. Answers are cached per query for the life of the view.
  */
 internal class CodeHeatmapView(
     private val project: Project?,
@@ -90,8 +86,7 @@ internal class CodeHeatmapView(
     private var progress: Pair<Int, Int>? = null
     private var notice: String? = null
     private var currentHit: String? = null
-    private var panel: CodeHeatmapDocumentPanel? = null
-    private var scrollPosition = Point()
+    private var shown = false
     private var orderedBy: List<String> = emptyList()
 
     internal val queryField =
@@ -145,8 +140,25 @@ internal class CodeHeatmapView(
 
     private val body = JPanel(BorderLayout())
 
-    /** Zoom, keyboard scrolling and the jump in/out memory, shared with the Deep topics Document view. */
-    internal val navigation = DeepTopicsDocumentNavigation(component, rebuild = ::render, rememberScroll = { scrollPosition = Point(it) })
+    /** The source with its heat, laid out once; zoom, scrolling, keys and the way back are its camera.s. */
+    internal val document =
+        CodeHeatmapDocumentPanel(
+            project,
+            syntaxHighlights,
+        ) { block -> openAt(block.filePath, block.absolutePath, block.lines.first) }.apply {
+            selected = { block ->
+                currentHit = block.key
+                applyScores()
+            }
+        }
+    private val documentPane = document.withScrollbars()
+    private val keys: CameraKeys
+    private val documentControls =
+        JPanel(FlowLayout(FlowLayout.RIGHT, 0, 0)).apply {
+            isOpaque = false
+            border = JBUI.Borders.empty(2, 8)
+            add(document.controls())
+        }
 
     init {
         val queryRow =
@@ -190,8 +202,14 @@ internal class CodeHeatmapView(
             }
         component.add(header, BorderLayout.NORTH)
         component.add(body, BorderLayout.CENTER)
-        navigation.addKey("code-heatmap-next", listOf("N")) { jump(1) }
-        navigation.addKey("code-heatmap-previous", listOf("shift N")) { jump(-1) }
+        keys =
+            CameraKeys(
+                component,
+                listOf(
+                    Triple("code-heatmap-next", listOf("N")) { jump(1) },
+                    Triple("code-heatmap-previous", listOf("shift N")) { jump(-1) },
+                ),
+            ).also { it.target = document }
         render()
     }
 
@@ -233,7 +251,7 @@ internal class CodeHeatmapView(
             placeholder = if (this.files.isEmpty()) "No code to score." else null
             currentHit = null
             orderedBy = emptyList()
-            navigation.reset()
+            document.reset()
             render()
         }
         if (project == null) {
@@ -385,7 +403,7 @@ internal class CodeHeatmapView(
 
     /** Updates the shown panel in place; files are reordered only by [render], so they stay put while answers arrive. */
     private fun applyScores() {
-        panel?.applyScores(heat())
+        if (shown) document.applyScores(heat())
         updateStatus()
     }
 
@@ -400,9 +418,7 @@ internal class CodeHeatmapView(
         notice = null
         val index = hits.indexOfFirst { it.key == currentHit }
         val next = hits[if (index < 0) (if (step > 0) 0 else hits.lastIndex) else Math.floorMod(index + step, hits.size)]
-        currentHit = next.key
-        applyScores()
-        panel?.focus(next)
+        document.focus(next)
     }
 
     private fun updateStatus() {
@@ -429,9 +445,9 @@ internal class CodeHeatmapView(
 
     private fun render() {
         body.removeAll()
-        panel = null
         val message = placeholder
-        if (message != null || files.isEmpty()) {
+        shown = message == null && files.isNotEmpty()
+        if (!shown) {
             body.add(
                 JBLabel(message ?: "No code to score.", SwingConstants.CENTER).apply {
                     foreground = UIUtil.getContextHelpForeground()
@@ -449,58 +465,10 @@ internal class CodeHeatmapView(
                 } else {
                     heatFileOrder(files, scores).also { list -> orderedBy = list.map { it.absolutePath } }
                 }
-            val document =
-                CodeHeatmapDocumentPanel(ordered, navigation.zoom, project, syntaxHighlights) { block ->
-                    openAt(block.filePath, block.absolutePath, block.lines.first)
-                }
+            if (ordered != document.files) document.setFiles(ordered)
             document.applyScores(heat())
-            panel = document
-            val padded =
-                JPanel(BorderLayout()).apply {
-                    isOpaque = false
-                    border = JBUI.Borders.empty(10, 12, 12, 12)
-                    add(document, BorderLayout.CENTER)
-                }
-            val scroll =
-                object : JBScrollPane(padded) {
-                    private var pendingPosition: Point? = scrollPosition
-
-                    override fun doLayout() {
-                        super.doLayout()
-                        val position = pendingPosition ?: return
-                        val extent = viewport.extentSize
-                        if (extent.width <= 0 || extent.height <= 0) return
-                        viewport.doLayout()
-                        val size = viewport.viewSize
-                        viewport.viewPosition =
-                            Point(
-                                position.x.coerceIn(0, (size.width - extent.width).coerceAtLeast(0)),
-                                position.y.coerceIn(0, (size.height - extent.height).coerceAtLeast(0)),
-                            )
-                        pendingPosition = null
-                        scrollPosition = viewport.viewPosition
-                    }
-
-                    init {
-                        viewport.addChangeListener { if (pendingPosition == null) scrollPosition = viewport.viewPosition }
-                    }
-                }.apply {
-                    border = null
-                    verticalScrollBar.unitIncrement = JBUI.scale(16)
-                    horizontalScrollBar.unitIncrement = JBUI.scale(16)
-                    viewport.scrollMode = JViewport.SIMPLE_SCROLL_MODE
-                    viewport.addChangeListener { document.updateStickyHeaders(SwingUtilities.convertPoint(viewport, 0, 0, document).y) }
-                }
-            navigation.attach(scroll)
-            body.add(scroll, BorderLayout.CENTER)
-            body.add(
-                JPanel(FlowLayout(FlowLayout.RIGHT, 0, 0)).apply {
-                    isOpaque = false
-                    border = JBUI.Borders.empty(2, 8)
-                    add(navigation.controls())
-                },
-                BorderLayout.NORTH,
-            )
+            body.add(documentPane, BorderLayout.CENTER)
+            body.add(documentControls, BorderLayout.NORTH)
         }
         updateStatus()
         body.revalidate()
@@ -512,7 +480,8 @@ internal class CodeHeatmapView(
         extractJob?.cancel()
         stopRanking()
         if (scope.isInitialized()) scope.value.cancel()
-        navigation.dispose()
+        document.dispose()
+        keys.dispose()
     }
 }
 

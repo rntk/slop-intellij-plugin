@@ -186,6 +186,7 @@ internal class TopicsCanvasCard(
         generationRunning: Boolean,
         status: String?,
         entryMenu: ((String) -> JPopupMenu)?,
+        deepDocument: DeepDocumentHost? = null,
         installWheelZoom: (JScrollPane) -> Unit,
     ): JPanel {
         currentCard = null
@@ -201,6 +202,12 @@ internal class TopicsCanvasCard(
         val document = view.mode == ChangeTopicsMode.DOCUMENT
         val tree = view.mode == ChangeTopicsMode.TREE
         val viewZoom = if (document) documentZoom else 1.0
+        // Deep topics bring their own zoom controls once their document exists.
+        val controlsSlot =
+            JPanel(BorderLayout()).apply {
+                isOpaque = false
+                add(controls)
+            }
         val width =
             if (hierarchy) {
                 cardWidth(HierarchyColumnsPanel.defaultWidth(outline.depth))
@@ -315,7 +322,7 @@ internal class TopicsCanvasCard(
                     }
                 val views =
                     buildList<JComponent> {
-                        if (document) add(controls)
+                        if (document) add(controlsSlot)
                         // The tree has its own levels beside its Navigate field.
                         if (outline.depth > 0 && !tree) add(topicLevels(outline))
                         add(
@@ -444,7 +451,19 @@ internal class TopicsCanvasCard(
                 } else if (topics.files.isNotEmpty() &&
                     topics.files.all { it is DeepTopicSource }
                 ) {
-                    DeepTopicsDocumentPanel(content, view, shown, viewZoom, panelActions, project, syntaxHighlights)
+                    DeepTopicsDocumentPanel(
+                        content,
+                        view,
+                        shown,
+                        panelActions,
+                        project,
+                        syntaxHighlights,
+                        deepDocument?.memory ?: CameraMemory(),
+                    ).also { panel ->
+                        controlsSlot.removeAll()
+                        controlsSlot.add(panel.controls())
+                        deepDocument?.attach?.invoke(panel)
+                    }
                 } else {
                     ChangeTopicsPanel(content, view, inner, viewZoom, panelActions, vocabulary, project)
                 }
@@ -558,7 +577,7 @@ internal class TopicsCanvasCard(
             },
             BorderLayout.NORTH,
         )
-        val bodyScroll =
+        val bodyScroll by lazy(LazyThreadSafetyMode.NONE) {
             object : JBScrollPane(body) {
                 // A replacement can be built while its tab is hidden. Wait for its first usable layout.
                 private var pendingPosition: Point? = scrollPosition
@@ -589,7 +608,7 @@ internal class TopicsCanvasCard(
                 isOpaque = false
                 viewport.isOpaque = false
                 // A deep hierarchy may scroll sideways; leave room for that scroll bar.
-                val bodyWidth = if (columns is DeepTopicsDocumentPanel) body.preferredSize.width else width
+                val bodyWidth = width
                 val sideways = if (body.preferredSize.width > bodyWidth) horizontalScrollBar.preferredSize.height else 0
                 preferredSize = Dimension(bodyWidth, minOf(body.preferredSize.height + sideways, scaled(MAX_TOPICS_HEIGHT)))
                 verticalScrollBar.unitIncrement = scaled(16)
@@ -603,7 +622,6 @@ internal class TopicsCanvasCard(
                         when (columns) {
                             is HierarchyColumnsPanel -> columns.updateStickyHeaders(top)
                             is DocumentColumnsPanel -> columns.updateStickyHeaders(top)
-                            is DeepTopicsDocumentPanel -> columns.updateStickyHeaders(top)
                         }
                     }
                 }
@@ -616,15 +634,28 @@ internal class TopicsCanvasCard(
                     revealCanvasTrace(body, target)
                 }
             }
+        }
         val chart = if (showHierarchyDiffs) findHierarchyPanel(body) else null
         val readingArea =
-            chart?.let {
-                HierarchyPreviewPanel(it, bodyScroll, project, hierarchyPreviewPaths, { paths -> hierarchyPreviewPaths = paths })
-                    .also { preview -> hierarchyPreview = preview }
-            } ?: bodyScroll
+            if (columns is DeepTopicsDocumentPanel) {
+                deepReadingArea(columns)
+            } else {
+                chart?.let {
+                    HierarchyPreviewPanel(it, bodyScroll, project, hierarchyPreviewPaths, { paths -> hierarchyPreviewPaths = paths })
+                        .also { preview -> hierarchyPreview = preview }
+                } ?: bodyScroll
+            }
         card.add(readingArea, BorderLayout.CENTER)
         currentCard = card
         return card
+    }
+
+    /** The Deep topics document with its scrollbars, as tall as its content up to the usual card height. */
+    private fun deepReadingArea(document: DeepTopicsDocumentPanel): JComponent {
+        val size = document.preferredDocumentSize()
+        return document.withScrollbars().apply {
+            preferredSize = Dimension(size.width, minOf(size.height, scaled(MAX_TOPICS_HEIGHT)))
+        }
     }
 
     /** Level n shows topic levels 1..n+1 and folds the rest, as in the article hierarchy; the last level shows every file. */
@@ -722,3 +753,9 @@ internal class TopicsCanvasCard(
         const val TREE_WIDTH = 840
     }
 }
+
+/** What a host keeps for its Deep topics document across rebuilds: where the camera was, and who takes over each new one. */
+internal class DeepDocumentHost(
+    val memory: CameraMemory,
+    val attach: (DeepTopicsDocumentPanel) -> Unit,
+)

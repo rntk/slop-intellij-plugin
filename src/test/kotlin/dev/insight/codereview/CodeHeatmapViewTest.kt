@@ -7,19 +7,11 @@ import dev.insight.decisions.DecisionAnswer
 import dev.insight.decisions.DecisionResponse
 import dev.insight.decisions.DecisionUsage
 import dev.insight.review.ui.CodeHeatmapDocumentPanel
-import dev.insight.review.ui.DeepTopicsDocumentNavigation
 import dev.insight.review.ui.HeatScores
-import dev.insight.review.ui.SourceTextView
-import dev.insight.ui.layoutZoomContent
-import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Container
-import java.awt.Point
 import java.awt.event.MouseEvent
 import javax.swing.JLabel
-import javax.swing.JPanel
-import javax.swing.JScrollPane
-import javax.swing.SwingUtilities
 
 @Suppress("ktlint:standard:function-naming")
 class CodeHeatmapViewTest : BasePlatformTestCase() {
@@ -37,79 +29,122 @@ class CodeHeatmapViewTest : BasePlatformTestCase() {
         assertTrue(condition())
     }
 
-    fun `test histogram ruler stays aligned with the file heading when zoomed out and scrolled`() {
-        val code = (1..100).joinToString("\n") { "line $it" }
-        val file = HeatFile("A.txt", "/root/A.txt", code, emptyList())
-        val reading = CodeHeatmapDocumentPanel(listOf(file), 1.0, null, null) {}
-        val overview = CodeHeatmapDocumentPanel(listOf(file), DeepTopicsZoom.MIN, null, null) {}
-        val readingRuler = descendants(reading).single { it.name == "heat-ruler:0" }
-        val overviewRuler = descendants(overview).single { it.name == "heat-ruler:0" }
-        assertTrue(overviewRuler.font.size2D >= readingRuler.font.size2D)
-
-        val section = overview.components.single { it.name == "heat-file:/root/A.txt" } as Container
-        section.doLayout()
-        val heading = section.getComponent(0)
-        assertEquals(heading.bounds.y, overviewRuler.bounds.y)
-        assertEquals(heading.height, overviewRuler.height)
-
-        overview.updateStickyHeaders(50)
-        assertEquals(50, heading.y)
-        assertEquals(heading.y, overviewRuler.y)
-        overviewRuler.parent.doLayout()
-        assertEquals(heading.y, overviewRuler.y)
+    private fun click(
+        canvas: CodeHeatmapDocumentPanel,
+        x: Int,
+        y: Int,
+    ) {
+        for (id in listOf(MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED)) {
+            canvas.dispatchEvent(
+                MouseEvent(
+                    canvas,
+                    id,
+                    0,
+                    MouseEvent.BUTTON1_DOWN_MASK.takeIf {
+                        id == MouseEvent.MOUSE_PRESSED
+                    } ?: 0,
+                    x,
+                    y,
+                    1,
+                    false,
+                    MouseEvent.BUTTON1,
+                ),
+            )
+        }
     }
 
-    fun `test clicking code and histogram focuses the block in the rebuilt heatmap`() {
+    fun `test clicking code or histogram focuses the block at reading zoom in place and Back returns`() {
         val code = (1..150).joinToString("\n") { "line $it" }
         val block = HeatBlock("B.txt", "/root/B.txt", "target", null, 70..75, "target")
         val files =
             listOf(
-                HeatFile("A.txt", "/root/A.txt", code, emptyList()),
+                HeatFile("A.txt", "/root/A.txt", (1..10).joinToString("\n") { "line $it" }, emptyList()),
                 HeatFile(block.filePath, block.absolutePath, code, listOf(block)),
             )
-        val host = JPanel(BorderLayout()).apply { setSize(600, 220) }
-        lateinit var navigation: DeepTopicsDocumentNavigation
-        lateinit var document: CodeHeatmapDocumentPanel
-        lateinit var scroll: JScrollPane
-
-        fun rebuild() {
-            document = CodeHeatmapDocumentPanel(files, navigation.zoom, null, null) {}
-            document.codeClickDelay = 0
-            document.applyScores(HeatScores(scores = mapOf(block.id to 0.9)))
-            val padded = JPanel(BorderLayout()).apply { add(document) }
-            scroll = JScrollPane(padded)
-            host.removeAll()
-            host.add(scroll)
-            navigation.attach(scroll)
-            layoutZoomContent(host)
-        }
-        navigation = DeepTopicsDocumentNavigation(host, ::rebuild, {}).apply { animated = false }
+        val canvas = CodeHeatmapDocumentPanel(null, null) {}.apply { animated = false }
         try {
-            rebuild()
+            canvas.setSize(600, 900)
+            canvas.setFiles(files)
+            canvas.applyScores(HeatScores(scores = mapOf(block.id to 0.9)))
+            val selected = mutableListOf<HeatBlock>()
+            canvas.selected = { selected += it }
+            val bounds = canvas.blockBounds(block)!!
             for (clickHistogram in listOf(false, true)) {
-                navigation.zoomTo(0.4)
-                val source =
-                    descendants(document).filterIsInstance<SourceTextView>().single {
-                        it.name ==
-                            "heat-source:${block.absolutePath}"
-                    }
-                val rail = document.components.single { it.name == "heat-rail:1" }
-                val target = if (clickHistogram) rail else source
-                val lineY = source.lineTop(block.lines.first) + 1
-                val click = SwingUtilities.convertPoint(source, 0, lineY, target)
-                val viewY = SwingUtilities.convertPoint(source, 0, lineY, scroll.viewport.view).y
-                scroll.viewport.viewPosition = Point(0, viewY - 100)
-                val x = if (clickHistogram) rail.width / 3 else 10
-                target.dispatchEvent(MouseEvent(target, MouseEvent.MOUSE_CLICKED, 0, 0, x, click.y, 1, false, MouseEvent.BUTTON1))
-                waitFor { navigation.zoom == DeepTopicsZoom.FOCUS }
-                PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+                canvas.zoomTo(0.4)
+                val start = canvas.camera
+                // Click one line into the block, in the code or on its histogram bar.
+                val documentX = if (clickHistogram) bounds.x + bounds.width + 40.0 else bounds.x + 30.0
+                val documentY = bounds.y + 20.0
+                val screen =
+                    start.toScreen(
+                        java.awt.geom.Point2D
+                            .Double(documentX, documentY),
+                    )
+                assertTrue("$screen", screen.y in 0.0..700.0)
+                click(canvas, screen.x.toInt(), screen.y.toInt())
 
-                val focused = document.blockBounds(block)!!
-                val top = SwingUtilities.convertPoint(document, 0, focused.y, scroll.viewport.view).y
-                assertEquals(target.name, top - document.focusTopInset(1), scroll.viewport.viewPosition.y)
+                val focused = canvas.camera
+                assertEquals(DeepTopicsZoom.FOCUS, focused.zoom)
+                // The block fits, so the line that was clicked stays at the same height on screen while it grows.
+                val clicked = start.toDocument(java.awt.Point(screen.x.toInt(), screen.y.toInt()))
+                assertEquals(screen.y.toInt().toDouble(), focused.toScreen(clicked).y, 0.01)
+                assertEquals(listOf(block), selected.distinct())
+
+                canvas.back()
+                assertEquals(start, canvas.camera)
+                assertFalse(canvas.hasReturnPoint)
             }
         } finally {
-            navigation.dispose()
+            canvas.dispose()
+        }
+    }
+
+    fun `test plain wheel scrolls and ctrl wheel zooms around the pointer`() {
+        val code = (1..300).joinToString("\n") { "line $it" }
+        val canvas = CodeHeatmapDocumentPanel(null, null) {}.apply { animated = false }
+        try {
+            canvas.setSize(600, 300)
+            canvas.setFiles(listOf(HeatFile("A.txt", "/root/A.txt", code, emptyList())))
+            canvas.dispatchEvent(
+                java.awt.event.MouseWheelEvent(
+                    canvas,
+                    MouseEvent.MOUSE_WHEEL,
+                    0,
+                    0,
+                    100,
+                    100,
+                    0,
+                    false,
+                    java.awt.event.MouseWheelEvent.WHEEL_UNIT_SCROLL,
+                    3,
+                    2,
+                ),
+            )
+            assertTrue(canvas.camera.y > 0)
+            val before = canvas.camera
+            val pointer = java.awt.Point(200, 150)
+            val under = before.toDocument(pointer)
+            canvas.dispatchEvent(
+                java.awt.event.MouseWheelEvent(
+                    canvas,
+                    MouseEvent.MOUSE_WHEEL,
+                    0,
+                    MouseEvent.CTRL_DOWN_MASK,
+                    pointer.x,
+                    pointer.y,
+                    0,
+                    false,
+                    java.awt.event.MouseWheelEvent.WHEEL_UNIT_SCROLL,
+                    3,
+                    1,
+                ),
+            )
+            assertTrue(canvas.camera.zoom < before.zoom)
+            val after = canvas.camera.toDocument(pointer)
+            assertEquals(under.x, after.x, 0.01)
+            assertEquals(under.y, after.y, 0.01)
+        } finally {
+            canvas.dispose()
         }
     }
 

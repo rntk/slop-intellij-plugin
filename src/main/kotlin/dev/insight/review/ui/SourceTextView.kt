@@ -13,6 +13,7 @@ import dev.insight.review.ReviewCodeNavigation
 import dev.insight.review.ReviewSource
 import dev.insight.review.wall.WallSpan
 import dev.insight.review.wall.wallSegments
+import java.awt.Color
 import java.awt.Dimension
 import java.awt.Font
 import java.awt.FontMetrics
@@ -52,6 +53,7 @@ internal class SourceTextView(
             if (field !== value) {
                 field = value
                 repaint()
+                onChange?.invoke()
             }
         }
     var highlightedLines: Set<Int> = emptySet()
@@ -59,6 +61,7 @@ internal class SourceTextView(
             if (field != value) {
                 field = value
                 repaint()
+                onChange?.invoke()
             }
         }
 
@@ -68,6 +71,7 @@ internal class SourceTextView(
             if (field != value) {
                 field = value
                 repaint()
+                onChange?.invoke()
             }
         }
 
@@ -77,8 +81,28 @@ internal class SourceTextView(
             if (field != value) {
                 field = value
                 repaint()
+                onChange?.invoke()
             }
         }
+
+    /** Called when what this view paints changes, for hosts that paint it themselves instead of adding it as a child. */
+    internal var onChange: (() -> Unit)? = null
+
+    /** Paints each line as a bar of its indentation and length instead of text, for overviews too small to read. */
+    internal var simplified = false
+
+    /** Paints this view into [g] (in this view's pixels), for hosts that draw it under their own transform. */
+    internal fun paintTo(g: Graphics) = paintComponent(g)
+
+    /** The character at [x] (this view's pixels) on [row], or null left of the text. */
+    internal fun columnAt(
+        row: Int,
+        x: Int,
+    ): Int? {
+        val index = row - firstLine
+        if (index !in 0 until lineCount) return null
+        return ReviewCodeNavigation.columnAt(line(index), x - numberWidth - 3 * pad, metrics::stringWidth)
+    }
 
     /** The top of [line]'s row, in this view's pixels; rows are [rowHeight] tall. */
     fun lineTop(line: Int): Int = pad + (line - firstLine) * lineHeight
@@ -220,6 +244,10 @@ internal class SourceTextView(
                 // A pixel of space at both ends keeps neighboring declarations apart.
                 g2.fillRect(0, lineTop(mark.lines.first) + 1, bar, mark.lines.count() * lineHeight - 2)
             }
+            if (simplified) {
+                paintBars(g2, from, to)
+                return
+            }
             for (index in from until to) {
                 if (firstLine + index in highlightedLines) {
                     g2.color = UIUtil.getListSelectionBackground(false)
@@ -241,6 +269,27 @@ internal class SourceTextView(
             }
         } finally {
             g2.dispose()
+        }
+    }
+
+    private fun paintBars(
+        g2: Graphics2D,
+        from: Int,
+        to: Int,
+    ) {
+        val charWidth = metrics.charWidth('m').toDouble()
+        val textX = numberWidth + 3 * pad
+        val barHeight = (lineHeight / 2).coerceAtLeast(1)
+        val inset = (lineHeight - barHeight) / 2
+        val plain = scheme.defaultForeground
+        g2.color = Color(plain.red, plain.green, plain.blue, BAR_ALPHA)
+        for (index in from until to) {
+            val painted = line(index).replace("\t", "    ")
+            val indent = painted.indexOfFirst { !it.isWhitespace() }
+            if (indent < 0) continue
+            val length = painted.trimEnd().length
+            val x = textX + (indent * charWidth).roundToInt()
+            g2.fillRect(x, pad + index * lineHeight + inset, ((length - indent) * charWidth).roundToInt().coerceAtLeast(1), barHeight)
         }
     }
 
@@ -274,5 +323,6 @@ internal class SourceTextView(
     companion object {
         /** Lines measured for the view's width; a longer file measures only its longest lines. */
         const val MEASURED_LINES = 256
+        private const val BAR_ALPHA = 90
     }
 }

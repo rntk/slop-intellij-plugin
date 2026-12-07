@@ -1,5 +1,6 @@
 package dev.insight.review.ui
 
+import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.codereview.CodeFile
 import dev.insight.diff.ReviewFile
 import dev.insight.review.ReviewSource
@@ -9,17 +10,13 @@ import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ReviewedFiles
 import dev.insight.review.buildSummaryTree
 import dev.insight.review.summarize
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
-import org.junit.Test
 import java.awt.Component
 import java.awt.Container
 import javax.swing.JButton
 import javax.swing.JPanel
 
-class TopicsFillSummariesTest {
-    @Test
+/** Builds real document views, which read the editor color scheme, so it needs the IDE application. */
+class TopicsFillSummariesTest : BasePlatformTestCase() {
     fun testFillSummariesInDocumentAndHierarchyForDiffTopicsGroupingAndCodeTopics() {
         val diff = ReviewFile("Entry.kt", "/repo/Entry.kt", null, "modified", "@@ -1 +1 @@\n-old\n+new\n", "1")
         val code = CodeFile("Entry.kt", "/repo/Entry.kt", "fun run() {}")
@@ -62,7 +59,7 @@ class TopicsFillSummariesTest {
             running: Boolean = false,
         ): JButton {
             card.update(content)
-            val panel = card.card(content, 1.0, JPanel(), running, null, null, {})
+            val panel = card.card(content, 1.0, JPanel(), running, null, null) {}
             return descendants(panel).filterIsInstance<JButton>().single { it.text == "Fill summaries" }
         }
         try {

@@ -23,7 +23,10 @@ import dev.insight.review.ReviewTopics
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ReviewedFiles
 import dev.insight.review.SummaryNode
-import dev.insight.review.ui.DeepTopicsDocumentNavigation
+import dev.insight.review.ui.CameraKeys
+import dev.insight.review.ui.CameraMemory
+import dev.insight.review.ui.DeepDocumentHost
+import dev.insight.review.ui.DeepTopicsDocumentPanel
 import dev.insight.review.ui.ReviewTileStat
 import dev.insight.review.ui.SourceCanvasActions
 import dev.insight.review.ui.SummaryCanvasActions
@@ -180,8 +183,15 @@ internal class DeepTopicsView(
             stickHeadersToBodyViewport = true,
         )
 
-    /** Zoom, keyboard scrolling and the jump in/out memory of the Document view. */
-    internal val navigation = DeepTopicsDocumentNavigation(component, rebuild = ::render, rememberScroll = topicsCard::rememberScroll)
+    /** Where the Document view's camera is and the way back, kept across rebuilds of the card. */
+    private val cameraMemory = CameraMemory()
+
+    /** Zoom and navigation keys for whichever Document view is shown. */
+    private val cameraKeys = CameraKeys(component)
+
+    /** The Document view shown now, if any. */
+    internal var documentPanel: DeepTopicsDocumentPanel? = null
+        private set
 
     fun setLoading(message: String) {
         placeholderMessage = message
@@ -348,7 +358,7 @@ internal class DeepTopicsView(
         topics = restored
         reasons.keys.retainAll(restored.labels.keys)
         reviewed.restore(units + importUnits)
-        navigation.reset()
+        cameraMemory.clear()
         placeholderMessage = null
         card = null
         render()
@@ -428,6 +438,8 @@ internal class DeepTopicsView(
         val content = content()
         topicsCard.update(content)
         component.removeAll()
+        documentPanel = null
+        cameraKeys.target = null
         if (content == null) {
             val text = placeholderMessage ?: "Deep topics appear once symbols are loaded."
             component.add(
@@ -447,12 +459,17 @@ internal class DeepTopicsView(
             component.add(
                 topicsCard.card(
                     content,
-                    documentZoom = navigation.zoom,
-                    controls = navigation.controls(),
+                    documentZoom = 1.0,
+                    controls = JPanel(),
                     generationRunning = running,
                     status = shownStatus,
                     entryMenu = entryMenu(content),
-                    installWheelZoom = navigation::attach,
+                    deepDocument =
+                        DeepDocumentHost(cameraMemory) { panel ->
+                            documentPanel = panel
+                            cameraKeys.target = panel
+                        },
+                    installWheelZoom = {},
                 ),
                 BorderLayout.CENTER,
             )
@@ -706,7 +723,7 @@ internal class DeepTopicsView(
         extractJob = null
         stopClassification()
         if (scope.isInitialized()) scope.value.cancel()
-        navigation.dispose()
+        cameraKeys.dispose()
         topicsCard.dispose()
     }
 }
