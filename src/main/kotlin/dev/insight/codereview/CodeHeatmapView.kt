@@ -41,6 +41,7 @@ import java.awt.BorderLayout
 import java.awt.Dimension
 import java.awt.FlowLayout
 import javax.swing.JPanel
+import javax.swing.JPopupMenu
 import javax.swing.JSlider
 import javax.swing.SwingConstants
 
@@ -87,6 +88,7 @@ internal class CodeHeatmapView(
     private var notice: String? = null
     private var currentHit: String? = null
     private var shown = false
+    private var disposed = false
     private var orderedBy: List<String> = emptyList()
 
     internal val queryField =
@@ -98,6 +100,14 @@ internal class CodeHeatmapView(
         }
 
     internal val askButton = PillButton("Ask", "code-heatmap-ask", "Score every block against the query", primary = true) { askOrStop() }
+
+    internal val exportButton: PillButton =
+        PillButton(
+            "Export",
+            "code-heatmap-export",
+            "Copy or save the blocks at or above the threshold, with their code, to give to a code agent as context",
+            icon = AllIcons.ToolbarDecorator.Export,
+        ) { exportMenu().show(exportButton, 0, exportButton.height) }.apply { isEnabled = false }
 
     internal val thresholdSlider =
         JSlider(0, 100, DEFAULT_THRESHOLD).apply {
@@ -189,6 +199,7 @@ internal class CodeHeatmapView(
                                 icon = AllIcons.Actions.NextOccurence,
                             ) { jump(1) },
                         ),
+                        listOf(exportButton),
                     ),
                     BorderLayout.WEST,
                 )
@@ -421,8 +432,27 @@ internal class CodeHeatmapView(
         document.focus(next)
     }
 
+    /** The blocks at or above the threshold for the asked query, best first, with the question they answer; null before asking. */
+    internal fun currentExport(): Pair<List<HeatExportEntry>, HeatExportContext>? {
+        val query = askedQuery ?: return null
+        val entries = heatExportEntries(files, scores(), threshold())
+        return entries to HeatExportContext(query, thresholdSlider.value, files.sumOf { it.blocks.size }, scopeLabel)
+    }
+
+    internal fun exportMenu(): JPopupMenu =
+        JPopupMenu().apply {
+            populateHeatmapExportMenu(
+                menu = this,
+                project = project,
+                scope = { scope.value },
+                isDisposed = { disposed },
+                exportProvider = { currentExport() ?: (emptyList<HeatExportEntry>() to HeatExportContext("", thresholdSlider.value, 0)) },
+            )
+        }
+
     private fun updateStatus() {
         askButton.text = if (isRunning()) "Stop" else "Ask"
+        exportButton.isEnabled = currentExport()?.first?.isNotEmpty() == true
         val parts = mutableListOf<String>()
         scopeLabel?.takeIf { it.isNotBlank() }?.let { parts += it }
         val total = files.sumOf { it.blocks.size }
@@ -476,6 +506,7 @@ internal class CodeHeatmapView(
     }
 
     override fun dispose() {
+        disposed = true
         extractRun++
         extractJob?.cancel()
         stopRanking()

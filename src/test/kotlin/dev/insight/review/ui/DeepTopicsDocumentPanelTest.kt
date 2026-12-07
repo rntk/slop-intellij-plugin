@@ -267,6 +267,7 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
         host.add(document.withScrollbars())
         layoutZoomContent(host)
         document.zoomTo(1.0)
+        document.reset()
         val keys =
             CameraKeys(host).apply {
                 target = document

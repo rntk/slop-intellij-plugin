@@ -458,7 +458,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
             assertEquals(rail.width, panel.railCardOnScreen("1:product > feature")!!.width, 0.5)
             val shownSection = panel.screenOf(java.awt.geom.Point2D.Double(section.maxX, 0.0)).x -
                 panel.screenOf(java.awt.geom.Point2D.Double(section.x.toDouble(), 0.0)).x
-            assertEquals(section.width / 1.2, shownSection, 1.0)
+            assertEquals(section.width * dev.insight.codereview.DeepTopicsZoom.INITIAL / 1.2, shownSection, 1.0)
             (descendants(canvas).first { it.name == "document-zoom-reset" } as javax.swing.JButton).doClick()
             assertEquals("100%", percentage())
             panel.dispatchEvent(
