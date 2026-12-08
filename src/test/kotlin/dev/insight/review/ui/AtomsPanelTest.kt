@@ -2,7 +2,6 @@ package dev.insight.review.ui
 
 import com.intellij.testFramework.ApplicationRule
 import com.intellij.ui.components.ActionLink
-import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import dev.insight.codereview.CodeFile
@@ -39,7 +38,9 @@ import java.awt.event.KeyEvent
 import java.awt.geom.Point2D
 import javax.accessibility.AccessibleRole
 import javax.accessibility.AccessibleState
+import java.awt.event.MouseEvent
 import javax.swing.JCheckBox
+import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.KeyStroke
 import javax.swing.SwingUtilities
@@ -480,7 +481,7 @@ class AtomsPanelTest {
 
         component.setSize(600, 500)
         component.doLayout()
-        val scroll = allDescendants(component).filterIsInstance<JBScrollPane>().single()
+        val scroll = component.scroll!!
         scroll.validate()
         val pos = scroll.viewport.viewPosition
         scroll.viewport.viewPosition = java.awt.Point(pos.x, pos.y + 40)
@@ -543,6 +544,188 @@ class AtomsPanelTest {
             assertFalse(scopedPanel.hasReturnPoint)
         } finally {
             card.dispose()
+        }
+    }
+
+    @Test
+    fun `a tall sentence card uses the view's height and opens at its top`() {
+        val rows = (1..300).joinToString("\n") { "+added line $it" }
+        val tallFile = ReviewFile("src/Tall.kt", "/repo/src/Tall.kt", null, "added", "@@ -0,0 +1,300 @@\n$rows\n", "t1")
+        val unit = AtomUnit.of(diffAtoms(listOf(tallFile)))
+        val store = AtomSummaries(listOf(unit), mapOf(unit.id to Summary(listOf(SummarySegment("Adds it all.", emptyList())))))
+        val panel = panel(ReviewTopics(listOf(tallFile)), store, sources = listOf(tallFile))
+        try {
+            movePointer(panel, sentence(panel, unit, 0))
+            val card = panel.shownNote() as AtomSourceCard
+            val margin = JBUI.scale(AtomsPanel.CARD_MARGIN)
+            assertEquals(panel.height - 2 * margin, card.height)
+            assertEquals(margin, card.y)
+        } finally {
+            panel.dispose()
+        }
+    }
+
+    @Test
+    fun `a short sentence card stands beside its sentence and is only as tall as its code`() {
+        val panel = panel()
+        try {
+            val at = sentence(panel, write, 0)
+            movePointer(panel, at)
+            val card = panel.shownNote() as AtomSourceCard
+            assertTrue(card.height < panel.height / 3)
+            assertTrue("the card at ${card.y} is far from its sentence at ${at.y}", card.y <= at.y && card.y + card.height >= at.y - JBUI.scale(30))
+        } finally {
+            panel.dispose()
+        }
+    }
+
+    @Test
+    fun `dragging the card's edge widens it for later cards and a double click fits it to its code again`() {
+        val view = AtomsViewState()
+        val panel = panel(view = view)
+        try {
+            movePointer(panel, sentence(panel, parse, 0))
+            val card = panel.shownNote() as AtomSourceCard
+            val before = card.width
+            val grip = allDescendants(card).single { it.name == "atom-card-grip" }
+
+            fun mouse(
+                id: Int,
+                xOnScreen: Int,
+                clicks: Int = 1,
+            ) = grip.dispatchEvent(MouseEvent(grip, id, 0, MouseEvent.BUTTON1_DOWN_MASK, 1, 1, xOnScreen, 10, clicks, false, MouseEvent.BUTTON1))
+            mouse(MouseEvent.MOUSE_PRESSED, 500)
+            mouse(MouseEvent.MOUSE_DRAGGED, 300)
+            mouse(MouseEvent.MOUSE_RELEASED, 300)
+            assertEquals(before + 200, card.width)
+            assertEquals(before + 200, view.cardWidth)
+
+            movePointer(panel, sentence(panel, write, 0))
+            assertEquals(before + 200, panel.shownNote()!!.width)
+
+            mouse(MouseEvent.MOUSE_CLICKED, 300, clicks = 2)
+            assertNull(view.cardWidth)
+            assertEquals(before, panel.shownNote()!!.width)
+        } finally {
+            panel.dispose()
+        }
+    }
+
+    @Test
+    fun `whole file cards name the file with its changed lines and open it`() {
+        var opened: String? = null
+        val cards = AtomSourceCards(null, null, openFile = { opened = it }) { 400 }
+        val card = cards.file(fileA, 600, 1.0)
+        val texts = allDescendants(card).filterIsInstance<javax.swing.JLabel>().map { it.text }
+        assertTrue(texts.toString(), "Parser.kt" in texts && "src/" in texts && "+3" in texts && "−2" in texts)
+        allDescendants(card).filterIsInstance<com.intellij.ui.InplaceButton>().single { it.name == "atom-card-open" }.doClick()
+        assertEquals(fileA.path, opened)
+    }
+
+    @Test
+    fun `topic files share the card's height, a long one scrolling in its own block`() {
+        val long = CodeFile("src/Long.kt", "/repo/src/Long.kt", (1..400).joinToString("\n") { "val v$it = $it" })
+        val short = CodeFile("src/Short.kt", "/repo/src/Short.kt", "val a = 1\n")
+        val cards = AtomSourceCards(null, null) { 1400 }
+
+        fun blockHeight(
+            card: AtomSourceCard,
+            file: CodeFile,
+        ): Int {
+            card.setSize(600, card.preferredSize.height)
+            fun layOut(container: java.awt.Container) {
+                container.doLayout()
+                container.components.forEach { (it as? java.awt.Container)?.let(::layOut) }
+            }
+            layOut(card)
+            return allDescendants(card).single { it.name == "atom-file-block:${file.path}" }.height
+        }
+
+        // A lone long file fills the card.
+        val alone = cards.files("Core", "1 file", listOf(long), 600, 1.0)
+        assertEquals(1400, alone.preferredSize.height)
+        val aloneBlock = blockHeight(alone, long)
+        assertTrue("the lone file's block is $aloneBlock px", aloneBlock > 1400 - JBUI.scale(120))
+
+        // Two files split it, so the short one stays in view below the long one.
+        val pair = cards.files("Core", "2 files", listOf(long, short), 600, 1.0)
+        val longBlock = blockHeight(pair, long)
+        assertTrue("the long file's block is $longBlock px", longBlock in JBUI.scale(AtomSourceCards.FILE_BLOCK_MAX_HEIGHT)..700)
+        assertEquals(2, allDescendants(pair).filterIsInstance<SourceTextView>().size)
+    }
+
+    private class FakeViewer : JPanel(), com.intellij.openapi.Disposable {
+        var disposed = false
+
+        init {
+            preferredSize = java.awt.Dimension(300, 5000)
+        }
+
+        override fun dispose() {
+            disposed = true
+        }
+    }
+
+    @Test
+    fun `whole files use the native viewer, reused across rebuilds and released once unused`() {
+        val created = mutableListOf<FakeViewer>()
+        val cards = AtomSourceCards(null, null, nativeViewers = { FakeViewer().also(created::add) }) { 700 }
+        val code = (1..10).map { CodeFile("src/C$it.kt", "/repo/src/C$it.kt", "val c = $it\n") }
+
+        val first = cards.file(code[0], 600, 1.0)
+        assertTrue(allDescendants(first).filterIsInstance<SourceTextView>().isEmpty())
+        assertSame(created.single(), allDescendants(first).filterIsInstance<FakeViewer>().single())
+        assertEquals(700, first.preferredSize.height)
+        assertEquals(com.intellij.util.ui.JBUI.scale(AtomSourceCards.SOURCE_MAX_WIDTH), first.wantedWidth)
+
+        // A rebuild of the same card, such as on zoom, reuses its viewer.
+        cards.released(first)
+        val again = cards.file(code[0], 600, 1.2)
+        assertEquals(1, created.size)
+        assertSame(created.single(), allDescendants(again).filterIsInstance<FakeViewer>().single())
+
+        // Snippets keep painting, so their cited rows stay highlighted; bare patches have no native viewer.
+        cards.released(again)
+        val rows = AtomSentenceRows(fileB.path, write.kind, listOf(3..3), wholeUnit = false)
+        assertTrue(allDescendants(cards.snippet(fileB, rows, "write", null, 600, 1.0)).none { it is FakeViewer })
+
+        var previous: JComponent = cards.file(code[1], 600, 1.0)
+        for (file in code.drop(2)) {
+            cards.released(previous)
+            previous = cards.file(file, 600, 1.0)
+        }
+        cards.released(previous)
+        assertTrue(created.first().disposed)
+        // The last card still uses its viewer; a few others wait for the reader to come back.
+        assertEquals(AtomSourceCards.KEPT_VIEWERS + 1, created.count { !it.disposed })
+        cards.dispose()
+        assertTrue(created.all { it.disposed })
+    }
+
+    @Test
+    fun `tall file and topic cards use the view's height and stay in view like a sentence's`() {
+        val rows = (1..300).joinToString("\n") { "+added line $it" }
+        val tallFile = ReviewFile("src/Tall.kt", "/repo/src/Tall.kt", null, "added", "@@ -0,0 +1,300 @@\n$rows\n", "t1")
+        val sources = listOf(tallFile, fileB)
+        val panel =
+            panel(
+                ReviewTopics(sources, mapOf(tallFile.path to "Core > Big", fileB.path to "Core > Output")),
+                summaries = null,
+                sources = sources,
+            )
+        try {
+            val margin = JBUI.scale(AtomsPanel.CARD_MARGIN)
+            fun assertFillsView(what: String) {
+                val card = panel.shownNote() as AtomSourceCard
+                assertEquals("$what card height", panel.height - 2 * margin, card.height)
+                assertEquals("$what card top", margin, card.y)
+            }
+            panel.focusFile(index(panel, tallFile.path))
+            assertFillsView("file")
+            panel.focusItem(panel.railKeys.first { it.startsWith("1:") })
+            assertFillsView("topic")
+        } finally {
+            panel.dispose()
         }
     }
 }

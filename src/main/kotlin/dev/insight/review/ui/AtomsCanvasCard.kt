@@ -103,6 +103,7 @@ internal class AtomsCanvasCard(
                 highlights,
                 indexCache,
                 reviewed,
+                nativeViewers = project?.let { project -> { source -> SourcePreviewViewers.create(source, project) } },
             )
         panel = document
         focusedMark?.let(document::restoreMarkFocus)

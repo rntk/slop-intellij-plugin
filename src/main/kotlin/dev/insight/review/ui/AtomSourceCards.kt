@@ -1,6 +1,13 @@
 package dev.insight.review.ui
 
+import com.intellij.icons.AllIcons
+import com.intellij.openapi.Disposable
+import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.popup.IconButton
+import com.intellij.openapi.util.Disposer
+import com.intellij.ui.InplaceButton
+import com.intellij.ui.JBColor
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.panels.VerticalLayout
@@ -8,19 +15,29 @@ import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.review.PatchSource
+import dev.insight.review.RadarSeries
 import dev.insight.review.ReviewSource
+import dev.insight.review.patchLineCounts
 import dev.insight.ui.pixelBorder
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
 import java.awt.BorderLayout
+import java.awt.Color
+import java.awt.Cursor
 import java.awt.Dimension
 import java.awt.FlowLayout
 import java.awt.Font
+import java.awt.Rectangle
+import java.awt.event.MouseAdapter
+import java.awt.event.MouseEvent
 import java.util.IdentityHashMap
+import javax.swing.Icon
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.ScrollPaneConstants
+import javax.swing.Scrollable
+import javax.swing.SwingUtilities
 import javax.swing.border.MatteBorder
 import javax.swing.event.ChangeListener
 
@@ -74,18 +91,121 @@ internal class AtomSourceIndexCache {
     }
 }
 
+/** How the reader resizes an Atoms source card: by dragging its outer edge, or double-clicking it to size it to its content again. */
+internal class AtomCardResize(
+    val drag: (dx: Int, done: Boolean) -> Unit,
+    val reset: () -> Unit,
+)
+
+/**
+ * An Atoms source card: a header, then its code. It is as tall as its content up to [maxHeight], and scrolls beyond
+ * that; [wantedWidth] is how wide it would like to be on screen to show its longest lines, which its host may grant.
+ */
+internal class AtomSourceCard(
+    private val header: JComponent,
+    private val body: JComponent,
+    /** The body's own height without scrolling, when it is a native viewer that scrolls itself; null for a scrolled body. */
+    private val naturalBodyHeight: (() -> Int)?,
+    val wantedWidth: Int,
+    private val maxHeight: () -> Int,
+    private val minHeight: Int,
+    resize: AtomCardResize?,
+    scale: Double,
+) : JPanel(BorderLayout()) {
+    /** The scroll pane around a painted body; null for a native viewer. */
+    val scroll: JBScrollPane?
+
+    init {
+        background = UIUtil.getListBackground()
+        val inner =
+            pixelBorder(
+                zoomScaled(4, scale),
+                (zoomScaled(DocumentColumnsPanel.NOTE_INSET, scale) - if (resize != null) JBUI.scale(GRIP_WIDTH) else 0).coerceAtLeast(0),
+                zoomScaled(4, scale),
+                zoomScaled(4, scale),
+            )
+        border =
+            if (resize == null) {
+                JBUI.Borders.compound(MatteBorder(0, zoomScaled(2, scale), 0, 0, JBUI.CurrentTheme.Focus.focusColor()), inner)
+            } else {
+                inner
+            }
+        add(header, BorderLayout.NORTH)
+        scroll =
+            if (naturalBodyHeight == null) {
+                JBScrollPane(body).apply {
+                    border = null
+                    isOpaque = false
+                    viewport.isOpaque = false
+                    horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED
+                    verticalScrollBar.unitIncrement = zoomScaled(16, scale)
+                    horizontalScrollBar.unitIncrement = zoomScaled(16, scale)
+                }
+            } else {
+                null
+            }
+        add(scroll ?: body, BorderLayout.CENTER)
+        if (resize != null) {
+            // The grip is the card's accent edge: drag it to widen the card, double-click it to fit the content again.
+            val grip =
+                PreviewResizeGrip("atom-card-grip", { true }, resize.drag).apply {
+                    preferredSize = Dimension(JBUI.scale(GRIP_WIDTH), 0)
+                    toolTipText = "Drag to resize, double-click to fit the code"
+                    addMouseListener(
+                        object : MouseAdapter() {
+                            override fun mouseClicked(e: MouseEvent) {
+                                if (e.clickCount == 2 && SwingUtilities.isLeftMouseButton(e)) resize.reset()
+                            }
+                        },
+                    )
+                }
+            add(grip, BorderLayout.WEST)
+        }
+    }
+
+    /** The height its body can take before the card scrolls, below its header. */
+    fun bodyRoom(): Int = maxHeight().coerceAtLeast(minHeight) - insets.top - insets.bottom - header.preferredSize.height
+
+    override fun getPreferredSize(): Dimension {
+        val preferred = super.getPreferredSize()
+        val content =
+            if (naturalBodyHeight != null) {
+                val chrome = preferred.height - body.preferredSize.height
+                chrome + naturalBodyHeight.invoke()
+            } else {
+                // A horizontal bar for long lines takes room below the code.
+                val viewport = scroll!!.viewport
+                val wide = viewport.width > 0 && body.preferredSize.width > viewport.width
+                preferred.height + if (wide) scroll.horizontalScrollBar.preferredSize.height else 0
+            }
+        val cap = maxHeight().coerceAtLeast(minHeight)
+        return Dimension(preferred.width, content.coerceAtMost(cap))
+    }
+
+    companion object {
+        const val GRIP_WIDTH = 5
+    }
+}
+
 /**
  * The source cards of the Atoms view's margin: a summary sentence's cited snippet, a whole file's source or diff, or every
  * file of a topic. Each is built at the margin note's [scale], with its cited rows highlighted, and never grows taller than
  * [maxHeight] (it scrolls instead). Code and diffs navigate to the IDE like the document's own.
+ *
+ * Whole files and diffs use [nativeViewers], the IDE's own viewers, when given and able to show the file; snippets, and
+ * every card without them, paint their rows, so cited rows stay highlighted.
  */
 internal class AtomSourceCards(
     private val project: Project?,
     private val highlights: SourceSyntaxHighlights?,
     private val openFile: ((String) -> Unit)? = null,
     private val indexes: AtomSourceIndexCache = AtomSourceIndexCache(),
+    private val nativeViewers: ((ReviewSource) -> JComponent)? = null,
+    private val resize: AtomCardResize? = null,
     private val maxHeight: () -> Int,
-) {
+) : Disposable {
+    private val viewers = ViewerPool()
+
     /** The rows [rows] stand for in [file], each window padded with a little context, separated by "…". */
     fun snippet(
         file: ReviewSource,
@@ -94,7 +214,8 @@ internal class AtomSourceCards(
         sentence: String?,
         width: Int,
         scale: Double,
-    ): JComponent {
+    ): AtomSourceCard {
+        viewers.begin()
         val total =
             when (file) {
                 is PatchSource -> indexes.patchIndex(file.patch).lineCount
@@ -106,20 +227,19 @@ internal class AtomSourceCards(
         if (windows.isEmpty()) body.add(hint("No source to show", scale))
         windows.forEachIndexed { index, window ->
             if (index > 0) body.add(hint("…", scale))
-            body.add(view(file, window, highlighted, scale))
+            body.add(paintedView(file, window, highlighted, scale))
         }
+        val facts =
+            listOf(dim("${file.path} · ${rowsLabel(rows.rows, rows.kind)}${if (rows.wholeUnit) " · whole unit" else ""}", scale))
         val header =
-            listOfNotNull(
-                label(title, JBFont.label().asBold(), null, scale),
-                label(
-                    "${file.path} · ${rowsLabel(rows.rows, rows.kind)}${if (rows.wholeUnit) " · whole unit" else ""}",
-                    JBFont.small(),
-                    UIUtil.getContextHelpForeground(),
-                    scale,
-                ),
-                sentence?.let { wrapped(it.trim(), width, JBFont.label().deriveFont(Font.ITALIC), scale) },
+            header(
+                title(title, null, scale),
+                facts,
+                listOfNotNull(openButton(file, scale)),
+                listOfNotNull(sentence?.let { wrapped(it.trim(), width, JBFont.label().deriveFont(Font.ITALIC), scale) }),
+                scale,
             )
-        return frame(header, body, scale).apply { name = "atom-snippet" }
+        return card(header, body, null, wantedWidth(body, scale, file is PatchSource), scale).apply { name = "atom-snippet" }
     }
 
     /** The whole of [file]: its complete source or its diff. */
@@ -127,39 +247,69 @@ internal class AtomSourceCards(
         file: ReviewSource,
         width: Int,
         scale: Double,
-    ): JComponent {
+    ): AtomSourceCard {
+        viewers.begin()
+        val name = file.path.substringAfterLast('/')
+        val parent = file.path.substringBeforeLast('/', "").takeIf { it.isNotEmpty() }
+        val title = title(name, fileIcon(name), scale).apply { toolTipText = file.path }
+        openOnDoubleClick(title, file)
         val header =
-            listOf(
-                label(file.path, JBFont.label().asBold(), null, scale),
-                label(
-                    (listOf(if (file is PatchSource) "Whole diff" else "Whole file") + file.facts).joinToString(" · "),
-                    JBFont.small(),
-                    UIUtil.getContextHelpForeground(),
-                    scale,
-                ),
+            header(
+                title,
+                listOfNotNull(parent?.let { dim("$it/", scale) }) + facts(file, scale) +
+                    dim((listOf(if (file is PatchSource) "Whole diff" else "Whole file") + file.facts).joinToString(" · "), scale),
+                listOfNotNull(openButton(file, scale)),
+                emptyList(),
+                scale,
             )
+        val native = nativeViewer(file, scale)
+        if (native != null) {
+            return card(
+                header,
+                native,
+                { SourcePreviewViewers.naturalHeight(native, file) },
+                nativeWantedWidth(native, scale, file is PatchSource),
+                scale,
+            ).apply { this.name = "atom-file" }
+        }
         val body = column(scale)
-        body.add(view(file, null, emptySet(), scale))
-        return frame(header, body, scale).apply { name = "atom-file" }
+        body.add(wholeView(file, scale))
+        return card(header, body, null, wantedWidth(body, scale, file is PatchSource), scale).apply { this.name = "atom-file" }
     }
 
-    /** Every file of a topic, a page of [FILES_PAGE] at a time behind a "Show N more files" link; views materialize on demand. */
+    /**
+     * Every file of a topic, a page of [FILES_PAGE] at a time behind a "Show N more files" link; views materialize on demand.
+     * The files share the card's height: a lone file can fill it, and with many each is a block of at least
+     * [FILE_BLOCK_MAX_HEIGHT] that scrolls on its own, so one long file leaves room for the others.
+     */
     fun files(
         title: String,
         subtitle: String,
         files: List<ReviewSource>,
         width: Int,
         scale: Double,
-    ): JComponent {
+    ): AtomSourceCard {
+        viewers.begin()
         val header =
-            listOf(
+            header(
                 wrapped(title, width, JBFont.label().asBold(), scale),
-                label(subtitle, JBFont.small(), UIUtil.getContextHelpForeground(), scale),
+                listOf(dim(subtitle, scale)),
+                emptyList(),
+                emptyList(),
+                scale,
             )
-        val body = column(scale)
+        val body = WidthTrackingColumn(zoomScaled(FILE_GAP, scale), zoomScaled(16, scale))
         var shown = 0
         var scrollPane: JBScrollPane? = null
         var materializing = false
+        var wanted = 0
+        var card: AtomSourceCard? = null
+        val sharing = minOf(files.size, FILES_PAGE)
+        val gap = zoomScaled(FILE_GAP, scale)
+        val blockCap = {
+            val room = card?.bodyRoom() ?: maxHeight()
+            maxOf(zoomScaled(FILE_BLOCK_MAX_HEIGHT, scale), (room - gap * (sharing - 1)) / sharing)
+        }
 
         class LazySlot(
             val file: ReviewSource,
@@ -171,8 +321,7 @@ internal class AtomSourceCards(
                 if (materialized) return false
                 materialized = true
                 panel.removeAll()
-                panel.add(label(file.path, JBFont.small().asBold(), null, scale))
-                panel.add(view(file, null, emptySet(), scale))
+                panel.add(fileBlock(file, scale, blockCap).also { wanted = maxOf(wanted, it.second) }.first, BorderLayout.CENTER)
                 panel.revalidate()
                 panel.repaint()
                 return true
@@ -216,23 +365,34 @@ internal class AtomSourceCards(
             val next = files.subList(shown, minOf(files.size, shown + FILES_PAGE))
             next.forEachIndexed { index, file ->
                 if (index < INITIAL_FILES) {
-                    body.add(label(file.path, JBFont.small().asBold(), null, scale))
-                    body.add(view(file, null, emptySet(), scale))
+                    body.add(fileBlock(file, scale, blockCap).also { wanted = maxOf(wanted, it.second) }.first)
                 } else {
-                    val panel = column(scale).apply { name = "atom-file-slot" }
+                    val panel =
+                        JPanel(BorderLayout()).apply {
+                            name = "atom-file-slot"
+                            isOpaque = false
+                        }
                     val slot = LazySlot(file, panel)
-                    panel.add(label(file.path, JBFont.small().asBold(), null, scale))
-                    panel.add(
-                        ActionLink("Show file") {
-                            if (slot.materialize()) {
-                                body.revalidate()
-                                body.repaint()
-                            }
-                        }.apply {
-                            name = "atom-file-show"
-                            font = JBFont.small().zoomed(scale)
-                        },
-                    )
+                    val placeholder =
+                        JPanel(BorderLayout()).apply {
+                            isOpaque = false
+                            border = JBUI.Borders.customLine(JBColor.border(), 1)
+                            add(fileTitle(file, scale), BorderLayout.NORTH)
+                            add(
+                                ActionLink("Show file") {
+                                    if (slot.materialize()) {
+                                        body.revalidate()
+                                        body.repaint()
+                                    }
+                                }.apply {
+                                    name = "atom-file-show"
+                                    font = JBFont.small().zoomed(scale)
+                                    border = pixelBorder(zoomScaled(2, scale), zoomScaled(4, scale), zoomScaled(2, scale), 0)
+                                },
+                                BorderLayout.CENTER,
+                            )
+                        }
+                    panel.add(placeholder, BorderLayout.CENTER)
                     lazySlots += slot
                     body.add(panel)
                 }
@@ -253,76 +413,215 @@ internal class AtomSourceCards(
             body.repaint()
         }
         showMore()
-        return frame(header, body, scale) { scroll ->
+        return card(header, body, null, wanted, scale).apply {
+            name = "atom-files"
+            card = this
             scrollPane = scroll
+            scroll!!.horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
             scroll.viewport.addChangeListener(ChangeListener { materializeVisible() })
-        }.apply { name = "atom-files" }
+        }
     }
 
-    private fun view(
+    /** Releases the viewers the last card used and has not kept for the next. */
+    fun released(card: JComponent) {
+        if (card is AtomSourceCard) viewers.trim()
+    }
+
+    override fun dispose() = viewers.dispose()
+
+    /** One topic file as a bordered block under its title, no taller than [blockCap], and the width it wants. */
+    private fun fileBlock(
+        file: ReviewSource,
+        scale: Double,
+        blockCap: () -> Int,
+    ): Pair<JComponent, Int> {
+        val title = fileTitle(file, scale)
+        val cap = { (blockCap() - title.preferredSize.height - 2).coerceAtLeast(zoomScaled(MIN_HEIGHT, scale) / 2) }
+        val native = nativeViewer(file, scale)
+        val content: JComponent
+        val wanted: Int
+        if (native != null) {
+            content =
+                object : JPanel(BorderLayout()) {
+                    override fun getPreferredSize() =
+                        Dimension(zoomScaled(200, scale), SourcePreviewViewers.naturalHeight(native, file).coerceAtMost(cap()))
+                }.apply {
+                    isOpaque = false
+                    add(native, BorderLayout.CENTER)
+                }
+            wanted = nativeWantedWidth(native, scale, file is PatchSource)
+        } else {
+            val view = wholeView(file, scale)
+            wanted = wantedWidth(view, scale, file is PatchSource)
+            content =
+                object : JBScrollPane(view) {
+                    override fun getPreferredSize(): Dimension {
+                        val wide = viewport.width > 0 && view.preferredSize.width > viewport.width
+                        val bar = if (wide) horizontalScrollBar.preferredSize.height else 0
+                        return Dimension(zoomScaled(200, scale), (view.preferredSize.height + bar).coerceAtMost(cap()))
+                    }
+                }.apply {
+                    border = null
+                    isOpaque = false
+                    viewport.isOpaque = false
+                    verticalScrollBar.unitIncrement = zoomScaled(16, scale)
+                    horizontalScrollBar.unitIncrement = zoomScaled(16, scale)
+                }
+        }
+        val block =
+            JPanel(BorderLayout()).apply {
+                name = "atom-file-block:${file.path}"
+                isOpaque = false
+                border = JBUI.Borders.customLine(JBColor.border(), 1)
+                add(title, BorderLayout.NORTH)
+                add(content, BorderLayout.CENTER)
+            }
+        return block to wanted
+    }
+
+    /** A topic file's title bar: its path, with its added and removed lines for a diff; double-click opens it. */
+    private fun fileTitle(
+        file: ReviewSource,
+        scale: Double,
+    ): JComponent =
+        JPanel(FlowLayout(FlowLayout.LEFT, zoomScaled(6, scale), 0)).apply {
+            isOpaque = true
+            background = TreeSourcePreviewPanel.headerColor
+            border =
+                JBUI.Borders.compound(
+                    JBUI.Borders.customLineBottom(JBColor.border()),
+                    pixelBorder(zoomScaled(3, scale), zoomScaled(4, scale), zoomScaled(3, scale), zoomScaled(4, scale)),
+                )
+            val name = file.path.substringAfterLast('/')
+            add(
+                JLabel(file.path).apply {
+                    icon = fileIcon(name)
+                    font = JBFont.small().asBold().zoomed(scale)
+                    toolTipText = file.path + if (openFile != null) " · Double-click to open" else ""
+                    openOnDoubleClick(this, file)
+                },
+            )
+            facts(file, scale).forEach(::add)
+        }
+
+    /** Added and removed lines of a diff, or a source's line count. */
+    private fun facts(
+        file: ReviewSource,
+        scale: Double,
+    ): List<JComponent> =
+        if (file is PatchSource) {
+            val (added, removed) = patchLineCounts(file.patch)
+            listOf(
+                colored("+$added", RadarChartPanel.color(RadarSeries.ADDED), scale),
+                colored("−$removed", RadarChartPanel.color(RadarSeries.REMOVED), scale),
+            )
+        } else {
+            listOfNotNull(file.text?.let { SourcePreviewViewers.lineCount(it) }?.let { dim(pluralCount(it, "line"), scale) })
+        }
+
+    private fun nativeViewer(
+        file: ReviewSource,
+        scale: Double,
+    ): JComponent? {
+        if (nativeViewers == null || !SourcePreviewViewers.supports(file)) return null
+        return viewers.get(file) { nativeViewers.invoke(file) }.also { SourcePreviewViewers.zoom(it, scale) }
+    }
+
+    /** How wide a native viewer would like to be: its longest line for a source, the widest diff otherwise. */
+    private fun nativeWantedWidth(
+        viewer: JComponent,
+        scale: Double,
+        diff: Boolean,
+    ): Int {
+        val most = zoomScaled(if (diff) DIFF_MAX_WIDTH else SOURCE_MAX_WIDTH, scale)
+        val natural = SourcePreviewViewers.naturalWidth(viewer) ?: return most
+        return (natural + chromeWidth(scale)).coerceAtMost(most)
+    }
+
+    /** How wide a card would like to be to show [body]'s longest line. */
+    private fun wantedWidth(
+        body: JComponent,
+        scale: Double,
+        diff: Boolean,
+    ): Int =
+        (body.preferredSize.width + chromeWidth(scale) + JBUI.scale(14))
+            .coerceAtMost(zoomScaled(if (diff) DIFF_MAX_WIDTH else SOURCE_MAX_WIDTH, scale))
+
+    /** The card's own insets around its code. */
+    private fun chromeWidth(scale: Double) = zoomScaled(DocumentColumnsPanel.NOTE_INSET + 4 + 2, scale) + JBUI.scale(2)
+
+    /** The whole file or diff, painted; a long diff shows a page of lines at a time. */
+    private fun wholeView(
+        file: ReviewSource,
+        scale: Double,
+    ): JComponent {
+        if (file !is PatchSource) return paintedView(file, null, emptySet(), scale)
+        val index = indexes.cachedPatchIndex(file.patch)
+        var limit = PatchView.MAX_LINES
+        val initial = PatchView(file.patch, 0, scale, maxLines = limit, index = index).apply { enableNavigation(project, file) }
+        if (initial.hiddenLines <= 0) return initial
+        val container = JPanel(VerticalLayout(0)).apply { isOpaque = false }
+
+        fun render(patchView: PatchView) {
+            container.removeAll()
+            container.add(patchView)
+            val hidden = patchView.hiddenLines
+            if (hidden > 0) {
+                val actions =
+                    JPanel(FlowLayout(FlowLayout.LEFT, zoomScaled(8, scale), 0)).apply {
+                        isOpaque = false
+                        add(
+                            ActionLink(
+                                "Show ${pluralCount(minOf(hidden, PatchView.MAX_LINES), "more line")}${if (hidden > PatchView.MAX_LINES) " of $hidden" else ""}",
+                            ) {
+                                limit += PatchView.MAX_LINES
+                                val next =
+                                    PatchView(
+                                        file.patch,
+                                        0,
+                                        scale,
+                                        maxLines = limit,
+                                        index = indexes.cachedPatchIndex(file.patch) ?: index,
+                                    ).apply {
+                                        enableNavigation(project, file)
+                                    }
+                                render(next)
+                                container.revalidate()
+                                container.repaint()
+                            }.apply {
+                                name = "atom-diff-more"
+                                font = JBFont.small().zoomed(scale)
+                            },
+                        )
+                        if (openFile != null) {
+                            add(
+                                ActionLink("Open full diff") { openFile.invoke(file.path) }.apply {
+                                    name = "atom-diff-open"
+                                    font = JBFont.small().zoomed(scale)
+                                },
+                            )
+                        }
+                    }
+                container.add(actions)
+            }
+        }
+        render(initial)
+        return container
+    }
+
+    /** Painted rows of [file]: all of it for a null [window], else the rows of [window] with [highlighted] rows marked. */
+    private fun paintedView(
         file: ReviewSource,
         window: IntRange?,
         highlighted: Set<Int>,
         scale: Double,
     ): JComponent {
         if (file is PatchSource) {
-            if (window != null) {
-                val index = indexes.patchIndex(file.patch)
-                return PatchView(file.patch, 0, scale, window, highlighted, maxLines = window.count(), index = index).apply {
-                    enableNavigation(project, file)
-                }
+            if (window == null) return wholeView(file, scale)
+            val index = indexes.patchIndex(file.patch)
+            return PatchView(file.patch, 0, scale, window, highlighted, maxLines = window.count(), index = index).apply {
+                enableNavigation(project, file)
             }
-            val index = indexes.cachedPatchIndex(file.patch)
-            var limit = PatchView.MAX_LINES
-            val initial = PatchView(file.patch, 0, scale, maxLines = limit, index = index).apply { enableNavigation(project, file) }
-            if (initial.hiddenLines <= 0) return initial
-            val container = JPanel(VerticalLayout(0)).apply { isOpaque = false }
-
-            fun render(patchView: PatchView) {
-                container.removeAll()
-                container.add(patchView)
-                val hidden = patchView.hiddenLines
-                if (hidden > 0) {
-                    val actions =
-                        JPanel(FlowLayout(FlowLayout.LEFT, zoomScaled(8, scale), 0)).apply {
-                            isOpaque = false
-                            add(
-                                ActionLink(
-                                    "Show ${pluralCount(minOf(hidden, PatchView.MAX_LINES), "more line")}${if (hidden > PatchView.MAX_LINES) " of $hidden" else ""}",
-                                ) {
-                                    limit += PatchView.MAX_LINES
-                                    val next =
-                                        PatchView(
-                                            file.patch,
-                                            0,
-                                            scale,
-                                            maxLines = limit,
-                                            index = indexes.cachedPatchIndex(file.patch) ?: index,
-                                        ).apply {
-                                            enableNavigation(project, file)
-                                        }
-                                    render(next)
-                                    container.revalidate()
-                                    container.repaint()
-                                }.apply {
-                                    name = "atom-diff-more"
-                                    font = JBFont.small().zoomed(scale)
-                                },
-                            )
-                            if (openFile != null) {
-                                add(
-                                    ActionLink("Open full diff") { openFile.invoke(file.path) }.apply {
-                                        name = "atom-diff-open"
-                                        font = JBFont.small().zoomed(scale)
-                                    },
-                                )
-                            }
-                        }
-                    container.add(actions)
-                }
-            }
-            render(initial)
-            return container
         }
         val text = file.text ?: return hint("No source text", scale)
         if (window == null) {
@@ -346,64 +645,120 @@ internal class AtomSourceCards(
             isOpaque = false
         }
 
-    private fun frame(
-        header: List<JComponent>,
+    private fun card(
+        header: JComponent,
         body: JComponent,
+        naturalBodyHeight: (() -> Int)?,
+        wantedWidth: Int,
         scale: Double,
-        configureScroll: (JBScrollPane) -> Unit = {},
-    ): JComponent {
-        val top =
-            JPanel(VerticalLayout(zoomScaled(2, scale))).apply {
-                isOpaque = false
-                border = pixelBorder(0, 0, zoomScaled(4, scale), 0)
-                header.forEach(::add)
-            }
-        val scroll =
-            JBScrollPane(body).apply {
-                border = null
-                isOpaque = false
-                viewport.isOpaque = false
-                horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED
-                verticalScrollBar.unitIncrement = zoomScaled(16, scale)
-                horizontalScrollBar.unitIncrement = zoomScaled(16, scale)
-            }
-        configureScroll(scroll)
-        val cap = maxHeight
-        return object : JPanel(BorderLayout()) {
-            override fun getPreferredSize(): Dimension {
-                val preferred = super.getPreferredSize()
-                // A horizontal bar for long lines takes room below the code.
-                val wide = scroll.viewport.width > 0 && body.preferredSize.width > scroll.viewport.width
-                val bar = if (wide) scroll.horizontalScrollBar.preferredSize.height else 0
-                return Dimension(preferred.width, minOf(preferred.height + bar, cap().coerceAtLeast(zoomScaled(MIN_HEIGHT, scale))))
-            }
-        }.apply {
-            background = UIUtil.getListBackground()
-            border =
-                JBUI.Borders.compound(
-                    MatteBorder(0, zoomScaled(2, scale), 0, 0, JBUI.CurrentTheme.Focus.focusColor()),
-                    pixelBorder(
-                        zoomScaled(4, scale),
-                        zoomScaled(DocumentColumnsPanel.NOTE_INSET, scale),
-                        zoomScaled(4, scale),
-                        zoomScaled(4, scale),
-                    ),
+    ) = AtomSourceCard(header, body, naturalBodyHeight, wantedWidth, maxHeight, zoomScaled(MIN_HEIGHT, scale), resize, scale)
+
+    /** A card's header: [title] with [actions] at its end, a line of dimmed [facts], then any [extra] rows such as the sentence. */
+    private fun header(
+        title: JComponent,
+        facts: List<JComponent>,
+        actions: List<JComponent>,
+        extra: List<JComponent>,
+        scale: Double,
+    ): JComponent =
+        JPanel(VerticalLayout(zoomScaled(2, scale))).apply {
+            name = "atom-card-header"
+            isOpaque = false
+            border = pixelBorder(0, 0, zoomScaled(4, scale), 0)
+            add(
+                JPanel(BorderLayout(zoomScaled(8, scale), 0)).apply {
+                    isOpaque = false
+                    add(title, BorderLayout.CENTER)
+                    if (actions.isNotEmpty()) {
+                        add(
+                            JPanel(FlowLayout(FlowLayout.RIGHT, zoomScaled(4, scale), 0)).apply {
+                                isOpaque = false
+                                actions.forEach(::add)
+                            },
+                            BorderLayout.EAST,
+                        )
+                    }
+                },
+            )
+            if (facts.isNotEmpty()) {
+                add(
+                    JPanel(FlowLayout(FlowLayout.LEFT, zoomScaled(6, scale), 0)).apply {
+                        name = "atom-card-facts"
+                        isOpaque = false
+                        facts.forEach(::add)
+                    },
                 )
-            add(top, BorderLayout.NORTH)
-            add(scroll, BorderLayout.CENTER)
+            }
+            extra.forEach(::add)
+        }
+
+    private fun title(
+        text: String,
+        icon: Icon?,
+        scale: Double,
+    ) = label(text, JBFont.label().asBold(), null, scale).apply {
+        name = "atom-card-title"
+        this.icon = icon
+    }
+
+    private fun openButton(
+        file: ReviewSource,
+        scale: Double,
+    ): JComponent? {
+        val open = openFile ?: return null
+        return InplaceButton(
+            IconButton(
+                if (file is PatchSource) "Open diff" else "Open in editor",
+                AllIcons.Actions.EditSource,
+                AllIcons.Actions.EditSource,
+            ),
+        ) { open(file.path) }.apply {
+            name = "atom-card-open"
+            cursor = Cursor.getDefaultCursor()
+            // Icons keep their size; the button only keeps clear of the scaled title.
+            border = pixelBorder(0, zoomScaled(2, scale), 0, 0)
         }
     }
+
+    private fun openOnDoubleClick(
+        label: JLabel,
+        file: ReviewSource,
+    ) {
+        val open = openFile ?: return
+        label.cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+        label.toolTipText = "${file.path} · Double-click to open"
+        label.addMouseListener(
+            object : MouseAdapter() {
+                override fun mouseClicked(e: MouseEvent) {
+                    if (e.clickCount == 2 && SwingUtilities.isLeftMouseButton(e)) open(file.path)
+                }
+            },
+        )
+    }
+
+    private fun fileIcon(name: String): Icon? = runCatching { FileTypeManager.getInstance().getFileTypeByFileName(name).icon }.getOrNull()
 
     private fun label(
         text: String,
         font: Font,
-        color: java.awt.Color?,
+        color: Color?,
         scale: Double,
     ) = JLabel(text).apply {
         this.font = font.zoomed(scale)
         color?.let { foreground = it }
         toolTipText = text
     }
+
+    private fun dim(
+        text: String,
+        scale: Double,
+    ) = label(text, JBFont.small(), UIUtil.getContextHelpForeground(), scale)
+
+    private fun colored(
+        text: String,
+        color: Color,
+        scale: Double,
+    ) = label(text, JBFont.small().asBold(), color, scale).apply { toolTipText = null }
 
     private fun wrapped(
         text: String,
@@ -425,12 +780,91 @@ internal class AtomSourceCards(
         scale: Double,
     ) = label(text, JBFont.small(), UIUtil.getContextHelpForeground(), scale).apply { toolTipText = null }
 
+    /** A column that takes the scroll pane's width, so its blocks scroll sideways on their own instead of the whole list. */
+    private class WidthTrackingColumn(
+        gap: Int,
+        private val unit: Int,
+    ) : JPanel(VerticalLayout(gap)),
+        Scrollable {
+        init {
+            isOpaque = false
+        }
+
+        override fun getPreferredScrollableViewportSize(): Dimension = preferredSize
+
+        override fun getScrollableUnitIncrement(
+            visibleRect: Rectangle,
+            orientation: Int,
+            direction: Int,
+        ) = unit
+
+        override fun getScrollableBlockIncrement(
+            visibleRect: Rectangle,
+            orientation: Int,
+            direction: Int,
+        ) = visibleRect.height
+
+        override fun getScrollableTracksViewportWidth() = true
+
+        override fun getScrollableTracksViewportHeight() = false
+    }
+
+    /**
+     * Native viewers by file, kept while the card that uses them shows and for a few cards after, so hovering back and
+     * forth, or zooming, which rebuilds the card, reuses them instead of creating editors again.
+     */
+    private class ViewerPool {
+        private val viewers = LinkedHashMap<String, JComponent>(8, 0.75f, true)
+        private val inUse = HashSet<String>()
+
+        /** A new card starts: what the previous card used may be released once it is gone. */
+        fun begin() = inUse.clear()
+
+        fun get(
+            file: ReviewSource,
+            create: () -> JComponent,
+        ): JComponent {
+            inUse += file.path
+            return viewers.getOrPut(file.path, create)
+        }
+
+        /** Releases the least recently used viewers no card uses, beyond [KEPT_VIEWERS]. */
+        fun trim() {
+            val idle = viewers.keys.filter { it !in inUse }
+            for (path in idle.take((idle.size - KEPT_VIEWERS).coerceAtLeast(0))) {
+                viewers.remove(path)?.let(::release)
+            }
+        }
+
+        fun dispose() {
+            viewers.values.forEach(::release)
+            viewers.clear()
+            inUse.clear()
+        }
+
+        private fun release(viewer: JComponent) {
+            viewer.parent?.remove(viewer)
+            (viewer as? Disposable)?.let(Disposer::dispose)
+        }
+    }
+
     companion object {
         /** Files a topic's card builds before its "Show more" link. */
         const val FILES_PAGE = 20
 
         /** Files materialized immediately per page; the rest wait until scrolled near or clicked. */
         const val INITIAL_FILES = 3
+
+        /** A topic file's block is at most this tall, and scrolls beyond it. */
+        const val FILE_BLOCK_MAX_HEIGHT = 320
+
+        /** Native viewers kept for cards that are no longer shown. */
+        const val KEPT_VIEWERS = 4
+
+        /** The widest a card asks to be for a diff, and for source, at 100%. */
+        const val DIFF_MAX_WIDTH = TreeSourcePreviewController.DIFF_MAX_WIDTH
+        const val SOURCE_MAX_WIDTH = TreeSourcePreviewController.SOURCE_MAX_WIDTH
+        private const val FILE_GAP = 8
         private const val PRELOAD_MARGIN = 120
         private const val MIN_HEIGHT = 120
     }

@@ -2,6 +2,7 @@ package dev.insight.review.ui
 
 import com.intellij.openapi.project.Project
 import com.intellij.util.concurrency.AppExecutorUtil
+import com.intellij.util.ui.JBUI
 import dev.insight.InsightBundle
 import dev.insight.review.AtomGrouping
 import dev.insight.review.ReviewSource
@@ -9,6 +10,7 @@ import dev.insight.review.ReviewTopics
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ReviewedFiles
 import dev.insight.review.TopicOutline
+import dev.insight.review.followingTop
 import dev.insight.review.atoms.AtomDocument
 import dev.insight.review.atoms.AtomSummaries
 import dev.insight.review.atoms.AtomUnit
@@ -61,6 +63,9 @@ internal class AtomsViewState {
     /** The pinned sentence's part key, restored when the document is rebuilt with new summaries. */
     var pinned: String? = null
 
+    /** The source card's width the reader chose by dragging its edge, in screen pixels; null sizes it to its code. */
+    var cardWidth: Int? = null
+
     /** Starts reading from the top, as when the page shows another scope. */
     fun reset() {
         documentFiles = DOCUMENT_PAGE_FILES
@@ -99,6 +104,8 @@ internal class AtomsPanel(
     highlights: SourceSyntaxHighlights? = null,
     private val indexes: AtomSourceIndexCache = AtomSourceIndexCache(),
     reviewed: ReviewedFiles? = null,
+    /** The IDE's own viewers for whole files and diffs; without them the cards paint their code. */
+    nativeViewers: ((ReviewSource) -> JComponent)? = null,
 ) : DocumentColumnsPanel(vocabulary, project, memory), Accessible {
     val document: AtomDocument? = card.summaries?.let(::AtomDocument)
     val outline: TopicOutline
@@ -106,8 +113,19 @@ internal class AtomsPanel(
     private val fileMarks = card.files.associate { it.path to view.viewed.forFile(it, reviewed) }
     private val markGutters = mutableListOf<Pair<AtomWallMarks, Rectangle>>()
     private val bodies = LinkedHashMap<String, AtomWallBody>()
+    private val cardMargin = JBUI.scale(CARD_MARGIN)
     private val sources =
-        AtomSourceCards(project, highlights, actions.openFile, indexes) { (height * MAX_NOTE_HEIGHT).roundToInt() }
+        AtomSourceCards(
+            project,
+            highlights,
+            actions.openFile,
+            indexes,
+            nativeViewers,
+            AtomCardResize(drag = { widen, _ -> widenCard(widen) }, reset = { resizeCard(null) }),
+        ) { atomCardMaxHeight(height, cardMargin, JBUI.scale(MIN_CARD_HEIGHT)) }
+
+    /** The height of the block the shown sentence belongs to, in document pixels; 0 when no part is shown. */
+    private var shownBlockHeight = 0
     private val itemsByKey = HashMap<String, RailItem>()
     private val disposed = AtomicBoolean(false)
     private var prewarmTask: Future<*>? = null
@@ -243,6 +261,7 @@ internal class AtomsPanel(
         prewarmTask?.cancel(true)
         prewarmTask = null
         super.dispose()
+        sources.dispose()
     }
 
     // Sections
@@ -310,7 +329,59 @@ internal class AtomsPanel(
         for ((path, body) in bodies) {
             body.active = if (data != null && path == part.file.path) data.unit.id to data.segment else null
         }
+        shownBlockHeight =
+            data
+                ?.let { bodies[part.file.path]?.blocks?.firstOrNull { block -> block.entry.unit.id == it.unit.id } }
+                ?.let { it.bottom - it.top } ?: 0
         repaint()
+    }
+
+    // Source card placement
+
+    /**
+     * A source card grows into free space beside its column to show its longest lines, or to the width the reader
+     * dragged it to; it is as tall as its code up to nearly the view's height. Every card, a sentence's, a file's or a
+     * topic's, follows what it describes while short and moves to the top of the view as it grows, as the Tree's preview
+     * does, and always stays in view.
+     */
+    override fun noteBounds(
+        component: JComponent,
+        anchor: NoteAnchor,
+    ): Rectangle {
+        val card = component as? AtomSourceCard ?: return super.noteBounds(component, anchor)
+        val span =
+            atomCardSpan(
+                anchor.columnLeft,
+                anchor.columnWidth,
+                width,
+                card.wantedWidth,
+                view.cardWidth,
+                cardMargin,
+                JBUI.scale(MIN_CARD_WIDTH),
+            )
+        if (card.width != span.width) {
+            card.setSize(span.width, Int.MAX_VALUE / 2)
+            card.validate()
+        }
+        val cardHeight = card.preferredSize.height
+        val top = anchor.top.roundToInt()
+        val bottom = if (anchor.part) top + (shownBlockHeight * camera.zoom).roundToInt() else anchor.bottom.roundToInt()
+        val y = followingTop(height, top, bottom, cardHeight, cardMargin)
+        return Rectangle(span.x, y, span.width, cardHeight)
+    }
+
+    override fun noteRemoved(component: JComponent) = sources.released(component)
+
+    private fun widenCard(widen: Int) {
+        if (widen == 0) return
+        // The grip reports how far its drag widens the card.
+        val shown = components.firstOrNull { it is AtomSourceCard } ?: return
+        resizeCard(shown.width + widen)
+    }
+
+    private fun resizeCard(width: Int?) {
+        view.cardWidth = width
+        relayoutNote()
     }
 
     override fun partNote(
@@ -380,8 +451,14 @@ internal class AtomsPanel(
         /** Rail levels shown at most; deeper topics read in their cards' titles. */
         const val MAX_RAIL_LEVELS = 3
 
-        /** A source card is at most this fraction of the view's height, and scrolls beyond it. */
-        const val MAX_NOTE_HEIGHT = 0.9
+        /** Space a source card keeps from the view's edges. */
+        const val CARD_MARGIN = 10
+
+        /** The shortest a source card gets, even in a short view. */
+        const val MIN_CARD_HEIGHT = 120
+
+        /** The narrowest the reader can drag a source card. */
+        const val MIN_CARD_WIDTH = 360
 
         fun partKey(
             unit: AtomUnit,

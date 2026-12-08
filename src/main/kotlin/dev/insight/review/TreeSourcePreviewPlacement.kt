@@ -57,14 +57,33 @@ internal fun treePreviewPlacement(
     val side = if (coversAnchorOnRight && leftFits) PreviewSide.LEFT else PreviewSide.RIGHT
     val x = if (side == PreviewSide.RIGHT) rightX else leftX
 
-    // 0 while the window is small enough to follow the row, rising to 1 as it needs the whole board.
-    val tallness = ((h.toDouble() / availableHeight - FOLLOW_FRACTION) / (1.0 - FOLLOW_FRACTION)).coerceIn(0.0, 1.0)
+    val top = followingTop(viewHeight, anchorTop, anchorBottom, h, margin, headerOffset)
+    return PreviewPlacement(x, top, w, h, side)
+}
+
+/**
+ * The top of a floating window [height] pixels tall beside an anchor from [anchorTop] to [anchorBottom] in a view
+ * [viewHeight] pixels tall. A short window follows the anchor, with its title [headerOffset] below its top lined up
+ * with it; the taller it is, the more it favors the top of the view, so a window that needs most of the view opens at
+ * the top and grows down. It overlaps the anchor's height when it can, and stays [margin] inside the view.
+ */
+internal fun followingTop(
+    viewHeight: Int,
+    anchorTop: Int,
+    anchorBottom: Int,
+    height: Int,
+    margin: Int,
+    headerOffset: Int = 0,
+): Int {
+    val availableHeight = max(1, viewHeight - 2 * margin)
+    // 0 while the window is small enough to follow the anchor, rising to 1 as it needs the whole view.
+    val tallness = ((height.toDouble() / availableHeight - FOLLOW_FRACTION) / (1.0 - FOLLOW_FRACTION)).coerceIn(0.0, 1.0)
     val followTop = (anchorTop - headerOffset).toDouble()
     var top = followTop * (1.0 - tallness) + margin * tallness
-    // Keep the anchor row within the window's height, then keep the window on the board.
-    top = top.coerceAtMost(anchorTop.toDouble()).coerceAtLeast((anchorBottom - h).toDouble())
-    top = top.coerceAtMost((viewHeight - margin - h).toDouble()).coerceAtLeast(margin.toDouble())
-    return PreviewPlacement(x, top.toInt(), w, h, side)
+    // Keep the anchor within the window's height, then keep the window in the view.
+    top = top.coerceAtMost(anchorTop.toDouble()).coerceAtLeast((anchorBottom - height).toDouble())
+    top = top.coerceAtMost((viewHeight - margin - height).toDouble()).coerceAtLeast(margin.toDouble())
+    return top.toInt()
 }
 
 /** The fraction of the board's height up to which the preview simply follows its row. */

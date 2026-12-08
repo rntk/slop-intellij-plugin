@@ -142,6 +142,18 @@ internal abstract class DocumentColumnsPanel(
         val action: (() -> Unit)?,
     )
 
+    /**
+     * What a margin note is placed against, in screen pixels: its column's span, and the span of what it describes
+     * ([top] of the part or the first file, [bottom] of the last file). [part] is set for a part's note.
+     */
+    protected class NoteAnchor(
+        val columnLeft: Int,
+        val columnWidth: Int,
+        val top: Double,
+        val bottom: Double,
+        val part: Boolean,
+    )
+
     private class Note(
         val key: String,
         val scale: Double,
@@ -1080,25 +1092,47 @@ internal abstract class DocumentColumnsPanel(
         val component = shown.component
         val left = screenX(pad.toDouble())
         val width = (screenX((pad + summaryWidth).toDouble()) - left).roundToInt().coerceAtLeast(1)
-        if (component.width != width) {
-            component.setSize(width, Int.MAX_VALUE / 2)
-            component.validate()
-        }
-        val noteHeight = component.preferredSize.height
-        val top = screenY(shown.top.toDouble())
-        val bottom = screenY(shown.bottom.toDouble())
-        val y =
-            if (target is EntryTarget.OfPart) {
-                // A part's note stands beside it, kept inside the view.
-                top.coerceAtMost((height - noteHeight).toDouble()).coerceAtLeast(0.0).roundToInt()
-            } else {
-                // A note sticks to the top of the view while its files continue, then leaves with them.
-                stickyNoteY(top, bottom, noteHeight).roundToInt()
-            }
-        component.setBounds(left.roundToInt(), y, width, noteHeight)
+        val anchor =
+            NoteAnchor(
+                left.roundToInt(),
+                width,
+                screenY(shown.top.toDouble()),
+                screenY(shown.bottom.toDouble()),
+                part = target is EntryTarget.OfPart,
+            )
+        component.bounds = noteBounds(component, anchor)
         component.validate()
         repaint()
     }
+
+    /** Places the margin note again, such as after it asked for another width. */
+    protected fun relayoutNote() = placeNote()
+
+    /**
+     * Screen bounds of the margin note [component] for [anchor]. By default it fills its column: a part's note stands
+     * beside its part, kept inside the view, and other notes stick to the top of the view while their files continue,
+     * then leave with them.
+     */
+    protected open fun noteBounds(
+        component: JComponent,
+        anchor: NoteAnchor,
+    ): Rectangle {
+        if (component.width != anchor.columnWidth) {
+            component.setSize(anchor.columnWidth, Int.MAX_VALUE / 2)
+            component.validate()
+        }
+        val noteHeight = component.preferredSize.height
+        val y =
+            if (anchor.part) {
+                anchor.top.coerceAtMost((height - noteHeight).toDouble()).coerceAtLeast(0.0).roundToInt()
+            } else {
+                stickyNoteY(anchor.top, anchor.bottom, noteHeight).roundToInt()
+            }
+        return Rectangle(anchor.columnLeft, y, anchor.columnWidth, noteHeight)
+    }
+
+    /** Called once the margin note [component] has left the view, so a subclass can release what it built for it. */
+    protected open fun noteRemoved(component: JComponent) {}
 
     private fun buildNote(
         target: EntryTarget,
@@ -1143,6 +1177,7 @@ internal abstract class DocumentColumnsPanel(
         val shown = note ?: return
         note = null
         remove(shown.component)
+        noteRemoved(shown.component)
         repaint()
     }
 

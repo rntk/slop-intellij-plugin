@@ -13,16 +13,11 @@ import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
-import dev.insight.agent.SourceSide
-import dev.insight.diff.DiffFileEditor
-import dev.insight.diff.ReviewFile
 import dev.insight.review.PatchSource
 import dev.insight.review.PreviewPlacement
 import dev.insight.review.PreviewSide
 import dev.insight.review.RadarSeries
 import dev.insight.review.ReviewSource
-import dev.insight.review.ReviewSourceBlock
-import dev.insight.review.ReviewSourceRange
 import dev.insight.review.headingToPreview
 import dev.insight.review.patchLineCounts
 import dev.insight.review.treePreviewPlacement
@@ -347,35 +342,12 @@ internal class TreeSourcePreviewPanel(
             viewers += it
         }
 
-    private fun defaultViewer(source: ReviewSource): JComponent =
-        if (source is ReviewFile) {
-            DiffFileEditor(source, project)
-        } else {
-            val text = source.text.orEmpty()
-            DiffSourceEditor(
-                ReviewSourceBlock(
-                    ReviewSourceRange(source.path, 1, maxOf(1, lineCount(text)), SourceSide.CURRENT),
-                    text,
-                    fullText = text,
-                    absolutePath = source.absolutePath,
-                ),
-                project,
-            )
-        }
+    private fun defaultViewer(source: ReviewSource): JComponent = SourcePreviewViewers.create(source, project)
 
     private fun naturalViewerHeight(
         viewer: JComponent,
         source: ReviewSource,
-    ): Int =
-        when (viewer) {
-            is DiffSourceEditor -> viewer.editor.lineHeight * maxOf(1, viewer.editor.document.lineCount) + JBUI.scale(20)
-            is DiffFileEditor -> {
-                val patch = source as? PatchSource
-                val lines = maxOf(lineCount(patch?.before), lineCount(patch?.after), lineCount(patch?.patch), 1)
-                (viewer.editors.firstOrNull { !it.isDisposed }?.lineHeight ?: JBUI.scale(18)) * lines + JBUI.scale(64)
-            }
-            else -> viewer.preferredSize.height
-        }
+    ): Int = SourcePreviewViewers.naturalHeight(viewer, source)
 
     override fun dispose() {
         viewers.forEach { (it as? Disposable)?.let(Disposer::dispose) }
@@ -413,9 +385,6 @@ internal class TreeSourcePreviewPanel(
         const val FOLDER_GAP = 8
         val headerColor = JBColor(Color(0xF3F5F8), Color(0x2B2D30))
         val pinnedHeaderColor = JBColor(Color(0xE8EEFA), Color(0x2E3440))
-
-        private fun lineCount(text: String?): Int =
-            if (text.isNullOrEmpty()) 0 else text.count { it == '\n' } + if (text.endsWith('\n')) 0 else 1
     }
 }
 
