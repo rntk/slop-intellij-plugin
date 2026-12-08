@@ -37,6 +37,7 @@ internal fun viewTileId(key: CanvasTabKey): String =
         CanvasTabKey.Topics -> "view-topics"
         CanvasTabKey.DeepTopics -> "view-deep-topics"
         CanvasTabKey.Grouping -> "view-grouping"
+        CanvasTabKey.Atoms -> "view-atoms"
         CanvasTabKey.Wall -> "view-wall"
         CanvasTabKey.Words -> "view-words"
         CanvasTabKey.Semantic -> "view-metrics"

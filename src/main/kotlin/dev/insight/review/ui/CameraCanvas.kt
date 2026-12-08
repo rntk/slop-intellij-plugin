@@ -136,7 +136,7 @@ internal abstract class CameraCanvas(
     /** [layoutX] of document x 0 for the part of the document [paintDocument] draws, which scales uniformly. */
     protected open fun documentOrigin(zoom: Double): Double = 0.0
 
-    val hasReturnPoint: Boolean get() = history.isNotEmpty()
+    open val hasReturnPoint: Boolean get() = history.isNotEmpty()
 
     init {
         isOpaque = true
@@ -227,7 +227,7 @@ internal abstract class CameraCanvas(
         moveTo(DocumentCamera(camera.zoom, 0.0, 0.0))
     }
 
-    fun dispose() {
+    open fun dispose() {
         timer.stop()
     }
 
@@ -309,7 +309,7 @@ internal abstract class CameraCanvas(
         if (!dragging) updateHover()
     }
 
-    private fun notifyChanged() = listeners.forEach { it() }
+    protected fun notifyChanged() = listeners.forEach { it() }
 
     private fun isAnimated() = animated ?: isShowing
 
@@ -407,7 +407,7 @@ internal abstract class CameraCanvas(
         notifyChanged()
     }
 
-    fun back() {
+    open fun back() {
         val target = history.removeLastOrNull() ?: return
         notifyChanged()
         pulse = null

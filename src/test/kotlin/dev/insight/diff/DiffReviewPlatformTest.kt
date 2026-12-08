@@ -34,7 +34,14 @@ import dev.insight.review.ReviewNote
 import dev.insight.review.ReviewPipeline
 import dev.insight.review.ReviewSourceRange
 import dev.insight.review.SummaryKind
+import dev.insight.review.SummarySegment
+import dev.insight.review.SummarySource
+import dev.insight.review.atoms.AtomKind
+import dev.insight.review.atoms.AtomSummaries
+import dev.insight.review.atoms.AtomUnit
+import dev.insight.review.atoms.ReviewAtom
 import dev.insight.review.summarize
+import dev.insight.review.ui.AtomsRunner
 import dev.insight.review.ui.DiffSourceEditor
 import dev.insight.review.ui.NoteCanvas
 import dev.insight.review.ui.ReviewSidePages
@@ -126,6 +133,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                     "Document",
                     "Topics",
                     "Grouping",
+                    "Atoms",
                     "Charts",
                     "Constructs",
                     "Diffs wall",
@@ -1367,6 +1375,121 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
         }
     }
 
+    fun `test the atoms view summarizes every change and keeps summaries only for unchanged files`() {
+        val tab =
+            DiffReviewTab(project, null, { emptyList() }, {}, complete = { request ->
+                val units =
+                    com.google.gson.JsonParser
+                        .parseString(request.messages.last().content)
+                        .asJsonObject["units"]
+                        .asJsonArray
+                        .map { it.asJsonObject }
+                val answers =
+                    units.joinToString(",") { unit ->
+                        val row =
+                            unit["parts"]
+                                .asJsonArray[0]
+                                .asJsonObject["evidence"]
+                                .asString
+                                .substringBefore('|')
+                        """{"id":${unit["id"].asInt},"sentences":[{"text":"Changes the value.","rows":["$row"]}]}"""
+                    }
+                Completion("""{"summaries":[$answers]}""")
+            })
+        try {
+            val a = file("src/a.kt").copy(patch = "@@ -1,2 +1,2 @@\n-old\n+new\n keep\n")
+            val b = file("src/b.kt").copy(patch = "@@ -4,1 +4,1 @@\n-x\n+y\n", fingerprint = "b1")
+            tab.update(ReviewSnapshot(listOf(a, b), emptyList()))
+            chooseView(tab, "Atoms")
+            assertEquals(dev.insight.review.CanvasTabKey.Atoms, tab.canvas.selectedKey)
+            assertTrue(tab.state.atomsVisible)
+            val status = descendants(tab.canvas).filterIsInstance<JLabel>().single { it.name == "atoms-status" }
+            assertTrue(status.text, "not summarized yet" in status.text)
+            val job = tab.startAtoms()!!
+            assertSame("A second start joins the run", job, tab.startAtoms())
+            PlatformTestUtil.waitWithEventsDispatching("The atoms should be summarized", { job.isCompleted }, 20)
+            val shown = tab.state.atoms.shownFor(tab.state.snapshot.files)!!
+            assertTrue(shown.complete)
+            assertEquals(2, shown.total)
+            assertEquals(listOf("2 / 2 atoms summarized"), tileStats(tab, "view-atoms"))
+
+            tab.update(ReviewSnapshot(listOf(a, b.copy(patch = "@@ -4,1 +4,1 @@\n-x\n+z\n", fingerprint = "b2")), emptyList()))
+            val kept = tab.state.atoms.shownFor(tab.state.snapshot.files)!!
+            assertEquals(listOf("src/a.kt"), kept.units.map { it.path })
+            assertEquals(listOf("1 / 1 atoms summarized"), tileStats(tab, "view-atoms"))
+            val button = descendants(tab.canvas).filterIsInstance<JButton>().single { it.name == "atoms-generate" }
+            assertEquals("Continue", button.text)
+        } finally {
+            Disposer.dispose(tab)
+        }
+    }
+
+    fun `test resuming atoms run on unchanged snapshot skips extraction and decisions`() {
+        val atom1 = ReviewAtom("src/a.kt#1", "src/a.kt", AtomKind.HUNK, "Hunk 1", 1..2, "@@ -1,1 +1,1 @@\n-a\n+b")
+        val atom2 = ReviewAtom("src/a.kt#2", "src/a.kt", AtomKind.HUNK, "Hunk 2", 10..11, "@@ -10,1 +10,1 @@\n-c\n+d")
+        val unit1 = AtomUnit.of(listOf(atom1))
+        val unit2 = AtomUnit.of(listOf(atom2))
+        val partial =
+            AtomSummaries(
+                listOf(unit1, unit2),
+                mapOf(
+                    unit1.id to dev.insight.review.Summary(listOf(SummarySegment("Changes a.", listOf(SummarySource.Rows(1, 2))))),
+                ),
+            )
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
+        try {
+            val runner = AtomsRunner(project, scope) {}
+            var extractCalls = 0
+            var decisionCalls = 0
+            val summarizedRows = mutableListOf<String>()
+            var saved: AtomSummaries? = null
+            val job =
+                runner.start(
+                    current = { true },
+                    extract = {
+                        extractCalls++
+                        listOf(atom1, atom2)
+                    },
+                    completion = {
+                        { request ->
+                            val units =
+                                JsonParser
+                                    .parseString(request.messages.last().content)
+                                    .asJsonObject["units"]
+                                    .asJsonArray
+                                    .map { it.asJsonObject }
+                            val answers =
+                                units.joinToString(",") { unit ->
+                                    val row =
+                                        unit["parts"]
+                                            .asJsonArray[0]
+                                            .asJsonObject["evidence"]
+                                            .asString
+                                            .substringBefore('|')
+                                    summarizedRows += row
+                                    """{"id":${unit["id"].asInt},"sentences":[{"text":"Updates line.","rows":["$row"]}]}"""
+                                }
+                            Completion("""{"summaries":[$answers]}""")
+                        }
+                    },
+                    decisions = {
+                        decisionCalls++
+                        null
+                    },
+                    previous = partial,
+                    resume = true,
+                    save = { saved = it },
+                )!!
+            PlatformTestUtil.waitWithEventsDispatching("Resumed atoms run should finish", { job.isCompleted }, 20)
+            assertEquals(0, extractCalls)
+            assertEquals(0, decisionCalls)
+            assertEquals(listOf("10"), summarizedRows)
+            assertTrue(saved!!.complete)
+        } finally {
+            scope.cancel()
+        }
+    }
+
     fun `test untracked inclusion and exclusion leave unrelated tabs usable during panel refresh`() {
         val panel = DiffReviewPanel(project)
         try {
@@ -1501,6 +1624,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                     "Document",
                     "Topics",
                     "Grouping",
+                    "Atoms",
                     "Charts",
                     "Constructs",
                     "Diffs wall",

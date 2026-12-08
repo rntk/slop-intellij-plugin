@@ -58,6 +58,7 @@ class CodeWallPlatformTest : BasePlatformTestCase() {
                     "Document",
                     "Topics",
                     "Deep topics",
+                    "Atoms",
                     "Charts",
                     "Constructs",
                     "Code wall",

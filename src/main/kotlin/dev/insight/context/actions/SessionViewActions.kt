@@ -4,7 +4,9 @@ import dev.insight.InsightBundle
 import dev.insight.context.ContextAction
 import dev.insight.context.ContextKeys
 import dev.insight.context.ContextRequest
+import dev.insight.context.ContextScopeKind
 import dev.insight.context.ReviewDestination
+import dev.insight.context.ScopedReviewDestination
 
 /** Opens a view of the original review session, whose scope may be wider than the picked code. */
 internal abstract class SessionViewAction(
@@ -44,6 +46,33 @@ internal class SessionTopicsAction : SessionViewAction(ReviewDestination.TOPICS,
 internal class SessionDeepTopicsAction : SessionViewAction(ReviewDestination.DEEP_TOPICS, "context.action.review.deep_topics", 25)
 
 internal class SessionGroupingAction : SessionViewAction(ReviewDestination.GROUPING, "context.action.review.grouping", 30)
+
+internal class SessionAtomsAction : SessionViewAction(ReviewDestination.ATOMS, "context.action.review.atoms", 30)
+
+/** The review's Atoms view narrowed to the files of the picked scope: a file, its diff, a directory, a topic or a group. */
+internal class ScopedAtomsAction : ContextAction {
+    override val id = "review.atoms.scope"
+    override val title get() = InsightBundle.message("context.action.review.atoms.scope")
+    override val group = "Review views"
+    override val order = 30
+
+    private fun ContextRequest.destination() =
+        data[ContextKeys.REVIEW_DESTINATIONS]?.get(ReviewDestination.ATOMS) as? ScopedReviewDestination
+
+    override fun isAvailable(request: ContextRequest) =
+        request.context.kind in WHOLE_FILE_SCOPES &&
+            request.context.files.isNotEmpty() &&
+            request.destination()?.covers(request.context) == true
+
+    override fun perform(request: ContextRequest) {
+        request.destination()?.open(request.context)
+    }
+
+    private companion object {
+        val WHOLE_FILE_SCOPES =
+            setOf(ContextScopeKind.CHANGE, ContextScopeKind.FILE_DIFF, ContextScopeKind.FILE, ContextScopeKind.DIRECTORY)
+    }
+}
 
 internal class SessionChartsAction : SessionViewAction(ReviewDestination.CHARTS, "context.action.review.charts", 31)
 

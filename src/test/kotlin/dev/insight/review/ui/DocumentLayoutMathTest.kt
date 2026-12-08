@@ -32,4 +32,24 @@ class DocumentLayoutMathTest {
         assertEquals("3 blocks", pluralCount(3, "block"))
         assertEquals("2 entries", pluralCount(2, "entry", "entries"))
     }
+
+    @Test fun `sectionStretch grows a short card over one section and leaves tall ones`() {
+        val extra = sectionStretch(listOf(40, 200), 10, listOf(CardNeed(0..0, 100), CardNeed(1..1, 100)))
+        assertEquals(listOf(60, 0), extra)
+    }
+
+    @Test fun `sectionStretch shares a shortfall evenly and exactly across the sections of a card`() {
+        val extra = sectionStretch(listOf(10, 10, 10), 5, listOf(CardNeed(0..2, 100)))
+        assertEquals(100, 30 + 10 + extra.sum())
+        assertEquals(extra.max() - extra.min() <= 1, true)
+    }
+
+    @Test fun `sectionStretch counts the growth of inner cards towards outer ones`() {
+        val extra = sectionStretch(listOf(10, 10), 0, listOf(CardNeed(0..1, 100), CardNeed(0..0, 80)))
+        assertEquals(listOf(75, 5), extra)
+    }
+
+    @Test fun `sectionStretch ignores cards past the built sections`() {
+        assertEquals(listOf(0), sectionStretch(listOf(10), 0, listOf(CardNeed(3..4, 100))))
+    }
 }

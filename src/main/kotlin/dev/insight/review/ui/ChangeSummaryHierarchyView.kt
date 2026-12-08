@@ -322,6 +322,7 @@ internal class ChangeSummaryDocumentPanel(
             when (target) {
                 is EntryTarget.OfItem -> nodesByIdentity[target.item.key]
                 is EntryTarget.OfFile -> nodesByPath[target.file.path]
+                is EntryTarget.OfPart -> nodesByPath[target.part.file.path]
             } ?: return
         actions.installEntryMenu(component, node)
     }

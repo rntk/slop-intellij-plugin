@@ -16,6 +16,7 @@ import dev.insight.context.ContextRequest
 import dev.insight.context.ContextScopeKind
 import dev.insight.context.ContextSummaryActions
 import dev.insight.context.ReviewDestination
+import dev.insight.context.ScopedReviewDestination
 import dev.insight.context.captureEditorPick
 import dev.insight.context.directoryScope
 import dev.insight.context.toMarkdown
@@ -159,7 +160,10 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
     fun testReviewViewsUseOnlyHostDestinations() {
         val original = request(pick(), ContextScopeKind.LINE)
         val registered = ContextAction.EP_NAME.extensionList.filter { it.group == "Review views" }
-        assertEquals(ReviewDestination.entries.map { "review.${it.name.lowercase()}" }.toSet(), registered.map { it.id }.toSet())
+        assertEquals(
+            ReviewDestination.entries.map { "review.${it.name.lowercase()}" }.toSet() + "review.atoms.scope",
+            registered.map { it.id }.toSet(),
+        )
         val actions = listOf(SessionSummaryTreeAction(), SessionTopicsAction(), SessionWordsAction())
         actions.forEach { assertFalse(it.isAvailable(original)) }
         val opened = mutableListOf<ReviewDestination>()
@@ -181,6 +185,26 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
         }
         assertEquals(destinations, opened)
         assertFalse(SessionMovesAction().isAvailable(request))
+    }
+
+    fun testAtomsOpenTheWholeReviewOrOnlyThePickedFiles() {
+        val directory = directoryScope("src", listOf(CodeFile("src/A.java", "/repo/src/A.java", "text")))
+        val elsewhere = directoryScope("lib", listOf(CodeFile("lib/B.java", "/repo/lib/B.java", "text")))
+        val opened = mutableListOf<CodeContext?>()
+        val destination = ScopedReviewDestination({ context -> "src/A.java" in context.files }) { opened.add(it) }
+        val data = ContextData().put(ContextKeys.REVIEW_DESTINATIONS, mapOf(ReviewDestination.ATOMS to destination))
+
+        fun request(context: CodeContext) = ContextRequest(project, context, listOf(context), ContextOrigin.OTHER, data, null)
+        val scoped = action("review.atoms.scope")
+        assertTrue(scoped.isAvailable(request(directory)))
+        assertFalse(scoped.isAvailable(request(elsewhere)))
+        assertFalse(scoped.isAvailable(request(request(pick(), ContextScopeKind.LINE).context)))
+        scoped.perform(request(directory))
+        action("review.atoms").perform(request(elsewhere))
+        assertEquals(listOf(directory, null), opened)
+        // A plain destination opens only the whole review.
+        val plain = ContextData().put(ContextKeys.REVIEW_DESTINATIONS, mapOf(ReviewDestination.ATOMS to {}))
+        assertFalse(scoped.isAvailable(ContextRequest(project, directory, listOf(directory), ContextOrigin.OTHER, plain, null)))
     }
 
     fun testCopyPutsTheMarkdownOnTheClipboard() {

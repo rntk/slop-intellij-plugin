@@ -49,6 +49,7 @@ import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
 import javax.swing.border.Border
 import javax.swing.border.MatteBorder
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /**
@@ -93,6 +94,25 @@ internal abstract class DocumentColumnsPanel(
         class OfItem(
             val item: RailItem,
         ) : EntryTarget
+
+        /** A part of a file's body, such as one sentence of a summary; see [partAt]. */
+        class OfPart(
+            val part: DocumentPart,
+        ) : EntryTarget
+    }
+
+    /**
+     * A hoverable piece of a section body that shows its own margin note, identified by [key] (unique in the document);
+     * [data] is the subclass's own.
+     */
+    protected class DocumentPart(
+        val file: ReviewSource,
+        val key: String,
+        val data: Any? = null,
+    ) {
+        override fun equals(other: Any?) = other is DocumentPart && other.key == key
+
+        override fun hashCode() = key.hashCode()
     }
 
     /** One file at 100%: its [bounds] (header band, [body] and an optional [footer]), with the body starting at [bodyTop]. */
@@ -158,6 +178,10 @@ internal abstract class DocumentColumnsPanel(
     private var hoveredFile: Int? = null
     private var pinnedRail: RailItem? = null
     private var pinnedFile: Int? = null
+    private var hoveredPart: DocumentPart? = null
+    private var pinnedPart: DocumentPart? = null
+    private var hoveredHeader = false
+    private var shownPart: DocumentPart? = null
     private var sourceItem: RailItem? = null
     private var sourceCards: Set<String> = emptySet()
     private var hoveredLines: SourceTextView? = null
@@ -203,6 +227,9 @@ internal abstract class DocumentColumnsPanel(
 
     /** Margin note geometry, at the scale the note is built at. */
     protected fun cardScaled(n: Int) = zoomScaled(n, noteScale)
+
+    /** The scale the margin note being built is built at. */
+    protected val noteBuildScale: Double get() = noteScale
 
     protected fun font(base: Font) = base
 
@@ -298,8 +325,75 @@ internal abstract class DocumentColumnsPanel(
         return FileTypeManager.getInstance().getFileTypeByFileName(name).icon ?: AllIcons.FileTypes.Any_type
     }
 
-    /** What a section shows under its heading; null shows the file's diff or complete source. */
-    protected open fun sectionBody(file: ReviewSource): SourceTextView? = null
+    /**
+     * What a section shows under its heading; null shows the file's diff or complete source. A body other than a source or
+     * diff view is painted with [JComponent.paint] and asks for a repaint of this panel itself.
+     */
+    protected open fun sectionBody(file: ReviewSource): JComponent? = null
+
+    /** The narrowest the document column is laid out, at 100%. */
+    protected open val docMinWidth: Int get() = scaled(DOC_WIDTH)
+
+    /** The narrowest the margin column is laid out, at 100%. */
+    protected open val marginMinWidth: Int get() = scaled(SUMMARY_WIDTH)
+
+    /** The part of [file]'s [body] at [point] (the body's pixels) that shows its own note; none by default. */
+    protected open fun partAt(
+        file: ReviewSource,
+        body: JComponent,
+        point: Point,
+    ): DocumentPart? = null
+
+    /** The margin note of [part], [width] pixels wide at the note scale. */
+    protected open fun partNote(
+        part: DocumentPart,
+        width: Int,
+    ): JComponent = JPanel()
+
+    /** Where [part] starts in its body's pixels, so its note can stand beside it; null keeps the note at the section's top. */
+    protected open fun partTop(part: DocumentPart): Int? = null
+
+    /** The part whose note is shown changed, e.g. to highlight it in the body. */
+    protected open fun partChanged(part: DocumentPart?) {}
+
+    /** Whether hovering shows its note even while something else is pinned by a click. */
+    protected open val previewOverridesPin: Boolean get() = false
+
+    /** Whether only a section's header, not its body, shows the file's note on hover and pins it on click. */
+    protected open val fileNoteFromHeaderOnly: Boolean get() = false
+
+    /**
+     * Whether rail cards keep their title when zoomed out: cards widen to fit their title's words and the sections stretch
+     * so that every card fits its whole title down to the farthest zoom, and below [OVERVIEW_ZOOM] a card shows only that
+     * title, without its count, badge and links.
+     */
+    protected open val overviewTitles: Boolean get() = false
+
+    /** Whether a click pinned a rail card, file or part. */
+    protected val hasPins: Boolean get() = pinnedRail != null || pinnedFile != null || pinnedPart != null
+
+    /** The pinned part's key, if a part is pinned. */
+    internal val pinnedPartKey: String? get() = pinnedPart?.key
+
+    /** Pins [part] as a click on it would. */
+    protected fun pinPart(part: DocumentPart) {
+        pinnedPart = part
+        pinnedRail = null
+        pinnedFile = null
+        applyActive()
+        notifyChanged()
+    }
+
+    /** Unpins whatever a click pinned; false when nothing was. */
+    protected fun clearPins(): Boolean {
+        if (!hasPins) return false
+        pinnedRail = null
+        pinnedFile = null
+        pinnedPart = null
+        applyActive()
+        notifyChanged()
+        return true
+    }
 
     /** Whether hovering or clicking [file]'s section shows a note in the margin. */
     protected open fun hasFileNote(file: ReviewSource): Boolean = true
@@ -373,7 +467,7 @@ internal abstract class DocumentColumnsPanel(
         }
 
     /** A file's summary in the margin. */
-    private fun fileNote(
+    protected open fun fileNote(
         file: ReviewSource,
         width: Int,
     ): JComponent =
@@ -455,6 +549,7 @@ internal abstract class DocumentColumnsPanel(
                 (item.icon?.let { it.iconWidth + scaled(4) } ?: 0)
         val railInsets = 2 + scaled(RAIL_ACCENT) + scaled(8) + scaled(6)
         cardWidth = maxOf(scaled(RAIL_CARD_WIDTH), (items.maxOfOrNull(::titleWidth) ?: 0) + railInsets + JBUI.scale(2))
+        if (overviewTitles) cardWidth = maxOf(cardWidth, items.maxOfOrNull(::overviewCardWidth) ?: 0)
         val summaryWordWidth =
             (
                 shown.mapNotNull { file -> summaries[file.path]?.let { summaryWordWidth("file:${file.path}", it) } } +
@@ -462,15 +557,16 @@ internal abstract class DocumentColumnsPanel(
             ).maxOrNull() ?: 0
         summaryWidth =
             maxOf(
-                scaled(SUMMARY_WIDTH),
+                marginMinWidth,
                 maxOf(summaryWordWidth, items.maxOfOrNull(::titleWidth) ?: 0) + scaled(NOTE_INSET) + scaled(2) + JBUI.scale(2),
             )
         val railWidth = if (depth <= 0) 0 else depth * cardWidth + (depth - 1) * railGap
         val bodies = shown.map { file -> sectionBody(file) ?: defaultBody(file) }
-        docWidth = maxOf(scaled(DOC_WIDTH), (bodies.maxOfOrNull { it.preferredSize.width } ?: 0) + 2).coerceAtMost(scaled(MAX_DOC_WIDTH))
+        docWidth = maxOf(docMinWidth, (bodies.maxOfOrNull { it.preferredSize.width } ?: 0) + 2).coerceAtMost(scaled(MAX_DOC_WIDTH))
         docLeft = pad + summaryWidth + gap
         railLeft = docLeft + docWidth + gap
         val smallMetrics = getFontMetrics(smallFont)
+        val stretch = if (overviewTitles) titleStretch(bodies) else emptyList()
         var y = pad
         sections =
             shown.mapIndexed { index, file ->
@@ -485,7 +581,7 @@ internal abstract class DocumentColumnsPanel(
                     } else {
                         null
                     }
-                val height = 1 + headerHeight + body.height + (if (footer != null) footerHeight else 0) + 1
+                val height = sectionHeight(body, footer != null) + stretch.getOrElse(index) { 0 }
                 Section(index, file, body, Rectangle(docLeft, y, docWidth, height), bodyTop, footer).also { y += height + sectionGap }
             }
         more =
@@ -516,6 +612,61 @@ internal abstract class DocumentColumnsPanel(
         contentChanged()
         applyActive()
     }
+
+    private fun sectionHeight(
+        body: JComponent,
+        footer: Boolean,
+    ) = 1 + headerHeight + body.height + (if (footer) footerHeight else 0) + 1
+
+    /** The card width that fits each word of [item]'s title on its own line at the farthest zoom, where its font is largest. */
+    private fun overviewCardWidth(item: RailItem): Int {
+        val zoom = OVERVIEW_TITLE_ZOOM
+        val metrics = getFontMetrics(cardTitleFont(item, cardScale(zoom)))
+        val word = item.title.split(' ').maxOfOrNull(metrics::stringWidth) ?: 0
+        return word + titleInsets(item, railScale(zoom)) + 2
+    }
+
+    /**
+     * Extra height per section so that each card's whole title fits down to the farthest zoom: cards are as tall as their
+     * sections, so a card over one small file would otherwise be too short to show it when zoomed out. The sections grow
+     * with their cards, so each card keeps standing beside exactly its own files.
+     */
+    private fun titleStretch(bodies: List<JComponent>): List<Int> {
+        val zoom = OVERVIEW_TITLE_ZOOM
+        val heights =
+            bodies.map { body ->
+                body.setSize(docWidth - 2, body.preferredSize.height)
+                sectionHeight(body, ((body as? PatchView)?.hiddenLines ?: 0) > 0)
+            }
+        val inset = scaled(6)
+        val needs =
+            items.map { item ->
+                val metrics = getFontMetrics(cardTitleFont(item, cardScale(zoom)))
+                val lines = wrap(item.title, metrics, cardWidth - titleInsets(item, railScale(zoom)))
+                // The card's border and the rounding to whole screen pixels take a pixel or two each side.
+                val pixels = 2 * inset + lines.size * metrics.height + 4
+                CardNeed(item.first..minOf(item.last, bodies.lastIndex), ceil(pixels / zoom).toInt())
+            }
+        return sectionStretch(heights, sectionGap, needs)
+    }
+
+    /** What a card's title shares its width with: the accent, the insets and the icon, at rail scale [scale]. */
+    private fun titleInsets(
+        item: RailItem,
+        scale: Double,
+    ): Int {
+        val accent = (JBUI.scale(RAIL_ACCENT) * scale).roundToInt().coerceAtLeast(1)
+        val icon = item.icon?.let { it.iconWidth + (JBUI.scale(4) * scale).roundToInt() } ?: 0
+        return accent + (JBUI.scale(8) * scale).roundToInt() + icon + (JBUI.scale(6) * scale).roundToInt()
+    }
+
+    private fun cardTitleFont(
+        item: RailItem,
+        textScale: Double,
+    ): Font =
+        (if (item.placeholder) JBFont.label().deriveFont(Font.ITALIC) else JBFont.label().asBold())
+            .forReviewName()
+            .let { it.deriveFont((it.size2D * textScale).toFloat()) }
 
     private fun documentLink(
         prefix: String,
@@ -609,6 +760,9 @@ internal abstract class DocumentColumnsPanel(
 
     /** The diff or source view of file [index], laid out at 100%; for tests. */
     internal fun sectionView(index: Int): JComponent? = sections.getOrNull(index)?.body
+
+    /** Where the body of file [index] starts, in document pixels; for tests. */
+    internal fun sectionBodyTop(index: Int): Int? = sections.getOrNull(index)?.bodyTop
 
     /** The path of file [index]. */
     internal fun sectionPath(index: Int): String? = sections.getOrNull(index)?.file?.path
@@ -723,25 +877,35 @@ internal abstract class DocumentColumnsPanel(
         }
         val item = itemAt(screen)?.takeUnless { it.placeholder }
         val section = if (item == null) sectionAt(screen) else null
-        cursor =
-            if (hitAt(screen) != null || item != null) Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) else Cursor.getDefaultCursor()
+        val header = section != null && headerAreas.any { it.first.contains(screen) }
         val lines = section?.let { bodyPoint(screen) }?.takeIf { it.first === section }
+        val part = lines?.let { (laid, point) -> partAt(laid.file, laid.body, point) }
+        cursor =
+            if (hitAt(screen) != null || item != null || part != null) {
+                Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+            } else {
+                Cursor.getDefaultCursor()
+            }
         val view = lines?.first?.body as? SourceTextView
         if (view !== hoveredLines) hoveredLines?.hover(null)
         hoveredLines = view
         view?.hover(view.lineAt(lines.second.y))
-        if (item == hoveredRail && section?.index == hoveredFile) return
+        if (item == hoveredRail && section?.index == hoveredFile && part == hoveredPart && header == hoveredHeader) return
         hoveredRail = item
         hoveredFile = section?.index
+        hoveredPart = part
+        hoveredHeader = header
         applyActive()
     }
 
     private fun clearHover() {
         hoveredLines?.hover(null)
         hoveredLines = null
-        if (hoveredRail == null && hoveredFile == null) return
+        if (hoveredRail == null && hoveredFile == null && hoveredPart == null) return
         hoveredRail = null
         hoveredFile = null
+        hoveredPart = null
+        hoveredHeader = false
         applyActive()
     }
 
@@ -763,16 +927,32 @@ internal abstract class DocumentColumnsPanel(
             select(item)
             pinnedRail = item
             pinnedFile = null
+            pinnedPart = null
             applyActive()
+            notifyChanged()
             focusOn(itemBounds(item), screen)
             return
         }
         val section = sectionAt(screen)
+        val header = section != null && headerAreas.any { it.first.contains(screen) }
+        val part =
+            if (section == null || header) {
+                null
+            } else {
+                bodyPoint(screen)?.takeIf { it.first === section }?.let { (laid, point) -> partAt(laid.file, laid.body, point) }
+            }
+        if (part != null) {
+            // A part pins its note where the reader is; the camera stays.
+            pinPart(part)
+            return
+        }
         pinnedRail = null
-        pinnedFile = section?.index
+        pinnedPart = null
+        pinnedFile = section?.index?.takeIf { header || !fileNoteFromHeaderOnly }
         applyActive()
+        notifyChanged()
         if (section == null) return
-        if (headerAreas.any { it.first.contains(screen) }) {
+        if (header) {
             focusOn(section.bounds, screen)
         } else if (camera.zoom < DeepTopicsZoom.FOCUS - ZOOM_EPSILON) {
             // Zoom into what was clicked, not to the top of a long file.
@@ -794,6 +974,7 @@ internal abstract class DocumentColumnsPanel(
         val section = sections.getOrNull(index) ?: return
         pinnedFile = index
         pinnedRail = null
+        pinnedPart = null
         applyActive()
         focusOn(section.bounds, null)
     }
@@ -803,6 +984,7 @@ internal abstract class DocumentColumnsPanel(
         val item = items.firstOrNull { it.key == key } ?: return
         pinnedRail = item
         pinnedFile = null
+        pinnedPart = null
         applyActive()
         focusOn(itemBounds(item), null)
     }
@@ -841,7 +1023,7 @@ internal abstract class DocumentColumnsPanel(
 
     /**
      * The hovered rail card, else the clicked one, the hovered source line's, or the selected one, outlines its card and its
-     * files; the hovered or clicked card, else file, shows its summary in the margin.
+     * files; the hovered or clicked card, else part, else file, shows its summary in the margin.
      */
     private fun applyActive() {
         val active =
@@ -849,6 +1031,11 @@ internal abstract class DocumentColumnsPanel(
         activeItem = active
         activeRange = active?.let { it.first..shownLast(it) } ?: selectedFiles()
         activeChanged(active)
+        val part = (noteTarget() as? EntryTarget.OfPart)?.part
+        if (part != shownPart) {
+            shownPart = part
+            partChanged(part)
+        }
         placeNote()
         repaint()
     }
@@ -856,9 +1043,27 @@ internal abstract class DocumentColumnsPanel(
     private fun isActive(item: RailItem) = item == activeItem || (hoveredRail == null && item.key in sourceCards)
 
     private fun noteTarget(): EntryTarget? {
-        (hoveredRail ?: pinnedRail ?: sourceItem)?.takeUnless { it.placeholder }?.let { return EntryTarget.OfItem(it) }
-        val file = (hoveredFile ?: pinnedFile)?.let(sections::getOrNull)?.file ?: return null
-        return if (hasFileNote(file)) EntryTarget.OfFile(file) else null
+        fun item(item: RailItem?) = item?.takeUnless { it.placeholder }?.let { EntryTarget.OfItem(it) }
+
+        fun file(index: Int?) =
+            index
+                ?.let(sections::getOrNull)
+                ?.file
+                ?.takeIf(::hasFileNote)
+                ?.let { EntryTarget.OfFile(it) }
+        val hoveredSection = hoveredFile?.takeIf { !fileNoteFromHeaderOnly || hoveredHeader }
+        if (previewOverridesPin) {
+            return item(hoveredRail)
+                ?: hoveredPart?.let { EntryTarget.OfPart(it) }
+                ?: file(hoveredSection)
+                ?: item(pinnedRail)
+                ?: pinnedPart?.let { EntryTarget.OfPart(it) }
+                ?: file(pinnedFile)
+                ?: item(sourceItem)
+        }
+        item(hoveredRail ?: pinnedRail ?: sourceItem)?.let { return it }
+        (hoveredPart ?: pinnedPart)?.let { return EntryTarget.OfPart(it) }
+        return file(hoveredSection ?: pinnedFile)
     }
 
     /** Builds the note for what is active at the current scale, and keeps it beside its files and in view. */
@@ -873,6 +1078,7 @@ internal abstract class DocumentColumnsPanel(
             when (target) {
                 is EntryTarget.OfItem -> "card-summary:${target.item.key}"
                 is EntryTarget.OfFile -> "summary:${target.file.path}"
+                is EntryTarget.OfPart -> "part:${target.part.key}"
             }
         val shown = note?.takeIf { it.key == key && it.scale == scale } ?: buildNote(target, key, scale)
         val component = shown.component
@@ -885,8 +1091,14 @@ internal abstract class DocumentColumnsPanel(
         val noteHeight = component.preferredSize.height
         val top = screenY(shown.top.toDouble())
         val bottom = screenY(shown.bottom.toDouble())
-        // A note sticks to the top of the view while its files continue, then leaves with them.
-        val y = stickyNoteY(top, bottom, noteHeight).roundToInt()
+        val y =
+            if (target is EntryTarget.OfPart) {
+                // A part's note stands beside it, kept inside the view.
+                top.coerceAtMost((height - noteHeight).toDouble()).coerceAtLeast(0.0).roundToInt()
+            } else {
+                // A note sticks to the top of the view while its files continue, then leaves with them.
+                stickyNoteY(top, bottom, noteHeight).roundToInt()
+            }
         component.setBounds(left.roundToInt(), y, width, noteHeight)
         component.validate()
         repaint()
@@ -905,6 +1117,7 @@ internal abstract class DocumentColumnsPanel(
                 when (target) {
                     is EntryTarget.OfItem -> cardNote(target.item, width)
                     is EntryTarget.OfFile -> fileNote(target.file, width)
+                    is EntryTarget.OfPart -> partNote(target.part, width)
                 }
             } finally {
                 noteScale = 1.0
@@ -915,11 +1128,16 @@ internal abstract class DocumentColumnsPanel(
             when (target) {
                 is EntryTarget.OfItem -> target.item.key to (target.item.first..shownLast(target.item))
                 is EntryTarget.OfFile -> "file:${target.file.path}" to sections.indexOfFirst { it.file === target.file }.let { it..it }
+                is EntryTarget.OfPart ->
+                    "file:${target.part.file.path}" to
+                        sections.indexOfFirst { it.file.path == target.part.file.path }.coerceAtLeast(0).let { it..it }
             }
         markResult(component, identity)
         installEntryMenu(component, target)
         installNoteExit(component)
-        val note = Note(key, scale, component, sections[range.first].bounds.y, sections[range.last].bounds.let { it.y + it.height })
+        val section = sections[range.first]
+        val top = (target as? EntryTarget.OfPart)?.let { partTop(it.part) }?.let { section.bodyTop + it } ?: section.bounds.y
+        val note = Note(key, scale, component, top, sections[range.last].bounds.let { it.y + it.height })
         this.note = note
         add(component)
         return note
@@ -1073,10 +1291,7 @@ internal abstract class DocumentColumnsPanel(
         val inset = (JBUI.scale(6) * scale).roundToInt()
         val left = r.x + accent + (JBUI.scale(8) * scale).roundToInt()
         val right = r.x + r.width - inset
-        val titleFont =
-            (if (item.placeholder) JBFont.label().deriveFont(Font.ITALIC) else JBFont.label().asBold())
-                .forReviewName()
-                .let { it.deriveFont((it.size2D * textScale).toFloat()) }
+        val titleFont = cardTitleFont(item, textScale)
         val small = smallFont.deriveFont((smallFont.size2D * textScale).toFloat())
         val lines = mutableListOf<CardLine>()
         val icon = item.icon
@@ -1091,14 +1306,15 @@ internal abstract class DocumentColumnsPanel(
                     title = true,
                 )
         }
-        lines += CardLine(listOfNotNull(countLabel(item.last - item.first + 1), item.levelLabel).joinToString(" · "), small, help)
-        resultBadge(item.key)?.let { (badge, tooltip) -> lines += CardLine(badge, small, TraceStyle.MATCH_TEXT, tooltip = tooltip) }
+        val overview = overviewTitles && zoom < OVERVIEW_ZOOM - ZOOM_EPSILON
+        if (!overview) lines += CardLine(listOfNotNull(countLabel(item.last - item.first + 1), item.levelLabel).joinToString(" · "), small, help)
+        if (!overview) resultBadge(item.key)?.let { (badge, tooltip) -> lines += CardLine(badge, small, TraceStyle.MATCH_TEXT, tooltip = tooltip) }
         val links =
             listOfNotNull(
                 directoryDiffAction(item)?.let { Hit("View diff", Rectangle2D.Double(), "View the diff of these files", it) },
                 explainItemAction(item)?.let { Hit("Explain", Rectangle2D.Double(), explainTooltip(), it.takeIf { explainEnabled }) },
             )
-        if (links.isNotEmpty() && !item.placeholder) lines += CardLine("", small, help, links = links)
+        if (links.isNotEmpty() && !item.placeholder && !overview) lines += CardLine("", small, help, links = links)
         val heights = lines.map { g.getFontMetrics(it.font).height }
         val bottom = r.y + r.height - inset
         val block = heights.sum()
@@ -1108,7 +1324,8 @@ internal abstract class DocumentColumnsPanel(
         g.clipRect(r.x + 1, r.y + 1, r.width - 2, r.height - 2)
         for ((index, line) in lines.withIndex()) {
             val lineHeight = heights[index]
-            if (y + lineHeight > bottom) break
+            // A card too short for its title still shows the title's first line.
+            if (y + lineHeight > bottom && !(overviewTitles && index == 0 && line.title)) break
             val metrics = g.getFontMetrics(line.font)
             val baseline = y + metrics.ascent
             line.icon?.paintIcon(this, g, left, y + (lineHeight - line.icon.iconHeight) / 2)
@@ -1281,6 +1498,12 @@ internal abstract class DocumentColumnsPanel(
         /** Notes are rebuilt when their scale changes by this fraction (1 / steps) or more. */
         private const val NOTE_SCALE_STEPS = 20
         private const val ZOOM_EPSILON = 1e-6
+
+        /** Below this zoom, cards that [overviewTitles] show only their title. */
+        private const val OVERVIEW_ZOOM = 0.5
+
+        /** Cards fit their whole title down to this zoom, the farthest out the camera goes. */
+        private const val OVERVIEW_TITLE_ZOOM = DeepTopicsZoom.MIN
 
         /** Card geometry and typography must grow together, including during zoom out. */
         internal fun cardScale(zoom: Double) = maxOf(zoom, 1.25 - 0.25 * zoom)

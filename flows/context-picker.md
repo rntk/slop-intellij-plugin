@@ -2,6 +2,8 @@
 
 The context picker connects code and review views to related actions. Readers choose a scope around a selection or location, preview it, and carry it into another view, a summary, or a conversation. The available scopes and actions depend on where the picker was opened.
 
+When the picker is opened inside a review, it can open that review's views. Most open the whole review; [Atoms](atoms.md) can also open only the picked file, diff, directory, topic, or group.
+
 The picker can also resolve links in selected text, making it possible to explore referenced project files together.
 
 When Git is available, whole-file scopes can be staged or committed from the picker. A multi-file scope, such as a topic or group, acts on all of its files at once.

@@ -110,6 +110,7 @@ enum class ReviewDestination {
     TOPICS,
     DEEP_TOPICS,
     GROUPING,
+    ATOMS,
     CHARTS,
     ERROR_HANDLING,
     WORDS,
@@ -118,6 +119,22 @@ enum class ReviewDestination {
     MOVES,
     WALKTHROUGH,
     REPORT_VIEWER,
+}
+
+/**
+ * A [ReviewDestination] that can also open part of its review: invoked plainly it opens the whole review, while [open]
+ * narrows it to the files a picked context covers. [covers] tells whether a context reaches any file of the review; the
+ * picker calls it for every scope the user browses, so it must be cheap.
+ */
+class ScopedReviewDestination(
+    private val covers: (CodeContext) -> Boolean,
+    private val openScope: (CodeContext?) -> Unit,
+) : () -> Unit {
+    override fun invoke() = openScope(null)
+
+    fun covers(context: CodeContext): Boolean = covers.invoke(context)
+
+    fun open(context: CodeContext) = openScope(context)
 }
 
 /** Starts a missing file or directory summary in the review that owns a picker. */

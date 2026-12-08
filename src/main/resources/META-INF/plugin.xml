@@ -128,6 +128,8 @@
         <contextAction implementation="dev.insight.context.actions.SessionTopicsAction"/>
         <contextAction implementation="dev.insight.context.actions.SessionDeepTopicsAction"/>
         <contextAction implementation="dev.insight.context.actions.SessionGroupingAction"/>
+        <contextAction implementation="dev.insight.context.actions.SessionAtomsAction"/>
+        <contextAction implementation="dev.insight.context.actions.ScopedAtomsAction"/>
         <contextAction implementation="dev.insight.context.actions.SessionChartsAction"/>
         <contextAction implementation="dev.insight.context.actions.SessionErrorsAction"/>
         <contextAction implementation="dev.insight.context.actions.SessionWalkthroughAction"/>

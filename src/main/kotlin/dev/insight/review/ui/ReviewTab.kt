@@ -25,10 +25,14 @@ import dev.insight.agent.ChatTool
 import dev.insight.agent.ToolInputException
 import dev.insight.agent.findSourceFile
 import dev.insight.callgraph.ExplainChartResult
+import dev.insight.context.CodeContext
 import dev.insight.context.ContextData
+import dev.insight.context.ContextScopeKind
 import dev.insight.context.ContextSummaryActions
 import dev.insight.context.ReviewDestination
+import dev.insight.context.ScopedReviewDestination
 import dev.insight.context.embeddedPickerEvidence
+import dev.insight.review.AtomScope
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ChatFocus
 import dev.insight.review.ContextSummaryLauncher
@@ -200,6 +204,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
             is CanvasTabKey.SummaryPage -> openSummaryPage(key)
             CanvasTabKey.Topics -> openTopics()
             CanvasTabKey.Grouping -> openGrouping()
+            CanvasTabKey.Atoms -> openAtoms()
             CanvasTabKey.Charts -> openCharts()
             CanvasTabKey.ErrorHandling -> openErrorHandling()
             CanvasTabKey.ReportViewer -> openReportViewer()
@@ -207,7 +212,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         }
     }
 
-    /** Destinations open this tab's whole review, independent of the picked code scope. */
+    /** Destinations open this tab's whole review; [ScopedReviewDestination]s can also open only the picked files. */
     internal open fun reviewDestinations(): Map<ReviewDestination, () -> Unit> {
         if (disposed || state.refreshing || state.snapshotFiles.isEmpty()) return emptyMap()
         val available = views.map { it.key }.toSet()
@@ -237,6 +242,13 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         add(ReviewDestination.TOPICS, CanvasTabKey.Topics)
         add(ReviewDestination.DEEP_TOPICS, CanvasTabKey.DeepTopics)
         add(ReviewDestination.GROUPING, CanvasTabKey.Grouping)
+        if (CanvasTabKey.Atoms in available) {
+            val paths = state.snapshotFiles.mapTo(hashSetOf()) { it.path }
+            destinations[ReviewDestination.ATOMS] =
+                ScopedReviewDestination({ context -> context.files.any { it in paths } }) { context ->
+                    if (!disposed && !state.refreshing) openAtoms(context?.let(::atomScopeOf))
+                }
+        }
         add(ReviewDestination.CHARTS, CanvasTabKey.Charts)
         add(ReviewDestination.ERROR_HANDLING, CanvasTabKey.ErrorHandling)
         add(ReviewDestination.WALKTHROUGH, CanvasTabKey.Walkthrough)
@@ -769,6 +781,24 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         showCanvas { canvas.focusGrouping() }
     }
 
+    /**
+     * Shows the experimental Atoms page for [scope], or for the whole review when null; its summaries are written only from
+     * its Generate button.
+     */
+    fun openAtoms(scope: AtomScope? = null) {
+        state.atoms.scope = scope
+        state.showAtoms()
+        renderCanvas()
+        showCanvas { canvas.focusAtoms() }
+    }
+
+    /** "written / total" atom units of the files unchanged since they were summarized; nothing before the first run. */
+    protected fun atomStats(): List<ReviewTileStat> {
+        val shown = state.atoms.shownFor(state.snapshotFiles) ?: return emptyList()
+        if (shown.total == 0) return emptyList()
+        return listOf(ReviewTileStat("${tileCount(shown.count)} / ${tileCount(shown.total)}", "atoms summarized"))
+    }
+
     private val pipelines = ReviewPipelineQueue()
     private var pipelineCheck = false
 
@@ -912,9 +942,13 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         canvas.updateReportViewer(reportViewerCard())
         canvas.updateTopics(topicsCard())
         canvas.updateGrouping(groupingCard())
+        atomsChanged()
         runScheduled()
         if (refreshTileStats) scheduleTileRefresh()
     }
+
+    /** Updates the Atoms page, if shown, after its summaries, run status or grouping changed; a no-op by default. */
+    protected open fun atomsChanged() {}
 
     /** The focus of a To Chat on the files and folders [entries] of this tab's scope; null when they reach no file. */
     fun focusOn(entries: List<String>): ChatFocus? = chatFocus(entries, state.snapshotFiles.map { it.path }, state.summaries)
@@ -980,3 +1014,18 @@ internal suspend fun <V, R> readPsiThen(
 
 internal const val SYMBOLS_CHANGED = "Source changed during symbol discovery. Retry with current source."
 internal const val NOTES_CHANGED = "Source changed while resolving notes. Retry with current source."
+
+/**
+ * The Atoms scope of a picked [context]: its files, and for a directory every file under it. Named by the file or
+ * directory path, else by the scope's label, such as a topic's.
+ */
+internal fun atomScopeOf(context: CodeContext): AtomScope {
+    val directory = context.path?.takeIf { context.kind == ContextScopeKind.DIRECTORY }
+    val label =
+        when {
+            directory != null -> "${directory.ifEmpty { "." }}/"
+            context.kind == ContextScopeKind.FILE || context.kind == ContextScopeKind.FILE_DIFF -> context.path ?: context.label
+            else -> context.files.singleOrNull() ?: context.label
+        }
+    return AtomScope(label, context.files.toSet(), directory)
+}

@@ -1,0 +1,14 @@
+# Atoms flow
+
+Atoms is an experimental view in Code Review and Diff Review that offers progressive disclosure. The review is split into small atoms: each diff change and each source declaration found through the IDE's language support. Every atom gets a very brief summary, and every sentence keeps a link to the exact lines it describes. The Decisions API judges which neighbouring atoms are tightly connected, and those are summarized together so the summaries do not fragment.
+
+Where [Summaries](summaries.md) condense a review's folders and files, Atoms works at the level of single changes and declarations. The view reuses the [Document](document.md) layout: the summaries form the readable wall, grouped by Topics (or by Grouping in Diff Review), and the context rail keeps the topic and group cards. The side column shows source or diff instead of summary notes. A topic or file shows its whole files or diffs, while a sentence shows only the snippet it cites.
+
+The view can be narrowed to a scope, such as a single file, diff, directory, topic, or group, through the [context picker](context-picker.md). Reading, generating, and continuing then apply only to that scope, and summaries are kept per file, so runs over different scopes add up. The view can always return to the whole review.
+
+Entry points for further exploration:
+
+- [AtomSummaryWorkflow.kt](../src/main/kotlin/dev/insight/review/atoms/AtomSummaryWorkflow.kt) — merging and summarizing atoms
+- [AtomMerger.kt](../src/main/kotlin/dev/insight/review/atoms/AtomMerger.kt) — deciding which neighbouring atoms join
+- [AtomsPanel.kt](../src/main/kotlin/dev/insight/review/ui/AtomsPanel.kt) — document layout of the view
+- [AtomsCanvasCard.kt](../src/main/kotlin/dev/insight/review/ui/AtomsCanvasCard.kt) — the Atoms page

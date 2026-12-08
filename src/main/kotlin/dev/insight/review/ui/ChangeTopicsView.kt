@@ -360,6 +360,7 @@ internal class ChangeTopicsPanel(
             when (target) {
                 is EntryTarget.OfItem -> nodesByKey[target.item.key]?.let(ChangeTopicsViewState::identity)
                 is EntryTarget.OfFile -> "file:${target.file.path}"
+                is EntryTarget.OfPart -> "file:${target.part.file.path}"
             } ?: return
         actions.installEntryMenu(component, identity)
     }
@@ -427,12 +428,19 @@ internal class ChangeTopicsPanel(
 
 /**
  * A unified patch painted as editor-styled lines with old and new line numbers. It paints only the visible rows, so a long
- * document of many files stays cheap; very long patches stop at [MAX_LINES] and link to the full diff.
+ * document of many files stays cheap; very long patches stop at [maxLines] ([MAX_LINES] by default) and link to the full diff.
+ *
+ * A [window] of 1-based patch rows shows only those rows, after the nearest hunk header above them so their line numbers
+ * read in context; the rows before it are parsed for the numbers but not shown. [highlighted] patch rows are marked as cited.
  */
 internal class PatchView(
     patch: String,
     private val viewWidth: Int,
     private val zoom: Double,
+    window: IntRange? = null,
+    private val highlighted: Set<Int> = emptySet(),
+    maxLines: Int = MAX_LINES,
+    index: PatchLineIndex? = null,
 ) : JComponent() {
     private enum class Kind { CONTEXT, ADDED, REMOVED, HUNK, NOTE }
 
@@ -442,7 +450,12 @@ internal class PatchView(
         val old: Int?,
         val new: Int?,
         val source: String = "",
+        /** The 1-based row of this line in the patch. */
+        val row: Int = 0,
     )
+
+    /** The whole patch from its first row, up to [MAX_LINES] lines; keeps the original signature for existing callers. */
+    constructor(patch: String, viewWidth: Int, zoom: Double) : this(patch, viewWidth, zoom, null)
 
     private var initialized = false
     private val lines: List<Line>
@@ -455,46 +468,90 @@ internal class PatchView(
     private var numberWidth = 0
 
     init {
-        // Only the painted lines are split and parsed; the rest of a huge patch is just counted.
-        val all = ArrayList<String>(minOf(MAX_LINES, 64))
-        var start = 0
-        while (start < patch.length && all.size < MAX_LINES) {
-            val end = patch.indexOf('\n', start).let { if (it < 0) patch.length else it }
-            all += patch.substring(start, end)
-            start = end + 1
-        }
-        // A final separator ends the last line rather than starting an empty one, as with split and dropping the empty tail.
-        var remaining = 0
-        if (start < patch.length) {
-            var at = patch.indexOf('\n', start)
-            while (at >= 0) {
-                remaining++
-                at = patch.indexOf('\n', at + 1)
-            }
-            if (!patch.endsWith('\n')) remaining++
-        }
-        var old = 0
-        var new = 0
-        var inHunk = false
-        val parsed =
-            all.map { raw ->
+        if (index != null) {
+            fun lineFromIndex(i: Int): Line {
+                val raw = index.rawLine(i)
                 val text = raw.replace("\t", "    ")
-                val hunk = HUNK.find(raw)
-                when {
-                    hunk != null -> {
-                        old = hunk.groupValues[1].toInt()
-                        new = hunk.groupValues[2].toInt()
-                        inHunk = true
-                        Line(text, Kind.HUNK, null, null)
+                val kind =
+                    when (index.kind(i)) {
+                        PatchLineKind.CONTEXT -> Kind.CONTEXT
+                        PatchLineKind.ADDED -> Kind.ADDED
+                        PatchLineKind.REMOVED -> Kind.REMOVED
+                        PatchLineKind.HUNK -> Kind.HUNK
+                        PatchLineKind.NOTE -> Kind.NOTE
                     }
-                    !inHunk || raw.startsWith("[") || raw.startsWith("\\") -> Line(text, Kind.NOTE, null, null)
-                    raw.startsWith("+") -> Line(text, Kind.ADDED, null, new++, raw.drop(1))
-                    raw.startsWith("-") -> Line(text, Kind.REMOVED, old++, null, raw.drop(1))
-                    else -> Line(text, Kind.CONTEXT, old++, new++, raw.drop(1))
-                }
+                val source = if (kind == Kind.ADDED || kind == Kind.REMOVED || kind == Kind.CONTEXT) raw.drop(1) else ""
+                return Line(text, kind, index.oldLine(i), index.newLine(i), source, row = i + 1)
             }
-        lines = parsed
-        hiddenLines = remaining
+            if (window == null) {
+                val count = minOf(index.lineCount, maxOf(maxLines, 0))
+                lines = (0 until count).map(::lineFromIndex)
+                hiddenLines = (index.lineCount - count).coerceAtLeast(0)
+            } else {
+                val from = (window.first - 1).coerceIn(0, index.lineCount)
+                val to = window.last.coerceIn(from, index.lineCount)
+                val shownCount = minOf(to - from, maxOf(maxLines, 0))
+                val headerIndex =
+                    if (from > 0 && (from >= to || index.kind(from) != PatchLineKind.HUNK)) index.hunkRowAt(from - 1) else -1
+                val header = if (headerIndex >= 0) lineFromIndex(headerIndex) else null
+                val shown = (from until from + shownCount).map(::lineFromIndex)
+                lines = listOfNotNull(header) + shown
+                hiddenLines = (to - from) - shownCount
+            }
+        } else {
+            // Only the painted lines (or those up to the window) are split and parsed; the rest of a huge patch is just counted.
+            val limit = window?.last ?: maxLines
+            val all = ArrayList<String>(minOf(limit, 64).coerceAtLeast(0))
+            var start = 0
+            while (start < patch.length && all.size < limit) {
+                val end = patch.indexOf('\n', start).let { if (it < 0) patch.length else it }
+                all += patch.substring(start, end)
+                start = end + 1
+            }
+            // A final separator ends the last line rather than starting an empty one, as with split and dropping the empty tail.
+            var remaining = 0
+            if (window == null && start < patch.length) {
+                var at = patch.indexOf('\n', start)
+                while (at >= 0) {
+                    remaining++
+                    at = patch.indexOf('\n', at + 1)
+                }
+                if (!patch.endsWith('\n')) remaining++
+            }
+            var old = 0
+            var new = 0
+            var inHunk = false
+            val parsed =
+                all.mapIndexed { rowIndex, raw ->
+                    val text = raw.replace("\t", "    ")
+                    val hunk = HUNK.find(raw)
+                    val row = rowIndex + 1
+                    when {
+                        hunk != null -> {
+                            old = hunk.groupValues[1].toInt()
+                            new = hunk.groupValues[2].toInt()
+                            inHunk = true
+                            Line(text, Kind.HUNK, null, null, row = row)
+                        }
+                        !inHunk || raw.startsWith("[") || raw.startsWith("\\") -> Line(text, Kind.NOTE, null, null, row = row)
+                        raw.startsWith("+") -> Line(text, Kind.ADDED, null, new++, raw.drop(1), row)
+                        raw.startsWith("-") -> Line(text, Kind.REMOVED, old++, null, raw.drop(1), row)
+                        else -> Line(text, Kind.CONTEXT, old++, new++, raw.drop(1), row)
+                    }
+                }
+            if (window == null) {
+                lines = parsed
+                hiddenLines = remaining
+            } else {
+                val from = (window.first - 1).coerceIn(0, parsed.size)
+                val inWindow = parsed.subList(from, parsed.size)
+                val header =
+                    if (inWindow.firstOrNull()?.kind == Kind.HUNK) null else parsed.subList(0, from).lastOrNull { it.kind == Kind.HUNK }
+                val shown = inWindow.take(maxOf(maxLines, 0))
+                lines = listOfNotNull(header) + shown
+                hiddenLines = inWindow.size - shown.size
+            }
+        }
         refreshMetrics()
         initialized = true
     }
@@ -602,6 +659,13 @@ internal class PatchView(
                     g2.color = it
                     g2.fillRect(0, top, width, lineHeight)
                 }
+                if (line.row in highlighted) {
+                    val selection = UIUtil.getListSelectionBackground(false)
+                    g2.color = Color(selection.red, selection.green, selection.blue, HIGHLIGHT_ALPHA)
+                    g2.fillRect(0, top, width, lineHeight)
+                    g2.color = JBUI.CurrentTheme.Focus.focusColor()
+                    g2.fillRect(0, top, maxOf(pad / 2, 2), lineHeight)
+                }
                 if (simplified) {
                     val indent = line.text.indexOfFirst { !it.isWhitespace() }
                     if (indent < 0) continue
@@ -645,9 +709,15 @@ internal class PatchView(
     /** Test hook: the painted rows as `kind old new text`. */
     internal fun describe(): List<String> = lines.map { "${it.kind.name.lowercase()} ${it.old ?: "-"} ${it.new ?: "-"} ${it.text}" }
 
+    /** Test hook: the 1-based patch rows shown, in order, and those marked as cited. */
+    internal fun shownRows(): List<Int> = lines.map { it.row }
+
+    internal fun highlightedRows(): List<Int> = lines.map { it.row }.filter { it in highlighted }
+
     companion object {
         const val MAX_LINES = 400
         private const val BAR_ALPHA = 90
+        private const val HIGHLIGHT_ALPHA = 150
         private val HUNK = Regex("""^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@""")
     }
 }

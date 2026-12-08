@@ -1,0 +1,311 @@
+package dev.insight.review.ui
+
+import com.intellij.openapi.project.Project
+import com.intellij.util.concurrency.AppExecutorUtil
+import dev.insight.review.AtomGrouping
+import dev.insight.review.ReviewSource
+import dev.insight.review.ReviewTopics
+import dev.insight.review.ReviewVocabulary
+import dev.insight.review.TopicOutline
+import dev.insight.review.atoms.AtomDocument
+import dev.insight.review.atoms.AtomSummaries
+import dev.insight.review.atoms.AtomUnit
+import dev.insight.review.topicOutline
+import java.awt.Point
+import java.util.concurrent.Future
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.swing.JComponent
+import kotlin.math.roundToInt
+
+/** What the Atoms page shows: the review's files, their atom summaries so far, and the outline that groups them. */
+internal data class AtomsCard(
+    val files: List<ReviewSource>,
+    /** Summaries of the files unchanged since they were written; null before the first run. */
+    val summaries: AtomSummaries?,
+    /** The outline the files are grouped by; without labels the files read in path order. */
+    val topics: ReviewTopics,
+    val grouping: AtomGrouping = AtomGrouping.TOPICS,
+    /** Whether the reader can choose between Topics and Grouping (diff reviews). */
+    val groupingChoice: Boolean = false,
+    val running: Boolean = false,
+    val progress: String? = null,
+    val message: String? = null,
+    val canRun: Boolean = true,
+    /** Whether every file in [files] still matches the fingerprint of the saved run. */
+    val allFilesCovered: Boolean = true,
+    /** The name of the part of the review shown, such as a file or directory; null for the whole review. */
+    val scope: String? = null,
+) {
+    val complete: Boolean get() = summaries?.complete == true && allFilesCovered
+}
+
+/** The Atoms page's reading state, kept across rebuilds of its card. */
+internal class AtomsViewState {
+    /** Files the document builds, a page at a time. */
+    var documentFiles = DOCUMENT_PAGE_FILES
+
+    /** The selected rail card's key. */
+    var selected: String? = null
+
+    /** The pinned sentence's part key, restored when the document is rebuilt with new summaries. */
+    var pinned: String? = null
+
+    /** Starts reading from the top, as when the page shows another scope. */
+    fun reset() {
+        documentFiles = DOCUMENT_PAGE_FILES
+        selected = null
+        pinned = null
+    }
+}
+
+internal class AtomsPanelActions(
+    val openFile: (String) -> Unit = {},
+    val showDiffCard: ((String) -> Unit)? = null,
+    /** Rebuilds the page, e.g. after the next page of files was asked for. */
+    val refresh: () -> Unit = {},
+)
+
+/** A summary sentence of a unit, or the unit itself for a null [segment]. */
+internal data class AtomPart(
+    val unit: AtomUnit,
+    val segment: Int?,
+)
+
+/**
+ * The Atoms view: a document whose middle column is a wall of brief atom summaries per file, grouped by the topic or
+ * grouping rail on the right. The left margin shows source instead of summaries: a rail card's files, a file heading's
+ * whole file or diff, or the snippet a summary sentence cites with those rows highlighted. Hovering previews over what a
+ * click pinned; Back (Escape) unpins before it moves the camera back.
+ */
+internal class AtomsPanel(
+    private val card: AtomsCard,
+    private val view: AtomsViewState,
+    private val actions: AtomsPanelActions,
+    vocabulary: ReviewVocabulary = ReviewVocabulary.DIFF,
+    project: Project? = null,
+    memory: CameraMemory = CameraMemory(),
+    highlights: SourceSyntaxHighlights? = null,
+    private val indexes: AtomSourceIndexCache = AtomSourceIndexCache(),
+) : DocumentColumnsPanel(vocabulary, project, memory) {
+    val document: AtomDocument? = card.summaries?.let(::AtomDocument)
+    val outline: TopicOutline
+    private val grouped: Boolean
+    private val bodies = LinkedHashMap<String, AtomWallBody>()
+    private val sources =
+        AtomSourceCards(project, highlights, actions.openFile, indexes) { (height * MAX_NOTE_HEIGHT).roundToInt() }
+    private val itemsByKey = HashMap<String, RailItem>()
+    private val disposed = AtomicBoolean(false)
+    private var prewarmTask: Future<*>? = null
+
+    override val docMinWidth: Int get() = scaled(ATOM_DOC_WIDTH)
+    override val marginMinWidth: Int get() = scaled(ATOM_MARGIN_WIDTH)
+    override val previewOverridesPin: Boolean get() = true
+    override val fileNoteFromHeaderOnly: Boolean get() = true
+    override val overviewTitles: Boolean get() = true
+
+    init {
+        name = "atoms-document"
+        val paths = card.files.mapTo(hashSetOf()) { it.path }
+        val topics = ReviewTopics(card.files, card.topics.labels.filterKeys { it in paths })
+        grouped = topics.labels.isNotEmpty()
+        outline = topicOutline(topics)
+        val levels = minOf(outline.depth, MAX_RAIL_LEVELS)
+        val depth = if (!grouped) 0 else maxOf(levels, if (outline.pending != null) 1 else 0)
+        val noun = if (card.grouping == AtomGrouping.GROUPING) "group" else "topic"
+        val items =
+            if (!grouped) {
+                emptyList()
+            } else {
+                outline.nodes.filter { it.level < depth }.map { node ->
+                    RailItem(
+                        key = "${node.level}:${node.identity}",
+                        name = "$noun:${node.level}:${node.identity}",
+                        title = node.name,
+                        family = node.path.first(),
+                        level = node.level,
+                        first = node.first,
+                        last = node.last,
+                        tooltip = node.fullPath,
+                    )
+                } +
+                    listOfNotNull(
+                        outline.pending?.let { pending ->
+                            RailItem(
+                                key = "pending",
+                                name = "$noun:pending",
+                                title = "Awaiting $noun",
+                                family = null,
+                                level = depth - 1,
+                                first = pending.first,
+                                last = pending.last,
+                                tooltip = "Generate ${card.grouping.label} to place these files",
+                                placeholder = true,
+                            )
+                        },
+                    )
+            }
+        items.associateByTo(itemsByKey) { it.key }
+        view.documentFiles = documentPage(view.documentFiles, null)
+        layoutDocument(outline.files, emptyMap(), items, depth, loaded = view.documentFiles) { next ->
+            view.documentFiles = next
+            actions.refresh()
+        }
+        onCameraChange { view.pinned = pinnedPartKey }
+        view.pinned?.let(::findPart)?.let(::pinPart)
+        if (outline.files.isNotEmpty()) {
+            prewarmTask =
+                AppExecutorUtil.getAppExecutorService().submit {
+                    indexes.prewarm(outline.files) { disposed.get() || Thread.currentThread().isInterrupted }
+                }
+        }
+    }
+
+    override fun dispose() {
+        disposed.set(true)
+        prewarmTask?.cancel(true)
+        prewarmTask = null
+        super.dispose()
+    }
+
+    // Sections
+
+    override fun sectionBody(file: ReviewSource): JComponent {
+        val entries = document?.file(file.path)?.entries.orEmpty()
+        val subject = if (vocabulary == ReviewVocabulary.CODE) "file" else "change"
+        val placeholder =
+            when {
+                document == null -> "Not summarized yet. Generate atom summaries to read this $subject in brief."
+                else -> "No atoms in this file yet."
+            }
+        return AtomWallBody(file.path, entries, docMinWidth - 2, placeholder).also { bodies[file.path] = it }
+    }
+
+    override fun partAt(
+        file: ReviewSource,
+        body: JComponent,
+        point: Point,
+    ): DocumentPart? {
+        val hit = (body as? AtomWallBody)?.partAt(point) ?: return null
+        return part(file, hit.entry.unit, hit.segment)
+    }
+
+    private fun part(
+        file: ReviewSource,
+        unit: AtomUnit,
+        segment: Int?,
+    ) = DocumentPart(file, partKey(unit, segment), AtomPart(unit, segment))
+
+    /** A pinned part of a previous build, if its unit and sentence are still shown. */
+    private fun findPart(key: String): DocumentPart? {
+        for ((path, body) in bodies) {
+            val file = outline.files.firstOrNull { it.path == path } ?: continue
+            for (block in body.blocks) {
+                val unit = block.entry.unit
+                if (partKey(unit, null) == key) return part(file, unit, null)
+                val count =
+                    block.entry.summary
+                        ?.segments
+                        ?.size ?: 0
+                for (segment in 0 until count) if (partKey(unit, segment) == key) return part(file, unit, segment)
+            }
+        }
+        return null
+    }
+
+    override fun partTop(part: DocumentPart): Int? {
+        val data = part.data as? AtomPart ?: return null
+        return bodies[part.file.path]?.blockTop(data.unit.id)
+    }
+
+    override fun partChanged(part: DocumentPart?) {
+        val data = part?.data as? AtomPart
+        for ((path, body) in bodies) {
+            body.active = if (data != null && path == part.file.path) data.unit.id to data.segment else null
+        }
+        repaint()
+    }
+
+    override fun partNote(
+        part: DocumentPart,
+        width: Int,
+    ): JComponent {
+        val data = part.data as AtomPart
+        val document = document
+        val rows =
+            if (document == null) {
+                AtomSentenceRows(data.unit.path, data.unit.kind, unitRows(data.unit), wholeUnit = true, contextBounds(data.unit))
+            } else {
+                atomSentenceRows(document, data.unit, data.segment)
+            }
+        val sentence =
+            data.segment?.let { segment ->
+                document
+                    ?.summaries
+                    ?.summary(data.unit.id)
+                    ?.segments
+                    ?.getOrNull(segment)
+                    ?.text
+            }
+        return sources.snippet(part.file, rows, unitTitle(data.unit), sentence, width, noteBuildScale)
+    }
+
+    // Files and rail cards
+
+    override fun fileNote(
+        file: ReviewSource,
+        width: Int,
+    ): JComponent = sources.file(file, width, noteBuildScale)
+
+    override fun cardNote(
+        item: RailItem,
+        width: Int,
+    ): JComponent {
+        val files = outline.files.subList(item.first, (item.last + 1).coerceAtMost(outline.files.size))
+        return sources.files(item.title, "${item.tooltip} · ${countLabel(files.size)}", files, width, noteBuildScale)
+    }
+
+    override fun openFile(file: ReviewSource) = actions.openFile(file.path)
+
+    override fun showFileAction(file: ReviewSource): (() -> Unit)? = actions.showDiffCard?.let { show -> { show(file.path) } }
+
+    override fun isSelected(item: RailItem): Boolean = item.key == view.selected
+
+    override fun select(item: RailItem) {
+        view.selected = item.key.takeUnless { it == view.selected }
+    }
+
+    // Back unpins first
+
+    override val hasReturnPoint: Boolean get() = super.hasReturnPoint || hasPins
+
+    override fun back() {
+        if (!clearPins()) super.back()
+    }
+
+    /** The wall of file [path], for tests. */
+    internal fun wall(path: String): AtomWallBody? = bodies[path]
+
+    companion object {
+        const val ATOM_DOC_WIDTH = 720
+        const val ATOM_MARGIN_WIDTH = 680
+
+        /** Rail levels shown at most; deeper topics read in their cards' titles. */
+        const val MAX_RAIL_LEVELS = 3
+
+        /** A source card is at most this fraction of the view's height, and scrolls beyond it. */
+        const val MAX_NOTE_HEIGHT = 0.9
+
+        fun partKey(
+            unit: AtomUnit,
+            segment: Int?,
+        ) = "${unit.path}#${unit.id}.${segment ?: "unit"}"
+
+        /** The width of an Atoms document at 100% with [depth] rail levels, for hosts sizing a card around it. */
+        fun defaultWidth(depth: Int): Int =
+            DocumentColumnsPanel.defaultWidth(depth) -
+                com.intellij.util.ui.JBUI
+                    .scale(SUMMARY_WIDTH + DOC_WIDTH) +
+                com.intellij.util.ui.JBUI
+                    .scale(ATOM_MARGIN_WIDTH + ATOM_DOC_WIDTH)
+    }
+}

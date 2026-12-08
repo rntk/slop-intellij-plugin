@@ -37,3 +37,35 @@ internal fun pluralCount(
     singular: String,
     plural: String = singular + "s",
 ): String = if (count == 1) "1 $singular" else "$count $plural"
+
+/** A rail card over the sections [sections] that needs at least [height] document pixels, from its first section's top to its last one's bottom. */
+internal class CardNeed(
+    val sections: IntRange,
+    val height: Int,
+)
+
+/**
+ * Extra pixels for each section so that every card in [needs] spans at least its height. [heights] are the sections'
+ * heights and [gap] the space between neighbours, which a card spans too. Inner cards are met first, and their growth
+ * counts towards the cards around them; a card's shortfall is shared evenly by the sections it covers.
+ */
+internal fun sectionStretch(
+    heights: List<Int>,
+    gap: Int,
+    needs: List<CardNeed>,
+): List<Int> {
+    val extra = IntArray(heights.size)
+    for (need in needs.sortedBy { it.sections.last - it.sections.first }) {
+        val range = need.sections.first.coerceAtLeast(0)..need.sections.last.coerceAtMost(heights.lastIndex)
+        if (range.isEmpty()) continue
+        val span = range.sumOf { heights[it] + extra[it] } + gap * (range.last - range.first)
+        val missing = need.height - span
+        if (missing <= 0) continue
+        val count = range.last - range.first + 1
+        for ((offset, index) in range.withIndex()) {
+            // The remainder goes to the last sections, so the shares add up to exactly what is missing.
+            extra[index] += missing / count + if (offset >= count - missing % count) 1 else 0
+        }
+    }
+    return extra.toList()
+}

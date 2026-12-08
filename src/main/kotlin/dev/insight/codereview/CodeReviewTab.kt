@@ -27,6 +27,7 @@ import dev.insight.chat.ChatSession
 import dev.insight.chat.LlmChatBackend
 import dev.insight.chat.SourcePoints
 import dev.insight.core.withCountProgress
+import dev.insight.decisions.configuredDecisions
 import dev.insight.llm.CompletionFn
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.CapturedReviewContext
@@ -47,6 +48,7 @@ import dev.insight.review.SymbolFile
 import dev.insight.review.TOPIC_SUMMARIES_MISSING
 import dev.insight.review.TreeBriefer
 import dev.insight.review.WordScope
+import dev.insight.review.atoms.codeAtoms
 import dev.insight.review.chatFocus
 import dev.insight.review.current
 import dev.insight.review.estimateSummaryRequests
@@ -55,6 +57,9 @@ import dev.insight.review.seedTopicSummaries
 import dev.insight.review.summariesFocus
 import dev.insight.review.summariesReply
 import dev.insight.review.topicsReply
+import dev.insight.review.ui.AtomsCanvasActions
+import dev.insight.review.ui.AtomsCard
+import dev.insight.review.ui.AtomsRunner
 import dev.insight.review.ui.CanvasState
 import dev.insight.review.ui.ChartSearchActions
 import dev.insight.review.ui.FileStructure
@@ -314,6 +319,11 @@ internal class CodeReviewTab(
                 "Group functions, methods, and types by topic using PSI structure",
             ) { codeCards.deepTopicsStats() },
             ReviewViewOption(
+                CanvasTabKey.Atoms,
+                "Atoms",
+                "Experimental: brief per-declaration summaries with their source on hover",
+            ) { atomStats() },
+            ReviewViewOption(
                 CanvasTabKey.Charts,
                 "Charts",
                 "Explore source lines, byte sizes and file counts by directory, or compare code structure on a radar",
@@ -554,6 +564,17 @@ internal class CodeReviewTab(
     override val chatInput get() = chat.input
 
     init {
+        codeCards.atomsActions =
+            AtomsCanvasActions(
+                generate = { fresh -> startAtoms(fresh) },
+                stop = { atomsRunner.stop() },
+                openFile = { path -> openFile(path, null) },
+                showWholeReview = { openAtoms() },
+                remove = {
+                    state.hideAtoms()
+                    renderCanvas()
+                },
+            )
         minimumSize = JBUI.size(300, 200)
         chat.input.emptyText.text = "/summaries, /topics, /explain or ask about the code in scope…"
         add(
@@ -622,6 +643,59 @@ internal class CodeReviewTab(
         runScheduled()
         scheduleTileRefresh()
         return previousNotes - state.notes.size
+    }
+
+    private val atomsRunner = AtomsRunner(project, scope) { atomsChanged() }
+
+    private fun atomsContent(): AtomsCard? {
+        if (!state.atomsVisible) return null
+        val files = state.atoms.filesIn(state.snapshot.files)
+        return AtomsCard(
+            files,
+            state.atoms.shownFor(files),
+            state.topics,
+            running = atomsRunner.running,
+            progress = atomsRunner.progress,
+            message = atomsRunner.message,
+            canRun = !state.refreshing && files.isNotEmpty(),
+            allFilesCovered = state.atoms.covers(files),
+            scope = state.atoms.scope?.label,
+        )
+    }
+
+    /** Updates the Atoms page and tile after a run's progress or saved batch, without rebuilding the canvas. */
+    override fun atomsChanged() {
+        if (disposed) return
+        atomsContent()?.let(codeCards::updateAtoms)
+        scheduleTileRefresh()
+    }
+
+    /**
+     * Summarizes every declaration of the files the Atoms page shows (the scope, or the whole review) as atoms, or returns
+     * the run in progress. Declarations are read from PSI in short background read actions; summaries of unchanged ones
+     * are reused unless [fresh], and those of files outside the run are kept. A large scope asks first, like /summaries.
+     */
+    internal fun startAtoms(fresh: Boolean = false): Job? {
+        val files = state.atoms.filesIn(state.snapshot.files)
+        if (disposed || state.refreshing || files.isEmpty()) return null
+        val fingerprints = files.associate { it.path to it.fingerprint }
+        val resume = !fresh && state.atoms.covers(files)
+        val previous = if (fresh) null else if (resume) state.atoms.shownFor(files) else state.atoms.summaries
+        return atomsRunner.start(
+            // Edits elsewhere in scope do not stop a long run: summaries are kept per file fingerprint, so changed files
+            // simply read as not summarized until the next run.
+            current = { !disposed },
+            extract = { codeAtoms(project, files) },
+            completion = {
+                val raw = complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
+                tracedFileCompletion(files.map { TraceFile(it.path, source = it.text) }, raw)
+            },
+            decisions = { if (complete == null) configuredDecisions() else null },
+            previous = previous,
+            resume = resume,
+            confirm = { requests -> confirm(requests, "atom summaries") },
+            save = { summaries -> state.atoms.merge(summaries, fingerprints) },
+        )
     }
 
     /** Shows the Deep topics page on the canvas and focuses it. */
@@ -906,6 +980,7 @@ internal class CodeReviewTab(
         codeCards.words = if (state.wordsVisible) CodeWordsPage(wordsModel.count, wordsModel.scope, wordsModel.scopes, wordView) else null
         codeCards.wall = state.wallScope?.let { CodeWallContent(it, state.wallFiles, snapshot.files) }
         codeCards.deepTopicsFiles = if (state.deepTopicsVisible) state.snapshot.files else null
+        codeCards.atoms = atomsContent()
         canvas.showNotes(
             CanvasState(
                 state.notes,

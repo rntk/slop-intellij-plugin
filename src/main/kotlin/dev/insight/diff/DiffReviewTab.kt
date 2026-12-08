@@ -59,6 +59,7 @@ import dev.insight.diff.walk.walkChatTools
 import dev.insight.diff.walk.walkHunks
 import dev.insight.diff.walk.walkScopeHunks
 import dev.insight.llm.CompletionFn
+import dev.insight.review.AtomGrouping
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.CapturedReviewContext
 import dev.insight.review.ChartPathSearch
@@ -77,6 +78,7 @@ import dev.insight.review.ReviewedMarkStore
 import dev.insight.review.TOPIC_SUMMARIES_MISSING
 import dev.insight.review.TreeBriefer
 import dev.insight.review.WordScope
+import dev.insight.review.atoms.diffAtoms
 import dev.insight.review.chatFocus
 import dev.insight.review.current
 import dev.insight.review.groupingReply
@@ -84,6 +86,9 @@ import dev.insight.review.reviewProgressTitle
 import dev.insight.review.summariesFocus
 import dev.insight.review.summariesReply
 import dev.insight.review.topicsReply
+import dev.insight.review.ui.AtomsCanvasActions
+import dev.insight.review.ui.AtomsCard
+import dev.insight.review.ui.AtomsRunner
 import dev.insight.review.ui.CanvasState
 import dev.insight.review.ui.ChartSearchActions
 import dev.insight.review.ui.NOTES_CHANGED
@@ -147,6 +152,7 @@ internal class DiffReviewTab(
         ReviewVocabulary.DIFF,
     ) {
     private val sourcePoints = SourcePoints(project, "Diff chat")
+    private val showDiffPath = showDiff
     private val openDirectoryDiff: (List<ReviewFile>) -> Unit = { files -> showDirectoryDiff(project, files, ::diffSession) }
 
     /**
@@ -372,6 +378,11 @@ internal class DiffReviewTab(
                 "Grouping",
                 "Read the change grouped by shared change cause and affected code (/grouping)",
             ) { topicStats(state.grouping, "group") },
+            ReviewViewOption(
+                CanvasTabKey.Atoms,
+                "Atoms",
+                "Experimental: brief per-change summaries with their diff on hover",
+            ) { atomStats() },
             ReviewViewOption(
                 CanvasTabKey.Charts,
                 "Charts",
@@ -715,6 +726,24 @@ internal class DiffReviewTab(
             },
             BorderLayout.CENTER,
         )
+        diffCards.atomsActions =
+            AtomsCanvasActions(
+                generate = { fresh -> startAtoms(fresh) },
+                stop = { atomsRunner.stop() },
+                chooseGrouping = ::chooseAtomGrouping,
+                openFile = showDiffPath,
+                showDiffCard = { path ->
+                    if (state.showDiff(path) != null) {
+                        renderCanvas()
+                        canvas.focusDiff(path)
+                    }
+                },
+                showWholeReview = { openAtoms() },
+                remove = {
+                    state.hideAtoms()
+                    renderCanvas()
+                },
+            )
         diffCards.walkthroughActions =
             WalkthroughActions(
                 run = { startWalkthrough(it, shownScope()) },
@@ -785,6 +814,7 @@ internal class DiffReviewTab(
                 }
             }
             walkJob?.cancel()
+            atomsRunner.reset()
             walkJob = null
             walkProgress = null
             walkMessage = null
@@ -838,6 +868,67 @@ internal class DiffReviewTab(
         state.showMoves()
         renderCanvas()
         showCanvas { canvas.focusMoves() }
+    }
+
+    private val atomsRunner = AtomsRunner(project, scope) { atomsChanged() }
+
+    /** The outline the Atoms page groups by: the change's topics or its grouping, as chosen on the page. */
+    private fun atomsTopics() = if (state.atoms.grouping == AtomGrouping.GROUPING) state.grouping else state.topics
+
+    private fun atomsContent(): AtomsCard? {
+        if (!state.atomsVisible) return null
+        val files = state.atoms.filesIn(state.snapshot.files)
+        return AtomsCard(
+            files,
+            state.atoms.shownFor(files),
+            atomsTopics(),
+            state.atoms.grouping,
+            groupingChoice = true,
+            running = atomsRunner.running,
+            progress = atomsRunner.progress,
+            message = atomsRunner.message,
+            canRun = !state.refreshing && files.isNotEmpty(),
+            allFilesCovered = state.atoms.covers(files),
+            scope = state.atoms.scope?.label,
+        )
+    }
+
+    /** Updates the Atoms page and tile after a run's progress or saved batch, without rebuilding the canvas. */
+    override fun atomsChanged() {
+        if (disposed) return
+        atomsContent()?.let(diffCards::updateAtoms)
+        scheduleTileRefresh()
+    }
+
+    /**
+     * Summarizes every hunk the Atoms page shows (the scope, or the whole snapshot) as atoms, or returns the run in progress.
+     * Summaries of unchanged hunks are reused unless [fresh], and those of files outside the run are kept; each saved batch
+     * lands on the page unless the diff changed meanwhile.
+     */
+    internal fun startAtoms(fresh: Boolean = false): Job? {
+        val files = state.atoms.filesIn(state.snapshot.files)
+        if (disposed || state.refreshing || files.isEmpty()) return null
+        val revision = state.revision
+        val fingerprints = files.associate { it.path to it.fingerprint }
+        val resume = !fresh && state.atoms.covers(files)
+        return atomsRunner.start(
+            current = { !disposed && state.revision == revision },
+            extract = { diffAtoms(files) },
+            completion = {
+                val raw = complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
+                tracedFileCompletion(files.map { TraceFile(it.path, patch = it.patch, before = it.before, after = it.after) }, raw)
+            },
+            decisions = { if (complete == null) configuredDecisions() else null },
+            previous = if (fresh) null else if (resume) state.atoms.shownFor(files) else state.atoms.summaries,
+            resume = resume,
+            save = { summaries -> state.atoms.merge(summaries, fingerprints) },
+        )
+    }
+
+    private fun chooseAtomGrouping(grouping: AtomGrouping) {
+        if (state.atoms.grouping == grouping) return
+        state.atoms.grouping = grouping
+        atomsChanged()
     }
 
     private var walkJob: Job? = null
@@ -1266,6 +1357,7 @@ internal class DiffReviewTab(
                 moves = if (state.movesVisible) state.moves else null,
                 wall = state.wallScope?.let { DiffsWallContent(it, state.wallFiles, snapshot.files) },
                 walkthrough = walkthroughContent(),
+                atoms = atomsContent(),
             )
         canvas.showNotes(
             CanvasState(

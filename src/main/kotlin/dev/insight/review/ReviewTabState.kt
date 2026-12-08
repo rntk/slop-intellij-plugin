@@ -109,6 +109,21 @@ abstract class ReviewTabState<S : ReviewSource> internal constructor(
     var groupingVisible = false
         private set
 
+    /** The Atoms view's summaries and grouping, kept in memory across snapshot changes; see [ReviewAtoms]. */
+    val atoms = ReviewAtoms()
+
+    /** Whether the experimental Atoms page is on the canvas. */
+    var atomsVisible = false
+        private set
+
+    fun showAtoms() {
+        atomsVisible = true
+    }
+
+    fun hideAtoms() {
+        atomsVisible = false
+    }
+
     /** Whether a scheduled pipeline can be skipped because it is complete or unavailable for this review. */
     internal open fun isDone(pipeline: ReviewPipeline): Boolean =
         when (pipeline) {
@@ -226,6 +241,7 @@ abstract class ReviewTabState<S : ReviewSource> internal constructor(
             false
         topicsVisible = false
         groupingVisible = false
+        atomsVisible = false
     }
 
     /** Starts /summaries: an incomplete tree is continued, a complete one is written again. */

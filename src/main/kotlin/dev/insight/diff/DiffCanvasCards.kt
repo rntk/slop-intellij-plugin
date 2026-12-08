@@ -26,6 +26,9 @@ import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ReviewedFiles
 import dev.insight.review.SummaryKind
 import dev.insight.review.WordScope
+import dev.insight.review.ui.AtomsCanvasActions
+import dev.insight.review.ui.AtomsCanvasCard
+import dev.insight.review.ui.AtomsCard
 import dev.insight.review.ui.CanvasExtension
 import dev.insight.review.ui.ChangeSummariesViewState
 import dev.insight.review.ui.ChangeSummaryActions
@@ -56,6 +59,7 @@ internal data class DiffCanvasContent(
     val moves: CodeMoves? = null,
     val wall: DiffsWallContent? = null,
     val walkthrough: WalkthroughContent? = null,
+    val atoms: AtomsCard? = null,
 )
 
 /** Optional context-aware wall link dependencies passed to [DiffCanvasCards]. */
@@ -185,6 +189,25 @@ internal class DiffCanvasCards(
         }
     internal val walkthroughPage by walkView
 
+    /** What the Atoms page asks of the review; set by the tab before the page is shown. */
+    internal var atomsActions = AtomsCanvasActions()
+
+    // One page for the tab session, so the document keeps its camera, page and pinned sentence across rebuilds.
+    private val atomsView =
+        lazy { AtomsCanvasCard(ReviewVocabulary.DIFF, project, { atomsActions }) { refresh(CanvasTabKey.Atoms) } }
+    internal val atomsPage by atomsView
+
+    /**
+     * Shows [atoms] on the Atoms page without rebuilding the canvas: only the header for a progress update, the page for new
+     * summaries. False when the page is not on the canvas.
+     */
+    fun updateAtoms(atoms: AtomsCard): Boolean {
+        if (content.atoms == null) return false
+        content = content.copy(atoms = atoms)
+        if (!atomsView.isInitialized() || atomsPage.needsRebuild(atoms)) refresh(CanvasTabKey.Atoms) else atomsPage.updateStatus(atoms)
+        return true
+    }
+
     /** What the Walkthrough canvas shows, for its own chat; null before the page is first shown. */
     internal fun walkthroughCanvasView(): WalkCanvasView? = if (walkView.isInitialized()) walkthroughPage.canvasView() else null
 
@@ -232,6 +255,7 @@ internal class DiffCanvasCards(
         listOfNotNull(
             content.wall?.let { CanvasTabKey.Wall to wallCard(it) },
             content.walkthrough?.let { CanvasTabKey.Walkthrough to walkthroughCard(it) },
+            content.atoms?.let { CanvasTabKey.Atoms to atomsPage.card(it) },
             content.words?.let { CanvasTabKey.Words to metricsCards.wordsCard(it) },
             content.semantic?.let { CanvasTabKey.Semantic to metricsCards.semanticCard(it) },
             content.moves?.let { CanvasTabKey.Moves to metricsCards.movesCard(it) },
@@ -250,6 +274,7 @@ internal class DiffCanvasCards(
             CanvasTabKey.Moves -> content.moves?.let(metricsCards::movesCard)
             CanvasTabKey.Wall -> content.wall?.let(::wallCard)
             CanvasTabKey.Walkthrough -> content.walkthrough?.let(::walkthroughCard)
+            CanvasTabKey.Atoms -> content.atoms?.let(atomsPage::card)
             is ReviewNoteKey -> content.diffs.firstOrNull { it.diffKey == key }?.let { diffCard(it, snapshots) }
             else -> null
         }
@@ -261,6 +286,7 @@ internal class DiffCanvasCards(
             CanvasTabKey.Moves -> "Moved code"
             CanvasTabKey.Wall -> ReviewVocabulary.DIFF.wallName
             CanvasTabKey.Walkthrough -> "Walkthrough"
+            CanvasTabKey.Atoms -> "Atoms"
             is ReviewNoteKey -> content.diffs.firstOrNull { it.diffKey == key }?.let { "Diff · ${it.path.substringAfterLast('/')}" }
             else -> null
         }
@@ -348,5 +374,6 @@ internal class DiffCanvasCards(
         diffEditors.clear()
         metricsCards.dispose()
         if (walkView.isInitialized()) Disposer.dispose(walkthroughPage)
+        if (atomsView.isInitialized()) Disposer.dispose(atomsPage)
     }
 }

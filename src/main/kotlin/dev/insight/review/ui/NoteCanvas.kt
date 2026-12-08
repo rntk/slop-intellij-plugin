@@ -492,6 +492,10 @@ internal class NoteCanvas(
         focusCard(CanvasTabKey.Topics)
     }
 
+    internal fun focusAtoms() {
+        focusCard(CanvasTabKey.Atoms)
+    }
+
     internal fun focusDeepTopics() {
         focusCard(CanvasTabKey.DeepTopics)
     }
@@ -581,6 +585,7 @@ internal class NoteCanvas(
         extension?.title(key) ?: when (key) {
             CanvasTabKey.Topics -> "Topics"
             CanvasTabKey.DeepTopics -> "Deep topics"
+            CanvasTabKey.Atoms -> "Atoms"
             CanvasTabKey.Grouping -> "Grouping"
             is CanvasTabKey.SummaryPage, is CanvasTabKey.SummarySearch -> summariesCardBuilder.title(key)
             CanvasTabKey.Charts -> "Charts"
@@ -1007,6 +1012,7 @@ internal class NoteCanvas(
         val card =
             when (key) {
                 CanvasTabKey.DeepTopics,
+                CanvasTabKey.Atoms,
                 CanvasTabKey.Words,
                 CanvasTabKey.Semantic,
                 CanvasTabKey.Moves,

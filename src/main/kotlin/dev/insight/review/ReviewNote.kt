@@ -19,6 +19,9 @@ internal sealed interface CanvasTabKey {
 
     data object Grouping : CanvasTabKey
 
+    /** Experimental: brief summaries of every hunk or declaration, with their source beside them. */
+    data object Atoms : CanvasTabKey
+
     data object Words : CanvasTabKey
 
     data object Semantic : CanvasTabKey
