@@ -6,6 +6,8 @@ Where [Summaries](summaries.md) condense a review's folders and files, Atoms wor
 
 The view can be narrowed to a scope, such as a single file, diff, directory, topic, or group, through the [context picker](context-picker.md). Reading, generating, and continuing then apply only to that scope, and summaries are kept per file, so runs over different scopes add up. The view can always return to the whole review.
 
+Mark individual sentences or entire blocks as viewed. The file's shared viewed status changes when all of its pieces are viewed or all are unviewed. **Show only unviewed** hides reviewed sentences and any blocks or files with nothing left to review.
+
 Entry points for further exploration:
 
 - [AtomSummaryWorkflow.kt](../src/main/kotlin/dev/insight/review/atoms/AtomSummaryWorkflow.kt) — merging and summarizing atoms

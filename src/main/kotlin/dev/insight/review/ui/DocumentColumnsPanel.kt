@@ -935,12 +935,8 @@ internal abstract class DocumentColumnsPanel(
         }
         val section = sectionAt(screen)
         val header = section != null && headerAreas.any { it.first.contains(screen) }
-        val part =
-            if (section == null || header) {
-                null
-            } else {
-                bodyPoint(screen)?.takeIf { it.first === section }?.let { (laid, point) -> partAt(laid.file, laid.body, point) }
-            }
+        val lines = if (section == null || header) null else bodyPoint(screen)?.takeIf { it.first === section }
+        val part = lines?.let { (laid, point) -> partAt(laid.file, laid.body, point) }
         if (part != null) {
             // A part pins its note where the reader is; the camera stays.
             pinPart(part)
@@ -1378,19 +1374,26 @@ internal abstract class DocumentColumnsPanel(
         width: Int,
     ): List<String> = wrapWords(text, width, metrics::stringWidth)
 
+    protected fun sectionHeaderBottom(index: Int): Double? = headerArea(sections[index].bounds, camera.zoom)?.maxY
+
+    private fun headerArea(bounds: Rectangle, zoom: Double): Rectangle2D.Double? {
+        val screen = toScreen(bounds)
+        if (screen.y > height || screen.maxY < 0) return null
+        // A header never covers more than its own section.
+        val scale = minOf(headerScale(zoom), screen.height / headerHeight)
+        val headerPixels = headerHeight * scale
+        if (headerPixels < JBUI.scale(MIN_HEADER)) return null
+        val top = screen.y.coerceAtLeast(0.0).coerceAtMost(screen.maxY - headerPixels)
+        return Rectangle2D.Double(screen.x, top, screen.width, headerPixels)
+    }
+
     private fun paintHeader(
         g: Graphics2D,
         section: Section,
         zoom: Double,
     ) {
-        val bounds = toScreen(section.bounds)
-        if (bounds.y > height || bounds.maxY < 0) return
-        // A header never covers more than its own section.
-        val scale = minOf(headerScale(zoom), bounds.height / headerHeight)
-        val headerPixels = headerHeight * scale
-        if (headerPixels < JBUI.scale(MIN_HEADER)) return
-        val top = bounds.y.coerceAtLeast(0.0).coerceAtMost(bounds.maxY - headerPixels)
-        val area = Rectangle2D.Double(bounds.x, top, bounds.width, headerPixels)
+        val area = headerArea(section.bounds, zoom) ?: return
+        val scale = area.height / headerHeight
         headerAreas += area to section
         val file = section.file
         val clip = g.clip

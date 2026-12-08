@@ -26,7 +26,7 @@ internal fun leavePointer(canvas: CameraCanvas) = canvas.dispatchEvent(MouseEven
 
 /** A left click (press and release in place) at [at]. */
 internal fun clickAt(
-    canvas: CameraCanvas,
+    canvas: Component,
     at: Point2D,
 ) {
     val x = at.x.toInt()

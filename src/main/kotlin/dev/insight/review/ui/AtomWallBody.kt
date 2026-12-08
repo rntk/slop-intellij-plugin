@@ -26,6 +26,8 @@ internal class AtomWallBody(
     width: Int,
     /** Shown instead of blocks when the file has no units yet. */
     placeholder: String,
+    viewed: AtomFileViewed,
+    onlyUnviewed: Boolean,
 ) : JComponent() {
     /** One summary sentence in a block, laid out on its own line from [top] to [bottom] in this body's pixels. */
     class Item(
@@ -57,12 +59,13 @@ internal class AtomWallBody(
     private val titleFont = JBFont.small()
     internal val textFont: Font = JBFont.label().let { it.deriveFont(it.size2D * SUMMARY_FONT_SCALE) }
     private val titleHeight = getFontMetrics(titleFont).height
-    private val bulletIndent = getFontMetrics(textFont).stringWidth("• ")
+    val marks = AtomWallMarks(path, viewed)
+    private val checkboxIndent = marks.gutterWidth + JBUI.scale(4)
 
     /** Where the summary texts start, in this body's pixels. */
-    val textLeft: Int get() = pad + bulletIndent
+    val textLeft: Int get() = pad + checkboxIndent
     private val textWidth = (width - 2 * pad).coerceAtLeast(1)
-    private val itemTextWidth = (width - 2 * pad - bulletIndent).coerceAtLeast(1)
+    private val itemTextWidth = (width - 2 * pad - checkboxIndent).coerceAtLeast(1)
     val blocks: List<Block>
     private val placeholderText: WrappedText?
 
@@ -84,7 +87,7 @@ internal class AtomWallBody(
     init {
         var y = pad
         blocks =
-            entries.map { entry ->
+            entries.filterNot { onlyUnviewed && viewed.viewed(it, null) == true }.map { entry ->
                 val summary = entry.summary
                 val textTop = y + titleHeight + JBUI.scale(2)
                 val items: List<Item>
@@ -93,10 +96,9 @@ internal class AtomWallBody(
                 if (summary != null) {
                     val built = mutableListOf<Item>()
                     var itemY = textTop
-                    for ((segmentIndex, segment) in summary.segments.withIndex()) {
-                        val trimmed = segment.text.trim()
-                        if (trimmed.isEmpty()) continue
-                        val itemText = wrapped(trimmed, textFont, null, itemTextWidth)
+                    for (segmentIndex in entry.sentenceIndices()) {
+                        if (onlyUnviewed && viewed.viewed(entry, segmentIndex) == true) continue
+                        val itemText = wrapped(summary.segments[segmentIndex].text.trim(), textFont, null, itemTextWidth)
                         val itemHeight = itemText.preferredSize.height
                         itemText.setSize(itemTextWidth, itemHeight)
                         val itemBottom = itemY + itemHeight
@@ -127,6 +129,9 @@ internal class AtomWallBody(
             }
         preferredSize = Dimension(width, y - gap + pad)
         size = preferredSize
+        for (block in blocks) {
+            marks.addBlock(block, titleHeight)
+        }
     }
 
     private fun wrapped(
@@ -183,7 +188,6 @@ internal class AtomWallBody(
                 }
             }
             val metrics = g2.getFontMetrics(titleFont)
-            val textMetrics = g2.getFontMetrics(textFont)
             val activeId = active?.first
             for ((index, block) in blocks.withIndex()) {
                 if (block.bottom < clip.y || block.top > clip.y + clip.height) continue
@@ -200,15 +204,12 @@ internal class AtomWallBody(
                 g2.font = titleFont
                 g2.color = UIUtil.getContextHelpForeground()
                 val title = unitTitle(block.entry.unit)
-                g2.drawString(clipText(title, metrics, width - 2 * pad), pad, block.top + metrics.ascent)
+                g2.drawString(clipText(title, metrics, itemTextWidth), textLeft, block.top + metrics.ascent)
                 if (block.items.isNotEmpty()) {
                     for (item in block.items) {
-                        g2.font = textFont
-                        g2.color = UIUtil.getContextHelpForeground()
-                        g2.drawString("•", pad, item.top + textMetrics.ascent)
                         val inner = g2.create() as Graphics2D
                         try {
-                            inner.translate(pad + bulletIndent, item.top)
+                            inner.translate(textLeft, item.top)
                             item.text.paint(inner)
                         } finally {
                             inner.dispose()

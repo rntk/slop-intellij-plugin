@@ -2,19 +2,28 @@ package dev.insight.review.ui
 
 import com.intellij.openapi.project.Project
 import com.intellij.util.concurrency.AppExecutorUtil
+import dev.insight.InsightBundle
 import dev.insight.review.AtomGrouping
 import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewTopics
 import dev.insight.review.ReviewVocabulary
+import dev.insight.review.ReviewedFiles
 import dev.insight.review.TopicOutline
 import dev.insight.review.atoms.AtomDocument
 import dev.insight.review.atoms.AtomSummaries
 import dev.insight.review.atoms.AtomUnit
 import dev.insight.review.topicOutline
+import java.awt.KeyboardFocusManager
 import java.awt.Point
+import java.awt.Rectangle
+import java.awt.geom.Rectangle2D
 import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
+import javax.accessibility.Accessible
+import javax.accessibility.AccessibleContext
 import javax.swing.JComponent
+import javax.swing.SwingUtilities
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /** What the Atoms page shows: the review's files, their atom summaries so far, and the outline that groups them. */
@@ -43,6 +52,8 @@ internal data class AtomsCard(
 internal class AtomsViewState {
     /** Files the document builds, a page at a time. */
     var documentFiles = DOCUMENT_PAGE_FILES
+    var showOnlyUnviewed = false
+    val viewed = AtomViewedState()
 
     /** The selected rail card's key. */
     var selected: String? = null
@@ -61,6 +72,7 @@ internal class AtomsViewState {
 internal class AtomsPanelActions(
     val openFile: (String) -> Unit = {},
     val showDiffCard: ((String) -> Unit)? = null,
+    val setViewed: ((String, Boolean) -> Unit)? = null,
     /** Rebuilds the page, e.g. after the next page of files was asked for. */
     val refresh: () -> Unit = {},
 )
@@ -86,10 +98,13 @@ internal class AtomsPanel(
     memory: CameraMemory = CameraMemory(),
     highlights: SourceSyntaxHighlights? = null,
     private val indexes: AtomSourceIndexCache = AtomSourceIndexCache(),
-) : DocumentColumnsPanel(vocabulary, project, memory) {
+    reviewed: ReviewedFiles? = null,
+) : DocumentColumnsPanel(vocabulary, project, memory), Accessible {
     val document: AtomDocument? = card.summaries?.let(::AtomDocument)
     val outline: TopicOutline
     private val grouped: Boolean
+    private val fileMarks = card.files.associate { it.path to view.viewed.forFile(it, reviewed) }
+    private val markGutters = mutableListOf<Pair<AtomWallMarks, Rectangle>>()
     private val bodies = LinkedHashMap<String, AtomWallBody>()
     private val sources =
         AtomSourceCards(project, highlights, actions.openFile, indexes) { (height * MAX_NOTE_HEIGHT).roundToInt() }
@@ -105,8 +120,18 @@ internal class AtomsPanel(
 
     init {
         name = "atoms-document"
-        val paths = card.files.mapTo(hashSetOf()) { it.path }
-        val topics = ReviewTopics(card.files, card.topics.labels.filterKeys { it in paths })
+        val files =
+            if (view.showOnlyUnviewed) {
+                card.files.filter { file ->
+                    val marks = fileMarks.getValue(file.path)
+                    val entries = document?.file(file.path)?.entries.orEmpty()
+                    if (entries.isEmpty()) !marks.shared else entries.any { marks.viewed(it, null) != true }
+                }
+            } else {
+                card.files
+            }
+        val paths = files.mapTo(hashSetOf()) { it.path }
+        val topics = ReviewTopics(files, card.topics.labels.filterKeys { it in paths })
         grouped = topics.labels.isNotEmpty()
         outline = topicOutline(topics)
         val levels = minOf(outline.depth, MAX_RAIL_LEVELS)
@@ -146,10 +171,30 @@ internal class AtomsPanel(
             }
         items.associateByTo(itemsByKey) { it.key }
         view.documentFiles = documentPage(view.documentFiles, null)
-        layoutDocument(outline.files, emptyMap(), items, depth, loaded = view.documentFiles) { next ->
+        val emptyMessage = if (card.files.isNotEmpty() && files.isEmpty()) InsightBundle.message("atoms.no.unviewed") else vocabulary.noFiles
+        layoutDocumentWithEmpty(outline.files, emptyMap(), items, depth, loaded = view.documentFiles, emptyMessage = emptyMessage) { next ->
             view.documentFiles = next
             actions.refresh()
         }
+        for (index in 0 until sectionCount) {
+            val body = sectionView(index) as AtomWallBody
+            val marks = body.marks
+            val x = sectionBounds(index)!!.x + 1 + scaled(AtomWallBody.PAD)
+            val y = sectionBodyTop(index)!!
+            markGutters += marks to Rectangle(x, y, marks.gutterWidth, body.height)
+            marks.onToggle = { hit -> toggleMark(body, hit) }
+            marks.onFocus = { row ->
+                val target = Rectangle(x, y + row.y, row.width, row.height)
+                val visible = Rectangle2D.Double(0.0, 0.0, width.toDouble(), height.toDouble())
+                val screen = toScreen(target)
+                if (screen.y < (sectionHeaderBottom(index) ?: 0.0) || !visible.contains(screen)) {
+                    focusOn(target, null)
+                }
+            }
+            add(marks)
+        }
+        onCameraChange(::placeMarks)
+        placeMarks()
         onCameraChange { view.pinned = pinnedPartKey }
         view.pinned?.let(::findPart)?.let(::pinPart)
         if (outline.files.isNotEmpty()) {
@@ -158,6 +203,39 @@ internal class AtomsPanel(
                     indexes.prewarm(outline.files) { disposed.get() || Thread.currentThread().isInterrupted }
                 }
         }
+    }
+
+    override fun getAccessibleContext(): AccessibleContext {
+        if (accessibleContext == null) accessibleContext = object : AccessibleJComponent() {}
+        return accessibleContext
+    }
+
+    override fun isOptimizedDrawingEnabled() = false
+
+    private fun placeMarks() {
+        markGutters.forEachIndexed { index, (marks, target) ->
+            val screen = toScreen(target)
+            val x = screen.x.roundToInt()
+            val y = screen.y.roundToInt()
+            val width = (screen.maxX.roundToInt() - x).coerceAtLeast(1)
+            val height = screen.maxY.roundToInt() - y
+            val clip = sectionHeaderBottom(index)?.let { ceil(it).toInt() - y } ?: 0
+            marks.place(Rectangle(x, y, width, height), camera.zoom, clip)
+        }
+    }
+
+    private fun markControls() = markGutters.flatMap { (gutter, _) -> gutter.components.asList() }
+
+    fun focusedMarkIndex(): Int? {
+        val focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner ?: return null
+        if (!SwingUtilities.isDescendingFrom(focus, this)) return null
+        return markControls().indexOf(focus).takeIf { it >= 0 }
+    }
+
+    fun restoreMarkFocus(index: Int) {
+        val controls = markControls()
+        val next = controls.getOrNull(minOf(index, controls.lastIndex)) ?: this
+        SwingUtilities.invokeLater { if (!disposed.get() && next.isShowing) next.requestFocusInWindow() }
     }
 
     override fun dispose() {
@@ -177,7 +255,19 @@ internal class AtomsPanel(
                 document == null -> "Not summarized yet. Generate atom summaries to read this $subject in brief."
                 else -> "No atoms in this file yet."
             }
-        return AtomWallBody(file.path, entries, docMinWidth - 2, placeholder).also { bodies[file.path] = it }
+        return AtomWallBody(file.path, entries, docMinWidth - 2, placeholder, fileMarks.getValue(file.path), view.showOnlyUnviewed)
+            .also { bodies[file.path] = it }
+    }
+
+    private fun toggleMark(body: AtomWallBody, hit: AtomWallBody.Hit) {
+        val marks = fileMarks.getValue(body.path)
+        val shared = marks.toggle(hit.entry, hit.segment, document?.file(body.path)?.entries.orEmpty())
+        body.marks.sync(hit)
+        if (shared != null && actions.setViewed != null) {
+            actions.setViewed.invoke(body.path, shared)
+        } else if (view.showOnlyUnviewed) {
+            actions.refresh()
+        }
     }
 
     override fun partAt(
@@ -202,11 +292,9 @@ internal class AtomsPanel(
             for (block in body.blocks) {
                 val unit = block.entry.unit
                 if (partKey(unit, null) == key) return part(file, unit, null)
-                val count =
-                    block.entry.summary
-                        ?.segments
-                        ?.size ?: 0
-                for (segment in 0 until count) if (partKey(unit, segment) == key) return part(file, unit, segment)
+                for (item in block.items) {
+                    if (partKey(unit, item.segment) == key) return part(file, unit, item.segment)
+                }
             }
         }
         return null

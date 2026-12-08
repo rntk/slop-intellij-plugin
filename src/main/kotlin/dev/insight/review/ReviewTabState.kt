@@ -158,7 +158,7 @@ abstract class ReviewTabState<S : ReviewSource> internal constructor(
         groupingSummaries = if (reset) ReviewSummaries(groupingSummaryTree) else groupingSummaries.retainedIn(groupingSummaryTree)
         // Saved entries are keyed by content, so the slot alone picks them; changed files simply miss their keys.
         disk.load(slot)
-        if (reset) reviewed.restore(next, emptySet())
+        if (reset) reviewed.reset(next)
         disk.restoreReviewed(reviewed, next, markStore)
         summaries = disk.restoreSummaries(ReviewDiskCache.SUMMARIES, summaries)
         topics = disk.restoreTopics(topics)

@@ -11,8 +11,10 @@ import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.InsightBundle
 import dev.insight.review.AtomGrouping
 import dev.insight.review.ReviewVocabulary
+import dev.insight.review.ReviewedFiles
 import dev.insight.ui.zoomScaled
 import java.awt.BorderLayout
 import java.awt.Cursor
@@ -41,6 +43,8 @@ internal class AtomsCanvasCard(
     private val vocabulary: ReviewVocabulary,
     private val project: Project?,
     private val actions: () -> AtomsCanvasActions,
+    private val reviewed: ReviewedFiles? = null,
+    private val setViewed: ((List<String>, Boolean) -> Unit)? = null,
     private val refresh: () -> Unit,
 ) : Disposable {
     val view = AtomsViewState()
@@ -53,6 +57,7 @@ internal class AtomsCanvasCard(
 
     /** Set when the document itself asks to be rebuilt, e.g. for the next page of files. */
     private var stale = false
+    private var reviewedRevision = reviewed?.revision
 
     /** The document shown now; for tests. */
     internal var panel: AtomsPanel? = null
@@ -72,7 +77,9 @@ internal class AtomsCanvasCard(
             return card
         }
         stale = false
+        reviewedRevision = reviewed?.revision
         val scopeChanged = this.content != null && this.content?.scope != content.scope
+        val focusedMark = if (scopeChanged) null else panel?.focusedMarkIndex()
         this.content = content
         panel?.dispose()
         if (scopeChanged) {
@@ -84,17 +91,21 @@ internal class AtomsCanvasCard(
             AtomsPanel(
                 content,
                 view,
-                AtomsPanelActions(actions.openFile, actions.showDiffCard) {
-                    stale = true
-                    refresh()
-                },
+                AtomsPanelActions(
+                    actions.openFile,
+                    actions.showDiffCard,
+                    setViewed = setViewed?.let { toggle -> { path, value -> toggle(listOf(path), value) } },
+                    refresh = ::refreshDocument,
+                ),
                 vocabulary,
                 project,
                 cameraMemory,
                 highlights,
                 indexCache,
+                reviewed,
             )
         panel = document
+        focusedMark?.let(document::restoreMarkFocus)
         val smallFont = JBFont.small()
         val statusLabel =
             JLabel(statusText(content)).apply {
@@ -135,6 +146,19 @@ internal class AtomsCanvasCard(
                     addActionListener { actions.showWholeReview() }
                 }
             }
+        val filter =
+            PillCheckBox(
+                InsightBundle.message("atoms.only.unviewed"),
+                "atoms-only-unviewed",
+                InsightBundle.message("atoms.only.unviewed.tooltip"),
+                view.showOnlyUnviewed,
+            ).apply {
+                font = smallFont
+                addActionListener {
+                    view.showOnlyUnviewed = isSelected
+                    refreshDocument()
+                }
+            }
         val close =
             InplaceButton(IconButton("Remove atoms", AllIcons.Actions.Close, AllIcons.Actions.CloseHovered)) { actions.remove() }
                 .apply { cursor = Cursor.getDefaultCursor() }
@@ -143,7 +167,7 @@ internal class AtomsCanvasCard(
                 name = "atoms-controls"
                 isOpaque = false
                 border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(JBColor.border()), JBUI.Borders.empty(6, 12, 6, 8))
-                add(pillToolbarRow(listOf(document.controls()), choices + listOfNotNull(whole), listOf(run, close)), BorderLayout.WEST)
+                add(pillToolbarRow(listOf(document.controls()), choices + listOfNotNull(whole, filter), listOf(run, close)), BorderLayout.WEST)
                 add(
                     JPanel(VerticalLayout(scaled(2))).apply {
                         isOpaque = false
@@ -179,13 +203,23 @@ internal class AtomsCanvasCard(
     /** Whether [next] changes what the document shows, so the card must be rebuilt rather than only its header updated. */
     fun needsRebuild(next: AtomsCard): Boolean {
         val shown = content ?: return true
-        return shown.summaries !== next.summaries ||
+        return reviewedRevision != reviewed?.revision ||
+            shown.summaries !== next.summaries ||
             shown.files !== next.files ||
             shown.topics !== next.topics ||
             shown.grouping != next.grouping ||
             shown.groupingChoice != next.groupingChoice ||
             shown.scope != next.scope ||
             (shown.topics.labels.isEmpty()) != (next.topics.labels.isEmpty())
+    }
+
+    fun syncReviewed() {
+        if (content != null && reviewedRevision != reviewed?.revision) refresh()
+    }
+
+    private fun refreshDocument() {
+        stale = true
+        refresh()
     }
 
     /** Shows [content]'s status and controls in the card built last, without rebuilding the document. */

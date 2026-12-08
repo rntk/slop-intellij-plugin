@@ -4,15 +4,23 @@ import com.intellij.testFramework.ApplicationRule
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBFont
+import com.intellij.util.ui.JBUI
 import dev.insight.codereview.CodeFile
 import dev.insight.codereview.DeepTopicsZoom
+import dev.insight.diff.DiffReviewState
+import dev.insight.diff.ReviewComparison
+import dev.insight.diff.ReviewDiffMode
+import dev.insight.diff.ReviewDiffRequest
 import dev.insight.diff.ReviewFile
+import dev.insight.diff.ReviewSnapshot
 import dev.insight.review.ReviewTopics
 import dev.insight.review.ReviewVocabulary
+import dev.insight.review.ReviewedFiles
 import dev.insight.review.Summary
 import dev.insight.review.SummarySegment
 import dev.insight.review.SummarySource
 import dev.insight.review.atoms.AtomDeclaration
+import dev.insight.review.atoms.AtomDocument
 import dev.insight.review.atoms.AtomSourceFile
 import dev.insight.review.atoms.AtomSummaries
 import dev.insight.review.atoms.AtomUnit
@@ -22,10 +30,19 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.ClassRule
 import org.junit.Test
+import java.awt.Point
+import java.awt.event.KeyEvent
 import java.awt.geom.Point2D
+import javax.accessibility.AccessibleRole
+import javax.accessibility.AccessibleState
+import javax.swing.JCheckBox
+import javax.swing.JPanel
+import javax.swing.KeyStroke
+import javax.swing.SwingUtilities
 
 class AtomsPanelTest {
     companion object {
@@ -101,22 +118,147 @@ class AtomsPanelTest {
         panel: AtomsPanel,
         unit: AtomUnit,
         segment: Int?,
+        checkbox: Boolean = false,
     ): Point2D {
         val index = index(panel, unit.path)
         val section = panel.sectionBounds(index)!!
         val wall = panel.wall(unit.path)!!
         val block = wall.blocks.first { it.entry.unit.id == unit.id }
+        val x = if (checkbox) JBUI.scale(AtomWallBody.PAD) + 2.0 else wall.textLeft + 4.0
         val point =
             if (segment == null) {
-                Point2D.Double(wall.textLeft + 4.0, block.top + 2.0)
+                Point2D.Double(x, block.top + 2.0)
             } else {
                 val item = block.items.first { it.segment == segment }
-                Point2D.Double(wall.textLeft + 4.0, (item.top + item.bottom) / 2.0)
+                Point2D.Double(x, (item.top + item.bottom) / 2.0)
             }
         return panel.screenOf(Point2D.Double(section.x + 1 + point.x, panel.sectionBodyTop(index)!! + point.y))
     }
 
     private fun shownPatches(panel: AtomsPanel) = allDescendants(panel.shownNote()!!).filterIsInstance<PatchView>()
+
+    @Test
+    fun `partial marks survive scope and ref updates but reset when the comparison request changes`() {
+        val state = DiffReviewState()
+        val snapshot = ReviewSnapshot(files, emptyList())
+        state.update(snapshot)
+        val view = AtomViewedState()
+        val entries = AtomDocument(summaries()).file(fileA.path)!!.entries
+        val first = view.forFile(fileA, state.reviewed)
+        assertNull(first.toggle(entries.first(), 0, entries))
+        assertFalse(state.reviewed.isReviewed(fileA.path))
+
+        view.forFile(fileB, state.reviewed)
+        state.update(snapshot.copy(comparison = snapshot.comparison.copy(baseRevision = "later")))
+        assertSame(first, view.forFile(fileA, state.reviewed))
+        assertEquals(true, first.viewed(entries.first(), 0))
+
+        val request = ReviewDiffRequest(ReviewDiffMode.REVISIONS, "/repo", "main", "topic")
+        state.update(snapshot.copy(comparison = ReviewComparison(request)))
+        assertEquals(false, view.forFile(fileA, state.reviewed).viewed(entries.first(), 0))
+    }
+
+    @Test
+    fun `keyboard and accessible actions update named checkbox states in place`() {
+        val panel = panel()
+        try {
+            val gutter = panel.wall(fileA.path)!!.marks
+            val section = index(panel, fileA.path)
+            assertSame(gutter, panel.accessibleContext.getAccessibleChild(section))
+            val block = gutter.accessibleContext.getAccessibleChild(0).accessibleContext
+            val sentence = gutter.getComponent(1) as JCheckBox
+            assertTrue(sentence.isFocusable)
+            assertEquals(AccessibleRole.CHECK_BOX, sentence.accessibleContext.accessibleRole)
+            assertTrue(sentence.accessibleContext.accessibleName.contains("Replaces b with c and d."))
+            assertFalse(sentence.accessibleContext.accessibleStateSet.contains(AccessibleState.CHECKED))
+            for (stroke in listOf("pressed SPACE", "released SPACE")) {
+                val key = KeyStroke.getKeyStroke(stroke)
+                val action = sentence.actionMap.get(sentence.inputMap.get(key))
+                val event = KeyEvent(sentence, key.keyEventType, 0, 0, key.keyCode, ' ')
+                assertTrue(SwingUtilities.notifyAction(action, key, event, sentence, 0))
+            }
+            assertTrue(sentence.accessibleContext.accessibleStateSet.contains(AccessibleState.CHECKED))
+            assertTrue(block.accessibleStateSet.contains(AccessibleState.INDETERMINATE))
+            assertTrue(block.accessibleAction.doAccessibleAction(0))
+            assertTrue(block.accessibleStateSet.contains(AccessibleState.CHECKED))
+            assertFalse(block.accessibleStateSet.contains(AccessibleState.INDETERMINATE))
+        } finally {
+            panel.dispose()
+        }
+    }
+
+    @Test
+    fun `sentence and block marks filter the document and reach the shared file only when unanimous`() {
+        val reviewed = ReviewedFiles().apply { restore(files) }
+        val content = AtomsCard(files, summaries(withClose = false), ReviewTopics(files))
+        lateinit var card: AtomsCanvasCard
+        lateinit var controls: JPanel
+        val updates = mutableListOf<Boolean>()
+        card =
+            AtomsCanvasCard(
+                ReviewVocabulary.DIFF,
+                null,
+                { AtomsCanvasActions() },
+                reviewed,
+                setViewed = { paths, value ->
+                    assertEquals(listOf(fileA.path), paths)
+                    updates += value
+                    reviewed.set(paths, value)
+                    card.syncReviewed()
+                },
+            ) { controls = card.card(content) }
+        controls = card.card(content)
+        fun toggle(unit: AtomUnit, segment: Int? = null) {
+            val panel = card.panel!!
+            panel.animated = false
+            panel.setSize(2600, 1400)
+            panel.zoomTo(1.0, java.awt.Point(0, 0))
+            paintOnce(panel)
+            val at = sentence(panel, unit, segment, checkbox = true)
+            val target = SwingUtilities.getDeepestComponentAt(panel, at.x.toInt(), at.y.toInt())
+            assertTrue(target is JCheckBox)
+            val point = SwingUtilities.convertPoint(panel, Point(at.x.toInt(), at.y.toInt()), target)
+            clickAt(target, Point2D.Double(point.x.toDouble(), point.y.toDouble()))
+        }
+
+        fun filter() = allDescendants(controls).filterIsInstance<JCheckBox>().single { it.name == "atoms-only-unviewed" }
+
+        try {
+            val original = card.panel
+            toggle(parse, 0)
+            assertSame(original, card.panel)
+            assertTrue(updates.isEmpty())
+            filter().doClick()
+            assertEquals(listOf(1), card.panel!!.wall(fileA.path)!!.blocks.first().items.map { it.segment })
+
+            toggle(parse)
+            assertEquals(listOf(close.id), card.panel!!.wall(fileA.path)!!.blocks.map { it.entry.unit.id })
+            assertTrue(updates.isEmpty())
+            toggle(close)
+            assertEquals(listOf(true), updates)
+            assertTrue(reviewed.isReviewed(fileA.path))
+            assertNull(card.panel!!.wall(fileA.path))
+            assertNotNull(card.panel!!.wall(fileB.path))
+
+            filter().doClick()
+            toggle(parse, 0)
+            assertTrue(reviewed.isReviewed(fileA.path))
+            // An explicit whole-file mark from another view replaces the partial Atoms state.
+            reviewed.set(listOf(fileA.path), true)
+            card.syncReviewed()
+            filter().doClick()
+            assertNull(card.panel!!.wall(fileA.path))
+            filter().doClick()
+
+            toggle(parse)
+            assertTrue(reviewed.isReviewed(fileA.path))
+            toggle(close)
+            assertEquals(listOf(true, false), updates)
+            assertFalse(reviewed.isReviewed(fileA.path))
+        } finally {
+            card.dispose()
+        }
+    }
 
     @Test
     fun `the wall groups files by the topic rail and shows a block per unit`() {
@@ -373,7 +515,7 @@ class AtomsPanelTest {
             }
         val topics = ReviewTopics(longFiles)
         val whole = AtomsCard(longFiles, null, topics, scope = null)
-        val card = AtomsCanvasCard(ReviewVocabulary.DIFF, null, { AtomsCanvasActions() }, {})
+        val card = AtomsCanvasCard(ReviewVocabulary.DIFF, null, { AtomsCanvasActions() }) {}
         try {
             card.card(whole)
             val firstPanel = card.panel!!

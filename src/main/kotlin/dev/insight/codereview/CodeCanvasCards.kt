@@ -18,6 +18,7 @@ import dev.insight.review.CanvasTabKey
 import dev.insight.review.FileSummaries
 import dev.insight.review.ReviewSummaryTree
 import dev.insight.review.ReviewVocabulary
+import dev.insight.review.ReviewedFiles
 import dev.insight.review.SummaryNode
 import dev.insight.review.WordScope
 import dev.insight.review.ui.AtomsCanvasActions
@@ -126,6 +127,8 @@ internal class CodeCanvasCards(
             if (value == null && deepTopicsView.isInitialized()) deepTopicsView.value.stop()
         }
     private var refresh: (CanvasTabKey) -> Unit = {}
+    private var reviewed: ReviewedFiles? = null
+    private var toggleReviewed: ((List<String>, Boolean) -> Unit)? = null
     var wall: CodeWallContent? = null
 
     /** What the Atoms page shows; null removes the page. */
@@ -136,7 +139,9 @@ internal class CodeCanvasCards(
 
     // One page for the tab session, so the document keeps its camera, page and pinned sentence across rebuilds.
     private val atomsView =
-        lazy { AtomsCanvasCard(ReviewVocabulary.CODE, project, { atomsActions }) { refresh(CanvasTabKey.Atoms) } }
+        lazy {
+            AtomsCanvasCard(ReviewVocabulary.CODE, project, { atomsActions }, reviewed, toggleReviewed) { refresh(CanvasTabKey.Atoms) }
+        }
     internal val atomsPage by atomsView
 
     /**
@@ -188,6 +193,18 @@ internal class CodeCanvasCards(
 
     override fun attach(refresh: (CanvasTabKey) -> Unit) {
         this.refresh = refresh
+    }
+
+    override fun attachReviewed(
+        reviewed: ReviewedFiles,
+        toggleReviewed: (List<String>, Boolean) -> Unit,
+    ) {
+        this.reviewed = reviewed
+        this.toggleReviewed = toggleReviewed
+    }
+
+    override fun syncReviewed() {
+        if (atomsView.isInitialized()) atomsPage.syncReviewed()
     }
 
     override fun update() {

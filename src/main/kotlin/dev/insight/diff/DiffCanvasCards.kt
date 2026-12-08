@@ -194,7 +194,9 @@ internal class DiffCanvasCards(
 
     // One page for the tab session, so the document keeps its camera, page and pinned sentence across rebuilds.
     private val atomsView =
-        lazy { AtomsCanvasCard(ReviewVocabulary.DIFF, project, { atomsActions }) { refresh(CanvasTabKey.Atoms) } }
+        lazy {
+            AtomsCanvasCard(ReviewVocabulary.DIFF, project, { atomsActions }, reviewed, toggleReviewed) { refresh(CanvasTabKey.Atoms) }
+        }
     internal val atomsPage by atomsView
 
     /**
@@ -241,6 +243,7 @@ internal class DiffCanvasCards(
 
     override fun syncReviewed() {
         if (wallView.isInitialized()) wall.syncReviewed()
+        if (atomsView.isInitialized()) atomsPage.syncReviewed()
     }
 
     override fun update() {
