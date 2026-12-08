@@ -149,7 +149,7 @@ class DiffService(
             before == null -> {
                 val text = currentText(after)
                 if (text == null) {
-                    FileDiff(after.file.path, null, FileDiff.Status.ADDED, 0, 0, emptyList())
+                    unreadableFileDiff(after.file.path, null, added = true)
                 } else {
                     addedFileDiff(after.file.path, lineCount(text))
                 }
@@ -160,20 +160,7 @@ class DiffService(
                 val oldPath = before.file.path.takeIf { it != after.file.path }
                 if (oldText == null || newText == null) {
                     // Binary or unreadable: listed without lines, so it never maps onto a symbol.
-                    FileDiff(
-                        after.file.path,
-                        oldPath,
-                        if (oldPath !=
-                            null
-                        ) {
-                            FileDiff.Status.RENAMED
-                        } else {
-                            FileDiff.Status.MODIFIED
-                        },
-                        0,
-                        0,
-                        emptyList(),
-                    )
+                    unreadableFileDiff(after.file.path, oldPath)
                 } else {
                     fileDiffOf(after.file.path, oldPath, lineChanges(oldText, newText), lineCount(newText), contextLines)
                 }
@@ -253,14 +240,7 @@ internal fun nodeLineRanges(
         val file = element.containingFile ?: continue
         val document = documents.getDocument(file) ?: continue
         val range = element.textRange ?: continue
-        val length = document.textLength
-        val start = range.startOffset.coerceIn(0, length)
-        val end = (range.endOffset - 1).coerceIn(start, maxOf(length, start))
-        if (length == 0) {
-            ranges[node.id] = path to 1..1
-            continue
-        }
-        ranges[node.id] = path to (document.getLineNumber(start) + 1)..(document.getLineNumber(minOf(end, length)) + 1)
+        ranges[node.id] = path to lineRangeOf(range.startOffset, range.endOffset, document.textLength, document::getLineNumber)
     }
     return ranges
 }

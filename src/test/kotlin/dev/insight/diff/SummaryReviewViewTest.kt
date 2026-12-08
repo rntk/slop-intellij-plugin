@@ -318,7 +318,9 @@ class SummaryReviewViewTest : BasePlatformTestCase() {
                         descendants(canvas).any {
                             it.name?.contains(identity) == true ||
                                 it.name == "summary-tree:topic-tree/topic:${identity.lowercase()}" ||
-                                (it as? dev.insight.review.ui.DocumentColumnsPanel)?.railKeys?.any { key -> key.endsWith(identity.lowercase()) } == true
+                                (it as? dev.insight.review.ui.DocumentColumnsPanel)?.railKeys?.any { key ->
+                                    key.endsWith(identity.lowercase())
+                                } == true
                         }
 
                     fun hasFile(path: String) =

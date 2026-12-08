@@ -1,0 +1,105 @@
+package dev.insight.apilog
+
+import dev.insight.core.ApiExchange
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.Instant
+
+class ApiLogExchangeViewTest {
+    private fun exchange(
+        requestBody: String = "{}",
+        status: Int? = 200,
+        durationMs: Long? = 12,
+        error: String? = null,
+        responseBody: String? = "{\"ok\":true}",
+    ) = ApiExchange(
+        id = 7,
+        api = "LLM",
+        startedAt = Instant.parse("2024-01-01T00:00:00Z"),
+        method = "POST",
+        url = "https://example.test/v1",
+        attempt = 0,
+        requestHeaders = mapOf("Accept" to "json"),
+        requestBody = requestBody,
+        durationMs = durationMs,
+        status = status,
+        responseHeaders = mapOf("X-Id" to "1"),
+        responseBody = responseBody,
+        error = error,
+    )
+
+    @Test fun `outcome distinguishes pending failed and ok`() {
+        assertEquals(ExchangeOutcome("…", ExchangeOutcomeStyle.PENDING), exchangeOutcome(exchange(durationMs = null, status = null)))
+        assertEquals(ExchangeOutcome("500", ExchangeOutcomeStyle.FAILED), exchangeOutcome(exchange(status = 500)))
+        assertEquals(ExchangeOutcome("ERR", ExchangeOutcomeStyle.FAILED), exchangeOutcome(exchange(status = null, error = "boom")))
+        assertEquals(ExchangeOutcome("200", ExchangeOutcomeStyle.OK), exchangeOutcome(exchange()))
+    }
+
+    @Test fun `durations and sizes switch units`() {
+        assertEquals("999 ms", formatDuration(999))
+        assertEquals("1.5 s", formatDuration(1500).replace(',', '.'))
+        assertEquals("1023 B", formatSize("x".repeat(1023)))
+        assertEquals("1.0 KB", formatSize("x".repeat(1024)).replace(',', '.'))
+    }
+
+    @Test fun `summary describes messages or questions and is empty otherwise`() {
+        val messages = """{"messages":[{"role":"user","content":"hi"},{"role":"assistant","content":"a\n  b"}]}"""
+        assertEquals("2 msgs · assistant: a b", exchangeSummary(exchange(messages)))
+        assertEquals("1 msgs", exchangeSummary(exchange("""{"messages":["x"]}""")))
+        assertEquals("questions: a, b", exchangeSummary(exchange("""{"questions":{"a":1,"b":2}}""")))
+        assertEquals("", exchangeSummary(exchange("""{"other":1}""")))
+        assertEquals("", exchangeSummary(exchange("not json")))
+        assertEquals("", exchangeSummary(exchange("[1]")))
+    }
+
+    @Test fun `summary is truncated to 120 characters`() {
+        val body = """{"messages":[{"role":"user","content":"${"x".repeat(300)}"}]}"""
+        val summary = exchangeSummary(exchange(body))
+        assertEquals(120, summary.length)
+        assertTrue(summary.endsWith("…"))
+    }
+
+    @Test fun `speed search text per part`() {
+        val e = exchange("""{"questions":{"q":1}}""")
+        assertEquals("#7 200 questions: q", speedSearchText(e, ApiLogPart.EXCHANGE))
+        assertEquals("Request POST", speedSearchText(e, ApiLogPart.REQUEST))
+        assertEquals("Response 200", speedSearchText(e, ApiLogPart.RESPONSE))
+        val failed = exchange(status = null, error = "boom")
+        assertEquals("#7 ERR ", speedSearchText(failed, ApiLogPart.EXCHANGE))
+        assertEquals("Response boom", speedSearchText(failed, ApiLogPart.RESPONSE))
+    }
+
+    @Test fun `response detail lists the parts that exist`() {
+        assertEquals("HTTP 200 · 11 B", responseDetail(exchange()))
+        assertEquals("boom", responseDetail(exchange(status = null, responseBody = null, error = "boom")))
+        assertEquals("", responseDetail(exchange(status = null, responseBody = null)))
+    }
+
+    @Test fun `request count label mentions failures only when present`() {
+        assertEquals("3 requests", requestCountLabel(3, 0))
+        assertEquals("3 requests, 2 failed", requestCountLabel(3, 2))
+    }
+
+    @Test fun `prepared request view has request json and transcript`() {
+        val prepared = prepareExchangeView(exchange("""{"a":1}"""), ApiLogPart.REQUEST)
+        assertEquals("POST", prepared.structured.asJsonObject["method"].asString)
+        assertTrue(prepared.rawText.startsWith("POST https://example.test/v1\nAccept: json\n\n"))
+        assertTrue(prepared.rawText.contains("\"a\": 1"))
+    }
+
+    @Test fun `prepared response view includes status headers and error`() {
+        val prepared = prepareExchangeView(exchange(status = 500, error = "bad"), ApiLogPart.RESPONSE)
+        assertEquals("bad", prepared.structured.asJsonObject["error"].asString)
+        assertTrue(prepared.structured.asJsonObject.has("response"))
+        assertTrue(prepared.rawText.startsWith("HTTP 500\nX-Id: 1\nError: bad\n\n"))
+    }
+
+    @Test fun `prepared exchange view covers both sides`() {
+        val e = exchange()
+        val prepared = prepareExchangeView(e, ApiLogPart.EXCHANGE)
+        assertTrue(prepared.structured.asJsonObject.has("request"))
+        assertTrue(prepared.rawText.contains("REQUEST POST https://example.test/v1"))
+        assertEquals("Request", ApiLogPart.REQUEST.title)
+    }
+}

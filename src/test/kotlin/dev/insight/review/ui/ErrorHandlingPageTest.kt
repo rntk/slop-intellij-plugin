@@ -808,7 +808,10 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
         panel.zoomTo(1.0)
         val key = panel.railKeys.first { it.startsWith("0:") }
         val card = panel.railCardBounds(key)!!
-        while (panel.toDocument(Point(0, 0)).y < card.y + minOf(100, card.height / 4)) panel.navigate(dev.insight.codereview.DeepTopicsKey.DOWN)
+        val stickyThreshold = card.y + minOf(100, card.height / 4)
+        while (panel.toDocument(Point(0, 0)).y < stickyThreshold) {
+            panel.navigate(dev.insight.codereview.DeepTopicsKey.DOWN)
+        }
         val shown = panel.railCardOnScreen(key)!!
         assertTrue(shown.y < 0)
         assertTrue(shown.maxY > 0)

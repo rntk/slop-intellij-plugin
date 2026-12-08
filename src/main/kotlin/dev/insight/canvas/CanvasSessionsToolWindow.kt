@@ -194,14 +194,9 @@ internal class CanvasSessionsPanel(
         val filtered = filterCanvasSessions(entries, search.text)
         listModel.clear()
         filtered.forEach(listModel::addElement)
-        val index = filtered.indexOfFirst { it.id == selected }
-        if (index >= 0) {
-            list.selectedIndex = index
-        } else if (filtered.isNotEmpty()) {
-            list.selectedIndex = 0
-        }
-        list.emptyText.text = if (entries.isEmpty()) "No saved canvas sessions" else "No matching file names"
-        status.text = "${filtered.size} of ${entries.size} sessions"
+        selectionIndexAfterFilter(filtered.map { it.id }, selected).let { if (it >= 0) list.selectedIndex = it }
+        list.emptyText.text = sessionsEmptyText(entries.isNotEmpty())
+        status.text = sessionsStatusText(filtered.size, entries.size)
     }
 
     private fun deleteSelected() {
@@ -250,7 +245,7 @@ internal class CanvasSessionsPanel(
                 status.text =
                     when {
                         source == null || source.isDirectory != session.directoryInitialized ->
-                            "Session source is no longer available: ${session.rootPath}"
+                            sessionSourceUnavailableText(session.rootPath)
                         !showSavedCanvasSession(project, source, session) -> "This session could not be opened."
                         else -> "Opened ${session.title}"
                     }

@@ -1,8 +1,5 @@
 package dev.insight.apilog
 
-import com.google.gson.JsonElement
-import com.google.gson.JsonObject
-import com.google.gson.JsonParser
 import com.intellij.ide.actions.RevealFileAction
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
@@ -183,11 +180,7 @@ class ApiLogPanel(
             emptyText.text = "Loading…"
             TreeSpeedSearch.installOn(this, true) { path ->
                 val row = (path.lastPathComponent as? DefaultMutableTreeNode)?.userObject as? Row ?: return@installOn ""
-                when (row.part) {
-                    ApiLogPart.EXCHANGE -> "#${row.exchange.id} ${row.exchange.status ?: "ERR"} ${summary(row.exchange)}"
-                    ApiLogPart.REQUEST -> "Request ${row.exchange.method}"
-                    ApiLogPart.RESPONSE -> "Response ${row.exchange.status ?: row.exchange.error.orEmpty()}"
-                }
+                speedSearchText(row.exchange, row.part)
             }
         }
     private val detailTitle = JBLabel()
@@ -344,7 +337,7 @@ class ApiLogPanel(
         }
         val failed = entries.count { it.failed }
         refreshing = false
-        count.text = "${entries.size} requests" + if (failed > 0) ", $failed failed" else ""
+        count.text = requestCountLabel(entries.size, failed)
         showSelection()
     }
 
@@ -480,20 +473,15 @@ class ApiLogPanel(
                 ApiLogPart.EXCHANGE -> {
                     append("#${exchange.id} ", SimpleTextAttributes.GRAYED_ATTRIBUTES)
                     append(TIME.format(exchange.startedAt) + "  ")
-                    val (outcome, attributes) =
-                        when {
-                            exchange.pending -> "…" to SimpleTextAttributes.GRAYED_ITALIC_ATTRIBUTES
-                            exchange.failed -> (exchange.status?.toString() ?: "ERR") to SimpleTextAttributes.ERROR_ATTRIBUTES
-                            else -> exchange.status.toString() to SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES
-                        }
+                    val (outcome, attributes) = exchangeOutcome(exchange).let { it.text to attributesFor(it.style) }
                     append(outcome, attributes)
                     exchange.durationMs?.let { append("  ${formatDuration(it)}", SimpleTextAttributes.GRAYED_ATTRIBUTES) }
                     if (exchange.attempt > 0) append("  retry ${exchange.attempt}", SimpleTextAttributes.GRAYED_ATTRIBUTES)
-                    summary(exchange).takeIf { it.isNotEmpty() }?.let { append("  $it") }
+                    exchangeSummary(exchange).takeIf { it.isNotEmpty() }?.let { append("  $it") }
                 }
                 ApiLogPart.REQUEST -> {
                     append("Request  ")
-                    append("${exchange.method} ${size(exchange.requestBody)}", SimpleTextAttributes.GRAYED_ATTRIBUTES)
+                    append("${exchange.method} ${formatSize(exchange.requestBody)}", SimpleTextAttributes.GRAYED_ATTRIBUTES)
                 }
                 ApiLogPart.RESPONSE -> {
                     append(
@@ -501,8 +489,7 @@ class ApiLogPanel(
                         if (exchange.failed) SimpleTextAttributes.ERROR_ATTRIBUTES else SimpleTextAttributes.REGULAR_ATTRIBUTES,
                     )
                     append(
-                        listOfNotNull(exchange.status?.let { "HTTP $it" }, exchange.responseBody?.let(::size), exchange.error)
-                            .joinToString(" · "),
+                        responseDetail(exchange),
                         SimpleTextAttributes.GRAYED_ATTRIBUTES,
                     )
                 }
@@ -512,81 +499,14 @@ class ApiLogPanel(
     }
 
     private companion object {
+        fun attributesFor(style: ExchangeOutcomeStyle) =
+            when (style) {
+                ExchangeOutcomeStyle.PENDING -> SimpleTextAttributes.GRAYED_ITALIC_ATTRIBUTES
+                ExchangeOutcomeStyle.FAILED -> SimpleTextAttributes.ERROR_ATTRIBUTES
+                ExchangeOutcomeStyle.OK -> SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES
+            }
+
         val LOG = logger<ApiLogPanel>()
         val TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault())
-
-        fun formatDuration(ms: Long) = if (ms < 1000) "$ms ms" else "%.1f s".format(ms / 1000.0)
-
-        fun size(body: String) = body.length.let { if (it < 1024) "$it B" else "%.1f KB".format(it / 1024.0) }
-
-        /** A one-line hint of what was asked, so related requests are easy to spot in a long list. */
-        fun summary(exchange: ApiExchange): String {
-            val request = runCatching { JsonParser.parseString(exchange.requestBody).asJsonObject }.getOrNull() ?: return ""
-            val messages = request.getAsJsonArray("messages")
-            val questions = request.getAsJsonObject("questions")
-            val text =
-                when {
-                    messages != null -> {
-                        val last = messages.lastOrNull { it.isJsonObject }?.asJsonObject
-                        "${messages.size()} msgs" + (last?.let { " · ${it.string("role")}: ${it.string("content")}" } ?: "")
-                    }
-                    questions != null -> "questions: ${questions.keySet().joinToString(", ")}"
-                    else -> ""
-                }
-            return text.replace(Regex("\\s+"), " ").let { if (it.length > 120) it.take(119) + "…" else it }
-        }
-
-        fun JsonObject.string(name: String) = get(name)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
     }
-}
-
-internal enum class ApiLogPart(
-    val title: String,
-) {
-    EXCHANGE("Request and response"),
-    REQUEST("Request"),
-    RESPONSE("Response"),
-}
-
-internal data class PreparedExchangeView(
-    val structured: JsonElement,
-    val rawText: String,
-)
-
-/** Builds both the structured JSON subtree and pretty-printed raw text for a selected log node off the EDT. */
-internal fun prepareExchangeView(
-    exchange: ApiExchange,
-    part: ApiLogPart,
-): PreparedExchangeView {
-    val json = ApiTrafficLog.toJson(exchange)
-    val structured: JsonElement =
-        when (part) {
-            ApiLogPart.EXCHANGE -> json
-            ApiLogPart.REQUEST -> json.getAsJsonObject("request")
-            ApiLogPart.RESPONSE ->
-                JsonObject().apply {
-                    json.get("response")?.let { add("response", it) }
-                    exchange.error?.let { addProperty("error", it) }
-                }
-        }
-    val rawText =
-        when (part) {
-            ApiLogPart.EXCHANGE -> ApiTrafficLog.toText(exchange)
-            ApiLogPart.REQUEST ->
-                buildString {
-                    appendLine("${exchange.method} ${exchange.url}")
-                    exchange.requestHeaders.forEach { (name, value) -> appendLine("$name: $value") }
-                    appendLine()
-                    append(ApiTrafficLog.pretty(exchange.requestBody))
-                }
-            ApiLogPart.RESPONSE ->
-                buildString {
-                    exchange.status?.let { appendLine("HTTP $it") }
-                    exchange.responseHeaders.forEach { (name, value) -> appendLine("$name: $value") }
-                    exchange.error?.let { appendLine("Error: $it") }
-                    appendLine()
-                    append(ApiTrafficLog.pretty(exchange.responseBody))
-                }
-        }
-    return PreparedExchangeView(structured, rawText)
 }

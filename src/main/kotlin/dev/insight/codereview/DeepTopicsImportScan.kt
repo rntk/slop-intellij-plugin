@@ -119,7 +119,7 @@ private fun outlineName(target: PsiElement): String {
 }
 
 /** 1-based line numbers of offsets in [text]. */
-private class LineStarts(
+internal class LineStarts(
     text: String,
 ) {
     private val starts =

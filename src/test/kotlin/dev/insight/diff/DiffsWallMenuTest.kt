@@ -42,8 +42,10 @@ class DiffsWallMenuTest : BasePlatformTestCase() {
         descendants(canvas)
             .filterIsInstance<JComponent>()
             .mapNotNull { it.componentPopupMenu }
-            .plus(dev.insight.review.ui.documentEntryMenus(canvas))
-            .distinct()
+            .plus(
+                dev.insight.review.ui
+                    .documentEntryMenus(canvas),
+            ).distinct()
             .flatMap(::wallItems)
 
     private fun wallItems(popup: JPopupMenu) = popup.components.filterIsInstance<JMenuItem>().filter { it.text == label }
@@ -127,16 +129,18 @@ class DiffsWallMenuTest : BasePlatformTestCase() {
             try {
                 // The tree names its entries by their reading identity: "topic:storage > wallet".
                 fun menu(name: String): JPopupMenu =
-                    if (mode == ChangeTopicsMode.DOCUMENT) dev.insight.review.ui.documentEntryMenu(canvas, name.removePrefix("topic:"))!! else (
-                        descendants(canvas).first {
-                            it.name ==
-                                if (mode == ChangeTopicsMode.TREE) {
-                                    "summary-tree:topic-tree/topic:" + name.substringAfter(':').substringAfter(':')
-                                } else {
-                                    name
-                                }
-                        } as JComponent
-                    ).componentPopupMenu
+                    if (mode == ChangeTopicsMode.DOCUMENT) {
+                        dev.insight.review.ui
+                            .documentEntryMenu(canvas, name.removePrefix("topic:"))!!
+                    } else {
+                        val entryName =
+                            if (mode == ChangeTopicsMode.TREE) {
+                                "summary-tree:topic-tree/topic:" + name.substringAfter(':').substringAfter(':')
+                            } else {
+                                name
+                            }
+                        (descendants(canvas).first { it.name == entryName } as JComponent).componentPopupMenu
+                    }
                 wallItems(menu("topic:0:storage")).single().doClick()
                 wallItems(menu("topic:1:storage > wallet")).single().doClick()
                 wallItems(menu("topic:0:ui")).single().doClick()

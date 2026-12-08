@@ -2,6 +2,7 @@ package dev.insight.callgraph
 
 import com.intellij.psi.PsiElement
 import com.intellij.psi.SmartPsiElementPointer
+import dev.insight.graph.CallGraphEdge
 import dev.insight.graph.CallGraphNode
 import dev.insight.graph.CallOccurrence
 import dev.insight.graph.CallOperation
@@ -223,3 +224,63 @@ internal fun collectIdentifiers(
 ) {
     IDENTIFIER.findAll(text).forEach { into += it.value }
 }
+
+/** References are redundant where the same pair is also called: the call edge says more. */
+internal fun withoutShadowedReferences(edges: Collection<CallGraphEdge>): Set<CallGraphEdge> {
+    val calls = edges.filter { it.kind == RelationKind.CALL }.mapTo(hashSetOf()) { it.caller to it.callee }
+    return edges.filterTo(linkedSetOf()) { it.kind != RelationKind.REFERENCE || (it.caller to it.callee) !in calls }
+}
+
+/**
+ * The edges of [cached] that can be recreated now: [idOf] gives the current id of a key (null when it is gone),
+ * [unresolvedIds] the ids of the replayed unresolved nodes and [filesIn] the graph files directly inside a directory.
+ */
+internal fun replayedEdges(
+    cached: CachedFileResolution,
+    idOf: (NodeKey) -> Int?,
+    unresolvedIds: List<Int>,
+    filesIn: (String) -> List<Int>,
+): List<CallGraphEdge> {
+    val result = mutableListOf<CallGraphEdge>()
+    for (e in cached.edges) {
+        val fromId = idOf(e.from) ?: continue
+        val toId = idOf(e.to) ?: continue
+        result += CallGraphEdge(fromId, toId, e.kind)
+    }
+    for (e in cached.unresolvedEdges) {
+        val fromId = idOf(e.from) ?: continue
+        val toId = unresolvedIds.getOrNull(e.unresolvedIndex) ?: continue
+        result += CallGraphEdge(fromId, toId, e.kind)
+    }
+    for (e in cached.directoryEdges) {
+        val fromId = idOf(e.from) ?: continue
+        filesIn(e.directoryPath).forEach { result += CallGraphEdge(fromId, it, e.kind) }
+    }
+    return result
+}
+
+/** A call through a callable value (parameter, property, variable) continues at that binding; only when nothing was resolved. */
+internal fun heldBindings(
+    targets: List<Int>,
+    bindings: List<Int>,
+    isFile: (Int) -> Boolean,
+): List<Int> = if (targets.isEmpty()) bindings.filter { !isFile(it) } else emptyList()
+
+/** Why a call stays unresolved although the IDE returned [candidateCount] candidates; null when it resolved or had none. */
+internal fun unresolvedReason(
+    resolvedTargets: List<Int>,
+    candidateCount: Int,
+): String? =
+    if (resolvedTargets.isEmpty() && candidateCount > 0) {
+        "Implementation unknown: the IDE returned candidates without navigable source declarations."
+    } else {
+        null
+    }
+
+/** Invocations are calls; any other use of a symbol is a reference. */
+internal fun relationOf(operation: CallOperation): RelationKind =
+    if (operation == CallOperation.INVOKE) {
+        RelationKind.CALL
+    } else {
+        RelationKind.REFERENCE
+    }

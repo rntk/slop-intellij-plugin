@@ -1870,7 +1870,7 @@ internal class CanvasSessionPanel(
         e.consume()
         if (e.isControlDown || e.isMetaDown) {
             stopGlides()
-            wheelZoom = ((wheelZoom ?: zoom) * WHEEL_ZOOM_STEP.pow(-e.preciseWheelRotation)).coerceIn(MIN_ZOOM, MAX_ZOOM)
+            wheelZoom = wheelZoomTarget(wheelZoom ?: zoom, e.preciseWheelRotation)
             wheelAnchor = SwingUtilities.convertPoint(e.component, e.point, scroll.viewport)
             if (!zoomFrame.isRunning) zoomFrame.start()
             return
@@ -1888,14 +1888,9 @@ internal class CanvasSessionPanel(
         val at = scroll.viewport.viewPosition
         val extent = scroll.viewport.extentSize
         val size = content.preferredSize
-        val atEdge =
-            if (horizontal) {
-                (rotation < 0 && at.x <= 0) || (rotation > 0 && at.x + extent.width >= size.width)
-            } else {
-                (rotation < 0 && at.y <= 0) || (rotation > 0 && at.y + extent.height >= size.height)
-            }
+        val atEdge = wheelPushesPastEdge(horizontal, rotation, at.x, at.y, extent.width, extent.height, size.width, size.height)
         if (atEdge && rotation != 0.0) {
-            val delta = (rotation * e.scrollAmount.coerceAtLeast(1) * zoomScaled(24, zoom)).roundToInt()
+            val delta = wheelEdgeDelta(rotation, e.scrollAmount, zoomScaled(24, zoom))
             if (horizontal) scrollTo(at.x.toLong() + delta, at.y) else scrollTo(at.x, at.y.toLong() + delta)
             return
         }
@@ -1930,7 +1925,7 @@ internal class CanvasSessionPanel(
         content.resetMotion()
         content.scaleOrigin(ratio)
         zoom = next
-        zoomLevel.text = "${(zoom * 100).roundToInt()}%"
+        zoomLevel.text = canvasZoomLabel(zoom)
         applyZoom(content)
         content.revalidate()
         scroll.validate()
@@ -1944,9 +1939,7 @@ internal class CanvasSessionPanel(
     /** Glides the zoom by [factor] from where an ongoing zoom glide is heading, snapping to 100% when a step crosses it. */
     private fun zoomStep(factor: Double) {
         val base = if (zoomFrames.isRunning) zoomTarget else zoom
-        val next = (base * factor).coerceIn(MIN_ZOOM, MAX_ZOOM)
-        val snapped = if (base != 1.0 && minOf(base, next) < 1.0 && maxOf(base, next) > 1.0) 1.0 else next
-        glideZoom(snapped)
+        glideZoom(zoomStepTarget(base, factor))
     }
 
     /** Eases the zoom to [requested] around the middle of the view, as [glideTo] does for scrolling; at once off screen. */
@@ -1997,22 +1990,14 @@ internal class CanvasSessionPanel(
         var wantedY = y.toLong()
         if (wantedX < 0 || wantedY < 0) {
             // Grow in generous steps, so a steady pan does not relayout on every frame.
-            fun growth(
-                wanted: Long,
-                extent: Int,
-            ) = if (wanted >= 0) {
-                0L
-            } else {
-                (-wanted + maxOf(extent, JBUI.scale(CANVAS_MARGIN))).coerceAtMost((Int.MAX_VALUE / 4).toLong())
-            }
-            val dx = growth(wantedX, viewport.width)
-            val dy = growth(wantedY, viewport.height)
+            val dx = canvasGrowth(wantedX, viewport.width, JBUI.scale(CANVAS_MARGIN))
+            val dy = canvasGrowth(wantedY, viewport.height, JBUI.scale(CANVAS_MARGIN))
             content.growOrigin(dx.toInt(), dy.toInt())
             wantedX += dx
             wantedY += dy
         }
-        val left = wantedX.coerceIn(0L, (Int.MAX_VALUE - viewport.width).toLong())
-        val top = wantedY.coerceIn(0L, (Int.MAX_VALUE - viewport.height).toLong())
+        val left = clampCanvasScroll(wantedX, viewport.width)
+        val top = clampCanvasScroll(wantedY, viewport.height)
         content.reserve(left + viewport.width, top + viewport.height)
         viewport.viewSize = content.preferredSize
         viewport.viewPosition = Point(left.toInt(), top.toInt())
@@ -2206,9 +2191,7 @@ internal class CanvasSessionPanel(
         // The trail sits left of the controls; too narrow for both on one row, it drops below them.
         val trailScroll = trailBar.getComponent(0) as JScrollPane
         val trailPreferred = breadcrumbs.preferredSize.width + JBUI.scale(16)
-        val roomForTrail = view.width - size.width - 3 * gap
-        val sameRow = roomForTrail >= JBUI.scale(MIN_TRAIL_WIDTH)
-        val trailWidth = minOf(trailPreferred, maxOf(if (sameRow) roomForTrail else view.width - 2 * gap, 0))
+        val (sameRow, trailWidth) = canvasTrailLayout(view.width, size.width, trailPreferred, gap, JBUI.scale(MIN_TRAIL_WIDTH))
         val trailHeight =
             breadcrumbs.preferredSize.height + JBUI.scale(8) +
                 if (trailPreferred > trailWidth) trailScroll.horizontalScrollBar.preferredSize.height else 0
@@ -2519,10 +2502,9 @@ internal class CanvasSessionPanel(
         val ARROW_ACTIVE = JBColor(Color(76, 112, 220), Color(110, 150, 240))
         const val CONTEXT_MENU_PLACE = "InsightCanvasSourceContext"
         const val SESSIONS_MENU_PLACE = "InsightCanvasSessions"
-        const val MIN_ZOOM = 0.05
-        const val MAX_ZOOM = 3.0
+        const val MIN_ZOOM = CANVAS_MIN_ZOOM
+        const val MAX_ZOOM = CANVAS_MAX_ZOOM
         const val ZOOM_STEP = 1.2
-        const val WHEEL_ZOOM_STEP = 1.15
         const val DRAG_THRESHOLD = 3
         const val CANVAS_MARGIN = 512
         const val FLOATING_GAP = 6

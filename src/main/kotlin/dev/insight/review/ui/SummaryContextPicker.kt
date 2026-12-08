@@ -31,7 +31,6 @@ import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
 import dev.insight.review.TreeRailCard
 import dev.insight.review.errors.ErrorHandlingRange
-import dev.insight.review.errors.ErrorHandlingSide
 import dev.insight.review.errors.ErrorSiteSource
 import dev.insight.review.errors.errorSourceText
 import javax.swing.JComponent
@@ -498,13 +497,7 @@ private fun singleFilePickerScopes(
                                     file.absolutePath,
                                     lines,
                                     SourceSide.CURRENT,
-                                    capContext(
-                                        text
-                                            .lineSequence()
-                                            .drop(lines.first - 1)
-                                            .take(lines.last - lines.first + 1)
-                                            .joinToString("\n"),
-                                    ),
+                                    capContext(lineExcerpt(text, lines)),
                                 ),
                             ) +
                                 source.candidates
@@ -520,20 +513,9 @@ internal fun errorOccurrencePickerScopes(
     data: ContextData,
 ): List<CodeContext> {
     val lines = occurrence.startLine..occurrence.endLine
-    val side =
-        when {
-            file !is PatchSource -> SourceSide.CURRENT
-            occurrence.side == ErrorHandlingSide.BEFORE || file.after == null -> SourceSide.BEFORE
-            else -> SourceSide.AFTER
-        }
+    val side = errorOccurrenceSourceSide(file is PatchSource, occurrence.side, hasAfter = (file as? PatchSource)?.after != null)
     val text = errorSourceText(file, occurrence.side)
-    val excerpt =
-        text
-            ?.lineSequence()
-            ?.drop(lines.first - 1)
-            ?.take(lines.last - lines.first + 1)
-            ?.joinToString("\n")
-            ?: occurrence.summary
+    val excerpt = text?.let { lineExcerpt(it, lines) } ?: occurrence.summary
     val scope =
         CodeContext(
             ContextScopeKind.SELECTION,

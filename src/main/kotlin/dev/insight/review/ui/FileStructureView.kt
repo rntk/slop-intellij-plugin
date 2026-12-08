@@ -17,8 +17,6 @@ import dev.insight.ui.pixelBorder
 import java.awt.BorderLayout
 import java.awt.Dimension
 import java.awt.Font
-import javax.swing.Box
-import javax.swing.BoxLayout
 import javax.swing.Icon
 import javax.swing.JComponent
 import javax.swing.JLabel
@@ -171,7 +169,7 @@ internal class FileStructurePanel(
         layoutDocument(sources, margins, topicItems, depth, missingSummary = "")
     }
 
-    override fun countLabel(count: Int) = if (count == 1) "1 block" else "$count blocks"
+    override fun countLabel(count: Int) = pluralCount(count, "block")
 
     override fun headerTitle(file: ReviewSource): String {
         val block = (file as BlockSource).block

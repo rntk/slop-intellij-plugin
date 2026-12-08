@@ -180,11 +180,7 @@ internal class CanvasReadingView(
         )
     }
 
-    private fun selectedLines(): List<CanvasLine> {
-        val value = data ?: return emptyList()
-        val topic = value.topics.getOrNull(selectedTopic) ?: return emptyList()
-        return topic.ranges.flatMap { range -> (range.start..range.end).mapNotNull { value.document.lines.getOrNull(it) } }
-    }
+    private fun selectedLines(): List<CanvasLine> = selectedTopicLines(data, selectedTopic)
 
     private fun sourceAt(point: Point): CanvasLine? {
         val value = data ?: return null
@@ -212,7 +208,7 @@ internal class CanvasReadingView(
         font = UIManager.getFont("Label.font") ?: Font(Font.SANS_SERIF, Font.PLAIN, JBUI.scale(12))
         val code = codeFont()
         lineHeight = getFontMetrics(code).height + JBUI.scale(3)
-        val levels = value?.topics?.maxOfOrNull { it.path.split('>').size }?.coerceAtMost(depth) ?: 1
+        val levels = shownLevels(value?.topics.orEmpty().map { it.path }, depth)
         centerX = JBUI.scale(16) + levels * JBUI.scale(180)
         centerWidth =
             if (summaryMode) {
@@ -246,34 +242,17 @@ internal class CanvasReadingView(
                     JBUI.scale(12)
             }
         }
-        val groups = linkedMapOf<String, MutableList<Int>>()
-        value?.topics?.forEachIndexed { index, topic ->
-            val parts = topic.path.split('>')
-            for (level in 1..minOf(levels, parts.size)) groups.getOrPut(parts.take(level).joinToString(">")) { mutableListOf() }.add(index)
-        }
-        groups.forEach { (path, indices) ->
+        topicGroups(value?.topics.orEmpty().map { it.path }, levels).forEach { (path, indices) ->
             val level = path.split('>').size
             val spans =
-                indices
-                    .flatMap { index ->
-                        if (summaryMode) {
-                            listOf(Triple(topicY[index], topicY.getOrNull(index + 1) ?: y, index))
-                        } else {
-                            value!!.topics[index].ranges.map { Triple(unitY[it.start], unitY[it.end] + lineHeight, index) }
-                        }
-                    }.sortedBy { it.first }
-            val merged = mutableListOf<Triple<Int, Int, Int>>()
-            spans.forEach { span ->
-                val last = merged.lastOrNull()
-                if (last != null &&
-                    span.first <= last.second
-                ) {
-                    merged[merged.lastIndex] = Triple(last.first, maxOf(last.second, span.second), last.third)
-                } else {
-                    merged += span
+                indices.flatMap { index ->
+                    if (summaryMode) {
+                        listOf(TopicSpan(topicY[index], topicY.getOrNull(index + 1) ?: y, index))
+                    } else {
+                        value!!.topics[index].ranges.map { TopicSpan(unitY[it.start], unitY[it.end] + lineHeight, index) }
+                    }
                 }
-            }
-            merged.forEach { (top, bottom, index) ->
+            mergeSpans(spans).forEach { (top, bottom, index) ->
                 cards +=
                     Card(
                         Rectangle(
@@ -306,19 +285,7 @@ internal class CanvasReadingView(
         width: Int,
     ): List<String> {
         val fm = getFontMetrics(font)
-        return text.lines().flatMap { paragraph ->
-            val result = mutableListOf<String>()
-            var line = ""
-            paragraph.split(' ').forEach { word ->
-                if (line.isNotEmpty() && fm.stringWidth("$line $word") > width) {
-                    result += line
-                    line = word
-                } else {
-                    line = if (line.isEmpty()) word else "$line $word"
-                }
-            }
-            result + line
-        }
+        return wrapText(text, width) { fm.stringWidth(it) }
     }
 
     override fun paintComponent(graphics: Graphics) {

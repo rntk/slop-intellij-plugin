@@ -170,11 +170,12 @@ private class DiffFlowChartEditor(
             if (node == null) {
                 hint()
             } else {
-                listOfNotNull(
-                    "${node.kind.name.lowercase()} ${node.name}",
-                    node.location.ifEmpty { null },
+                flowNodeLine(
+                    node.kind.name,
+                    node.name,
+                    node.location,
                     chart.changes[node.id]?.label ?: InsightBundle.message("diff.flowchart.selection.unchanged"),
-                ).joinToString(" · ")
+                )
             }
         updateControls()
     }
@@ -250,9 +251,9 @@ private class DiffFlowChartEditor(
     /** Whether the charted files still have the source this chart was read from. */
     private suspend fun sourceUnchanged(): Boolean =
         readAction {
-            file.stamps.all { (path, stamp) ->
-                val virtual = LocalFileSystem.getInstance().findFileByPath(path) ?: return@all false
-                FileDocumentManager.getInstance().getDocument(virtual)?.modificationStamp == stamp
+            stampsUnchanged(file.stamps) { path ->
+                val virtual = LocalFileSystem.getInstance().findFileByPath(path)
+                virtual?.let { FileDocumentManager.getInstance().getDocument(it)?.modificationStamp }
             }
         }
 

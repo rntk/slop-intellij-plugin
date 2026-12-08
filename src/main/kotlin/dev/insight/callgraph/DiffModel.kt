@@ -120,6 +120,24 @@ fun addedFileDiff(
     newLineCount: Int,
 ) = FileDiff(normalizePath(path), null, FileDiff.Status.ADDED, newLineCount, 0, listOf(1..newLineCount.coerceAtLeast(1)))
 
+/** A binary or unreadable file: listed without lines, so it never maps onto a symbol. */
+fun unreadableFileDiff(
+    path: String,
+    oldPath: String?,
+    added: Boolean = false,
+) = FileDiff(
+    path,
+    oldPath.takeUnless { added },
+    when {
+        added -> FileDiff.Status.ADDED
+        oldPath != null -> FileDiff.Status.RENAMED
+        else -> FileDiff.Status.MODIFIED
+    },
+    0,
+    0,
+    emptyList(),
+)
+
 /** A removed file is listed but has no new-side lines, so it never maps onto a node. */
 fun deletedFileDiff(
     path: String,
@@ -275,4 +293,20 @@ fun decorateDiff(
             }
     }
     return base.copy(nodes = nodes, legend = base.legend + LegendEntry("Δ changed vs ${diff.base}", CHANGED_COLOR))
+}
+
+/**
+ * The 1-based inclusive lines of the text range [startOffset] until [endOffset] in a document of [length] characters,
+ * where [lineOf] gives the 0-based line of an offset. Offsets are clamped; an empty document is line 1.
+ */
+fun lineRangeOf(
+    startOffset: Int,
+    endOffset: Int,
+    length: Int,
+    lineOf: (Int) -> Int,
+): IntRange {
+    if (length == 0) return 1..1
+    val start = startOffset.coerceIn(0, length)
+    val end = (endOffset - 1).coerceIn(start, maxOf(length, start))
+    return (lineOf(start) + 1)..(lineOf(minOf(end, length)) + 1)
 }

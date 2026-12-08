@@ -27,7 +27,6 @@ import dev.insight.entrypoints.EntryPointService
 import dev.insight.graph.CallGraphResult
 import dev.insight.graph.GraphDecorations
 import dev.insight.graph.NodeDecoration
-import dev.insight.graph.RelationKind
 import dev.insight.graph.Section
 import dev.insight.ui.CollapsibleControls
 import dev.insight.ui.PanelCommand
@@ -86,7 +85,7 @@ internal class ApplicationFlowsPanel(
     /** Set while the application graph is rebuilding; mirrors the graph panel's build job via [APPLICATION_GRAPH_TOPIC]. */
     private var rebuilding = false
     private var manualEntry: EntryPoint? = null
-    private val sourceLabel = JLabel("Source: discovered entrypoints")
+    private val sourceLabel = JLabel(DISCOVERED_SOURCE_LABEL)
     private val chooseEntryButton =
         JButton("Choose entrypoint…").apply {
             toolTipText = "Search project functions by name or path and choose where flow splitting starts"
@@ -98,9 +97,9 @@ internal class ApplicationFlowsPanel(
 
     private fun setManualEntry(entry: EntryPoint?) {
         manualEntry = entry
-        sourceLabel.text = entry?.let { "Source: ${it.title} · ${it.path}:${it.line}" } ?: "Source: discovered entrypoints"
+        sourceLabel.text = sourceLabelText(entry)
         sourceLabel.toolTipText = sourceLabel.text
-        controlsSection.hint = entry?.let { "Source: ${it.title}" }.orEmpty()
+        controlsSection.hint = sourceHintText(entry)
         discoveredButton.isEnabled = entry != null
         updateStatus()
     }
@@ -108,7 +107,7 @@ internal class ApplicationFlowsPanel(
     private class ManualChoice(
         val entry: EntryPoint,
     ) {
-        override fun toString() = "${entry.title} · ${entry.path}:${entry.line}"
+        override fun toString() = entryPointLabel(entry)
     }
 
     private fun chooseEntryPoint() {
@@ -192,7 +191,7 @@ internal class ApplicationFlowsPanel(
         val entry: EntryPoint?,
         val flows: Int,
     ) {
-        override fun toString() = (entry?.title ?: "All entrypoints") + " ($flows ${if (flows == 1) "flow" else "flows"})"
+        override fun toString() = entryChoiceLabel(entry, flows)
     }
 
     init {
@@ -380,18 +379,7 @@ internal class ApplicationFlowsPanel(
         selection.text = HINT
         val current = split
         if (current == null || current.result.flows.isEmpty() && current.result.unmatched.isEmpty()) {
-            list.add(
-                note(
-                    if (current ==
-                        null
-                    ) {
-                        "Choose an entrypoint here or find entrypoints in the Entry Points tab, then click Split flows. " +
-                            "Each entrypoint is split into logical flows, and every flow gets its own small graph."
-                    } else {
-                        "No flows were found for the current entrypoints."
-                    },
-                ),
-            )
+            list.add(note(emptyFlowsNote(hasSplit = current != null)))
         } else {
             val only = (entryChoice.selectedItem as? EntryChoice)?.entry
             val starts = current.result.flows.mapTo(hashSetOf()) { it.root }
@@ -402,12 +390,7 @@ internal class ApplicationFlowsPanel(
                 list.add(Box.createVerticalStrut(JBUI.scale(16)))
             }
             if (only == null && current.result.unmatched.isNotEmpty()) {
-                list.add(
-                    note(
-                        "Not found in the graph, so not split: " +
-                            current.result.unmatched.joinToString("; ") { "${it.title} (${it.path}:${it.line})" },
-                    ),
-                )
+                list.add(note(unmatchedNote(current.result.unmatched)))
             }
         }
         list.add(Box.createVerticalGlue())
@@ -424,13 +407,7 @@ internal class ApplicationFlowsPanel(
         border = JBUI.Borders.empty(4, 0)
         add(JLabel("▶ ${entry.title}").apply { font = font.deriveFont(Font.BOLD, font.size2D + 2f) }, BorderLayout.NORTH)
         add(
-            wrapped(
-                "${entry.kind} · ${entry.path}:${entry.line} · $flows ${if (flows == 1) "flow" else "flows"}" +
-                    entry.description
-                        .takeIf { it.isNotBlank() }
-                        ?.let { " · $it" }
-                        .orEmpty(),
-            ),
+            wrapped(entryDetails(entry, flows)),
             BorderLayout.CENTER,
         )
     }
@@ -551,20 +528,7 @@ internal class ApplicationFlowsPanel(
             active = canvas
             previous?.select(null)
         }
-        val node = drawn.graph.nodes[id]
-        val calls = drawn.graph.edges.count { it.caller == id && it.kind == RelationKind.CALL }
-        val callers = drawn.graph.edges.count { it.callee == id && it.kind == RelationKind.CALL }
-        selection.text = "${node.name} · ${node.container.ifEmpty { node.location }} · in ${flow.title} · " +
-            "$callers callers and $calls calls in this flow" +
-            (
-                if (drawn.sources[id] != flow.root &&
-                    current.result.flows.any { it.root == drawn.sources[id] }
-                ) {
-                    " · separate entrypoint"
-                } else {
-                    ""
-                }
-            )
+        selection.text = flowSelectionText(drawn, id, flow, current.result.flows)
     }
 
     private fun menu(
@@ -620,24 +584,16 @@ internal class ApplicationFlowsPanel(
         if (job?.isActive == true) return
         val current =
             split ?: run {
-                status.text =
-                    if (selectedEntries().isEmpty()) {
-                        "Choose an entrypoint here or find them in the Entry Points tab."
-                    } else {
-                        "${selectedEntries().size} entrypoints selected · click Split flows."
-                    }
+                status.text = unsplitStatus(selectedEntries().size)
                 return
             }
         val result = current.result
-        val stale =
-            listOfNotNull(
-                "the code changed".takeIf { latest != null && latest !== current.built },
-                "the entrypoints changed".takeIf { selectedEntries() != current.entries },
+        status.text =
+            splitStatus(
+                result,
+                codeChanged = latest != null && latest !== current.built,
+                entriesChanged = selectedEntries() != current.entries,
             )
-        status.text = "${result.flows.size} flows from ${result.flows.distinctBy { it.entry }.size} entrypoints" +
-            (if (result.unmatched.isNotEmpty()) " · ${result.unmatched.size} entrypoints not in the graph" else "") +
-            (if (result.failures > 0) " · ${result.failures} incomplete or unavailable model batches" else "") +
-            (if (stale.isNotEmpty()) " · out of date: ${stale.joinToString(" and ")}; click Split flows to update" else "")
     }
 
     private fun note(text: String) =

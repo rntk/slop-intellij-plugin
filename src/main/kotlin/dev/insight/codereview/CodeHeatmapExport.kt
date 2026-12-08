@@ -39,7 +39,11 @@ internal fun heatExportEntries(
 
 /** Formats [block] as `path:start-end`, or `path:line` for a one-line block. */
 internal fun formatHeatLineRef(block: HeatBlock): String =
-    if (block.lines.first == block.lines.last) "${block.filePath}:${block.lines.first}" else "${block.filePath}:${block.lines.first}-${block.lines.last}"
+    if (block.lines.first == block.lines.last) {
+        "${block.filePath}:${block.lines.first}"
+    } else {
+        "${block.filePath}:${block.lines.first}-${block.lines.last}"
+    }
 
 /** The default filename for saving an export in [format]. */
 internal fun suggestedHeatmapFileName(format: HeatmapExportFormat): String = format.defaultFileName
@@ -79,7 +83,11 @@ private fun formatMarkdown(
         lines += "${block.name}$kind"
         val fence = "`".repeat(maxOf(3, longestBacktickRun(block.code) + 1))
         lines += ""
-        lines += fence + block.filePath.substringAfterLast('.', "").takeIf { '/' !in it }.orEmpty()
+        lines += fence +
+            block.filePath
+                .substringAfterLast('.', "")
+                .takeIf { '/' !in it }
+                .orEmpty()
         lines += block.code
         lines += fence
     }
@@ -116,5 +124,9 @@ private fun formatJson(
         )
     }
     root.add("matches", matches)
-    return GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(root)
+    return GsonBuilder()
+        .setPrettyPrinting()
+        .disableHtmlEscaping()
+        .create()
+        .toJson(root)
 }

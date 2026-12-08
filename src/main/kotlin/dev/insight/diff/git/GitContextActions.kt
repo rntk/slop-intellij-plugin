@@ -9,7 +9,6 @@ import com.intellij.openapi.progress.Task
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.util.io.FileUtil
-import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vcs.FilePath
 import com.intellij.openapi.vcs.VcsException
 import com.intellij.openapi.vcs.changes.VcsDirtyScopeManager
@@ -189,7 +188,7 @@ private fun notifyError(
     NotificationGroupManager
         .getInstance()
         .getNotificationGroup("Insight Workbench")
-        .createNotification(title, lines.joinToString("<br>") { StringUtil.escapeXmlEntities(it) }, NotificationType.ERROR)
+        .createNotification(title, notificationBody(lines), NotificationType.ERROR)
         .notify(project)
 }
 
@@ -282,9 +281,7 @@ private fun commit(
 ) {
     val pathspec = FileUtil.createTempFile("insight-commit-paths", ".txt", true)
     try {
-        pathspec.writeBytes(
-            VcsFileUtil.toRelativePaths(repository.root, paths).joinToString("") { "$it\u0000" }.toByteArray(Charsets.UTF_8),
-        )
+        pathspec.writeBytes(commitPathspecBytes(VcsFileUtil.toRelativePaths(repository.root, paths)))
         val handler = gitHandler(project, repository, GitCommand.COMMIT)
         handler.addParameters("--only", "-m", message, "--pathspec-from-file=${pathspec.path}", "--pathspec-file-nul")
         Git.getInstance().runCommand(handler).throwOnError()

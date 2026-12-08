@@ -38,7 +38,6 @@ import java.awt.event.ActionEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.geom.Area
-import java.awt.geom.CubicCurve2D
 import java.awt.geom.Path2D
 import java.awt.geom.Point2D
 import java.awt.geom.Rectangle2D
@@ -118,12 +117,7 @@ class CallGraphCanvas(
         revalidate()
         if (view != null) {
             view.viewSize = preferredSize
-            moveViewport(
-                Point(
-                    (point.x * next / old - (point.x - position.x)).roundToInt(),
-                    (point.y * next / old - (point.y - position.y)).roundToInt(),
-                ),
-            )
+            moveViewport(zoomedViewPosition(point, position, old, next))
         }
         firePropertyChange("zoom", old, next)
         repaint()
@@ -131,12 +125,7 @@ class CallGraphCanvas(
 
     private fun moveViewport(position: Point) {
         val view = viewport ?: return
-        val size = preferredSize
-        view.viewPosition =
-            Point(
-                position.x.coerceIn(0, max(0, size.width - view.extentSize.width)),
-                position.y.coerceIn(0, max(0, size.height - view.extentSize.height)),
-            )
+        view.viewPosition = clampedViewPosition(position, preferredSize, view.extentSize)
     }
 
     fun highlight(value: FileGraphHighlight) {
@@ -174,14 +163,7 @@ class CallGraphCanvas(
 
     fun reveal(id: Int) {
         val box = layout?.boxes?.get(id) ?: return
-        scrollRectToVisible(
-            Rectangle(
-                (box.x * zoom).toInt(),
-                (box.y * zoom).toInt(),
-                (box.width * zoom).toInt(),
-                (box.height * zoom).toInt(),
-            ),
-        )
+        scrollRectToVisible(scaledBox(box, zoom))
     }
 
     /** Centres the node in the viewport, first zooming in to [minZoom] if the graph is shown smaller. */
@@ -393,26 +375,11 @@ class CallGraphCanvas(
             ?.firstOrNull { it.value.contains(point.x / zoom, point.y / zoom) }
             ?.key
 
-    override fun getPreferredSize(): Dimension =
-        layout?.size?.let { Dimension((it.width * zoom).toInt(), (it.height * zoom).toInt()) } ?: Dimension(0, 0)
+    override fun getPreferredSize(): Dimension = scaledSize(layout?.size, zoom)
 
     override fun getToolTipText(event: MouseEvent): String? {
         val node = nodeAt(event.point)?.let { graph?.nodes?.get(it) } ?: return sectionTooltip(event.point)
-        val lines =
-            listOf(
-                "<b>${StringUtil.escapeXmlEntities(node.name)}</b>",
-                StringUtil.escapeXmlEntities(node.container),
-                StringUtil.escapeXmlEntities(node.location),
-                node.kind.name.lowercase(),
-                if (node.inProject) "" else "Library code",
-            ) +
-                decorations.nodes[node.id]
-                    ?.tooltip
-                    ?.lines()
-                    .orEmpty()
-                    .filter { it.isNotBlank() }
-                    .map { StringUtil.escapeXmlEntities(it) }
-        return lines.filter { it.isNotEmpty() }.joinToString("<br>", "<html>", "</html>") { it }
+        return nodeTooltipHtml(node, decorations.nodes[node.id]?.tooltip)
     }
 
     override fun paintComponent(g: Graphics) {
@@ -427,18 +394,19 @@ class CallGraphCanvas(
             val base = canvas.composite
             val muted = AlphaComposite.getInstance(AlphaComposite.SRC_OVER, MUTED_ALPHA)
             val faint = AlphaComposite.getInstance(AlphaComposite.SRC_OVER, FAINT_ALPHA)
-            val focus = focus()
+            val emphasis = emphasis()
+            val focus = emphasis.focus(graph.edges)
             val frames = layout?.sections
             val sections = sections
             if (frames != null && sections != null) drawSections(canvas, sections, frames)
             // In sections, nodes without a section (such as expanded files) have no box and their edges are skipped.
             val edges = graph.edges.filter { it !in decorations.hiddenEdges && it.caller in boxes && it.callee in boxes }
             // Muted edges first, so highlighted ones are drawn on top of them.
-            for (edge in edges.sortedBy { edgeRank(it, focus) }) {
-                val highlighted = isHighlighted(edge)
-                val spotlit = isSpotlit(edge)
+            for (edge in edges.sortedBy { emphasis.edgeRank(it, focus) }) {
+                val highlighted = emphasis.isHighlighted(edge)
+                val spotlit = emphasis.isSpotlit(edge)
                 val style = decorations.edges[edge]?.takeIf { edge.kind != RelationKind.CONTAINS }
-                canvas.composite = if (edgeMuted(edge, focus)) muted else base
+                canvas.composite = if (emphasis.edgeMuted(edge, focus)) muted else base
                 canvas.color =
                     when {
                         highlighted || spotlit -> accent
@@ -493,8 +461,8 @@ class CallGraphCanvas(
                 if (clip != null && !clip.intersects(Rectangle(box).apply { grow(reach, reach) })) continue
                 canvas.composite =
                     when {
-                        nodeMuted(node.id, focus) -> muted
-                        isFaint(node.id) -> faint
+                        emphasis.nodeMuted(node.id, focus) -> muted
+                        emphasis.isFaint(node.id) -> faint
                         else -> base
                     }
                 drawNode(canvas, node, box)
@@ -517,134 +485,14 @@ class CallGraphCanvas(
      * Muting combines the file highlight ([focus]) and the spotlight: a node is kept when either set includes it,
      * and the selection stays readable while a spotlight is set. Without either, nothing is muted.
      */
-    private fun nodeMuted(
-        id: Int,
-        focus: Set<Int>?,
-    ): Boolean {
-        matches?.let { return id !in it && id != selected }
-        val spotlight = decorations.spotlight
-        if (focus == null && spotlight == null) return false
-        return (focus == null || id !in focus) && (spotlight == null || (id !in spotlight && id != selected))
-    }
-
-    /**
-     * Without a spotlight, edges are muted outside the file highlight as before. With one, only
-     * [GraphDecorations.spotlightEdges] and, if a file is highlighted too, that file's highlighted edges stay opaque.
-     */
-    private fun edgeMuted(
-        edge: CallGraphEdge,
-        focus: Set<Int>?,
-    ): Boolean =
-        if (matches != null) {
-            selected != edge.caller && selected != edge.callee
-        } else if (decorations.spotlight != null) {
-            !isSpotlit(edge) && !(focus != null && isHighlighted(edge))
-        } else {
-            focus != null && !isHighlighted(edge)
-        }
-
-    private fun edgeRank(
-        edge: CallGraphEdge,
-        focus: Set<Int>?,
-    ) = when {
-        edgeMuted(edge, focus) -> 0
-        isHighlighted(edge) || isSpotlit(edge) -> 2
-        else -> 1
-    }
-
-    private fun isSpotlit(edge: CallGraphEdge) = decorations.spotlight != null && edge in decorations.spotlightEdges
-
-    private fun isFaint(id: Int): Boolean {
-        if (decorations.nodes[id]?.emphasis != Emphasis.FAINT) return false
-        return id != selected &&
-            matches?.contains(id) != true &&
-            id !in highlight.owned &&
-            id !in highlight.related &&
-            decorations.spotlight?.contains(id) != true
-    }
-
-    private fun isHighlighted(edge: CallGraphEdge) =
-        selected == edge.caller ||
-            selected == edge.callee ||
-            edge.caller in highlight.owned ||
-            edge.callee in highlight.owned
-
-    /**
-     * Nodes kept at full opacity while a file is highlighted: the file's own nodes, their direct neighbours,
-     * and the selection with its neighbours. Returns null when nothing is highlighted and nothing is muted.
-     */
-    internal fun focus(): Set<Int>? {
-        if (highlight.owned.isEmpty()) return null
-        val focus = HashSet(highlight.owned).apply { addAll(highlight.related) }
-        selected?.let { id ->
-            focus += id
-            graph?.edges?.forEach {
-                if (it.caller == id) {
-                    focus += it.callee
-                } else if (it.callee == id) {
-                    focus += it.caller
-                }
-            }
-        }
-        return focus
-    }
+    private fun emphasis() = CanvasEmphasis(matches, selected, highlight, decorations)
 
     private fun drawEdge(
         g: Graphics2D,
         from: Rectangle,
         to: Rectangle,
     ) {
-        val bend = JBUI.scale(40).toDouble()
-        val curve =
-            when {
-                from == to ->
-                    CubicCurve2D.Double(
-                        from.maxX,
-                        from.centerY - 6,
-                        from.maxX + bend,
-                        from.y - bend / 2,
-                        from.maxX + bend,
-                        from.maxY + bend / 2,
-                        from.maxX,
-                        from.centerY + 6,
-                    )
-                from.x < to.x -> {
-                    val dx = max(bend, (to.x - from.maxX) / 2)
-                    CubicCurve2D.Double(
-                        from.maxX,
-                        from.centerY,
-                        from.maxX + dx,
-                        from.centerY,
-                        to.x - dx,
-                        to.centerY,
-                        to.x.toDouble(),
-                        to.centerY,
-                    )
-                }
-                from.x == to.x ->
-                    CubicCurve2D.Double(
-                        from.maxX,
-                        from.centerY,
-                        from.maxX + bend,
-                        from.centerY,
-                        to.maxX + bend,
-                        to.centerY,
-                        to.maxX,
-                        to.centerY,
-                    )
-                // Calls back towards the root, for example recursion through several functions.
-                else ->
-                    CubicCurve2D.Double(
-                        from.centerX,
-                        from.maxY,
-                        from.centerX,
-                        from.maxY + bend,
-                        to.centerX,
-                        to.maxY + bend,
-                        to.centerX,
-                        to.maxY,
-                    )
-            }
+        val curve = edgeCurve(from, to, JBUI.scale(40).toDouble())
         val bounds = curve.bounds.apply { grow(JBUI.scale(8), JBUI.scale(8)) }
         if (g.clipBounds?.intersects(bounds) == false) return
         g.draw(curve)

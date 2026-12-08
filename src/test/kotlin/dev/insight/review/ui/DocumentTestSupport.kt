@@ -97,7 +97,8 @@ internal fun clickCardLink(
     val panel = documentPanelWith(root, key) ?: return false
     paintOnce(panel)
     val card = panel.railCardOnScreen(key) ?: return false
-    val area = panel.linkAreas().firstOrNull { (text, area) -> text == label && card.contains(area.centerX, area.centerY) }?.second ?: return false
+    val area =
+        panel.linkAreas().firstOrNull { (text, area) -> text == label && card.contains(area.centerX, area.centerY) }?.second ?: return false
     clickAt(panel, Point2D.Double(area.centerX, area.centerY))
     return true
 }
@@ -106,20 +107,22 @@ internal fun clickCardLink(
 internal fun documentLinkLabels(root: Container): List<String> =
     documentPanels(root).onEach(::showAllColumns).flatMap { panel ->
         // Every file's header, in turn, so links of files out of view count too.
-        (0 until panel.sectionCount).flatMap { index ->
-            panel.animated = false
-            panel.focusFile(index)
-            linkLabels(panel)
-        }.ifEmpty { linkLabels(panel) }
+        (0 until panel.sectionCount)
+            .flatMap { index ->
+                panel.animated = false
+                panel.focusFile(index)
+                linkLabels(panel)
+            }.ifEmpty { linkLabels(panel) }
     }
 
 private fun documentPanelWith(
     root: Container,
     key: String,
 ): DocumentColumnsPanel? =
-    documentPanels(root).firstOrNull { panel ->
-        key in panel.railKeys || (0 until panel.sectionCount).any { "file:${panel.sectionPath(it)}" == key }
-    }?.also(::showAllColumns)
+    documentPanels(root)
+        .firstOrNull { panel ->
+            key in panel.railKeys || (0 until panel.sectionCount).any { "file:${panel.sectionPath(it)}" == key }
+        }?.also(::showAllColumns)
 
 /** Widens [panel] so every column, the rail included, is in view at 100%. */
 private fun showAllColumns(panel: DocumentColumnsPanel) {
@@ -128,4 +131,5 @@ private fun showAllColumns(panel: DocumentColumnsPanel) {
 }
 
 /** The Document panels in [root], [root] itself included. */
-private fun documentPanels(root: Container): List<DocumentColumnsPanel> = (listOf(root) + allDescendants(root)).filterIsInstance<DocumentColumnsPanel>()
+private fun documentPanels(root: Container): List<DocumentColumnsPanel> =
+    (listOf(root) + allDescendants(root)).filterIsInstance<DocumentColumnsPanel>()

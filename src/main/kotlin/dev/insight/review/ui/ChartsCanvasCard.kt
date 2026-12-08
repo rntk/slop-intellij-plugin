@@ -927,9 +927,7 @@ internal class ChartsCanvasCard(
         accessibleContext.accessibleName = "Chart metric"
         font = scaledFont(JBFont.small())
         metrics.forEachIndexed { index, metric ->
-            val found = view.searchResult?.takeIf { metric == LineChartMetric.FOUND }
-            val title = found?.let { "Search: ${it.query.ellipsized(SEARCH_TAB_CHARS)}" } ?: metric.label
-            val tooltip = found?.let { "${it.files.size} files found for “${it.query}”" } ?: metric.description
+            val (title, tooltip) = chartMetricTabText(metric, view.searchResult)
             val page =
                 if (metric == selected && content != null) {
                     content
@@ -984,12 +982,7 @@ internal class ChartsCanvasCard(
             JBTextField(view.searchQuery).apply {
                 name = "charts-search-field"
                 columns = 12
-                emptyText.text =
-                    if (vocabulary == ReviewVocabulary.DIFF) {
-                        "Find changed files, e.g. “error handling”"
-                    } else {
-                        "Find files, e.g. “settings persistence”"
-                    }
+                emptyText.text = chartSearchHint(vocabulary == ReviewVocabulary.DIFF)
                 accessibleContext.accessibleName = "Search query"
                 isEnabled = !view.searchRunning
                 document.addDocumentListener(
@@ -1077,7 +1070,7 @@ internal class ChartsCanvasCard(
             } catch (e: Exception) {
                 if (e is CancellationException || e is ControlFlowException) throw e
                 LOG.warn("Charts search failed", e)
-                view.searchStatus = "The search failed: ${e.message ?: e.javaClass.simpleName}"
+                view.searchStatus = chartSearchFailure(e)
             } finally {
                 view.searchRunning = false
                 if (isActive && currentCard != null) refresh()

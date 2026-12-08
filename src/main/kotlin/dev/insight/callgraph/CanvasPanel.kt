@@ -19,7 +19,6 @@ import dev.insight.core.withPhaseProgress
 import dev.insight.enrichment.CanvasLine
 import dev.insight.enrichment.EnrichmentService
 import dev.insight.graph.CallGraphResult
-import dev.insight.graph.RelationKind
 import dev.insight.ui.CollapsibleControls
 import dev.insight.ui.PanelCommand
 import kotlinx.coroutines.CancellationException
@@ -160,13 +159,7 @@ internal class CanvasPanel(
     fun showResult(built: CallGraphResult) {
         val old = result
         val oldRoot = root?.let { id -> old?.graph?.nodes?.firstOrNull { it.id == id } }
-        root =
-            oldRoot?.let { node ->
-                built.graph.nodes
-                    .firstOrNull {
-                        it.filePath == node.filePath && it.name == node.name && it.container == node.container && it.kind == node.kind
-                    }?.id
-            }
+        root = oldRoot?.let { matchingNodeId(built.graph, it) }
         result = built
         invalidateReading()
         refreshLens()
@@ -256,19 +249,7 @@ internal class CanvasPanel(
                                     if (start == null) {
                                         null
                                     } else {
-                                        withContext(Dispatchers.Default) {
-                                            val calls =
-                                                built.graph.edges
-                                                    .filter { it.kind == RelationKind.CALL }
-                                                    .groupBy({ it.caller }, { it.callee })
-                                            val seen = linkedSetOf(start)
-                                            val queue = ArrayDeque(listOf(start))
-                                            while (queue.isNotEmpty()) {
-                                                ensureActive()
-                                                calls[queue.removeFirst()].orEmpty().forEach { if (seen.add(it)) queue.add(it) }
-                                            }
-                                            seen.toList()
-                                        }
+                                        withContext(Dispatchers.Default) { reachableThroughCalls(built.graph, start) { ensureActive() } }
                                     }
                                 withPhaseProgress("Grouping source into topics…", "") { onProgress ->
                                     enrichment.generateCanvas(
@@ -292,19 +273,7 @@ internal class CanvasPanel(
                         ensureActive()
                         if (!disposed && result === built && revision == requestRevision) {
                             readingView.data = data
-                            status.text =
-                                if (data.document.lines.isEmpty()) {
-                                    "No function source is available in this scope."
-                                } else {
-                                    "${data.topics.size} topics · ${data.document.lines.size} source lines" +
-                                        if (data.failures >
-                                            0
-                                        ) {
-                                            " · ${data.failures} model requests failed; source remains available. Generate again to retry."
-                                        } else {
-                                            ""
-                                        }
-                                }
+                            status.text = canvasSummary(data)
                         }
                     }.onFailure {
                         if (!disposed && revision == requestRevision) status.text = "Canvas failed: ${describeFailure(it)}"

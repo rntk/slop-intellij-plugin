@@ -255,8 +255,7 @@ internal class SourceCallChainPanel(
         calledBy = chain.edges.groupBy { it.callee }
         columns.removeAll()
         chain.nodes.forEach { id -> columns.add(panes.getOrPut(id) { SourceColumn(id) }.apply { refresh() }) }
-        val callers = chain.depths.values.count { it < 0 }
-        summary.text = "${file.rootName} · $callers callers · ${chain.nodes.size} source columns · ${chain.edges.size} calls"
+        summary.text = chainSummary(file.rootName, chain)
         syncing = true
         choice.model = DefaultComboBoxModel(chain.nodes.map { "${numbers.getValue(it)}. ${graph.nodes[it].name}" }.toTypedArray())
         syncing = false
@@ -303,17 +302,12 @@ internal class SourceCallChainPanel(
         direction: CallDirection,
     ) {
         val name = graph.nodes[id].name
-        val title =
-            when (direction) {
-                CallDirection.BOTH -> name
-                CallDirection.CALLERS -> "callers of $name"
-                CallDirection.CALLEES -> "calls from $name"
-            }
+        val title = chainTabTitle(name, direction)
         openSourceCallChain(project, file.result, hierarchy.sourceCallChain(id, direction = direction, index = index), title)
     }
 
     private fun move(delta: Int) {
-        if (chain.nodes.isNotEmpty()) choice.selectedIndex = (choice.selectedIndex + delta).coerceIn(0, chain.nodes.lastIndex)
+        if (chain.nodes.isNotEmpty()) choice.selectedIndex = movedColumn(choice.selectedIndex, delta, chain.nodes.size)
     }
 
     private fun reveal(id: Int) {
@@ -334,7 +328,7 @@ internal class SourceCallChainPanel(
         runOnEdtWithWriteIntent {
             chain.nodes.forEachIndexed { index, id ->
                 val pane = panes[id] ?: return@forEachIndexed
-                if ((index + 1) * columnWidth >= left - columnWidth && index * columnWidth <= right + columnWidth) {
+                if (columnNearViewport(index, columnWidth, left, right)) {
                     pane.load()
                 } else {
                     pane.release()
@@ -517,13 +511,7 @@ internal class SourceCallChainPanel(
                     JBUI.Borders.customLine(JBColor.border())
                 }
             border = JBUI.Borders.compound(line, JBUI.Borders.empty(6))
-            val role =
-                when {
-                    depth < 0 -> "caller depth ${-depth}"
-                    depth == 0 -> "selected"
-                    else -> "call depth $depth"
-                }
-            title.text = "${numbers.getValue(id)}. ${node.name} · $role"
+            title.text = columnTitle(numbers.getValue(id), node.name, depth)
             closeButton.isEnabled = chain.nodes.size > 1
             links.removeAll()
             calledBy[id].orEmpty().forEach { link("← Called by ", it.caller) }
@@ -557,8 +545,7 @@ internal class SourceCallChainPanel(
             direction: CallDirection,
         ) {
             if (hidden.isEmpty()) return
-            val count = minOf(SIDE_BY_SIDE_LIMIT, hidden.size)
-            val text = if (count == hidden.size) "+ Show $count more $what" else "+ Show $count of ${hidden.size} more $what"
+            val text = showMoreLabel(hidden.size, what)
             links.add(
                 JButton(text).apply {
                     horizontalAlignment = SwingConstants.LEFT

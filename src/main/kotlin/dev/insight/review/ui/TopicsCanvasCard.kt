@@ -31,7 +31,6 @@ import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.JPopupMenu
-import javax.swing.JScrollPane
 import javax.swing.JViewport
 import javax.swing.SwingUtilities
 import javax.swing.event.DocumentEvent

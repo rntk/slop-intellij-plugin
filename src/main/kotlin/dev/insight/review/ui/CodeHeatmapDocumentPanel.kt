@@ -385,17 +385,14 @@ internal class CodeHeatmapDocumentPanel(
         g.color = JBColor.border()
         g.draw(Line2D.Double(start, bottom, end, bottom))
         val labelWidth = metrics.stringWidth(percent(1.0)) + JBUI.scale(4)
-        val ticks =
-            generateSequence(
-                TICK_COUNT,
-            ) { (it + 1) / 2 }.takeWhile { it >= 2 }.firstOrNull { (end - start) / (it - 1) >= labelWidth }
+        val labelStride = heatLabelStride(TICK_COUNT, end - start, labelWidth)
         g.font = font
         for (tick in 0 until TICK_COUNT) {
             val fraction = tick.toDouble() / (TICK_COUNT - 1)
             val x = start + (end - start) * fraction
             g.color = JBColor.border()
             g.draw(Line2D.Double(x, bottom - tickHeight, x, bottom))
-            val labelled = ticks != null && tick % ((TICK_COUNT - 1) / (ticks - 1)) == 0
+            val labelled = labelStride != null && tick % labelStride == 0
             if (labelled) {
                 val text = percent(fraction)
                 g.color = UIUtil.getContextHelpForeground()
@@ -424,27 +421,17 @@ internal class CodeHeatmapDocumentPanel(
             val text = percent(score)
             val textWidth = metrics.stringWidth(text)
             val barEnd = (scoreX(score) - camera.x) * zoom
-            val inside = barEnd - axisStart > textWidth + 2 * pad
-            val x = if (inside) axisStart + pad else barEnd + pad
-            if (!inside && x + textWidth > axisEnd + pad) continue
+            val (x, inside) = heatBarLabelX(axisStart, axisEnd, barEnd, textWidth, pad) ?: continue
             g.color = if (inside && score >= heat.threshold) Color.WHITE else UIUtil.getContextHelpForeground()
             g.drawString(text, x.toFloat(), (top + minOf(height, metrics.height.toDouble()) - metrics.descent).toFloat())
         }
     }
 
-    private fun fileFacts(file: HeatFile): String {
-        val scored = file.blocks.mapNotNull { heat.scores[it.id] }
-        val blocks = if (file.blocks.size == 1) "1 block" else "${file.blocks.size} blocks"
-        if (scored.isEmpty()) return blocks
-        val hits = scored.count { it >= heat.threshold }
-        return "$blocks · best ${percent(scored.max())} · $hits ≥ ${percent(heat.threshold)}" +
-            if (scored.size < file.blocks.size) " · ${file.blocks.size - scored.size} not scored" else ""
-    }
+    private fun fileFacts(file: HeatFile): String =
+        heatFileFacts(file.blocks.size, file.blocks.mapNotNull { heat.scores[it.id] }, heat.threshold)
 
-    private fun describe(block: HeatBlock): String {
-        val score = heat.scores[block.id]?.let(::percent) ?: heat.failures[block.id]?.let { "failed: $it" } ?: "not scored"
-        return "${block.name} · lines ${block.lines.first}-${block.lines.last} · $score"
-    }
+    private fun describe(block: HeatBlock): String =
+        heatBlockDescription(block.name, block.lines, heat.scores[block.id], heat.failures[block.id])
 
     private fun markColor(block: HeatBlock): Color =
         heat.scores[block.id]?.let { heatColor(it, 255) }
@@ -483,6 +470,6 @@ internal class CodeHeatmapDocumentPanel(
             return Color(mix(COLD.red, HOT.red), mix(COLD.green, HOT.green), mix(COLD.blue, HOT.blue), alpha)
         }
 
-        internal fun percent(value: Double) = "${(value * 100).roundToInt()}%"
+        internal fun percent(value: Double) = heatPercent(value)
     }
 }

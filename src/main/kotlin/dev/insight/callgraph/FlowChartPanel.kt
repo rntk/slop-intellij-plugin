@@ -665,7 +665,7 @@ internal class FlowChartPanel(
         storyNotice.isVisible = tourNotice.second != null
         if (story != null) {
             storyTitle.text = story.title
-            storyPosition.text = "${story.index + 1}/${story.beats.size}"
+            storyPosition.text = storyPositionText(story.index, story.beats.size)
             storyCaption.text = story.beat.caption
             storyPrevious.isEnabled = story.index > 0
             storyNext.isEnabled = story.index < story.beats.lastIndex
@@ -907,14 +907,7 @@ internal class FlowChartPanel(
         summarizeButton.isEnabled = summaryJob?.isActive == true || (flowCanvas.board.compact && candidates().isNotEmpty())
         summarizeButton.text = if (summaryJob?.isActive == true) "Stop Summary" else "Summarize Subflows"
         status.text =
-            if (result == null) {
-                "Building application graph…"
-            } else {
-                flowCanvas.chart?.let {
-                    "${it.lanes.size} columns · ${it.steps.size} function steps · ${it.regions.size} subflows · static in-project calls"
-                }
-                    ?: "Add a function or flow to start a chart."
-            }
+            chartStatus(result != null, flowCanvas.chart?.let { Triple(it.lanes.size, it.steps.size, it.regions.size) })
         updateSearch()
     }
 
@@ -937,13 +930,7 @@ internal class FlowChartPanel(
                 (it.node != null && it.node == flowCanvas.selectedNode) ||
                     (it.region != null && it.region == flowCanvas.selectedRegion)
             }
-        matchCount.text =
-            when {
-                search.text.isBlank() -> ""
-                matches.isEmpty() -> "No matches"
-                index >= 0 -> "${index + 1} of ${matches.size}"
-                else -> "${matches.size} matches"
-            }
+        matchCount.text = chartMatchCountText(search.text.isBlank(), matches.size, index)
         searchSection.hint = matchCount.text
         previousMatch.isEnabled = matches.isNotEmpty()
         nextMatch.isEnabled = matches.isNotEmpty()
@@ -956,7 +943,7 @@ internal class FlowChartPanel(
                 (it.node != null && it.node == flowCanvas.selectedNode) ||
                     (it.region != null && it.region == flowCanvas.selectedRegion)
             }
-        val next = if (index < 0) (if (delta > 0) 0 else matches.lastIndex) else Math.floorMod(index + delta, matches.size)
+        val next = stepIndex(matches.size, index, delta, wrap = true)
         val match = matches[next]
         match.node?.let(flowCanvas::selectNode) ?: match.region?.let(flowCanvas::selectRegion)
     }
@@ -1144,8 +1131,7 @@ internal class FlowChartPanel(
     private fun describeRegion(region: FlowRegion?) {
         if (region == null) return
         val evidence = region.plan.evidence
-        selection.text = "${region.plan.title} · ${evidence.sites.size} call occurrences in " +
-            (flowLens?.lens?.card(evidence.owner)?.title ?: "function") + " · right-click for source evidence"
+        selection.text = regionDescription(region.plan.title, evidence.sites.size, flowLens?.lens?.card(evidence.owner)?.title)
         updateFlowControls()
     }
 
@@ -1193,11 +1179,7 @@ internal class FlowChartPanel(
             if (node == null) {
                 FLOW_HINT
             } else {
-                listOfNotNull(
-                    "${node.kind.name.lowercase()} ${node.name}",
-                    node.location.ifEmpty { null },
-                    flowLens?.lens?.card(source)?.details,
-                ).joinToString(" · ")
+                stepDescription(node.kind, node.name, node.location, flowLens?.lens?.card(source)?.details)
             }
         updateFlowControls()
     }

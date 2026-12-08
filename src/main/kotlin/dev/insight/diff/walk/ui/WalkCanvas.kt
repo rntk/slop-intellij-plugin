@@ -769,7 +769,7 @@ internal class WalkCanvas(
         val bounds = board.bounds() ?: return
         if (width <= 0 || height <= 0) return
         val margin = JBUI.scale(24)
-        zoom = minOf((width - 2.0 * margin) / bounds.width, (height - 2.0 * margin) / bounds.height, 1.0).coerceIn(MIN_ZOOM, MAX_ZOOM)
+        zoom = walkFitZoom(bounds.width.toDouble(), bounds.height.toDouble(), width, height, margin, MIN_ZOOM, MAX_ZOOM)
         cameraX = bounds.centerX - width / zoom / 2
         cameraY = bounds.centerY - height / zoom / 2
         stopGlide()
@@ -802,7 +802,7 @@ internal class WalkCanvas(
         bind("walk-summary", "typed s") { board.focused?.takeIf { board.card(it)?.kind == WalkCard.Kind.HUNK }?.let(::toggleSummary) }
         val step = { JBUI.scale(48) / zoom }
 
-        fun page(vertical: Boolean): Double = maxOf((if (vertical) height else width) / zoom - step(), step())
+        fun page(vertical: Boolean): Double = walkPageDistance(if (vertical) height else width, zoom, step())
 
         fun move(
             dx: Double,
@@ -843,13 +843,7 @@ internal class WalkCanvas(
         val cards = board.cards
         if (cards.isEmpty()) return
         val index = cards.indexOfFirst { it.id == board.focused }
-        val next =
-            when {
-                index < 0 -> if (forward) 0 else cards.lastIndex
-                forward -> (index + 1) % cards.size
-                else -> (index - 1 + cards.size) % cards.size
-            }
-        reveal(cards[next].id)
+        reveal(cards[walkNextCardIndex(index, cards.size, forward)].id)
     }
 
     // Pointer handling. Screen points become canvas points through the camera and zoom.
@@ -864,18 +858,9 @@ internal class WalkCanvas(
         val tolerance = JBUI.scale(5) / zoom
         return hits.asReversed().filterIsInstance<Hit.Edge>().firstOrNull { hit ->
             Rectangle(hit.rect).apply { grow(tolerance.toInt() + 1, tolerance.toInt() + 1) }.contains(px, py) &&
-                distance(hit.points, p) <= tolerance
+                walkDistanceToPolyline(hit.points, p) <= tolerance
         }
     }
-
-    private fun distance(
-        points: List<Point2D.Double>,
-        p: Point2D.Double,
-    ): Double =
-        points.zipWithNext().minOfOrNull { (a, b) ->
-            java.awt.geom.Line2D
-                .ptSegDist(a.x, a.y, b.x, b.y, p.x, p.y)
-        } ?: Double.MAX_VALUE
 
     private fun pressed(e: MouseEvent) {
         requestFocusInWindow()
@@ -1300,7 +1285,7 @@ internal class WalkCanvas(
         val stackedBend = (abs(end.y - start.y) / 4).coerceIn(JBUI.scale(36).toDouble(), JBUI.scale(120).toDouble())
         val c1 = if (stacked) Point2D.Double(start.x + stackedBend, start.y) else Point2D.Double(start.x + bend, start.y + vbend)
         val c2 = if (stacked) Point2D.Double(end.x + stackedBend, end.y) else Point2D.Double(end.x - bend, end.y - vbend)
-        val points = (0..SEGMENTS).map { i -> bezier(start, c1, c2, end, i.toDouble() / SEGMENTS) }
+        val points = (0..SEGMENTS).map { i -> walkBezier(start, c1, c2, end, i.toDouble() / SEGMENTS) }
         val hovered = (hover as? Hit.Edge)?.edge == edge
         val width =
             JBUI
@@ -1369,21 +1354,6 @@ internal class WalkCanvas(
                 (ys.max() - ys.min()).toInt() + 12,
             )
         hits += Hit.Edge(edge, points, bounds)
-    }
-
-    private fun bezier(
-        p0: Point2D.Double,
-        p1: Point2D.Double,
-        p2: Point2D.Double,
-        p3: Point2D.Double,
-        t: Double,
-    ): Point2D.Double {
-        val u = 1 - t
-        val a = u * u * u
-        val b = 3 * u * u * t
-        val c = 3 * u * t * t
-        val d = t * t * t
-        return Point2D.Double(a * p0.x + b * p1.x + c * p2.x + d * p3.x, a * p0.y + b * p1.y + c * p2.y + d * p3.y)
     }
 
     private fun arrow(
@@ -1474,7 +1444,11 @@ internal class WalkCanvas(
         if (text) {
             g2.font = smallFont
             g2.color = UIUtil.getContextHelpForeground()
-            g2.drawString(fit(walkHunkPlace(hunk), m.small, right - left - JBUI.scale(4)), left + JBUI.scale(4), y + m.small.ascent)
+            g2.drawString(
+                walkFitEnd(walkHunkPlace(hunk), right - left - JBUI.scale(4), m.small::stringWidth),
+                left + JBUI.scale(4),
+                y + m.small.ascent,
+            )
         }
         y += m.place
         captionOf(WalkPlace(card.ref, card.parent, card.step))?.let { caption ->
@@ -1662,12 +1636,12 @@ internal class WalkCanvas(
         g2.font = uiFont.deriveFont(Font.BOLD)
         g2.color = UIUtil.getLabelForeground()
         if (nameWidth >= room) {
-            g2.drawString(fit(name, m.bold, room), x, baseline)
+            g2.drawString(walkFitEnd(name, room, m.bold::stringWidth), x, baseline)
             return
         }
         g2.font = uiFont
         g2.color = UIUtil.getContextHelpForeground()
-        val folderText = fitStart(folder, m.ui, room - nameWidth)
+        val folderText = walkFitStart(folder, room - nameWidth, m.ui::stringWidth)
         g2.drawString(folderText, x, baseline)
         g2.font = uiFont.deriveFont(Font.BOLD)
         g2.color = UIUtil.getLabelForeground()
@@ -1848,7 +1822,11 @@ internal class WalkCanvas(
         g2.drawString(badge, right - badgeWidth, y + (m.title + m.small.ascent) / 2)
         g2.font = uiFont.deriveFont(Font.BOLD)
         g2.color = if (step.kind == WalkStepKind.UNLINKED) statusColor(HunkStatus.UNLINKED) else UIUtil.getLabelForeground()
-        g2.drawString(fit(step.title, m.bold, right - left - badgeWidth - JBUI.scale(12)), left, y + (m.title + m.ui.ascent) / 2)
+        g2.drawString(
+            walkFitEnd(step.title, right - left - badgeWidth - JBUI.scale(12), m.bold::stringWidth),
+            left,
+            y + (m.title + m.ui.ascent) / 2,
+        )
         y += m.title
         g2.font = uiFont
         g2.color = UIUtil.getLabelForeground()
@@ -1917,28 +1895,6 @@ internal class WalkCanvas(
             val tail = line.text.substring(start) + if (index == maxLines - 1 && lines.size > maxLines) "…" else ""
             g2.drawString(tail, left + fm.stringWidth(line.text.take(start)), baseline)
         }
-    }
-
-    private fun fit(
-        text: String,
-        fm: FontMetrics,
-        room: Int,
-    ): String {
-        if (fm.stringWidth(text) <= room) return text
-        var end = text.length
-        while (end > 0 && fm.stringWidth(text.take(end) + "…") > room) end--
-        return text.take(end) + "…"
-    }
-
-    private fun fitStart(
-        text: String,
-        fm: FontMetrics,
-        room: Int,
-    ): String {
-        if (fm.stringWidth(text) <= room) return text
-        var start = 0
-        while (start < text.length && fm.stringWidth("…" + text.drop(start)) > room) start++
-        return "…" + text.drop(start)
     }
 
     private fun codeBackground(): Color =

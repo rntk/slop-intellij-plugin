@@ -102,7 +102,6 @@ import dev.insight.review.ui.findReportSourceFileSuspending
 import dev.insight.review.ui.readPsiThen
 import dev.insight.review.ui.readVirtualFileTextSuspending
 import dev.insight.review.ui.summaryStats
-import dev.insight.review.ui.tileCount
 import dev.insight.review.ui.topicStats
 import dev.insight.review.wall.MAX_ADDED_FILE_BYTES
 import dev.insight.review.wall.WALL_CANVAS_CHAT
@@ -424,24 +423,9 @@ internal class DiffReviewTab(
         )
 
     /** The changed lines, once the words have been counted for the current snapshot; counting is left to the charts. */
-    private fun lineStats(): List<ReviewTileStat> =
-        state.countedWords
-            ?.lines
-            ?.let {
-                listOf(ReviewTileStat("+${tileCount(it.added)}", "added"), ReviewTileStat("−${tileCount(it.deleted)}", "deleted"))
-            }.orEmpty()
+    private fun lineStats(): List<ReviewTileStat> = diffLineStats(state.countedWords)
 
-    override fun sourceStats(): List<ReviewTileStat> {
-        val files = state.snapshot.files
-        val untracked = files.count { it.status == "untracked" }
-        return listOfNotNull(
-            countStat(files.size, "file"),
-            untracked
-                .takeIf {
-                    it > 0
-                }?.let { countStat(it, "untracked included", "untracked included") },
-        )
-    }
+    override fun sourceStats(): List<ReviewTileStat> = diffSourceStats(state.snapshot.files)
 
     override fun openView(key: CanvasTabKey) {
         when (key) {
@@ -752,16 +736,7 @@ internal class DiffReviewTab(
         updateControls()
     }
 
-    private fun affectedBy(paths: Set<String>?): Boolean =
-        paths == null ||
-            (
-                paths.isNotEmpty() &&
-                    (
-                        state.scopePaths == null ||
-                            state.scopePaths.any { it in paths } ||
-                            state.snapshot.files.any { it.absolutePath in paths }
-                    )
-            )
+    private fun affectedBy(paths: Set<String>?): Boolean = diffAffectedBy(paths, state.scopePaths, state.snapshot.files)
 
     /**
      * Only flags the tab stale when [affectedPaths] touch it, so actions using its data are disabled at once; cheap enough
@@ -1266,18 +1241,9 @@ internal class DiffReviewTab(
     private fun updateControls() {
         updateViewTiles()
         val paths = state.scopePaths
-        scopeLabel.text =
-            if (paths == null) {
-                "Scope: All changes · ${state.snapshot.files.size} files"
-            } else {
-                "Scope: ${paths.size} files · ${state.snapshot.files.size} currently changed"
-            }
-        scopeLabel.text += " · ${state.snapshot.comparison.summary}"
-        focus?.let { scopeLabel.text += " · Focus: ${it.label}" }
-        scopeLabel.toolTipText = state.snapshot.comparison.summary + "\n" +
-            state.snapshot.comparison.request.repository
-                .orEmpty() + "\n" +
-            (paths?.sorted()?.joinToString("\n") ?: "Follows all files in the selected diff.")
+        val comparison = state.snapshot.comparison
+        scopeLabel.text = diffScopeLabel(paths, state.snapshot.files.size, comparison.summary, focus?.label)
+        scopeLabel.toolTipText = diffScopeTooltip(comparison.summary, comparison.request.repository, paths)
     }
 
     override fun summariesChanged(

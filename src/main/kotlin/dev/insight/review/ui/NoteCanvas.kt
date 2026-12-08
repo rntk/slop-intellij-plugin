@@ -28,35 +28,23 @@ import dev.insight.review.fillSummaryRequest
 import dev.insight.review.resummaryRequest
 import dev.insight.review.seedTopicSummaries
 import dev.insight.review.wall.WallView
-import dev.insight.ui.layoutZoomContent
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
 import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Container
-import java.awt.Dimension
-import java.awt.FlowLayout
 import java.awt.Point
 import java.awt.Rectangle
 import java.awt.event.HierarchyEvent
-import java.awt.geom.Point2D
-import javax.swing.AbstractAction
 import javax.swing.JComponent
 import javax.swing.JLabel
-import javax.swing.JLayeredPane
 import javax.swing.JMenuItem
 import javax.swing.JPanel
 import javax.swing.JPopupMenu
 import javax.swing.JScrollPane
-import javax.swing.KeyStroke
 import javax.swing.Scrollable
 import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
-import javax.swing.Timer
-import kotlin.math.abs
-import kotlin.math.ln
-import kotlin.math.pow
-import kotlin.math.roundToInt
 
 /** Hosts review pages and routes updates; card builders own their presentation and per-tab state. */
 internal class NoteCanvas(

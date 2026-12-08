@@ -499,19 +499,7 @@ internal class CanvasCardView(
     /** The text a summary is written from: the card's snapshot, or the root file's source, which is not saved. */
     private fun summarizedText(): String = canvasCardSummaryText(card, source)
 
-    private fun usagesLabel() =
-        when {
-            workflows.usagesLoaded ->
-                if (usages.isVisible) {
-                    InsightBundle.message(
-                        "canvas.card.usages.hide",
-                    )
-                } else {
-                    InsightBundle.message("canvas.card.usages.show")
-                }
-            usages.isVisible -> InsightBundle.message("canvas.card.usages.retry")
-            else -> InsightBundle.message("canvas.card.usages.find")
-        }
+    private fun usagesLabel() = InsightBundle.message(usagesActionKey(workflows.usagesLoaded, usages.isVisible))
 
     /** Shows [next], the card's state in the model. */
     fun update(next: CanvasCard) {
@@ -887,7 +875,7 @@ internal class CanvasCardView(
         if (failure != null) {
             usages.add(
                 host.zoomFont(
-                    JLabel("Unable to find usages: ${failure.message ?: failure.javaClass.simpleName}").apply {
+                    JLabel(usagesFailureText(failure)).apply {
                         foreground = NOTICE
                     },
                 ),
@@ -900,13 +888,7 @@ internal class CanvasCardView(
                 isOpaque = false
                 add(
                     host.zoomFont(
-                        JLabel(
-                            if (found.usages.isEmpty()) {
-                                "No project usages found."
-                            } else {
-                                canvasUsedByTitle(found)
-                            },
-                        ).apply { foreground = UIUtil.getContextHelpForeground() },
+                        JLabel(usagesHeadline(found)).apply { foreground = UIUtil.getContextHelpForeground() },
                     ),
                 )
                 add(host.zoomFont(ActionLink("Hide") { showUsages() }.apply { name = "canvas-hide-usages" }))
@@ -929,13 +911,7 @@ internal class CanvasCardView(
                     )
                     add(
                         host.zoomFont(
-                            JLabel(
-                                file.detail +
-                                    file.directory
-                                        .takeIf { it.isNotEmpty() }
-                                        ?.let { " · $it" }
-                                        .orEmpty(),
-                            ).apply {
+                            JLabel(usageFileDetail(file)).apply {
                                 foreground = UIUtil.getContextHelpForeground()
                             },
                         ),
@@ -946,7 +922,7 @@ internal class CanvasCardView(
         if (found.truncated) {
             usages.add(
                 host.zoomFont(
-                    JLabel("More usages exist; showing ${found.usages.size} sites.").apply {
+                    JLabel(usagesTruncatedText(found)).apply {
                         foreground = UIUtil.getContextHelpForeground()
                     },
                 ),
@@ -1084,8 +1060,6 @@ internal class CanvasCardView(
             if (!sourceSection.body.isVisible || wasShowingDiff) return headerMiddle()
             cachedAnchorYs[anchor.startOffset]?.let { return scaled(it) }
             val src = source ?: return headerMiddle()
-            val totalLines = (src.text.count { it == '\n' } + 1).coerceAtLeast(1)
-            val relLine = (anchor.line - src.firstLine).coerceIn(0, totalLines - 1)
             val bodyTop =
                 if (sourceBody.height > 0) {
                     SwingUtilities.convertPoint(sourceBody, 0, 0, this).y
@@ -1093,7 +1067,7 @@ internal class CanvasCardView(
                     headerMiddle() + scaled(40)
                 }
             val bodyHeight = sourceBody.height.takeIf { it > 0 } ?: scaled(hibernatedBaseHeight).coerceAtLeast(1)
-            return bodyTop + (bodyHeight.toDouble() * (relLine + 0.5) / totalLines).toInt()
+            return hibernatedAnchorY(src.text, src.firstLine, anchor.line, bodyTop, bodyHeight)
         }
         val pane =
             sourcePane?.takeIf { sourceSection.body.isVisible && !sourceSection.showsDiff }

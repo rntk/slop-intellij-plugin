@@ -111,7 +111,6 @@ import javax.swing.ScrollPaneConstants
 import javax.swing.SwingUtilities
 import javax.swing.event.DocumentEvent
 import javax.swing.event.HyperlinkEvent
-import javax.swing.text.html.HTML
 import javax.swing.text.html.HTMLDocument
 
 private val LOG = logger<ReportViewerCanvasCard>()
@@ -438,14 +437,7 @@ internal class ReportViewerCanvasCard(
         }
     }
 
-    private fun isRawMode(): Boolean {
-        view.rawTextOverride?.let { return it }
-        val src = view.source ?: return false
-        return when (src) {
-            is ReportSource.PastedText -> !looksLikeMarkdown(view.rawContent ?: src.text)
-            else -> !src.isMarkdownHint && !(view.rawContent?.let(::looksLikeMarkdown) ?: false)
-        }
-    }
+    private fun isRawMode(): Boolean = isRawReportMode(view.rawTextOverride, view.source, view.rawContent)
 
     private fun buildToolbar(): JComponent {
         val model = DefaultComboBoxModel<String>()
@@ -578,30 +570,16 @@ internal class ReportViewerCanvasCard(
             JBList(listModel).apply {
                 name = REPORT_VIEWER_FILE_LIST_NAME
                 selectionMode = ListSelectionModel.SINGLE_SELECTION
-                emptyText.text =
-                    when {
-                        !view.indexLoaded -> "Scanning project files…"
-                        view.reportFiles.isEmpty() -> "No .md, .txt, or .log files found in the project"
-                        else -> "No matching report files"
-                    }
+                emptyText.text = reportFileListEmptyText(view.indexLoaded, view.reportFiles.isNotEmpty())
             }
 
         fun refillList(query: String) {
             val previous = list.selectedValue
             listModel.clear()
-            val q = query.trim()
-            val matches =
-                if (q.isEmpty()) {
-                    view.reportFiles
-                } else {
-                    view.reportFiles.filter { it.contains(q, ignoreCase = true) }
-                }
+            val matches = filterReportFiles(view.reportFiles, query)
             matches.forEach(listModel::addElement)
             if (!listModel.isEmpty) {
-                val idx =
-                    previous?.let { prev ->
-                        (0 until listModel.size).firstOrNull { listModel.getElementAt(it) == prev }
-                    } ?: 0
+                val idx = reportFileSelectionIndex(matches, previous)
                 list.selectedIndex = idx
                 list.ensureIndexIsVisible(idx)
             }
@@ -1511,30 +1489,12 @@ internal class ReportViewerCanvasCard(
         content: ReportViewerCard,
     ): String {
         val path = link.primaryPath
-        val inScope =
-            path != null &&
-                (
-                    snapshot?.index?.reviewScopeFiles?.contains(path) == true ||
-                        content.reviewFiles.any { it.path == path }
-                )
+        val inScope = isLinkInReviewScope(path, snapshot?.index?.reviewScopeFiles, content.reviewFiles.map { it.path })
         return linkTooltip(link, inScope, vocabulary == ReviewVocabulary.DIFF)
     }
 
-    private fun defaultStatusText(): String {
-        view.noticeMessage?.let { return it }
-        val rendered =
-            view.rendered ?: return when {
-                view.source == null -> "${view.reportFiles.size} project report files · Click Open file… or Paste to load any report"
-                view.loading -> "Loading report…"
-                else -> "Ready"
-            }
-        val linkWord = if (rendered.links.size == 1) "link" else "links"
-        val fileWord = if (rendered.referencedFiles.size == 1) "file" else "files"
-        val ambig = if (rendered.ambiguousCount > 0) " (${rendered.ambiguousCount} ambiguous)" else ""
-        val trunc = if (rendered.truncated) " · Truncated" else ""
-        return "${rendered.links.size} $linkWord across ${rendered.referencedFiles.size} $fileWord$ambig$trunc · " +
-            "Click a link to open · Right-click a link or selection for Context…"
-    }
+    private fun defaultStatusText(): String =
+        reportStatusText(view.noticeMessage, view.rendered, view.source != null, view.loading, view.reportFiles.size)
 
     private fun linkAtPoint(
         pane: JEditorPane,
@@ -1549,14 +1509,7 @@ internal class ReportViewerCanvasCard(
         pane: JEditorPane,
         offset: Int,
         links: List<ReportLink>,
-    ): ReportLink? {
-        val doc = pane.document as? HTMLDocument ?: return null
-        val elem = doc.getCharacterElement(offset.coerceIn(0, maxOf(0, doc.length - 1)))
-        val anchor = elem?.attributes?.getAttribute(HTML.Tag.A) as? javax.swing.text.AttributeSet ?: return null
-        val href = anchor.getAttribute(HTML.Attribute.HREF) as? String ?: return null
-        val id = parseReportLinkHref(href) ?: return null
-        return links.getOrNull(id)
-    }
+    ): ReportLink? = reportLinkAtOffset(pane.document, offset, links)
 
     private fun captureFocusIfNeeded() {
         if (pendingFocusTarget != null) return

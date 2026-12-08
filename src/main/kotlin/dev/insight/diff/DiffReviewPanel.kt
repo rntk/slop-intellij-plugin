@@ -402,7 +402,7 @@ internal class DiffReviewPanel(
                         fun includesSelection(tab: DiffReviewTab): Boolean {
                             val files = tab.state.snapshot.files
                             return if (file != null) {
-                                files.any { it.path == file.path && it.fingerprint == file.fingerprint }
+                                files.any { isSameChange(it, file) }
                             } else {
                                 files.count { folderFingerprints[it.path] == it.fingerprint } == folderFiles.size
                             }
@@ -686,7 +686,7 @@ internal class DiffReviewPanel(
             (listOfNotNull(tabs.selected) + tabs.all).firstOrNull { tab ->
                 !tab.state.refreshing &&
                     tab.state.snapshot.files
-                        .any { it.path == file.path && it.fingerprint == file.fingerprint }
+                        .any { isSameChange(it, file) }
             }
         if (matching != null) return matching
         val comparison = ReviewComparison(capturedLabels = file.beforeLabel to file.afterLabel)
@@ -707,7 +707,7 @@ internal class DiffReviewPanel(
             if (tab.state.refreshing) return@firstNotNullOfOrNull null
             val match =
                 tab.state.snapshot.files
-                    .firstOrNull { it.path == file.path && it.fingerprint == file.fingerprint }
+                    .firstOrNull { isSameChange(it, file) }
                     ?: return@firstNotNullOfOrNull null
             tab.state.summaries
                 .textFor(match.path, SummaryKind.FILE)
@@ -730,11 +730,11 @@ internal class DiffReviewPanel(
 
     internal fun findChangeSummary(files: List<ReviewFile>): String? {
         if (disposed || files.isEmpty()) return null
-        val target = files.map { it.path to it.fingerprint }.toSet()
+        val target = changeIdentity(files)
         return (listOfNotNull(tabs.selected) + tabs.all).firstNotNullOfOrNull { tab ->
             if (tab.state.refreshing) return@firstNotNullOfOrNull null
             val tabFiles = tab.state.snapshot.files
-            if (tabFiles.isEmpty() || tabFiles.map { it.path to it.fingerprint }.toSet() != target) return@firstNotNullOfOrNull null
+            if (!coversChange(tabFiles, target)) return@firstNotNullOfOrNull null
             tab.state.summaries
                 .textFor("", SummaryKind.ROOT)
                 ?.takeIf { it.isNotBlank() }
@@ -847,26 +847,11 @@ internal class DiffReviewPanel(
     private fun selectedPaths(): List<String> = tree.selectedFilePaths<ReviewFile>()
 
     private fun renderFiles() {
-        val selection = selectedPaths().toSet()
-        val root = DefaultMutableTreeNode("Changes")
-        val folders = mutableMapOf("" to root)
-        val selectedNodes = mutableListOf<TreePath>()
-        for (file in state.snapshot.files) {
-            var parent = root
-            var prefix = ""
-            for (folder in file.path.split('/').dropLast(1)) {
-                prefix += "$folder/"
-                val owner = parent
-                parent = folders.getOrPut(prefix) { DefaultMutableTreeNode(folder).also(owner::add) }
-            }
-            val node = DefaultMutableTreeNode(file)
-            parent.add(node)
-            if (file.path in selection) selectedNodes += TreePath(node.path)
-        }
+        val (root, selectedNodes) = buildDiffFileTree(state.snapshot.files, selectedPaths().toSet())
         tree.model = DefaultTreeModel(root)
         var row = 0
         while (row < tree.rowCount) tree.expandRow(row++)
-        tree.selectionPaths = selectedNodes.toTypedArray()
+        tree.selectionPaths = selectedNodes.map { TreePath(it.path) }.toTypedArray()
         untrackedBlock.isVisible = request.mode.usesWorkingTree
         untracked.showFiles(state.snapshot.untracked, included)
     }
@@ -876,7 +861,7 @@ internal class DiffReviewPanel(
         val tab =
             (listOfNotNull(tabs.selectedLive) + tabs.live).firstOrNull { review ->
                 review.state.snapshot.files
-                    .any { it.path == file.path && it.fingerprint == file.fingerprint }
+                    .any { isSameChange(it, file) }
             }
         DiffManager.getInstance().showDiff(project, createDiffRequest(project, file, tab?.let { it::diffSession }))
     }

@@ -260,14 +260,6 @@ internal fun findCodeDirectorySummary(
         ?.contents
         ?.firstNotNullOfOrNull { (it.component as? CodeReviewPanel)?.findDirectorySummary(path, absolutePath) }
 
-/** A folder of the file tree: [path] is project-relative. */
-private data class FolderEntry(
-    val name: String,
-    val path: String,
-) {
-    override fun toString() = name
-}
-
 /**
  * The Code Review control panel: the scope folder, its files and skipped files, and review tabs, each with a chat and a
  * canvas. Files are reloaded 1.5 s after a file under the scope changes on disk (saved edits included); unchanged files are
@@ -683,11 +675,10 @@ internal class CodeReviewPanel(
         val path = event.path
         if (ProjectDataPaths.isInternal(path)) return false
         watchedFiles?.let { watched -> return affectsDependencies(watched, event) }
-        if (path != root && !path.startsWith("$root/")) return false
-        if ("/.idea/" in "${path.removePrefix(root)}/") return false
+        if (!isReviewablePath(root, path)) return false
         scope?.let { scope ->
             // Changes in excluded files and folders need no reload.
-            val relative = listOf(scope.path, path.removePrefix(root).trim('/')).filter { it.isNotEmpty() }.joinToString("/")
+            val relative = scopeRelativePath(scope.path, root, path)
             if (path != root && scope.exclusions.excludes(relative, from = scope.path)) return false
         }
         val file = event.file ?: return true
@@ -990,35 +981,7 @@ internal class CodeReviewPanel(
                         else -> null
                     }
                 }.toSet()
-        val root = DefaultMutableTreeNode("Files")
-        val folders = HashMap<String, DefaultMutableTreeNode>()
-        folders[""] = root
-        val base = snapshot.baseFolder
-        val fileNodes = mutableListOf<Pair<DefaultMutableTreeNode, DefaultMutableTreeNode>>()
-        for (file in snapshot.files) {
-            // Paths below the scope folder; the folder itself is the invisible root.
-            val inBase = base.isNotEmpty() && file.path.startsWith("$base/")
-            val relative = if (inBase) file.path.removePrefix("$base/") else file.path
-            val prefix = if (inBase) "$base/" else ""
-            var parent = root
-            var folder = ""
-            for (name in relative.split('/').dropLast(1)) {
-                folder = if (folder.isEmpty()) name else "$folder/$name"
-                val owner = parent
-                parent =
-                    folders.getOrPut(
-                        folder,
-                    ) { DefaultMutableTreeNode(FolderEntry(name, prefix + folder)).also { fileNodes += owner to it } }
-            }
-            fileNodes += parent to DefaultMutableTreeNode(file)
-        }
-        // Folders before files in each folder, both in path order.
-        val children = fileNodes.groupBy({ it.first }, { it.second })
-        for ((parent, nodes) in children) {
-            nodes
-                .sortedWith(compareBy<DefaultMutableTreeNode> { it.userObject is CodeFile }.thenBy { it.userObject.toString() })
-                .forEach(parent::add)
-        }
+        val root = buildCodeFileTree(snapshot.files, snapshot.baseFolder)
         tree.model = DefaultTreeModel(root)
         val selected = mutableListOf<TreePath>()
         // Parents come first, so a folder opens only inside an open parent (expanding a path would open its parents too).
@@ -1039,17 +1002,15 @@ internal class CodeReviewPanel(
 
     private fun updateSkipped(snapshot: CodeSnapshot?) {
         skippedModel.clear()
-        val skipped = snapshot?.skipped.orEmpty()
         val total = skippedCount(snapshot)
-        skipped.take(MAX_LISTED_SKIPPED).forEach { skippedModel.addElement("${it.path} — ${it.reason.label}") }
-        if (total > skippedModel.size()) skippedModel.addElement("… ${total - skippedModel.size()} more")
+        skippedListing(snapshot?.skipped.orEmpty(), total, MAX_LISTED_SKIPPED).forEach(skippedModel::addElement)
         skippedBlock.isVisible = total > 0
         updateSkippedToggle()
     }
 
     private fun updateSkippedToggle() {
         val total = skippedCount(snapshot)
-        skippedToggle.text = "Skipped · ${String.format(Locale.US, "%,d", total)}"
+        skippedToggle.text = skippedToggleText(total)
         skippedToggle.icon = if (skippedScroll.isVisible) AllIcons.General.ArrowDown else AllIcons.General.ArrowRight
     }
 

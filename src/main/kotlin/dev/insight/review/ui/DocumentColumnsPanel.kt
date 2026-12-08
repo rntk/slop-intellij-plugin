@@ -283,7 +283,7 @@ internal abstract class DocumentColumnsPanel(
     }
 
     /** "1 file", "3 files": what a rail card or its summary spans. */
-    protected open fun countLabel(count: Int): String = if (count == 1) "1 file" else "$count files"
+    protected open fun countLabel(count: Int): String = pluralCount(count, "file")
 
     /** A section heading's link text: a source file's full path, or a diff's file name. */
     protected open fun headerTitle(file: ReviewSource): String = if (file is PatchSource) file.path.substringAfterLast('/') else file.path
@@ -342,8 +342,14 @@ internal abstract class DocumentColumnsPanel(
             border = noteBorder()
             val inner = width - cardScaled(NOTE_INSET) - cardScaled(2)
             val icon = item.icon
+            val iconSpace = if (icon != null) icon.iconWidth + cardScaled(4) else 0
             val title =
-                text(item.title, inner - if (icon != null) icon.iconWidth + cardScaled(4) else 0, cardFont(JBFont.label().asBold()).forReviewName(), null)
+                text(
+                    item.title,
+                    inner - iconSpace,
+                    cardFont(JBFont.label().asBold()).forReviewName(),
+                    null,
+                )
             add(
                 if (icon == null) {
                     title
@@ -534,7 +540,14 @@ internal abstract class DocumentColumnsPanel(
                         SourceSide.CURRENT
                     }
                 SourceTextView(file.text, 0, 1.0, firstLine = file.firstLine).apply {
-                    enableNavigation(project, file.file.path, file.fileText ?: file.text, file.absolutePath, side, file.sourceFile as? ReviewFile)
+                    enableNavigation(
+                        project,
+                        file.file.path,
+                        file.fileText ?: file.text,
+                        file.absolutePath,
+                        side,
+                        file.sourceFile as? ReviewFile,
+                    )
                 }
             }
             is DeepTopicSource ->
@@ -764,7 +777,14 @@ internal abstract class DocumentColumnsPanel(
         } else if (camera.zoom < DeepTopicsZoom.FOCUS - ZOOM_EPSILON) {
             // Zoom into what was clicked, not to the top of a long file.
             val band = scaled(FOCUS_BAND)
-            val top = (document.y - band / 2.0).toInt().coerceIn(section.bounds.y, maxOf(section.bounds.y, section.bounds.y + section.bounds.height - band))
+            val top =
+                (document.y - band / 2.0).toInt().coerceIn(
+                    section.bounds.y,
+                    maxOf(
+                        section.bounds.y,
+                        section.bounds.y + section.bounds.height - band,
+                    ),
+                )
             focusOn(Rectangle(section.bounds.x, top, section.bounds.width, minOf(band, section.bounds.height)), screen)
         }
     }
@@ -866,7 +886,7 @@ internal abstract class DocumentColumnsPanel(
         val top = screenY(shown.top.toDouble())
         val bottom = screenY(shown.bottom.toDouble())
         // A note sticks to the top of the view while its files continue, then leaves with them.
-        val y = maxOf(top, minOf(0.0, bottom - noteHeight)).roundToInt()
+        val y = stickyNoteY(top, bottom, noteHeight).roundToInt()
         component.setBounds(left.roundToInt(), y, width, noteHeight)
         component.validate()
         repaint()
@@ -1037,7 +1057,8 @@ internal abstract class DocumentColumnsPanel(
         bounds: Rectangle2D.Double,
         zoom: Double,
     ) {
-        val r = Rectangle(bounds.x.roundToInt(), bounds.y.roundToInt(), bounds.width.roundToInt(), bounds.height.roundToInt().coerceAtLeast(1))
+        val r =
+            Rectangle(bounds.x.roundToInt(), bounds.y.roundToInt(), bounds.width.roundToInt(), bounds.height.roundToInt().coerceAtLeast(1))
         g.color =
             resultColor(item.key)
                 ?: if (!item.placeholder && isSelected(item)) UIUtil.getListSelectionBackground(false) else UIUtil.getListBackground()
@@ -1061,7 +1082,14 @@ internal abstract class DocumentColumnsPanel(
         val icon = item.icon
         val titleLeft = left + if (icon != null) icon.iconWidth + (JBUI.scale(4) * scale).roundToInt() else 0
         wrap(item.title, g.getFontMetrics(titleFont), right - titleLeft).forEachIndexed { index, line ->
-            lines += CardLine(line, titleFont, if (item.placeholder) help else UIUtil.getLabelForeground(), icon.takeIf { index == 0 }, title = true)
+            lines +=
+                CardLine(
+                    line,
+                    titleFont,
+                    if (item.placeholder) help else UIUtil.getLabelForeground(),
+                    icon.takeIf { index == 0 },
+                    title = true,
+                )
         }
         lines += CardLine(listOfNotNull(countLabel(item.last - item.first + 1), item.levelLabel).joinToString(" · "), small, help)
         resultBadge(item.key)?.let { (badge, tooltip) -> lines += CardLine(badge, small, TraceStyle.MATCH_TEXT, tooltip = tooltip) }
@@ -1089,7 +1117,18 @@ internal abstract class DocumentColumnsPanel(
                 g.color = line.color
                 g.drawString(line.text, if (line.title) titleLeft else left, baseline)
                 if (line.tooltip != null) {
-                    hits += Hit(line.text, Rectangle2D.Double(left.toDouble(), y.toDouble(), metrics.stringWidth(line.text).toDouble(), lineHeight.toDouble()), line.tooltip, null)
+                    hits +=
+                        Hit(
+                            line.text,
+                            Rectangle2D.Double(
+                                left.toDouble(),
+                                y.toDouble(),
+                                metrics.stringWidth(line.text).toDouble(),
+                                lineHeight.toDouble(),
+                            ),
+                            line.tooltip,
+                            null,
+                        )
                 }
             } else {
                 var x = left
@@ -1097,7 +1136,13 @@ internal abstract class DocumentColumnsPanel(
                     val linkWidth = metrics.stringWidth(link.label)
                     g.color = if (link.action != null) JBUI.CurrentTheme.Link.Foreground.ENABLED else help
                     g.drawString(link.label, x, baseline)
-                    hits += Hit(link.label, Rectangle2D.Double(x.toDouble(), y.toDouble(), linkWidth.toDouble(), lineHeight.toDouble()), link.tooltip, link.action)
+                    hits +=
+                        Hit(
+                            link.label,
+                            Rectangle2D.Double(x.toDouble(), y.toDouble(), linkWidth.toDouble(), lineHeight.toDouble()),
+                            link.tooltip,
+                            link.action,
+                        )
                     x += linkWidth + (JBUI.scale(8) * scale).roundToInt()
                 }
             }
@@ -1114,21 +1159,7 @@ internal abstract class DocumentColumnsPanel(
         text: String,
         metrics: FontMetrics,
         width: Int,
-    ): List<String> {
-        val lines = mutableListOf<String>()
-        var line = ""
-        for (word in text.split(' ').filter { it.isNotEmpty() }) {
-            val candidate = if (line.isEmpty()) word else "$line $word"
-            if (line.isNotEmpty() && metrics.stringWidth(candidate) > width) {
-                lines += line
-                line = word
-            } else {
-                line = candidate
-            }
-        }
-        if (line.isNotEmpty() || lines.isEmpty()) lines += line
-        return lines
-    }
+    ): List<String> = wrapWords(text, width, metrics::stringWidth)
 
     private fun paintHeader(
         g: Graphics2D,

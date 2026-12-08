@@ -25,8 +25,8 @@ import dev.insight.review.ReviewedFiles
 import dev.insight.review.SummaryNode
 import dev.insight.review.ui.CameraKeys
 import dev.insight.review.ui.CameraMemory
-import dev.insight.review.ui.DocumentCameraHost
 import dev.insight.review.ui.DeepTopicsDocumentPanel
+import dev.insight.review.ui.DocumentCameraHost
 import dev.insight.review.ui.ReviewTileStat
 import dev.insight.review.ui.SourceCanvasActions
 import dev.insight.review.ui.SummaryCanvasActions
@@ -36,8 +36,6 @@ import dev.insight.review.ui.TopicsCanvasCard
 import dev.insight.review.ui.TopicsCard
 import dev.insight.review.ui.TopicsCardLabels
 import dev.insight.review.ui.addDeepTopicContextItem
-import dev.insight.review.ui.countStat
-import dev.insight.review.ui.tileCount
 import dev.insight.settings.ChatSettings
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CancellationException
@@ -319,7 +317,7 @@ internal class DeepTopicsView(
                         if (currentExtract == extractRun) {
                             extractJob = null
                             lastRequest = null
-                            placeholderMessage = "Could not extract symbols: ${e.message ?: e.javaClass.simpleName}"
+                            placeholderMessage = extractionFailureMessage(e)
                             render()
                         }
                     }
@@ -349,12 +347,7 @@ internal class DeepTopicsView(
         wholeFiles = if (wholeFileScope) fileUnits.keys else emptySet()
         reasonTree = null
         unitsByPath = (units + importUnits).associateBy { it.path }
-        var restored = deepTopicsFor(units, topics)
-        for ((path, entry) in saved) {
-            if (path in restored.labels) continue
-            restored = runCatching { restored.assign(path, entry.topic) }.getOrDefault(restored)
-            if (path in restored.labels) entry.reason?.let { reasons[path] = it }
-        }
+        val restored = restoreSavedTopics(deepTopicsFor(units, topics), saved, reasons)
         topics = restored
         reasons.keys.retainAll(restored.labels.keys)
         reviewed.restore(units + importUnits)
@@ -365,20 +358,7 @@ internal class DeepTopicsView(
         onChanged()
     }
 
-    internal fun stats(): List<ReviewTileStat> {
-        val current = topics ?: return emptyList()
-        if (current.labels.isEmpty()) return emptyList()
-        val classified = current.labels.size
-        return listOf(
-            countStat(
-                current.labels.values
-                    .distinct()
-                    .size,
-                "topic",
-            ),
-            ReviewTileStat("${tileCount(classified)} / ${tileCount(current.files.size)}", "symbols classified"),
-        )
-    }
+    internal fun stats(): List<ReviewTileStat> = deepTopicStats(topics)
 
     private fun content(): TopicsCard? {
         val current = topics ?: return null
@@ -387,34 +367,8 @@ internal class DeepTopicsView(
         val tree = reasonTree ?: deepTopicReasonTree(allUnits + importUnits).also { reasonTree = it }
         // Derived after every change of labels, so import blocks follow the code they import as it is classified.
         val derived = deriveImportTopics(importUnits, allUnits, current.labels, importedTopics)
-        val shown =
-            if (derived.isEmpty()) {
-                current
-            } else {
-                ReviewTopics(allUnits + importUnits, current.labels + derived.mapValues { it.value.label })
-            }
-        val shownReasons = if (derived.isEmpty()) reasons else reasons + derived.mapValues { it.value.reason }
+        val (shown, shownReasons) = withDerivedTopics(current, allUnits + importUnits, reasons, derived)
         return TopicsCard(shown, deepTopicReasons(tree, shownReasons), canRun = canRun).also { card = it }
-    }
-
-    /** Saved entries of the project files [extraction]'s imports resolve to, other than the files it shows. */
-    private fun importedEntries(
-        core: DeepTopicsIndexCore,
-        extraction: DeepTopicExtraction,
-    ): Map<String, List<Pair<String, String>>> {
-        val targets =
-            extraction.imports
-                .flatMap { unit -> unit.imports.mapNotNull { it.target?.absolutePath } }
-                .filterTo(LinkedHashSet()) { it !in extraction.fileUnits }
-        return targets
-            .mapNotNull { path ->
-                core
-                    .entries(path)
-                    ?.entries
-                    ?.map { it.qualifiedName to it.topic }
-                    ?.takeIf { it.isNotEmpty() }
-                    ?.let { path to it }
-            }.toMap()
     }
 
     /** Coalesces the refreshes of a run's answers into one render per [RENDER_BATCH_MS]. */
@@ -450,12 +404,7 @@ internal class DeepTopicsView(
             )
         } else {
             val running = classifyJob?.isActive == true
-            val extracting = "Extracting PSI symbols…".takeIf { isExtracting() }
-            val shownStatus =
-                listOfNotNull(
-                    scopeLabel?.takeIf { it.isNotBlank() },
-                    extracting ?: status,
-                ).joinToString(" · ").ifEmpty { null }
+            val shownStatus = deepTopicsStatusLine(scopeLabel, isExtracting(), status)
             component.add(
                 topicsCard.card(
                     content,
@@ -605,7 +554,7 @@ internal class DeepTopicsView(
         val current = ++classifyRun
 
         fun isCurrent() = current == classifyRun
-        status = "Classifying ${units.size - start.labels.size} symbols…"
+        status = classifyingStartStatus(units.size - start.labels.size)
         card = null
         classifyJob =
             scope.value.launch {
@@ -620,7 +569,7 @@ internal class DeepTopicsView(
                             throw e
                         } catch (e: Exception) {
                             LOG.info("Deep topics model is not usable: ${e.message}")
-                            status = "The model could not be used: ${e.message ?: e.javaClass.simpleName} Check Insight Chat settings."
+                            status = modelUnusableStatus(e)
                             return
                         }
                     if (complete == null) {
@@ -674,16 +623,16 @@ internal class DeepTopicsView(
                                 },
                                 onProgress = { done, total ->
                                     withContext(Dispatchers.EDT) {
-                                        progress?.fraction(if (total == 0) 1.0 else done.toDouble() / total)
+                                        progress?.fraction(progressFraction(done, total))
                                         progress?.text("$done of $total symbols classified")
-                                        if (isCurrent()) status = "Classifying… $done of $total symbols"
+                                        if (isCurrent()) status = classifyingProgressStatus(done, total)
                                     }
                                 },
                                 onAnswer = { _, answer -> answerReason = deepTopicReason(answer) },
                             )
                         }
                     if (isCurrent()) {
-                        status = result.error?.let { "Last failure: ${it.take(300)}" }
+                        status = lastFailureStatus(result.error)
                     }
                 }
                 try {
@@ -699,7 +648,7 @@ internal class DeepTopicsView(
                     throw e
                 } catch (e: Exception) {
                     LOG.warn("Deep topic classification failed", e)
-                    if (isCurrent()) status = "Classification failed: ${e.message ?: e.javaClass.simpleName}"
+                    if (isCurrent()) status = classificationFailedStatus(e)
                 } finally {
                     store?.requestEditorRefresh(savedPaths.toSet())
                     if (isCurrent()) {

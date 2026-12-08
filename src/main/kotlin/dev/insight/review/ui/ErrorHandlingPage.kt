@@ -573,14 +573,8 @@ internal class ErrorHandlingPage(
     private val scoringItems = HashSet<Pair<String, ErrorHandlingRange>>()
     private val scoringFailures = HashMap<Pair<String, ErrorHandlingRange>, String>()
 
-    private data class AskStats(
-        val ranked: Int,
-        val matching: Int,
-        val unranked: Int,
-    )
-
     /** Counts for the asked question within the current kind and diff filter. */
-    private var askStats: AskStats? = null
+    private var askStats: ErrorAskStats? = null
 
     internal val questionField =
         JBTextField().apply {
@@ -967,26 +961,8 @@ internal class ErrorHandlingPage(
     private fun updateRankingStatus() {
         val running = rankingJob?.isActive == true
         askButton.text = if (running) "Stop" else "Ask"
-        val question = askedQuestion
-        val progress = rankingProgress
-        val parts = mutableListOf<String>()
-        when {
-            progress != null && progress.second == 0 -> parts += "Preparing cases…"
-            progress != null -> parts += "Ranking ${progress.first} / ${progress.second}…"
-        }
-        if (question != null && progress?.second != 0) {
-            val stats = askStats
-            if (stats != null) {
-                parts += "${stats.matching} of ${stats.ranked} ranked cases ≥ ${thresholdSlider.value}%"
-                if (stats.unranked > 0 && progress == null) parts += "${stats.unranked} not ranked"
-            }
-        }
-        if (rankingFailures.isNotEmpty()) {
-            parts += "${rankingFailures.size} failed (${rankingFailures.values.last()}); ask again to retry"
-        }
-        rankingNotice?.let { parts += it }
-        if (question == null && parts.isEmpty()) parts += "Ask a yes/no question to keep only the cases it fits."
-        rankingStatusLabel.text = parts.joinToString(" · ")
+        rankingStatusLabel.text =
+            errorRankingStatus(rankingProgress, askedQuestion, askStats, thresholdSlider.value, rankingFailures.values, rankingNotice)
     }
 
     /** The Ask question in the field, or the last one asked when the field is empty. */
@@ -1432,38 +1408,21 @@ internal class ErrorHandlingPage(
             when {
                 !asking -> base
                 question == null -> ErrorHandlingReport(emptyList(), base.totalFilesScanned, base.unsupportedFiles)
-                else ->
-                    ErrorHandlingReport(
-                        base.files.mapNotNull { file ->
-                            val matching = file.ranges.filter { range -> scores[file.path to range]?.let { it >= threshold } == true }
-                            if (matching.isEmpty()) null else file.copy(ranges = matching)
-                        },
-                        base.totalFilesScanned,
-                        base.unsupportedFiles,
-                    )
+                else -> filterReportByScore(base, scores, threshold)
             }
-        askStats = question?.let { AskStats(scores.size, filtered.totalRanges, base.totalRanges - scores.size) }
+        askStats = question?.let { ErrorAskStats(scores.size, filtered.totalRanges, base.totalRanges - scores.size) }
         filteredReport = filtered
 
-        val total = filtered.totalRanges
-        val fileCount = filtered.filesWithErrors.size
         val ignoredFiles = if (activeIgnore.isEmpty) 0 else ready.report.filesWithErrors.count { activeIgnore.isIgnored(it.path) }
-        val ignoredNote =
-            if (ignoredFiles > 0) {
-                " · $ignoredFiles ${if (ignoredFiles == 1) "file" else "files"} ignored"
-            } else {
-                ""
-            }
-        val searchNote = if (activeSearch.isEmpty) "" else " · search on"
-        val unsupportedNote =
-            if (ready.report.unsupportedFiles > 0) {
-                " · ${ready.report.unsupportedFiles} unsupported"
-            } else {
-                ""
-            }
-        summaryLabel.text = "Constructs · $total ${if (total == 1) "occurrence" else "occurrences"} in " +
-            "$fileCount ${if (fileCount == 1) "file" else "files"}" +
-            (if (question != null) " match the question" else "") + ignoredNote + searchNote + unsupportedNote
+        summaryLabel.text =
+            errorSummaryText(
+                filtered.totalRanges,
+                filtered.filesWithErrors.size,
+                question != null,
+                ignoredFiles,
+                !activeSearch.isEmpty,
+                ready.report.unsupportedFiles,
+            )
 
         val prevSelected = currentItem()
         val items = mutableListOf<RangeItem>()
@@ -1516,19 +1475,19 @@ internal class ErrorHandlingPage(
         syncingSelection = true
         try {
             tree.emptyText.text =
-                when {
-                    ready.report.totalRanges == 0 -> "No constructs found in scope"
-                    !activeIgnore.isEmpty && ready.report.filtered(ignore = activeIgnore).totalRanges == 0 ->
-                        "All construct occurrences are hidden by the ignore list"
-                    !activeSearch.isEmpty && unkindedReport(ready.report).totalRanges == 0 ->
-                        "No occurrences match the search"
-                    kindChooser.selection.isEmpty() -> "No constructs selected; choose some with the constructs button"
-                    asking && question == null -> "Ask a question above to filter occurrences"
-                    asking && rankingProgress != null -> "Ranking occurrences…"
-                    asking -> "No ranked occurrences at or above ${thresholdSlider.value}%"
-                    changedOnly -> "No selected constructs on changed lines"
-                    else -> "No occurrences of the selected constructs"
-                }
+                errorTreeEmptyText(
+                    reportHasNoRanges = ready.report.totalRanges == 0,
+                    ignoreActive = !activeIgnore.isEmpty,
+                    allHiddenByIgnore = { ready.report.filtered(ignore = activeIgnore).totalRanges == 0 },
+                    searchActive = !activeSearch.isEmpty,
+                    searchLeavesNothing = { unkindedReport(ready.report).totalRanges == 0 },
+                    noKindsSelected = kindChooser.selection.isEmpty(),
+                    asking = asking,
+                    hasQuestion = question != null,
+                    ranking = rankingProgress != null,
+                    thresholdPercent = thresholdSlider.value,
+                    changedOnly = changedOnly,
+                )
             treeModel.reload()
             expandDirectories(rootNode)
         } finally {

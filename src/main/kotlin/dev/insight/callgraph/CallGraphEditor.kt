@@ -226,24 +226,13 @@ private class CallGraphPanel(
 
     private fun summary(result: CallGraphResult): String {
         val graph = result.graph
-        val limit = if (graph.truncated) " · incomplete" else ""
-        return "${graph.nodes.size} functions · ${graph.edges.size} calls$limit"
+        return callGraphSummary(graph.nodes.size, graph.edges.size, graph.truncated)
     }
 
     private fun selectionChanged(id: Int?) {
-        focus.isEnabled = id != null &&
-            id != 0 &&
-            result
-                ?.graph
-                ?.nodes
-                ?.getOrNull(id)
-                ?.inProject == true
-        exploreFlow.isEnabled = id == null ||
-            result
-                ?.graph
-                ?.nodes
-                ?.getOrNull(id)
-                ?.inProject == true
+        val inProject = id?.let { result?.graph?.nodes?.getOrNull(it) }?.inProject
+        focus.isEnabled = canFocusOnNode(id, inProject)
+        exploreFlow.isEnabled = canExploreFlow(id, inProject)
     }
 
     private fun navigate(id: Int) {

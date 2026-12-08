@@ -456,8 +456,19 @@ class NoteCanvasTest : BasePlatformTestCase() {
             assertEquals("21%", percentage())
             // The diff scales with the zoom while the rail keeps a readable width.
             assertEquals(rail.width, panel.railCardOnScreen("1:product > feature")!!.width, 0.5)
-            val shownSection = panel.screenOf(java.awt.geom.Point2D.Double(section.maxX, 0.0)).x -
-                panel.screenOf(java.awt.geom.Point2D.Double(section.x.toDouble(), 0.0)).x
+            val sectionRight =
+                panel
+                    .screenOf(
+                        java.awt.geom.Point2D
+                            .Double(section.maxX, 0.0),
+                    ).x
+            val sectionLeft =
+                panel
+                    .screenOf(
+                        java.awt.geom.Point2D
+                            .Double(section.x.toDouble(), 0.0),
+                    ).x
+            val shownSection = sectionRight - sectionLeft
             assertEquals(section.width * dev.insight.codereview.DeepTopicsZoom.INITIAL / 1.2, shownSection, 1.0)
             (descendants(canvas).first { it.name == "document-zoom-reset" } as javax.swing.JButton).doClick()
             assertEquals("100%", percentage())
@@ -584,12 +595,26 @@ class NoteCanvasTest : BasePlatformTestCase() {
             assertFalse(button("document-back").isEnabled)
             val card = panel.railCardOnScreen("0:target")!!
             panel.dispatchEvent(
-                MouseEvent(panel, MouseEvent.MOUSE_PRESSED, 0, MouseEvent.BUTTON1_DOWN_MASK, card.centerX.toInt(), card.y.toInt() + 4, 1, false, 1),
+                MouseEvent(
+                    panel,
+                    MouseEvent.MOUSE_PRESSED,
+                    0,
+                    MouseEvent.BUTTON1_DOWN_MASK,
+                    card.centerX.toInt(),
+                    card.y.toInt() + 4,
+                    1,
+                    false,
+                    1,
+                ),
             )
             panel.dispatchEvent(MouseEvent(panel, MouseEvent.MOUSE_RELEASED, 0, 0, card.centerX.toInt(), card.y.toInt() + 4, 1, false, 1))
             assertEquals("100%", percentage())
             // The card's first file starts in view, below its sticky header.
-            val first = panel.screenOf(java.awt.geom.Point2D.Double(panel.sectionBounds(1)!!.x.toDouble(), panel.sectionBounds(1)!!.y.toDouble()))
+            val first =
+                panel.screenOf(
+                    java.awt.geom.Point2D
+                        .Double(panel.sectionBounds(1)!!.x.toDouble(), panel.sectionBounds(1)!!.y.toDouble()),
+                )
             assertTrue(first.y >= 0 && first.y < panel.height / 2)
             assertTrue(first.x >= 0 && first.x < panel.width)
             assertEquals("0:target", panel.activeKey)
@@ -785,16 +810,26 @@ class NoteCanvasTest : BasePlatformTestCase() {
             repeat(4) { (descendants(canvas).first { it.name == "document-zoom-out" } as javax.swing.JButton).doClick() }
             val key = "1:product > ${label.lowercase()}"
             val rail = panel.railCardBounds(key)!!
-            assertTrue(rail.width > com.intellij.util.ui.JBUI.scale(DocumentColumnsPanel.RAIL_CARD_WIDTH))
-            assertTrue(
-                rail.width >=
-                    panel.getFontMetrics(com.intellij.util.ui.JBFont.label().asBold()).stringWidth(label),
-            )
+            val baseRailWidth =
+                com.intellij.util.ui.JBUI
+                    .scale(DocumentColumnsPanel.RAIL_CARD_WIDTH)
+            assertTrue(rail.width > baseRailWidth)
+            val labelWidth =
+                panel
+                    .getFontMetrics(
+                        com.intellij.util.ui.JBFont
+                            .label()
+                            .asBold(),
+                    ).stringWidth(label)
+            assertTrue(rail.width >= labelWidth)
             // The file's note fits the summary's longest word on one line, at any zoom.
             panel.focusFile(0)
             val summary = panel.shownNote()!!
             assertEquals("summary:src/feature.kt", summary.name)
-            assertTrue(summary.width > com.intellij.util.ui.JBUI.scale(DocumentColumnsPanel.SUMMARY_WIDTH))
+            val baseSummaryWidth =
+                com.intellij.util.ui.JBUI
+                    .scale(DocumentColumnsPanel.SUMMARY_WIDTH)
+            assertTrue(summary.width > baseSummaryWidth)
             layoutTree(summary)
             assertWordFitsOnOneLine(
                 descendants(summary).filterIsInstance<javax.swing.text.JTextComponent>().single { it.text == longWord },
@@ -896,7 +931,9 @@ class NoteCanvasTest : BasePlatformTestCase() {
             fun texts(note: JComponent) = descendants(note).filterIsInstance<javax.swing.text.JTextComponent>().map { it.text }
             // Topic order, not path order; the file without a topic comes last.
             assertEquals(listOf("src/auth.kt", "src/wallet.kt", "ui/form.kt", "docs/new.md"), panel.outline.files.map { it.path })
-            val sections = panel.outline.files.indices.map { panel.sectionBounds(it)!! }
+            val sections =
+                panel.outline.files.indices
+                    .map { panel.sectionBounds(it)!! }
             for (node in panel.outline.nodes) {
                 val card = panel.railCardBounds("${node.level}:${node.identity}")!!
                 assertEquals(node.fullPath, sections[node.first].y, card.y)
@@ -916,7 +953,11 @@ class NoteCanvasTest : BasePlatformTestCase() {
             val fileNote = panel.shownNote()!!
             assertEquals("summary:src/auth.kt", fileNote.name)
             assertTrue(texts(fileNote).contains("Adds token refresh."))
-            val section = panel.screenOf(java.awt.geom.Point2D.Double(sections[0].x.toDouble(), sections[0].y.toDouble()))
+            val section =
+                panel.screenOf(
+                    java.awt.geom.Point2D
+                        .Double(sections[0].x.toDouble(), sections[0].y.toDouble()),
+                )
             assertTrue(fileNote.x + fileNote.width <= section.x + 1)
             panel.focusFile(1)
             assertTrue(texts(panel.shownNote()!!).contains("No summary yet"))
@@ -924,7 +965,17 @@ class NoteCanvasTest : BasePlatformTestCase() {
             // Selecting a topic outlines its files and survives summary updates.
             val auth = panel.railCardOnScreen("2:storage > user > auth")!!
             panel.dispatchEvent(
-                MouseEvent(panel, MouseEvent.MOUSE_PRESSED, 0, MouseEvent.BUTTON1_DOWN_MASK, auth.centerX.toInt(), auth.y.toInt() + 4, 1, false, 1),
+                MouseEvent(
+                    panel,
+                    MouseEvent.MOUSE_PRESSED,
+                    0,
+                    MouseEvent.BUTTON1_DOWN_MASK,
+                    auth.centerX.toInt(),
+                    auth.y.toInt() + 4,
+                    1,
+                    false,
+                    1,
+                ),
             )
             panel.dispatchEvent(MouseEvent(panel, MouseEvent.MOUSE_RELEASED, 0, 0, auth.centerX.toInt(), auth.y.toInt() + 4, 1, false, 1))
             assertTrue(canvas.topicsView.isSelected(panel.outline.nodes.single { it.identity == "storage > user > auth" }))
@@ -951,8 +1002,15 @@ class NoteCanvasTest : BasePlatformTestCase() {
             assertTrue(texts(rebuilt.shownNote()!!).contains("Validates the card number."))
             // The file header's title opens the file.
             rebuilt.focusFile(0)
-            assertTrue(dev.insight.review.ui.linkLabels(rebuilt).contains("auth.kt"))
-            assertTrue(dev.insight.review.ui.clickLink(rebuilt, "auth.kt"))
+            assertTrue(
+                dev.insight.review.ui
+                    .linkLabels(rebuilt)
+                    .contains("auth.kt"),
+            )
+            assertTrue(
+                dev.insight.review.ui
+                    .clickLink(rebuilt, "auth.kt"),
+            )
             assertEquals(listOf("src/auth.kt"), opened)
             canvas.updateTopics(null)
             assertTrue(descendants(canvas).none { it is ChangeTopicsPanel })
@@ -1089,7 +1147,11 @@ class NoteCanvasTest : BasePlatformTestCase() {
                 document.navigate(dev.insight.codereview.DeepTopicsKey.DOWN)
             }
             assertTrue(document.toDocument(Point(0, 0)).y < file.y + file.height)
-            assertTrue(dev.insight.review.ui.linkLabels(document).contains("file1.kt"))
+            assertTrue(
+                dev.insight.review.ui
+                    .linkLabels(document)
+                    .contains("file1.kt"),
+            )
             assertNotNull(document.railCardOnScreen("0:storage"))
 
             selectTopicsMode(descendants(canvas), "Hierarchy")
@@ -1495,7 +1557,13 @@ class NoteCanvasTest : BasePlatformTestCase() {
                     )
                 } else if (mode == ReviewSummariesMode.DOCUMENT) {
                     // The Document paints its level labels on the rail cards.
-                    assertTrue(descendants(canvas).filterIsInstance<ChangeSummaryDocumentPanel>().single().railKeys.isNotEmpty())
+                    assertTrue(
+                        descendants(canvas)
+                            .filterIsInstance<ChangeSummaryDocumentPanel>()
+                            .single()
+                            .railKeys
+                            .isNotEmpty(),
+                    )
                 } else {
                     assertTrue(descendants(canvas).filterIsInstance<JLabel>().any { it.text == "Level 4" })
                 }
@@ -1568,7 +1636,11 @@ class NoteCanvasTest : BasePlatformTestCase() {
             val fileNote = panel.shownNote()!!
             assertEquals("summary:src/auth/Auth.kt", fileNote.name)
             assertTrue(texts(fileNote).contains("Adds token refresh."))
-            val left = panel.screenOf(java.awt.geom.Point2D.Double(sections[1].x.toDouble(), sections[1].y.toDouble()))
+            val left =
+                panel.screenOf(
+                    java.awt.geom.Point2D
+                        .Double(sections[1].x.toDouble(), sections[1].y.toDouble()),
+                )
             assertTrue(fileNote.x + fileNote.width <= left.x + 1)
             panel.focusFile(0)
             assertTrue(texts(panel.shownNote()!!).contains("No summary yet"))
@@ -1576,7 +1648,17 @@ class NoteCanvasTest : BasePlatformTestCase() {
             // Selecting a folder on the rail outlines it, survives updates, and carries over to Hierarchy.
             val card = panel.railCardOnScreen("directory:src")!!
             panel.dispatchEvent(
-                MouseEvent(panel, MouseEvent.MOUSE_PRESSED, 0, MouseEvent.BUTTON1_DOWN_MASK, card.centerX.toInt(), card.y.toInt() + 4, 1, false, 1),
+                MouseEvent(
+                    panel,
+                    MouseEvent.MOUSE_PRESSED,
+                    0,
+                    MouseEvent.BUTTON1_DOWN_MASK,
+                    card.centerX.toInt(),
+                    card.y.toInt() + 4,
+                    1,
+                    false,
+                    1,
+                ),
             )
             panel.dispatchEvent(MouseEvent(panel, MouseEvent.MOUSE_RELEASED, 0, 0, card.centerX.toInt(), card.y.toInt() + 4, 1, false, 1))
             assertEquals("directory:src", canvas.summariesView.selected)
@@ -1593,7 +1675,10 @@ class NoteCanvasTest : BasePlatformTestCase() {
             rebuilt.focusFile(0)
             assertTrue(texts(rebuilt.shownNote()!!).contains("Documents the setup."))
             rebuilt.focusFile(1)
-            assertTrue(dev.insight.review.ui.clickLink(rebuilt, "Auth.kt"))
+            assertTrue(
+                dev.insight.review.ui
+                    .clickLink(rebuilt, "Auth.kt"),
+            )
             assertEquals(listOf("src/auth/Auth.kt"), opened)
             canvas.showSummariesMode(ReviewSummariesMode.HIERARCHY)
             layoutTree(canvas)

@@ -65,10 +65,7 @@ import javax.swing.JEditorPane
 import javax.swing.JMenuItem
 import javax.swing.JPopupMenu
 import javax.swing.event.HyperlinkEvent
-import javax.swing.text.AttributeSet
 import javax.swing.text.DefaultCaret
-import javax.swing.text.html.HTML
-import javax.swing.text.html.HTMLDocument
 
 private val LOG = logger<LinkedTextLinks>()
 
@@ -607,11 +604,7 @@ internal class LinkedTextPane(
 
     private fun linkAt(point: Point): ReportLink? {
         val offset = viewToModel2D(point).takeIf { it >= 0 } ?: return null
-        val document = document as? HTMLDocument ?: return null
-        val element = document.getCharacterElement(offset.coerceIn(0, maxOf(0, document.length - 1)))
-        val anchor = element?.attributes?.getAttribute(HTML.Tag.A) as? AttributeSet ?: return null
-        val id = parseReportLinkHref(anchor.getAttribute(HTML.Attribute.HREF) as? String) ?: return null
-        return shown?.rendered?.links?.getOrNull(id)
+        return reportLinkAtOffset(document, offset, shown?.rendered?.links.orEmpty())
     }
 }
 
@@ -643,10 +636,10 @@ internal class LinkedTextFollower(
     ) {
         val index = index() ?: return
         val navigator = navigator().takeUnless { inEditor }
-        when {
-            link.kind == ReportTargetKind.EXTERNAL_URL -> link.externalUrl?.let(BrowserUtil::browse)
-            shift || link.kind == ReportTargetKind.DIRECTORY -> showContext(link, point)
-            link.kind == ReportTargetKind.SYMBOL -> {
+        when (linkActivation(link.kind, shift)) {
+            LinkActivation.OPEN_URL -> link.externalUrl?.let(BrowserUtil::browse)
+            LinkActivation.SHOW_CONTEXT -> showContext(link, point)
+            LinkActivation.FOLLOW_SYMBOL -> {
                 val mention = link.symbol
                 val ctx = navigator as? ContextualLinkedTextNavigator
                 val byFile: ((SymbolCandidateFile) -> Unit)? =
@@ -669,7 +662,7 @@ internal class LinkedTextFollower(
                     }
                 }
             }
-            else -> {
+            LinkActivation.OPEN_FILE -> {
                 val ctx = navigator as? ContextualLinkedTextNavigator
                 val preferred = if (link.isAmbiguous) ctx?.preferredFile(link.candidates) else null
                 if (preferred != null) {

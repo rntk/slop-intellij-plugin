@@ -28,7 +28,6 @@ import dev.insight.graph.CallGraphEdge
 import dev.insight.graph.CallGraphNode
 import dev.insight.graph.CallGraphResult
 import dev.insight.graph.CallOccurrence
-import dev.insight.graph.CallOperation
 import dev.insight.graph.RelationKind
 import dev.insight.graph.SymbolKind
 
@@ -181,7 +180,7 @@ object ProjectGraphAnalyzer {
                 }
             if (call != null) {
                 occurrence(from, element, call)
-                val callKind = if (call.operation == CallOperation.INVOKE) RelationKind.CALL else RelationKind.REFERENCE
+                val callKind = relationOf(call.operation)
                 if (!inferredOnly || !call.byName) call.targets.forEach { emit(from, source(it), relation ?: callKind, call.callee) }
             }
             if (inRange && relation == RelationKind.IMPORT && element !is PsiFile) {
@@ -742,7 +741,7 @@ internal class ProjectGraphBuilder(
                     val receivers = bindings(resolution.receiver)
                     val bindings = bindings(resolution.callee)
                     // A call through a callable value (parameter, property, variable) continues at that binding, like Go to Declaration.
-                    val held = if (targets.isEmpty()) bindings.filter { !isFile[it] } else emptyList()
+                    val held = heldBindings(targets, bindings) { isFile[it] }
                     // Too generic to link, but the user may pick one; project declarations first, bounded so names like `get` stay cheap.
                     val choices =
                         if (targets.isEmpty()) {
@@ -784,11 +783,7 @@ internal class ProjectGraphBuilder(
                             bindings,
                             CallSiteAnalyzer.frames(site, scopeElement, supports),
                             resolution.receiverType,
-                            if (targets.isEmpty() && resolution.targets.isNotEmpty()) {
-                                "Implementation unknown: the IDE returned candidates without navigable source declarations."
-                            } else {
-                                null
-                            },
+                            unresolvedReason(targets, resolution.targets.size),
                             resolution.byName,
                             held,
                             choices,
@@ -821,7 +816,7 @@ internal class ProjectGraphBuilder(
                                 choiceKeys = choices.mapNotNull { nodeKeys[it] },
                             )
                     }
-                    val relation = if (resolution.operation == CallOperation.INVOKE) RelationKind.CALL else RelationKind.REFERENCE
+                    val relation = relationOf(resolution.operation)
                     record.displayTargets.forEach { edge(CallGraphEdge(owner, it, relation)) }
                 },
                 scope = scope,
@@ -917,20 +912,7 @@ internal class ProjectGraphBuilder(
         cached: CachedFileResolution,
         unresolvedIds: List<Int>,
     ): Boolean {
-        for (e in cached.edges) {
-            val fromId = ids[e.from] ?: continue
-            val toId = ids[e.to] ?: continue
-            edge(CallGraphEdge(fromId, toId, e.kind))
-        }
-        for (e in cached.unresolvedEdges) {
-            val fromId = ids[e.from] ?: continue
-            val toId = unresolvedIds.getOrNull(e.unresolvedIndex) ?: continue
-            edge(CallGraphEdge(fromId, toId, e.kind))
-        }
-        for (e in cached.directoryEdges) {
-            val fromId = ids[e.from] ?: continue
-            filesByDirectory[e.directoryPath].orEmpty().forEach { edge(CallGraphEdge(fromId, it, e.kind)) }
-        }
+        replayedEdges(cached, ids::get, unresolvedIds) { filesByDirectory[it].orEmpty() }.forEach(::edge)
         for (occ in cached.occurrences) {
             occ.toOccurrence(ids::get, unresolvedIds)?.let { occurrences += it }
         }
@@ -946,8 +928,7 @@ internal class ProjectGraphBuilder(
 
     /** The graph so far; needs no read action. */
     fun finish(): CallGraphResult {
-        val calls = edges.filter { it.kind == RelationKind.CALL }.mapTo(hashSetOf()) { it.caller to it.callee }
-        val kept = edges.filterTo(linkedSetOf()) { it.kind != RelationKind.REFERENCE || (it.caller to it.callee) !in calls }
+        val kept = withoutShadowedReferences(edges)
         return CallGraphResult(CallGraph(nodes.toList(), kept, false, projectGraph = true), pointers.toList(), occurrences.toList())
     }
 }

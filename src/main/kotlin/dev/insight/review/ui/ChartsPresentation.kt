@@ -134,3 +134,22 @@ internal val ChartsViewState.followsContent: Boolean
     get() = chart == ChartType.TREE || (chart != ChartType.RADAR && linesPreview?.kind == LineChartPreviewKind.SUMMARY)
 
 internal fun String.ellipsized(max: Int) = if (length <= max) this else take(max - 1) + "…"
+
+/** A metric tab's title and tooltip; the Found tab names the search it shows. */
+internal fun chartMetricTabText(
+    metric: LineChartMetric,
+    search: ChartSearchResult?,
+): Pair<String, String> {
+    val found =
+        search?.takeIf { metric == LineChartMetric.FOUND }
+            ?: return metric.label to metric.description
+    return "Search: ${found.query.ellipsized(ChartsPresentation.SEARCH_TAB_CHARS)}" to
+        "${found.files.size} files found for “${found.query}”"
+}
+
+/** The search field's hint for what to ask. */
+internal fun chartSearchHint(diffReview: Boolean): String =
+    if (diffReview) "Find changed files, e.g. “error handling”" else "Find files, e.g. “settings persistence”"
+
+/** The status a failed search leaves: the exception's message, else its class name. */
+internal fun chartSearchFailure(error: Exception): String = "The search failed: ${error.message ?: error.javaClass.simpleName}"

@@ -459,10 +459,9 @@ internal class WallView(
     /** The 0-based row indices currently emphasized for [path] after navigating to a link target. */
     internal fun highlightedRows(path: String): Set<Int> = if (highlightedTarget?.first == path) highlightedTarget!!.second else emptySet()
 
-    private fun unviewedLinkText(): String = if (showOnlyUnviewed) "Show viewed" else "Only unviewed"
+    private fun unviewedLinkText(): String = wallUnviewedLink(showOnlyUnviewed).first
 
-    private fun unviewedLinkTooltip(): String =
-        if (showOnlyUnviewed) "Show viewed files on the wall again" else "Show only unviewed files on the wall"
+    private fun unviewedLinkTooltip(): String = wallUnviewedLink(showOnlyUnviewed).second
 
     private fun canReview(path: String): Boolean = review?.canReview(path) == true
 
@@ -471,21 +470,14 @@ internal class WallView(
     /** Reviewable paths in the current wall scope, including viewed files when [showOnlyUnviewed] hides them. */
     private fun reviewablePaths(): List<String> = if (review == null) emptyList() else lastContent?.allPaths.orEmpty().filter(::canReview)
 
-    private fun allViewed(): Boolean {
-        val paths = reviewablePaths()
-        return paths.isNotEmpty() && paths.all(::isViewed)
-    }
+    private fun allViewed(): Boolean = wallAllViewed(reviewablePaths(), ::isViewed)
 
     private fun refreshMarkAllViewedLink() {
         val paths = reviewablePaths()
         markAllViewedLink.isVisible = review != null && paths.isNotEmpty()
-        if (allViewed()) {
-            markAllViewedLink.text = "Mark all unviewed"
-            markAllViewedLink.toolTipText = "Mark all files on this wall as unviewed"
-        } else {
-            markAllViewedLink.text = "Mark all viewed"
-            markAllViewedLink.toolTipText = "Mark all files on this wall as viewed"
-        }
+        val (text, tooltip) = wallMarkAllViewedLink(allViewed())
+        markAllViewedLink.text = text
+        markAllViewedLink.toolTipText = tooltip
     }
 
     /** Marks every reviewable file in the current wall scope viewed, or unviewed when all are already viewed. */
@@ -1282,10 +1274,7 @@ internal class WallView(
         y: Int,
     ): Point {
         val view = viewport.view ?: return Point(0, 0)
-        return Point(
-            x.coerceIn(0, (view.width - viewport.width).coerceAtLeast(0)),
-            y.coerceIn(0, (view.height - viewport.height).coerceAtLeast(0)),
-        )
+        return wallClampScroll(x, y, view.width, view.height, viewport.width, viewport.height)
     }
 
     private fun scrollTo(
@@ -1349,9 +1338,7 @@ internal class WallView(
     private fun compactViewportSize(): Dimension? {
         val avail = available()
         val vp = viewport()
-        val height = (avail?.height ?: vp?.height)?.takeIf { it > 0 } ?: return null
-        val width = maxOf(avail?.width ?: 0, vp?.width ?: 0)
-        return Dimension(width, height)
+        return wallCompactViewportSize(avail, vp?.size)
     }
 
     /** The height (at 100%) a block turned compact now would be capped at, or null before the page has a viewport. */
