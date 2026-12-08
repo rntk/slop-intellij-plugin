@@ -1,6 +1,7 @@
 package dev.insight.review
 
 import dev.insight.agent.ToolInputException
+import dev.insight.review.atoms.AtomSummaryCache
 
 /** The words of a review tab's state errors: "diff" or "code" phrasing of the same checks. */
 internal class ReviewStateMessages(
@@ -109,8 +110,8 @@ abstract class ReviewTabState<S : ReviewSource> internal constructor(
     var groupingVisible = false
         private set
 
-    /** The Atoms view's summaries and grouping, kept in memory across snapshot changes; see [ReviewAtoms]. */
-    val atoms = ReviewAtoms()
+    /** The Atoms view's summaries and grouping, retained across snapshot changes. */
+    val atoms = ReviewAtoms(cache?.let { AtomSummaryCache(it, mode) })
 
     /** Whether the experimental Atoms page is on the canvas. */
     var atomsVisible = false

@@ -623,6 +623,7 @@ internal class CodeReviewTab(
         val previousNotes = state.notes.size
         state.update(snapshot)
         if (state.revision != previousRevision) {
+            restoreAtoms()
             scopedSummaryFill.cancel()
             canvas.stopTopicSummaryRun()
             requeueRunningPipeline()
@@ -679,22 +680,28 @@ internal class CodeReviewTab(
         val files = state.atoms.filesIn(state.snapshot.files)
         if (disposed || state.refreshing || files.isEmpty()) return null
         val fingerprints = files.associate { it.path to it.fingerprint }
-        val resume = !fresh && state.atoms.covers(files)
-        val previous = if (fresh) null else if (resume) state.atoms.shownFor(files) else state.atoms.summaries
         return atomsRunner.start(
+            files = files,
+            stored = state.atoms,
             // Edits elsewhere in scope do not stop a long run: summaries are kept per file fingerprint, so changed files
             // simply read as not summarized until the next run.
             current = { !disposed },
-            extract = { codeAtoms(project, files) },
+            extract = { codeAtoms(project, it) },
             completion = {
                 val raw = complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
                 tracedFileCompletion(files.map { TraceFile(it.path, source = it.text) }, raw)
             },
             decisions = { if (complete == null) configuredDecisions() else null },
-            previous = previous,
-            resume = resume,
+            fresh = fresh,
             confirm = { requests -> confirm(requests, "atom summaries") },
-            save = { summaries -> state.atoms.merge(summaries, fingerprints) },
+            save = { summaries ->
+                // An earlier run must not replace an already restored summary for newer file evidence.
+                val applicable = fingerprints.filter { (path, fingerprint) ->
+                    val current = state.snapshot.byPath[path]?.fingerprint
+                    current == fingerprint || current != state.atoms.fingerprints[path]
+                }
+                state.atoms.merge(summaries, applicable)
+            },
         )
     }
 

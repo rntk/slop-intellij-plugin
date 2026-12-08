@@ -790,6 +790,19 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         state.showAtoms()
         renderCanvas()
         showCanvas { canvas.focusAtoms() }
+        restoreAtoms()
+    }
+
+    private var restoreAtomsJob: Job? = null
+
+    protected fun restoreAtoms() {
+        restoreAtomsJob?.cancel()
+        if (!state.atomsVisible || disposed) return
+        val revision = state.revision
+        val files = state.atoms.filesIn(state.snapshotFiles)
+        restoreAtomsJob = scope.launch {
+            if (state.atoms.restore(files) { !disposed && state.revision == revision }) atomsChanged()
+        }
     }
 
     /** "written / total" atom units of the files unchanged since they were summarized; nothing before the first run. */

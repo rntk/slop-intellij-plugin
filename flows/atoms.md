@@ -4,9 +4,11 @@ Atoms is an experimental view in Code Review and Diff Review that offers progres
 
 Where [Summaries](summaries.md) condense a review's folders and files, Atoms works at the level of single changes and declarations. The view reuses the [Document](document.md) layout: the summaries form the readable wall, grouped by Topics (or by Grouping in Diff Review), and the context rail keeps the topic and group cards. The side column shows source or diff instead of summary notes. A topic or file shows its whole files or diffs in the IDE's own viewers, while a sentence shows only the snippet it cites. Like the [Tree view](tree-view.md)'s preview, a source card is as tall as its code up to nearly the view's height, opens nearer the top the taller it is, and grows into free space for long lines or to a width the reader drags it to.
 
-The view can be narrowed to a scope, such as a single file, diff, directory, topic, or group, through the [context picker](context-picker.md). Reading, generating, and continuing then apply only to that scope, and summaries are kept per file, so runs over different scopes add up. The view can always return to the whole review.
+The view can be narrowed to a scope, such as a single file, diff, directory, topic, or group, through the [context picker](context-picker.md). The view can always return to the whole review. Merge plans and summaries are saved per file and reused across scopes and IDE restarts while the source or diff stays the same. Continue fills in missing summaries, and Regenerate refreshes the selected scope.
 
 Mark individual sentences or entire blocks as viewed. The file's shared viewed status changes when all of its pieces are viewed or all are unviewed. **Show only unviewed** hides reviewed sentences and any blocks or files with nothing left to review.
+
+Use [Manage Stored Data](data-management.md) to clear saved Atoms merge plans and summaries, delete shared reviewed-file marks, or remove recorded API traffic. Partial sentence and block marks last for the review tab's lifetime.
 
 Entry points for further exploration:
 

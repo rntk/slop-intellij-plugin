@@ -815,6 +815,7 @@ internal class DiffReviewTab(
             }
             walkJob?.cancel()
             atomsRunner.reset()
+            restoreAtoms()
             walkJob = null
             walkProgress = null
             walkMessage = null
@@ -910,17 +911,17 @@ internal class DiffReviewTab(
         if (disposed || state.refreshing || files.isEmpty()) return null
         val revision = state.revision
         val fingerprints = files.associate { it.path to it.fingerprint }
-        val resume = !fresh && state.atoms.covers(files)
         return atomsRunner.start(
+            files = files,
+            stored = state.atoms,
             current = { !disposed && state.revision == revision },
-            extract = { diffAtoms(files) },
+            extract = { diffAtoms(it) },
             completion = {
                 val raw = complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
                 tracedFileCompletion(files.map { TraceFile(it.path, patch = it.patch, before = it.before, after = it.after) }, raw)
             },
             decisions = { if (complete == null) configuredDecisions() else null },
-            previous = if (fresh) null else if (resume) state.atoms.shownFor(files) else state.atoms.summaries,
-            resume = resume,
+            fresh = fresh,
             save = { summaries -> state.atoms.merge(summaries, fingerprints) },
         )
     }

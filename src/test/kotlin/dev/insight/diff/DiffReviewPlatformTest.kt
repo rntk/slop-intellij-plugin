@@ -28,8 +28,10 @@ import dev.insight.llm.Completion
 import dev.insight.llm.LlmMessage
 import dev.insight.llm.LlmRole
 import dev.insight.llm.LlmToolCall
+import dev.insight.review.ReviewAtoms
 import dev.insight.review.ReviewCanvasEditorProvider
 import dev.insight.review.ReviewCanvasFile
+import dev.insight.review.ReviewDiskCache
 import dev.insight.review.ReviewNote
 import dev.insight.review.ReviewPipeline
 import dev.insight.review.ReviewSourceRange
@@ -60,6 +62,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
 import java.awt.Container
+import java.nio.file.Files
 import javax.swing.JButton
 import javax.swing.JComboBox
 import javax.swing.JLabel
@@ -1376,8 +1379,10 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
     }
 
     fun `test the atoms view summarizes every change and keeps summaries only for unchanged files`() {
-        val tab =
-            DiffReviewTab(project, null, { emptyList() }, {}, complete = { request ->
+        val directory = Files.createTempDirectory("diff-atoms-cache")
+        val requested = mutableListOf<String>()
+        fun openTab() =
+            DiffReviewTab(project, null, { emptyList() }, {}, cache = ReviewDiskCache(directory), complete = { request ->
                 val units =
                     com.google.gson.JsonParser
                         .parseString(request.messages.last().content)
@@ -1386,6 +1391,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                         .map { it.asJsonObject }
                 val answers =
                     units.joinToString(",") { unit ->
+                        requested += unit["path"].asString
                         val row =
                             unit["parts"]
                                 .asJsonArray[0]
@@ -1396,6 +1402,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                     }
                 Completion("""{"summaries":[$answers]}""")
             })
+        val tab = openTab()
         try {
             val a = file("src/a.kt").copy(patch = "@@ -1,2 +1,2 @@\n-old\n+new\n keep\n")
             val b = file("src/b.kt").copy(patch = "@@ -4,1 +4,1 @@\n-x\n+y\n", fingerprint = "b1")
@@ -1419,8 +1426,34 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             assertEquals(listOf("1 / 1 atoms summarized"), tileStats(tab, "view-atoms"))
             val button = descendants(tab.canvas).filterIsInstance<JButton>().single { it.name == "atoms-generate" }
             assertEquals("Continue", button.text)
+
+            requested.clear()
+            val reopened = openTab()
+            try {
+                reopened.update(tab.state.snapshot)
+                chooseView(reopened, "Atoms")
+                PlatformTestUtil.waitWithEventsDispatching("Unchanged atoms should be restored", {
+                    reopened.state.atoms.shownFor(reopened.state.snapshot.files)?.total == 1
+                }, 20)
+                assertTrue(requested.isEmpty())
+                val continued = reopened.startAtoms()!!
+                PlatformTestUtil.waitWithEventsDispatching("Changed atoms should be summarized", { continued.isCompleted }, 20)
+                assertEquals(listOf(b.path), requested)
+                assertTrue(reopened.state.atoms.isCompleteFor(reopened.state.snapshot.files))
+                val cached = reopened.startAtoms()!!
+                PlatformTestUtil.waitWithEventsDispatching("A cached run should finish", { cached.isCompleted }, 20)
+                assertEquals(listOf(b.path), requested)
+
+                requested.clear()
+                val regenerated = reopened.startAtoms(fresh = true)!!
+                PlatformTestUtil.waitWithEventsDispatching("Regenerate should refresh all atoms", { regenerated.isCompleted }, 20)
+                assertEquals(listOf(a.path, b.path), requested)
+            } finally {
+                Disposer.dispose(reopened)
+            }
         } finally {
             Disposer.dispose(tab)
+            ReviewDiskCache.clearDirectory(directory)
         }
     }
 
@@ -1439,12 +1472,16 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
         try {
             val runner = AtomsRunner(project, scope) {}
+            val file = file("src/a.kt")
+            val stored = ReviewAtoms().apply { save(partial, mapOf(file.path to file.fingerprint)) }
             var extractCalls = 0
             var decisionCalls = 0
             val summarizedRows = mutableListOf<String>()
             var saved: AtomSummaries? = null
             val job =
                 runner.start(
+                    files = listOf(file),
+                    stored = stored,
                     current = { true },
                     extract = {
                         extractCalls++
@@ -1476,8 +1513,6 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                         decisionCalls++
                         null
                     },
-                    previous = partial,
-                    resume = true,
                     save = { saved = it },
                 )!!
             PlatformTestUtil.waitWithEventsDispatching("Resumed atoms run should finish", { job.isCompleted }, 20)
@@ -1485,6 +1520,39 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             assertEquals(0, decisionCalls)
             assertEquals(listOf("10"), summarizedRows)
             assertTrue(saved!!.complete)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    fun `test a regeneration that fails before its first batch keeps the shown summaries`() {
+        val atom = ReviewAtom("src/a.kt#1", "src/a.kt", AtomKind.HUNK, "Hunk 1", 1..2, "@@ -1,1 +1,1 @@\n-a\n+b")
+        val unit = AtomUnit.of(listOf(atom))
+        val complete =
+            AtomSummaries(
+                listOf(unit),
+                mapOf(unit.id to dev.insight.review.Summary(listOf(SummarySegment("Changes a.", listOf(SummarySource.Rows(1, 2)))))),
+            )
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
+        try {
+            val runner = AtomsRunner(project, scope) {}
+            val file = file("src/a.kt")
+            val fingerprints = mapOf(file.path to file.fingerprint)
+            val stored = ReviewAtoms().apply { save(complete, fingerprints) }
+            val job =
+                runner.start(
+                    files = listOf(file),
+                    stored = stored,
+                    current = { true },
+                    extract = { listOf(atom) },
+                    completion = { { throw RuntimeException("offline") } },
+                    decisions = { null },
+                    fresh = true,
+                    save = { stored.merge(it, fingerprints) },
+                )!!
+            PlatformTestUtil.waitWithEventsDispatching("Failed regeneration should finish", { job.isCompleted }, 20)
+            assertTrue(stored.isCompleteFor(listOf(file)))
+            assertEquals(complete.summary(unit.id), stored.summaries!!.summary(unit.id))
         } finally {
             scope.cancel()
         }

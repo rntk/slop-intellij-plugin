@@ -121,6 +121,16 @@ class AtomSummaries(
 
     fun unit(id: String): AtomUnit? = ids[id]
 
+    internal fun subset(units: List<AtomUnit>): AtomSummaries =
+        AtomSummaries(units, units.mapNotNull { unit -> summary(unit.id)?.let { unit.id to it } }.toMap())
+
+    internal fun summaryCountsByFile(): Map<String, Int> = units.asSequence().filter { it.id in byId }.groupingBy { it.path }.eachCount()
+
+    internal fun byFile(paths: Set<String>): Map<String, AtomSummaries> {
+        val unitsByPath = units.filter { it.path in paths }.groupBy { it.path }
+        return paths.associateWith { path -> subset(unitsByPath[path].orEmpty()) }
+    }
+
     /** Units still without a summary, in order. */
     fun missing(): List<AtomUnit> = units.filter { it.id !in byId }
 
@@ -139,6 +149,7 @@ class AtomSummaries(
         val old = units.filter { it.id in byId }.associateBy { it.key }
         val kept =
             newUnits.mapNotNull { unit ->
+                if (ids[unit.id] == unit) return@mapNotNull byId[unit.id]?.let { unit.id to it }
                 val previous = old[unit.key] ?: return@mapNotNull null
                 unit.id to byId.getValue(previous.id).shifted(previous, unit)
             }

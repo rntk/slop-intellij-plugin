@@ -10,8 +10,15 @@ import dev.insight.callgraph.ChartScene
 import dev.insight.callgraph.ChartTourStore
 import dev.insight.callgraph.SavedTour
 import dev.insight.callgraph.StoryBeat
+import dev.insight.codereview.CodeFile
 import dev.insight.review.ReviewDiskCache
 import dev.insight.review.ReviewedMarkStore
+import dev.insight.review.Summary
+import dev.insight.review.atoms.AtomSourceFile
+import dev.insight.review.atoms.AtomSummaries
+import dev.insight.review.atoms.AtomSummaryCache
+import dev.insight.review.atoms.AtomUnit
+import dev.insight.review.atoms.sourceAtoms
 import dev.insight.settings.PreferenceKeys
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +30,30 @@ import java.nio.file.Path
 
 @Suppress("ktlint:standard:function-naming")
 class StoragePlatformTest : FileEditorManagerTestCase() {
+    fun `test cleaning the review cache deletes saved Atoms results`() =
+        runWithEvents {
+            val liveDisk = ReviewDiskCache.forProject(project)
+            val disk = ReviewDiskCache(liveDisk.directory)
+            val file = CodeFile("A.kt", "/src/A.kt", "fun one() = 1")
+            val files = listOf(file)
+            val atom = sourceAtoms(listOf(AtomSourceFile(file.path, file.text, null))).single()
+            val unit = AtomUnit.of(listOf(atom))
+            val summary = Summary.plain("Returns one.")
+            AtomSummaryCache(disk, "code").save(files, mapOf(file.path to AtomSummaries(listOf(unit), mapOf(unit.id to summary))))
+
+            val atoms = AtomSummaryCache(liveDisk, "code")
+            assertEquals(summary, atoms.restore(files).getValue(file.path).summary(unit.id))
+
+            val manager = IdeStoredDataManager(project)
+            val item = manager.scan().single { it.id == "current:review-cache" }
+            val result = manager.cleanCaches(listOf(item))
+            assertEquals(1, result.deletedCount)
+            assertTrue(result.failures.isEmpty())
+            assertTrue(atoms.restore(files).isEmpty())
+            assertFalse(Files.exists(liveDisk.directory))
+            assertTrue(AtomSummaryCache(ReviewDiskCache(liveDisk.directory), "code").restore(files).isEmpty())
+        }
+
     fun `test manual cleanup from outside the project clears its loaded review cache`() =
         runWithEvents {
             val cache = ReviewDiskCache.forProject(project)

@@ -40,17 +40,18 @@ class AtomSummaryWorkflow(
     private val summarizer = AtomSummarizer(complete, options.summary)
 
     /**
-     * [save] receives the whole store after reuse and after every accepted batch, serialized, so the UI can persist and
-     * redraw incrementally. [onProgress] reports the phase with done and total counts.
+     * [planned] holds previously merged units from files outside [atoms]. [save] receives the whole store once the merge
+     * plan is ready and after every accepted batch. [onProgress] reports the phase with done and total counts.
      */
     suspend fun run(
         atoms: List<ReviewAtom>,
         previous: AtomSummaries? = null,
         onProgress: suspend (phase: AtomPhase, done: Int, total: Int) -> Unit = { _, _, _ -> },
         save: suspend (AtomSummaries) -> Unit = {},
+        planned: List<AtomUnit> = emptyList(),
     ): AtomSummaryResult {
         val merged = merger.merge(atoms) { done, total -> onProgress(AtomPhase.MERGE, done, total) }
-        return summarize(merged.units, previous, onProgress, save, merged.requests, merged.warnings)
+        return summarize(planned + merged.units, previous, onProgress, save, merged.requests, merged.warnings)
     }
 
     /** Writes missing summaries of already merged [units], such as after a failed run; [previous] is reused by content key. */
@@ -63,7 +64,7 @@ class AtomSummaryWorkflow(
         warnings: List<String> = emptyList(),
     ): AtomSummaryResult {
         var current = previous?.retainedIn(units) ?: AtomSummaries(units)
-        if (current.count > 0) save(current)
+        save(current)
         val missing = current.missing()
         val reused = current.count
         val run =

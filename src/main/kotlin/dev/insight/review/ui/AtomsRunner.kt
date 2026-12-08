@@ -7,6 +7,8 @@ import com.intellij.platform.ide.progress.withBackgroundProgress
 import dev.insight.core.withFractionProgress
 import dev.insight.decisions.DecisionFn
 import dev.insight.llm.CompletionFn
+import dev.insight.review.ReviewAtoms
+import dev.insight.review.ReviewSource
 import dev.insight.review.atoms.AtomPhase
 import dev.insight.review.atoms.AtomSummaries
 import dev.insight.review.atoms.AtomSummaryWorkflow
@@ -50,13 +52,14 @@ internal class AtomsRunner(
      * [IllegalStateException] or [IllegalArgumentException] without a configured model. [confirm] may cancel a large run.
      * [save] receives every incremental store on the EDT.
      */
-    fun start(
+    fun <F : ReviewSource> start(
+        files: List<F>,
+        stored: ReviewAtoms,
         current: () -> Boolean,
-        extract: suspend () -> List<ReviewAtom>,
+        extract: suspend (List<F>) -> List<ReviewAtom>,
         completion: suspend () -> CompletionFn,
         decisions: suspend () -> DecisionFn?,
-        previous: AtomSummaries?,
-        resume: Boolean = false,
+        fresh: Boolean = false,
         confirm: suspend (estimatedRequests: Int) -> Boolean = { true },
         save: (AtomSummaries) -> Unit,
     ): Job? {
@@ -75,20 +78,18 @@ internal class AtomsRunner(
                     changed()
                 }
                 try {
-                    val complete =
-                        try {
-                            completion()
-                        } catch (e: IllegalStateException) {
-                            if (live()) message = "No assistant is configured (${e.message}); set up a model in Settings."
-                            return@launch
-                        } catch (e: IllegalArgumentException) {
-                            if (live()) message = "No assistant is configured (${e.message}); set up a model in Settings."
-                            return@launch
-                        }
-                    val saved = previous?.takeIf { resume && it.units.isNotEmpty() }
-                    val decide = if (saved != null) null else decisions()
                     withBackgroundProgress(project, "Summarizing atoms", cancellable = true) {
                         withFractionProgress("Finding atoms…") { report ->
+                            if (!fresh && stored.restore(files, ::live)) changed()
+                            if (!live()) return@withFractionProgress
+                            val previous = stored.summaries.takeUnless { fresh }
+                            val planned = if (fresh) null else stored.shownFor(files)
+                            val unplanned = if (fresh) files else files.filter { stored.fingerprints[it.path] != it.fingerprint }
+                            val unplannedPaths = unplanned.mapTo(HashSet()) { it.path }
+                            val paths = files.mapTo(LinkedHashSet()) { it.path }
+                            val plannedCounts = planned?.summaryCountsByFile().orEmpty()
+                            val savedCounts = (paths - unplannedPaths).associateWithTo(HashMap()) { plannedCounts[it] ?: 0 }
+
                             val onProgress: suspend (AtomPhase, Int, Int) -> Unit = { phase, done, total ->
                                 val text = atomProgressText(phase, done, total)
                                 report(text, if (total > 0) done.toDouble() / total else null)
@@ -99,43 +100,51 @@ internal class AtomsRunner(
                                     }
                                 }
                             }
-                            val saveBatch: suspend (AtomSummaries) -> Unit = { summaries ->
+                            val saveBatch: suspend (AtomSummaries) -> Unit = saveBatch@{ summaries ->
+                                // Regenerate keeps the old summaries shown until the new plan has a summary, so a stop or
+                                // failure before the first batch loses nothing.
+                                if (fresh && summaries.count == 0 && summaries.units.isNotEmpty()) return@saveBatch
+                                val counts = summaries.summaryCountsByFile()
+                                val updated = paths.filterTo(HashSet()) { savedCounts[it] != (counts[it] ?: 0) }
+                                if (updated.isNotEmpty()) {
+                                    stored.persist(files, summaries.byFile(updated))
+                                    updated.forEach { path -> savedCounts[path] = counts[path] ?: 0 }
+                                }
                                 withContext(Dispatchers.EDT) { keep(summaries) }
                             }
+                            val atoms = if (unplanned.isEmpty()) emptyList() else withContext(Dispatchers.Default) { extract(unplanned) }
+                            if (!live()) return@withFractionProgress
+                            val missing = planned?.missing().orEmpty()
+                            if (atoms.isEmpty() && missing.isEmpty()) {
+                                if (unplanned.isNotEmpty()) saveBatch(planned ?: AtomSummaries(emptyList()))
+                                if (live() && planned?.units.isNullOrEmpty()) message = "No changes or declarations to summarize."
+                                return@withFractionProgress
+                            }
+                            val complete =
+                                try {
+                                    completion()
+                                } catch (e: IllegalStateException) {
+                                    if (live()) message = "No assistant is configured (${e.message}); set up a model in Settings."
+                                    return@withFractionProgress
+                                } catch (e: IllegalArgumentException) {
+                                    if (live()) message = "No assistant is configured (${e.message}); set up a model in Settings."
+                                    return@withFractionProgress
+                                }
+                            val decide = if (atoms.isEmpty()) null else decisions()
+                            val requests =
+                                withContext(Dispatchers.Default) {
+                                    estimateAtomRunRequests(atoms, withDecisions = decide != null) + estimateUnitSummaryRequests(missing)
+                                }
+                            if (requests > 0 && !confirm(requests)) {
+                                if (live()) message = "Cancelled before it started."
+                                return@withFractionProgress
+                            }
+                            val workflow = AtomSummaryWorkflow(complete, decide)
                             val result =
-                                if (saved != null) {
-                                    val missing = saved.missing()
-                                    val requests = withContext(Dispatchers.Default) { estimateUnitSummaryRequests(missing) }
-                                    if (requests > 0 && !confirm(requests)) {
-                                        if (live()) message = "Cancelled before it started."
-                                        return@withFractionProgress
-                                    }
-                                    val workflow = AtomSummaryWorkflow(complete, null)
-                                    withContext(Dispatchers.Default) {
-                                        workflow.summarize(saved.units, saved, onProgress = onProgress, save = saveBatch)
-                                    }
-                                } else {
-                                    val atoms = withContext(Dispatchers.Default) { extract() }
-                                    if (!live()) return@withFractionProgress
-                                    if (atoms.isEmpty()) {
-                                        message = "No changes or declarations to summarize."
-                                        return@withFractionProgress
-                                    }
-                                    val requests =
-                                        withContext(Dispatchers.Default) {
-                                            estimateAtomRunRequests(atoms, withDecisions = decide != null)
-                                        }
-                                    if (!confirm(requests)) {
-                                        if (live()) message = "Cancelled before it started."
-                                        return@withFractionProgress
-                                    }
-                                    val workflow = AtomSummaryWorkflow(complete, decide)
-                                    withContext(Dispatchers.Default) {
-                                        workflow.run(atoms, previous, onProgress = onProgress, save = saveBatch)
-                                    }
+                                withContext(Dispatchers.Default) {
+                                    workflow.run(atoms, previous, onProgress, saveBatch, planned?.units.orEmpty())
                                 }
                             if (!live()) return@withFractionProgress
-                            keep(result.document.summaries)
                             message =
                                 result.error?.let { "Some atoms are still missing: $it" }
                                     ?: result.warnings.firstOrNull()?.let { warning ->

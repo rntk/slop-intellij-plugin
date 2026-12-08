@@ -1,6 +1,7 @@
 package dev.insight.review
 
 import dev.insight.review.atoms.AtomSummaries
+import dev.insight.review.atoms.AtomSummaryCache
 
 /** Which outline the Atoms view groups its files by. */
 enum class AtomGrouping(
@@ -11,10 +12,11 @@ enum class AtomGrouping(
 }
 
 /**
- * The Atoms view's summaries, kept in memory for the tab's life: the last run's [summaries], the [fingerprints] of the
- * files they were written for, and the grouping the view reads them in.
+ * The Atoms view's working summaries, the [fingerprints] of the files they were written for, and the view's grouping.
  */
-class ReviewAtoms {
+class ReviewAtoms internal constructor(private val cache: AtomSummaryCache?) {
+    constructor() : this(null)
+
     var summaries: AtomSummaries? = null
         private set
 
@@ -29,6 +31,32 @@ class ReviewAtoms {
 
     private var scoped: Triple<AtomScope?, List<ReviewSource>, List<ReviewSource>>? = null
     private var shown: Triple<AtomSummaries, List<ReviewSource>, AtomSummaries>? = null
+
+    internal suspend fun restore(files: List<ReviewSource>, current: () -> Boolean): Boolean {
+        val cache = cache ?: return false
+        val before = fingerprints
+        val pending = files.filter { before[it.path] != it.fingerprint }
+        val restored = cache.restore(pending)
+        if (restored.isEmpty() || !current()) return false
+        val loaded = pending.filter { it.path in restored && fingerprints[it.path] == before[it.path] }
+        if (loaded.isEmpty()) return false
+        val stores = loaded.map { restored.getValue(it.path) }
+        val units = stores.flatMap { it.units }
+        val written = buildMap {
+            for (store in stores) {
+                for (unit in store.units) store.summary(unit.id)?.let { put(unit.id, it) }
+            }
+        }
+        merge(AtomSummaries(units, written), loaded.associate { it.path to it.fingerprint })
+        return true
+    }
+
+    internal suspend fun persist(
+        files: List<ReviewSource>,
+        summaries: Map<String, AtomSummaries>,
+    ) {
+        cache?.save(files, summaries)
+    }
 
     /** The files of [files] in [scope], the same list while neither changes so the view can tell when to rebuild. */
     fun <T : ReviewSource> filesIn(files: List<T>): List<T> {
@@ -58,14 +86,17 @@ class ReviewAtoms {
         summaries: AtomSummaries,
         fingerprints: Map<String, String>,
     ) {
-        val old = this.summaries ?: return save(summaries, fingerprints)
+        if (fingerprints.isEmpty()) return
+        val incoming =
+            if (summaries.units.all { it.path in fingerprints }) summaries else summaries.subset(summaries.units.filter { it.path in fingerprints })
+        val old = this.summaries ?: return save(incoming, fingerprints)
         val others = old.units.filter { it.path !in fingerprints }
-        if (others.isEmpty()) return save(summaries, fingerprints)
-        val units = others + summaries.units
+        if (this.fingerprints.keys.all { it in fingerprints }) return save(incoming, fingerprints)
+        val units = others + incoming.units
         val written =
             buildMap {
                 for (unit in others) old.summary(unit.id)?.let { put(unit.id, it) }
-                for (unit in summaries.units) summaries.summary(unit.id)?.let { put(unit.id, it) }
+                for (unit in incoming.units) incoming.summary(unit.id)?.let { put(unit.id, it) }
             }
         save(AtomSummaries(units, written), this.fingerprints + fingerprints)
     }
@@ -112,5 +143,5 @@ internal fun atomsForUnchanged(
     val current = files.associate { it.path to it.fingerprint }
     if (summaries.units.all { current[it.path] != null && current[it.path] == captured[it.path] }) return summaries
     val units = summaries.units.filter { current[it.path] != null && current[it.path] == captured[it.path] }
-    return AtomSummaries(units, units.mapNotNull { unit -> summaries.summary(unit.id)?.let { unit.id to it } }.toMap())
+    return summaries.subset(units)
 }
