@@ -12,12 +12,16 @@ import dev.insight.diff.ReviewDiffMode
 import dev.insight.diff.ReviewDiffRequest
 import dev.insight.diff.ReviewFile
 import dev.insight.diff.ReviewSnapshot
+import dev.insight.review.AtomGrouping
+import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopics
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ReviewedFiles
 import dev.insight.review.Summary
+import dev.insight.review.SummaryKind
 import dev.insight.review.SummarySegment
 import dev.insight.review.SummarySource
+import dev.insight.review.asGrouping
 import dev.insight.review.atoms.AtomDeclaration
 import dev.insight.review.atoms.AtomDocument
 import dev.insight.review.atoms.AtomSourceFile
@@ -25,6 +29,8 @@ import dev.insight.review.atoms.AtomSummaries
 import dev.insight.review.atoms.AtomUnit
 import dev.insight.review.atoms.diffAtoms
 import dev.insight.review.atoms.sourceAtoms
+import dev.insight.review.buildSummaryTree
+import dev.insight.review.buildTopicSummaryTree
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -41,7 +47,9 @@ import javax.accessibility.AccessibleState
 import java.awt.event.MouseEvent
 import javax.swing.JCheckBox
 import javax.swing.JComponent
+import javax.swing.JLabel
 import javax.swing.JPanel
+import javax.swing.JToggleButton
 import javax.swing.KeyStroke
 import javax.swing.SwingUtilities
 
@@ -925,6 +933,440 @@ class AtomsPanelTest {
             clickAt(markA, Point2D.Double(2.0, markA.height / 2.0))
             assertNull(card.panel!!.wall(fileA.path))
             assertNotNull(card.panel!!.wall(fileB.path))
+        } finally {
+            card.dispose()
+        }
+    }
+
+    private fun reviewSummaries(
+        sources: List<dev.insight.review.ReviewSource> = files,
+        fileTexts: Map<String, String> = mapOf(fileA.path to "Parses input tokens.", fileB.path to "Writes formatted output."),
+    ): ReviewSummaries {
+        val tree = buildSummaryTree(sources)
+        val texts =
+            tree.nodes.mapNotNull { node ->
+                if (node.kind == SummaryKind.FILE) fileTexts[node.path]?.let { node.id to Summary.plain(it) } else null
+            }.toMap()
+        return ReviewSummaries(tree, texts)
+    }
+
+    private fun topicSummaries(
+        topics: ReviewTopics,
+        byIdentity: Map<String, String>,
+        grouping: Boolean = false,
+    ): ReviewSummaries {
+        val raw = buildTopicSummaryTree(topics)
+        val tree = if (grouping) raw.asGrouping() else raw
+        val texts =
+            tree.nodes.mapNotNull { node ->
+                byIdentity[node.identity]?.let { node.id to Summary.plain(it) }
+            }.toMap()
+        return ReviewSummaries(tree, texts)
+    }
+
+    private fun tabStrip(card: AtomSourceCard) =
+        allDescendants(card).firstOrNull { it.name == "atom-preview-tabs" }
+
+    private fun sourceTab(card: AtomSourceCard) =
+        allDescendants(card).filterIsInstance<JToggleButton>().single { it.name == "atom-preview-tab-source" }
+
+    private fun summaryTab(card: AtomSourceCard) =
+        allDescendants(card).filterIsInstance<JToggleButton>().single { it.name == "atom-preview-tab-summary" }
+
+    private fun headerCenter(
+        panel: AtomsPanel,
+        path: String,
+    ): Point2D {
+        val section = panel.sectionBounds(index(panel, path))!!
+        return panel.screenOf(Point2D.Double(section.x + 80.0, section.y + 8.0))
+    }
+
+    @Test
+    fun `sentence preview never shows tabs even when file and topic summaries exist`() {
+        val topics = ReviewTopics(files, mapOf(fileA.path to "Core > Parsing", fileB.path to "Core > Output"))
+        val revSummaries = reviewSummaries()
+        val topSummaries = topicSummaries(topics, mapOf("topic:core" to "Core changes.", "topic:core > parsing" to "Parsing changes."))
+        val view = AtomsViewState().apply { previewTab = AtomPreviewTab.SUMMARY }
+        val panel =
+            AtomsPanel(
+                AtomsCard(files, summaries(), topics, reviewSummaries = revSummaries, topicSummaries = topSummaries),
+                view,
+                AtomsPanelActions(),
+                memory = CameraMemory().apply { camera = DocumentCamera(1.0, 0.0, 0.0) },
+            ).apply {
+                animated = false
+                setSize(2600, 1400)
+                paintOnce(this)
+            }
+        try {
+            movePointer(panel, sentence(panel, parse, 0))
+            val card = panel.shownNote() as AtomSourceCard
+            assertEquals("part:${AtomsPanel.partKey(parse, 0)}", card.name)
+            assertNull(tabStrip(card))
+            assertEquals(AtomPreviewTab.SOURCE, card.activeTab)
+            assertEquals(AtomPreviewTab.SUMMARY, view.previewTab)
+        } finally {
+            panel.dispose()
+        }
+    }
+
+    @Test
+    fun `file header preview shows conditional Diff or Source and Summary tabs and switches content`() {
+        val topics = ReviewTopics(files, mapOf(fileA.path to "Core > Parsing", fileB.path to "Core > Output"))
+        val revSummaries = reviewSummaries(files, mapOf(fileA.path to "Parses input cleanly."))
+        val view = AtomsViewState()
+        val panel =
+            AtomsPanel(
+                AtomsCard(files, summaries(), topics, reviewSummaries = revSummaries),
+                view,
+                AtomsPanelActions(),
+                memory = CameraMemory().apply { camera = DocumentCamera(1.0, 0.0, 0.0) },
+            ).apply {
+                animated = false
+                setSize(2600, 1400)
+                paintOnce(this)
+            }
+        try {
+            movePointer(panel, headerCenter(panel, fileA.path))
+            val card = panel.shownNote() as AtomSourceCard
+            assertNotNull(tabStrip(card))
+            assertEquals("Diff", sourceTab(card).text)
+            assertEquals("Summary", summaryTab(card).text)
+            assertEquals(AtomPreviewTab.SOURCE, card.activeTab)
+            assertTrue(card.scroll!!.isVisible)
+
+            summaryTab(card).doClick()
+            assertEquals(AtomPreviewTab.SUMMARY, card.activeTab)
+            assertEquals(AtomPreviewTab.SUMMARY, view.previewTab)
+            assertFalse(card.scroll!!.isVisible)
+            val summaryText = allDescendants(card).filterIsInstance<WrappedText>().single { it.name == "atom-file-summary" }
+            assertEquals("Parses input cleanly.", summaryText.text)
+            assertTrue(summaryText.isVisible)
+
+            sourceTab(card).doClick()
+            assertEquals(AtomPreviewTab.SOURCE, card.activeTab)
+            assertEquals(AtomPreviewTab.SOURCE, view.previewTab)
+            assertTrue(card.scroll!!.isVisible)
+        } finally {
+            panel.dispose()
+        }
+
+        // CodeFile uses "Source" as the source tab label.
+        val codeFile = CodeFile("src/Parser.kt", "/repo/src/Parser.kt", "fun parse() = 1\n")
+        val codeCards = AtomSourceCards(null, null) { 400 }
+        val codeCard = codeCards.file(codeFile, 600, 1.0, summary = "Defines parse().")
+        assertNotNull(tabStrip(codeCard))
+        assertEquals("Source", sourceTab(codeCard).text)
+        assertEquals("Summary", summaryTab(codeCard).text)
+    }
+
+    @Test
+    fun `file header preview without a file summary shows no tabs even when previewTab is SUMMARY`() {
+        val topics = ReviewTopics(files, mapOf(fileA.path to "Core > Parsing", fileB.path to "Core > Output"))
+        val revSummaries = reviewSummaries(files, mapOf(fileA.path to "Only A has a summary."))
+        val view = AtomsViewState().apply { previewTab = AtomPreviewTab.SUMMARY }
+        val panel =
+            AtomsPanel(
+                AtomsCard(files, summaries(), topics, reviewSummaries = revSummaries),
+                view,
+                AtomsPanelActions(),
+                memory = CameraMemory().apply { camera = DocumentCamera(1.0, 0.0, 0.0) },
+            ).apply {
+                animated = false
+                setSize(2600, 1400)
+                paintOnce(this)
+            }
+        try {
+            movePointer(panel, headerCenter(panel, fileB.path))
+            val card = panel.shownNote() as AtomSourceCard
+            assertEquals("summary:${fileB.path}", card.name)
+            assertNull(tabStrip(card))
+            assertEquals(AtomPreviewTab.SOURCE, card.activeTab)
+            assertTrue(card.scroll!!.isVisible)
+        } finally {
+            panel.dispose()
+        }
+    }
+
+    @Test
+    fun `topic and subtopic preview cards show only their own level summary and label Grouping cards as Group summary`() {
+        val topics = ReviewTopics(files, mapOf(fileA.path to "Core > Parsing", fileB.path to "Core > Output"))
+        val revSummaries = reviewSummaries()
+        val topSummaries =
+            topicSummaries(
+                topics,
+                mapOf(
+                    "topic:core" to "Core pipeline updates.",
+                    "topic:core > parsing" to "Parsing changes.",
+                ),
+            )
+        val view = AtomsViewState().apply { previewTab = AtomPreviewTab.SUMMARY }
+
+        val topicsPanel =
+            AtomsPanel(
+                AtomsCard(
+                    files,
+                    summaries(),
+                    topics,
+                    grouping = AtomGrouping.TOPICS,
+                    reviewSummaries = revSummaries,
+                    topicSummaries = topSummaries,
+                ),
+                view,
+                AtomsPanelActions(),
+                memory = CameraMemory().apply { camera = DocumentCamera(1.0, 0.0, 0.0) },
+            ).apply {
+                animated = false
+                setSize(2600, 1400)
+                paintOnce(this)
+            }
+        try {
+            val core = topicsPanel.railCardOnScreen("0:core")!!
+            movePointer(topicsPanel, Point2D.Double(core.centerX, core.centerY))
+            val topCard = topicsPanel.shownNote() as AtomSourceCard
+            assertNotNull(tabStrip(topCard))
+            assertEquals(AtomPreviewTab.SUMMARY, topCard.activeTab)
+            val label = allDescendants(topCard).filterIsInstance<JLabel>().single { it.name == "atom-topic-summary-label" }
+            assertEquals("Topic summary", label.text)
+            val topicText = allDescendants(topCard).filterIsInstance<WrappedText>().single { it.name == "atom-topic-summary" }
+            assertEquals("Core pipeline updates.", topicText.text)
+            assertTrue(
+                allDescendants(topCard)
+                    .filterIsInstance<WrappedText>()
+                    .none { it.name?.startsWith("atom-file-summary:") == true },
+            )
+
+            // Subtopic card shows only its own subtopic summary, without parent or per-file summaries.
+            val parsing = topicsPanel.railCardOnScreen("1:core > parsing")!!
+            movePointer(topicsPanel, Point2D.Double(parsing.centerX, parsing.centerY))
+            val subCard = topicsPanel.shownNote() as AtomSourceCard
+            assertNotNull(tabStrip(subCard))
+            assertEquals(AtomPreviewTab.SUMMARY, subCard.activeTab)
+            val subText = allDescendants(subCard).filterIsInstance<WrappedText>().single { it.name == "atom-topic-summary" }
+            assertEquals("Parsing changes.", subText.text)
+            assertTrue(
+                allDescendants(subCard)
+                    .filterIsInstance<WrappedText>()
+                    .none { it.name?.startsWith("atom-file-summary:") == true },
+            )
+        } finally {
+            topicsPanel.dispose()
+        }
+
+        val groupingSummaries = topicSummaries(topics, mapOf("topic:core" to "Shared refactor."), grouping = true)
+        val groupingPanel =
+            AtomsPanel(
+                AtomsCard(
+                    files,
+                    summaries(),
+                    topics,
+                    grouping = AtomGrouping.GROUPING,
+                    groupingChoice = true,
+                    reviewSummaries = revSummaries,
+                    topicSummaries = groupingSummaries,
+                ),
+                view,
+                AtomsPanelActions(),
+                memory = CameraMemory().apply { camera = DocumentCamera(1.0, 0.0, 0.0) },
+            ).apply {
+                animated = false
+                setSize(2600, 1400)
+                paintOnce(this)
+            }
+        try {
+            val core = groupingPanel.railCardOnScreen("0:core")!!
+            movePointer(groupingPanel, Point2D.Double(core.centerX, core.centerY))
+            val card = groupingPanel.shownNote() as AtomSourceCard
+            val label = allDescendants(card).filterIsInstance<JLabel>().single { it.name == "atom-topic-summary-label" }
+            assertEquals("Group summary", label.text)
+            val topicText = allDescendants(card).filterIsInstance<WrappedText>().single { it.name == "atom-topic-summary" }
+            assertEquals("Shared refactor.", topicText.text)
+        } finally {
+            groupingPanel.dispose()
+        }
+    }
+
+    @Test
+    fun `topic card preview without its own summary shows no tabs even when file summaries exist`() {
+        val topics = ReviewTopics(files, mapOf(fileA.path to "Core > Parsing", fileB.path to "Core > Output"))
+        val revSummaries = reviewSummaries()
+        val panel =
+            AtomsPanel(
+                AtomsCard(files, summaries(), topics, reviewSummaries = revSummaries),
+                AtomsViewState().apply { previewTab = AtomPreviewTab.SUMMARY },
+                AtomsPanelActions(),
+                memory = CameraMemory().apply { camera = DocumentCamera(1.0, 0.0, 0.0) },
+            ).apply {
+                animated = false
+                setSize(2600, 1400)
+                paintOnce(this)
+            }
+        try {
+            val core = panel.railCardOnScreen("0:core")!!
+            movePointer(panel, Point2D.Double(core.centerX, core.centerY))
+            val card = panel.shownNote() as AtomSourceCard
+            assertNull(tabStrip(card))
+            assertEquals(AtomPreviewTab.SOURCE, card.activeTab)
+        } finally {
+            panel.dispose()
+        }
+    }
+
+    @Test
+    fun `previewTab persists across file headers and topic cards while atom snippets show no tabs`() {
+        val topics = ReviewTopics(files, mapOf(fileA.path to "Core > Parsing", fileB.path to "Core > Output"))
+        val revSummaries = reviewSummaries()
+        val topSummaries = topicSummaries(topics, mapOf("topic:core" to "Core summary."))
+        val view = AtomsViewState()
+        val panel =
+            AtomsPanel(
+                AtomsCard(files, summaries(), topics, reviewSummaries = revSummaries, topicSummaries = topSummaries),
+                view,
+                AtomsPanelActions(),
+                memory = CameraMemory().apply { camera = DocumentCamera(1.0, 0.0, 0.0) },
+            ).apply {
+                animated = false
+                setSize(2600, 1400)
+                paintOnce(this)
+            }
+        try {
+            movePointer(panel, headerCenter(panel, fileA.path))
+            val fileCard = panel.shownNote() as AtomSourceCard
+            summaryTab(fileCard).doClick()
+            assertEquals(AtomPreviewTab.SUMMARY, view.previewTab)
+
+            // Moving to a topic card keeps the Summary tab selected.
+            val core = panel.railCardOnScreen("0:core")!!
+            movePointer(panel, Point2D.Double(core.centerX, core.centerY))
+            val topicCard = panel.shownNote() as AtomSourceCard
+            assertEquals(AtomPreviewTab.SUMMARY, topicCard.activeTab)
+
+            // Moving to a sentence snippet hides tabs and does not reset previewTab.
+            movePointer(panel, sentence(panel, parse, 0))
+            val snippetCard = panel.shownNote() as AtomSourceCard
+            assertNull(tabStrip(snippetCard))
+            assertEquals(AtomPreviewTab.SOURCE, snippetCard.activeTab)
+            assertEquals(AtomPreviewTab.SUMMARY, view.previewTab)
+
+            // Returning to another file header restores the Summary tab.
+            movePointer(panel, headerCenter(panel, fileB.path))
+            val otherFileCard = panel.shownNote() as AtomSourceCard
+            assertEquals(AtomPreviewTab.SUMMARY, otherFileCard.activeTab)
+        } finally {
+            panel.dispose()
+        }
+    }
+
+    @Test
+    fun `AtomsCanvasCard needsRebuild detects changes in reviewSummaries and topicSummaries`() {
+        val topics = ReviewTopics(files, mapOf(fileA.path to "Core > Parsing", fileB.path to "Core > Output"))
+        val rev1 = reviewSummaries()
+        val rev2 = reviewSummaries()
+        val top1 = topicSummaries(topics, mapOf("topic:core" to "One"))
+        val top2 = topicSummaries(topics, mapOf("topic:core" to "Two"))
+        val base = AtomsCard(files, summaries(), topics, reviewSummaries = rev1, topicSummaries = top1)
+        val card = AtomsCanvasCard(ReviewVocabulary.DIFF, null, { AtomsCanvasActions() }) {}
+        try {
+            card.card(base)
+            assertFalse(card.needsRebuild(base.copy()))
+            assertTrue(card.needsRebuild(base.copy(reviewSummaries = rev2)))
+            assertTrue(card.needsRebuild(base.copy(topicSummaries = top2)))
+        } finally {
+            card.dispose()
+        }
+    }
+
+    @Test
+    fun `file block header shows Atoms and Summary tabs when a file summary exists and switches between them`() {
+        val reviewed = ReviewedFiles().apply { restore(files) }
+        val revSummaries = reviewSummaries(files, mapOf(fileA.path to "Whole file summary for Parser."))
+        val content = AtomsCard(files, summaries(), ReviewTopics(files), reviewSummaries = revSummaries)
+        lateinit var card: AtomsCanvasCard
+        val updates = mutableListOf<Pair<List<String>, Boolean>>()
+        card =
+            AtomsCanvasCard(
+                ReviewVocabulary.DIFF,
+                null,
+                { AtomsCanvasActions() },
+                reviewed,
+                setViewed = { paths, value ->
+                    updates += paths to value
+                    reviewed.set(paths, value)
+                    card.syncReviewed()
+                },
+            ) { card.card(content) }
+        card.card(content)
+
+        fun prepare(): AtomsPanel =
+            card.panel!!.apply {
+                animated = false
+                setSize(2600, 1400)
+                zoomTo(1.0, Point(0, 0))
+                paintOnce(this)
+            }
+
+        fun headerTabAreas(
+            panel: AtomsPanel,
+            path: String,
+        ): Map<String, java.awt.geom.Rectangle2D> {
+            val section = panel.sectionBounds(index(panel, path))!!
+            val top = panel.screenOf(Point2D.Double(section.x.toDouble(), section.y.toDouble())).y
+            val bottom = top + JBUI.scale(40)
+            return panel.linkAreas()
+                .filter { (label, area) ->
+                    (label == "Atoms" || label == "Summary") && area.centerY in top..bottom
+                }
+                .toMap()
+        }
+
+        try {
+            var panel = prepare()
+            val tabsA = headerTabAreas(panel, fileA.path)
+            assertEquals(setOf("Atoms", "Summary"), tabsA.keys)
+            // fileB has no file summary, so no Atoms/Summary tabs appear in its header.
+            assertTrue(headerTabAreas(panel, fileB.path).isEmpty())
+
+            assertFalse(panel.wall(fileA.path)!!.showingFileSummary)
+            assertTrue(panel.wall(fileA.path)!!.blocks.isNotEmpty())
+
+            // Pin a sentence in fileA first, then switch fileA to Summary.
+            clickAt(panel, sentence(panel, parse, 0))
+            assertEquals("part:${AtomsPanel.partKey(parse, 0)}", panel.shownNote()!!.name)
+
+            val summaryHit = tabsA.getValue("Summary")
+            clickAt(panel, Point2D.Double(summaryHit.centerX, summaryHit.centerY))
+            panel = prepare()
+
+            val wallA = panel.wall(fileA.path)!!
+            assertTrue(wallA.showingFileSummary)
+            assertTrue(wallA.blocks.isEmpty())
+            assertEquals(0, wallA.marks.componentCount)
+            assertEquals(listOf("summary: Whole file summary for Parser."), wallA.describe())
+            assertNull(panel.shownNote())
+            assertNull(card.view.pinned)
+
+            // fileB stays in Atoms mode with its atom blocks intact.
+            val wallB = panel.wall(fileB.path)!!
+            assertFalse(wallB.showingFileSummary)
+            assertTrue(wallB.blocks.isNotEmpty())
+
+            // Whole-file viewed checkbox still toggles viewed state in Summary mode.
+            val fileMark = panel.fileMark(fileA.path)!!
+            clickAt(fileMark, Point2D.Double(2.0, fileMark.height / 2.0))
+            panel = prepare()
+            assertTrue(panel.fileMark(fileA.path)!!.isSelected)
+            assertTrue(reviewed.isReviewed(fileA.path))
+            assertEquals(listOf(listOf(fileA.path) to true), updates)
+
+            // Switch fileA back to Atoms.
+            val atomsHit = headerTabAreas(panel, fileA.path).getValue("Atoms")
+            clickAt(panel, Point2D.Double(atomsHit.centerX, atomsHit.centerY))
+            panel = prepare()
+
+            val restoredWallA = panel.wall(fileA.path)!!
+            assertFalse(restoredWallA.showingFileSummary)
+            assertTrue(restoredWallA.blocks.isNotEmpty())
+            assertTrue(restoredWallA.marks.componentCount > 0)
         } finally {
             card.dispose()
         }

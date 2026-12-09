@@ -891,6 +891,8 @@ internal class DiffReviewTab(
             canRun = !state.refreshing && files.isNotEmpty(),
             allFilesCovered = state.atoms.covers(files),
             scope = state.atoms.scope?.label,
+            reviewSummaries = state.summaries,
+            topicSummaries = if (state.atoms.grouping == AtomGrouping.GROUPING) state.groupingSummaries else state.topicSummaries,
         )
     }
 

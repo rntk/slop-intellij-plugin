@@ -6,15 +6,20 @@ import com.intellij.util.ui.JBUI
 import dev.insight.InsightBundle
 import dev.insight.review.AtomGrouping
 import dev.insight.review.ReviewSource
+import dev.insight.review.ReviewSummaries
+import dev.insight.review.ReviewSummaryTree
 import dev.insight.review.ReviewTopics
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ReviewedFiles
+import dev.insight.review.SummaryKind
 import dev.insight.review.TopicOutline
+import dev.insight.review.buildTopicSummaryTree
 import dev.insight.review.followingTop
 import dev.insight.review.atoms.AtomDocument
 import dev.insight.review.atoms.AtomSummaries
 import dev.insight.review.atoms.AtomUnit
 import dev.insight.review.topicOutline
+import dev.insight.review.topicReadingSummaries
 import java.awt.KeyboardFocusManager
 import java.awt.Point
 import java.awt.Rectangle
@@ -46,9 +51,16 @@ internal data class AtomsCard(
     val allFilesCovered: Boolean = true,
     /** The name of the part of the review shown, such as a file or directory; null for the whole review. */
     val scope: String? = null,
+    /** Shared file and folder summaries from Summaries, reused in file and topic preview tabs. */
+    val reviewSummaries: ReviewSummaries? = null,
+    /** Topic or grouping summaries matching [grouping], reused in topic/group preview tabs. */
+    val topicSummaries: ReviewSummaries? = null,
 ) {
     val complete: Boolean get() = summaries?.complete == true && allFilesCovered
 }
+
+/** Which tab is shown inside a file's summaries block in the Atoms document. */
+internal enum class AtomFileTab { ATOMS, SUMMARY }
 
 /** The Atoms page's reading state, kept across rebuilds of its card. */
 internal class AtomsViewState {
@@ -68,6 +80,20 @@ internal class AtomsViewState {
 
     /** The source card's width the reader chose by dragging its edge, in screen pixels; null sizes it to its code. */
     var cardWidth: Int? = null
+
+    /** Active tab on file and topic/group preview cards when summaries are available. */
+    var previewTab: AtomPreviewTab = AtomPreviewTab.SOURCE
+
+    private val fileTabs = HashMap<String, AtomFileTab>()
+
+    fun fileTab(path: String): AtomFileTab = fileTabs[path] ?: AtomFileTab.ATOMS
+
+    fun setFileTab(
+        path: String,
+        tab: AtomFileTab,
+    ) {
+        if (tab == AtomFileTab.ATOMS) fileTabs.remove(path) else fileTabs[path] = tab
+    }
 
     /** Starts reading from the top, as when the page shows another scope. */
     fun reset() {
@@ -114,6 +140,7 @@ internal class AtomsPanel(
     val document: AtomDocument? = card.summaries?.let(::AtomDocument)
     val outline: TopicOutline
     private val grouped: Boolean
+    private val fileSummaries: Map<String, String>
     private val fileMarks = card.files.associate { it.path to view.viewed.forFile(it, reviewed) }
     private val markGutters = mutableListOf<Pair<AtomWallMarks, Rectangle>>()
     private val fileMarkControls = mutableListOf<AtomFileMark>()
@@ -160,6 +187,33 @@ internal class AtomsPanel(
         val topics = ReviewTopics(files, card.topics.labels.filterKeys { it in paths })
         grouped = topics.labels.isNotEmpty()
         outline = topicOutline(topics)
+        val shared = card.reviewSummaries ?: ReviewSummaries(ReviewSummaryTree(emptyList()))
+        val reading =
+            if (card.reviewSummaries != null || card.topicSummaries != null) {
+                topicReadingSummaries(card.topicSummaries ?: ReviewSummaries(buildTopicSummaryTree(topics)), shared)
+            } else {
+                null
+            }
+        fileSummaries =
+            if (reading != null) {
+                reading.fileTexts + shared.fileTexts
+            } else {
+                emptyMap()
+            }
+        val topicTexts =
+            reading
+                ?.tree
+                ?.nodes
+                ?.mapNotNull { node -> reading.text(node.id)?.takeIf { it.isNotBlank() }?.let { node.identity to it } }
+                ?.toMap()
+                .orEmpty()
+        val sharedByFiles =
+            shared.tree.nodes
+                .filter { it.kind != SummaryKind.CHUNK }
+                .mapNotNull { node -> shared.text(node.id)?.takeIf { it.isNotBlank() }?.let { node.files.toSet() to it } }
+                .toMap()
+        val summaryLabel =
+            InsightBundle.message(if (card.grouping == AtomGrouping.GROUPING) "atoms.preview.summary.group" else "atoms.preview.summary.topic")
         val levels = minOf(outline.depth, MAX_RAIL_LEVELS)
         val depth = if (!grouped) 0 else maxOf(levels, if (outline.pending != null) 1 else 0)
         val noun = if (card.grouping == AtomGrouping.GROUPING) "group" else "topic"
@@ -168,6 +222,8 @@ internal class AtomsPanel(
                 emptyList()
             } else {
                 outline.nodes.filter { it.level < depth }.map { node ->
+                    val nodeFiles = (node.first..node.last).mapTo(LinkedHashSet()) { outline.files[it].path }
+                    val nodeSummary = topicTexts["topic:${node.identity}"] ?: sharedByFiles[nodeFiles]
                     RailItem(
                         key = "${node.level}:${node.identity}",
                         name = "$noun:${node.level}:${node.identity}",
@@ -177,6 +233,8 @@ internal class AtomsPanel(
                         first = node.first,
                         last = node.last,
                         tooltip = node.fullPath,
+                        summary = nodeSummary,
+                        summaryLabel = summaryLabel,
                     )
                 } +
                     listOfNotNull(
@@ -270,6 +328,36 @@ internal class AtomsPanel(
 
     override fun isOptimizedDrawingEnabled() = false
 
+    override fun headerTabs(file: ReviewSource): List<HeaderTab> {
+        if (fileSummaries[file.path] == null) return emptyList()
+        val active = view.fileTab(file.path)
+        return listOf(
+            HeaderTab(
+                label = InsightBundle.message("atoms.file.tab.atoms"),
+                selected = active == AtomFileTab.ATOMS,
+                tooltip = InsightBundle.message("atoms.file.tab.atoms.tooltip"),
+            ) { selectFileTab(file.path, AtomFileTab.ATOMS) },
+            HeaderTab(
+                label = InsightBundle.message("atoms.file.tab.summary"),
+                selected = active == AtomFileTab.SUMMARY,
+                tooltip = InsightBundle.message("atoms.file.tab.summary.tooltip"),
+            ) { selectFileTab(file.path, AtomFileTab.SUMMARY) },
+        )
+    }
+
+    private fun selectFileTab(
+        path: String,
+        tab: AtomFileTab,
+    ) {
+        if (view.fileTab(path) == tab) return
+        view.setFileTab(path, tab)
+        if (tab == AtomFileTab.SUMMARY && view.pinned?.startsWith("$path#") == true) {
+            view.pinned = null
+            clearPins()
+        }
+        actions.refresh()
+    }
+
     override fun headerLeadingInset(
         file: ReviewSource,
         scale: Double,
@@ -338,7 +426,8 @@ internal class AtomsPanel(
                 document == null -> "Not summarized yet. Generate atom summaries to read this $subject in brief."
                 else -> "No atoms in this file yet."
             }
-        return AtomWallBody(file.path, entries, docMinWidth - 2, placeholder, fileMarks.getValue(file.path), view.showOnlyUnviewed)
+        val fileSummary = fileSummaries[file.path]?.takeIf { view.fileTab(file.path) == AtomFileTab.SUMMARY }
+        return AtomWallBody(file.path, entries, docMinWidth - 2, placeholder, fileMarks.getValue(file.path), view.showOnlyUnviewed, fileSummary)
             .also { bodies[file.path] = it }
     }
 
@@ -494,14 +583,38 @@ internal class AtomsPanel(
     override fun fileNote(
         file: ReviewSource,
         width: Int,
-    ): JComponent = sources.file(file, width, noteBuildScale)
+    ): JComponent =
+        sources.file(
+            file,
+            width,
+            noteBuildScale,
+            summary = fileSummaries[file.path],
+            initialTab = view.previewTab,
+            onTabChanged = { tab ->
+                view.previewTab = tab
+                relayoutNote()
+            },
+        )
 
     override fun cardNote(
         item: RailItem,
         width: Int,
     ): JComponent {
         val files = outline.files.subList(item.first, (item.last + 1).coerceAtMost(outline.files.size))
-        return sources.files(item.title, "${item.tooltip} · ${countLabel(files.size)}", files, width, noteBuildScale)
+        return sources.files(
+            item.title,
+            "${item.tooltip} · ${countLabel(files.size)}",
+            files,
+            width,
+            noteBuildScale,
+            topicSummary = item.summary,
+            summaryLabel = item.summaryLabel,
+            initialTab = view.previewTab,
+            onTabChanged = { tab ->
+                view.previewTab = tab
+                relayoutNote()
+            },
+        )
     }
 
     override fun openFile(file: ReviewSource) = actions.openFile(file.path)

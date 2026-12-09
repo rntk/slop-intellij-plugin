@@ -77,7 +77,7 @@ internal class WrappedTextMeasurement(
  */
 internal class WrappedText(
     value: String,
-    private val wrapWidth: Int,
+    private var wrapWidth: Int,
 ) : JTextArea() {
     private var measurement: WrappedTextMeasurement? = null
 
@@ -88,6 +88,14 @@ internal class WrappedText(
         // Setting text must never scroll an enclosing viewport to bring an off-screen note into view.
         (caret as? DefaultCaret)?.updatePolicy = DefaultCaret.NEVER_UPDATE
         text = value
+    }
+
+    /** Updates the wrap width, e.g. when a host card is resized. */
+    fun wrapAt(width: Int) {
+        val target = width.coerceAtLeast(1)
+        if (wrapWidth == target) return
+        wrapWidth = target
+        measurement?.wrapAt(target)
     }
 
     override fun getPreferredSize(): Dimension {

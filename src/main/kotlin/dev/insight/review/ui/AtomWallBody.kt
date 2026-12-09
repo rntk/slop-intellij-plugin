@@ -28,6 +28,7 @@ internal class AtomWallBody(
     placeholder: String,
     viewed: AtomFileViewed,
     onlyUnviewed: Boolean,
+    fileSummary: String? = null,
 ) : JComponent() {
     /** One summary sentence in a block, laid out on its own line from [top] to [bottom] in this body's pixels. */
     class Item(
@@ -69,6 +70,10 @@ internal class AtomWallBody(
     private val itemTextWidth = (width - 2 * pad - checkboxIndent).coerceAtLeast(1)
     val blocks: List<Block>
     private val placeholderText: WrappedText?
+    private val fileSummaryText: WrappedText?
+
+    /** Whether this body is currently showing the whole-file summary instead of atom blocks. */
+    internal val showingFileSummary: Boolean get() = fileSummaryText != null
 
     /** The unit id and sentence highlighted now, if any; a null sentence highlights the whole unit. */
     var active: Pair<String, Int?>? = null
@@ -86,52 +91,65 @@ internal class AtomWallBody(
         }
 
     init {
-        var y = pad
-        blocks =
-            entries.filterNot { onlyUnviewed && viewed.viewed(it, null) == true }.map { entry ->
-                val summary = entry.summary
-                val textTop = y + titleRowHeight + JBUI.scale(2)
-                val items: List<Item>
-                val emptyText: WrappedText?
-                val bottom: Int
-                if (summary != null) {
-                    val built = mutableListOf<Item>()
-                    var itemY = textTop
-                    for (segmentIndex in entry.sentenceIndices()) {
-                        if (onlyUnviewed && viewed.viewed(entry, segmentIndex) == true) continue
-                        val itemText = wrapped(summary.segments[segmentIndex].text.trim(), textFont, null, itemTextWidth)
-                        val itemHeight = itemText.preferredSize.height
-                        itemText.setSize(itemTextWidth, itemHeight)
-                        val itemBottom = itemY + maxOf(itemHeight, marks.iconHeight)
-                        built += Item(segmentIndex, itemY, itemBottom, itemText)
-                        itemY = itemBottom + itemGap
-                    }
-                    items = built
-                    emptyText = null
-                    bottom = (if (items.isNotEmpty()) items.last().bottom else textTop) + JBUI.scale(4)
-                } else {
-                    items = emptyList()
-                    emptyText =
-                        wrapped("No summary yet", textFont.deriveFont(Font.ITALIC), UIUtil.getContextHelpForeground(), textWidth).also {
-                            it.setSize(textWidth, it.preferredSize.height)
-                        }
-                    bottom = textTop + emptyText.height + JBUI.scale(4)
-                }
-                Block(entry, y, bottom, textTop, items, emptyText).also { y = bottom + gap }
-            }
-        placeholderText =
-            if (blocks.isEmpty()) {
-                wrapped(placeholder, textFont.deriveFont(Font.ITALIC), UIUtil.getContextHelpForeground()).also {
+        if (fileSummary != null) {
+            blocks = emptyList()
+            placeholderText = null
+            val summary =
+                wrapped(fileSummary.trim(), textFont, null, textWidth).also {
                     it.setSize(textWidth, it.preferredSize.height)
-                    y += it.height + gap
                 }
-            } else {
-                null
+            fileSummaryText = summary
+            preferredSize = Dimension(width, pad + summary.height + pad)
+            size = preferredSize
+        } else {
+            fileSummaryText = null
+            var y = pad
+            blocks =
+                entries.filterNot { onlyUnviewed && viewed.viewed(it, null) == true }.map { entry ->
+                    val summary = entry.summary
+                    val textTop = y + titleRowHeight + JBUI.scale(2)
+                    val items: List<Item>
+                    val emptyText: WrappedText?
+                    val bottom: Int
+                    if (summary != null) {
+                        val built = mutableListOf<Item>()
+                        var itemY = textTop
+                        for (segmentIndex in entry.sentenceIndices()) {
+                            if (onlyUnviewed && viewed.viewed(entry, segmentIndex) == true) continue
+                            val itemText = wrapped(summary.segments[segmentIndex].text.trim(), textFont, null, itemTextWidth)
+                            val itemHeight = itemText.preferredSize.height
+                            itemText.setSize(itemTextWidth, itemHeight)
+                            val itemBottom = itemY + maxOf(itemHeight, marks.iconHeight)
+                            built += Item(segmentIndex, itemY, itemBottom, itemText)
+                            itemY = itemBottom + itemGap
+                        }
+                        items = built
+                        emptyText = null
+                        bottom = (if (items.isNotEmpty()) items.last().bottom else textTop) + JBUI.scale(4)
+                    } else {
+                        items = emptyList()
+                        emptyText =
+                            wrapped("No summary yet", textFont.deriveFont(Font.ITALIC), UIUtil.getContextHelpForeground(), textWidth).also {
+                                it.setSize(textWidth, it.preferredSize.height)
+                            }
+                        bottom = textTop + emptyText.height + JBUI.scale(4)
+                    }
+                    Block(entry, y, bottom, textTop, items, emptyText).also { y = bottom + gap }
+                }
+            placeholderText =
+                if (blocks.isEmpty()) {
+                    wrapped(placeholder, textFont.deriveFont(Font.ITALIC), UIUtil.getContextHelpForeground()).also {
+                        it.setSize(textWidth, it.preferredSize.height)
+                        y += it.height + gap
+                    }
+                } else {
+                    null
+                }
+            preferredSize = Dimension(width, y - gap + pad)
+            size = preferredSize
+            for (block in blocks) {
+                marks.addBlock(block, titleRowHeight)
             }
-        preferredSize = Dimension(width, y - gap + pad)
-        size = preferredSize
-        for (block in blocks) {
-            marks.addBlock(block, titleRowHeight)
         }
     }
 
@@ -179,6 +197,15 @@ internal class AtomWallBody(
         try {
             UISettings.setupAntialiasing(g2)
             val clip = g2.clipBounds ?: java.awt.Rectangle(0, 0, width, height)
+            fileSummaryText?.let { text ->
+                val inner = g2.create() as Graphics2D
+                try {
+                    inner.translate(pad, pad)
+                    text.paint(inner)
+                } finally {
+                    inner.dispose()
+                }
+            }
             placeholderText?.let { text ->
                 val inner = g2.create() as Graphics2D
                 try {
@@ -252,17 +279,18 @@ internal class AtomWallBody(
         return Color(base.red, base.green, base.blue, BLOCK_ALPHA)
     }
 
-    /** Test hook: each block's unit id and text. */
+    /** Test hook: each block's unit id and text, or the whole-file summary when active. */
     internal fun describe(): List<String> =
-        blocks.map { block ->
-            val body =
-                if (block.items.isNotEmpty()) {
-                    block.items.joinToString("\n") { it.text.text }
-                } else {
-                    block.emptyText?.text.orEmpty()
-                }
-            "${block.entry.unit.id}: $body"
-        }
+        fileSummaryText?.let { listOf("summary: ${it.text}") }
+            ?: blocks.map { block ->
+                val body =
+                    if (block.items.isNotEmpty()) {
+                        block.items.joinToString("\n") { it.text.text }
+                    } else {
+                        block.emptyText?.text.orEmpty()
+                    }
+                "${block.entry.unit.id}: $body"
+            }
 
     internal companion object {
         const val PAD = 10

@@ -211,6 +211,8 @@ internal class AtomsCanvasCard(
             shown.grouping != next.grouping ||
             shown.groupingChoice != next.groupingChoice ||
             shown.scope != next.scope ||
+            shown.reviewSummaries !== next.reviewSummaries ||
+            shown.topicSummaries !== next.topicSummaries ||
             (shown.topics.labels.isEmpty()) != (next.topics.labels.isEmpty())
     }
 

@@ -368,6 +368,17 @@ internal abstract class DocumentColumnsPanel(
     /** The part whose note is shown changed, e.g. to highlight it in the body. */
     protected open fun partChanged(part: DocumentPart?) {}
 
+    /** A small selectable tab rendered in a section's header. */
+    protected class HeaderTab(
+        val label: String,
+        val selected: Boolean,
+        val tooltip: String,
+        val action: () -> Unit,
+    )
+
+    /** Optional tabs painted at the right of [file]'s header (before the title). */
+    protected open fun headerTabs(file: ReviewSource): List<HeaderTab> = emptyList()
+
     /** Extra leading space reserved at the left of [file]'s header (e.g. for an overlay checkbox), in screen pixels at [scale]. */
     protected open fun headerLeadingInset(
         file: ReviewSource,
@@ -1533,6 +1544,30 @@ internal abstract class DocumentColumnsPanel(
             g.drawString(badge, x.toFloat(), baseline)
             hits += Hit(badge, Rectangle2D.Double(x, area.y, textWidth.toDouble(), area.height), tooltip, null)
             right = x - inset
+        }
+        val tabs = headerTabs(file)
+        if (tabs.isNotEmpty()) {
+            val bold = small.deriveFont(Font.BOLD)
+            val boldMetrics = g.getFontMetrics(bold)
+            val tabPad = JBUI.scale(5) * scale
+            val tabGap = JBUI.scale(4) * scale
+            val barHeight = maxOf((JBUI.scale(2) * scale).roundToInt(), 1).toDouble()
+            for (i in tabs.indices.reversed()) {
+                val tab = tabs[i]
+                val metrics = if (tab.selected) boldMetrics else smallMetrics
+                val tabWidth = metrics.stringWidth(tab.label) + 2 * tabPad
+                val tabX = right - tabWidth
+                g.font = if (tab.selected) bold else small
+                g.color = if (tab.selected) UIUtil.getLabelForeground() else help
+                g.drawString(tab.label, (tabX + tabPad).toFloat(), baseline)
+                if (tab.selected) {
+                    g.color = JBUI.CurrentTheme.Focus.focusColor()
+                    g.fill(Rectangle2D.Double(tabX, area.maxY - barHeight, tabWidth, barHeight))
+                }
+                hits += Hit(tab.label, Rectangle2D.Double(tabX, area.y, tabWidth, area.height), tab.tooltip, tab.action)
+                right = tabX - if (i > 0) tabGap else inset
+            }
+            g.font = small
         }
         g.clip(Rectangle2D.Double(area.x, area.y, (right - area.x).coerceAtLeast(0.0), area.height))
         var x = area.x + inset + headerLeadingInset(file, scale)

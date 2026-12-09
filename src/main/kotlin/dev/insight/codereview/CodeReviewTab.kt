@@ -661,6 +661,8 @@ internal class CodeReviewTab(
             canRun = !state.refreshing && files.isNotEmpty(),
             allFilesCovered = state.atoms.covers(files),
             scope = state.atoms.scope?.label,
+            reviewSummaries = state.summaries,
+            topicSummaries = state.topicSummaries,
         )
     }
 
