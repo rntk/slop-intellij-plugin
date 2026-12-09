@@ -8,6 +8,8 @@ The view can be narrowed to a scope, such as a single file, diff, directory, top
 
 Mark individual sentences, entire blocks, or whole files as viewed. The file's shared viewed status changes when all of its pieces are viewed or all are unviewed, or when the whole file is marked. **Show only unviewed** hides reviewed sentences and any blocks or files with nothing left to review.
 
+Chats can start from any level: a sentence, an atom, a file, a topic or group, a preview card, or the whole page. Each opens in a pane beside the document, pinned to the part it was asked from, and reuses the [Chats](chats.md) loop with the review's read-only tools so the model can read and search further. Conversations are kept per part for the review tab's lifetime; a part whose code or summary changes starts a fresh one.
+
 Use [Manage Stored Data](data-management.md) to clear saved Atoms merge plans and summaries, delete shared reviewed-file marks, or remove recorded API traffic. Partial sentence and block marks last for the review tab's lifetime.
 
 Entry points for further exploration:
@@ -16,3 +18,4 @@ Entry points for further exploration:
 - [AtomMerger.kt](../src/main/kotlin/dev/insight/review/atoms/AtomMerger.kt) — deciding which neighbouring atoms join
 - [AtomsPanel.kt](../src/main/kotlin/dev/insight/review/ui/AtomsPanel.kt) — document layout of the view
 - [AtomsCanvasCard.kt](../src/main/kotlin/dev/insight/review/ui/AtomsCanvasCard.kt) — the Atoms page
+- [AtomChat.kt](../src/main/kotlin/dev/insight/review/atoms/AtomChat.kt) — what an Atoms chat is about and the context it pins

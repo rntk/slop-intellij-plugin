@@ -32,6 +32,8 @@ internal class AtomsCanvasActions(
     /** Widens a scoped page back to the whole review. */
     val showWholeReview: () -> Unit = {},
     val remove: () -> Unit = {},
+    /** The review tab's Atoms chats; null leaves chats out of the page. */
+    val chats: AtomChats? = null,
 )
 
 /**
@@ -54,6 +56,15 @@ internal class AtomsCanvasCard(
     private var status: JLabel? = null
     private var button: PillButton? = null
     private var built: JPanel? = null
+
+    /** The chat pane beside the document, made on first use and kept across rebuilds so its windows keep their drafts. */
+    private var chatDock: AtomChatDock? = null
+    private var chatOpen = false
+    private var splitter: com.intellij.ui.OnePixelSplitter? = null
+    private var chatToggle: PillButton? = null
+
+    /** The share of the card's width the document keeps while the chat pane is open; null sizes the pane to its default width. */
+    private var chatProportion: Float? = null
 
     /** Set when the document itself asks to be rebuilt, e.g. for the next page of files. */
     private var stale = false
@@ -78,6 +89,7 @@ internal class AtomsCanvasCard(
         }
         stale = false
         reviewedRevision = reviewed?.revision
+        if (chatOpen) splitter?.let { chatProportion = it.proportion }
         val scopeChanged = this.content != null && this.content?.scope != content.scope
         val focusedMark = if (scopeChanged) null else panel?.focusedMarkIndex()
         this.content = content
@@ -96,6 +108,7 @@ internal class AtomsCanvasCard(
                     actions.showDiffCard,
                     setViewed = setViewed?.let { toggle -> { path, value -> toggle(listOf(path), value) } },
                     refresh = ::refreshDocument,
+                    chat = actions.chats?.let { chats -> AtomChatPort(chats, ::openChat) { chatDock?.key?.takeIf { chatOpen } } },
                 ),
                 vocabulary,
                 project,
@@ -160,6 +173,19 @@ internal class AtomsCanvasCard(
                     refreshDocument()
                 }
             }
+        val chat =
+            actions.chats?.let {
+                PillButton(
+                    InsightBundle.message("atoms.chat"),
+                    "atoms-chat",
+                    InsightBundle.message("atoms.chat.tooltip"),
+                    icon = AllIcons.Toolwindows.ToolWindowMessages,
+                ).apply {
+                    font = smallFont
+                    addActionListener { toggleReviewChat() }
+                }
+            }
+        chatToggle = chat
         val close =
             InplaceButton(IconButton("Remove atoms", AllIcons.Actions.Close, AllIcons.Actions.CloseHovered)) { actions.remove() }
                 .apply { cursor = Cursor.getDefaultCursor() }
@@ -168,7 +194,10 @@ internal class AtomsCanvasCard(
                 name = "atoms-controls"
                 isOpaque = false
                 border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(JBColor.border()), JBUI.Borders.empty(6, 12, 6, 8))
-                add(pillToolbarRow(listOf(document.controls()), choices + listOfNotNull(whole, filter), listOf(run, close)), BorderLayout.WEST)
+                add(
+                    pillToolbarRow(listOf(document.controls()), choices + listOfNotNull(whole, filter), listOfNotNull(chat), listOf(run, close)),
+                    BorderLayout.WEST,
+                )
                 add(
                     JPanel(VerticalLayout(scaled(2))).apply {
                         isOpaque = false
@@ -192,14 +221,79 @@ internal class AtomsCanvasCard(
             border = JBUI.Borders.compound(JBUI.Borders.customLine(JBColor.border(), 1), JBUI.Borders.empty(1))
             putClientProperty(FILLS_VIEWPORT, true)
             add(header, BorderLayout.NORTH)
-            add(
+            val reading =
                 cameraReadingArea(document, document.preferredDocumentSize(), scaled(MAX_HEIGHT)).apply {
                     border = JBUI.Borders.empty(8, 12, 12, 12)
-                },
-                BorderLayout.CENTER,
-            )
+                }
+            if (actions.chats == null) {
+                splitter = null
+                add(reading, BorderLayout.CENTER)
+            } else {
+                val split =
+                    com.intellij.ui.OnePixelSplitter(false, chatProportion ?: DEFAULT_PROPORTION).apply {
+                        name = "atoms-chat-split"
+                        firstComponent = reading
+                        setHonorComponentsMinimumSize(true)
+                    }
+                splitter = split
+                if (chatOpen) chatDock?.let { dock -> split.secondComponent = dock }
+                add(split, BorderLayout.CENTER)
+            }
+            syncChatToggle()
         }
     }
+
+    // Chats
+
+    /** Shows the chat about [focus] in the pane beside the document, opening the pane when closed. */
+    fun openChat(focus: dev.insight.review.atoms.AtomChatFocus) {
+        val chats = actions().chats ?: return
+        val dock =
+            chatDock ?: AtomChatDock(chats, onClose = ::closeChat, reveal = { panel?.revealChat(it) }).also { chatDock = it }
+        val split = splitter
+        if (!chatOpen && split != null) {
+            split.secondComponent = dock
+            split.proportion = chatProportion ?: defaultProportion(split.width)
+            chatOpen = true
+        }
+        dock.show(focus)
+        syncChatToggle()
+        panel?.chatsChanged()
+    }
+
+    /** Folds the chat pane; its conversations stay. */
+    fun closeChat() {
+        if (!chatOpen) return
+        val split = splitter
+        if (split != null) {
+            chatProportion = split.proportion
+            split.secondComponent = null
+            split.revalidate()
+        }
+        chatOpen = false
+        syncChatToggle()
+        panel?.chatsChanged()
+        panel?.requestFocusInWindow()
+    }
+
+    /** The header's Chat button: the chat about everything shown, or folding the pane when that chat is open. */
+    private fun toggleReviewChat() {
+        val focus = panel?.reviewChatFocus() ?: return
+        if (chatOpen && chatDock?.key == focus.key) closeChat() else openChat(focus)
+    }
+
+    private fun syncChatToggle() {
+        chatToggle?.primary = chatOpen
+    }
+
+    /** The document's share of [width] that leaves the chat pane its default width. */
+    private fun defaultProportion(width: Int): Float =
+        if (width <= 0) DEFAULT_PROPORTION else (1f - JBUI.scale(AtomChatDock.WIDTH).toFloat() / width).coerceIn(0.4f, 0.85f)
+
+    /** Whether the chat pane is open; for tests. */
+    internal val chatShown: Boolean get() = chatOpen
+
+    internal fun chatDockForTests(): AtomChatDock? = chatDock
 
     /** Whether [next] changes what the document shows, so the card must be rebuilt rather than only its header updated. */
     fun needsRebuild(next: AtomsCard): Boolean {
@@ -249,6 +343,10 @@ internal class AtomsCanvasCard(
         panel?.dispose()
         panel = null
         indexCache.clear()
+        chatDock?.let(Disposer::dispose)
+        chatDock = null
+        splitter = null
+        chatToggle = null
         status = null
         button = null
         built = null
@@ -260,6 +358,9 @@ internal class AtomsCanvasCard(
 
     internal companion object {
         const val MAX_HEIGHT = 900
+
+        /** The document's share of the card's width beside the chat pane before the card is laid out. */
+        const val DEFAULT_PROPORTION = 0.68f
         const val TOOLTIP =
             "Experimental: every diff hunk or declaration in a sentence or two. Hover a sentence for the rows it cites, a file " +
                 "heading for the whole file, a rail card for its files; click to pin, Escape to unpin."

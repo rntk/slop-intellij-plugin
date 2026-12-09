@@ -15,7 +15,9 @@ import dev.insight.review.SummaryKind
 import dev.insight.review.TopicOutline
 import dev.insight.review.buildTopicSummaryTree
 import dev.insight.review.followingTop
+import dev.insight.review.atoms.AtomChatFocus
 import dev.insight.review.atoms.AtomDocument
+import dev.insight.review.atoms.AtomEntry
 import dev.insight.review.atoms.AtomSummaries
 import dev.insight.review.atoms.AtomUnit
 import dev.insight.review.topicOutline
@@ -110,6 +112,8 @@ internal class AtomsPanelActions(
     val setViewed: ((String, Boolean) -> Unit)? = null,
     /** Rebuilds the page, e.g. after the next page of files was asked for. */
     val refresh: () -> Unit = {},
+    /** Chats about the page's parts; null leaves the chat buttons out. */
+    val chat: AtomChatPort? = null,
 )
 
 /** A summary sentence of a unit, or the unit itself for a null [segment]. */
@@ -146,6 +150,18 @@ internal class AtomsPanel(
     private val fileMarkControls = mutableListOf<AtomFileMark>()
     private val fileMarksByPath = HashMap<String, AtomFileMark>()
     private val bodies = LinkedHashMap<String, AtomWallBody>()
+
+    /** Each file's chat strip with the document rectangle it lies over, and the body rectangle whose rows reveal its buttons. */
+    private class ChatStrip(
+        val strip: AtomWallChatButtons,
+        val index: Int,
+        val target: Rectangle,
+        val body: Rectangle,
+    )
+
+    private val chatStrips = mutableListOf<ChatStrip>()
+    private val chatPort = actions.chat
+    private var chatSubscription: com.intellij.openapi.Disposable? = null
     private val cardMargin = JBUI.scale(CARD_MARGIN)
     private val sources =
         AtomSourceCards(
@@ -301,6 +317,35 @@ internal class AtomsPanel(
             fileMarksByPath[file.path] = fileMark
             add(fileMark)
         }
+        chatPort?.let { port ->
+            for (index in 0 until sectionCount) {
+                val file = outline.files[index]
+                val body = sectionView(index) as AtomWallBody
+                if (body.showingFileSummary || body.blocks.isEmpty()) continue
+                val strip =
+                    AtomWallChatButtons(body, port, key = { hit -> chatFocus(hit).key }) { hit -> openPartChat(file, hit) }.apply {
+                        onHover = { hit ->
+                            if (hit != null) hoverPart(index, part(file, hit.entry.unit, hit.segment)) else clearOverlayHover()
+                        }
+                        onFocus = { row ->
+                            val bounds = sectionBounds(index)!!
+                            focusOn(Rectangle(bounds.x, sectionBodyTop(index)!! + row.y, bounds.width, row.height), null)
+                        }
+                    }
+                val x = sectionBounds(index)!!.x + 1
+                val y = sectionBodyTop(index)!!
+                val pad = scaled(AtomWallBody.PAD)
+                chatStrips +=
+                    ChatStrip(
+                        strip,
+                        index,
+                        Rectangle(x + body.width - pad - strip.stripWidth, y, strip.stripWidth, body.height),
+                        Rectangle(x, y, body.width, body.height),
+                    )
+                add(strip)
+            }
+            chatSubscription = port.chats.subscribe { chatsChanged() }
+        }
         onCameraChange(::placeMarks)
         addComponentListener(
             object : java.awt.event.ComponentAdapter() {
@@ -365,7 +410,111 @@ internal class AtomsPanel(
     ): Double =
         (fileMarksByPath[file.path]?.markWidth ?: 0).takeIf { it > 0 }?.let { (it + JBUI.scale(4)) * scale } ?: 0.0
 
-    override fun keepHoverOnExit(): Boolean = markGutters.any { pointerOver(it.first) } || fileMarkControls.any { pointerOver(it) }
+    override fun keepHoverOnExit(): Boolean =
+        markGutters.any { pointerOver(it.first) } || fileMarkControls.any { pointerOver(it) } || chatStrips.any { pointerOver(it.strip) }
+
+    override fun hover(
+        document: java.awt.geom.Point2D.Double?,
+        screen: Point?,
+    ) {
+        super.hover(document, screen)
+        // Chat buttons follow the pointer at once; the source card waits for its hover delay.
+        for (chat in chatStrips) {
+            val area = if (screen == null) null else toScreen(chat.body).takeIf { it.contains(screen) }
+            chat.strip.hover(area?.let { ((screen!!.y - it.y) / camera.zoom).toInt() })
+        }
+    }
+
+    // Chats
+
+    /** The chat focus of a wall row: a summary sentence, or a whole atom for its heading. */
+    private fun chatFocus(hit: AtomWallBody.Hit): AtomChatFocus {
+        val summary = document?.summaries?.summary(hit.entry.unit.id) ?: hit.entry.summary
+        return hit.segment?.let { AtomChatFocus.Sentence(hit.entry.unit, it, summary) } ?: AtomChatFocus.Block(hit.entry.unit, summary)
+    }
+
+    private fun fileChatFocus(path: String) = AtomChatFocus.File(path, document?.file(path)?.entries.orEmpty(), fileSummaries[path])
+
+    private fun topicChatFocus(item: RailItem): AtomChatFocus.Topic {
+        val files = outline.files.subList(item.first, (item.last + 1).coerceAtMost(outline.files.size)).map { it.path }
+        return AtomChatFocus.Topic(
+            id = item.name,
+            title = item.title,
+            outline = item.tooltip.orEmpty(),
+            files = files,
+            entries = files.associateWith { document?.file(it)?.entries.orEmpty() },
+            summary = item.summary,
+            noun = if (card.grouping == AtomGrouping.GROUPING) "Group" else "Topic",
+        )
+    }
+
+    /** A chat about everything the page shows. */
+    fun reviewChatFocus(): AtomChatFocus.Review {
+        val files = outline.files.map { it.path }
+        return AtomChatFocus.Review(card.scope, files, files.associateWith { document?.file(it)?.entries.orEmpty() })
+    }
+
+    private fun openPartChat(
+        file: ReviewSource,
+        hit: AtomWallBody.Hit,
+    ) {
+        pinPart(part(file, hit.entry.unit, hit.segment))
+        chatPort?.open?.invoke(chatFocus(hit))
+    }
+
+    private fun chatButton(
+        focus: () -> AtomChatFocus,
+        what: String,
+    ): JComponent? {
+        val port = chatPort ?: return null
+        val key = focus().key
+        return AtomChatButton({ port.marker(key) }, what) { port.open(focus()) }.apply {
+            name = "atoms-card-chat"
+            revealed = true
+        }
+    }
+
+    /** Repaints every chat button and icon, as when a chat starts, answers or is shown. */
+    fun chatsChanged() {
+        chatStrips.forEach { it.strip.repaint() }
+        repaint()
+    }
+
+    /** Brings what [focus] is about into view and shows it, as the chat pane's Show link asks. */
+    fun revealChat(focus: AtomChatFocus) {
+        when (focus) {
+            is AtomChatFocus.Sentence, is AtomChatFocus.Block -> {
+                val unit = if (focus is AtomChatFocus.Sentence) focus.unit else (focus as AtomChatFocus.Block).unit
+                val segment = (focus as? AtomChatFocus.Sentence)?.segment
+                val index = outline.files.indexOfFirst { it.path == unit.path }.takeIf { it >= 0 } ?: return
+                val found = findPart(partKey(unit, segment)) ?: findPart(partKey(unit, null)) ?: return focusFile(index)
+                val top = bodies[unit.path]?.blockTop(unit.id) ?: 0
+                val bounds = sectionBounds(index) ?: return
+                focusOn(Rectangle(bounds.x, sectionBodyTop(index)!! + top, bounds.width, scaled(CHAT_FOCUS_BAND)), null)
+                pinPart(found)
+            }
+            is AtomChatFocus.File -> outline.files.indexOfFirst { it.path == focus.path }.takeIf { it >= 0 }?.let(::focusFile)
+            is AtomChatFocus.Topic -> itemsByKey.values.firstOrNull { it.name == focus.id }?.let { focusItem(it.key) }
+            is AtomChatFocus.Review -> Unit
+        }
+    }
+
+    override fun headerChat(file: ReviewSource): HeaderChat? {
+        val port = chatPort ?: return null
+        val focus = fileChatFocus(file.path)
+        val marker = port.marker(focus.key)
+        return HeaderChat(atomChatTooltip("this file", marker), marker.talked, marker.busy, marker.open) {
+            outline.files.indexOfFirst { it.path == file.path }.takeIf { it >= 0 }?.let(::pinFile)
+            port.open(fileChatFocus(file.path))
+        }
+    }
+
+    override fun itemChatAction(item: RailItem): Pair<String, () -> Unit>? {
+        val port = chatPort ?: return null
+        if (item.placeholder) return null
+        val noun = if (card.grouping == AtomGrouping.GROUPING) "group" else "topic"
+        return atomChatTooltip("this $noun", port.marker(AtomChatFocus.Topic.keyOf(item.name))) to { port.open(topicChatFocus(item)) }
+    }
 
     override fun doLayout() {
         super.doLayout()
@@ -390,6 +539,13 @@ internal class AtomsPanel(
             marks.place(Rectangle(x, y, width, height), camera.zoom, clip)
             fileMarkControls.getOrNull(index)?.place(sectionHeaderArea(index), sectionHeaderHeight)
         }
+        for (chat in chatStrips) {
+            val screen = toScreen(chat.target)
+            val x = screen.x.roundToInt()
+            val y = screen.y.roundToInt()
+            val clip = sectionHeaderBottom(chat.index)?.let { ceil(it).toInt() - y } ?: 0
+            chat.strip.place(Rectangle(x, y, (screen.maxX.roundToInt() - x).coerceAtLeast(1), screen.maxY.roundToInt() - y), camera.zoom, clip)
+        }
     }
 
     private fun markControls() =
@@ -412,6 +568,8 @@ internal class AtomsPanel(
     override fun dispose() {
         disposed.set(true)
         prewarmTask?.cancel(true)
+        chatSubscription?.dispose()
+        chatSubscription = null
         prewarmTask = null
         super.dispose()
         sources.dispose()
@@ -428,7 +586,16 @@ internal class AtomsPanel(
                 else -> "No atoms in this file yet."
             }
         val fileSummary = fileSummaries[file.path]?.takeIf { view.fileTab(file.path) == AtomFileTab.SUMMARY }
-        return AtomWallBody(file.path, entries, docMinWidth - 2, placeholder, fileMarks.getValue(file.path), view.showOnlyUnviewed, fileSummary)
+        return AtomWallBody(
+            file.path,
+            entries,
+            docMinWidth - 2,
+            placeholder,
+            fileMarks.getValue(file.path),
+            view.showOnlyUnviewed,
+            fileSummary,
+            chatGutter = if (chatPort != null) JBUI.scale(AtomChatButton.SIZE + 6) else 0,
+        )
             .also { bodies[file.path] = it }
     }
 
@@ -499,6 +666,13 @@ internal class AtomsPanel(
         val data = part?.data as? AtomPart
         for ((path, body) in bodies) {
             body.active = if (data != null && path == part.file.path) data.unit.id to data.segment else null
+        }
+        for (chat in chatStrips) {
+            chat.strip.active =
+                data
+                    ?.takeIf { outline.files.getOrNull(chat.index)?.path == part.file.path }
+                    ?.let { active -> bodies[part.file.path]?.blocks?.firstOrNull { it.entry.unit.id == active.unit.id }?.entry }
+                    ?.let { AtomWallBody.Hit(it, data.segment) }
         }
         shownBlockHeight =
             data
@@ -576,7 +750,9 @@ internal class AtomsPanel(
                     ?.getOrNull(segment)
                     ?.text
             }
-        return sources.snippet(part.file, rows, unitTitle(data.unit), sentence, width, noteBuildScale)
+        val hit = AtomWallBody.Hit(AtomEntry(data.unit, document?.summaries?.summary(data.unit.id)), data.segment)
+        val chat = chatButton({ chatFocus(hit) }, if (data.segment != null) "this sentence" else "this atom")
+        return sources.snippet(part.file, rows, unitTitle(data.unit), sentence, width, noteBuildScale, chat)
     }
 
     // Files and rail cards
@@ -591,6 +767,7 @@ internal class AtomsPanel(
             noteBuildScale,
             summary = fileSummaries[file.path],
             initialTab = view.previewTab,
+            chat = chatButton({ fileChatFocus(file.path) }, "this file"),
             onTabChanged = { tab ->
                 view.previewTab = tab
                 relayoutNote()
@@ -611,6 +788,7 @@ internal class AtomsPanel(
             topicSummary = item.summary,
             summaryLabel = item.summaryLabel,
             initialTab = view.previewTab,
+            chat = if (item.placeholder) null else chatButton({ topicChatFocus(item) }, "this ${if (card.grouping == AtomGrouping.GROUPING) "group" else "topic"}"),
             onTabChanged = { tab ->
                 view.previewTab = tab
                 relayoutNote()
@@ -657,6 +835,9 @@ internal class AtomsPanel(
 
         /** The narrowest the reader can drag a source card. */
         const val MIN_CARD_WIDTH = 360
+
+        /** How much of an atom a chat's Show link brings into view, at 100%. */
+        const val CHAT_FOCUS_BAND = 160
 
         fun partKey(
             unit: AtomUnit,

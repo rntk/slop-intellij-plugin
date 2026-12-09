@@ -419,6 +419,21 @@ internal abstract class DocumentColumnsPanel(
     /** Optional tabs painted at the right of [file]'s header when they fit alongside the title. */
     protected open fun headerTabs(file: ReviewSource): List<HeaderTab> = emptyList()
 
+    /** A chat icon at the right end of a section's header: [talked] adds a dot, [open] marks the chat shown now. */
+    protected class HeaderChat(
+        val tooltip: String,
+        val talked: Boolean,
+        val busy: Boolean,
+        val open: Boolean,
+        val action: () -> Unit,
+    )
+
+    /** The chat icon of [file]'s header; null leaves it out. */
+    protected open fun headerChat(file: ReviewSource): HeaderChat? = null
+
+    /** A "Chat" link on [item]'s rail card, with its tooltip; null leaves it out. */
+    protected open fun itemChatAction(item: RailItem): Pair<String, () -> Unit>? = null
+
     /** Extra leading space reserved at the left of [file]'s header (e.g. for an overlay checkbox), in screen pixels at [scale]. */
     protected open fun headerLeadingInset(
         file: ReviewSource,
@@ -1480,6 +1495,7 @@ internal abstract class DocumentColumnsPanel(
             listOfNotNull(
                 directoryDiffAction(item)?.let { Hit("View diff", Rectangle2D.Double(), "View the diff of these files", it) },
                 explainItemAction(item)?.let { Hit("Explain", Rectangle2D.Double(), explainTooltip(), it.takeIf { explainEnabled }) },
+                itemChatAction(item)?.let { (tooltip, action) -> Hit("Chat", Rectangle2D.Double(), tooltip, action) },
             )
         if (links.isNotEmpty() && !item.placeholder && !overview) lines += CardLine("", small, help, links = links)
         val heights = lines.map { g.getFontMetrics(it.font).height }
@@ -1600,6 +1616,34 @@ internal abstract class DocumentColumnsPanel(
             hits += Hit(label, Rectangle2D.Double(x, area.y, textWidth.toDouble(), area.height), tooltip, run.takeIf { enabled })
             right = x - inset
         }
+        headerChat(file)?.let { chat ->
+            // The rightmost control, so it lines up with the chat buttons of the file's sentences below.
+            val side = (JBUI.scale(HEADER_CHAT) * minOf(scale, 1.25)).coerceAtMost(area.height)
+            val x = right - side
+            val y = centerY - side / 2
+            if (chat.open) {
+                g.color = com.intellij.ui.ColorUtil.withAlpha(JBUI.CurrentTheme.Link.Foreground.ENABLED, 0.18)
+                val arc = JBUI.scale(6) * scale
+                g.fill(java.awt.geom.RoundRectangle2D.Double(x, y, side, side, arc, arc))
+            }
+            val icon = AllIcons.Toolwindows.ToolWindowMessages
+            val iconScale = side * 0.72 / icon.iconWidth
+            val inner = g.create() as Graphics2D
+            try {
+                inner.translate(x + (side - icon.iconWidth * iconScale) / 2, y + (side - icon.iconHeight * iconScale) / 2)
+                inner.scale(iconScale, iconScale)
+                icon.paintIcon(this, inner, 0, 0)
+            } finally {
+                inner.dispose()
+            }
+            if ((chat.talked || chat.busy) && !chat.open) {
+                val dot = maxOf(side * 0.32, 3.0)
+                g.color = if (chat.busy) JBUI.CurrentTheme.Focus.focusColor() else JBUI.CurrentTheme.Link.Foreground.ENABLED
+                g.fill(java.awt.geom.Ellipse2D.Double(x + side - dot, y, dot, dot))
+            }
+            hits += Hit("Chat", Rectangle2D.Double(x, area.y, side, area.height), chat.tooltip, chat.action)
+            right = x - inset
+        }
         val show = showFileAction(file)
         val showLabel = vocabulary.showOnCanvas
         if (show != null && showLabel != null) {
@@ -1684,6 +1728,9 @@ internal abstract class DocumentColumnsPanel(
         const val RAIL_GAP = 6
         const val RAIL_ACCENT = 4
         const val NOTE_INSET = 10
+
+        /** A header's chat icon button, at 100%. */
+        private const val HEADER_CHAT = 20
         private const val PAD = 12
         private const val EMPTY_WIDTH = 320
         private const val PREVIEW_HOVER_MS = 200

@@ -434,6 +434,7 @@ internal class AtomSourceCards(
         sentence: String?,
         width: Int,
         scale: Double,
+        chat: JComponent? = null,
     ): AtomSourceCard {
         viewers.begin()
         val total =
@@ -455,7 +456,7 @@ internal class AtomSourceCards(
             header(
                 title(title, null, scale),
                 facts,
-                listOfNotNull(openButton(file, scale)),
+                listOfNotNull(chat, openButton(file, scale)),
                 listOfNotNull(sentence?.let { wrapped(it.trim(), width, JBFont.label().deriveFont(Font.ITALIC), scale) }),
                 scale,
             )
@@ -469,6 +470,7 @@ internal class AtomSourceCards(
         scale: Double,
         summary: String? = null,
         summaryLabel: String = InsightBundle.message("atoms.preview.summary.file"),
+        chat: JComponent? = null,
         initialTab: AtomPreviewTab = AtomPreviewTab.SOURCE,
         onTabChanged: ((AtomPreviewTab) -> Unit)? = null,
     ): AtomSourceCard {
@@ -482,7 +484,7 @@ internal class AtomSourceCards(
                 title,
                 listOfNotNull(parent?.let { dim("$it/", scale) }) + facts(file, scale) +
                     dim((listOf(if (file is PatchSource) "Whole diff" else "Whole file") + file.facts).joinToString(" · "), scale),
-                listOfNotNull(openButton(file, scale)),
+                listOfNotNull(chat, openButton(file, scale)),
                 emptyList(),
                 scale,
             )
@@ -550,13 +552,14 @@ internal class AtomSourceCards(
         summaryLabel: String = InsightBundle.message("atoms.preview.summary.topic"),
         initialTab: AtomPreviewTab = AtomPreviewTab.SOURCE,
         onTabChanged: ((AtomPreviewTab) -> Unit)? = null,
+        chat: JComponent? = null,
     ): AtomSourceCard {
         viewers.begin()
         val header =
             header(
                 wrapped(title, width, JBFont.label().asBold(), scale),
                 listOf(dim(subtitle, scale)),
-                emptyList(),
+                listOfNotNull(chat),
                 emptyList(),
                 scale,
             )

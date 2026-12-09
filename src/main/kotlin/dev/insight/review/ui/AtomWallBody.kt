@@ -29,6 +29,8 @@ internal class AtomWallBody(
     viewed: AtomFileViewed,
     onlyUnviewed: Boolean,
     fileSummary: String? = null,
+    /** Width kept free of text at the right edge for chat buttons; 0 without chats. */
+    chatGutter: Int = 0,
 ) : JComponent() {
     /** One summary sentence in a block, laid out on its own line from [top] to [bottom] in this body's pixels. */
     class Item(
@@ -67,7 +69,7 @@ internal class AtomWallBody(
     /** Where the summary texts start, in this body's pixels. */
     val textLeft: Int get() = pad + checkboxIndent
     private val textWidth = (width - 2 * pad).coerceAtLeast(1)
-    private val itemTextWidth = (width - 2 * pad - checkboxIndent).coerceAtLeast(1)
+    private val itemTextWidth = (width - 2 * pad - checkboxIndent - chatGutter).coerceAtLeast(1)
     val blocks: List<Block>
     private val placeholderText: WrappedText?
     private val fileSummaryText: WrappedText?
@@ -188,6 +190,10 @@ internal class AtomWallBody(
         if (point.x < pad || point.x >= width - pad) return Hit(block.entry, null)
         return Hit(block.entry, item.segment)
     }
+
+    /** The height of the first line of [hit]'s row: an atom's heading row, or a sentence's first text line. */
+    fun firstLineHeight(hit: Hit): Int =
+        if (hit.segment == null) titleRowHeight else maxOf(getFontMetrics(textFont).height, marks.iconHeight)
 
     /** The top of [unitId]'s block, in this body's pixels. */
     fun blockTop(unitId: String): Int? = blocks.firstOrNull { it.entry.unit.id == unitId }?.top

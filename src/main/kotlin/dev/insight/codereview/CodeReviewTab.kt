@@ -48,6 +48,9 @@ import dev.insight.review.SymbolFile
 import dev.insight.review.TOPIC_SUMMARIES_MISSING
 import dev.insight.review.TreeBriefer
 import dev.insight.review.WordScope
+import dev.insight.review.atoms.AtomChatFocus
+import dev.insight.review.atoms.AtomChatReview
+import dev.insight.review.atoms.atomChatPrompt
 import dev.insight.review.atoms.codeAtoms
 import dev.insight.review.chatFocus
 import dev.insight.review.current
@@ -57,6 +60,7 @@ import dev.insight.review.seedTopicSummaries
 import dev.insight.review.summariesFocus
 import dev.insight.review.summariesReply
 import dev.insight.review.topicsReply
+import dev.insight.review.ui.AtomChats
 import dev.insight.review.ui.AtomsCanvasActions
 import dev.insight.review.ui.AtomsCard
 import dev.insight.review.ui.AtomsRunner
@@ -164,6 +168,8 @@ internal class CodeReviewTab(
                     "project files are read when a question needs them."
             }
         }, subject = { path -> if (path == WALL_CANVAS_CHAT) "the wall's files" else path.substringAfterLast('/') })
+    /** The Atoms page's chats about its sentences, atoms, files and topics, kept for the tab's life. */
+    private val atomChats = AtomChats(project, scope, ::atomChatBackend)
     private val codeCards =
         CodeCanvasCards(
             open = { path -> openFile(path, null) },
@@ -560,6 +566,33 @@ internal class CodeReviewTab(
             }
         }
 
+    /**
+     * One turn of an Atoms chat: the part it is about, with its source and summaries, is pinned; the same tools as a Code wall
+     * chat read the rest of the scope and current project files.
+     */
+    private fun atomChatBackend(focus: AtomChatFocus): ChatBackend =
+        object : ChatBackend {
+            override suspend fun reply(
+                messages: List<ChatMessage>,
+                onToolCall: suspend (ToolCallEvent) -> Unit,
+            ): String {
+                val budget = configuredChatBudget(ChatProfile.FOCUSED)
+                val (context, files, scopeName) =
+                    withContext(Dispatchers.EDT) {
+                        Triple(captureContext(), state.snapshot.files, codePromptScope(state.snapshot.scope, state.scopePaths))
+                    }
+                val wanted = focus.paths.toSet()
+                val prompt =
+                    withContext(Dispatchers.Default) {
+                        atomChatPrompt(focus, AtomChatReview.CODE, files.filter { it.path in wanted }.associateBy { it.path }, scopeName, budget.pinnedChars)
+                    }
+                val complete =
+                    this@CodeReviewTab.complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
+                return LlmChatBackend(complete, codeWallChatTools(context) + projectContextTools(project), prompt, budget)
+                    .reply(messages, onToolCall)
+            }
+        }
+
     override val chat = ChatPanel(project, session, title = "Code Chat", showFileTrace = true)
     override val chatInput get() = chat.input
 
@@ -574,6 +607,7 @@ internal class CodeReviewTab(
                     state.hideAtoms()
                     renderCanvas()
                 },
+                chats = atomChats,
             )
         minimumSize = JBUI.size(300, 200)
         chat.input.emptyText.text = "/summaries, /topics, /explain or ask about the code in scope…"
@@ -587,6 +621,7 @@ internal class CodeReviewTab(
         Disposer.register(this, chat)
         Disposer.register(this, canvas)
         Disposer.register(this, wallChats)
+        Disposer.register(this, atomChats)
         Disposer.register(this, sourcePoints)
         Disposer.register(this, followSession(before = { if (!session.busy) applyHeld() }, updateControls = ::updateControls))
         updateControls()

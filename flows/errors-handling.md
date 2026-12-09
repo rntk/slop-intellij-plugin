@@ -1,6 +1,6 @@
 # Constructs flow
 
-The Constructs view helps readers explore syntax constructs found in a code or diff review: error handling, control flow, resources, and concurrency. Readers choose which categories and kinds to focus on (error handling by default), then narrow the list with path ignore rules and a fuzzy search over chosen fields (construct, code, source, path), group into topics, inspect in context, export, or discuss occurrences in a focused chat. Questions to the LLM — a yes/no score (Ask) or a written answer (Chats) — can cover every occurrence left after filtering at once or just one picked occurrence. Language support detects the kinds it can; other kinds stay empty.
+The Constructs view helps readers explore syntax constructs found in a code or diff review: error handling, control flow, resources, concurrency, and comments. Readers choose which categories and kinds to focus on (error handling by default), then narrow the list with path ignore rules and a fuzzy search over chosen fields (construct, code, source, path), group into topics, inspect in context, export, or discuss occurrences in a focused chat. Questions to the LLM — a yes/no score (Ask) or a written answer (Chats) — can cover every occurrence left after filtering at once or just one picked occurrence. Language support detects the kinds it can; other kinds stay empty.
 
 Entry points for further exploration:
 
