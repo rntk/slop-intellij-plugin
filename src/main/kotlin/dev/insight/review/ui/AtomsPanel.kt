@@ -168,6 +168,7 @@ internal class AtomsPanel(
     override val docMinWidth: Int get() = scaled(ATOM_DOC_WIDTH)
     override val marginMinWidth: Int get() = scaled(ATOM_MARGIN_WIDTH)
     override val previewOverridesPin: Boolean get() = true
+    override val delayHoverPreview: Boolean get() = true
     override val fileNoteFromHeaderOnly: Boolean get() = true
     override val overviewTitles: Boolean get() = true
 

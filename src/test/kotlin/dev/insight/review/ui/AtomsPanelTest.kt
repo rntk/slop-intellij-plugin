@@ -146,6 +146,14 @@ class AtomsPanelTest {
 
     private fun shownPatches(panel: AtomsPanel) = allDescendants(panel.shownNote()!!).filterIsInstance<PatchView>()
 
+    private fun hoverAt(
+        panel: AtomsPanel,
+        at: Point2D,
+    ) {
+        movePointer(panel, at)
+        panel.finishHoverDelay()
+    }
+
     @Test
     fun `partial marks survive scope and ref updates but reset when the comparison request changes`() {
         val state = DiffReviewState()
@@ -310,16 +318,16 @@ class AtomsPanelTest {
         assertTrue(closeBlock.items.isEmpty())
         assertEquals(expectedSize, closeBlock.emptyText!!.font.size2D, 0.01f)
 
-        movePointer(panel, sentence(panel, parse, 0))
+        hoverAt(panel, sentence(panel, parse, 0))
         assertEquals(parse.id to 0, wall.active)
-        movePointer(panel, sentence(panel, parse, 1))
+        hoverAt(panel, sentence(panel, parse, 1))
         assertEquals(parse.id to 1, wall.active)
     }
 
     @Test
     fun `hovering a sentence shows only its cited rows with them highlighted`() {
         val panel = panel()
-        movePointer(panel, sentence(panel, parse, 0))
+        hoverAt(panel, sentence(panel, parse, 0))
         val note = panel.shownNote()!!
         assertEquals("part:${AtomsPanel.partKey(parse, 0)}", note.name)
         val view = shownPatches(panel).single()
@@ -331,7 +339,7 @@ class AtomsPanelTest {
     @Test
     fun `a sentence citing nothing falls back to its whole unit`() {
         val panel = panel()
-        movePointer(panel, sentence(panel, parse, 1))
+        hoverAt(panel, sentence(panel, parse, 1))
         assertEquals("part:${AtomsPanel.partKey(parse, 1)}", panel.shownNote()!!.name)
         assertEquals((1..6).toList(), shownPatches(panel).single().highlightedRows())
     }
@@ -340,12 +348,49 @@ class AtomsPanelTest {
     fun `a unit without a summary yet reads as such and shows its whole unit`() {
         val panel = panel(summaries = summaries(withClose = false))
         assertTrue(panel.wall(fileA.path)!!.describe().contains("${close.id}: No summary yet"))
-        movePointer(panel, sentence(panel, close, null))
+        hoverAt(panel, sentence(panel, close, null))
         assertEquals("part:${AtomsPanel.partKey(close, null)}", panel.shownNote()!!.name)
         val view = shownPatches(panel).single()
         assertEquals(listOf(7, 8, 9), view.highlightedRows())
         // Context stays inside the unit's own hunk.
         assertEquals(listOf(7, 8, 9), view.shownRows())
+    }
+
+    @Test
+    fun `quick passes skip previews and moving onto the open preview cancels switching and hiding`() {
+        SwingUtilities.invokeAndWait {
+            val panel = panel()
+            try {
+                val first = sentence(panel, parse, 0)
+                val second = sentence(panel, write, 0)
+                movePointer(panel, first)
+                movePointer(panel, second)
+                assertNull(panel.shownNote())
+                leavePointer(panel)
+                panel.finishHoverDelay()
+                assertNull(panel.shownNote())
+
+                hoverAt(panel, first)
+                val preview = panel.shownNote()!!
+                movePointer(panel, second)
+                assertSame(preview, panel.shownNote())
+                enterComponent(shownPatches(panel).single())
+                panel.finishHoverDelay()
+                assertSame(preview, panel.shownNote())
+
+                leavePointer(panel)
+                assertSame(preview, panel.shownNote())
+                enterComponent(preview)
+                panel.finishHoverDelay()
+                assertSame(preview, panel.shownNote())
+
+                leavePointer(panel)
+                panel.finishHoverDelay()
+                assertNull(panel.shownNote())
+            } finally {
+                panel.dispose()
+            }
+        }
     }
 
     @Test
@@ -356,11 +401,13 @@ class AtomsPanelTest {
         val pinned = "part:${AtomsPanel.partKey(parse, 0)}"
         assertEquals(pinned, panel.shownNote()!!.name)
         assertTrue(panel.hasReturnPoint)
-        movePointer(panel, sentence(panel, write, 0))
+        hoverAt(panel, sentence(panel, write, 0))
         assertEquals("part:${AtomsPanel.partKey(write, 0)}", panel.shownNote()!!.name)
         assertEquals(write.id to 0, panel.wall(fileB.path)!!.active)
         assertNull(panel.wall(fileA.path)!!.active)
         leavePointer(panel)
+        assertEquals("part:${AtomsPanel.partKey(write, 0)}", panel.shownNote()!!.name)
+        panel.finishHoverDelay()
         assertEquals(pinned, panel.shownNote()!!.name)
         panel.back()
         assertNull(panel.shownNote())
@@ -382,7 +429,7 @@ class AtomsPanelTest {
     fun `a rail card shows the full diffs of its files`() {
         val panel = panel()
         val card = panel.railCardOnScreen("0:core")!!
-        movePointer(panel, Point2D.Double(card.centerX, card.centerY))
+        hoverAt(panel, Point2D.Double(card.centerX, card.centerY))
         assertEquals("card-summary:0:core", panel.shownNote()!!.name)
         val views = shownPatches(panel)
         assertEquals(2, views.size)
@@ -394,11 +441,11 @@ class AtomsPanelTest {
         val panel = panel()
         val index = index(panel, fileA.path)
         val section = panel.sectionBounds(index)!!
-        movePointer(panel, panel.screenOf(Point2D.Double(section.x + 40.0, section.y + 4.0)))
+        hoverAt(panel, panel.screenOf(Point2D.Double(section.x + 40.0, section.y + 4.0)))
         assertEquals("summary:${fileA.path}", panel.shownNote()!!.name)
         assertEquals((1..9).toList(), shownPatches(panel).single().shownRows())
         // Padding below the last block is part of the body, not the heading, and shows nothing of its own.
-        movePointer(panel, panel.screenOf(Point2D.Double(section.x + 40.0, section.maxY - 2.0)))
+        hoverAt(panel, panel.screenOf(Point2D.Double(section.x + 40.0, section.maxY - 2.0)))
         assertNull(panel.shownNote())
     }
 
@@ -449,7 +496,7 @@ class AtomsPanelTest {
                 mapOf(unit.id to Summary(listOf(SummarySegment("Runs it.", listOf(SummarySource.Rows(12, 13)))))),
             )
         val panel = panel(ReviewTopics(listOf(file)), store, sources = listOf(file))
-        movePointer(panel, sentence(panel, unit, 0))
+        hoverAt(panel, sentence(panel, unit, 0))
         val view = allDescendants(panel.shownNote()!!).filterIsInstance<SourceTextView>().single()
         assertEquals(setOf(12, 13), view.highlightedLines)
         assertEquals(6, view.lineCount)
@@ -575,7 +622,7 @@ class AtomsPanelTest {
         val store = AtomSummaries(listOf(unit), mapOf(unit.id to Summary(listOf(SummarySegment("Adds it all.", emptyList())))))
         val panel = panel(ReviewTopics(listOf(tallFile)), store, sources = listOf(tallFile))
         try {
-            movePointer(panel, sentence(panel, unit, 0))
+            hoverAt(panel, sentence(panel, unit, 0))
             val card = panel.shownNote() as AtomSourceCard
             val margin = JBUI.scale(AtomsPanel.CARD_MARGIN)
             assertEquals(panel.height - 2 * margin, card.height)
@@ -590,7 +637,7 @@ class AtomsPanelTest {
         val panel = panel()
         try {
             val at = sentence(panel, write, 0)
-            movePointer(panel, at)
+            hoverAt(panel, at)
             val card = panel.shownNote() as AtomSourceCard
             assertTrue(card.height < panel.height / 3)
             assertTrue("the card at ${card.y} is far from its sentence at ${at.y}", card.y <= at.y && card.y + card.height >= at.y - JBUI.scale(30))
@@ -604,7 +651,7 @@ class AtomsPanelTest {
         val view = AtomsViewState()
         val panel = panel(view = view)
         try {
-            movePointer(panel, sentence(panel, parse, 0))
+            hoverAt(panel, sentence(panel, parse, 0))
             val card = panel.shownNote() as AtomSourceCard
             val before = card.width
             val grip = allDescendants(card).single { it.name == "atom-card-grip" }
@@ -620,7 +667,7 @@ class AtomsPanelTest {
             assertEquals(before + 200, card.width)
             assertEquals(before + 200, view.cardWidth)
 
-            movePointer(panel, sentence(panel, write, 0))
+            hoverAt(panel, sentence(panel, write, 0))
             assertEquals(before + 200, panel.shownNote()!!.width)
 
             mouse(MouseEvent.MOUSE_CLICKED, 300, clicks = 2)
@@ -778,15 +825,18 @@ class AtomsPanelTest {
 
             val (sentenceBox, sentencePoint) = markTargetAt(panel, parse, 0)
             enterComponent(sentenceBox, sentencePoint)
+            panel.finishHoverDelay()
             assertEquals("part:${AtomsPanel.partKey(parse, 0)}", panel.shownNote()!!.name)
             assertEquals(listOf(3, 4, 5), shownPatches(panel).single().highlightedRows())
             assertEquals(parse.id to 0, panel.wall(fileA.path)!!.active)
 
             exitComponent(sentenceBox)
+            panel.finishHoverDelay()
             assertEquals(pinnedWrite, panel.shownNote()!!.name)
 
             val (blockBox, blockPoint) = markTargetAt(panel, parse, null)
             enterComponent(blockBox, blockPoint)
+            panel.finishHoverDelay()
             assertEquals("part:${AtomsPanel.partKey(parse, null)}", panel.shownNote()!!.name)
             assertEquals((1..6).toList(), shownPatches(panel).single().highlightedRows())
             assertEquals(parse.id to null, panel.wall(fileA.path)!!.active)
@@ -794,6 +844,7 @@ class AtomsPanelTest {
             clickAt(blockBox, Point2D.Double(blockPoint.x.toDouble(), blockPoint.y.toDouble()))
             assertTrue(blockBox.isSelected)
             exitComponent(blockBox)
+            panel.finishHoverDelay()
             assertEquals("part:${AtomsPanel.partKey(parse, null)}", panel.shownNote()!!.name)
 
             clickAt(sentenceBox, Point2D.Double(sentencePoint.x.toDouble(), sentencePoint.y.toDouble()))
@@ -847,8 +898,10 @@ class AtomsPanelTest {
             assertSame(fileMark, SwingUtilities.getDeepestComponentAt(panel, fileMark.x + 2, fileMark.y + 2))
 
             enterComponent(fileMark)
+            panel.finishHoverDelay()
             assertEquals("summary:${fileA.path}", panel.shownNote()!!.name)
             exitComponent(fileMark)
+            panel.finishHoverDelay()
             assertNull(panel.shownNote())
 
             // Partial sentence mark makes the whole-file checkbox indeterminate.
@@ -999,7 +1052,7 @@ class AtomsPanelTest {
                 paintOnce(this)
             }
         try {
-            movePointer(panel, sentence(panel, parse, 0))
+            hoverAt(panel, sentence(panel, parse, 0))
             val card = panel.shownNote() as AtomSourceCard
             assertEquals("part:${AtomsPanel.partKey(parse, 0)}", card.name)
             assertNull(tabStrip(card))
@@ -1027,7 +1080,7 @@ class AtomsPanelTest {
                 paintOnce(this)
             }
         try {
-            movePointer(panel, headerCenter(panel, fileA.path))
+            hoverAt(panel, headerCenter(panel, fileA.path))
             val card = panel.shownNote() as AtomSourceCard
             assertNotNull(tabStrip(card))
             assertEquals("Diff", sourceTab(card).text)
@@ -1077,7 +1130,7 @@ class AtomsPanelTest {
                 paintOnce(this)
             }
         try {
-            movePointer(panel, headerCenter(panel, fileB.path))
+            hoverAt(panel, headerCenter(panel, fileB.path))
             val card = panel.shownNote() as AtomSourceCard
             assertEquals("summary:${fileB.path}", card.name)
             assertNull(tabStrip(card))
@@ -1122,7 +1175,7 @@ class AtomsPanelTest {
             }
         try {
             val core = topicsPanel.railCardOnScreen("0:core")!!
-            movePointer(topicsPanel, Point2D.Double(core.centerX, core.centerY))
+            hoverAt(topicsPanel, Point2D.Double(core.centerX, core.centerY))
             val topCard = topicsPanel.shownNote() as AtomSourceCard
             assertNotNull(tabStrip(topCard))
             assertEquals(AtomPreviewTab.SUMMARY, topCard.activeTab)
@@ -1138,7 +1191,7 @@ class AtomsPanelTest {
 
             // Subtopic card shows only its own subtopic summary, without parent or per-file summaries.
             val parsing = topicsPanel.railCardOnScreen("1:core > parsing")!!
-            movePointer(topicsPanel, Point2D.Double(parsing.centerX, parsing.centerY))
+            hoverAt(topicsPanel, Point2D.Double(parsing.centerX, parsing.centerY))
             val subCard = topicsPanel.shownNote() as AtomSourceCard
             assertNotNull(tabStrip(subCard))
             assertEquals(AtomPreviewTab.SUMMARY, subCard.activeTab)
@@ -1175,7 +1228,7 @@ class AtomsPanelTest {
             }
         try {
             val core = groupingPanel.railCardOnScreen("0:core")!!
-            movePointer(groupingPanel, Point2D.Double(core.centerX, core.centerY))
+            hoverAt(groupingPanel, Point2D.Double(core.centerX, core.centerY))
             val card = groupingPanel.shownNote() as AtomSourceCard
             val label = allDescendants(card).filterIsInstance<JLabel>().single { it.name == "atom-topic-summary-label" }
             assertEquals("Group summary", label.text)
@@ -1203,7 +1256,7 @@ class AtomsPanelTest {
             }
         try {
             val core = panel.railCardOnScreen("0:core")!!
-            movePointer(panel, Point2D.Double(core.centerX, core.centerY))
+            hoverAt(panel, Point2D.Double(core.centerX, core.centerY))
             val card = panel.shownNote() as AtomSourceCard
             assertNull(tabStrip(card))
             assertEquals(AtomPreviewTab.SOURCE, card.activeTab)
@@ -1230,26 +1283,26 @@ class AtomsPanelTest {
                 paintOnce(this)
             }
         try {
-            movePointer(panel, headerCenter(panel, fileA.path))
+            hoverAt(panel, headerCenter(panel, fileA.path))
             val fileCard = panel.shownNote() as AtomSourceCard
             summaryTab(fileCard).doClick()
             assertEquals(AtomPreviewTab.SUMMARY, view.previewTab)
 
             // Moving to a topic card keeps the Summary tab selected.
             val core = panel.railCardOnScreen("0:core")!!
-            movePointer(panel, Point2D.Double(core.centerX, core.centerY))
+            hoverAt(panel, Point2D.Double(core.centerX, core.centerY))
             val topicCard = panel.shownNote() as AtomSourceCard
             assertEquals(AtomPreviewTab.SUMMARY, topicCard.activeTab)
 
             // Moving to a sentence snippet hides tabs and does not reset previewTab.
-            movePointer(panel, sentence(panel, parse, 0))
+            hoverAt(panel, sentence(panel, parse, 0))
             val snippetCard = panel.shownNote() as AtomSourceCard
             assertNull(tabStrip(snippetCard))
             assertEquals(AtomPreviewTab.SOURCE, snippetCard.activeTab)
             assertEquals(AtomPreviewTab.SUMMARY, view.previewTab)
 
             // Returning to another file header restores the Summary tab.
-            movePointer(panel, headerCenter(panel, fileB.path))
+            hoverAt(panel, headerCenter(panel, fileB.path))
             val otherFileCard = panel.shownNote() as AtomSourceCard
             assertEquals(AtomPreviewTab.SUMMARY, otherFileCard.activeTab)
         } finally {

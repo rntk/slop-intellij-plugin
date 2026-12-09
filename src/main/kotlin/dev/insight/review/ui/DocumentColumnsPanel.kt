@@ -23,6 +23,7 @@ import dev.insight.review.errors.ErrorSiteSource
 import dev.insight.ui.pixelBorder
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
+import org.jetbrains.annotations.TestOnly
 import java.awt.BasicStroke
 import java.awt.BorderLayout
 import java.awt.Color
@@ -47,6 +48,7 @@ import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
+import javax.swing.Timer
 import javax.swing.border.Border
 import javax.swing.border.MatteBorder
 import kotlin.math.ceil
@@ -162,6 +164,13 @@ internal abstract class DocumentColumnsPanel(
         val bottom: Int,
     )
 
+    private data class Hover(
+        val rail: RailItem? = null,
+        val file: Int? = null,
+        val part: DocumentPart? = null,
+        val header: Boolean = false,
+    )
+
     private val pad = JBUI.scale(PAD)
     private val gap = JBUI.scale(COLUMN_GAP)
     private val railGap = JBUI.scale(RAIL_GAP)
@@ -186,13 +195,14 @@ internal abstract class DocumentColumnsPanel(
     private var more: DocumentLink? = null
     private var emptyMessage: String? = null
 
-    private var hoveredRail: RailItem? = null
-    private var hoveredFile: Int? = null
+    private val noHover = Hover()
+    private var hovered = noHover
+    private var pendingHover: Hover? = null
+    private val hoverTimer = Timer(0) { applyPendingHover() }.apply { isRepeats = false }
+    private var disposed = false
     private var pinnedRail: RailItem? = null
     private var pinnedFile: Int? = null
-    private var hoveredPart: DocumentPart? = null
     private var pinnedPart: DocumentPart? = null
-    private var hoveredHeader = false
     private var shownPart: DocumentPart? = null
     private var sourceItem: RailItem? = null
     private var sourceCards: Set<String> = emptySet()
@@ -200,6 +210,21 @@ internal abstract class DocumentColumnsPanel(
     private var activeItem: RailItem? = null
     private var activeRange: IntRange? = null
     private var note: Note? = null
+    private val noteHoverListener =
+        object : MouseAdapter() {
+            override fun mouseEntered(e: MouseEvent) {
+                val component = note?.component ?: return
+                if (SwingUtilities.isDescendingFrom(e.component, component)) cancelPendingHover()
+            }
+
+            override fun mouseExited(e: MouseEvent) {
+                val component = note?.component ?: return
+                SwingUtilities.invokeLater {
+                    if (disposed || component !== note?.component || !component.isShowing) return@invokeLater
+                    if (!pointerOver(component) && !pointerOver(this@DocumentColumnsPanel)) clearHover()
+                }
+            }
+        }
     private val hits = mutableListOf<Hit>()
     private val headerAreas = mutableListOf<Pair<Rectangle2D, Section>>()
 
@@ -213,12 +238,27 @@ internal abstract class DocumentColumnsPanel(
         ReviewCodeNavigation.install(this, project) { point -> locationAt(point) }
         addMouseListener(
             object : MouseAdapter() {
+                override fun mouseEntered(e: MouseEvent) {
+                    if (delayHoverPreview) hover(toDocument(e.point), e.point)
+                }
+
                 override fun mousePressed(e: MouseEvent) = menu(e)
 
                 override fun mouseReleased(e: MouseEvent) = menu(e)
             },
         )
         onCameraChange(::placeNote)
+    }
+
+    override fun removeNotify() {
+        super.removeNotify()
+        cancelPendingHover()
+    }
+
+    override fun dispose() {
+        disposed = true
+        cancelPendingHover()
+        super.dispose()
     }
 
     protected open fun activeChanged(item: RailItem?) {}
@@ -391,6 +431,9 @@ internal abstract class DocumentColumnsPanel(
     /** Whether hovering shows its note even while something else is pinned by a click. */
     protected open val previewOverridesPin: Boolean get() = false
 
+    /** Gives the pointer time to settle on a target or reach the preview that is already open. */
+    protected open val delayHoverPreview: Boolean get() = false
+
     /** Whether only a section's header, not its body, shows the file's note on hover and pins it on click. */
     protected open val fileNoteFromHeaderOnly: Boolean get() = false
 
@@ -412,6 +455,7 @@ internal abstract class DocumentColumnsPanel(
 
     /** Pins [part] as a click on it would. */
     protected fun pinPart(part: DocumentPart) {
+        resetHoverForPin()
         pinnedPart = part
         pinnedRail = null
         pinnedFile = null
@@ -422,6 +466,7 @@ internal abstract class DocumentColumnsPanel(
     /** Pins file section [index] as a click on its header would. */
     protected fun pinFile(index: Int) {
         if (index !in sections.indices) return
+        resetHoverForPin()
         pinnedFile = index
         pinnedRail = null
         pinnedPart = null
@@ -916,7 +961,11 @@ internal abstract class DocumentColumnsPanel(
     ) {
         if (document == null || screen == null) {
             // Moving onto the margin note leaves the canvas but keeps what it shows.
-            if (pointerOver(note?.component) || keepHoverOnExit()) return
+            if (pointerOver(note?.component)) {
+                cancelPendingHover()
+                return
+            }
+            if (keepHoverOnExit()) return
             clearHover()
             return
         }
@@ -935,12 +984,8 @@ internal abstract class DocumentColumnsPanel(
         if (view !== hoveredLines) hoveredLines?.hover(null)
         hoveredLines = view
         view?.hover(view.lineAt(lines.second.y))
-        if (item == hoveredRail && section?.index == hoveredFile && part == hoveredPart && header == hoveredHeader) return
-        hoveredRail = item
-        hoveredFile = section?.index
-        hoveredPart = part
-        hoveredHeader = header
-        applyActive()
+        val file = section?.index?.takeIf { !delayHoverPreview || !fileNoteFromHeaderOnly || header || part != null }
+        updateHover(Hover(item, file, part, header))
     }
 
     /** Previews [part] in [sectionIndex] when the pointer enters an overlay control belonging to it. */
@@ -959,28 +1004,63 @@ internal abstract class DocumentColumnsPanel(
     ) {
         hoveredLines?.hover(null)
         hoveredLines = null
-        if (hoveredRail == null && hoveredFile == sectionIndex && hoveredPart == part && hoveredHeader == header) return
-        hoveredRail = null
-        hoveredFile = sectionIndex
-        hoveredPart = part
-        hoveredHeader = header
-        applyActive()
+        updateHover(Hover(file = sectionIndex, part = part, header = header))
     }
 
     /** Clears hover when the pointer leaves an overlay control without moving onto the canvas or note. */
     protected fun clearOverlayHover() {
-        if (!pointerOver(note?.component) && !pointerOver(this)) clearHover()
+        if (pointerOver(note?.component)) {
+            cancelPendingHover()
+        } else if (!pointerOver(this)) {
+            clearHover()
+        }
     }
 
     private fun clearHover() {
         hoveredLines?.hover(null)
         hoveredLines = null
-        if (hoveredRail == null && hoveredFile == null && hoveredPart == null) return
-        hoveredRail = null
-        hoveredFile = null
-        hoveredPart = null
-        hoveredHeader = false
+        updateHover(noHover)
+    }
+
+    private fun updateHover(next: Hover) {
+        if (disposed) return
+        if (!delayHoverPreview) {
+            applyHover(next)
+            return
+        }
+        // Repeated motion on the same sentence should not postpone its preview.
+        if (next == pendingHover) return
+        cancelPendingHover()
+        if (next == hovered) return
+        pendingHover = next
+        hoverTimer.initialDelay = if (next == noHover) PREVIEW_LEAVE_MS else PREVIEW_HOVER_MS
+        hoverTimer.start()
+    }
+
+    private fun applyPendingHover() {
+        val next = pendingHover ?: return
+        cancelPendingHover()
+        if (!pointerOver(note?.component)) applyHover(next)
+    }
+
+    @TestOnly
+    internal fun finishHoverDelay() = applyPendingHover()
+
+    private fun cancelPendingHover() {
+        hoverTimer.stop()
+        pendingHover = null
+    }
+
+    private fun applyHover(next: Hover) {
+        if (hovered == next) return
+        hovered = next
         applyActive()
+    }
+
+    private fun resetHoverForPin() {
+        if (!delayHoverPreview) return
+        cancelPendingHover()
+        hovered = noHover
     }
 
     protected fun pointerOver(component: Component?): Boolean =
@@ -998,6 +1078,7 @@ internal abstract class DocumentColumnsPanel(
         }
         itemAt(screen)?.let { item ->
             if (item.placeholder) return
+            resetHoverForPin()
             select(item)
             pinnedRail = item
             pinnedFile = null
@@ -1016,6 +1097,7 @@ internal abstract class DocumentColumnsPanel(
             pinPart(part)
             return
         }
+        resetHoverForPin()
         pinnedRail = null
         pinnedPart = null
         pinnedFile = section?.index?.takeIf { header || !fileNoteFromHeaderOnly }
@@ -1042,6 +1124,7 @@ internal abstract class DocumentColumnsPanel(
     /** Brings file [index] into view at a readable zoom and shows its note. */
     fun focusFile(index: Int) {
         val section = sections.getOrNull(index) ?: return
+        resetHoverForPin()
         pinnedFile = index
         pinnedRail = null
         pinnedPart = null
@@ -1052,6 +1135,7 @@ internal abstract class DocumentColumnsPanel(
     /** Brings the rail card with [key] and its files into view at a readable zoom and shows its note. */
     fun focusItem(key: String) {
         val item = items.firstOrNull { it.key == key } ?: return
+        resetHoverForPin()
         pinnedRail = item
         pinnedFile = null
         pinnedPart = null
@@ -1097,7 +1181,7 @@ internal abstract class DocumentColumnsPanel(
      */
     private fun applyActive() {
         val active =
-            hoveredRail ?: pinnedRail ?: sourceItem ?: items.firstOrNull { !it.placeholder && isSelected(it) }
+            hovered.rail ?: pinnedRail ?: sourceItem ?: items.firstOrNull { !it.placeholder && isSelected(it) }
         activeItem = active
         activeRange = active?.let { it.first..shownLast(it) } ?: selectedFiles()
         activeChanged(active)
@@ -1110,7 +1194,7 @@ internal abstract class DocumentColumnsPanel(
         repaint()
     }
 
-    private fun isActive(item: RailItem) = item == activeItem || (hoveredRail == null && item.key in sourceCards)
+    private fun isActive(item: RailItem) = item == activeItem || (hovered.rail == null && item.key in sourceCards)
 
     private fun noteTarget(): EntryTarget? {
         fun item(item: RailItem?) = item?.takeUnless { it.placeholder }?.let { EntryTarget.OfItem(it) }
@@ -1121,18 +1205,18 @@ internal abstract class DocumentColumnsPanel(
                 ?.file
                 ?.takeIf(::hasFileNote)
                 ?.let { EntryTarget.OfFile(it) }
-        val hoveredSection = hoveredFile?.takeIf { !fileNoteFromHeaderOnly || hoveredHeader }
+        val hoveredSection = hovered.file?.takeIf { !fileNoteFromHeaderOnly || hovered.header }
         if (previewOverridesPin) {
-            return item(hoveredRail)
-                ?: hoveredPart?.let { EntryTarget.OfPart(it) }
+            return item(hovered.rail)
+                ?: hovered.part?.let { EntryTarget.OfPart(it) }
                 ?: file(hoveredSection)
                 ?: item(pinnedRail)
                 ?: pinnedPart?.let { EntryTarget.OfPart(it) }
                 ?: file(pinnedFile)
                 ?: item(sourceItem)
         }
-        item(hoveredRail ?: pinnedRail ?: sourceItem)?.let { return it }
-        (hoveredPart ?: pinnedPart)?.let { return EntryTarget.OfPart(it) }
+        item(hovered.rail ?: pinnedRail ?: sourceItem)?.let { return it }
+        (hovered.part ?: pinnedPart)?.let { return EntryTarget.OfPart(it) }
         return file(hoveredSection ?: pinnedFile)
     }
 
@@ -1226,7 +1310,7 @@ internal abstract class DocumentColumnsPanel(
             }
         markResult(component, identity)
         installEntryMenu(component, target)
-        installNoteExit(component)
+        installNoteHover(component)
         val section = sections[range.first]
         val top = (target as? EntryTarget.OfPart)?.let { partTop(it.part) }?.let { section.bodyTop + it } ?: section.bounds.y
         val note = Note(key, scale, component, top, sections[range.last].bounds.let { it.y + it.height })
@@ -1243,22 +1327,12 @@ internal abstract class DocumentColumnsPanel(
         repaint()
     }
 
-    /** Leaving the note for somewhere outside this view ends the hover that showed it. */
-    private fun installNoteExit(component: Component) {
-        val listener =
-            object : MouseAdapter() {
-                override fun mouseExited(e: MouseEvent) {
-                    SwingUtilities.invokeLater {
-                        if (!pointerOver(note?.component) && !pointerOver(this@DocumentColumnsPanel)) clearHover()
-                    }
-                }
-            }
-
-        fun attach(part: Component) {
-            part.addMouseListener(listener)
-            if (part is Container) part.components.forEach(::attach)
-        }
-        attach(component)
+    /** A note holds its preview while the pointer is over it, including over its child controls. */
+    private fun installNoteHover(component: Component) {
+        // Native viewers can be reused in the next note.
+        component.removeMouseListener(noteHoverListener)
+        component.addMouseListener(noteHoverListener)
+        if (component is Container) component.components.forEach(::installNoteHover)
     }
 
     // Painting
@@ -1608,6 +1682,8 @@ internal abstract class DocumentColumnsPanel(
         const val NOTE_INSET = 10
         private const val PAD = 12
         private const val EMPTY_WIDTH = 320
+        private const val PREVIEW_HOVER_MS = 200
+        private const val PREVIEW_LEAVE_MS = 320
 
         /** Files wider than this many pixels are cut at the right edge rather than widening the whole document. */
         private const val MAX_DOC_WIDTH = 4000
