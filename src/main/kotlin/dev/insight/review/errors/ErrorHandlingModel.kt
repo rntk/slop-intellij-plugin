@@ -10,6 +10,7 @@ enum class ConstructCategory(
     CONTROL_FLOW("Control flow"),
     RESOURCES("Resources"),
     CONCURRENCY("Concurrency"),
+    COMMENTS("Comments"),
     ;
 
     val kinds: List<ErrorHandlingKind> get() = ErrorHandlingKind.entries.filter { it.category == this }
@@ -40,6 +41,9 @@ enum class ErrorHandlingKind(
 
     ASYNC_AWAIT("Async / Await", ConstructCategory.CONCURRENCY),
     SPAWN_LOCK("Spawn / Lock", ConstructCategory.CONCURRENCY),
+
+    COMMENT("Comment", ConstructCategory.COMMENTS),
+    DOC_COMMENT("Doc comment", ConstructCategory.COMMENTS),
     ;
 
     companion object {

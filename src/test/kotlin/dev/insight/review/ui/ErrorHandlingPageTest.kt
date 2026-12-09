@@ -1429,6 +1429,93 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
         }
     }
 
+    fun `test comments checkbox filters to comments and ranks them against a user query`() {
+        val source =
+            """
+            package demo
+
+            /** Processes incoming requests. */
+            fun handle(x: Int) {
+                // TODO: remove temporary workaround
+                if (x < 0) throw IllegalArgumentException("negative")
+                // Standard normalization step
+            }
+            """.trimIndent() + "\n"
+        val files = listOf(codeFile("src/demo/Comments.kt", source))
+        val report = runBlockingWithTimeout { ErrorHandlingAnalyzer(project).analyze(files) }
+        val rankedConstructs = mutableListOf<String>()
+
+        val page =
+            ErrorHandlingPage(
+                project = project,
+                onClose = {},
+                onOpenInEditor = { _, _ -> },
+                decisions = {
+                    { request: DecisionRequest ->
+                        val answers =
+                            request.questions.entries.associate { (id, q) ->
+                                val site = q.instructions.asJsonObject.getAsJsonObject("site")
+                                val construct = site["construct"].asString
+                                val code = site["code"].asString
+                                synchronized(rankedConstructs) { rankedConstructs += construct }
+                                val prob = if ("TODO" in code) 0.92 else 0.15
+                                id to DecisionAnswer.Noul(prob)
+                            }
+                        DecisionResponse("test", answers, DecisionUsage(1, 1))
+                    }
+                },
+            )
+        try {
+            ApplicationManager.getApplication().invokeAndWait {
+                page.show(ErrorHandlingCard(files, ErrorHandlingResult.Ready(report), isDiff = false, revision = 1))
+                // Default selection hides comments and shows only error handling (throw).
+                assertEquals(1, page.itemCount())
+                assertEquals(ErrorHandlingKind.THROW_RAISE, page.currentItem()?.range?.kind)
+
+                // Check the Comments category in the chooser tree (unchecking default Error handling).
+                val tree = page.kindChooser.createTree()
+                val root = tree.model.root as CheckedTreeNode
+                val categoryNodes = (0 until root.childCount).map { root.getChildAt(it) as CheckedTreeNode }
+                val errorHandling = categoryNodes.single { it.userObject == ConstructCategory.ERROR_HANDLING }
+                val comments = categoryNodes.single { it.userObject == ConstructCategory.COMMENTS }
+                tree.setNodeState(errorHandling, false)
+                tree.setNodeState(comments, true)
+
+                assertEquals(ConstructCategory.COMMENTS.kinds.toSet(), page.kindChooser.selection)
+                assertEquals("Comments", page.kindFilterButton.text)
+                assertEquals(3, page.itemCount())
+
+                // Iterate all 3 comment occurrences and verify kinds.
+                val kinds = mutableListOf<ErrorHandlingKind>()
+                repeat(page.itemCount()) { idx ->
+                    if (idx > 0) page.step(1)
+                    kinds += page.currentItem()!!.range.kind
+                }
+                assertEquals(
+                    listOf(ErrorHandlingKind.DOC_COMMENT, ErrorHandlingKind.COMMENT, ErrorHandlingKind.COMMENT),
+                    kinds,
+                )
+
+                // Rank comments against a user query.
+                page.ask("Is this a TODO or temporary workaround?")
+            }
+
+            PlatformTestUtil.waitWithEventsDispatching("Comment Ask ranking should finish", {
+                rankedConstructs.size == 3 && page.itemCount() > 0 && page.currentItem()?.score != null
+            }, 10)
+
+            ApplicationManager.getApplication().invokeAndWait {
+                assertTrue(rankedConstructs.all { it.startsWith("Comment:") || it.startsWith("Doc comment:") })
+                val top = page.currentItem()!!
+                assertEquals(ErrorHandlingKind.COMMENT, top.range.kind)
+                assertTrue(top.range.summary.contains("TODO"))
+                assertEquals(0.92, top.score!!, 1e-9)
+            }
+        } finally {
+            ApplicationManager.getApplication().invokeAndWait { Disposer.dispose(page) }
+        }
+    }
+
     private companion object {
         val TOPICS_SOURCE =
             """

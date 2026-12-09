@@ -1,6 +1,6 @@
 {{CODE_AS_DATA}}
 Classify one code construct site found by static analysis: what role the construct plays and what it acts on. The
-construct kind tells which family it belongs to: error handling, control flow, resources, or concurrency.
+construct kind tells which family it belongs to: error handling, control flow, resources, concurrency, or comments.
 Return exactly one hierarchical topic of 2–5 levels, broad to specific, separated by >. Each level is a short noun
 phrase, at most 60 characters, without colons.
 Level 1 names the role or strategy of the construct.
@@ -13,6 +13,8 @@ For resources, name how acquisition and release are handled, such as Scoped rele
 Pooled resource, Possible leak.
 For concurrency, name the coordination pattern, such as Await async result, Parallel fan-out, Background job,
 Mutual exclusion, Shared state update, Cancellation handling.
+For comments, name the intent of the comment, such as API documentation, Design rationale, Workaround or hack,
+TODO or FIXME, Warning or invariant, Section header, Disabled code.
 Use another name only when none of these fits.
 Level 2 names what the construct acts on: for error handling, the failure being handled (such as I/O, Network,
 Parsing, Invalid argument, Missing value, Concurrency, Cancellation, Configuration, Permission, External process,

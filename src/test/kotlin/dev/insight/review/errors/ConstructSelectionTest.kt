@@ -31,6 +31,18 @@ class ConstructSelectionTest {
     }
 
     @Test
+    fun `comments category is unchecked by default and toggles its kinds`() {
+        assertEquals(CategoryCheckState.UNCHECKED, categoryCheckState(ConstructCategory.COMMENTS, ErrorHandlingKind.DEFAULT_SELECTION))
+        assertEquals(listOf(ErrorHandlingKind.COMMENT, ErrorHandlingKind.DOC_COMMENT), ConstructCategory.COMMENTS.kinds)
+
+        val commentsOnly = withCategory(emptySet(), ConstructCategory.COMMENTS, checked = true)
+        assertEquals(setOf(ErrorHandlingKind.COMMENT, ErrorHandlingKind.DOC_COMMENT), commentsOnly)
+        assertEquals("Comments", constructSelectionSummary(commentsOnly))
+        assertEquals("Comment", constructSelectionSummary(setOf(ErrorHandlingKind.COMMENT)))
+        assertEquals("Doc comment", constructSelectionSummary(setOf(ErrorHandlingKind.DOC_COMMENT)))
+    }
+
+    @Test
     fun `summary names all, none, single kinds, and counts mixed selections`() {
         assertEquals("All constructs", constructSelectionSummary(all))
         assertEquals("No constructs", constructSelectionSummary(emptySet()))

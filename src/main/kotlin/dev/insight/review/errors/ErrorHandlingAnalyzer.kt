@@ -15,7 +15,7 @@ import dev.insight.review.ui.LineSide
 import dev.insight.review.ui.patchLines
 
 /**
- * Deterministic PSI-based scanner for code constructs (error handling, control flow, resources, concurrency) across Code Review and Diff Review files.
+ * Deterministic PSI-based scanner for code constructs (error handling, control flow, resources, concurrency, comments) across Code Review and Diff Review files.
  * Each file is parsed/read inside its own `smartReadAction` so write actions never stall.
  */
 internal class ErrorHandlingAnalyzer(
@@ -57,11 +57,8 @@ internal class ErrorHandlingAnalyzer(
                 ?: return skipped("Not source code")
 
         val psiFile = findOrParsePsi(target.path, source.absolutePath, fileType, target.text, target.side)
-        val support =
-            supports.firstOrNull { it.supportsFile(psiFile) }
-                ?: return skipped(UNSUPPORTED_LANGUAGE_REASON)
-
-        val rawRanges = support.findErrorHandling(psiFile)
+        val support = supports.firstOrNull { it.supportsFile(psiFile) }
+        val rawRanges = support?.findErrorHandling(psiFile).orEmpty() + findComments(psiFile)
         val tagged =
             rawRanges.map { range ->
                 val inDiff =
@@ -76,6 +73,7 @@ internal class ErrorHandlingAnalyzer(
             path = source.path,
             absolutePath = source.absolutePath,
             ranges = deduplicateAndSort(tagged),
+            skippedReason = if (support == null) UNSUPPORTED_LANGUAGE_REASON else null,
         )
     }
 

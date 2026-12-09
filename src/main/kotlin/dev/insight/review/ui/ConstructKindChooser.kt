@@ -48,7 +48,7 @@ internal class ConstructKindChooser(
         JButton(constructSelectionSummary(initial), AllIcons.General.ChevronDown).apply {
             name = "error-handling-kind-filter"
             horizontalTextPosition = SwingConstants.LEADING
-            toolTipText = "Choose which constructs to show: error handling, control flow, resources, concurrency"
+            toolTipText = "Choose which constructs to show: error handling, control flow, resources, concurrency, comments"
             accessibleContext.accessibleName = "Constructs to show"
             addActionListener { showPopup() }
         }
@@ -208,4 +208,6 @@ internal fun iconForKind(kind: ErrorHandlingKind) =
         ErrorHandlingKind.RESOURCE_SCOPE -> AllIcons.Actions.MenuOpen
         ErrorHandlingKind.ASYNC_AWAIT -> AllIcons.Actions.StopWatch
         ErrorHandlingKind.SPAWN_LOCK -> AllIcons.Nodes.Locked
+        ErrorHandlingKind.COMMENT -> AllIcons.General.Note
+        ErrorHandlingKind.DOC_COMMENT -> AllIcons.Toolwindows.Documentation
     }

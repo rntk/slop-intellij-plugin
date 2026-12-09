@@ -11,6 +11,7 @@ import com.jetbrains.python.psi.PyAssertStatement
 import com.jetbrains.python.psi.PyBreakStatement
 import com.jetbrains.python.psi.PyConditionalExpression
 import com.jetbrains.python.psi.PyContinueStatement
+import com.jetbrains.python.psi.PyDocStringOwner
 import com.jetbrains.python.psi.PyFile
 import com.jetbrains.python.psi.PyForStatement
 import com.jetbrains.python.psi.PyFunction
@@ -26,6 +27,7 @@ import dev.insight.review.errors.ErrorHandlingKind
 import dev.insight.review.errors.ErrorHandlingLanguageSupport
 import dev.insight.review.errors.ErrorHandlingRange
 import dev.insight.review.errors.LineMapper
+import dev.insight.review.errors.commentSummary
 import dev.insight.review.errors.errorRange
 
 /** Loaded only when the Python plugin is present (see META-INF/dev.insight.workbench-call-graph-python.xml). */
@@ -96,6 +98,19 @@ class PythonErrorHandlingSupport : ErrorHandlingLanguageSupport {
                             if (element.operator == PyTokenTypes.AWAIT_KEYWORD) {
                                 found += errorRange(element, lines, ErrorHandlingKind.ASYNC_AWAIT, "await")
                             }
+                    }
+                    if (element is PyDocStringOwner) {
+                        element.docStringExpression?.let { doc ->
+                            val (startLine, endLine) = lines.rangeLines(doc.textRange)
+                            found +=
+                                ErrorHandlingRange(
+                                    startLine = startLine,
+                                    endLine = endLine,
+                                    kind = ErrorHandlingKind.DOC_COMMENT,
+                                    label = "docstring",
+                                    summary = commentSummary(doc.text),
+                                )
+                        }
                     }
                     super.visitElement(element)
                 }
