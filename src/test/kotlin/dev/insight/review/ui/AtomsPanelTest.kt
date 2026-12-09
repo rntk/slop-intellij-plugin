@@ -273,6 +273,18 @@ class AtomsPanelTest {
     }
 
     @Test
+    fun `block headings leave room for their checkboxes and a gap between blocks`() {
+        val wall = panel().wall(fileA.path)!!
+        val (first, second) = wall.blocks
+
+        for (block in wall.blocks) {
+            assertTrue(block.textTop - block.top >= wall.marks.iconHeight + JBUI.scale(2))
+        }
+        assertEquals(JBUI.scale(AtomWallBody.GAP), second.top - first.bottom)
+        assertNull(wall.partAt(Point(wall.textLeft, first.bottom)))
+    }
+
+    @Test
     fun `summary text uses a 20 percent larger font and places each sentence on its own line`() {
         val panel = panel(summaries = summaries(withClose = false))
         val wall = panel.wall(fileA.path)!!
@@ -726,6 +738,195 @@ class AtomsPanelTest {
             assertFillsView("topic")
         } finally {
             panel.dispose()
+        }
+    }
+
+    private fun markTargetAt(
+        panel: AtomsPanel,
+        unit: AtomUnit,
+        segment: Int?,
+    ): Pair<JCheckBox, Point> {
+        val at = sentence(panel, unit, segment, checkbox = true)
+        val target = SwingUtilities.getDeepestComponentAt(panel, at.x.toInt(), at.y.toInt()) as JCheckBox
+        val point = SwingUtilities.convertPoint(panel, Point(at.x.toInt(), at.y.toInt()), target)
+        return target to point
+    }
+
+    private fun enterComponent(
+        component: JComponent,
+        at: Point = Point(2, 2),
+    ) = component.dispatchEvent(MouseEvent(component, MouseEvent.MOUSE_ENTERED, 0, 0, at.x, at.y, 0, false))
+
+    private fun exitComponent(component: JComponent) =
+        component.dispatchEvent(MouseEvent(component, MouseEvent.MOUSE_EXITED, 0, 0, -5, -5, 0, false))
+
+    @Test
+    fun `hovering and clicking sentence and block checkboxes preview and pin their matching code`() {
+        val panel = panel()
+        try {
+            clickAt(panel, sentence(panel, write, 0))
+            val pinnedWrite = "part:${AtomsPanel.partKey(write, 0)}"
+            assertEquals(pinnedWrite, panel.shownNote()!!.name)
+
+            val (sentenceBox, sentencePoint) = markTargetAt(panel, parse, 0)
+            enterComponent(sentenceBox, sentencePoint)
+            assertEquals("part:${AtomsPanel.partKey(parse, 0)}", panel.shownNote()!!.name)
+            assertEquals(listOf(3, 4, 5), shownPatches(panel).single().highlightedRows())
+            assertEquals(parse.id to 0, panel.wall(fileA.path)!!.active)
+
+            exitComponent(sentenceBox)
+            assertEquals(pinnedWrite, panel.shownNote()!!.name)
+
+            val (blockBox, blockPoint) = markTargetAt(panel, parse, null)
+            enterComponent(blockBox, blockPoint)
+            assertEquals("part:${AtomsPanel.partKey(parse, null)}", panel.shownNote()!!.name)
+            assertEquals((1..6).toList(), shownPatches(panel).single().highlightedRows())
+            assertEquals(parse.id to null, panel.wall(fileA.path)!!.active)
+
+            clickAt(blockBox, Point2D.Double(blockPoint.x.toDouble(), blockPoint.y.toDouble()))
+            assertTrue(blockBox.isSelected)
+            exitComponent(blockBox)
+            assertEquals("part:${AtomsPanel.partKey(parse, null)}", panel.shownNote()!!.name)
+
+            clickAt(sentenceBox, Point2D.Double(sentencePoint.x.toDouble(), sentencePoint.y.toDouble()))
+            assertFalse(sentenceBox.isSelected)
+            assertEquals("part:${AtomsPanel.partKey(parse, 0)}", panel.shownNote()!!.name)
+        } finally {
+            panel.dispose()
+        }
+    }
+
+    @Test
+    fun `whole file checkbox previews the file, reflects partial state, and toggles all blocks and shared state`() {
+        val reviewed = ReviewedFiles().apply { restore(files) }
+        val content = AtomsCard(files, summaries(), ReviewTopics(files))
+        lateinit var card: AtomsCanvasCard
+        lateinit var controls: JPanel
+        val updates = mutableListOf<Pair<List<String>, Boolean>>()
+        card =
+            AtomsCanvasCard(
+                ReviewVocabulary.DIFF,
+                null,
+                { AtomsCanvasActions() },
+                reviewed,
+                setViewed = { paths, value ->
+                    updates += paths to value
+                    reviewed.set(paths, value)
+                    card.syncReviewed()
+                },
+            ) { controls = card.card(content) }
+        controls = card.card(content)
+
+        fun prepare(): AtomsPanel =
+            card.panel!!.apply {
+                animated = false
+                setSize(2600, 1400)
+                zoomTo(1.0, Point(0, 0))
+                paintOnce(this)
+            }
+
+        fun filter() = allDescendants(controls).filterIsInstance<JCheckBox>().single { it.name == "atoms-only-unviewed" }
+
+        try {
+            var panel = prepare()
+            val fileMark = panel.fileMark(fileA.path)!!
+            val gutter = panel.wall(fileA.path)!!.marks
+            val sentenceBox = gutter.getComponent(1) as JCheckBox
+            val closeBlockBox = gutter.getComponent(3) as JCheckBox
+
+            assertFalse(fileMark.isSelected)
+            assertFalse(fileMark.accessibleContext.accessibleStateSet.contains(AccessibleState.INDETERMINATE))
+            assertSame(fileMark, SwingUtilities.getDeepestComponentAt(panel, fileMark.x + 2, fileMark.y + 2))
+
+            enterComponent(fileMark)
+            assertEquals("summary:${fileA.path}", panel.shownNote()!!.name)
+            exitComponent(fileMark)
+            assertNull(panel.shownNote())
+
+            // Partial sentence mark makes the whole-file checkbox indeterminate.
+            val sp = SwingUtilities.convertPoint(panel, Point(sentence(panel, parse, 0, checkbox = true).x.toInt(), sentence(panel, parse, 0, checkbox = true).y.toInt()), sentenceBox)
+            clickAt(sentenceBox, Point2D.Double(sp.x.toDouble(), sp.y.toDouble()))
+            assertTrue(fileMark.accessibleContext.accessibleStateSet.contains(AccessibleState.INDETERMINATE))
+            assertFalse(fileMark.isSelected)
+
+            // Clicking from indeterminate marks the entire file viewed, updates shared state, and pins the file preview.
+            clickAt(fileMark, Point2D.Double(2.0, fileMark.height / 2.0))
+            panel = prepare()
+            val refreshedMark = panel.fileMark(fileA.path)!!
+            assertTrue(refreshedMark.isSelected)
+            assertFalse(refreshedMark.accessibleContext.accessibleStateSet.contains(AccessibleState.INDETERMINATE))
+            assertEquals(listOf(listOf(fileA.path) to true), updates)
+            assertTrue(reviewed.isReviewed(fileA.path))
+            assertEquals("summary:${fileA.path}", panel.shownNote()!!.name)
+            val refreshedGutter = panel.wall(fileA.path)!!.marks
+            assertTrue((0 until refreshedGutter.componentCount).all { (refreshedGutter.getComponent(it) as JCheckBox).isSelected })
+
+            // Clicking while checked unmarks the whole file and all its blocks.
+            clickAt(refreshedMark, Point2D.Double(2.0, refreshedMark.height / 2.0))
+            panel = prepare()
+            assertFalse(panel.fileMark(fileA.path)!!.isSelected)
+            assertFalse(reviewed.isReviewed(fileA.path))
+            assertEquals(listOf(listOf(fileA.path) to true, listOf(fileA.path) to false), updates)
+
+            // Marking all blocks manually checks the whole-file checkbox too.
+            val parseBlock = panel.wall(fileA.path)!!.marks.getComponent(0) as JCheckBox
+            val closeBlock = panel.wall(fileA.path)!!.marks.getComponent(3) as JCheckBox
+            clickAt(parseBlock, Point2D.Double(2.0, 2.0))
+            assertTrue(panel.fileMark(fileA.path)!!.accessibleContext.accessibleStateSet.contains(AccessibleState.INDETERMINATE))
+            clickAt(closeBlock, Point2D.Double(2.0, 2.0))
+            panel = prepare()
+            assertTrue(panel.fileMark(fileA.path)!!.isSelected)
+            assertTrue(reviewed.isReviewed(fileA.path))
+
+            // Show only unviewed hides the viewed file, and marking the remaining file hides it too.
+            filter().doClick()
+            panel = prepare()
+            assertNull(panel.wall(fileA.path))
+            assertNotNull(panel.wall(fileB.path))
+            val fileBMark = panel.fileMark(fileB.path)!!
+            clickAt(fileBMark, Point2D.Double(2.0, fileBMark.height / 2.0))
+            panel = prepare()
+            assertNull(panel.wall(fileB.path))
+            assertTrue(reviewed.isReviewed(fileB.path))
+        } finally {
+            card.dispose()
+        }
+    }
+
+    @Test
+    fun `whole file checkbox works without summaries and filters with show only unviewed`() {
+        val content = AtomsCard(files, summaries = null, ReviewTopics(files))
+        lateinit var card: AtomsCanvasCard
+        lateinit var controls: JPanel
+        card =
+            AtomsCanvasCard(ReviewVocabulary.DIFF, null, { AtomsCanvasActions() }) {
+                controls = card.card(content)
+            }
+        controls = card.card(content)
+        try {
+            val panel =
+                card.panel!!.apply {
+                    animated = false
+                    setSize(2600, 1400)
+                    zoomTo(1.0, Point(0, 0))
+                    paintOnce(this)
+                }
+            val filter = allDescendants(controls).filterIsInstance<JCheckBox>().single { it.name == "atoms-only-unviewed" }
+            filter.doClick()
+            val filteredPanel =
+                card.panel!!.apply {
+                    animated = false
+                    setSize(2600, 1400)
+                    zoomTo(1.0, Point(0, 0))
+                    paintOnce(this)
+                }
+            val markA = filteredPanel.fileMark(fileA.path)!!
+            assertFalse(markA.isSelected)
+            clickAt(markA, Point2D.Double(2.0, markA.height / 2.0))
+            assertNull(card.panel!!.wall(fileA.path))
+            assertNotNull(card.panel!!.wall(fileB.path))
+        } finally {
+            card.dispose()
         }
     }
 }

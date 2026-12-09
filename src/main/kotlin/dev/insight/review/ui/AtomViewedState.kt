@@ -42,18 +42,25 @@ internal class AtomFileViewed(
         val sentences = mutableMapOf<Sentence, Boolean>()
     }
 
+    private var default: Boolean = shared
     private val blocks = mutableMapOf<Pair<String, String>, BlockMarks>()
 
     fun viewed(
         entry: AtomEntry,
         segment: Int?,
     ): Boolean? {
-        val marks = blocks[entry.unit.id to entry.unit.key] ?: return shared
+        val marks = blocks[entry.unit.id to entry.unit.key] ?: return default
         if (segment != null) return marks.sentences[entry.sentence(segment)] ?: marks.default
         val sentences = entry.sentenceIndices()
         if (sentences.isEmpty()) return marks.default
         val first = marks.sentences[entry.sentence(sentences.first())] ?: marks.default
         return first.takeIf { sentences.all { index -> (marks.sentences[entry.sentence(index)] ?: marks.default) == first } }
+    }
+
+    fun fileViewed(fileEntries: List<AtomEntry>): Boolean? {
+        if (fileEntries.isEmpty()) return default
+        val first = viewed(fileEntries.first(), null) ?: return null
+        return first.takeIf { fileEntries.all { entry -> viewed(entry, null) == first } }
     }
 
     fun toggle(
@@ -66,11 +73,18 @@ internal class AtomFileViewed(
         if (segment == null) {
             blocks[key] = BlockMarks(value)
         } else {
-            val marks = blocks.getOrPut(key) { BlockMarks(shared) }
+            val marks = blocks.getOrPut(key) { BlockMarks(default) }
             val sentence = entry.sentence(segment)
             if (value == marks.default) marks.sentences.remove(sentence) else marks.sentences[sentence] = value
         }
         return value.takeIf { it != shared && fileEntries.all { viewed(it, null) == value } }
+    }
+
+    fun toggleFile(fileEntries: List<AtomEntry>): Boolean {
+        val value = fileViewed(fileEntries) != true
+        default = value
+        blocks.clear()
+        return value
     }
 
     private fun AtomEntry.sentence(index: Int) = Sentence(index, checkNotNull(summary).segments[index])

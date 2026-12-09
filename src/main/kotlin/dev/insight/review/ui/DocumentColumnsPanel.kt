@@ -368,6 +368,15 @@ internal abstract class DocumentColumnsPanel(
     /** The part whose note is shown changed, e.g. to highlight it in the body. */
     protected open fun partChanged(part: DocumentPart?) {}
 
+    /** Extra leading space reserved at the left of [file]'s header (e.g. for an overlay checkbox), in screen pixels at [scale]. */
+    protected open fun headerLeadingInset(
+        file: ReviewSource,
+        scale: Double,
+    ): Double = 0.0
+
+    /** Whether leaving the canvas keeps the current hover (e.g. when the pointer moved onto an overlay control). */
+    protected open fun keepHoverOnExit(): Boolean = false
+
     /** Whether hovering shows its note even while something else is pinned by a click. */
     protected open val previewOverridesPin: Boolean get() = false
 
@@ -387,11 +396,24 @@ internal abstract class DocumentColumnsPanel(
     /** The pinned part's key, if a part is pinned. */
     internal val pinnedPartKey: String? get() = pinnedPart?.key
 
+    /** The pinned file's path, if a file is pinned. */
+    internal val pinnedFilePath: String? get() = pinnedFile?.let(sections::getOrNull)?.file?.path
+
     /** Pins [part] as a click on it would. */
     protected fun pinPart(part: DocumentPart) {
         pinnedPart = part
         pinnedRail = null
         pinnedFile = null
+        applyActive()
+        notifyChanged()
+    }
+
+    /** Pins file section [index] as a click on its header would. */
+    protected fun pinFile(index: Int) {
+        if (index !in sections.indices) return
+        pinnedFile = index
+        pinnedRail = null
+        pinnedPart = null
         applyActive()
         notifyChanged()
     }
@@ -883,7 +905,7 @@ internal abstract class DocumentColumnsPanel(
     ) {
         if (document == null || screen == null) {
             // Moving onto the margin note leaves the canvas but keeps what it shows.
-            if (pointerOver(note?.component)) return
+            if (pointerOver(note?.component) || keepHoverOnExit()) return
             clearHover()
             return
         }
@@ -910,6 +932,35 @@ internal abstract class DocumentColumnsPanel(
         applyActive()
     }
 
+    /** Previews [part] in [sectionIndex] when the pointer enters an overlay control belonging to it. */
+    protected fun hoverPart(
+        sectionIndex: Int,
+        part: DocumentPart,
+    ) = hoverOverlay(sectionIndex, part, header = false)
+
+    /** Previews section [sectionIndex]'s file when the pointer enters an overlay control in its header. */
+    protected fun hoverFileHeader(sectionIndex: Int) = hoverOverlay(sectionIndex, part = null, header = true)
+
+    private fun hoverOverlay(
+        sectionIndex: Int,
+        part: DocumentPart?,
+        header: Boolean,
+    ) {
+        hoveredLines?.hover(null)
+        hoveredLines = null
+        if (hoveredRail == null && hoveredFile == sectionIndex && hoveredPart == part && hoveredHeader == header) return
+        hoveredRail = null
+        hoveredFile = sectionIndex
+        hoveredPart = part
+        hoveredHeader = header
+        applyActive()
+    }
+
+    /** Clears hover when the pointer leaves an overlay control without moving onto the canvas or note. */
+    protected fun clearOverlayHover() {
+        if (!pointerOver(note?.component) && !pointerOver(this)) clearHover()
+    }
+
     private fun clearHover() {
         hoveredLines?.hover(null)
         hoveredLines = null
@@ -921,7 +972,7 @@ internal abstract class DocumentColumnsPanel(
         applyActive()
     }
 
-    private fun pointerOver(component: Component?): Boolean =
+    protected fun pointerOver(component: Component?): Boolean =
         component != null &&
             component.isShowing &&
             runCatching { ((component as? Container)?.getMousePosition(true) ?: component.mousePosition) != null }.getOrDefault(false)
@@ -1411,6 +1462,11 @@ internal abstract class DocumentColumnsPanel(
 
     protected fun sectionHeaderBottom(index: Int): Double? = headerArea(sections[index].bounds, camera.zoom)?.maxY
 
+    protected fun sectionHeaderArea(index: Int): Rectangle2D.Double? =
+        sections.getOrNull(index)?.let { headerArea(it.bounds, camera.zoom) }
+
+    protected val sectionHeaderHeight: Int get() = headerHeight
+
     private fun headerArea(bounds: Rectangle, zoom: Double): Rectangle2D.Double? {
         val screen = toScreen(bounds)
         if (screen.y > height || screen.maxY < 0) return null
@@ -1479,7 +1535,7 @@ internal abstract class DocumentColumnsPanel(
             right = x - inset
         }
         g.clip(Rectangle2D.Double(area.x, area.y, (right - area.x).coerceAtLeast(0.0), area.height))
-        var x = area.x + inset
+        var x = area.x + inset + headerLeadingInset(file, scale)
         headerIcon(file)?.let { icon ->
             icon.paintIcon(this, g, x.roundToInt(), (centerY - icon.iconHeight / 2.0).roundToInt())
             x += icon.iconWidth + JBUI.scale(6) * scale

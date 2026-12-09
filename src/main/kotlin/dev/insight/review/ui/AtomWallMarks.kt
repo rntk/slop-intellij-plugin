@@ -9,11 +9,92 @@ import java.awt.Graphics2D
 import java.awt.Rectangle
 import java.awt.event.FocusAdapter
 import java.awt.event.FocusEvent
+import java.awt.event.MouseAdapter
+import java.awt.event.MouseEvent
+import java.awt.geom.Rectangle2D
 import javax.accessibility.AccessibleContext
 import javax.accessibility.AccessibleState
 import javax.swing.JCheckBox
 import javax.swing.JPanel
 import kotlin.math.roundToInt
+
+/** Shared tri-state painting, tooltip, accessibility, and keyboard-focus behavior for Atoms viewed checkboxes. */
+internal abstract class AtomMarkCheckBox : JCheckBox() {
+    private var viewedState: Boolean? = false
+
+    protected abstract val markStamp: ThreeStateCheckBox
+    protected abstract val paintScale: Double
+    protected abstract val paintOffsetY: Double
+
+    protected abstract fun readViewedState(): Boolean?
+
+    protected open fun onKeyboardFocus() {}
+
+    init {
+        isOpaque = false
+        cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+        addFocusListener(
+            object : FocusAdapter() {
+                override fun focusGained(e: FocusEvent) {
+                    if (e.cause != FocusEvent.Cause.MOUSE_EVENT) onKeyboardFocus()
+                    repaint()
+                }
+
+                override fun focusLost(e: FocusEvent) = repaint()
+            },
+        )
+    }
+
+    fun sync() {
+        val wasMixed = viewedState == null
+        viewedState = readViewedState()
+        isSelected = viewedState == true
+        val mixed = viewedState == null
+        if (mixed != wasMixed) {
+            getAccessibleContext().firePropertyChange(
+                AccessibleContext.ACCESSIBLE_STATE_PROPERTY,
+                AccessibleState.INDETERMINATE.takeIf { wasMixed },
+                AccessibleState.INDETERMINATE.takeIf { mixed },
+            )
+        }
+        toolTipText = InsightBundle.message(if (isSelected) "atoms.mark.unviewed" else "atoms.mark.viewed")
+        repaint()
+    }
+
+    override fun getAccessibleContext(): AccessibleContext {
+        if (accessibleContext == null) {
+            accessibleContext =
+                object : AccessibleJCheckBox() {
+                    override fun getAccessibleStateSet() =
+                        super.getAccessibleStateSet().apply {
+                            if (viewedState == null) add(AccessibleState.INDETERMINATE)
+                        }
+                }
+        }
+        return accessibleContext
+    }
+
+    override fun paintComponent(g: Graphics) {
+        val icon = g.create() as Graphics2D
+        try {
+            icon.scale(paintScale, paintScale)
+            icon.translate(0.0, paintOffsetY)
+            markStamp.state =
+                when (viewedState) {
+                    true -> ThreeStateCheckBox.State.SELECTED
+                    false -> ThreeStateCheckBox.State.NOT_SELECTED
+                    null -> ThreeStateCheckBox.State.DONT_CARE
+                }
+            markStamp.paint(icon)
+            if (hasFocus()) {
+                icon.color = JBUI.CurrentTheme.Focus.focusColor()
+                icon.drawRect(0, 0, markStamp.width - 1, markStamp.height - 1)
+            }
+        } finally {
+            icon.dispose()
+        }
+    }
+}
 
 /** Live Swing controls aligned with a painted file body. Panning moves the gutter as a unit. */
 internal class AtomWallMarks(
@@ -28,19 +109,21 @@ internal class AtomWallMarks(
     private var zoom = 0.0
     private var topClip = 0
     var onToggle: (AtomWallBody.Hit) -> Unit = {}
+    var onHover: (AtomWallBody.Hit?) -> Unit = {}
     var onFocus: (Rectangle) -> Unit = {}
     val gutterWidth: Int get() = stamp.width
+    val iconHeight: Int get() = stamp.height
 
     init {
         isOpaque = false
         isFocusable = false
     }
 
-    fun addBlock(block: AtomWallBody.Block, titleHeight: Int) {
+    fun addBlock(block: AtomWallBody.Block, titleRowHeight: Int) {
         val label = unitTitle(block.entry.unit)
         blocks[block.entry.unit.id] =
             buildList {
-                add(mark(AtomWallBody.Hit(block.entry, null), block.top, block.textTop, titleHeight, label))
+                add(mark(AtomWallBody.Hit(block.entry, null), block.top, block.textTop, titleRowHeight, label))
                 for (item in block.items) {
                     add(mark(AtomWallBody.Hit(block.entry, item.segment), item.top, item.bottom, stamp.height, item.text.text))
                 }
@@ -57,6 +140,10 @@ internal class AtomWallMarks(
         blocks[hit.entry.unit.id].orEmpty().forEach {
             if (hit.segment == null || it.hit.segment == null || hit.segment == it.hit.segment) it.sync()
         }
+    }
+
+    fun syncAll() {
+        blocks.values.forEach { block -> block.forEach { it.sync() } }
     }
 
     fun place(bounds: Rectangle, zoom: Double, topClip: Int) {
@@ -91,76 +178,81 @@ internal class AtomWallMarks(
         val bottom: Int,
         private val iconOffset: Int,
         label: String,
-    ) : JCheckBox() {
-        private var viewedState: Boolean? = false
+    ) : AtomMarkCheckBox() {
+        override val markStamp: ThreeStateCheckBox get() = stamp
+        override val paintScale: Double get() = zoom
+        override val paintOffsetY: Double get() = iconOffset.toDouble()
 
         init {
-            isOpaque = false
-            cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
             getAccessibleContext().accessibleName = InsightBundle.message("atoms.viewed.accessible", label, path)
             addActionListener { onToggle(hit) }
-            addFocusListener(
-                object : FocusAdapter() {
-                    override fun focusGained(e: FocusEvent) {
-                        if (e.cause != FocusEvent.Cause.MOUSE_EVENT) {
-                            onFocus(Rectangle(0, top, gutterWidth, bottom - top))
-                        }
-                        repaint()
-                    }
+            addMouseListener(
+                object : MouseAdapter() {
+                    override fun mouseEntered(e: MouseEvent) = onHover(hit)
 
-                    override fun focusLost(e: FocusEvent) = repaint()
+                    override fun mouseExited(e: MouseEvent) = onHover(null)
                 },
             )
         }
 
-        fun sync() {
-            val wasMixed = viewedState == null
-            viewedState = viewed.viewed(hit.entry, hit.segment)
-            isSelected = viewedState == true
-            val mixed = viewedState == null
-            if (mixed != wasMixed) {
-                getAccessibleContext().firePropertyChange(
-                    AccessibleContext.ACCESSIBLE_STATE_PROPERTY,
-                    AccessibleState.INDETERMINATE.takeIf { wasMixed },
-                    AccessibleState.INDETERMINATE.takeIf { mixed },
-                )
-            }
-            toolTipText = InsightBundle.message(if (isSelected) "atoms.mark.unviewed" else "atoms.mark.viewed")
-            repaint()
-        }
+        override fun readViewedState(): Boolean? = viewed.viewed(hit.entry, hit.segment)
 
-        override fun getAccessibleContext(): AccessibleContext {
-            if (accessibleContext == null) {
-                accessibleContext =
-                    object : AccessibleJCheckBox() {
-                        override fun getAccessibleStateSet() =
-                            super.getAccessibleStateSet().apply {
-                                if (viewedState == null) add(AccessibleState.INDETERMINATE)
-                            }
-                    }
-            }
-            return accessibleContext
-        }
+        override fun onKeyboardFocus() = onFocus(Rectangle(0, top, gutterWidth, bottom - top))
+    }
+}
 
-        override fun paintComponent(g: Graphics) {
-            val icon = g.create() as Graphics2D
-            try {
-                icon.scale(zoom, zoom)
-                icon.translate(0, iconOffset)
-                stamp.state =
-                    when (viewedState) {
-                        true -> ThreeStateCheckBox.State.SELECTED
-                        false -> ThreeStateCheckBox.State.NOT_SELECTED
-                        null -> ThreeStateCheckBox.State.DONT_CARE
-                    }
-                stamp.paint(icon)
-                if (hasFocus()) {
-                    icon.color = JBUI.CurrentTheme.Focus.focusColor()
-                    icon.drawRect(0, 0, stamp.width - 1, stamp.height - 1)
-                }
-            } finally {
-                icon.dispose()
-            }
+/** Whole-file tri-state viewed checkbox overlaid at the start of a section's sticky header. */
+internal class AtomFileMark(
+    val path: String,
+    private val state: () -> Boolean?,
+) : AtomMarkCheckBox() {
+    private val stamp = ThreeStateCheckBox().apply {
+        isOpaque = false
+        size = preferredSize
+    }
+    private var scale = 1.0
+    private var headerHeight = stamp.height
+
+    override val markStamp: ThreeStateCheckBox get() = stamp
+    override val paintScale: Double get() = scale
+    override val paintOffsetY: Double get() = (headerHeight - stamp.height) / 2.0
+
+    var onToggle: () -> Unit = {}
+    var onHover: (Boolean) -> Unit = {}
+    var onFocus: () -> Unit = {}
+    val markWidth: Int get() = stamp.width
+
+    init {
+        name = "atoms-file-viewed:$path"
+        getAccessibleContext().accessibleName = InsightBundle.message("atoms.viewed.file.accessible", path)
+        addActionListener { onToggle() }
+        addMouseListener(
+            object : MouseAdapter() {
+                override fun mouseEntered(e: MouseEvent) = onHover(true)
+
+                override fun mouseExited(e: MouseEvent) = onHover(false)
+            },
+        )
+    }
+
+    override fun readViewedState(): Boolean? = state()
+
+    override fun onKeyboardFocus() = onFocus()
+
+    fun place(area: Rectangle2D.Double?, headerHeight: Int) {
+        if (area == null) {
+            isVisible = false
+            setBounds(0, 0, 0, 0)
+            return
         }
+        isVisible = true
+        scale = area.height / headerHeight
+        this.headerHeight = headerHeight
+        setBounds(
+            (area.x + JBUI.scale(8) * scale).roundToInt(),
+            area.y.roundToInt(),
+            (stamp.width * scale).roundToInt().coerceAtLeast(1),
+            area.height.roundToInt().coerceAtLeast(1),
+        )
     }
 }

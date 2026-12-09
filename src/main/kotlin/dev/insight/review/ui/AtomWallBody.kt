@@ -60,6 +60,7 @@ internal class AtomWallBody(
     internal val textFont: Font = JBFont.label().let { it.deriveFont(it.size2D * SUMMARY_FONT_SCALE) }
     private val titleHeight = getFontMetrics(titleFont).height
     val marks = AtomWallMarks(path, viewed)
+    private val titleRowHeight = maxOf(titleHeight, marks.iconHeight)
     private val checkboxIndent = marks.gutterWidth + JBUI.scale(4)
 
     /** Where the summary texts start, in this body's pixels. */
@@ -89,7 +90,7 @@ internal class AtomWallBody(
         blocks =
             entries.filterNot { onlyUnviewed && viewed.viewed(it, null) == true }.map { entry ->
                 val summary = entry.summary
-                val textTop = y + titleHeight + JBUI.scale(2)
+                val textTop = y + titleRowHeight + JBUI.scale(2)
                 val items: List<Item>
                 val emptyText: WrappedText?
                 val bottom: Int
@@ -101,7 +102,7 @@ internal class AtomWallBody(
                         val itemText = wrapped(summary.segments[segmentIndex].text.trim(), textFont, null, itemTextWidth)
                         val itemHeight = itemText.preferredSize.height
                         itemText.setSize(itemTextWidth, itemHeight)
-                        val itemBottom = itemY + itemHeight
+                        val itemBottom = itemY + maxOf(itemHeight, marks.iconHeight)
                         built += Item(segmentIndex, itemY, itemBottom, itemText)
                         itemY = itemBottom + itemGap
                     }
@@ -130,7 +131,7 @@ internal class AtomWallBody(
         preferredSize = Dimension(width, y - gap + pad)
         size = preferredSize
         for (block in blocks) {
-            marks.addBlock(block, titleHeight)
+            marks.addBlock(block, titleRowHeight)
         }
     }
 
@@ -204,7 +205,8 @@ internal class AtomWallBody(
                 g2.font = titleFont
                 g2.color = UIUtil.getContextHelpForeground()
                 val title = unitTitle(block.entry.unit)
-                g2.drawString(clipText(title, metrics, itemTextWidth), textLeft, block.top + metrics.ascent)
+                val titleBaseline = block.top + (titleRowHeight - titleHeight) / 2 + metrics.ascent
+                g2.drawString(clipText(title, metrics, itemTextWidth), textLeft, titleBaseline)
                 if (block.items.isNotEmpty()) {
                     for (item in block.items) {
                         val inner = g2.create() as Graphics2D
@@ -264,7 +266,7 @@ internal class AtomWallBody(
 
     internal companion object {
         const val PAD = 10
-        const val GAP = 10
+        const val GAP = 20
         const val ITEM_GAP = 4
         const val BLOCK_ALPHA = 70
         const val SUMMARY_FONT_SCALE = 1.2f

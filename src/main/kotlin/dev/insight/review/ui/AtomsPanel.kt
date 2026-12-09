@@ -63,6 +63,9 @@ internal class AtomsViewState {
     /** The pinned sentence's part key, restored when the document is rebuilt with new summaries. */
     var pinned: String? = null
 
+    /** The pinned file's path, restored when the document is rebuilt. */
+    var pinnedFile: String? = null
+
     /** The source card's width the reader chose by dragging its edge, in screen pixels; null sizes it to its code. */
     var cardWidth: Int? = null
 
@@ -71,6 +74,7 @@ internal class AtomsViewState {
         documentFiles = DOCUMENT_PAGE_FILES
         selected = null
         pinned = null
+        pinnedFile = null
     }
 }
 
@@ -112,6 +116,8 @@ internal class AtomsPanel(
     private val grouped: Boolean
     private val fileMarks = card.files.associate { it.path to view.viewed.forFile(it, reviewed) }
     private val markGutters = mutableListOf<Pair<AtomWallMarks, Rectangle>>()
+    private val fileMarkControls = mutableListOf<AtomFileMark>()
+    private val fileMarksByPath = HashMap<String, AtomFileMark>()
     private val bodies = LinkedHashMap<String, AtomWallBody>()
     private val cardMargin = JBUI.scale(CARD_MARGIN)
     private val sources =
@@ -126,6 +132,8 @@ internal class AtomsPanel(
 
     /** The height of the block the shown sentence belongs to, in document pixels; 0 when no part is shown. */
     private var shownBlockHeight = 0
+    private var placedWidth = -1
+    private var placedHeight = -1
     private val itemsByKey = HashMap<String, RailItem>()
     private val disposed = AtomicBoolean(false)
     private var prewarmTask: Future<*>? = null
@@ -143,7 +151,7 @@ internal class AtomsPanel(
                 card.files.filter { file ->
                     val marks = fileMarks.getValue(file.path)
                     val entries = document?.file(file.path)?.entries.orEmpty()
-                    if (entries.isEmpty()) !marks.shared else entries.any { marks.viewed(it, null) != true }
+                    marks.fileViewed(entries) != true
                 }
             } else {
                 card.files
@@ -195,12 +203,16 @@ internal class AtomsPanel(
             actions.refresh()
         }
         for (index in 0 until sectionCount) {
+            val file = outline.files[index]
             val body = sectionView(index) as AtomWallBody
             val marks = body.marks
             val x = sectionBounds(index)!!.x + 1 + scaled(AtomWallBody.PAD)
             val y = sectionBodyTop(index)!!
             markGutters += marks to Rectangle(x, y, marks.gutterWidth, body.height)
             marks.onToggle = { hit -> toggleMark(body, hit) }
+            marks.onHover = { hit ->
+                if (hit != null) hoverPart(index, part(file, hit.entry.unit, hit.segment)) else clearOverlayHover()
+            }
             marks.onFocus = { row ->
                 val target = Rectangle(x, y + row.y, row.width, row.height)
                 val visible = Rectangle2D.Double(0.0, 0.0, width.toDouble(), height.toDouble())
@@ -211,10 +223,38 @@ internal class AtomsPanel(
             }
             add(marks)
         }
+        // Added after the gutters so accessibleChild(section) keeps pointing at each section's marks gutter.
+        for (index in 0 until sectionCount) {
+            val file = outline.files[index]
+            val entries = document?.file(file.path)?.entries.orEmpty()
+            val fileMark =
+                AtomFileMark(file.path) { fileMarks.getValue(file.path).fileViewed(entries) }.apply {
+                    sync()
+                    onToggle = { toggleFileMark(index, file.path) }
+                    onHover = { entered -> if (entered) hoverFileHeader(index) else clearOverlayHover() }
+                    onFocus = {
+                        sectionBounds(index)?.let { bounds ->
+                            if (sectionHeaderArea(index) == null) focusOn(bounds, null)
+                        }
+                    }
+                }
+            fileMarkControls += fileMark
+            fileMarksByPath[file.path] = fileMark
+            add(fileMark)
+        }
         onCameraChange(::placeMarks)
+        addComponentListener(
+            object : java.awt.event.ComponentAdapter() {
+                override fun componentResized(e: java.awt.event.ComponentEvent) = placeMarks()
+            },
+        )
         placeMarks()
-        onCameraChange { view.pinned = pinnedPartKey }
+        onCameraChange {
+            view.pinned = pinnedPartKey
+            view.pinnedFile = pinnedFilePath
+        }
         view.pinned?.let(::findPart)?.let(::pinPart)
+            ?: view.pinnedFile?.let { path -> outline.files.indexOfFirst { it.path == path }.takeIf { it >= 0 } }?.let(::pinFile)
         if (outline.files.isNotEmpty()) {
             prewarmTask =
                 AppExecutorUtil.getAppExecutorService().submit {
@@ -230,7 +270,27 @@ internal class AtomsPanel(
 
     override fun isOptimizedDrawingEnabled() = false
 
+    override fun headerLeadingInset(
+        file: ReviewSource,
+        scale: Double,
+    ): Double =
+        (fileMarksByPath[file.path]?.markWidth ?: 0).takeIf { it > 0 }?.let { (it + JBUI.scale(4)) * scale } ?: 0.0
+
+    override fun keepHoverOnExit(): Boolean = markGutters.any { pointerOver(it.first) } || fileMarkControls.any { pointerOver(it) }
+
+    override fun doLayout() {
+        super.doLayout()
+        placeMarks()
+    }
+
+    override fun paintScreen(g: java.awt.Graphics2D) {
+        if (placedWidth != width || placedHeight != height) placeMarks()
+        super.paintScreen(g)
+    }
+
     private fun placeMarks() {
+        placedWidth = width
+        placedHeight = height
         markGutters.forEachIndexed { index, (marks, target) ->
             val screen = toScreen(target)
             val x = screen.x.roundToInt()
@@ -239,10 +299,14 @@ internal class AtomsPanel(
             val height = screen.maxY.roundToInt() - y
             val clip = sectionHeaderBottom(index)?.let { ceil(it).toInt() - y } ?: 0
             marks.place(Rectangle(x, y, width, height), camera.zoom, clip)
+            fileMarkControls.getOrNull(index)?.place(sectionHeaderArea(index), sectionHeaderHeight)
         }
     }
 
-    private fun markControls() = markGutters.flatMap { (gutter, _) -> gutter.components.asList() }
+    private fun markControls() =
+        markGutters.indices.flatMap { index ->
+            listOf(fileMarkControls[index]) + markGutters[index].first.components.asList()
+        }
 
     fun focusedMarkIndex(): Int? {
         val focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner ?: return null
@@ -282,8 +346,25 @@ internal class AtomsPanel(
         val marks = fileMarks.getValue(body.path)
         val shared = marks.toggle(hit.entry, hit.segment, document?.file(body.path)?.entries.orEmpty())
         body.marks.sync(hit)
+        fileMarksByPath[body.path]?.sync()
+        outline.files.firstOrNull { it.path == body.path }?.let { file ->
+            pinPart(part(file, hit.entry.unit, hit.segment))
+        }
         if (shared != null && actions.setViewed != null) {
             actions.setViewed.invoke(body.path, shared)
+        } else if (view.showOnlyUnviewed) {
+            actions.refresh()
+        }
+    }
+
+    private fun toggleFileMark(index: Int, path: String) {
+        val entries = document?.file(path)?.entries.orEmpty()
+        val value = fileMarks.getValue(path).toggleFile(entries)
+        bodies[path]?.marks?.syncAll()
+        fileMarksByPath[path]?.sync()
+        pinFile(index)
+        if (actions.setViewed != null) {
+            actions.setViewed.invoke(path, value)
         } else if (view.showOnlyUnviewed) {
             actions.refresh()
         }
@@ -443,6 +524,9 @@ internal class AtomsPanel(
 
     /** The wall of file [path], for tests. */
     internal fun wall(path: String): AtomWallBody? = bodies[path]
+
+    /** The whole-file viewed checkbox of file [path], for tests. */
+    internal fun fileMark(path: String): AtomFileMark? = fileMarksByPath[path]
 
     companion object {
         const val ATOM_DOC_WIDTH = 720
