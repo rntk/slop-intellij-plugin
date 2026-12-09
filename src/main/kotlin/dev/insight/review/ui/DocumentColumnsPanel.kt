@@ -416,7 +416,7 @@ internal abstract class DocumentColumnsPanel(
         val action: () -> Unit,
     )
 
-    /** Optional tabs painted at the right of [file]'s header (before the title). */
+    /** Optional tabs painted at the right of [file]'s header when they fit alongside the title. */
     protected open fun headerTabs(file: ReviewSource): List<HeaderTab> = emptyList()
 
     /** Extra leading space reserved at the left of [file]'s header (e.g. for an overlay checkbox), in screen pixels at [scale]. */
@@ -1619,54 +1619,58 @@ internal abstract class DocumentColumnsPanel(
             hits += Hit(badge, Rectangle2D.Double(x, area.y, textWidth.toDouble(), area.height), tooltip, null)
             right = x - inset
         }
+        val icon = headerIcon(file)
+        val leading = area.x + inset + headerLeadingInset(file, scale)
+        val titleX = leading + (icon?.let { it.iconWidth + JBUI.scale(6) * scale } ?: 0.0)
+        val titleFont = headerFont.deriveFont((headerFont.size2D * scale).toFloat())
+        val titleMetrics = g.getFontMetrics(titleFont)
+        val title = headerTitle(file)
+        val titleWidth = titleMetrics.stringWidth(title).toDouble()
+
         val tabs = headerTabs(file)
         if (tabs.isNotEmpty()) {
             val bold = small.deriveFont(Font.BOLD)
             val boldMetrics = g.getFontMetrics(bold)
             val tabPad = JBUI.scale(5) * scale
             val tabGap = JBUI.scale(4) * scale
-            val barHeight = maxOf((JBUI.scale(2) * scale).roundToInt(), 1).toDouble()
-            for (i in tabs.indices.reversed()) {
-                val tab = tabs[i]
-                val metrics = if (tab.selected) boldMetrics else smallMetrics
-                val tabWidth = metrics.stringWidth(tab.label) + 2 * tabPad
-                val tabX = right - tabWidth
-                g.font = if (tab.selected) bold else small
-                g.color = if (tab.selected) UIUtil.getLabelForeground() else help
-                g.drawString(tab.label, (tabX + tabPad).toFloat(), baseline)
-                if (tab.selected) {
-                    g.color = JBUI.CurrentTheme.Focus.focusColor()
-                    g.fill(Rectangle2D.Double(tabX, area.maxY - barHeight, tabWidth, barHeight))
+            // Reserve the same space for either selection so switching tabs cannot hide the strip.
+            val tabWidths = tabs.map { maxOf(boldMetrics.stringWidth(it.label), smallMetrics.stringWidth(it.label)) + 2 * tabPad }
+            val stripWidth = tabWidths.sum() + (tabs.size - 1) * tabGap
+            if (titleX + titleWidth + inset + stripWidth <= right) {
+                val barHeight = maxOf((JBUI.scale(2) * scale).roundToInt(), 1).toDouble()
+                for (i in tabs.indices.reversed()) {
+                    val tab = tabs[i]
+                    val tabWidth = tabWidths[i]
+                    val tabX = right - tabWidth
+                    g.font = if (tab.selected) bold else small
+                    g.color = if (tab.selected) UIUtil.getLabelForeground() else help
+                    g.drawString(tab.label, (tabX + tabPad).toFloat(), baseline)
+                    if (tab.selected) {
+                        g.color = JBUI.CurrentTheme.Focus.focusColor()
+                        g.fill(Rectangle2D.Double(tabX, area.maxY - barHeight, tabWidth, barHeight))
+                    }
+                    hits += Hit(tab.label, Rectangle2D.Double(tabX, area.y, tabWidth, area.height), tab.tooltip, tab.action)
+                    right = tabX - if (i > 0) tabGap else inset
                 }
-                hits += Hit(tab.label, Rectangle2D.Double(tabX, area.y, tabWidth, area.height), tab.tooltip, tab.action)
-                right = tabX - if (i > 0) tabGap else inset
             }
-            g.font = small
         }
-        g.clip(Rectangle2D.Double(area.x, area.y, (right - area.x).coerceAtLeast(0.0), area.height))
-        var x = area.x + inset + headerLeadingInset(file, scale)
-        headerIcon(file)?.let { icon ->
-            icon.paintIcon(this, g, x.roundToInt(), (centerY - icon.iconHeight / 2.0).roundToInt())
-            x += icon.iconWidth + JBUI.scale(6) * scale
-        }
-        val titleFont = headerFont.deriveFont((headerFont.size2D * scale).toFloat())
-        val titleMetrics = g.getFontMetrics(titleFont)
-        val title = headerTitle(file)
+        val titleArea = Rectangle2D.Double(area.x, area.y, (right - area.x).coerceAtLeast(0.0), area.height)
+        g.clip(titleArea)
+        icon?.paintIcon(this, g, leading.roundToInt(), (centerY - icon.iconHeight / 2.0).roundToInt())
         val titleBaseline = (centerY + (titleMetrics.ascent - titleMetrics.descent) / 2.0).toFloat()
         g.font = titleFont
         g.color = JBUI.CurrentTheme.Link.Foreground.ENABLED
-        g.drawString(title, x.toFloat(), titleBaseline)
-        val titleWidth = titleMetrics.stringWidth(title).toDouble()
+        g.drawString(title, titleX.toFloat(), titleBaseline)
         hits +=
             Hit(
                 title,
-                Rectangle2D.Double(x, area.y, titleWidth, area.height).createIntersection(area),
+                Rectangle2D.Double(titleX, area.y, titleWidth, area.height).createIntersection(titleArea),
                 vocabulary.openTooltip(file.path),
             ) { openFile(file) }
-        x += titleWidth + JBUI.scale(6) * scale
+        val detailsX = titleX + titleWidth + JBUI.scale(6) * scale
         g.font = small
         g.color = help
-        g.drawString(headerDetails(file), x.toFloat(), baseline)
+        g.drawString(headerDetails(file), detailsX.toFloat(), baseline)
         g.clip = clip
     }
 

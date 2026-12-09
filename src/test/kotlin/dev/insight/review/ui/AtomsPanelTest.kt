@@ -1332,7 +1332,9 @@ class AtomsPanelTest {
     @Test
     fun `file block header shows Atoms and Summary tabs when a file summary exists and switches between them`() {
         val reviewed = ReviewedFiles().apply { restore(files) }
-        val revSummaries = reviewSummaries(files, mapOf(fileA.path to "Whole file summary for Parser."))
+        // Keep the block tall enough that zooming out constrains the header's width before its height.
+        val parserSummary = List(10) { "Whole file summary for Parser." }.joinToString("\n")
+        val revSummaries = reviewSummaries(files, mapOf(fileA.path to parserSummary))
         val content = AtomsCard(files, summaries(), ReviewTopics(files), reviewSummaries = revSummaries)
         lateinit var card: AtomsCanvasCard
         val updates = mutableListOf<Pair<List<String>, Boolean>>()
@@ -1394,7 +1396,7 @@ class AtomsPanelTest {
             assertTrue(wallA.showingFileSummary)
             assertTrue(wallA.blocks.isEmpty())
             assertEquals(0, wallA.marks.componentCount)
-            assertEquals(listOf("summary: Whole file summary for Parser."), wallA.describe())
+            assertEquals(listOf("summary: $parserSummary"), wallA.describe())
             assertNull(panel.shownNote())
             assertNull(card.view.pinned)
 
@@ -1411,7 +1413,28 @@ class AtomsPanelTest {
             assertTrue(reviewed.isReviewed(fileA.path))
             assertEquals(listOf(listOf(fileA.path) to true), updates)
 
+            fun zoomHeaderTo(zoom: Double) {
+                panel.zoomTo(zoom, Point(0, 0))
+                paintOnce(panel)
+            }
+
+            fun fileTitleArea() = panel.linkAreas().single { (label, _) -> label == "Parser.kt" }.second
+
+            // Keep the tabs at a zoomed-out level where they still fit alongside the full filename.
+            zoomHeaderTo(0.45)
+            val title = fileTitleArea()
+            val zoomedTabs = headerTabAreas(panel, fileA.path)
+            assertEquals(setOf("Atoms", "Summary"), zoomedTabs.keys)
+            assertTrue(zoomedTabs.values.all { it.minX >= title.maxX })
+
+            // A narrower header gives the filename the tabs' space without changing the selected view.
+            zoomHeaderTo(0.17)
+            assertTrue(headerTabAreas(panel, fileA.path).isEmpty())
+            assertEquals(title.width, fileTitleArea().width, 0.01)
+            assertTrue(panel.wall(fileA.path)!!.showingFileSummary)
+
             // Switch fileA back to Atoms.
+            zoomHeaderTo(0.45)
             val atomsHit = headerTabAreas(panel, fileA.path).getValue("Atoms")
             clickAt(panel, Point2D.Double(atomsHit.centerX, atomsHit.centerY))
             panel = prepare()
