@@ -62,7 +62,7 @@ internal class AtomSummaryCache(
     }
 
     // Bump when atom extraction, generation rules or the stored representation change.
-    private fun key(file: ReviewSource) = reviewFingerprint("atoms-1", file.path, file.fingerprint)
+    private fun key(file: ReviewSource) = reviewFingerprint("atoms-2", file.path, file.fingerprint)
 
     /** A concurrent partial save or interrupted regeneration cannot replace a complete plan. */
     private fun combine(

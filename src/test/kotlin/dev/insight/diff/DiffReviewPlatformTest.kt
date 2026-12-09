@@ -1387,10 +1387,11 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                     com.google.gson.JsonParser
                         .parseString(request.messages.last().content)
                         .asJsonObject["units"]
-                        .asJsonArray
-                        .map { it.asJsonObject }
+                        .asJsonObject
+                        .entrySet()
+                        .map { it.key to it.value.asJsonObject }
                 val answers =
-                    units.joinToString(",") { unit ->
+                    units.joinToString(",") { (key, unit) ->
                         requested += unit["path"].asString
                         val row =
                             unit["parts"]
@@ -1398,9 +1399,9 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                                 .asJsonObject["evidence"]
                                 .asString
                                 .substringBefore('|')
-                        """{"id":${unit["id"].asInt},"sentences":[{"text":"Changes the value.","rows":["$row"]}]}"""
+                        """"$key":[{"text":"Changes the value.","from":$row,"to":$row}]"""
                     }
-                Completion("""{"summaries":[$answers]}""")
+                Completion("""{$answers}""")
             })
         val tab = openTab()
         try {
@@ -1493,10 +1494,11 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                                 JsonParser
                                     .parseString(request.messages.last().content)
                                     .asJsonObject["units"]
-                                    .asJsonArray
-                                    .map { it.asJsonObject }
+                                    .asJsonObject
+                                    .entrySet()
+                                    .map { it.key to it.value.asJsonObject }
                             val answers =
-                                units.joinToString(",") { unit ->
+                                units.joinToString(",") { (key, unit) ->
                                     val row =
                                         unit["parts"]
                                             .asJsonArray[0]
@@ -1504,9 +1506,9 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                                             .asString
                                             .substringBefore('|')
                                     summarizedRows += row
-                                    """{"id":${unit["id"].asInt},"sentences":[{"text":"Updates line.","rows":["$row"]}]}"""
+                                    """"$key":[{"text":"Updates line.","from":$row,"to":$row}]"""
                                 }
-                            Completion("""{"summaries":[$answers]}""")
+                            Completion("""{$answers}""")
                         }
                     },
                     decisions = {

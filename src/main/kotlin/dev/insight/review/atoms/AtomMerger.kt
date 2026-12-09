@@ -72,7 +72,12 @@ class AtomMerger(
                 requests++
                 try {
                     val state = state(batch.map { (file, index) -> files[file][index] to files[file][index + 1] })
-                    val questions = batch.indices.associate { ref(it) to DecisionQuestion.Noul(QUESTION.format(ref(it))) }
+                    val questions =
+                        batch.indices.associate { index ->
+                            val (file, pairIndex) = batch[index]
+                            val template = if (files[file][pairIndex].first().kind == AtomKind.HUNK) DIFF_QUESTION else CODE_QUESTION
+                            ref(index) to DecisionQuestion.Noul(template.format(ref(index)))
+                        }
                     val response = decide.invoke(DecisionRequest(state, questions))
                     batch.forEachIndexed { index, pair ->
                         val noul = (response.answers[ref(index)] as? DecisionAnswer.Noul)?.noul
@@ -146,10 +151,13 @@ class AtomMerger(
         }
 
     private companion object {
-        const val QUESTION =
-            "Are the two neighbouring pieces in the pair with ref `%s` in `pairs` so tightly connected that one short summary " +
-                "should cover both, such as one change spread over both, a helper used only by its neighbour, or overloads of one " +
-                "operation? Answer no when they do separate things that each deserve their own sentence."
+        const val DIFF_QUESTION =
+            "Are the two neighbouring diff hunks in the pair with ref `%s` in `pairs` part of one logical change that one short " +
+                "summary should cover together? Answer no when they are separate changes that each deserve their own sentence."
+        const val CODE_QUESTION =
+            "Are the two neighbouring pieces of code in the pair with ref `%s` in `pairs` so tightly connected that one short " +
+                "summary should cover both, such as a helper used only by its neighbour or overloads of one operation? Answer no " +
+                "when they do separate things that each deserve their own sentence."
 
         fun clip(
             text: String,

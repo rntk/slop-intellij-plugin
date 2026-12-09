@@ -140,4 +140,21 @@ class AtomMergerTest {
         assertEquals(3, estimateAtomRunRequests(atoms, withDecisions = true, options = options))
         assertEquals(1, estimateAtomRunRequests(atoms, withDecisions = false, options = options))
     }
+
+    @Test fun `diff hunk pairs use diff question and code pairs use code question`() =
+        runBlockingWithTimeout {
+            val hunks =
+                listOf(
+                    ReviewAtom("A.kt#1", "A.kt", AtomKind.HUNK, "Hunk 1", 1..5, (0 until 5).joinToString("\n") { "+h1 $it" }),
+                    ReviewAtom("A.kt#2", "A.kt", AtomKind.HUNK, "Hunk 2", 10..14, (0 until 5).joinToString("\n") { "+h2 $it" }),
+                    testAtom("fn1", 1, path = "B.kt"),
+                    testAtom("fn2", 10, path = "B.kt"),
+                )
+            val fake = approving()
+            AtomMerger(fake::decide).merge(hunks)
+            val questions = fake.requests.single().questions
+            assertEquals(2, questions.size)
+            assertTrue(questions.getValue("merge_1").instructions.asString.contains("neighbouring diff hunks"))
+            assertTrue(questions.getValue("merge_2").instructions.asString.contains("neighbouring pieces of code"))
+        }
 }
