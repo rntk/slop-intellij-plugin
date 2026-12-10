@@ -244,7 +244,7 @@ internal class AtomsPanel(
     ) {
         if (view.fileTab(path) == tab) return
         view.setFileTab(path, tab)
-        if (tab == AtomFileTab.SUMMARY && view.pinned?.startsWith("$path#") == true) {
+        if (view.pinned?.startsWith("$path#") == true) {
             view.pinned = null
             clearPins()
         }
@@ -487,9 +487,14 @@ internal class AtomsPanel(
         body: JComponent,
         point: Point,
     ): DocumentPart? {
-        val hit = (body as? AtomWallBody)?.partAt(point) ?: return null
+        val wall = body as? AtomWallBody ?: return null
+        if (wall.onFileSummary(point)) return DocumentPart(file, fileSummaryKey(file.path), FileSummaryPart)
+        val hit = wall.partAt(point) ?: return null
         return part(file, hit)
     }
+
+    /** The part standing for a file's whole summary: it previews the whole file or diff, like a file heading. */
+    private object FileSummaryPart
 
     private fun part(
         file: ReviewSource,
@@ -500,6 +505,9 @@ internal class AtomsPanel(
     private fun findPart(key: String): DocumentPart? {
         for (overlay in overlays) {
             val file = overlay.file
+            if (key == fileSummaryKey(file.path) && overlay.body.showingFileSummary) {
+                return DocumentPart(file, key, FileSummaryPart)
+            }
             for (block in overlay.body.blocks) {
                 val unit = block.entry.unit
                 if (partKey(unit, null) == key) return part(file, AtomRef(block.entry, null))
@@ -512,6 +520,7 @@ internal class AtomsPanel(
     }
 
     override fun partTop(part: DocumentPart): Int? {
+        if (part.data === FileSummaryPart) return 0
         val data = part.data as? AtomRef ?: return null
         return overlay(part.file.path)?.body?.blockTop(data.unit.id)
     }
@@ -520,8 +529,11 @@ internal class AtomsPanel(
         val data = part?.data as? AtomRef
         shownBlockHeight = 0
         for (overlay in overlays) {
-            val active = data?.takeIf { overlay.file.path == part.file.path }
             val body = overlay.body
+            val summaryShown = part?.data === FileSummaryPart && overlay.file.path == part.file.path
+            body.fileActive = summaryShown
+            if (summaryShown) shownBlockHeight = body.height
+            val active = data?.takeIf { overlay.file.path == part.file.path }
             body.active = active?.let { it.unit.id to it.segment }
             val block = active?.let { item -> body.blocks.firstOrNull { it.entry.unit.id == item.unit.id } }
             overlay.chat?.buttons?.active = active
@@ -582,6 +594,15 @@ internal class AtomsPanel(
         part: DocumentPart,
         width: Int,
     ): JComponent {
+        // A file's summary previews the whole file or diff, as its heading does.
+        if (part.data === FileSummaryPart) {
+            return sources.file(
+                part.file,
+                width,
+                noteBuildScale,
+                chat = chatButton({ fileChatFocus(part.file.path) }, InsightBundle.message("atoms.chat.about.file")),
+            )
+        }
         val data = part.data as AtomRef
         val document = document
         val rows =
@@ -686,6 +707,8 @@ internal class AtomsPanel(
 
         /** How much of an atom a chat's Show link brings into view, at 100%. */
         const val CHAT_FOCUS_BAND = 160
+
+        fun fileSummaryKey(path: String) = "$path#file-summary"
 
         fun partKey(
             unit: AtomUnit,

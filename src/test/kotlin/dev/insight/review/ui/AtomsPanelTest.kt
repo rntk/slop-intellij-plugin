@@ -1495,6 +1495,28 @@ class AtomsPanelTest {
             assertNull(panel.shownNote())
             assertNull(card.view.pinned)
 
+            // Hovering the summary previews the whole file and highlights it; clicking pins it.
+            val summaryPoint = {
+                val index = index(panel, fileA.path)
+                val section = panel.sectionBounds(index)!!
+                panel.screenOf(Point2D.Double(section.x + 1 + 30.0, panel.sectionBodyTop(index)!! + 15.0))
+            }
+            hoverAt(panel, summaryPoint())
+            assertEquals("part:${AtomsPanel.fileSummaryKey(fileA.path)}", panel.shownNote()!!.name)
+            assertTrue(panel.wall(fileA.path)!!.fileActive)
+            clickAt(panel, summaryPoint())
+            assertEquals(AtomsPanel.fileSummaryKey(fileA.path), card.view.pinned)
+
+            // Switching tabs drops the pin.
+            val atomsFromSummary = headerTabAreas(panel, fileA.path).getValue("Atoms")
+            clickAt(panel, Point2D.Double(atomsFromSummary.centerX, atomsFromSummary.centerY))
+            panel = prepare()
+            assertNull(card.view.pinned)
+            val summaryAgain = headerTabAreas(panel, fileA.path).getValue("Summary")
+            clickAt(panel, Point2D.Double(summaryAgain.centerX, summaryAgain.centerY))
+            panel = prepare()
+            assertTrue(panel.wall(fileA.path)!!.showingFileSummary)
+
             // fileB stays in Atoms mode with its atom blocks intact.
             val wallB = panel.wall(fileB.path)!!
             assertFalse(wallB.showingFileSummary)

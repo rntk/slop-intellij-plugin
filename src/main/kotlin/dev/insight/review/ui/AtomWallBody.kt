@@ -73,6 +73,18 @@ internal class AtomWallBody(
     /** Whether this body is currently showing the whole-file summary instead of atom blocks. */
     internal val showingFileSummary: Boolean get() = fileSummaryText != null
 
+    /** Whether the whole-file summary is the part shown now; it is highlighted like an active block. */
+    var fileActive: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            repaint()
+        }
+
+    /** Whether [point] (this body's pixels) is on the whole-file summary. */
+    fun onFileSummary(point: Point): Boolean =
+        showingFileSummary && point.x >= 0 && point.x < width && point.y >= 0 && point.y < height
+
     /** The unit id and sentence highlighted now, if any; a null sentence highlights the whole unit. */
     var active: Pair<String, Int?>? = null
         set(value) {
@@ -203,6 +215,12 @@ internal class AtomWallBody(
         try {
             UISettings.setupAntialiasing(g2)
             val clip = g2.clipBounds ?: java.awt.Rectangle(0, 0, width, height)
+            if (fileActive && fileSummaryText != null) {
+                g2.color = blockColor()
+                g2.fillRect(0, 0, width, height)
+                g2.color = JBUI.CurrentTheme.Focus.focusColor()
+                g2.fillRect(0, 0, JBUI.scale(3), height)
+            }
             fileSummaryText?.let { text ->
                 val inner = g2.create() as Graphics2D
                 try {
