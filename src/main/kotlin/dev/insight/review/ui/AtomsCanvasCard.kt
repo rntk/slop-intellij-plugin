@@ -96,7 +96,7 @@ internal class AtomsCanvasCard(
                 AtomsPanelActions(
                     actions.openFile,
                     actions.showDiffCard,
-                    setViewed = setViewed?.let { toggle -> { path, value -> toggle(listOf(path), value) } },
+                    setViewed = setViewed?.let { toggle -> { path, value -> markFromPage(toggle, path, value) } },
                     refresh = ::refreshDocument,
                     chat = actions.chats?.let { chats -> AtomChatPort(chats, ::openChat) { chatSplit.shownKey } },
                 ),
@@ -140,7 +140,29 @@ internal class AtomsCanvasCard(
     fun openChat(focus: AtomChatFocus) = chatSplit.open(focus)
 
     fun syncReviewed() {
+        if (markingFromPage) {
+            // The page already shows its own mark; rebuilding would reset its preview, focus and moving rows.
+            reviewedRevision = reviewed?.revision
+            return
+        }
         if (content != null && reviewedRevision != reviewed?.revision) refresh()
+    }
+
+    /** Set while the page shares a whole-file mark it made itself. */
+    private var markingFromPage = false
+
+    private fun markFromPage(
+        toggle: (List<String>, Boolean) -> Unit,
+        path: String,
+        value: Boolean,
+    ) {
+        markingFromPage = true
+        try {
+            toggle(listOf(path), value)
+        } finally {
+            markingFromPage = false
+        }
+        reviewedRevision = reviewed?.revision
     }
 
     private fun refreshDocument() {

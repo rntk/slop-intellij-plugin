@@ -8,6 +8,7 @@ import com.intellij.util.ui.UIUtil
 import dev.insight.InsightBundle
 import dev.insight.review.atoms.AtomEntry
 import dev.insight.review.atoms.AtomRef
+import java.awt.AlphaComposite
 import java.awt.Color
 import java.awt.Dimension
 import java.awt.Font
@@ -16,11 +17,15 @@ import java.awt.Graphics2D
 import java.awt.Point
 import javax.swing.JComponent
 import javax.swing.text.DefaultHighlighter
+import kotlin.math.roundToInt
 
 /**
  * One file's wall of atom summaries in the Atoms document: a block per atom unit in row order, each a dim heading over its
  * brief summary sentences shown as a list. Painted by its host under the document's transform rather than added as a child,
  * so its texts are laid out once at [width] and hit-tested here: [partAt] names the unit and summary sentence under a point.
+ *
+ * Blocks and sentences can fold away and back in place ([transitions], [relayout]); while [dimViewed], viewed rows are
+ * painted dimmed until they leave.
  */
 internal class AtomWallBody(
     val path: String,
@@ -28,7 +33,7 @@ internal class AtomWallBody(
     width: Int,
     /** Shown instead of blocks when the file has no units yet. */
     placeholder: String,
-    viewed: AtomFileViewed,
+    private val viewed: AtomFileViewed,
     onlyUnviewed: Boolean,
     fileSummary: String? = null,
     /** Width kept free of text at the right edge for chat buttons; 0 without chats. */
@@ -37,24 +42,35 @@ internal class AtomWallBody(
     /** One summary sentence in a block, laid out on its own line from [top] to [bottom] in this body's pixels. */
     class Item(
         val segment: Int,
-        val top: Int,
-        val bottom: Int,
         val text: WrappedText,
-    )
+        /** The row's height while fully shown. */
+        val rowHeight: Int,
+    ) {
+        var top: Int = 0
+            internal set
+        var bottom: Int = 0
+            internal set
+    }
 
     /** One unit's block: its heading at [top], its summary items starting at [textTop], all in this body's pixels. */
     class Block(
         val entry: AtomEntry,
-        val top: Int,
-        val bottom: Int,
-        val textTop: Int,
         val items: List<Item>,
         val emptyText: WrappedText?,
-    )
+    ) {
+        var top: Int = 0
+            internal set
+        var bottom: Int = 0
+            internal set
+        var textTop: Int = 0
+            internal set
+    }
 
     private val pad = JBUI.scale(PAD)
     private val gap = JBUI.scale(GAP)
     private val itemGap = JBUI.scale(ITEM_GAP)
+    private val titleGap = JBUI.scale(TITLE_GAP)
+    private val bottomPad = JBUI.scale(BLOCK_BOTTOM_PADDING)
     private val titleFont = JBFont.small()
     internal val textFont: Font = JBFont.label().let { it.deriveFont(it.size2D * SUMMARY_FONT_SCALE) }
     private val titleHeight = getFontMetrics(titleFont).height
@@ -64,11 +80,20 @@ internal class AtomWallBody(
 
     /** Where the summary texts start, in this body's pixels. */
     val textLeft: Int get() = pad + checkboxIndent
+    private val layoutWidth = width
     private val textWidth = (width - 2 * pad).coerceAtLeast(1)
     private val itemTextWidth = (width - 2 * pad - checkboxIndent - chatGutter).coerceAtLeast(1)
+
+    /** Every block built, including ones folded away; see [shownBlocks]. */
     val blocks: List<Block>
     private val placeholderText: WrappedText?
     private val fileSummaryText: WrappedText?
+
+    /** How rows fold away and back; null shows every row as built. */
+    var transitions: AtomRowTransitions? = null
+
+    /** Whether viewed rows are painted dimmed, as they wait to leave a page that shows only unviewed rows. */
+    var dimViewed: Boolean = onlyUnviewed
 
     /** Whether this body is currently showing the whole-file summary instead of atom blocks. */
     internal val showingFileSummary: Boolean get() = fileSummaryText != null
@@ -113,32 +138,20 @@ internal class AtomWallBody(
             size = preferredSize
         } else {
             fileSummaryText = null
-            var y = pad
             blocks =
                 entries.filterNot { onlyUnviewed && viewed.viewed(it, null) == true }.map { entry ->
                     val summary = entry.summary
-                    val textTop = y + titleRowHeight + JBUI.scale(TITLE_GAP)
-                    val items: List<Item>
-                    val emptyText: WrappedText?
-                    val bottom: Int
                     if (summary != null) {
-                        val built = mutableListOf<Item>()
-                        var itemY = textTop
-                        for (segmentIndex in entry.sentenceIndices()) {
-                            if (onlyUnviewed && viewed.viewed(entry, segmentIndex) == true) continue
-                            val itemText = wrapped(summary.segments[segmentIndex].text.trim(), textFont, null, itemTextWidth)
-                            val itemHeight = itemText.preferredSize.height
-                            itemText.setSize(itemTextWidth, itemHeight)
-                            val itemBottom = itemY + maxOf(itemHeight, marks.iconHeight)
-                            built += Item(segmentIndex, itemY, itemBottom, itemText)
-                            itemY = itemBottom + itemGap
-                        }
-                        items = built
-                        emptyText = null
-                        bottom = (items.lastOrNull()?.bottom ?: textTop) + JBUI.scale(BLOCK_BOTTOM_PADDING)
+                        val items =
+                            entry.sentenceIndices().filterNot { onlyUnviewed && viewed.viewed(entry, it) == true }.map { segmentIndex ->
+                                val itemText = wrapped(summary.segments[segmentIndex].text.trim(), textFont, null, itemTextWidth)
+                                val itemHeight = itemText.preferredSize.height
+                                itemText.setSize(itemTextWidth, itemHeight)
+                                Item(segmentIndex, itemText, maxOf(itemHeight, marks.iconHeight))
+                            }
+                        Block(entry, items, null)
                     } else {
-                        items = emptyList()
-                        emptyText =
+                        val emptyText =
                             wrapped(
                                 InsightBundle.message("atoms.document.no.summary"),
                                 textFont.deriveFont(Font.ITALIC),
@@ -146,25 +159,146 @@ internal class AtomWallBody(
                             ).also {
                                 it.setSize(textWidth, it.preferredSize.height)
                             }
-                        bottom = textTop + emptyText.height + JBUI.scale(BLOCK_BOTTOM_PADDING)
+                        Block(entry, emptyList(), emptyText)
                     }
-                    Block(entry, y, bottom, textTop, items, emptyText).also { y = bottom + gap }
                 }
             placeholderText =
                 if (blocks.isEmpty()) {
                     wrapped(placeholder, textFont.deriveFont(Font.ITALIC), UIUtil.getContextHelpForeground()).also {
                         it.setSize(textWidth, it.preferredSize.height)
-                        y += it.height + gap
                     }
                 } else {
                     null
                 }
-            preferredSize = Dimension(width, y - gap + pad)
-            size = preferredSize
+            relayout()
             for (block in blocks) {
-                marks.addBlock(block, titleRowHeight)
+                marks.addBlock(block, titleRowHeight, this)
             }
         }
+    }
+
+    fun blockKey(unitId: String) = blockKey(path, unitId)
+
+    fun itemKey(
+        unitId: String,
+        segment: Int,
+    ) = itemKey(path, unitId, segment)
+
+    /** The row key of [hit]: its sentence, or its whole block. */
+    fun rowKey(hit: AtomRef) = hit.segment?.let { itemKey(hit.unit.id, it) } ?: blockKey(hit.unit.id)
+
+    private fun shown(key: String) = transitions?.shown(key) ?: 1.0
+
+    private fun alpha(key: String) = transitions?.alpha(key) ?: 1.0
+
+    /** Whether [block] is on the page and not on its way in or out, so it takes clicks. */
+    private fun live(key: String) = transitions?.let { !it.gone(key) && !it.moving(key) } ?: true
+
+    /** Blocks not folded away, with their sentences laid out. */
+    val shownBlocks: List<Block> get() = blocks.filter { shown(blockKey(it.entry.unit.id)) > 0.0 }
+
+    /** Whether [hit]'s row (and its block) is on the page and can take clicks and focus. */
+    fun takesInput(hit: AtomRef): Boolean {
+        val block = blockKey(hit.unit.id)
+        return live(block) && (hit.segment == null || live(itemKey(hit.unit.id, hit.segment)))
+    }
+
+    /** How opaque [hit]'s controls are painted, following its row and block. */
+    fun rowAlpha(hit: AtomRef): Double =
+        alpha(blockKey(hit.unit.id)) * (hit.segment?.let { alpha(itemKey(hit.unit.id, it)) } ?: 1.0)
+
+    /** Where [hit]'s row is now, in this body's pixels, clipped to its block; empty once folded away. */
+    fun rowSpan(hit: AtomRef): IntRange {
+        val block = blocks.firstOrNull { it.entry.unit.id == hit.unit.id } ?: return IntRange.EMPTY
+        if (hit.segment == null) return block.top until minOf(block.textTop, block.bottom)
+        val item = block.items.firstOrNull { it.segment == hit.segment } ?: return IntRange.EMPTY
+        return item.top until minOf(item.bottom, block.bottom)
+    }
+
+    /**
+     * Lays the blocks and sentences out again as far as each is shown now, and resizes this body; true when its height
+     * changed. A row folded away takes no room, so with every row fully shown or gone the layout equals a fresh build
+     * without the gone rows.
+     */
+    fun relayout(): Boolean {
+        if (fileSummaryText != null) return false
+        val before = height
+        val bodyHeight: Int
+        if (blocks.isEmpty()) {
+            bodyHeight = pad + (placeholderText?.height ?: 0) + pad
+        } else {
+            var y = pad.toDouble()
+            var maxBlock = 0.0
+            for (block in blocks) {
+                val id = block.entry.unit.id
+                val q = shown(blockKey(id))
+                block.top = y.roundToInt()
+                block.textTop = block.top + titleRowHeight + titleGap
+                val naturalBottom =
+                    if (block.emptyText != null) {
+                        block.textTop + block.emptyText.height + bottomPad
+                    } else {
+                        var itemY = block.textTop.toDouble()
+                        var maxItem = 0.0
+                        for (item in block.items) {
+                            val p = shown(itemKey(id, item.segment))
+                            item.top = itemY.roundToInt()
+                            item.bottom = (itemY + item.rowHeight * p).roundToInt()
+                            itemY += (item.rowHeight + itemGap) * p
+                            maxItem = maxOf(maxItem, p)
+                        }
+                        (itemY - itemGap * maxItem).roundToInt() + bottomPad
+                    }
+                val natural = naturalBottom - block.top
+                block.bottom = block.top + (natural * q).roundToInt()
+                y += (natural + gap) * q
+                maxBlock = maxOf(maxBlock, q)
+            }
+            bodyHeight = (y - gap * maxBlock).roundToInt() + pad
+        }
+        preferredSize = Dimension(layoutWidth, bodyHeight)
+        size = preferredSize
+        return bodyHeight != before
+    }
+
+    /**
+     * What is at body pixel [y], to keep it in place while rows above it fold: the row's key and how far into it [y] is.
+     * Null above the first block.
+     */
+    fun anchorAt(y: Int): Pair<String, Int>? {
+        val shown = shownBlocks
+        val at = shown.indexOfLast { it.top <= y }.takeIf { it >= 0 } ?: return null
+        val block = shown[at]
+        // In the gap below a block, what follows is what the reader looks at.
+        if (y >= block.bottom) {
+            val next = shown.getOrNull(at + 1) ?: return END to (y - height)
+            return blockKey(next.entry.unit.id) to (y - next.top)
+        }
+        val id = block.entry.unit.id
+        val items = block.items.filter { shown(itemKey(id, it.segment)) > 0.0 }
+        val item = items.indexOfLast { it.top <= y }.takeIf { it >= 0 } ?: return blockKey(id) to (y - block.top)
+        val row = items[item]
+        if (y >= row.bottom) items.getOrNull(item + 1)?.let { return itemKey(id, it.segment) to (y - it.top) }
+        return itemKey(id, row.segment) to (y - row.top)
+    }
+
+    /** Where [anchor] from [anchorAt] is now, in body pixels; null if its row is gone. */
+    fun positionOf(anchor: Pair<String, Int>): Int? {
+        val (key, offset) = anchor
+        if (key == END) return height + offset
+
+        fun at(
+            top: Int,
+            bottom: Int,
+        ) = top + if (offset > 0) offset.coerceAtMost(maxOf(0, bottom - top)) else offset
+        for (block in blocks) {
+            val id = block.entry.unit.id
+            if (key == blockKey(id)) return at(block.top, block.bottom)
+            for (item in block.items) {
+                if (key == itemKey(id, item.segment)) return at(item.top, item.bottom)
+            }
+        }
+        return null
     }
 
     private fun wrapped(
@@ -195,10 +329,14 @@ internal class AtomWallBody(
 
     /** The unit and sentence at [point] (this body's pixels); headings and padding stand for the whole unit. */
     fun partAt(point: Point): AtomRef? {
-        val block = blocks.firstOrNull { point.y >= it.top && point.y < it.bottom } ?: return null
+        val block =
+            blocks.firstOrNull { point.y >= it.top && point.y < it.bottom && live(blockKey(it.entry.unit.id)) } ?: return null
         if (point.x < 0 || point.x >= width) return null
         if (block.items.isEmpty()) return AtomRef(block.entry, null)
-        val item = block.items.firstOrNull { point.y >= it.top && point.y < it.bottom } ?: return AtomRef(block.entry, null)
+        val id = block.entry.unit.id
+        val item =
+            block.items.firstOrNull { point.y >= it.top && point.y < it.bottom && live(itemKey(id, it.segment)) }
+                ?: return AtomRef(block.entry, null)
         if (point.x < pad || point.x >= width - pad) return AtomRef(block.entry, null)
         return AtomRef(block.entry, item.segment)
     }
@@ -239,49 +377,92 @@ internal class AtomWallBody(
                     inner.dispose()
                 }
             }
-            val metrics = g2.getFontMetrics(titleFont)
             val activeId = active?.first
-            for ((index, block) in blocks.withIndex()) {
+            var first = true
+            for (block in blocks) {
+                val blockKey = blockKey(block.entry.unit.id)
+                if (shown(blockKey) <= 0.0) continue
+                val separator = !first
+                first = false
                 if (block.bottom < clip.y || block.top > clip.y + clip.height) continue
-                if (block.entry.unit.id == activeId) {
-                    g2.color = blockColor()
-                    g2.fillRect(0, block.top - gap / 2, width, block.bottom - block.top + gap)
-                    g2.color = JBUI.CurrentTheme.Focus.focusColor()
-                    g2.fillRect(0, block.top - gap / 2, JBUI.scale(3), block.bottom - block.top + gap)
-                }
-                if (index > 0) {
-                    g2.color = JBColor.border()
-                    g2.drawLine(pad, block.top - gap / 2, width - pad, block.top - gap / 2)
-                }
-                g2.font = titleFont
-                g2.color = UIUtil.getContextHelpForeground()
-                val title = unitTitle(block.entry.unit)
-                val titleBaseline = block.top + (titleRowHeight - titleHeight) / 2 + metrics.ascent
-                g2.drawString(clipText(title, metrics, itemTextWidth), textLeft, titleBaseline)
-                if (block.items.isNotEmpty()) {
-                    for (item in block.items) {
-                        val inner = g2.create() as Graphics2D
-                        try {
-                            inner.translate(textLeft, item.top)
-                            item.text.paint(inner)
-                        } finally {
-                            inner.dispose()
-                        }
-                    }
-                } else {
-                    block.emptyText?.let { empty ->
-                        val inner = g2.create() as Graphics2D
-                        try {
-                            inner.translate(pad, block.textTop)
-                            empty.paint(inner)
-                        } finally {
-                            inner.dispose()
-                        }
-                    }
+                val blockAlpha = alpha(blockKey)
+                if (blockAlpha <= 0.0) continue
+                val layer = g2.create() as Graphics2D
+                try {
+                    if (blockAlpha < 1.0) layer.composite = AlphaComposite.SrcOver.derive(blockAlpha.toFloat())
+                    paintBlock(layer, block, separator, block.entry.unit.id == activeId)
+                } finally {
+                    layer.dispose()
                 }
             }
         } finally {
             g2.dispose()
+        }
+    }
+
+    private fun paintBlock(
+        g2: Graphics2D,
+        block: Block,
+        separator: Boolean,
+        active: Boolean,
+    ) {
+        val id = block.entry.unit.id
+        if (active) {
+            g2.color = blockColor()
+            g2.fillRect(0, block.top - gap / 2, width, block.bottom - block.top + gap)
+            g2.color = JBUI.CurrentTheme.Focus.focusColor()
+            g2.fillRect(0, block.top - gap / 2, JBUI.scale(3), block.bottom - block.top + gap)
+        }
+        if (separator) {
+            g2.color = JBColor.border()
+            g2.drawLine(pad, block.top - gap / 2, width - pad, block.top - gap / 2)
+        }
+        // A folding block shows only as much of itself as it still takes room for.
+        g2.clipRect(0, block.top, width, block.bottom - block.top)
+        val dim = dimViewed && viewed.viewed(block.entry, null) == true
+        val metrics = g2.getFontMetrics(titleFont)
+        g2.font = titleFont
+        g2.color = UIUtil.getContextHelpForeground()
+        val title = unitTitle(block.entry.unit)
+        val titleBaseline = block.top + (titleRowHeight - titleHeight) / 2 + metrics.ascent
+        withAlpha(g2, if (dim) DIM_ALPHA else 1.0) { it.drawString(clipText(title, metrics, itemTextWidth), textLeft, titleBaseline) }
+        if (block.items.isNotEmpty()) {
+            for (item in block.items) {
+                val key = itemKey(id, item.segment)
+                if (shown(key) <= 0.0) continue
+                val itemDim = dimViewed && viewed.viewed(block.entry, item.segment) == true
+                val itemAlpha = alpha(key) * (if (itemDim) DIM_ALPHA else 1.0)
+                if (itemAlpha <= 0.0) continue
+                withAlpha(g2, itemAlpha) { inner ->
+                    inner.clipRect(0, item.top, width, item.bottom - item.top)
+                    inner.translate(textLeft, item.top)
+                    item.text.paint(inner)
+                }
+            }
+        } else {
+            block.emptyText?.let { empty ->
+                withAlpha(g2, 1.0) { inner ->
+                    inner.translate(pad, block.textTop)
+                    empty.paint(inner)
+                }
+            }
+        }
+    }
+
+    private inline fun withAlpha(
+        g: Graphics2D,
+        alpha: Double,
+        paint: (Graphics2D) -> Unit,
+    ) {
+        val inner = g.create() as Graphics2D
+        try {
+            if (alpha < 1.0) {
+                val base = (inner.composite as? AlphaComposite)?.alpha ?: 1f
+                inner.composite = AlphaComposite.SrcOver.derive((base * alpha).toFloat())
+            }
+            paint(inner)
+        } finally {
+            inner.dispose()
         }
     }
 
@@ -303,17 +484,18 @@ internal class AtomWallBody(
         return Color(base.red, base.green, base.blue, BLOCK_ALPHA)
     }
 
-    /** Test hook: each block's unit id and text, or the whole-file summary when active. */
+    /** Test hook: each shown block's unit id and its shown sentences, or the whole-file summary when active. */
     internal fun describe(): List<String> =
         fileSummaryText?.let { listOf("summary: ${it.text}") }
-            ?: blocks.map { block ->
+            ?: shownBlocks.map { block ->
+                val id = block.entry.unit.id
                 val body =
                     if (block.items.isNotEmpty()) {
-                        block.items.joinToString("\n") { it.text.text }
+                        block.items.filter { shown(itemKey(id, it.segment)) > 0.0 }.joinToString("\n") { it.text.text }
                     } else {
                         block.emptyText?.text.orEmpty()
                     }
-                "${block.entry.unit.id}: $body"
+                "$id: $body"
             }
 
     internal companion object {
@@ -325,5 +507,27 @@ internal class AtomWallBody(
         private const val BLOCK_BOTTOM_PADDING = 4
         const val BLOCK_ALPHA = 70
         const val SUMMARY_FONT_SCALE = 1.2f
+
+        /** How opaque a viewed row is while it waits to leave. */
+        const val DIM_ALPHA = 0.45
+
+        /** The transition key of a unit's whole block in [path]'s wall. */
+        fun blockKey(
+            path: String,
+            unitId: String,
+        ) = "$path#b:$unitId"
+
+        /** The transition key of one summary sentence in [path]'s wall. */
+        fun itemKey(
+            path: String,
+            unitId: String,
+            segment: Int,
+        ) = "$path#i:$unitId.$segment"
+
+        /** An anchor below the last block, kept at its distance from the body's bottom. */
+        private const val END = "end"
+
+        /** The transition key of [path]'s whole section. */
+        fun fileKey(path: String) = "$path#file"
     }
 }

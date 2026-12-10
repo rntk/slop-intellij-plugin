@@ -8,6 +8,9 @@ internal class AtomsReadingState {
     /** Files the document builds, a page at a time. */
     var documentFiles = DOCUMENT_PAGE_FILES
     var showOnlyUnviewed = false
+
+    /** Set as the filter turns off while the page animates, so the next page unfolds what the filter hid. */
+    var revealViewed = false
     val viewed = AtomViewedState()
 
     /** The selected rail card's key. */

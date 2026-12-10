@@ -251,7 +251,7 @@ class AtomsPanelTest {
             assertEquals(listOf(1), card.panel!!.wall(fileA.path)!!.blocks.first().items.map { it.segment })
 
             toggle(parse)
-            assertEquals(listOf(close.id), card.panel!!.wall(fileA.path)!!.blocks.map { it.entry.unit.id })
+            assertEquals(listOf(close.id), card.panel!!.wall(fileA.path)!!.shownBlocks.map { it.entry.unit.id })
             assertTrue(updates.isEmpty())
             toggle(close)
             assertEquals(listOf(true), updates)
@@ -1102,6 +1102,144 @@ class AtomsPanelTest {
             assertNotNull(card.panel!!.wall(fileB.path))
         } finally {
             card.dispose()
+        }
+    }
+
+    private fun foldingPanel(
+        view: AtomsReadingState,
+        now: () -> Long,
+        refresh: () -> Unit = {},
+        height: Int = 1400,
+        cameraY: Double = 0.0,
+    ): AtomsPanel =
+        AtomsPanel(
+            AtomsContent(files, summaries(), ReviewTopics(files, mapOf(fileA.path to "Core > Parsing", fileB.path to "Core > Output"))),
+            view,
+            AtomsPanelActions(refresh = refresh),
+            memory = CameraMemory().apply { camera = DocumentCamera(1.0, 0.0, cameraY) },
+        ).apply {
+            animated = true
+            clock = now
+            setSize(2600, height)
+            paintOnce(this)
+        }
+
+    @Test
+    fun `a viewed sentence waits, then folds in place while the reader's place stays put`() {
+        var now = 1_000L
+        var refreshes = 0
+        val view = AtomsReadingState().apply { showOnlyUnviewed = true }
+        val probe = foldingPanel(view, { now })
+        val closeTop = probe.sectionBodyTop(index(probe, fileA.path))!! + probe.wall(fileA.path)!!.blockTop(close.id)!!
+        probe.dispose()
+
+        val panel = foldingPanel(view, { now }, refresh = { refreshes++ }, height = 40, cameraY = closeTop - 6.0)
+        try {
+            assertEquals(closeTop - 6.0, panel.camera.y, 0.5)
+            val wall = panel.wall(fileA.path)!!
+            val sentenceBox = wall.marks.getComponent(1) as JCheckBox
+            sentenceBox.doClick()
+
+            // The mark lands at once; the row keeps its place while the reader may take it back.
+            assertTrue(sentenceBox.isSelected)
+            now += 300
+            panel.stepTransitionsNow()
+            assertTrue(wall.describe().first().contains("Replaces b with c and d."))
+            assertTrue(sentenceBox.isVisible)
+
+            now += AtomRowTransitions.HOLD_MS
+            panel.stepTransitionsNow()
+            now += AtomRowTransitions.COLLAPSE_MS / 2
+            panel.stepTransitionsNow()
+            assertFalse("a folding row takes no clicks", sentenceBox.isVisible)
+            now += AtomRowTransitions.COLLAPSE_MS
+            panel.stepTransitionsNow()
+
+            assertEquals(listOf("${parse.id}: This keeps parsing lenient.", "${close.id}: Renames y to z."), wall.describe())
+            val closeNow = panel.sectionBodyTop(index(panel, fileA.path))!! + wall.blockTop(close.id)!!
+            assertTrue("the block below moved up in the document", closeNow < closeTop)
+            assertEquals("but stays where the reader saw it", 6.0, closeNow - panel.camera.y, 1.0)
+            assertEquals("no rebuild while every file stays", 0, refreshes)
+        } finally {
+            panel.dispose()
+        }
+    }
+
+    @Test
+    fun `taking a mark back before the wait ends keeps the row`() {
+        var now = 1_000L
+        val panel = foldingPanel(AtomsReadingState().apply { showOnlyUnviewed = true }, { now })
+        try {
+            val wall = panel.wall(fileA.path)!!
+            val sentenceBox = wall.marks.getComponent(1) as JCheckBox
+            sentenceBox.doClick()
+            now += 300
+            panel.stepTransitionsNow()
+            sentenceBox.doClick()
+            now += 5_000
+            panel.stepTransitionsNow()
+            assertTrue(wall.describe().first().contains("Replaces b with c and d."))
+        } finally {
+            panel.dispose()
+        }
+    }
+
+    @Test
+    fun `a file that is all viewed folds away whole, then the page is rebuilt`() {
+        var now = 1_000L
+        var refreshes = 0
+        val panel = foldingPanel(AtomsReadingState().apply { showOnlyUnviewed = true }, { now }, refresh = { refreshes++ })
+        try {
+            val index = index(panel, fileB.path)
+            val full = panel.sectionBounds(index)!!.height
+            panel.fileMark(fileB.path)!!.doClick()
+            panel.stepTransitionsNow()
+            assertEquals(full, panel.sectionBounds(index)!!.height)
+            now += AtomRowTransitions.HOLD_MS
+            panel.stepTransitionsNow()
+            now += AtomRowTransitions.COLLAPSE_MS / 2
+            panel.stepTransitionsNow()
+            assertTrue(panel.sectionBounds(index)!!.height in 1 until full)
+            assertEquals(0, refreshes)
+            now += AtomRowTransitions.COLLAPSE_MS
+            panel.stepTransitionsNow()
+            assertEquals(0, panel.sectionBounds(index)!!.height)
+            assertEquals(1, refreshes)
+        } finally {
+            panel.dispose()
+        }
+    }
+
+    @Test
+    fun `turning the filter on folds viewed rows first, and turning it off unfolds them`() {
+        var now = 1_000L
+        var refreshes = 0
+        val view = AtomsReadingState()
+        val panel = foldingPanel(view, { now }, refresh = { refreshes++ })
+        try {
+            (panel.wall(fileA.path)!!.marks.getComponent(1) as JCheckBox).doClick()
+            view.showOnlyUnviewed = true
+            assertTrue(panel.hideViewed())
+            now += AtomRowTransitions.COLLAPSE_MS
+            panel.stepTransitionsNow()
+            assertFalse(panel.wall(fileA.path)!!.describe().first().contains("Replaces b with c and d."))
+            assertEquals(1, refreshes)
+        } finally {
+            panel.dispose()
+        }
+
+        view.showOnlyUnviewed = false
+        view.revealViewed = true
+        val revealed = foldingPanel(view, { now })
+        try {
+            assertFalse(view.revealViewed)
+            assertFalse(revealed.wall(fileA.path)!!.describe().first().contains("Replaces b with c and d."))
+            revealed.stepTransitionsNow()
+            now += AtomRowTransitions.EXPAND_MS
+            revealed.stepTransitionsNow()
+            assertTrue(revealed.wall(fileA.path)!!.describe().first().contains("Replaces b with c and d."))
+        } finally {
+            revealed.dispose()
         }
     }
 

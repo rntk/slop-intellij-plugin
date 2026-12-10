@@ -27,6 +27,9 @@ internal abstract class AtomMarkCheckBox : JCheckBox() {
     protected abstract val paintScale: Double
     protected abstract val paintOffsetY: Double
 
+    /** How opaque the box is painted, as while its row folds away. */
+    protected open val paintAlpha: Double get() = 1.0
+
     protected abstract fun readViewedState(): Boolean?
 
     protected open fun onKeyboardFocus() {}
@@ -78,6 +81,8 @@ internal abstract class AtomMarkCheckBox : JCheckBox() {
     override fun paintComponent(g: Graphics) {
         val icon = g.create() as Graphics2D
         try {
+            val alpha = paintAlpha.coerceIn(0.0, 1.0)
+            if (alpha < 1.0) icon.composite = java.awt.AlphaComposite.SrcOver.derive(alpha.toFloat())
             icon.scale(paintScale, paintScale)
             icon.translate(0.0, paintOffsetY)
             markStamp.state =
@@ -106,9 +111,12 @@ internal class AtomWallMarks(
         isOpaque = false
         size = preferredSize
     }
-    private val blocks = mutableMapOf<String, List<Mark>>()
+    private val blocks = LinkedHashMap<String, List<Mark>>()
     private var zoom = 0.0
     private var topClip = 0
+
+    /** Where each row's checkbox goes and whether it takes input; set by the body that owns this gutter. */
+    private var body: AtomWallBody? = null
     var onToggle: (AtomRef) -> Unit = {}
     var onHover: (AtomRef?) -> Unit = {}
     var onFocus: (Rectangle) -> Unit = {}
@@ -120,19 +128,20 @@ internal class AtomWallMarks(
         isFocusable = false
     }
 
-    fun addBlock(block: AtomWallBody.Block, titleRowHeight: Int) {
+    fun addBlock(block: AtomWallBody.Block, titleRowHeight: Int, body: AtomWallBody) {
+        this.body = body
         val label = unitTitle(block.entry.unit)
         blocks[block.entry.unit.id] =
             buildList {
-                add(mark(AtomRef(block.entry, null), block.top, block.textTop, titleRowHeight, label))
+                add(mark(AtomRef(block.entry, null), titleRowHeight, label))
                 for (item in block.items) {
-                    add(mark(AtomRef(block.entry, item.segment), item.top, item.bottom, stamp.height, item.text.text))
+                    add(mark(AtomRef(block.entry, item.segment), stamp.height, item.text.text))
                 }
             }
     }
 
-    private fun mark(hit: AtomRef, top: Int, bottom: Int, iconRowHeight: Int, label: String): Mark =
-        Mark(hit, top, bottom, (iconRowHeight - stamp.height) / 2, label).also {
+    private fun mark(hit: AtomRef, iconRowHeight: Int, label: String): Mark =
+        Mark(hit, (iconRowHeight - stamp.height) / 2, label).also {
             it.sync()
             add(it)
         }
@@ -147,6 +156,17 @@ internal class AtomWallMarks(
         blocks.values.forEach { block -> block.forEach { it.sync() } }
     }
 
+    /** Every checkbox follows its row on the next [place], as after rows folded or unfolded. */
+    fun rowsMoved() {
+        zoom = 0.0
+    }
+
+    /** The row of checkbox [mark], if it is one of this gutter's. */
+    fun hitOf(mark: java.awt.Component): AtomRef? = (mark as? Mark)?.takeIf { it.parent === this }?.hit
+
+    /** The checkboxes in reading order that can take focus now. */
+    fun focusable(): List<JCheckBox> = blocks.values.flatten().filter { it.isVisible }
+
     fun place(bounds: Rectangle, zoom: Double, topClip: Int) {
         this.topClip = topClip.coerceIn(0, bounds.height)
         setBounds(bounds)
@@ -154,8 +174,10 @@ internal class AtomWallMarks(
             this.zoom = zoom
             for (block in blocks.values) {
                 for (mark in block) {
-                    val y = (mark.top * zoom).roundToInt()
-                    mark.setBounds(0, y, bounds.width, ((mark.bottom * zoom).roundToInt() - y).coerceAtLeast(1))
+                    val span = mark.span()
+                    val y = (span.first * zoom).roundToInt()
+                    mark.setBounds(0, y, bounds.width, (((span.last + 1) * zoom).roundToInt() - y).coerceAtLeast(1))
+                    mark.isVisible = !span.isEmpty() && body?.takesInput(mark.hit) != false
                 }
             }
         }
@@ -175,14 +197,15 @@ internal class AtomWallMarks(
 
     private inner class Mark(
         val hit: AtomRef,
-        val top: Int,
-        val bottom: Int,
         private val iconOffset: Int,
         label: String,
     ) : AtomMarkCheckBox() {
         override val markStamp: ThreeStateCheckBox get() = stamp
         override val paintScale: Double get() = zoom
         override val paintOffsetY: Double get() = iconOffset.toDouble()
+        override val paintAlpha: Double get() = body?.rowAlpha(hit) ?: 1.0
+
+        fun span(): IntRange = body?.rowSpan(hit) ?: IntRange.EMPTY
 
         init {
             getAccessibleContext().accessibleName = InsightBundle.message("atoms.viewed.accessible", label, path)
@@ -198,7 +221,10 @@ internal class AtomWallMarks(
 
         override fun readViewedState(): Boolean? = viewed.viewed(hit.entry, hit.segment)
 
-        override fun onKeyboardFocus() = onFocus(Rectangle(0, top, gutterWidth, bottom - top))
+        override fun onKeyboardFocus() {
+            val span = span()
+            if (!span.isEmpty()) onFocus(Rectangle(0, span.first, gutterWidth, span.last + 1 - span.first))
+        }
     }
 }
 

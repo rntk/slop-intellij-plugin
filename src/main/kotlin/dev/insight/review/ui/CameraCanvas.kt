@@ -311,7 +311,18 @@ internal abstract class CameraCanvas(
 
     protected fun notifyChanged() = listeners.forEach { it() }
 
-    private fun isAnimated() = animated ?: isShowing
+    /** Whether moves and layout changes animate now: while showing, unless a test turned animation off. */
+    protected fun isAnimated() = animated ?: isShowing
+
+    /**
+     * Moves the camera by [dy] document pixels at once, as when content above the view changed height, so what the reader
+     * sees stays put. A flight under way keeps its destination.
+     */
+    protected fun shiftCamera(dy: Double) {
+        if (dy == 0.0 || flight != null) return
+        camera = camera.copy(y = camera.y + dy)
+        memory.camera = camera
+    }
 
     /** Flies to [target] (clamped), or jumps there when not animating. */
     protected fun flyTo(target: DocumentCamera) {

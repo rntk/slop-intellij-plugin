@@ -80,7 +80,13 @@ internal class AtomsHeader(
                 font = smallFont
                 addActionListener {
                     view.showOnlyUnviewed = isSelected
-                    refresh()
+                    if (isSelected) {
+                        // Viewed rows fold away in place first; the page is rebuilt without them once they are gone.
+                        if (!document.hideViewed()) refresh()
+                    } else {
+                        view.revealViewed = document.animatesNow()
+                        refresh()
+                    }
                 }
             }
         chatToggle =

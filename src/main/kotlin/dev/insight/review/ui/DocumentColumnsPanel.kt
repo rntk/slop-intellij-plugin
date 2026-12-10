@@ -160,8 +160,7 @@ internal abstract class DocumentColumnsPanel(
         val key: String,
         val scale: Double,
         val component: JComponent,
-        val top: Int,
-        val bottom: Int,
+        val target: EntryTarget,
     )
 
     private data class Hover(
@@ -193,6 +192,12 @@ internal abstract class DocumentColumnsPanel(
     private var summaries: Map<String, String?> = emptyMap()
     private var missingSummary = ""
     private var more: DocumentLink? = null
+
+    /** Builds the "show next" link at a top, when not every file is built. */
+    private var moreLink: ((Int, FontMetrics) -> DocumentLink)? = null
+
+    /** Extra height per section so rail card titles fit when zoomed out; see [titleStretch]. */
+    private var stretch: List<Int> = emptyList()
     private var emptyMessage: String? = null
 
     private val noHover = Hover()
@@ -670,39 +675,25 @@ internal abstract class DocumentColumnsPanel(
         docWidth = maxOf(docMinWidth, (bodies.maxOfOrNull { it.preferredSize.width } ?: 0) + 2).coerceAtMost(scaled(MAX_DOC_WIDTH))
         docLeft = pad + summaryWidth + gap
         railLeft = docLeft + docWidth + gap
-        val smallMetrics = getFontMetrics(smallFont)
-        val stretch = if (overviewTitles) titleStretch(bodies) else emptyList()
-        var y = pad
-        sections =
-            shown.mapIndexed { index, file ->
-                val body = bodies[index]
-                body.setSize(docWidth - 2, body.preferredSize.height)
-                (body as? SourceTextView)?.onChange = ::repaint
-                val bodyTop = y + 1 + headerHeight
-                val hidden = (body as? PatchView)?.hiddenLines ?: 0
-                val footer =
-                    if (hidden > 0) {
-                        documentLink("… $hidden more lines", "View full diff", null, bodyTop + body.height, smallMetrics) { openFile(file) }
-                    } else {
-                        null
-                    }
-                val height = sectionHeight(body, footer != null) + stretch.getOrElse(index) { 0 }
-                Section(index, file, body, Rectangle(docLeft, y, docWidth, height), bodyTop, footer).also { y += height + sectionGap }
-            }
-        more =
+        stretch = if (overviewTitles) titleStretch(bodies) else emptyList()
+        bodies.forEach { (it as? SourceTextView)?.onChange = ::repaint }
+        moreLink =
             if (showMore != null && built < files.size) {
                 val next = minOf(DOCUMENT_PAGE_FILES, files.size - built)
-                documentLink(
-                    "$built of ${countLabel(files.size)} shown",
-                    "Show next ${countLabel(next)}",
-                    "Large documents build ${countLabel(DOCUMENT_PAGE_FILES)} at a time",
-                    y,
-                    smallMetrics,
-                ) { showMore(built + next) }.also { y += footerHeight + sectionGap }
+                val link: (Int, FontMetrics) -> DocumentLink = { top, metrics ->
+                    documentLink(
+                        "$built of ${countLabel(files.size)} shown",
+                        "Show next ${countLabel(next)}",
+                        "Large documents build ${countLabel(DOCUMENT_PAGE_FILES)} at a time",
+                        top,
+                        metrics,
+                    ) { showMore(built + next) }
+                }
+                link
             } else {
                 null
             }
-        documentSize = Dimension(railLeft + railWidth + pad, y - sectionGap + pad)
+        placeSections(shown, bodies, railWidth)
         val uniform = CameraColumns.UNIFORM
         columns =
             CameraColumns(
@@ -716,6 +707,64 @@ internal abstract class DocumentColumnsPanel(
             )
         contentChanged()
         applyActive()
+    }
+
+    /**
+     * Places [files]' sections down the document from their [bodies]' current heights, each taking [sectionShown] of its
+     * room, and the "show next" link below them. A section shown 0 takes no room, so the layout equals one without it.
+     */
+    private fun placeSections(
+        files: List<ReviewSource>,
+        bodies: List<JComponent>,
+        railWidth: Int,
+    ) {
+        val smallMetrics = getFontMetrics(smallFont)
+        var y = pad.toDouble()
+        var maxShown = 0.0
+        sections =
+            files.mapIndexed { index, file ->
+                val body = bodies[index]
+                body.setSize(docWidth - 2, body.preferredSize.height)
+                val top = y.roundToInt()
+                val bodyTop = top + 1 + headerHeight
+                val hidden = (body as? PatchView)?.hiddenLines ?: 0
+                val footer =
+                    if (hidden > 0) {
+                        documentLink("… $hidden more lines", "View full diff", null, bodyTop + body.height, smallMetrics) { openFile(file) }
+                    } else {
+                        null
+                    }
+                val full = sectionHeight(body, footer != null) + stretch.getOrElse(index) { 0 }
+                val shown = sectionShown(index, file).coerceIn(0.0, 1.0)
+                y += (full + sectionGap) * shown
+                maxShown = maxOf(maxShown, shown)
+                Section(index, file, body, Rectangle(docLeft, top, docWidth, (full * shown).roundToInt()), bodyTop, footer)
+            }
+        var end = y.roundToInt()
+        more = moreLink?.invoke(end, smallMetrics)?.also { end += footerHeight + sectionGap }
+        val trailingGap = if (more != null) sectionGap.toDouble() else sectionGap * maxShown
+        documentSize = Dimension(railLeft + railWidth + pad, (end - trailingGap).roundToInt() + pad)
+    }
+
+    /** How much of section [index] ([file]) is laid out, from 0 (folded away) to 1; see [relayoutSections]. */
+    protected open fun sectionShown(
+        index: Int,
+        file: ReviewSource,
+    ): Double = 1.0
+
+    /** How opaque section [index] is painted, as while it folds away. */
+    protected open fun sectionAlpha(index: Int): Double = 1.0
+
+    /**
+     * Lays the sections out again from their bodies' current heights and [sectionShown], keeping the bodies, the camera and
+     * what is shown, as after rows of a body folded away or back.
+     */
+    protected fun relayoutSections() {
+        if (sections.isEmpty()) return
+        val railWidth = if (depth <= 0) 0 else depth * cardWidth + (depth - 1) * railGap
+        placeSections(sections.map { it.file }, sections.map { it.body }, railWidth)
+        contentChanged()
+        placeNote()
     }
 
     private fun sectionHeight(
@@ -1251,14 +1300,15 @@ internal abstract class DocumentColumnsPanel(
             }
         val shown = note?.takeIf { it.key == key && it.scale == scale } ?: buildNote(target, key, scale)
         val component = shown.component
+        val (spanTop, spanBottom) = noteSpan(shown.target)
         val left = screenX(pad.toDouble())
         val width = (screenX((pad + summaryWidth).toDouble()) - left).roundToInt().coerceAtLeast(1)
         val anchor =
             NoteAnchor(
                 left.roundToInt(),
                 width,
-                screenY(shown.top.toDouble()),
-                screenY(shown.bottom.toDouble()),
+                screenY(spanTop.toDouble()),
+                screenY(spanBottom.toDouble()),
                 part = target is EntryTarget.OfPart,
             )
         component.bounds = noteBounds(component, anchor)
@@ -1315,23 +1365,30 @@ internal abstract class DocumentColumnsPanel(
             }
         component.name = key
         component.isOpaque = true
-        val (identity, range) =
-            when (target) {
-                is EntryTarget.OfItem -> target.item.key to (target.item.first..shownLast(target.item))
-                is EntryTarget.OfFile -> "file:${target.file.path}" to sections.indexOfFirst { it.file === target.file }.let { it..it }
-                is EntryTarget.OfPart ->
-                    "file:${target.part.file.path}" to
-                        sections.indexOfFirst { it.file.path == target.part.file.path }.coerceAtLeast(0).let { it..it }
-            }
-        markResult(component, identity)
+        markResult(component, noteIdentity(target).first)
         installEntryMenu(component, target)
         installNoteHover(component)
-        val section = sections[range.first]
-        val top = (target as? EntryTarget.OfPart)?.let { partTop(it.part) }?.let { section.bodyTop + it } ?: section.bounds.y
-        val note = Note(key, scale, component, top, sections[range.last].bounds.let { it.y + it.height })
+        val note = Note(key, scale, component, target)
         this.note = note
         add(component)
         return note
+    }
+
+    private fun noteIdentity(target: EntryTarget): Pair<String, IntRange> =
+        when (target) {
+            is EntryTarget.OfItem -> target.item.key to (target.item.first..shownLast(target.item))
+            is EntryTarget.OfFile -> "file:${target.file.path}" to sections.indexOfFirst { it.file === target.file }.let { it..it }
+            is EntryTarget.OfPart ->
+                "file:${target.part.file.path}" to
+                    sections.indexOfFirst { it.file.path == target.part.file.path }.coerceAtLeast(0).let { it..it }
+        }
+
+    /** What [target]'s note stands beside, in document pixels, as the sections are laid out now. */
+    private fun noteSpan(target: EntryTarget): Pair<Int, Int> {
+        val range = noteIdentity(target).second
+        val section = sections.getOrNull(range.first) ?: return 0 to 0
+        val top = (target as? EntryTarget.OfPart)?.let { partTop(it.part) }?.let { section.bodyTop + it } ?: section.bounds.y
+        return top to (sections.getOrNull(range.last) ?: section).bounds.let { it.y + it.height }
     }
 
     private fun removeNote() {
@@ -1363,14 +1420,19 @@ internal abstract class DocumentColumnsPanel(
         val simplified = (sections.firstOrNull()?.body?.let(::rowHeight) ?: 0) * zoom < JBUI.scale(MIN_READABLE_ROW)
         for (section in sections) {
             val bounds = section.bounds
-            if (bounds.y > visible.maxY || bounds.y + bounds.height < visible.y) continue
+            if (bounds.height <= 0 || bounds.y > visible.maxY || bounds.y + bounds.height < visible.y) continue
+            val alpha = sectionAlpha(section.index).coerceIn(0.0, 1.0)
+            if (alpha <= 0.0) continue
+            val g = g.create() as Graphics2D
+            if (alpha < 1.0) g.composite = java.awt.AlphaComposite.SrcOver.derive(alpha.toFloat())
             g.color = UIUtil.getListBackground()
             g.fill(bounds)
             val body = section.body
             val code = g.create() as Graphics2D
             try {
                 code.translate(bounds.x + SECTION_BORDER, section.bodyTop)
-                code.clip(Rectangle(0, 0, body.width, body.height))
+                // A folding section shows only as much of its body as it still takes room for.
+                code.clip(Rectangle(0, 0, body.width, minOf(body.height, bounds.y + bounds.height - section.bodyTop).coerceAtLeast(0)))
                 when (body) {
                     is SourceTextView -> {
                         body.simplified = simplified
@@ -1385,7 +1447,7 @@ internal abstract class DocumentColumnsPanel(
             } finally {
                 code.dispose()
             }
-            section.footer?.let { paintLink(g, it) }
+            section.footer?.takeIf { it.bounds.y + it.bounds.height <= bounds.y + bounds.height }?.let { paintLink(g, it) }
             val active = section.index in (activeRange ?: IntRange.EMPTY)
             val stroke = (if (active) 2.0 else 1.0) / zoom
             g.color = if (active) JBUI.CurrentTheme.Focus.focusColor() else JBColor.border()
@@ -1398,6 +1460,7 @@ internal abstract class DocumentColumnsPanel(
                     bounds.height - stroke,
                 ),
             )
+            g.dispose()
         }
         more?.let { paintLink(g, it) }
     }
@@ -1434,10 +1497,24 @@ internal abstract class DocumentColumnsPanel(
         val zoom = camera.zoom
         for (item in items) {
             val bounds = cardOnScreen(item)
-            if (bounds.y > height || bounds.maxY < 0 || bounds.x > width || bounds.maxX < 0) continue
+            if (bounds.height < 1.0 || bounds.y > height || bounds.maxY < 0 || bounds.x > width || bounds.maxX < 0) continue
             paintCard(g, item, bounds, zoom)
         }
-        for (section in sections) paintHeader(g, section, zoom)
+        for (section in sections) {
+            val alpha = sectionAlpha(section.index).coerceIn(0.0, 1.0)
+            if (alpha <= 0.0) continue
+            if (alpha >= 1.0) {
+                paintHeader(g, section, zoom)
+                continue
+            }
+            val layer = g.create() as Graphics2D
+            try {
+                layer.composite = java.awt.AlphaComposite.SrcOver.derive(alpha.toFloat())
+                paintHeader(layer, section, zoom)
+            } finally {
+                layer.dispose()
+            }
+        }
     }
 
     /** A line of a rail card: text in a font and color, with an icon before it, or a row of links. */

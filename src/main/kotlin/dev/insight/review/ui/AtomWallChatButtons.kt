@@ -25,12 +25,12 @@ internal class AtomWallChatButtons(
     private val key: (AtomRef) -> String,
     private val open: (AtomRef) -> Unit,
 ) : JPanel(null) {
-    private class Row(
+    private inner class Row(
         val hit: AtomRef,
-        val top: Int,
-        val bottom: Int,
         val button: AtomChatButton,
-    )
+    ) {
+        val span: IntRange get() = body.rowSpan(hit)
+    }
 
     private val rows = mutableListOf<Row>()
     private var zoom = 0.0
@@ -45,17 +45,15 @@ internal class AtomWallChatButtons(
         for (block in body.blocks) {
             val title = unitTitle(block.entry.unit)
             val noun = atomKindLabel(block.entry.unit.kind).lowercase()
-            addRow(AtomRef(block.entry, null), block.top, block.textTop, InsightBundle.message("atoms.chat.about.block", noun, title))
+            addRow(AtomRef(block.entry, null), InsightBundle.message("atoms.chat.about.block", noun, title))
             for (item in block.items) {
-                addRow(AtomRef(block.entry, item.segment), item.top, item.bottom, InsightBundle.message("atoms.chat.about.named.sentence", title))
+                addRow(AtomRef(block.entry, item.segment), InsightBundle.message("atoms.chat.about.named.sentence", title))
             }
         }
     }
 
     private fun addRow(
         hit: AtomRef,
-        top: Int,
-        bottom: Int,
         what: String,
     ) {
         val rowKey = key(hit)
@@ -72,8 +70,9 @@ internal class AtomWallChatButtons(
                 addFocusListener(
                     object : FocusAdapter() {
                         override fun focusGained(e: FocusEvent) {
-                            if (e.cause != FocusEvent.Cause.MOUSE_EVENT) {
-                                onFocus(Rectangle(0, top, stripWidth(), minOf(bottom - top, body.firstLineHeight(hit))))
+                            val span = body.rowSpan(hit)
+                            if (e.cause != FocusEvent.Cause.MOUSE_EVENT && !span.isEmpty()) {
+                                onFocus(Rectangle(0, span.first, stripWidth(), minOf(span.last + 1 - span.first, body.firstLineHeight(hit))))
                             }
                             repaint()
                         }
@@ -82,13 +81,13 @@ internal class AtomWallChatButtons(
                     },
                 )
             }
-        rows += Row(hit, top, bottom, button)
+        rows += Row(hit, button)
         add(button)
     }
 
     /** The row under body pixel [y], which reveals its button; null hides every button without a chat. */
     fun hover(y: Int?) {
-        val hit = y?.let { at -> rows.lastOrNull { at >= it.top && at < it.bottom }?.hit }
+        val hit = y?.let { at -> rows.lastOrNull { at in it.span }?.hit }
         for (row in rows) row.button.revealed = hit != null && row.hit == hit || row.hit == active
     }
 
@@ -104,6 +103,11 @@ internal class AtomWallChatButtons(
      * Lays the strip over [bounds] (screen pixels) at [zoom]; rows above [topClip] are under the sticky file header. Buttons
      * smaller than legible at a far zoom are left out.
      */
+    /** Every button follows its row on the next [place], as after rows folded or unfolded. */
+    fun rowsMoved() {
+        zoom = 0.0
+    }
+
     fun place(
         bounds: Rectangle,
         zoom: Double,
@@ -117,8 +121,10 @@ internal class AtomWallChatButtons(
         val scale = zoom.coerceAtMost(MAX_SCALE)
         val size = (JBUI.scale(AtomChatButton.SIZE) * scale).roundToInt().coerceAtLeast(1)
         for (row in rows) {
-            val top = (row.top * zoom).roundToInt()
-            val rowHeight = ((row.bottom - row.top) * zoom).roundToInt()
+            val span = row.span
+            row.button.isVisible = !span.isEmpty() && body.takesInput(row.hit)
+            val top = (span.first * zoom).roundToInt()
+            val rowHeight = ((span.last + 1 - span.first) * zoom).roundToInt().coerceAtLeast(0)
             // Centred on the row's first line, as the viewed checkbox is.
             val lineHeight = minOf(rowHeight, (body.firstLineHeight(row.hit) * zoom).roundToInt().coerceAtLeast(size))
             row.button.scale = scale

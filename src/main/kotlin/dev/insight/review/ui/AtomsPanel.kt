@@ -73,16 +73,45 @@ internal class AtomsPanel(
     private class SectionOverlay(
         val file: ReviewSource,
         val body: AtomWallBody,
-        val markBounds: Rectangle,
         val fileMark: AtomFileMark,
-        val chat: ChatStrip?,
+        val chat: AtomWallChatButtons?,
     )
 
-    private class ChatStrip(
-        val buttons: AtomWallChatButtons,
-        val bounds: Rectangle,
-        val bodyBounds: Rectangle,
-    )
+    /** Where section [index]'s body shows now, in document pixels: cut short while the section folds away. */
+    private fun bodyBounds(index: Int): Rectangle {
+        val bounds = checkNotNull(sectionBounds(index))
+        val bodyTop = checkNotNull(sectionBodyTop(index))
+        val body = overlays.getOrNull(index)?.body ?: sectionView(index) as AtomWallBody
+        val shown = minOf(body.height, bounds.y + bounds.height - bodyTop).coerceAtLeast(0)
+        return Rectangle(bounds.x + SECTION_BORDER, bodyTop, body.width, shown)
+    }
+
+    private fun markBounds(index: Int): Rectangle {
+        val body = bodyBounds(index)
+        return Rectangle(body.x + scaled(AtomWallBody.PAD), body.y, overlays[index].body.marks.gutterWidth, body.height)
+    }
+
+    private fun chatBounds(index: Int): Rectangle {
+        val body = bodyBounds(index)
+        val stripWidth = AtomWallChatButtons.stripWidth()
+        return Rectangle(body.x + body.width - scaled(AtomWallBody.PAD) - stripWidth, body.y, stripWidth, body.height)
+    }
+
+    /** The time transitions run on; tests step it by hand. */
+    internal var clock: () -> Long = System::currentTimeMillis
+
+    /** How rows, blocks and whole files fold away and back on this page. */
+    private val transitions = AtomRowTransitions()
+    private val transitionTimer = javax.swing.Timer(FRAME_MS) { stepTransitions() }.apply { isCoalesce = true }
+
+    /** Set once the rail no longer matches the page, as when a whole file folded away; rebuilds once rows settle. */
+    private var rebuildWhenSettled = false
+
+    /** Rows that start gone and unfold from the first frame on, as after the filter turned off. */
+    private var revealOnFirstFrame: List<String> = emptyList()
+
+    /** The part whose note is shown, to keep its block's height current while rows move. */
+    private var shownAtomPart: DocumentPart? = null
 
     private var overlays: List<SectionOverlay> = emptyList()
 
@@ -121,6 +150,10 @@ internal class AtomsPanel(
         view.documentFiles = documentPage(view.documentFiles, null)
         val emptyMessage =
             if (card.files.isNotEmpty() && outline.files.isEmpty()) InsightBundle.message("atoms.no.unviewed") else vocabulary.noFiles
+        // Turning the filter off unfolds what it hid: those rows start gone and unfold once the page is built.
+        val revealed = if (view.revealViewed && !view.showOnlyUnviewed) hiddenByFilter() else emptyList()
+        view.revealViewed = false
+        revealed.forEach(transitions::startGone)
         layoutDocumentWithEmpty(outline.files, emptyMap(), items, rail.depth, loaded = view.documentFiles, emptyMessage = emptyMessage) { next ->
             view.documentFiles = next
             actions.refresh()
@@ -129,7 +162,7 @@ internal class AtomsPanel(
         // Keep gutters first in the component order for accessibility.
         overlays.forEach { add(it.body.marks) }
         overlays.forEach { add(it.fileMark) }
-        overlays.forEach { it.chat?.let { chat -> add(chat.buttons) } }
+        overlays.forEach { it.chat?.let(::add) }
         chatSubscription = chatPort?.chats?.subscribe { chatsChanged() }
         onCameraChange(::placeMarks)
         addComponentListener(
@@ -144,6 +177,11 @@ internal class AtomsPanel(
         }
         view.pinned?.let(::findPart)?.let(::pinPart)
             ?: view.pinnedFile?.let { path -> outline.files.indexOfFirst { it.path == path }.takeIf { it >= 0 } }?.let(::pinFile)
+        if (revealed.isNotEmpty()) {
+            // Unfolding starts with the first frame, so a slow first build does not eat into it.
+            revealOnFirstFrame = revealed
+            transitionTimer.start()
+        }
         if (outline.files.isNotEmpty()) {
             prewarmTask =
                 AppExecutorUtil.getAppExecutorService().submit {
@@ -155,18 +193,14 @@ internal class AtomsPanel(
     private fun createOverlay(index: Int): SectionOverlay {
         val file = outline.files[index]
         val body = sectionView(index) as AtomWallBody
-        val bounds = checkNotNull(sectionBounds(index))
-        val bodyTop = checkNotNull(sectionBodyTop(index))
-        val pad = scaled(AtomWallBody.PAD)
-        val x = bounds.x + SECTION_BORDER
         val marks = body.marks
-        val markBounds = Rectangle(x + pad, bodyTop, marks.gutterWidth, body.height)
         marks.onToggle = { hit -> toggleMark(file, body, hit) }
         marks.onHover = { hit ->
             if (hit != null) hoverPart(index, part(file, hit)) else clearOverlayHover()
         }
         marks.onFocus = { row ->
-            revealFocusedRow(index, Rectangle(markBounds.x, bodyTop + row.y, row.width, row.height))
+            val gutter = markBounds(index)
+            revealFocusedRow(index, Rectangle(gutter.x, gutter.y + row.y, row.width, row.height))
         }
         val entries = document?.file(file.path)?.entries.orEmpty()
         val fileMark =
@@ -175,33 +209,29 @@ internal class AtomsPanel(
                 onToggle = { toggleFileMark(index, file.path) }
                 onHover = { entered -> if (entered) hoverFileHeader(index) else clearOverlayHover() }
                 onFocus = {
-                    if (sectionHeaderArea(index) == null) focusOn(bounds, null)
+                    if (sectionHeaderArea(index) == null) sectionBounds(index)?.let { focusOn(it, null) }
                 }
             }
-        val chat = createChatStrip(index, file, body, Rectangle(x, bodyTop, body.width, body.height))
-        return SectionOverlay(file, body, markBounds, fileMark, chat)
+        val chat = createChatStrip(index, file, body)
+        return SectionOverlay(file, body, fileMark, chat)
     }
 
     private fun createChatStrip(
         index: Int,
         file: ReviewSource,
         body: AtomWallBody,
-        bounds: Rectangle,
-    ): ChatStrip? {
+    ): AtomWallChatButtons? {
         val port = chatPort ?: return null
         if (body.showingFileSummary || body.blocks.isEmpty()) return null
-        val stripWidth = AtomWallChatButtons.stripWidth()
-        val x = bounds.x + bounds.width - scaled(AtomWallBody.PAD) - stripWidth
-        val buttons =
-            AtomWallChatButtons(body, port, key = { hit -> chatFocus(hit).key }) { hit -> openPartChat(file, hit) }.apply {
-                onHover = { hit ->
-                    if (hit != null) hoverPart(index, part(file, hit)) else clearOverlayHover()
-                }
-                onFocus = { row ->
-                    revealFocusedRow(index, Rectangle(x, bounds.y + row.y, row.width, row.height))
-                }
+        return AtomWallChatButtons(body, port, key = { hit -> chatFocus(hit).key }) { hit -> openPartChat(file, hit) }.apply {
+            onHover = { hit ->
+                if (hit != null) hoverPart(index, part(file, hit)) else clearOverlayHover()
             }
-        return ChatStrip(buttons, Rectangle(x, bounds.y, stripWidth, bounds.height), bounds)
+            onFocus = { row ->
+                val strip = chatBounds(index)
+                revealFocusedRow(index, Rectangle(strip.x, strip.y + row.y, row.width, row.height))
+            }
+        }
     }
 
     private fun revealFocusedRow(index: Int, target: Rectangle) {
@@ -258,7 +288,7 @@ internal class AtomsPanel(
         (overlay(file.path)?.fileMark?.markWidth ?: 0).takeIf { it > 0 }?.let { (it + JBUI.scale(FILE_MARK_GAP)) * scale } ?: 0.0
 
     override fun keepHoverOnExit(): Boolean =
-        overlays.any { pointerOver(it.body.marks) || pointerOver(it.fileMark) || it.chat?.buttons?.let(::pointerOver) == true }
+        overlays.any { pointerOver(it.body.marks) || pointerOver(it.fileMark) || it.chat?.let(::pointerOver) == true }
 
     override fun hover(
         document: java.awt.geom.Point2D.Double?,
@@ -266,12 +296,12 @@ internal class AtomsPanel(
     ) {
         super.hover(document, screen)
         // Chat buttons follow the pointer at once; the source card waits for its hover delay.
-        for (overlay in overlays) {
+        for ((index, overlay) in overlays.withIndex()) {
             val chat = overlay.chat ?: continue
             val row = screen?.let { point ->
-                toScreen(chat.bodyBounds).takeIf { it.contains(point) }?.let { ((point.y - it.y) / camera.zoom).toInt() }
+                toScreen(bodyBounds(index)).takeIf { it.contains(point) }?.let { ((point.y - it.y) / camera.zoom).toInt() }
             }
-            chat.buttons.hover(row)
+            chat.hover(row)
         }
     }
 
@@ -326,7 +356,7 @@ internal class AtomsPanel(
 
     /** Repaints every chat button and icon, as when a chat starts, answers or is shown. */
     fun chatsChanged() {
-        overlays.forEach { it.chat?.buttons?.repaint() }
+        overlays.forEach { it.chat?.repaint() }
         repaint()
     }
 
@@ -380,12 +410,12 @@ internal class AtomsPanel(
         placedWidth = width
         placedHeight = height
         overlays.forEachIndexed { index, overlay ->
-            val marks = screenBounds(overlay.markBounds)
+            val marks = screenBounds(markBounds(index))
             overlay.body.marks.place(marks, camera.zoom, headerClip(index, marks.y))
             overlay.fileMark.place(sectionHeaderArea(index), sectionHeaderHeight)
             overlay.chat?.let { chat ->
-                val bounds = screenBounds(chat.bounds)
-                chat.buttons.place(bounds, camera.zoom, headerClip(index, bounds.y))
+                val bounds = screenBounds(chatBounds(index))
+                chat.place(bounds, camera.zoom, headerClip(index, bounds.y))
             }
         }
     }
@@ -416,6 +446,7 @@ internal class AtomsPanel(
 
     override fun dispose() {
         disposed.set(true)
+        transitionTimer.stop()
         prewarmTask?.cancel(true)
         prewarmTask = null
         try {
@@ -452,8 +483,18 @@ internal class AtomsPanel(
             view.showOnlyUnviewed,
             fileSummary,
             chatGutter = if (chatPort != null) AtomWallChatButtons.gutterWidth() else 0,
-        )
+        ).also {
+            it.transitions = transitions
+            it.relayout()
+        }
     }
+
+    override fun sectionShown(
+        index: Int,
+        file: ReviewSource,
+    ): Double = transitions.shown(AtomWallBody.fileKey(file.path))
+
+    override fun sectionAlpha(index: Int): Double = sectionPath(index)?.let { transitions.alpha(AtomWallBody.fileKey(it)) } ?: 1.0
 
     private fun toggleMark(file: ReviewSource, body: AtomWallBody, hit: AtomRef) {
         val marks = fileMarks.getValue(body.path)
@@ -461,11 +502,8 @@ internal class AtomsPanel(
         body.marks.sync(hit)
         overlay(file.path)?.fileMark?.sync()
         pinPart(part(file, hit))
-        if (shared != null && actions.setViewed != null) {
-            actions.setViewed.invoke(body.path, shared)
-        } else if (view.showOnlyUnviewed) {
-            actions.refresh()
-        }
+        if (shared != null) actions.setViewed?.invoke(body.path, shared)
+        if (view.showOnlyUnviewed && !disposed.get()) foldViewed(listOf(overlays.indexOfFirst { it.file.path == file.path }), hold = true)
     }
 
     private fun toggleFileMark(index: Int, path: String) {
@@ -475,11 +513,209 @@ internal class AtomsPanel(
         overlay.body.marks.syncAll()
         overlay.fileMark.sync()
         pinFile(index)
-        if (actions.setViewed != null) {
-            actions.setViewed.invoke(path, value)
-        } else if (view.showOnlyUnviewed) {
+        actions.setViewed?.invoke(path, value)
+        if (view.showOnlyUnviewed && !disposed.get()) foldViewed(listOf(index), hold = true)
+    }
+
+    // Folding viewed rows away
+
+    /** Whether the page animates now; a page that does not changes at once. */
+    fun animatesNow(): Boolean = isAnimated()
+
+    /**
+     * Folds every viewed row, block and file away at once, as when the reader turns on Show only unviewed, then rebuilds the
+     * page without them. False when nothing animates or nothing is viewed, so the host rebuilds at once.
+     */
+    fun hideViewed(): Boolean {
+        if (!isAnimated() || overlays.isEmpty()) return false
+        overlays.forEach { it.body.dimViewed = true }
+        if (!foldViewed(overlays.indices, hold = false)) return false
+        rebuildWhenSettled = true
+        return true
+    }
+
+    /** What Show only unviewed hides on this page, as transition keys: whole viewed files, else viewed blocks and sentences. */
+    private fun hiddenByFilter(): List<String> =
+        buildList {
+            for (file in outline.files) {
+                val marks = fileMarks[file.path] ?: continue
+                val entries = document?.file(file.path)?.entries.orEmpty()
+                if (marks.fileViewed(entries) == true) {
+                    add(AtomWallBody.fileKey(file.path))
+                    continue
+                }
+                for (entry in entries) {
+                    val id = entry.unit.id
+                    if (marks.viewed(entry, null) == true) {
+                        add(AtomWallBody.blockKey(file.path, id))
+                        continue
+                    }
+                    for (segment in entry.sentenceIndices()) {
+                        if (marks.viewed(entry, segment) == true) add(AtomWallBody.itemKey(file.path, id, segment))
+                    }
+                }
+            }
+        }
+
+    /**
+     * Sets sections [indices]' rows to leave or stay as their marks say: a viewed file leaves whole, else its viewed blocks,
+     * else its viewed sentences. With [hold] they wait for the reader to pause first. True when anything is leaving.
+     */
+    private fun foldViewed(
+        indices: Iterable<Int>,
+        hold: Boolean,
+    ): Boolean {
+        val now = clock()
+        var leaving = false
+
+        fun target(
+            key: String,
+            hidden: Boolean,
+            parentHidden: Boolean,
+        ) {
+            when {
+                // The section or block folds as one; rows inside stay as they are.
+                parentHidden -> if (transitions.pending(key)) transitions.show(key, now)
+                hidden -> {
+                    if (!transitions.gone(key)) leaving = true
+                    transitions.hide(key, now, hold)
+                }
+                else -> transitions.show(key, now)
+            }
+        }
+        for (index in indices) {
+            val overlay = overlays.getOrNull(index) ?: continue
+            val path = overlay.file.path
+            val marks = fileMarks.getValue(path)
+            val fileHidden = marks.fileViewed(document?.file(path)?.entries.orEmpty()) == true
+            target(AtomWallBody.fileKey(path), fileHidden, parentHidden = false)
+            for (block in overlay.body.blocks) {
+                val id = block.entry.unit.id
+                val blockHidden = marks.viewed(block.entry, null) == true
+                target(AtomWallBody.blockKey(path, id), blockHidden, fileHidden)
+                for (item in block.items) {
+                    val itemHidden = marks.viewed(block.entry, item.segment) == true
+                    target(AtomWallBody.itemKey(path, id, item.segment), itemHidden, fileHidden || blockHidden)
+                }
+            }
+        }
+        if (isAnimated()) {
+            repaint()
+            if (transitions.active) transitionTimer.start()
+        } else {
+            val anchor = captureAnchor()
+            transitions.finish()
+            applyTransitions(anchor)
+            settle()
+        }
+        return leaving
+    }
+
+    /** Advances the transitions to [clock] now, as a frame would. */
+    @org.jetbrains.annotations.TestOnly
+    internal fun stepTransitionsNow() = stepTransitions()
+
+    private fun stepTransitions() {
+        if (disposed.get()) {
+            transitionTimer.stop()
+            return
+        }
+        val now = clock()
+        if (revealOnFirstFrame.isNotEmpty()) {
+            revealOnFirstFrame.forEach { transitions.show(it, now) }
+            revealOnFirstFrame = emptyList()
+        }
+        val anchor = captureAnchor()
+        val moving = transitions.moving
+        val active = transitions.step(now)
+        if (moving || transitions.moving) applyTransitions(anchor) else repaint()
+        if (!active) {
+            transitionTimer.stop()
+            settle()
+        }
+    }
+
+    /** What the reader sees at the top of the view: kept in place while rows above it fold or unfold. */
+    private class ViewAnchor(
+        val section: Int,
+        val row: Pair<String, Int>?,
+        val offset: Double,
+    )
+
+    private fun captureAnchor(): ViewAnchor? {
+        val y = camera.y
+        val index = (0 until sectionCount).lastOrNull { checkNotNull(sectionBounds(it)).y <= y } ?: return null
+        val bounds = checkNotNull(sectionBounds(index))
+        val bodyTop = checkNotNull(sectionBodyTop(index))
+        val local = y - bodyTop
+        val row = if (local >= 0) overlays.getOrNull(index)?.body?.anchorAt(local.toInt()) else null
+        return ViewAnchor(index, row, if (row != null) local - local.toInt() else y - bounds.y)
+    }
+
+    private fun restoreAnchor(anchor: ViewAnchor) {
+        val bounds = sectionBounds(anchor.section) ?: return
+        val y =
+            anchor.row?.let { row ->
+                overlays.getOrNull(anchor.section)?.body?.positionOf(row)?.let { checkNotNull(sectionBodyTop(anchor.section)) + it + anchor.offset }
+            } ?: (bounds.y + anchor.offset)
+        shiftCamera(y - camera.y)
+    }
+
+    /** Lays the page out again as far as each row is shown now, keeping the reader's place and keyboard focus. */
+    private fun applyTransitions(anchor: ViewAnchor?) {
+        val focused = focusedMarkIndex()
+        for (overlay in overlays) {
+            overlay.body.relayout()
+            overlay.body.marks.rowsMoved()
+            overlay.chat?.rowsMoved()
+        }
+        relayoutSections()
+        anchor?.let(::restoreAnchor)
+        contentChanged()
+        refreshShownBlockHeight()
+        placeMarks()
+        focused?.let(::keepFocusNear)
+        // Places the note, the controls and the scrollbars for the new layout and camera.
+        notifyChanged()
+        repaint()
+    }
+
+    /** Moves keyboard focus off a checkbox whose row left, to the next one still shown, else the one before. */
+    private fun keepFocusNear(index: Int) {
+        val controls = markControls()
+        if (controls.getOrNull(index)?.isVisible == true) return
+        val next =
+            (index + 1 until controls.size).firstOrNull { controls[it].isVisible }
+                ?: (index - 1 downTo 0).firstOrNull { controls[it].isVisible }
+        (next?.let(controls::get) ?: this).requestFocusInWindow()
+    }
+
+    /**
+     * Once rows settle: a pinned row that left hands its preview to the next row still shown, and a page whose files left
+     * is rebuilt so its rail matches. Rebuilding last, since it replaces this panel.
+     */
+    private fun settle() {
+        handOverPin()
+        val filesLeft = overlays.any { transitions.gone(AtomWallBody.fileKey(it.file.path)) }
+        if (rebuildWhenSettled || filesLeft) {
+            rebuildWhenSettled = false
             actions.refresh()
         }
+    }
+
+    private fun handOverPin() {
+        val ref = pinnedPartKey?.let(::findPart)?.data as? AtomRef ?: return
+        val overlay = overlay(ref.unit.path) ?: return
+        val body = overlay.body
+        if (transitions.gone(AtomWallBody.fileKey(ref.unit.path))) {
+            clearPins()
+            return
+        }
+        if (body.takesInput(ref)) return
+        val rows = body.blocks.flatMap { block -> listOf(AtomRef(block.entry, null)) + block.items.map { AtomRef(block.entry, it.segment) } }
+        val at = rows.indexOfFirst { it.unit.id == ref.unit.id && it.segment == ref.segment }
+        val next = (at + 1 until rows.size).map(rows::get).firstOrNull(body::takesInput)
+        if (next != null) pinPart(part(overlay.file, next)) else clearPins()
     }
 
     override fun partAt(
@@ -526,20 +762,28 @@ internal class AtomsPanel(
     }
 
     override fun partChanged(part: DocumentPart?) {
+        shownAtomPart = part
         val data = part?.data as? AtomRef
-        shownBlockHeight = 0
         for (overlay in overlays) {
             val body = overlay.body
-            val summaryShown = part?.data === FileSummaryPart && overlay.file.path == part.file.path
-            body.fileActive = summaryShown
-            if (summaryShown) shownBlockHeight = body.height
+            body.fileActive = part?.data === FileSummaryPart && overlay.file.path == part.file.path
             val active = data?.takeIf { overlay.file.path == part.file.path }
             body.active = active?.let { it.unit.id to it.segment }
-            val block = active?.let { item -> body.blocks.firstOrNull { it.entry.unit.id == item.unit.id } }
-            overlay.chat?.buttons?.active = active
-            if (block != null) shownBlockHeight = block.bottom - block.top
+            overlay.chat?.active = active
         }
+        refreshShownBlockHeight()
         repaint()
+    }
+
+    private fun refreshShownBlockHeight() {
+        val part = shownAtomPart
+        val body = part?.let { overlay(it.file.path) }?.body
+        shownBlockHeight =
+            when {
+                body == null -> 0
+                part.data === FileSummaryPart -> body.height
+                else -> (part.data as? AtomRef)?.let { ref -> body.blocks.firstOrNull { it.entry.unit.id == ref.unit.id } }?.let { it.bottom - it.top } ?: 0
+            }
     }
 
     // Source card placement
@@ -693,6 +937,9 @@ internal class AtomsPanel(
 
     companion object {
         const val ATOM_DOC_WIDTH = 720
+
+        /** One animation frame, about 60 per second. */
+        private const val FRAME_MS = 1000 / 60
         const val ATOM_MARGIN_WIDTH = 680
         private const val FILE_MARK_GAP = 4
 
