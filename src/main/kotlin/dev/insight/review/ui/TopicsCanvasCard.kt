@@ -367,6 +367,7 @@ internal class TopicsCanvasCard(
                                     topics.complete -> "Regenerate"
                                     else -> "Continue"
                                 },
+                                name = "topics-generate",
                                 tooltip =
                                     if (topics.complete) {
                                         "Classify every ${labels.entry} again (${labels.command})"

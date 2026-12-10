@@ -22,6 +22,7 @@ import kotlinx.coroutines.launch
 
 /** Review canvas pages that can be opened for a picked file, directory, or fixed set of files. */
 internal enum class ScopedReviewView {
+    TOPICS,
     DEEP_TOPICS,
     ATOMS,
     ERROR_HANDLING,
@@ -109,7 +110,7 @@ internal suspend fun loadDirectorySnapshot(
     return CodeReviewLoader(project).load(scope, previous = null)
 }
 
-/** Loads a scoped snapshot in the background and opens Deep Topics, Atoms, or Constructs in a frozen Code Review tab. */
+/** Loads a scoped snapshot in the background and opens Topics, Deep Topics, Atoms, or Constructs in a frozen Code Review tab. */
 @Service(Service.Level.PROJECT)
 internal class ScopedReviewOpener(
     private val project: Project,
@@ -145,6 +146,7 @@ internal class ScopedReviewOpener(
                         review.awaitInitialSnapshot()
                         if (!project.isDisposed && !review.isDisposed) {
                             when (view) {
+                                ScopedReviewView.TOPICS -> review.openTopics()
                                 ScopedReviewView.DEEP_TOPICS -> review.openDeepTopics()
                                 ScopedReviewView.ATOMS -> review.openAtoms()
                                 ScopedReviewView.ERROR_HANDLING -> review.openErrorHandling()

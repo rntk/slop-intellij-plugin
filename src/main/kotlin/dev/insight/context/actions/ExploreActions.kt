@@ -249,6 +249,20 @@ internal class OpenCodeWallContextAction : ContextAction {
     }
 }
 
+/** Opens Topics for the picked directory, file, or non-patch multi-file scope. */
+internal class OpenTopicsContextAction : ContextAction {
+    override val id = "explore.topics"
+    override val title get() = InsightBundle.message("context.action.topics")
+    override val group = "Explore"
+    override val order = 54
+
+    override fun isAvailable(request: ContextRequest) = canOpenScopedCodeView(request.facts())
+
+    override fun perform(request: ContextRequest) {
+        openScopedCodeView(request, ScopedReviewView.TOPICS)
+    }
+}
+
 /** Opens the Deep topics view for the picked directory, file, symbol/class, or multi-file scope. */
 internal class OpenDeepTopicsContextAction : CodeTargetContextAction(::openDeepTopics) {
     override val id = "explore.deepTopics"

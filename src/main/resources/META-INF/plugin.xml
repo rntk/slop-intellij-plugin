@@ -144,6 +144,7 @@
         <contextAction implementation="dev.insight.context.actions.AddToFlowChartContextAction"/>
         <contextAction implementation="dev.insight.context.actions.OpenSideBySideContextAction"/>
         <contextAction implementation="dev.insight.context.actions.ShowInSummaryTreeContextAction"/>
+        <contextAction implementation="dev.insight.context.actions.OpenTopicsContextAction"/>
         <contextAction implementation="dev.insight.context.actions.OpenDeepTopicsContextAction"/>
         <contextAction implementation="dev.insight.context.actions.OpenCodeHeatmapContextAction"/>
         <contextAction implementation="dev.insight.context.actions.OpenAtomsContextAction"/>

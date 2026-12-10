@@ -217,6 +217,77 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
         }
     }
 
+    fun testScopedTopicsViewOpensAndGeneratesOnlyForScopedFiles() {
+        val root = codeFile("topics-walk/Alpha.java", "class Alpha {}\n")
+        val leaf = codeFile("topics-walk/Beta.java", "class Beta {}\n")
+        val outside = myFixture.addFileToProject("topics-outside/Gamma.java", "class Gamma {}\n").virtualFile
+        val files = listOf(root, leaf)
+        val snapshot = CodeSnapshot(CodeScope("topics-walk", "", filePaths = files.map { it.path }.sorted(), label = "Topics walk"), files)
+        val requestedPaths = java.util.Collections.synchronizedSet(linkedSetOf<String>())
+        val complete: dev.insight.llm.CompletionFn = { request ->
+            val userJson =
+                com.google.gson.JsonParser
+                    .parseString(request.messages.last { it.role == dev.insight.llm.LlmRole.USER }.content)
+                    .asJsonObject
+            requestedPaths += userJson["path"].asString
+            Completion("""{"topic":"Walk>Core"}""")
+        }
+        val panel = CodeReviewPanel(project, complete = complete)
+        val manager = FileEditorManager.getInstance(project)
+        try {
+            val review = panel.scopedReview(snapshot, "Topics walk")!!
+            PlatformTestUtil.waitWithEventsDispatching("The walk review should load", { !review.state.refreshing }, 10)
+            panel.setScope(outside.parent)
+            PlatformTestUtil.waitWithEventsDispatching("The live scope should load", { panel.listedFiles() == listOf("topics-outside/Gamma.java") }, 20)
+            assertEquals(files, review.state.snapshot.files)
+
+            review.openTopics()
+            val topicsFile = manager.openFiles.single { it is ReviewCanvasFile && it.name.endsWith("Topics") }
+            val editor = manager.getEditors(topicsFile).single()
+            fun generateButton() = descendants(editor.component).filterIsInstance<JButton>().single { it.name == "topics-generate" }
+            assertTrue(generateButton().isEnabled)
+            assertEquals("Classify", generateButton().text)
+
+            generateButton().doClick()
+            PlatformTestUtil.waitWithEventsDispatching(
+                "Walk topics should finish",
+                { review.state.topics.complete && !review.session.busy },
+                10,
+            )
+            assertEquals(setOf("topics-walk/Alpha.java", "topics-walk/Beta.java"), requestedPaths.toSet())
+            assertEquals(setOf("topics-walk/Alpha.java", "topics-walk/Beta.java"), review.state.topics.labels.keys)
+            assertEquals("Regenerate", generateButton().text)
+
+            val single = codeFile("topics-single/Solo.java", "class Solo {}\n")
+            val singleSnapshot =
+                CodeSnapshot(
+                    CodeScope("topics-single/Solo.java", "", entry = false, filePaths = listOf("topics-single/Solo.java"), label = "Solo.java"),
+                    listOf(single),
+                )
+            requestedPaths.clear()
+            val singleReview = panel.scopedReview(singleSnapshot, "Solo.java")!!
+            PlatformTestUtil.waitWithEventsDispatching("The single-file review should load", { !singleReview.state.refreshing }, 10)
+            singleReview.openTopics()
+            val singleTopicsFile =
+                manager.openFiles.single {
+                    it is ReviewCanvasFile && it !== topicsFile && it.name.endsWith("Topics")
+                }
+            val singleEditor = manager.getEditors(singleTopicsFile).single()
+            val singleButton = descendants(singleEditor.component).filterIsInstance<JButton>().single { it.name == "topics-generate" }
+            assertEquals("Classify", singleButton.text)
+            singleButton.doClick()
+            PlatformTestUtil.waitWithEventsDispatching(
+                "Single-file topic should finish",
+                { singleReview.state.topics.complete && !singleReview.session.busy },
+                10,
+            )
+            assertEquals(setOf("topics-single/Solo.java"), requestedPaths.toSet())
+            assertEquals(setOf("topics-single/Solo.java"), singleReview.state.topics.labels.keys)
+        } finally {
+            Disposer.dispose(panel)
+        }
+    }
+
     fun `test chat points stay in the code scope and omit diff and flow tools`() {
         val tab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
         val manager = FileEditorManager.getInstance(project)
