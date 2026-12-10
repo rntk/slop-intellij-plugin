@@ -33,7 +33,9 @@ import dev.insight.context.ContextPick
 import dev.insight.context.ContextScopeKind
 import dev.insight.context.capturedSourcePick
 import dev.insight.context.prepareContextPicker
+import dev.insight.context.reviewDiffPick
 import dev.insight.core.openInTextEditor
+import dev.insight.diff.REVIEW_CONTEXT_FILES
 import dev.insight.diff.ReviewFile
 import java.awt.Component
 import java.awt.Point
@@ -131,6 +133,60 @@ internal object ReviewCodeNavigation {
             (it as? JComponent)?.getClientProperty(contextProvider) as? ((ReviewCodeLocation) -> ContextData)
         }
 
+    internal fun buildContextPick(
+        project: Project,
+        location: ReviewCodeLocation,
+        data: ContextData,
+        selection: IntRange? = null,
+    ): ContextPick {
+        val reviewFile = data[ContextKeys.REVIEW_FILE] ?: location.reviewFile
+        if (reviewFile != null) {
+            return reviewDiffPick(
+                project,
+                ContextOrigin.OTHER,
+                reviewFile,
+                location.line,
+                location.side,
+                data[REVIEW_CONTEXT_FILES],
+                data,
+                selection,
+            )
+        }
+        val source =
+            capturedSourcePick(
+                project,
+                ContextOrigin.OTHER,
+                location.path,
+                location.absolutePath,
+                location.text,
+                location.line,
+                data,
+            )
+        val scopes = source.candidates.map { it.copy(side = location.side) }.toMutableList()
+        selection?.let { lines ->
+            val selectedText =
+                location.text
+                    .lineSequence()
+                    .drop(
+                        lines.first - 1,
+                    ).take(lines.last - lines.first + 1)
+                    .joinToString("\n")
+            scopes.add(
+                0,
+                CodeContext(
+                    ContextScopeKind.SELECTION,
+                    "Selection",
+                    location.path,
+                    location.absolutePath,
+                    lines,
+                    location.side,
+                    selectedText,
+                ),
+            )
+        }
+        return ContextPick(source.origin, scopes, source.data)
+    }
+
     private fun pickerAction(
         project: Project,
         target: ReviewCodeLocation?,
@@ -143,39 +199,7 @@ internal object ReviewCodeNavigation {
                 val location = target ?: return
                 val data = reviewContext(owner, location)
                 prepareContextPicker(project, owner, RelativePoint(owner, point)) {
-                    val source =
-                        capturedSourcePick(
-                            project,
-                            ContextOrigin.OTHER,
-                            location.path,
-                            location.absolutePath,
-                            location.text,
-                            location.line,
-                            data,
-                        )
-                    val scopes = source.candidates.map { it.copy(side = location.side) }.toMutableList()
-                    selection?.let { lines ->
-                        val selectedText =
-                            location.text
-                                .lineSequence()
-                                .drop(
-                                    lines.first - 1,
-                                ).take(lines.last - lines.first + 1)
-                                .joinToString("\n")
-                        scopes.add(
-                            0,
-                            CodeContext(
-                                ContextScopeKind.SELECTION,
-                                "Selection",
-                                location.path,
-                                location.absolutePath,
-                                lines,
-                                location.side,
-                                selectedText,
-                            ),
-                        )
-                    }
-                    ContextPick(source.origin, scopes, source.data)
+                    buildContextPick(project, location, data, selection)
                 }
             }
 

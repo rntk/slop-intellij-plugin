@@ -8,6 +8,7 @@ import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.MessageDialogBuilder
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.util.text.StringUtil
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.util.ui.JBUI
 import dev.insight.InsightBundle
@@ -26,6 +27,8 @@ import dev.insight.chat.ChatPanel
 import dev.insight.chat.ChatSession
 import dev.insight.chat.LlmChatBackend
 import dev.insight.chat.SourcePoints
+import dev.insight.context.ContextData
+import dev.insight.context.ContextKeys
 import dev.insight.core.withCountProgress
 import dev.insight.llm.CompletionFn
 import dev.insight.review.CanvasTabKey
@@ -1072,6 +1075,22 @@ internal class CodeReviewTab(
                     codeSummariesJson(live.summaries, offset, path)
                 }
         }
+    }
+
+    override fun embeddedReviewContext(location: ReviewCodeLocation): ContextData {
+        val data = super.embeddedReviewContext(location)
+        if (disposed || state.refreshing) return data
+        val file = state.snapshot.byPath[location.path] ?: return data
+        if (StringUtil.convertLineSeparators(file.text) != StringUtil.convertLineSeparators(location.text)) return data
+        val destinations = reviewDestinations()
+        if (destinations.isNotEmpty()) data.put(ContextKeys.REVIEW_DESTINATIONS, destinations)
+        data.put(ContextKeys.OPEN_ON_CODE_WALL) { context ->
+            if (disposed || state.refreshing) return@put
+            val paths = context.files.toSet()
+            val selected = state.snapshot.files.filter { it.path in paths }.ifEmpty { listOf(file) }
+            openCodeWall(selected, context.label)
+        }
+        return data
     }
 
     override fun clearSnapshot() = state.update(CodeSnapshot.empty())

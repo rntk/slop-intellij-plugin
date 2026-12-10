@@ -37,7 +37,7 @@ import javax.swing.JComponent
 import javax.swing.JMenuItem
 import javax.swing.JPopupMenu
 
-private fun addReviewContextItem(
+internal fun addReviewContextItem(
     menu: JPopupMenu,
     project: Project,
     at: RelativePoint? = null,
@@ -378,7 +378,7 @@ internal fun treeRailCardContextPick(
     return ContextPick(ContextOrigin.OTHER, scopes, data)
 }
 
-private fun putReviewWallOpeners(
+internal fun putReviewWallOpeners(
     data: ContextData,
     files: List<ReviewSource>,
     openOnWall: ((List<ReviewSource>, String) -> Unit)?,
@@ -434,7 +434,7 @@ internal fun summaryPickerScopes(
     return if (directory) listOf(directoryScope(node.path, files)) + candidates else candidates
 }
 
-private fun singleFilePickerScopes(
+internal fun singleFilePickerScopes(
     project: Project,
     file: ReviewSource,
     data: ContextData,

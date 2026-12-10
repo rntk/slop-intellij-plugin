@@ -5,6 +5,7 @@ import com.intellij.ide.ui.UISettings
 import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.openapi.project.Project
 import com.intellij.ui.JBColor
+import com.intellij.ui.awt.RelativePoint
 import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
@@ -46,6 +47,7 @@ import javax.swing.Icon
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
+import javax.swing.MenuSelectionManager
 import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
 import javax.swing.Timer
@@ -226,6 +228,7 @@ internal abstract class DocumentColumnsPanel(
                 val component = note?.component ?: return
                 SwingUtilities.invokeLater {
                     if (disposed || component !== note?.component || !component.isShowing) return@invokeLater
+                    if (menuOpen()) return@invokeLater
                     if (!pointerOver(component) && !pointerOver(this@DocumentColumnsPanel)) clearHover()
                 }
             }
@@ -320,6 +323,13 @@ internal abstract class DocumentColumnsPanel(
         component: JComponent,
         target: EntryTarget,
     ) {}
+
+    /** Context menu entries for [target] anchored near [at] when opened from a pointer event. */
+    protected open fun installEntryMenu(
+        component: JComponent,
+        target: EntryTarget,
+        at: RelativePoint?,
+    ) = installEntryMenu(component, target)
 
     /** The rail card a reveal target names; a card's key by default. */
     protected open fun revealItem(target: String): RailItem? = items.firstOrNull { it.key == target }
@@ -1000,20 +1010,27 @@ internal abstract class DocumentColumnsPanel(
                 ?: sections.firstOrNull { "file:${it.file.path}" == key }?.let { EntryTarget.OfFile(it.file) }
                 ?: return null
         val stub = JPanel()
-        installEntryMenu(stub, target)
+        installEntryMenu(stub, target, null)
         return stub.componentPopupMenu
     }
+
+    private fun menuOpen(): Boolean = MenuSelectionManager.defaultManager().selectedPath.isNotEmpty()
 
     private fun menu(e: MouseEvent) {
         if (!e.isPopupTrigger) return
         // Code shows its own navigation menu.
         if (project != null && locationAt(e.point) != null) return
+        val item = itemAt(e.point)?.takeUnless { it.placeholder }
         val target =
-            itemAt(e.point)?.takeUnless { it.placeholder }?.let { EntryTarget.OfItem(it) }
-                ?: sectionAt(e.point)?.let { EntryTarget.OfFile(it.file) }
-                ?: return
+            if (item != null) {
+                EntryTarget.OfItem(item)
+            } else {
+                val section = sectionAt(e.point) ?: return
+                val part = bodyPoint(e.point)?.takeIf { it.first === section }?.let { (laid, point) -> partAt(laid.file, laid.body, point) }
+                if (part != null) EntryTarget.OfPart(part) else EntryTarget.OfFile(section.file)
+            }
         val stub = JPanel()
-        installEntryMenu(stub, target)
+        installEntryMenu(stub, target, RelativePoint(this, e.point))
         val popup = stub.componentPopupMenu ?: return
         popup.show(this, e.x, e.y)
         e.consume()
@@ -1024,6 +1041,7 @@ internal abstract class DocumentColumnsPanel(
         screen: Point?,
     ) {
         if (document == null || screen == null) {
+            if (menuOpen()) return
             // Moving onto the margin note leaves the canvas but keeps what it shows.
             if (pointerOver(note?.component)) {
                 cancelPendingHover()
@@ -1366,7 +1384,7 @@ internal abstract class DocumentColumnsPanel(
         component.name = key
         component.isOpaque = true
         markResult(component, noteIdentity(target).first)
-        installEntryMenu(component, target)
+        installEntryMenu(component, target, null)
         installNoteHover(component)
         val note = Note(key, scale, component, target)
         this.note = note

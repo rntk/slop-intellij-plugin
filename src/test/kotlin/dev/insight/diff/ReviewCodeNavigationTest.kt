@@ -15,9 +15,17 @@ import com.intellij.testFramework.FileEditorManagerTestCase
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.TestActionEvent
 import dev.insight.agent.SourceSide
+import dev.insight.codereview.CodeFile
+import dev.insight.codereview.CodeReviewTab
+import dev.insight.codereview.CodeScope
+import dev.insight.codereview.CodeSnapshot
+import dev.insight.context.CodeContext
 import dev.insight.context.ContextData
 import dev.insight.context.ContextKeys
+import dev.insight.context.ContextScopeKind
 import dev.insight.context.ContextSummaryActions
+import dev.insight.context.ReviewDestination
+import dev.insight.review.CanvasTabKey
 import dev.insight.review.ReviewCodeLocation
 import dev.insight.review.ReviewCodeNavigation
 import dev.insight.review.ui.DiffSourceEditor
@@ -236,6 +244,38 @@ class ReviewCodeNavigationTest : FileEditorManagerTestCase() {
         } finally {
             Disposer.dispose(embedded)
             settings.diffToolsOrder = originalToolOrder
+        }
+    }
+
+    fun testBuildContextPickForReviewFileProducesDiffScopes() {
+        val before = "fun run() {\n    val x = 1\n}\n"
+        val after = "fun run() {\n    val x = 2\n}\n"
+        val patch = "@@ -1,3 +1,3 @@\n fun run() {\n-    val x = 1\n+    val x = 2\n }\n"
+        val file = ReviewFile("src/Run.kt", "/repo/src/Run.kt", null, "modified", patch, "v1", before, after)
+        val location = ReviewCodeLocation("src/Run.kt", after, 2, 4, file.absolutePath, SourceSide.AFTER, reviewFile = file)
+        val pick = ReviewCodeNavigation.buildContextPick(project, location, ContextData())
+        assertTrue(pick.candidates.any { it.kind == ContextScopeKind.HUNK })
+        assertTrue(pick.candidates.any { it.kind == ContextScopeKind.FILE_DIFF })
+        assertEquals(file, pick.data[ContextKeys.REVIEW_FILE])
+    }
+
+    fun testCodeReviewTabEmbeddedReviewContextProvidesDestinationsAndCodeWall() {
+        val text = "fun a() = 1\n"
+        val codeFile = CodeFile("src/a.kt", "/repo/src/a.kt", text, "v1")
+        val tab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
+        try {
+            tab.update(CodeSnapshot(CodeScope("src", "/repo/src"), listOf(codeFile)))
+            val page = tab.canvas.editorPage(CanvasTabKey.Atoms)
+            val location = ReviewCodeLocation(codeFile.path, text, 1, 0, codeFile.absolutePath)
+            val context = ReviewCodeNavigation.reviewContext(page, location)
+            assertTrue(context[ContextKeys.REVIEW_DESTINATIONS]?.containsKey(ReviewDestination.ATOMS) == true)
+            assertTrue(ContextKeys.OPEN_ON_CODE_WALL in context)
+            context[ContextKeys.OPEN_ON_CODE_WALL]!!.invoke(
+                CodeContext(ContextScopeKind.FILE, "File a.kt", codeFile.path, codeFile.absolutePath, null, SourceSide.CURRENT, text),
+            )
+            assertEquals(CanvasTabKey.Wall, tab.canvas.selectedKey)
+        } finally {
+            Disposer.dispose(tab)
         }
     }
 }

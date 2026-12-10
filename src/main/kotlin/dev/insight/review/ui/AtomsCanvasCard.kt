@@ -40,6 +40,7 @@ internal class AtomsCanvasCard(
     private val actions: () -> AtomsCanvasActions,
     private val reviewed: ReviewedFiles? = null,
     private val setViewed: ((List<String>, Boolean) -> Unit)? = null,
+    private val contextHost: AtomsContextHost = AtomsContextHost(),
     private val refresh: () -> Unit,
 ) : Disposable {
     val view = AtomsReadingState()
@@ -99,6 +100,7 @@ internal class AtomsCanvasCard(
                     setViewed = setViewed?.let { toggle -> { path, value -> markFromPage(toggle, path, value) } },
                     refresh = ::refreshDocument,
                     chat = actions.chats?.let { chats -> AtomChatPort(chats, ::openChat) { chatSplit.shownKey } },
+                    contextHost = contextHost,
                 ),
                 vocabulary,
                 project,

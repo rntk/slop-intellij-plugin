@@ -380,6 +380,7 @@ internal class AtomSourceCards(
     private val indexes: AtomSourceIndexCache = AtomSourceIndexCache(),
     private val nativeViewers: ((ReviewSource) -> JComponent)? = null,
     private val resize: AtomCardResize? = null,
+    private val installFileMenu: ((JComponent, ReviewSource) -> Unit)? = null,
     private val maxHeight: () -> Int,
 ) : Disposable {
     private val viewers = ViewerLru<ViewerKey, JComponent>(KEPT_VIEWERS)
@@ -555,11 +556,14 @@ internal class AtomSourceCards(
                 add(title, BorderLayout.NORTH)
                 add(content, BorderLayout.CENTER)
             }
+        installFileMenu?.invoke(block, file)
         return block to wanted
     }
 
     private fun fileTitle(file: ReviewSource, scale: Double): JComponent =
-        SourceFileTitleBar(file.path, file.path, sourceFileCountFacts(file, scale, indexes), scale, openFile)
+        SourceFileTitleBar(file.path, file.path, sourceFileCountFacts(file, scale, indexes), scale, openFile).also {
+            installFileMenu?.invoke(it, file)
+        }
 
     private fun nativeViewer(
         file: ReviewSource,

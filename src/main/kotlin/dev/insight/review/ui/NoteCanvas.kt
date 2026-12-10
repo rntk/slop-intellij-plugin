@@ -116,7 +116,20 @@ internal class NoteCanvas(
     private val atoms: AtomsContent? get() = state.atoms
     private val atomsView =
         lazy {
-            AtomsCanvasCard(vocabulary, project, { atomsActions }, reviewed, ::toggleViewedPaths) { refreshCard(CanvasTabKey.Atoms) }
+            AtomsCanvasCard(
+                vocabulary,
+                project,
+                { atomsActions },
+                reviewed,
+                ::toggleViewedPaths,
+                contextHost =
+                    AtomsContextHost(
+                        openOnCanvas = summaryActions.openOnCanvas,
+                        openOnWall = summaryActions.openOnWall,
+                        reviewDestinations = { reviewDestinations() },
+                        summaryActions = summaryActions.contextSummaryActions,
+                    ),
+            ) { refreshCard(CanvasTabKey.Atoms) }
         }
     internal val atomsPage by atomsView
     internal val topicsView get() = topicsCardBuilder.view

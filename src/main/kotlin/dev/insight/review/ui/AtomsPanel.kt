@@ -1,9 +1,11 @@
 package dev.insight.review.ui
 
 import com.intellij.openapi.project.Project
+import com.intellij.ui.awt.RelativePoint
 import com.intellij.util.concurrency.AppExecutorUtil
 import com.intellij.util.ui.JBUI
 import dev.insight.InsightBundle
+import dev.insight.review.PatchSource
 import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ReviewedFiles
@@ -22,6 +24,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.accessibility.Accessible
 import javax.accessibility.AccessibleContext
 import javax.swing.JComponent
+import javax.swing.JMenuItem
+import javax.swing.JPanel
+import javax.swing.JPopupMenu
 import javax.swing.SwingUtilities
 import kotlin.math.ceil
 import kotlin.math.roundToInt
@@ -34,6 +39,7 @@ internal class AtomsPanelActions(
     val refresh: () -> Unit = {},
     /** Chats about the page's parts; null leaves the chat buttons out. */
     val chat: AtomChatPort? = null,
+    val contextHost: AtomsContextHost = AtomsContextHost(),
 )
 
 /**
@@ -126,6 +132,7 @@ internal class AtomsPanel(
             indexes,
             nativeViewers,
             AtomCardResize(drag = { widen, _ -> widenCard(widen) }, reset = { resizeCard(null) }),
+            installFileMenu = { component, file -> installEntryMenu(component, EntryTarget.OfFile(file), null) },
         ) { atomCardMaxHeight(height, cardMargin, JBUI.scale(MIN_CARD_HEIGHT)) }
 
     /** The height of the block the shown sentence belongs to, in document pixels; 0 when no part is shown. */
@@ -925,6 +932,138 @@ internal class AtomsPanel(
 
     override fun select(item: RailItem) {
         view.selected = item.key.takeUnless { it == view.selected }
+    }
+
+    override fun installEntryMenu(
+        component: JComponent,
+        target: EntryTarget,
+    ) = installEntryMenu(component, target, null)
+
+    override fun installEntryMenu(
+        component: JComponent,
+        target: EntryTarget,
+        at: RelativePoint?,
+    ) {
+        val openOnWall = actions.contextHost.openOnWall
+        when (target) {
+            is EntryTarget.OfItem -> {
+                val files = outline.files.subList(target.item.first, (target.item.last + 1).coerceAtMost(outline.files.size))
+                if (files.isEmpty() || (project == null && openOnWall == null)) return
+                val label = target.item.tooltip?.takeIf { it.isNotBlank() } ?: target.item.title
+                installAtomsEntryMenu(component) {
+                    JPopupMenu().apply {
+                        if (project != null) {
+                            addReviewContextItem(this, project, at) {
+                                atomTopicContextPick(project, label, files, actions.contextHost)
+                            }
+                        }
+                        if (openOnWall != null) {
+                            add(
+                                menuItem(vocabulary.openOnWall, vocabulary.openOnWallTooltip) {
+                                    openOnWall(files, label)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            is EntryTarget.OfFile -> installFileEntryMenu(component, target.file, at)
+            is EntryTarget.OfPart -> {
+                if (target.part.data === FileSummaryPart) {
+                    installFileEntryMenu(component, target.part.file, at)
+                    return
+                }
+                val ref = target.part.data as? AtomRef ?: return
+                val file = target.part.file
+                val rows =
+                    document?.let { atomSentenceRows(it, ref.unit, ref.segment) }
+                        ?: AtomSentenceRows(ref.unit.path, ref.unit.kind, unitRows(ref.unit), wholeUnit = true, contextBounds(ref.unit))
+                installAtomsEntryMenu(component) {
+                    JPopupMenu().apply {
+                        if (project != null) {
+                            addReviewContextItem(this, project, at) {
+                                atomPartContextPick(
+                                    project,
+                                    file,
+                                    ref.unit,
+                                    rows,
+                                    actions.contextHost,
+                                    (file as? PatchSource)?.let { indexes.patchIndex(it.patch) },
+                                )
+                            }
+                        }
+                        add(
+                            menuItem(
+                                InsightBundle.message(
+                                    if (vocabulary == ReviewVocabulary.DIFF) "summary.entry.open.diff" else "summary.entry.open.file",
+                                ),
+                            ) { actions.openFile(file.path) },
+                        )
+                        if (openOnWall != null) {
+                            add(
+                                menuItem(vocabulary.openOnWall, vocabulary.openOnWallTooltip) {
+                                    openOnWall(listOf(file), unitTitle(ref.unit))
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun installFileEntryMenu(
+        component: JComponent,
+        file: ReviewSource,
+        at: RelativePoint?,
+    ) {
+        val openOnWall = actions.contextHost.openOnWall
+        installAtomsEntryMenu(component) {
+            JPopupMenu().apply {
+                if (project != null) {
+                    addReviewContextItem(this, project, at) {
+                        atomFileContextPick(project, file, actions.contextHost)
+                    }
+                }
+                add(
+                    menuItem(
+                        InsightBundle.message(
+                            if (vocabulary == ReviewVocabulary.DIFF) "summary.entry.open.diff" else "summary.entry.open.file",
+                        ),
+                    ) { actions.openFile(file.path) },
+                )
+                actions.showDiffCard?.let { show ->
+                    vocabulary.showOnCanvas?.let { label ->
+                        add(menuItem(label) { show(file.path) })
+                    }
+                }
+                if (openOnWall != null) {
+                    add(
+                        menuItem(vocabulary.openOnWall, vocabulary.openOnWallTooltip) {
+                            openOnWall(listOf(file), file.path.substringAfterLast('/'))
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    private fun menuItem(
+        label: String,
+        tooltip: String? = null,
+        action: () -> Unit,
+    ) = JMenuItem(label).apply {
+        name = "atoms-action:$label"
+        toolTipText = tooltip
+        addActionListener { action() }
+    }
+
+    /** The entry menu of the atom, sentence, or file summary [key], as a right click would show it. */
+    internal fun partEntryMenu(key: String): JPopupMenu? {
+        val part = findPart(key) ?: return null
+        val stub = JPanel()
+        installEntryMenu(stub, EntryTarget.OfPart(part), null)
+        return stub.componentPopupMenu
     }
 
     // Back unpins first
