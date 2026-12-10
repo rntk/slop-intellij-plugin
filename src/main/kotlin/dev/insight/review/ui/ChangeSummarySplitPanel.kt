@@ -8,32 +8,40 @@ import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.review.ReviewVocabulary
+import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
 import dev.insight.ui.FirstSizeSplitter
 import dev.insight.ui.pixelBorder
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
+import java.awt.BasicStroke
 import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.Component
 import java.awt.Container
 import java.awt.Cursor
 import java.awt.Dimension
+import java.awt.FlowLayout
 import java.awt.Font
+import java.awt.Graphics
+import java.awt.Graphics2D
 import java.awt.GridBagConstraints
 import java.awt.GridBagLayout
 import java.awt.Point
 import java.awt.Rectangle
+import java.awt.RenderingHints
 import java.awt.Toolkit
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.event.MouseWheelEvent
+import java.awt.geom.RoundRectangle2D
 import javax.swing.AbstractButton
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.JPopupMenu
 import javax.swing.JScrollPane
+import javax.swing.JToggleButton
 import javax.swing.ScrollPaneConstants
 import javax.swing.Scrollable
 import javax.swing.SwingUtilities
@@ -209,6 +217,7 @@ internal class ChangeSummarySplitPanel(
         depth: Int,
     ): Pair<SplitRow, SplitRow> {
         val branch = isFolderBranch(node)
+        val isDirectory = node.kind == SummaryKind.DIRECTORY
         val open = branch && state.isOpen(node, summaries)
         val activate = { if (branch) actions.toggle(node.identity) else actions.select(node.identity) }
         val match = matches[node.identity]
@@ -281,14 +290,21 @@ internal class ChangeSummarySplitPanel(
                             }
                         }
                     }
+                val summaryToggle =
+                    if (isDirectory && !state.showDirectorySummaries) {
+                        directorySummaryToggle(node.identity, node.identity in state.shownDirectorySummaries)
+                    } else {
+                        null
+                    }
                 // A bare checkbox keeps the column narrow; its tooltip says what it marks.
                 val review = actions.review?.control(node, font(JBFont.small()))?.apply { (this as? AbstractButton)?.text = null }
-                if (badge != null || review != null) {
+                if (badge != null || summaryToggle != null || review != null) {
                     add(
-                        JPanel(BorderLayout()).apply {
+                        JPanel(FlowLayout(FlowLayout.RIGHT, scaled(4), 0)).apply {
                             isOpaque = false
-                            badge?.let { add(it, BorderLayout.WEST) }
-                            review?.let { add(it, BorderLayout.EAST) }
+                            badge?.let { add(it) }
+                            summaryToggle?.let { add(it) }
+                            review?.let { add(it) }
                         },
                         BorderLayout.EAST,
                     )
@@ -306,6 +322,13 @@ internal class ChangeSummarySplitPanel(
                 }
                 addHierarchyListener { if (!isShowing) activateLater.stop() }
                 if (state.softWrap) alignTop()
+            }
+        val repeated = open && tree.holdsOnlyFile(node.id) && state.shows(tree.shownChildren(node).single(), summaries)
+        val showSummary =
+            when {
+                !isDirectory -> !repeated
+                state.showDirectorySummaries -> !repeated
+                else -> node.identity in state.shownDirectorySummaries
             }
         val summary = summaries.text(node.id)
         val read =
@@ -328,15 +351,13 @@ internal class ChangeSummarySplitPanel(
         fun summaryClick(clicks: Int) {
             read.stop()
             when (clicks) {
-                1 -> if (summary != null) read.start()
+                1 -> if (showSummary && summary != null) read.start()
                 2 -> navigate?.invoke()
             }
         }
-        // An open folder with a single file would repeat the file's summary on the next row, so its cell stays blank.
-        val repeated = open && tree.holdsOnlyFile(node.id) && state.shows(tree.shownChildren(node).single(), summaries)
         // Replace each break with one character so tracing and review offsets still refer to the original prose.
         val text: JComponent =
-            if (repeated) {
+            if (!showSummary) {
                 JLabel(" ").apply { font = font(JBFont.label()).forSummaryText() }
             } else if (summary != null) {
                 WrappedSummaryText(
@@ -389,13 +410,105 @@ internal class ChangeSummarySplitPanel(
                 componentPopupMenu = menu(node)
                 cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
                 text.inheritsPopupMenu = true
-                onClick(listOf(text).filter { it !is ActionLink && (summary == null || !state.traced(node)) }, ::summaryClick)
+                onClick(
+                    listOf(text).filter { it !is ActionLink && (!showSummary || summary == null || !state.traced(node)) },
+                    ::summaryClick,
+                )
                 addHierarchyListener { if (!isShowing) read.stop() }
             }
         left.partner = right
         right.partner = left
         return left to right
     }
+
+    private fun directorySummaryToggle(
+        identity: String,
+        active: Boolean,
+    ): JToggleButton =
+        object : JToggleButton("S", active) {
+            private var hovered = false
+
+            init {
+                name = "summary-dir-toggle:$identity"
+                toolTipText = if (active) "Hide directory summary" else "Show directory summary"
+                font = font(if (active) JBFont.small().asBold() else JBFont.small())
+                isFocusable = false
+                isOpaque = false
+                isContentAreaFilled = false
+                isBorderPainted = false
+                cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+                val size = maxOf(scaled(18), getFontMetrics(font).height + scaled(2))
+                preferredSize = Dimension(size, size)
+                minimumSize = preferredSize
+                maximumSize = preferredSize
+                addMouseListener(
+                    object : MouseAdapter() {
+                        override fun mouseEntered(e: MouseEvent) {
+                            hovered = true
+                            repaint()
+                        }
+
+                        override fun mouseExited(e: MouseEvent) {
+                            hovered = false
+                            repaint()
+                        }
+                    },
+                )
+                addActionListener {
+                    state.toggleDirectorySummary(identity)
+                    actions.refresh()
+                }
+            }
+
+            override fun paintComponent(g: Graphics) {
+                val g2 = g.create() as Graphics2D
+                try {
+                    g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+                    g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
+                    val arc = scaled(5).toDouble()
+                    val rect = RoundRectangle2D.Double(0.5, 0.5, width - 1.0, height - 1.0, arc, arc)
+                    val accent = JBUI.CurrentTheme.Focus.focusColor()
+                    val bright = JBColor.isBright()
+                    val border = JBColor.border()
+                    val (fill, stroke, textColor) =
+                        when {
+                            isSelected ->
+                                Triple(
+                                    Color(accent.red, accent.green, accent.blue, if (bright) 34 else 52),
+                                    Color(accent.red, accent.green, accent.blue, 130),
+                                    UIUtil.getLabelForeground(),
+                                )
+                            hovered ->
+                                Triple(
+                                    JBUI.CurrentTheme.ActionButton.hoverBackground(),
+                                    Color(border.red, border.green, border.blue, 160),
+                                    UIUtil.getLabelForeground(),
+                                )
+                            else ->
+                                Triple(
+                                    null,
+                                    Color(border.red, border.green, border.blue, 95),
+                                    UIUtil.getContextHelpForeground(),
+                                )
+                        }
+                    fill?.let {
+                        g2.color = it
+                        g2.fill(rect)
+                    }
+                    g2.stroke = BasicStroke(1f)
+                    g2.color = stroke
+                    g2.draw(rect)
+                    g2.font = font
+                    g2.color = textColor
+                    val fm = g2.fontMetrics
+                    val x = (width - fm.stringWidth(text)) / 2
+                    val y = (height - fm.height) / 2 + fm.ascent
+                    g2.drawString(text, x, y)
+                } finally {
+                    g2.dispose()
+                }
+            }
+        }
 
     /** Entry actions are available from either half of the row. */
     private fun menu(node: SummaryNode): JPopupMenu =

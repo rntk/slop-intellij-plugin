@@ -274,6 +274,19 @@ internal class SummariesCanvasCards(
                                 refreshSummaries(tab)
                             }
                         }
+                    toggles +=
+                        PillCheckBox(
+                            "Directory summaries",
+                            "summaries-show-directories",
+                            "Show summaries for directories in addition to the top-level and file summaries",
+                            summariesView.showDirectorySummaries,
+                        ).apply {
+                            font = scaledFont(JBFont.small())
+                            addActionListener {
+                                summariesView.showDirectorySummaries = isSelected
+                                refreshSummaries(tab)
+                            }
+                        }
                 }
                 toggles +=
                     PillCheckBox(

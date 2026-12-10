@@ -49,6 +49,6 @@ internal suspend fun loadCanvasWalk(
             is CodeReviewLoader.LoadResult.Skipped -> skipped += SkippedFile(reviewPath, result.reason)
         }
     }
-    val scope = CodeScope(commonFolder(files.map { it.path }), "", walkPaths = paths.sorted())
+    val scope = CodeScope(commonFolder(files.map { it.path }), "", filePaths = paths.sorted())
     return CodeSnapshot(scope, files, skipped)
 }

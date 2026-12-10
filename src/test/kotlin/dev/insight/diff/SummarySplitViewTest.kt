@@ -34,6 +34,7 @@ import javax.swing.JComponent
 import javax.swing.JMenuItem
 import javax.swing.JScrollPane
 import javax.swing.JTextPane
+import javax.swing.JToggleButton
 import javax.swing.ScrollPaneConstants
 import javax.swing.SwingUtilities
 import javax.swing.event.PopupMenuEvent
@@ -49,6 +50,7 @@ class SummarySplitViewTest : BasePlatformTestCase() {
             NoteCanvas({}, {}).apply {
                 setSize(1600, 900)
                 summariesView.mode = ReviewSummariesMode.SPLIT
+                summariesView.showDirectorySummaries = true
             }
         try {
             canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(ReviewSummaries(tree), false, false)))
@@ -72,6 +74,7 @@ class SummarySplitViewTest : BasePlatformTestCase() {
             NoteCanvas({}, {}).apply {
                 setSize(1600, 900)
                 summariesView.mode = ReviewSummariesMode.SPLIT
+                summariesView.showDirectorySummaries = true
             }
 
         fun named(name: String) = descendants(canvas).single { it.name == name } as JComponent
@@ -157,6 +160,7 @@ class SummarySplitViewTest : BasePlatformTestCase() {
                 summariesView.mode = ReviewSummariesMode.SPLIT
                 summariesView.softWrap = true
                 summariesView.tagsCloud = true
+                summariesView.showDirectorySummaries = true
                 summariesView.selectLevel(ChangeSummariesViewState.branchLevels(tree), tree)
             }
 
@@ -222,6 +226,7 @@ class SummarySplitViewTest : BasePlatformTestCase() {
             NoteCanvas({}, {}).apply {
                 setSize(1600, 900)
                 summariesView.mode = ReviewSummariesMode.SPLIT
+                summariesView.showDirectorySummaries = true
             }
 
         fun named(name: String) = descendants(canvas).single { it.name == name } as JComponent
@@ -331,6 +336,7 @@ class SummarySplitViewTest : BasePlatformTestCase() {
             NoteCanvas({}, {}).apply {
                 setSize(1600, 900)
                 summariesView.mode = ReviewSummariesMode.SPLIT
+                summariesView.showDirectorySummaries = true
             }
         try {
             canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true)))
@@ -476,6 +482,7 @@ class SummarySplitViewTest : BasePlatformTestCase() {
             NoteCanvas({}, {}).apply {
                 setSize(1600, 900)
                 summariesView.mode = ReviewSummariesMode.SPLIT
+                summariesView.showDirectorySummaries = true
             }
         var dialogs = 0
         try {
@@ -533,6 +540,7 @@ class SummarySplitViewTest : BasePlatformTestCase() {
             NoteCanvas({}, {}, project = project).apply {
                 setSize(1600, 900)
                 summariesView.mode = ReviewSummariesMode.SPLIT
+                summariesView.showDirectorySummaries = true
             }
         val viewers = mutableMapOf<String, List<String>>()
         val heights = mutableMapOf<String, Pair<Int, Int>>()
@@ -600,6 +608,7 @@ class SummarySplitViewTest : BasePlatformTestCase() {
                 ).apply {
                     setSize(1600, 900)
                     summariesView.mode = ReviewSummariesMode.SPLIT
+                    summariesView.showDirectorySummaries = true
                 }
             var dialogOpened = false
             val interception = Disposer.newDisposable()
@@ -717,6 +726,7 @@ class SummarySplitViewTest : BasePlatformTestCase() {
             NoteCanvas({}, {}).apply {
                 setSize(1600, 900)
                 summariesView.mode = ReviewSummariesMode.SPLIT
+                summariesView.showDirectorySummaries = true
             }
 
         fun named(name: String) = descendants(canvas).single { it.name == name } as JComponent
@@ -815,6 +825,111 @@ class SummarySplitViewTest : BasePlatformTestCase() {
             } finally {
                 canvas.dispose()
             }
+        }
+    }
+
+    fun testDirectorySummariesHiddenByDefaultAndToggledGlobally() {
+        val tree = buildSummaryTree(files)
+        val summaries = ReviewSummaries(tree, tree.nodes.associate { it.id to "Summary of ${it.identity}." })
+        val canvas =
+            NoteCanvas({}, {}).apply {
+                setSize(1600, 900)
+                summariesView.mode = ReviewSummariesMode.SPLIT
+            }
+
+        fun named(name: String) = descendants(canvas).single { it.name == name } as JComponent
+
+        fun toggle() = named("summaries-show-directories") as JCheckBox
+
+        fun text(identity: String) = descendants(named("summary:$identity")).filterIsInstance<WrappedSummaryText>().singleOrNull()?.text
+
+        fun layout() = repeat(4) { layoutTree(canvas) }
+        try {
+            canvas.summariesView.expanded += listOf("root", "directory:src", "directory:src/nested")
+            canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true)))
+            layout()
+            assertFalse(canvas.summariesView.showDirectorySummaries)
+            assertFalse(toggle().isSelected)
+            assertEquals("Summary of root.", text("root"))
+            assertEquals("Summary of file:src/a.kt.", text("file:src/a.kt"))
+            assertEquals("Summary of file:src/nested/b.kt.", text("file:src/nested/b.kt"))
+            assertEquals("Summary of file:docs/readme.md.", text("file:docs/readme.md"))
+            assertNull("directory summaries are hidden by default", text("directory:src"))
+            assertNull(text("directory:src/nested"))
+            for (identity in listOf("root", "directory:src", "file:src/a.kt", "directory:src/nested")) {
+                assertEquals(named("summary-tree:$identity").height, named("summary:$identity").height)
+            }
+
+            toggle().doClick()
+            layout()
+            assertTrue(canvas.summariesView.showDirectorySummaries)
+            assertTrue(canvas.summariesView.fork().showDirectorySummaries)
+            assertTrue(toggle().isSelected)
+            assertEquals("Summary of directory:src.", text("directory:src"))
+            assertTrue(descendants(canvas).none { it.name?.startsWith("summary-dir-toggle:") == true })
+
+            toggle().doClick()
+            layout()
+            assertFalse(canvas.summariesView.showDirectorySummaries)
+            assertFalse(canvas.summariesView.fork().showDirectorySummaries)
+            assertNull(text("directory:src"))
+            assertTrue(descendants(canvas).any { it.name == "summary-dir-toggle:directory:src" })
+        } finally {
+            canvas.dispose()
+        }
+    }
+
+    fun testDirectorySummaryIconTogglesSingleDirectorySummary() {
+        val tree = buildSummaryTree(files)
+        val summaries = ReviewSummaries(tree, tree.nodes.associate { it.id to "Summary of ${it.identity}." })
+        val canvas =
+            NoteCanvas({}, {}).apply {
+                setSize(1600, 900)
+                summariesView.mode = ReviewSummariesMode.SPLIT
+            }
+
+        fun named(name: String) = descendants(canvas).single { it.name == name } as JComponent
+
+        fun dirToggle(identity: String) = named("summary-dir-toggle:$identity") as JToggleButton
+
+        fun text(identity: String) = descendants(named("summary:$identity")).filterIsInstance<WrappedSummaryText>().singleOrNull()?.text
+
+        fun layout() = repeat(4) { layoutTree(canvas) }
+        try {
+            canvas.summariesView.expanded += listOf("root", "directory:src", "directory:src/nested")
+            canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true)))
+            layout()
+            assertTrue(descendants(canvas).none { it.name == "summary-dir-toggle:root" })
+            assertTrue(descendants(canvas).none { it.name == "summary-dir-toggle:file:src/a.kt" })
+            val srcToggle = dirToggle("directory:src")
+            val nestedToggle = dirToggle("directory:src/nested")
+            assertEquals("S", srcToggle.text)
+            assertFalse(srcToggle.isSelected)
+            assertFalse(nestedToggle.isSelected)
+            assertNull(text("directory:src"))
+            assertNull(text("directory:src/nested"))
+
+            srcToggle.doClick()
+            layout()
+            assertTrue("directory:src" in canvas.summariesView.shownDirectorySummaries)
+            assertTrue("directory:src" in canvas.summariesView.fork().shownDirectorySummaries)
+            assertTrue("clicking S does not fold the directory", "directory:src" in canvas.summariesView.expanded)
+            assertTrue(dirToggle("directory:src").isSelected)
+            assertEquals("Summary of directory:src.", text("directory:src"))
+            assertNull("other directories stay hidden", text("directory:src/nested"))
+
+            dirToggle("directory:src").doClick()
+            layout()
+            assertFalse("directory:src" in canvas.summariesView.shownDirectorySummaries)
+            assertFalse(dirToggle("directory:src").isSelected)
+            assertNull(text("directory:src"))
+
+            dirToggle("directory:src/nested").doClick()
+            layout()
+            assertTrue(dirToggle("directory:src/nested").isSelected)
+            assertEquals("explicit S toggle shows even a single-file directory summary", "Summary of directory:src/nested.", text("directory:src/nested"))
+        } finally {
+            canvas.dispose()
         }
     }
 

@@ -120,6 +120,7 @@ class ContextSummariesTest {
     private fun canvas(launcher: ContextLauncher): NoteCanvas =
         NoteCanvas({}, {}, summaryActions = SummaryCanvasActions(contextSummaries = launcher)).apply {
             summariesView.mode = ReviewSummariesMode.SPLIT
+            summariesView.showDirectorySummaries = true
             showNotes(CanvasState(emptyList(), summaries = SummariesCard(original, running = false, canRun = true)))
         }
 

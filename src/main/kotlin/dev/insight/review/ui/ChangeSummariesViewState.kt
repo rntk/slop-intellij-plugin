@@ -68,6 +68,10 @@ internal class ChangeSummariesViewState(
     var mode = ReviewSummariesMode.HIERARCHY
     var tagsCloud = false
     var softWrap = false
+    /** Show directory summaries in Split view; when false, only root and file summaries show unless toggled per directory. */
+    var showDirectorySummaries = false
+    /** Directory node identities whose summaries are explicitly shown in Split view when [showDirectorySummaries] is false. */
+    val shownDirectorySummaries = hashSetOf<String>()
     var showOnlyUnviewed = false
     val expanded = hashSetOf<String>()
     private val seen = hashSetOf<String>()
@@ -301,6 +305,10 @@ internal class ChangeSummariesViewState(
         if (!expanded.remove(identity)) expanded += identity
     }
 
+    fun toggleDirectorySummary(identity: String) {
+        if (!shownDirectorySummaries.remove(identity)) shownDirectorySummaries += identity
+    }
+
     fun select(identity: String) {
         selected = if (selected == identity) null else identity
     }
@@ -409,6 +417,8 @@ internal class ChangeSummariesViewState(
             it.mode = mode
             it.tagsCloud = tagsCloud
             it.softWrap = softWrap
+            it.showDirectorySummaries = showDirectorySummaries
+            it.shownDirectorySummaries += shownDirectorySummaries
             it.showOnlyUnviewed = showOnlyUnviewed
             it.expanded += expanded
             it.seen += seen
