@@ -24,7 +24,7 @@ import dev.insight.context.location
 import dev.insight.ui.SourceChainLocation
 import dev.insight.ui.openSourceChain
 
-/** The directory or file on canvas, with captured file diffs opened by their host. */
+/** The directory or single file on canvas, with non-review hosts able to supply their own opener. */
 internal class OpenCanvasSessionContextAction : ContextAction {
     override val id = "explore.canvas"
     override val title get() = InsightBundle.message("context.action.canvas")
@@ -46,7 +46,9 @@ internal class OpenCanvasSessionContextAction : ContextAction {
             )
             return
         }
-        request.data[ContextKeys.OPEN_ON_CANVAS]?.let { return it(request.context) }
+        if (ContextKeys.REVIEW_FILE !in request.data) {
+            request.data[ContextKeys.OPEN_ON_CANVAS]?.let { return it(request.context) }
+        }
         val file =
             request.sourceFile()
                 ?: return report(request.project, InsightBundle.message("context.action.missing.file", request.context.location()))
@@ -58,6 +60,20 @@ internal class OpenCanvasSessionContextAction : ContextAction {
                     ?.first
                 ?: request.candidates.firstNotNullOfOrNull { it.lines?.first }
         openCanvasSession(request.project, file, line)
+    }
+}
+
+/** The diff file on canvas together with the other changed files connected to it in the review. */
+internal class OpenDiffCanvasSessionContextAction : ContextAction {
+    override val id = "explore.canvasRelated"
+    override val title get() = InsightBundle.message("context.action.canvas.related")
+    override val group = "Explore"
+    override val order = 11
+
+    override fun isAvailable(request: ContextRequest) = canOpenDiffRelatedOnCanvas(request.facts())
+
+    override fun perform(request: ContextRequest) {
+        request.data[ContextKeys.OPEN_ON_CANVAS]?.invoke(request.context)
     }
 }
 
@@ -160,7 +176,7 @@ internal class OpenDiffsWallContextAction : ContextAction {
     override val id = "explore.diffsWall"
     override val title get() = InsightBundle.message("context.action.diffs.wall")
     override val group = "Explore"
-    override val order = 11
+    override val order = 12
 
     override fun isAvailable(request: ContextRequest) =
         request.origin != ContextOrigin.DIFFS_WALL &&
@@ -178,7 +194,7 @@ internal class WalkthroughScopeContextAction : ContextAction {
     override val id = "explore.walkthroughScope"
     override val title get() = InsightBundle.message("context.action.walkthrough.scope")
     override val group = "Explore"
-    override val order = 13
+    override val order = 14
 
     override fun isAvailable(request: ContextRequest) =
         ContextKeys.WALK_SCOPE in request.data &&
@@ -205,7 +221,7 @@ internal class OpenCodeWallContextAction : ContextAction {
     override val id = "explore.codeWall"
     override val title get() = InsightBundle.message("context.action.code.wall")
     override val group = "Explore"
-    override val order = 12
+    override val order = 13
 
     override fun isAvailable(request: ContextRequest) =
         request.origin != ContextOrigin.CODE_WALL &&

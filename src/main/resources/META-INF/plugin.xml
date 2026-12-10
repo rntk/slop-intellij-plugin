@@ -115,6 +115,7 @@
         <contextAction implementation="dev.insight.context.actions.OpenInEditorAction"/>
         <contextAction implementation="dev.insight.context.actions.OpenInIdeDiffAction"/>
         <contextAction implementation="dev.insight.context.actions.OpenCanvasSessionContextAction"/>
+        <contextAction implementation="dev.insight.context.actions.OpenDiffCanvasSessionContextAction"/>
         <contextAction implementation="dev.insight.context.actions.OpenDiffsWallContextAction"/>
         <contextAction implementation="dev.insight.context.actions.WalkthroughScopeContextAction"/>
         <contextAction implementation="dev.insight.context.actions.SessionSummariesAction"/>

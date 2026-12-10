@@ -221,7 +221,8 @@ object ContextKeys {
 
     /**
      * Opens the context's file in a host-managed canvas session, using host state such as the Diffs wall snapshot.
-     * Review diff actions offer the canvas only when a host provides this.
+     * In a diff review, this opens the file together with its related changed files; review diff actions offer that
+     * option only when a host provides this.
      */
     val OPEN_ON_CANVAS = ContextKey<(CodeContext) -> Unit>("openOnCanvas")
 

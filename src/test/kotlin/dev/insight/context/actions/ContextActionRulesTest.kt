@@ -54,6 +54,7 @@ class ContextActionRulesTest {
             if (canOpenInEditor(f)) add("editor")
             if (canOpenInIdeDiff(f)) add("diff")
             if (canOpenOnCanvas(f)) add("canvas")
+            if (canOpenDiffRelatedOnCanvas(f)) add("canvasRelated")
             if (canShowCallGraph(f)) add("graph")
             if (canAddToFlowChart(f)) add("chart")
             if (canOpenSideBySide(f)) add("chain")
@@ -97,7 +98,14 @@ class ContextActionRulesTest {
     fun theRemovedSideOfADiffIsNotOnDisk() {
         for (kind in ContextScopeKind.entries) {
             val f = facts(context(kind, SourceSide.BEFORE, symbol = "function"), ContextOrigin.DIFFS_WALL, review = true)
-            assertEquals(kind.name, emptyList<String>(), available(f).filterNot { it == "diff" || it == "canvas" })
+            val expectedCanvas = if (kind == ContextScopeKind.DIRECTORY) listOf("canvas") else emptyList()
+            assertEquals(kind.name, expectedCanvas, available(f).filterNot { it == "diff" })
+            val withCanvas = f.copy(hasCanvasCallback = true)
+            assertEquals(
+                kind.name,
+                expectedCanvas,
+                available(withCanvas).filterNot { it == "diff" || it == "canvasRelated" },
+            )
         }
     }
 
@@ -112,24 +120,25 @@ class ContextActionRulesTest {
         val wall = { kind: ContextScopeKind, canvas: Boolean ->
             available(facts(context(kind, SourceSide.AFTER, symbol = "function"), ContextOrigin.DIFFS_WALL, review = true, canvas = canvas))
         }
-        assertEquals(listOf("editor", "diff", "canvas", "graph", "chart", "chain"), wall(ContextScopeKind.SYMBOL, true))
-        // The canvas of a review diff needs the host's way of opening it.
-        assertEquals(listOf("editor", "diff", "graph", "chart", "chain"), wall(ContextScopeKind.SYMBOL, false))
-        assertEquals(listOf("editor", "diff", "canvas", "chain"), wall(ContextScopeKind.HUNK, true))
-        assertEquals(listOf("editor", "diff", "canvas", "chain"), wall(ContextScopeKind.FILE_DIFF, true))
+        assertEquals(listOf("editor", "diff", "canvas", "canvasRelated", "graph", "chart", "chain"), wall(ContextScopeKind.SYMBOL, true))
+        // Opening only the file on canvas does not need the host's diff-graph callback; opening related diff files does.
+        assertEquals(listOf("editor", "diff", "canvas", "graph", "chart", "chain"), wall(ContextScopeKind.SYMBOL, false))
+        assertEquals(listOf("editor", "diff", "canvas", "canvasRelated", "chain"), wall(ContextScopeKind.HUNK, true))
+        assertEquals(listOf("editor", "diff", "canvas", "canvasRelated", "chain"), wall(ContextScopeKind.FILE_DIFF, true))
         val file = context(ContextScopeKind.FILE, SourceSide.AFTER, lines = null)
         assertEquals(
-            listOf("editor", "diff", "canvas", "tree"),
+            listOf("editor", "diff", "canvas", "canvasRelated", "tree"),
             available(facts(file, ContextOrigin.DIFFS_WALL, review = true, canvas = true)),
         )
         // The whole change has no single file to open.
         assertEquals(emptyList<String>(), wall(ContextScopeKind.CHANGE, true))
+        assertEquals(listOf("canvas"), wall(ContextScopeKind.DIRECTORY, true))
     }
 
     @Test
     fun theIdeDiffDoesNotOfferItself() {
         val f = facts(context(ContextScopeKind.HUNK, SourceSide.AFTER), ContextOrigin.IDE_DIFF, review = true)
-        assertEquals(listOf("editor", "chain"), available(f))
+        assertEquals(listOf("editor", "canvas", "chain"), available(f))
     }
 
     @Test

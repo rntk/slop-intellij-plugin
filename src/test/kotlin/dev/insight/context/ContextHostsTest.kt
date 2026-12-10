@@ -9,6 +9,7 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.agent.SourceSide
 import dev.insight.context.actions.ContextSummaryGeneration
 import dev.insight.context.actions.OpenCanvasSessionContextAction
+import dev.insight.context.actions.OpenDiffCanvasSessionContextAction
 import dev.insight.context.actions.OpenDiffsWallContextAction
 import dev.insight.context.actions.SessionWalkthroughAction
 import dev.insight.diff.ReviewDiffCaret
@@ -75,12 +76,16 @@ class ContextHostsTest : BasePlatformTestCase() {
             assertTrue(selection.text.contains("int y = 3;"))
             val request = ContextRequest(project, selection, pick.candidates, pick.origin, pick.data, null)
             val canvasAction = OpenCanvasSessionContextAction()
+            val diffCanvasAction = OpenDiffCanvasSessionContextAction()
             val wallAction = OpenDiffsWallContextAction()
             val walkthroughAction = SessionWalkthroughAction()
             assertTrue(canvasAction.isAvailable(request))
+            assertTrue(diffCanvasAction.isAvailable(request))
             assertTrue(wallAction.isAvailable(request))
             assertTrue(walkthroughAction.isAvailable(request))
             canvasAction.perform(request)
+            assertNull(canvas)
+            diffCanvasAction.perform(request)
             wallAction.perform(request)
             walkthroughAction.perform(request)
             assertEquals(file to 3, canvas)
@@ -91,6 +96,7 @@ class ContextHostsTest : BasePlatformTestCase() {
             val change = pick.candidates.single { it.kind == ContextScopeKind.CHANGE }
             val changeRequest = ContextRequest(project, change, pick.candidates, pick.origin, pick.data, null)
             assertFalse(canvasAction.isAvailable(changeRequest))
+            assertFalse(diffCanvasAction.isAvailable(changeRequest))
             wallAction.perform(changeRequest)
             assertEquals(listOf(file, other), wall)
         } finally {

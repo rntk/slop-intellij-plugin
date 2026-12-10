@@ -3,9 +3,6 @@ package dev.insight.diff
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.ui.awt.RelativePoint
-import dev.insight.agent.SourceSide
-import dev.insight.agent.findSourceFile
-import dev.insight.canvas.openCanvasSession
 import dev.insight.context.CodeContext
 import dev.insight.context.ContextData
 import dev.insight.context.ContextKeys
@@ -297,14 +294,6 @@ internal class DiffCanvasCards(
         session?.addPickerActions(data, file, number)
         val files = session?.files ?: content.walkthrough?.files
         prepareContextPicker(project, point.component, point) {
-            findSourceFile(project, file.path, file.absolutePath)?.let { currentFile ->
-                data.put(ContextKeys.OPEN_ON_CANVAS) { context ->
-                    val currentLine =
-                        context.lines?.first?.takeIf { context.side == SourceSide.AFTER }
-                            ?: line?.new ?: hunk.newStart.takeIf { it > 0 }
-                    if (currentFile.isValid) openCanvasSession(project, currentFile, currentLine)
-                }
-            }
             reviewDiffPick(project, ContextOrigin.OTHER, file, number, side, files, data)
         }
     }

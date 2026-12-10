@@ -55,16 +55,25 @@ internal fun canOpenInIdeDiff(f: ContextFacts) =
         f.kind != ContextScopeKind.DIRECTORY &&
         f.kind != ContextScopeKind.SUMMARY
 
-/** Directory scopes open live project content. Captured file diffs use their host's canvas. */
+/** Directory scopes open live project content. Review diffs open only their on-disk file here; related diff files use [canOpenDiffRelatedOnCanvas]. */
 internal fun canOpenOnCanvas(f: ContextFacts) =
     when {
         f.kind == ContextScopeKind.SUMMARY -> false
         f.kind == ContextScopeKind.DIRECTORY -> f.hasFile
-        f.hasReviewFile -> f.hasCanvasCallback && f.kind != ContextScopeKind.CHANGE && f.context.path != null
+        f.hasReviewFile -> f.onDisk
         else ->
             f.onDisk &&
                 f.kind in setOf(ContextScopeKind.FILE, ContextScopeKind.SYMBOL, ContextScopeKind.LINE, ContextScopeKind.SELECTION)
     }
+
+/** Opens the picked review file on canvas together with the other changed files connected to it in the diff. */
+internal fun canOpenDiffRelatedOnCanvas(f: ContextFacts) =
+    f.hasReviewFile &&
+        f.hasCanvasCallback &&
+        f.kind != ContextScopeKind.CHANGE &&
+        f.kind != ContextScopeKind.DIRECTORY &&
+        f.kind != ContextScopeKind.SUMMARY &&
+        f.context.path != null
 
 internal fun canShowCallGraph(f: ContextFacts) =
     f.onDisk &&

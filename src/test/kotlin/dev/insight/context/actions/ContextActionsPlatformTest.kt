@@ -19,6 +19,7 @@ import dev.insight.context.ReviewDestination
 import dev.insight.context.ScopedReviewDestination
 import dev.insight.context.captureEditorPick
 import dev.insight.context.directoryScope
+import dev.insight.context.reviewDiffPick
 import dev.insight.context.toMarkdown
 import dev.insight.diff.ReviewFile
 import dev.insight.review.SummaryKind
@@ -64,6 +65,7 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
                     "open.editor",
                     "open.diff",
                     "explore.canvas",
+                    "explore.canvasRelated",
                     "explore.callGraph",
                     "explore.flowChart",
                     "explore.sideBySide",
@@ -240,5 +242,39 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
         action("open.editor").perform(bare)
         val editor = FileEditorManager.getInstance(project).selectedTextEditor!!
         assertEquals(4, editor.document.getLineNumber(editor.selectionModel.selectionStart))
+    }
+
+    fun testDiffReviewSeparatesSingleFileCanvasFromRelatedDiffCanvas() {
+        val before = "class A {\n    void run() {\n        int x = 1;\n    }\n}\n"
+        val after = "class A {\n    void run() {\n        int x = 2;\n    }\n}\n"
+        val patch = "@@ -2,3 +2,3 @@\n     void run() {\n-        int x = 1;\n+        int x = 2;\n     }\n"
+        val reviewFile = ReviewFile("src/A.java", "/nowhere/src/A.java", null, "modified", patch, "1", before, after)
+        val relatedOpened = mutableListOf<CodeContext>()
+        val data = ContextData().put(ContextKeys.OPEN_ON_CANVAS) { context -> relatedOpened += context }
+        val diffPick = reviewDiffPick(project, ContextOrigin.DIFFS_WALL, reviewFile, 3, SourceSide.AFTER, listOf(reviewFile), data)
+
+        for (kind in listOf(ContextScopeKind.SYMBOL, ContextScopeKind.HUNK, ContextScopeKind.FILE_DIFF, ContextScopeKind.FILE)) {
+            val req = request(diffPick, kind)
+            val ids = ContextActionRegistry.getInstance().actions(req).map { it.id }.toSet()
+            assertTrue(kind.name, "explore.canvas" in ids)
+            assertTrue(kind.name, "explore.canvasRelated" in ids)
+        }
+
+        val symbolRequest = request(diffPick, ContextScopeKind.SYMBOL, "run")
+        action("explore.canvas").perform(symbolRequest)
+        assertEquals(emptyList<CodeContext>(), relatedOpened)
+
+        action("explore.canvasRelated").perform(symbolRequest)
+        assertEquals(listOf(symbolRequest.context), relatedOpened)
+
+        val editorPick = pick()
+        val editorIds =
+            ContextActionRegistry
+                .getInstance()
+                .actions(request(editorPick, ContextScopeKind.SYMBOL, "render"))
+                .map { it.id }
+                .toSet()
+        assertTrue("explore.canvas" in editorIds)
+        assertFalse("explore.canvasRelated" in editorIds)
     }
 }
