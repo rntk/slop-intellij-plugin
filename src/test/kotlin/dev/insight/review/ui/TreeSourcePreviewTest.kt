@@ -1,5 +1,7 @@
 package dev.insight.review.ui
 
+import com.intellij.openapi.Disposable
+import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.util.ui.JBUI
 import dev.insight.codereview.CodeFile
@@ -11,6 +13,7 @@ import java.awt.Container
 import java.awt.event.KeyEvent
 import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
+import javax.swing.JPanel
 import javax.swing.JToggleButton
 import javax.swing.KeyStroke
 
@@ -122,6 +125,49 @@ class TreeSourcePreviewTest : BasePlatformTestCase() {
         } finally {
             builder.dispose()
         }
+    }
+
+    fun testPreviewReusesRecentWindowsAndReleasesTheLeastRecentlyUsedViewer() {
+        val host = JPanel()
+        val disposed = mutableListOf<String>()
+        val controller = TreeSourcePreviewController(
+            host = host,
+            sources = { target -> listOf(CodeFile(target.path, "/repo/${target.path}", "")) to 1 },
+            anchorBounds = { null },
+            project = project,
+            createViewer = { file ->
+                object : JPanel(), Disposable {
+                    override fun dispose() {
+                        disposed += file.path
+                    }
+                }
+            },
+            open = null,
+            following = false,
+            width = null,
+            followingChanged = {},
+            pinnedChanged = {},
+            widthChanged = {},
+            escape = {},
+            changed = {},
+        )
+        val capacity = TreeSourcePreviewController.CACHED_WINDOWS
+        val targets = List(capacity + 1) { TreeSourcePreviewTarget("$it.kt", directory = false, title = "$it.kt") }
+        try {
+            controller.pin(targets.first())
+            val first = controller.shown
+            targets.subList(1, capacity).forEach(controller::pin)
+            controller.pin(targets.first())
+            assertSame(first, controller.shown)
+
+            controller.pin(targets.last())
+            assertEquals(listOf(targets[1].path), disposed)
+            assertEquals(capacity, host.componentCount)
+        } finally {
+            Disposer.dispose(controller)
+        }
+        assertEquals(targets.map { it.path }.sorted(), disposed.sorted())
+        assertEquals(0, host.componentCount)
     }
 
     private fun hover(

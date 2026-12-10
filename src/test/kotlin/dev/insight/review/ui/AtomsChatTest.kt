@@ -1,6 +1,7 @@
 package dev.insight.review.ui
 
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.ApplicationRule
 import dev.insight.agent.ChatBackend
 import dev.insight.agent.ChatMessage
@@ -14,16 +15,21 @@ import dev.insight.review.atoms.AtomChatFocus
 import dev.insight.review.atoms.AtomSummaries
 import dev.insight.review.atoms.AtomUnit
 import dev.insight.review.atoms.diffAtoms
+import dev.insight.review.wall.WallChatPanel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.ClassRule
 import org.junit.Test
+import java.awt.event.FocusEvent
 import java.awt.geom.Point2D
+import javax.swing.SwingUtilities
 
 class AtomsChatTest {
     companion object {
@@ -64,21 +70,13 @@ class AtomsChatTest {
         test: (AtomsPanel, MutableList<AtomChatFocus>) -> Unit,
     ) {
         val scope = CoroutineScope(SupervisorJob())
-        val store =
-            AtomChats(project, scope) {
-                object : ChatBackend {
-                    override suspend fun reply(
-                        messages: List<ChatMessage>,
-                        onToolCall: suspend (ToolCallEvent) -> Unit,
-                    ) = "ok"
-                }
-            }
+        val store = chatStore(scope)
         val opened = mutableListOf<AtomChatFocus>()
         val port = AtomChatPort(store, { focus -> opened += focus }) { opened.lastOrNull()?.key }
         val panel =
             AtomsPanel(
-                AtomsCard(files, summaries, ReviewTopics(files, mapOf(fileA.path to "Core > Parsing", fileB.path to "Core > Output"))),
-                AtomsViewState(),
+                AtomsContent(files, summaries, ReviewTopics(files, mapOf(fileA.path to "Core > Parsing", fileB.path to "Core > Output"))),
+                AtomsReadingState(),
                 AtomsPanelActions(chat = port.takeIf { chats }),
                 memory = CameraMemory().apply { camera = DocumentCamera(1.0, 0.0, 0.0) },
             ).apply {
@@ -90,10 +88,20 @@ class AtomsChatTest {
             test(panel, opened)
         } finally {
             panel.dispose()
-            store.dispose()
+            Disposer.dispose(store)
             scope.cancel()
         }
     }
+
+    private fun chatStore(scope: CoroutineScope) =
+        AtomChats(project, scope) {
+            object : ChatBackend {
+                override suspend fun reply(
+                    messages: List<ChatMessage>,
+                    onToolCall: suspend (ToolCallEvent) -> Unit,
+                ) = "ok"
+            }
+        }
 
     private fun buttons(panel: AtomsPanel) = allDescendants(panel).filterIsInstance<AtomChatButton>()
 
@@ -144,6 +152,57 @@ class AtomsChatTest {
             // The open chat keeps its button shown and marked.
             assertTrue(button.shown)
         }
+
+    @Test
+    fun `keyboard focus keeps a visible chat button in place and reveals a hidden one`() =
+        withPanel { panel, _ ->
+            val button = buttons(panel).single { it.name == "atoms-chat:${fileA.path}#${parse.id}.0" }
+            val focus = FocusEvent(button, FocusEvent.FOCUS_GAINED, false, null, FocusEvent.Cause.TRAVERSAL_FORWARD)
+            val area = SwingUtilities.convertRectangle(button.parent, button.bounds, panel)
+            assertTrue(panel.bounds.contains(area))
+            val initial = panel.camera
+            button.focusListeners.forEach { it.focusGained(focus) }
+            assertEquals(initial, panel.camera)
+            assertFalse(panel.hasReturnPoint)
+
+            panel.setSize(panel.width, area.y)
+            panel.doLayout()
+            button.focusListeners.forEach { it.focusGained(focus) }
+            assertTrue(panel.camera != initial)
+        }
+
+    @Test
+    fun `inactive chat windows are released unless they hold drafts and conversations survive reopening`() {
+        val scope = CoroutineScope(SupervisorJob())
+        val store = chatStore(scope)
+        val dock = AtomChatDock(store, onClose = {}, reveal = {})
+        val first = AtomChatFocus.File(fileA.path, emptyList(), null)
+        val second = AtomChatFocus.File(fileB.path, emptyList(), null)
+        fun shownWindow() = dock.components.filterIsInstance<WallChatPanel>().single()
+
+        try {
+            dock.show(first)
+            val draftWindow = shownWindow()
+            val firstConversation = store.chats.active(first.key)
+            draftWindow.input.text = "Unsent question"
+            dock.show(second)
+            val emptyWindow = shownWindow()
+            val secondConversation = store.chats.active(second.key)
+
+            dock.show(first)
+            assertSame(draftWindow, shownWindow())
+            assertEquals("Unsent question", shownWindow().input.text)
+            assertSame(firstConversation, store.chats.active(first.key))
+
+            dock.show(second)
+            assertNotSame(emptyWindow, shownWindow())
+            assertSame(secondConversation, store.chats.active(second.key))
+        } finally {
+            Disposer.dispose(dock)
+            Disposer.dispose(store)
+            scope.cancel()
+        }
+    }
 
     @Test
     fun `an atom heading's chat button opens a chat about the whole atom`() =

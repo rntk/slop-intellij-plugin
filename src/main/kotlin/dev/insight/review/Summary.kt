@@ -28,6 +28,13 @@ data class Summary(
         ranges.indexOfFirst { offset in it }.takeIf { it >= 0 }
             ?: ranges.indexOfLast { it.last + 1 == offset }.takeIf { it >= 0 }
 
+    /** The evidence rows cited by [segment], sorted by their starting row. */
+    fun citedRows(segment: Int): List<IntRange> =
+        segments.getOrNull(segment)?.sources.orEmpty()
+            .filterIsInstance<SummarySource.Rows>()
+            .map { it.first..it.last }
+            .sortedBy { it.first }
+
     /** The segments a parent can cite: those with sources, or every one when nothing in the summary cites anything. */
     val claims: List<Int> get() =
         segments.indices

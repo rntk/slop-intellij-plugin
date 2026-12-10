@@ -110,8 +110,14 @@ abstract class ReviewTabState<S : ReviewSource> internal constructor(
     var groupingVisible = false
         private set
 
-    /** The Atoms view's summaries and grouping, retained across snapshot changes. */
-    val atoms = ReviewAtoms(cache?.let { AtomSummaryCache(it, mode) })
+    /** The Atoms view's summaries, retained across snapshot changes. */
+    val atoms = ReviewAtoms()
+
+    /** The Atoms view's active outline grouping and scope filter. */
+    val atomsView = AtomViewState<S>()
+
+    /** Disk cache for per-file atom summaries in this review mode; null in tests without disk storage. */
+    internal val atomCache: AtomSummaryCache? = cache?.let { AtomSummaryCache(it, mode) }
 
     /** Whether the experimental Atoms page is on the canvas. */
     var atomsVisible = false
@@ -134,6 +140,7 @@ abstract class ReviewTabState<S : ReviewSource> internal constructor(
             ReviewPipeline.GROUPING -> grouping.complete
             ReviewPipeline.GROUPING_SUMMARIES -> grouping.labels.isEmpty() || groupingSummaries.complete
             ReviewPipeline.WALKTHROUGH -> true
+            ReviewPipeline.ATOMS -> atoms.isCompleteFor(snapshotFiles)
         }
 
     /**

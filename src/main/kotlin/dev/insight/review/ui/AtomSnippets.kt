@@ -1,9 +1,12 @@
 package dev.insight.review.ui
 
-import dev.insight.review.SummarySource
+import dev.insight.InsightBundle
+import dev.insight.review.PATCH_HUNK_HEADER
+import dev.insight.review.PatchLineKind
 import dev.insight.review.atoms.AtomDocument
 import dev.insight.review.atoms.AtomKind
 import dev.insight.review.atoms.AtomUnit
+import dev.insight.review.patchBodyLineKind
 
 /*
  * What the Atoms view shows of a summary sentence's evidence, as plain row math so it is testable without Swing: which rows
@@ -43,10 +46,8 @@ internal fun atomSentenceRows(
             ?.let {
                 document.summaries
                     .summary(unit.id)
-                    ?.segments
-                    ?.getOrNull(it)
-            }?.sources
-            ?.filterIsInstance<SummarySource.Rows>()
+                    ?.citedRows(it)
+            }
             ?.flatMap { unit.clip(minOf(it.first, it.last), maxOf(it.first, it.last)) }
             ?.map { it.first..it.last }
             .orEmpty()
@@ -99,28 +100,21 @@ internal fun rowSet(rows: List<IntRange>): Set<Int> = rows.flatMapTo(hashSetOf()
 /** Digits of the largest line number of a file of [lines] lines, so slices of it share one gutter width. */
 internal fun lineDigits(lines: Int): Int = maxOf(lines, 1).toString().length
 
-/** Lines of [text] as split on line breaks, a final break ending the last line rather than starting another. */
-internal fun textLines(text: String): List<String> =
-    text
-        .replace("\r\n", "\n")
-        .split('\n')
-        .let { if (it.size > 1 && it.last().isEmpty()) it.dropLast(1) else it }
-
 /** "Lines 3–7, 12" or "Rows 3–7" for [rows], for a source card's heading. */
 internal fun rowsLabel(
     rows: List<IntRange>,
     kind: AtomKind,
 ): String {
-    val noun = if (kind == AtomKind.HUNK) "Diff rows" else "Lines"
-    return "$noun " + rows.joinToString(", ") { if (it.first == it.last) "${it.first}" else "${it.first}–${it.last}" }
+    val ranges = rows.joinToString(", ") { if (it.first == it.last) "${it.first}" else "${it.first}–${it.last}" }
+    return InsightBundle.message(if (kind == AtomKind.HUNK) "atoms.rows.diff" else "atoms.rows.source", ranges)
 }
 
 /** A unit's heading in the wall: its label, and for source units where it is. */
 internal fun unitTitle(unit: AtomUnit): String =
     when (unit.kind) {
         AtomKind.HUNK -> unit.label
-        AtomKind.FILE, AtomKind.REST -> "Lines ${unit.rows.first}–${unit.rows.last}"
-        AtomKind.DECLARATION -> "${unit.label} · lines ${unit.rows.first}–${unit.rows.last}"
+        AtomKind.FILE, AtomKind.REST -> InsightBundle.message("atoms.rows.title.range", unit.rows.first.toString(), unit.rows.last.toString())
+        AtomKind.DECLARATION -> InsightBundle.message("atoms.rows.title.declaration", unit.label, unit.rows.first.toString(), unit.rows.last.toString())
     }
 
 /** The rows a snippet of [unit] may show as context; see [AtomSentenceRows.bounds]. */
@@ -185,8 +179,6 @@ internal class TextLineIndex(
     }
 }
 
-internal enum class PatchLineKind { CONTEXT, ADDED, REMOVED, HUNK, NOTE }
-
 /**
  * Pre-indexed row offsets, kinds, old/new line numbers and nearest hunk header for a unified patch, built once per
  * snapshot so sentence hover parses only the cited window.
@@ -201,6 +193,8 @@ internal class PatchLineIndex(
     private val kinds: ByteArray
 
     val lineCount: Int get() = lineStarts.size
+    val addedLines: Int
+    val removedLines: Int
 
     init {
         var cap = 64
@@ -210,6 +204,8 @@ internal class PatchLineIndex(
         var news = IntArray(cap)
         var kindBytes = ByteArray(cap)
         var count = 0
+        var added = 0
+        var removed = 0
 
         var start = 0
         var old = 0
@@ -230,7 +226,7 @@ internal class PatchLineIndex(
             starts[count] = start
             val hunk =
                 if (patch.startsWith("@@ -", start)) {
-                    HUNK.find(patch.substring(start, end))
+                    PATCH_HUNK_HEADER.find(patch.substring(start, end))
                 } else {
                     null
                 }
@@ -243,25 +239,24 @@ internal class PatchLineIndex(
                 olds[count] = -1
                 news[count] = -1
             } else {
-                val first = if (start < end) patch[start] else '\u0000'
-                when {
-                    !inHunk || first == '[' || first == '\\' -> {
-                        kindBytes[count] = PatchLineKind.NOTE.ordinal.toByte()
+                val kind = patchBodyLineKind(inHunk, if (start < end) patch[start] else null)
+                kindBytes[count] = kind.ordinal.toByte()
+                when (kind) {
+                    PatchLineKind.NOTE, PatchLineKind.HUNK -> {
                         olds[count] = -1
                         news[count] = -1
                     }
-                    first == '+' -> {
-                        kindBytes[count] = PatchLineKind.ADDED.ordinal.toByte()
+                    PatchLineKind.ADDED -> {
                         olds[count] = -1
                         news[count] = new++
+                        added++
                     }
-                    first == '-' -> {
-                        kindBytes[count] = PatchLineKind.REMOVED.ordinal.toByte()
+                    PatchLineKind.REMOVED -> {
                         olds[count] = old++
                         news[count] = -1
+                        removed++
                     }
-                    else -> {
-                        kindBytes[count] = PatchLineKind.CONTEXT.ordinal.toByte()
+                    PatchLineKind.CONTEXT -> {
                         olds[count] = old++
                         news[count] = new++
                     }
@@ -276,6 +271,8 @@ internal class PatchLineIndex(
         oldNumbers = olds.copyOf(count)
         newNumbers = news.copyOf(count)
         kinds = kindBytes.copyOf(count)
+        addedLines = added
+        removedLines = removed
     }
 
     fun rawLine(index: Int): String {
@@ -298,8 +295,4 @@ internal class PatchLineIndex(
     fun newLine(index: Int): Int? = newNumbers[index].takeIf { it >= 0 }
 
     fun hunkRowAt(index: Int): Int = if (index in hunkRows.indices) hunkRows[index] else -1
-
-    companion object {
-        private val HUNK = Regex("""^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@""")
-    }
 }

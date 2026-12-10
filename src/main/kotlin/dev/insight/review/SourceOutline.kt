@@ -51,3 +51,14 @@ interface SourceOutlines {
         done: () -> Unit,
     )
 }
+
+/** Container declarations of an outline that decompose into their child members when they have any. */
+internal val OUTLINE_CONTAINER_KINDS =
+    setOf(
+        RadarSymbolKind.CLASS,
+        RadarSymbolKind.INTERFACE,
+        RadarSymbolKind.ENUM,
+        RadarSymbolKind.STRUCT,
+        RadarSymbolKind.OBJECT,
+        RadarSymbolKind.IMPL,
+    )

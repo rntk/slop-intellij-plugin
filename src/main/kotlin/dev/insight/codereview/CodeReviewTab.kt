@@ -27,7 +27,6 @@ import dev.insight.chat.ChatSession
 import dev.insight.chat.LlmChatBackend
 import dev.insight.chat.SourcePoints
 import dev.insight.core.withCountProgress
-import dev.insight.decisions.configuredDecisions
 import dev.insight.llm.CompletionFn
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.CapturedReviewContext
@@ -48,9 +47,8 @@ import dev.insight.review.SymbolFile
 import dev.insight.review.TOPIC_SUMMARIES_MISSING
 import dev.insight.review.TreeBriefer
 import dev.insight.review.WordScope
-import dev.insight.review.atoms.AtomChatFocus
-import dev.insight.review.atoms.AtomChatReview
-import dev.insight.review.atoms.atomChatPrompt
+import dev.insight.review.atoms.ReviewAtom
+import dev.insight.review.atoms.ReviewDialect
 import dev.insight.review.atoms.codeAtoms
 import dev.insight.review.chatFocus
 import dev.insight.review.current
@@ -60,10 +58,7 @@ import dev.insight.review.seedTopicSummaries
 import dev.insight.review.summariesFocus
 import dev.insight.review.summariesReply
 import dev.insight.review.topicsReply
-import dev.insight.review.ui.AtomChats
-import dev.insight.review.ui.AtomsCanvasActions
-import dev.insight.review.ui.AtomsCard
-import dev.insight.review.ui.AtomsRunner
+import dev.insight.review.ui.AtomsMode
 import dev.insight.review.ui.CanvasState
 import dev.insight.review.ui.ChartSearchActions
 import dev.insight.review.ui.FileStructure
@@ -84,6 +79,7 @@ import dev.insight.review.ui.findReportSourceFileSuspending
 import dev.insight.review.ui.openHighlightedLines
 import dev.insight.review.ui.readPsiThen
 import dev.insight.review.ui.readVirtualFileTextSuspending
+import dev.insight.review.ui.resolveCompletion
 import dev.insight.review.ui.summaryStats
 import dev.insight.review.ui.topicStats
 import dev.insight.review.wall.MAX_ADDED_FILE_BYTES
@@ -119,7 +115,7 @@ internal class CodeReviewTab(
     paths: Set<String>?,
     private val selectedPaths: () -> List<String>,
     private val openFile: (path: String, line: Int?) -> Unit,
-    private val complete: CompletionFn? = null,
+    complete: CompletionFn? = null,
     focus: ChatFocus? = null,
     /** Opens a new tab whose chat is focused on a summary entry. */
     private val toChat: (ChatFocus) -> Unit = {},
@@ -129,6 +125,7 @@ internal class CodeReviewTab(
         CodeReviewState(paths, cache, project.service<ReviewedMarkStore>()),
         focus,
         ReviewVocabulary.CODE,
+        complete,
     ) {
     private val sourcePoints = SourcePoints(project, "Code chat")
 
@@ -168,8 +165,6 @@ internal class CodeReviewTab(
                     "project files are read when a question needs them."
             }
         }, subject = { path -> if (path == WALL_CANVAS_CHAT) "the wall's files" else path.substringAfterLast('/') })
-    /** The Atoms page's chats about its sentences, atoms, files and topics, kept for the tab's life. */
-    private val atomChats = AtomChats(project, scope, ::atomChatBackend)
     private val codeCards =
         CodeCanvasCards(
             open = { path -> openFile(path, null) },
@@ -207,7 +202,7 @@ internal class CodeReviewTab(
     protected override val summaryLauncher =
         ReviewContextSummaryLauncher(project, scope) {
             val snapshot = state.snapshot
-            val rawComplete = this.complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
+            val rawComplete = resolveCompletion(complete)
             val complete =
                 tracedFileCompletion(
                     snapshot.files.map { TraceFile(it.path, source = it.text) },
@@ -414,8 +409,7 @@ internal class CodeReviewTab(
                         )
                     }
                 val question = messages.lastOrNull()?.text.orEmpty()
-                val rawComplete =
-                    this@CodeReviewTab.complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
+                val rawComplete = resolveCompletion(complete)
                 val complete =
                     tracedFileCompletion(
                         context.snapshot.files.map { TraceFile(it.path, source = it.text) },
@@ -526,8 +520,7 @@ internal class CodeReviewTab(
                                     ?: return "$path is no longer in this review's scope, so there is no source to discuss."
                             CodeFile(path, vf.path, text)
                         }
-                    val complete =
-                        this@CodeReviewTab.complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
+                    val complete = resolveCompletion(complete)
                     val budget = configuredChatBudget(ChatProfile.FOCUSED)
                     return LlmChatBackend(
                         complete,
@@ -554,8 +547,7 @@ internal class CodeReviewTab(
                         Triple(captureContext(), state.wallFiles, codePromptScope(state.snapshot.scope, state.scopePaths))
                     }
                 if (files.isEmpty()) return "The wall shows no files, so there is no source to discuss."
-                val complete =
-                    this@CodeReviewTab.complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
+                val complete = resolveCompletion(complete)
                 val budget = configuredChatBudget(ChatProfile.FOCUSED)
                 return LlmChatBackend(
                     complete,
@@ -566,49 +558,10 @@ internal class CodeReviewTab(
             }
         }
 
-    /**
-     * One turn of an Atoms chat: the part it is about, with its source and summaries, is pinned; the same tools as a Code wall
-     * chat read the rest of the scope and current project files.
-     */
-    private fun atomChatBackend(focus: AtomChatFocus): ChatBackend =
-        object : ChatBackend {
-            override suspend fun reply(
-                messages: List<ChatMessage>,
-                onToolCall: suspend (ToolCallEvent) -> Unit,
-            ): String {
-                val budget = configuredChatBudget(ChatProfile.FOCUSED)
-                val (context, files, scopeName) =
-                    withContext(Dispatchers.EDT) {
-                        Triple(captureContext(), state.snapshot.files, codePromptScope(state.snapshot.scope, state.scopePaths))
-                    }
-                val wanted = focus.paths.toSet()
-                val prompt =
-                    withContext(Dispatchers.Default) {
-                        atomChatPrompt(focus, AtomChatReview.CODE, files.filter { it.path in wanted }.associateBy { it.path }, scopeName, budget.pinnedChars)
-                    }
-                val complete =
-                    this@CodeReviewTab.complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
-                return LlmChatBackend(complete, codeWallChatTools(context) + projectContextTools(project), prompt, budget)
-                    .reply(messages, onToolCall)
-            }
-        }
-
     override val chat = ChatPanel(project, session, title = "Code Chat", showFileTrace = true)
     override val chatInput get() = chat.input
 
     init {
-        codeCards.atomsActions =
-            AtomsCanvasActions(
-                generate = { fresh -> startAtoms(fresh) },
-                stop = { atomsRunner.stop() },
-                openFile = { path -> openFile(path, null) },
-                showWholeReview = { openAtoms() },
-                remove = {
-                    state.hideAtoms()
-                    renderCanvas()
-                },
-                chats = atomChats,
-            )
         minimumSize = JBUI.size(300, 200)
         chat.input.emptyText.text = "/summaries, /topics, /explain or ask about the code in scope…"
         add(
@@ -621,7 +574,6 @@ internal class CodeReviewTab(
         Disposer.register(this, chat)
         Disposer.register(this, canvas)
         Disposer.register(this, wallChats)
-        Disposer.register(this, atomChats)
         Disposer.register(this, sourcePoints)
         Disposer.register(this, followSession(before = { if (!session.busy) applyHeld() }, updateControls = ::updateControls))
         updateControls()
@@ -658,7 +610,7 @@ internal class CodeReviewTab(
         val previousNotes = state.notes.size
         state.update(snapshot)
         if (state.revision != previousRevision) {
-            restoreAtoms()
+            atoms.onRevisionChanged()
             scopedSummaryFill.cancel()
             canvas.stopTopicSummaryRun()
             requeueRunningPipeline()
@@ -681,66 +633,25 @@ internal class CodeReviewTab(
         return previousNotes - state.notes.size
     }
 
-    private val atomsRunner = AtomsRunner(project, scope) { atomsChanged() }
+    override fun createAtomsMode(): AtomsMode<CodeFile> =
+        object : AtomsMode<CodeFile> {
+            override val dialect = ReviewDialect.CODE
 
-    private fun atomsContent(): AtomsCard? {
-        if (!state.atomsVisible) return null
-        val files = state.atoms.filesIn(state.snapshot.files)
-        return AtomsCard(
-            files,
-            state.atoms.shownFor(files),
-            state.topics,
-            running = atomsRunner.running,
-            progress = atomsRunner.progress,
-            message = atomsRunner.message,
-            canRun = !state.refreshing && files.isNotEmpty(),
-            allFilesCovered = state.atoms.covers(files),
-            scope = state.atoms.scope?.label,
-            reviewSummaries = state.summaries,
-            topicSummaries = state.topicSummaries,
-        )
-    }
+            override suspend fun extract(files: List<CodeFile>): List<ReviewAtom> = codeAtoms(project, files)
 
-    /** Updates the Atoms page and tile after a run's progress or saved batch, without rebuilding the canvas. */
-    override fun atomsChanged() {
-        if (disposed) return
-        atomsContent()?.let(codeCards::updateAtoms)
-        scheduleTileRefresh()
-    }
+            override fun chatTools(): List<ChatTool> = codeWallChatTools(captureContext()) + projectContextTools(project)
 
-    /**
-     * Summarizes every declaration of the files the Atoms page shows (the scope, or the whole review) as atoms, or returns
-     * the run in progress. Declarations are read from PSI in short background read actions; summaries of unchanged ones
-     * are reused unless [fresh], and those of files outside the run are kept. A large scope asks first, like /summaries.
-     */
-    internal fun startAtoms(fresh: Boolean = false): Job? {
-        val files = state.atoms.filesIn(state.snapshot.files)
-        if (disposed || state.refreshing || files.isEmpty()) return null
-        val fingerprints = files.associate { it.path to it.fingerprint }
-        return atomsRunner.start(
-            files = files,
-            stored = state.atoms,
-            // Edits elsewhere in scope do not stop a long run: summaries are kept per file fingerprint, so changed files
-            // simply read as not summarized until the next run.
-            current = { !disposed },
-            extract = { codeAtoms(project, it) },
-            completion = {
-                val raw = complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
-                tracedFileCompletion(files.map { TraceFile(it.path, source = it.text) }, raw)
-            },
-            decisions = { if (complete == null) configuredDecisions() else null },
-            fresh = fresh,
-            confirm = { requests -> confirm(requests, "atom summaries") },
-            save = { summaries ->
-                // An earlier run must not replace an already restored summary for newer file evidence.
-                val applicable = fingerprints.filter { (path, fingerprint) ->
-                    val current = state.snapshot.byPath[path]?.fingerprint
-                    current == fingerprint || current != state.atoms.fingerprints[path]
-                }
-                state.atoms.merge(summaries, applicable)
-            },
-        )
-    }
+            override fun scopeName(): String = codePromptScope(state.snapshot.scope, state.scopePaths)
+
+            override suspend fun confirmLargeRun(
+                requests: Int,
+                scopeLabel: String,
+            ): Boolean = confirm(requests, "atom summaries")
+
+            override fun traceFiles(files: List<CodeFile>): List<TraceFile> = files.map { TraceFile(it.path, source = it.text) }
+
+            override fun openFile(path: String) = openFile(path, null)
+        }
 
     /** Shows the Deep topics page on the canvas and focuses it. */
     fun openDeepTopics() {
@@ -1024,7 +935,6 @@ internal class CodeReviewTab(
         codeCards.words = if (state.wordsVisible) CodeWordsPage(wordsModel.count, wordsModel.scope, wordsModel.scopes, wordView) else null
         codeCards.wall = state.wallScope?.let { CodeWallContent(it, state.wallFiles, snapshot.files) }
         codeCards.deepTopicsFiles = if (state.deepTopicsVisible) state.snapshot.files else null
-        codeCards.atoms = atomsContent()
         canvas.showNotes(
             CanvasState(
                 state.notes,
@@ -1033,6 +943,7 @@ internal class CodeReviewTab(
                 topics = topicsCard(),
                 fileView = fileViewCard(),
                 explanation = explanations.result,
+                atoms = atomsCard(),
                 charts = chartsCard(snapshot),
                 reportViewer = reportViewerCard(),
                 errorHandling = errorHandlingCard(),

@@ -12,6 +12,7 @@ import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.Disposer
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.psi.util.PsiModificationTracker
 import com.intellij.ui.components.JBScrollPane
@@ -32,6 +33,7 @@ import dev.insight.context.ContextSummaryActions
 import dev.insight.context.ReviewDestination
 import dev.insight.context.ScopedReviewDestination
 import dev.insight.context.embeddedPickerEvidence
+import dev.insight.llm.CompletionFn
 import dev.insight.review.AtomScope
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ChatFocus
@@ -66,6 +68,7 @@ import dev.insight.review.isExplainRequest
 import dev.insight.review.openReviewCanvas
 import dev.insight.review.textOf
 import dev.insight.review.typedExplainTarget
+import dev.insight.settings.ChatSettings
 import dev.insight.ui.REVIEW_SUMMARIES_NOTIFICATION_GROUP
 import dev.insight.ui.notifyWorkbench
 import dev.insight.ui.uiCoroutineScope
@@ -101,6 +104,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
     /** Pinned to every turn of this tab's chat; see [ChatFocus]. */
     val focus: ChatFocus?,
     private val vocabulary: ReviewVocabulary,
+    protected val complete: CompletionFn? = null,
 ) : JPanel(BorderLayout()),
     Disposable,
     ReviewCanvasOwner {
@@ -434,6 +438,8 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         before: () -> Unit = {},
         updateControls: () -> Unit,
     ): Disposable {
+        canvas.atomsActions = atoms.actions
+        Disposer.register(this, atoms)
         canvas.reviewDestinations = ::reviewDestinations
         canvas.onTopicSummariesFinished = {
             SwingUtilities.invokeLater {
@@ -781,29 +787,42 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         showCanvas { canvas.focusGrouping() }
     }
 
+    protected abstract fun createAtomsMode(): AtomsMode<S>
+
+    protected val atoms: AtomsController<S> by lazy {
+        AtomsController(
+            project = project,
+            scope = scope,
+            state = state,
+            mode = createAtomsMode(),
+            completionOverride = complete,
+            isDisposed = { disposed },
+            updateCard = { canvas.updateAtoms(it) },
+            renderCanvas = ::renderCanvas,
+            openWholeReview = { openAtoms() },
+            onChanged = {
+                scheduleTileRefresh()
+                // A scheduled Atoms run that ends lets the next pipeline start.
+                runScheduled()
+            },
+        )
+    }
+
     /**
      * Shows the experimental Atoms page for [scope], or for the whole review when null; its summaries are written only from
-     * its Generate button.
+     * its Generate button or the Start page's Atoms pipeline.
      */
     fun openAtoms(scope: AtomScope? = null) {
-        state.atoms.scope = scope
+        state.atomsView.scope = scope
         state.showAtoms()
         renderCanvas()
         showCanvas { canvas.focusAtoms() }
-        restoreAtoms()
+        atoms.restore()
     }
 
-    private var restoreAtomsJob: Job? = null
+    internal fun startAtoms(fresh: Boolean = false): Job? = atoms.start(fresh)
 
-    protected fun restoreAtoms() {
-        restoreAtomsJob?.cancel()
-        if (!state.atomsVisible || disposed) return
-        val revision = state.revision
-        val files = state.atoms.filesIn(state.snapshotFiles)
-        restoreAtomsJob = scope.launch {
-            if (state.atoms.restore(files) { !disposed && state.revision == revision }) atomsChanged()
-        }
-    }
+    protected fun atomsCard(): AtomsContent? = atoms.content()
 
     /** "written / total" atom units of the files unchanged since they were summarized; nothing before the first run. */
     protected fun atomStats(): List<ReviewTileStat> {
@@ -823,8 +842,9 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
     val scheduledPipelines: Set<ReviewPipeline> get() = pipelines.scheduled
 
     /**
-     * Runs [scheduled] one after another through this tab's chat, each once the chat and canvas are idle and the source is
-     * loaded. Pipelines with nothing left to generate are skipped rather than regenerated.
+     * Runs [scheduled] one after another through this tab's chat, or Atoms through its own run on the whole review, each once
+     * the chat, canvas, and Atoms run are idle and the source is loaded. Pipelines with nothing left to generate are skipped
+     * rather than regenerated.
      */
     fun schedule(scheduled: Collection<ReviewPipeline>) {
         if (disposed) return
@@ -839,9 +859,15 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         SwingUtilities.invokeLater {
             pipelineCheck = false
             if (disposed) return@invokeLater
-            pipelines.next(canSummarize) { state.isDone(it) }?.let {
-                runningPipeline = it
-                session.send(it.command.command)
+            pipelines.next(canSummarize && !atoms.running) { state.isDone(it) }?.let {
+                val command = it.command
+                if (command == null) {
+                    // Nothing to run on: go on with the next pipeline.
+                    if (atoms.start(wholeReview = true) == null) runScheduled()
+                } else {
+                    runningPipeline = it
+                    session.send(command.command)
+                }
             }
         }
     }
@@ -955,13 +981,10 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         canvas.updateReportViewer(reportViewerCard())
         canvas.updateTopics(topicsCard())
         canvas.updateGrouping(groupingCard())
-        atomsChanged()
+        atoms.changed()
         runScheduled()
         if (refreshTileStats) scheduleTileRefresh()
     }
-
-    /** Updates the Atoms page, if shown, after its summaries, run status or grouping changed; a no-op by default. */
-    protected open fun atomsChanged() {}
 
     /** The focus of a To Chat on the files and folders [entries] of this tab's scope; null when they reach no file. */
     fun focusOn(entries: List<String>): ChatFocus? = chatFocus(entries, state.snapshotFiles.map { it.path }, state.summaries)
@@ -985,6 +1008,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         canvas.onRemoveReportViewer = {}
         canvas.onReportViewerChanged = {}
         canvas.onTopicSummariesFinished = {}
+        canvas.atomsActions = AtomsCanvasActions()
         artifactFiles.values.forEach {
             FileEditorManager.getInstance(project).closeFile(it)
             it.setValid(false)
@@ -1042,3 +1066,7 @@ internal fun atomScopeOf(context: CodeContext): AtomScope {
         }
     return AtomScope(label, context.files.toSet(), directory)
 }
+
+/** Resolves the tab's [override] completion (tests) or creates the configured model's client on IO. */
+internal suspend fun resolveCompletion(override: CompletionFn?): CompletionFn =
+    override ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }

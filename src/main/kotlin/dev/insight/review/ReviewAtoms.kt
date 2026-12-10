@@ -1,22 +1,62 @@
 package dev.insight.review
 
+import dev.insight.InsightBundle
 import dev.insight.review.atoms.AtomSummaries
-import dev.insight.review.atoms.AtomSummaryCache
+import java.util.IdentityHashMap
 
 /** Which outline the Atoms view groups its files by. */
-enum class AtomGrouping(
-    val label: String,
-) {
-    TOPICS("Topics"),
-    GROUPING("Grouping"),
+enum class AtomGrouping {
+    TOPICS,
+    GROUPING,
+    ;
+
+    val label: String get() = when (this) {
+        TOPICS -> InsightBundle.message("atoms.grouping.topics")
+        GROUPING -> InsightBundle.message("atoms.grouping.grouping")
+    }
+
+    val noun: String get() = when (this) {
+        TOPICS -> InsightBundle.message("atoms.noun.topic")
+        GROUPING -> InsightBundle.message("atoms.noun.group")
+    }
 }
 
 /**
- * The Atoms view's working summaries, the [fingerprints] of the files they were written for, and the view's grouping.
+ * Single-entry memo for a two-input projection: consecutive calls with unchanged inputs return the same result
+ * reference until either input changes or [clear] is called.
  */
-class ReviewAtoms internal constructor(private val cache: AtomSummaryCache?) {
-    constructor() : this(null)
+internal class IdentityMemo<A : Any, B : Any, R : Any>(
+    private val firstByIdentity: Boolean = true,
+) {
+    private var lastA: A? = null
+    private var lastB: B? = null
+    private var lastResult: R? = null
 
+    fun get(
+        a: A,
+        b: B,
+        compute: (A, B) -> R,
+    ): R {
+        val sameA = if (firstByIdentity) lastA === a else lastA == a
+        if (sameA && lastB === b) lastResult?.let { return it }
+        return compute(a, b).also {
+            lastA = a
+            lastB = b
+            lastResult = it
+        }
+    }
+
+    fun clear() {
+        lastA = null
+        lastB = null
+        lastResult = null
+    }
+}
+
+/**
+ * The Atoms view's working [summaries] and the [fingerprints] of the files they were written for.
+ */
+class ReviewAtoms {
     var summaries: AtomSummaries? = null
         private set
 
@@ -24,50 +64,7 @@ class ReviewAtoms internal constructor(private val cache: AtomSummaryCache?) {
     var fingerprints: Map<String, String> = emptyMap()
         private set
 
-    var grouping = AtomGrouping.TOPICS
-
-    /** The part of the review the view shows and runs on; null for the whole review. */
-    var scope: AtomScope? = null
-
-    private var scoped: Triple<AtomScope?, List<ReviewSource>, List<ReviewSource>>? = null
-    private var shown: Triple<AtomSummaries, List<ReviewSource>, AtomSummaries>? = null
-
-    internal suspend fun restore(files: List<ReviewSource>, current: () -> Boolean): Boolean {
-        val cache = cache ?: return false
-        val before = fingerprints
-        val pending = files.filter { before[it.path] != it.fingerprint }
-        val restored = cache.restore(pending)
-        if (restored.isEmpty() || !current()) return false
-        val loaded = pending.filter { it.path in restored && fingerprints[it.path] == before[it.path] }
-        if (loaded.isEmpty()) return false
-        val stores = loaded.map { restored.getValue(it.path) }
-        val units = stores.flatMap { it.units }
-        val written = buildMap {
-            for (store in stores) {
-                for (unit in store.units) store.summary(unit.id)?.let { put(unit.id, it) }
-            }
-        }
-        merge(AtomSummaries(units, written), loaded.associate { it.path to it.fingerprint })
-        return true
-    }
-
-    internal suspend fun persist(
-        files: List<ReviewSource>,
-        summaries: Map<String, AtomSummaries>,
-    ) {
-        cache?.save(files, summaries)
-    }
-
-    /** The files of [files] in [scope], the same list while neither changes so the view can tell when to rebuild. */
-    fun <T : ReviewSource> filesIn(files: List<T>): List<T> {
-        val scope = scope ?: return files
-        scoped?.let { (forScope, forFiles, result) ->
-            // The cached result is a sublist of the identical input list, so it has the same element type.
-            @Suppress("UNCHECKED_CAST")
-            if (forScope == scope && forFiles === files) return result as List<T>
-        }
-        return files.filter { scope.contains(it.path) }.also { scoped = Triple(scope, files, it) }
-    }
+    private val shown = IdentityHashMap<List<ReviewSource>, AtomSummaries>()
 
     fun save(
         summaries: AtomSummaries,
@@ -75,7 +72,7 @@ class ReviewAtoms internal constructor(private val cache: AtomSummaryCache?) {
     ) {
         this.summaries = summaries
         this.fingerprints = fingerprints
-        shown = null
+        shown.clear()
     }
 
     /**
@@ -87,38 +84,45 @@ class ReviewAtoms internal constructor(private val cache: AtomSummaryCache?) {
         fingerprints: Map<String, String>,
     ) {
         if (fingerprints.isEmpty()) return
-        val incoming =
-            if (summaries.units.all { it.path in fingerprints }) summaries else summaries.subset(summaries.units.filter { it.path in fingerprints })
-        val old = this.summaries ?: return save(incoming, fingerprints)
-        val others = old.units.filter { it.path !in fingerprints }
-        if (this.fingerprints.keys.all { it in fingerprints }) return save(incoming, fingerprints)
-        val units = others + incoming.units
-        val written =
-            buildMap {
-                for (unit in others) old.summary(unit.id)?.let { put(unit.id, it) }
-                for (unit in incoming.units) incoming.summary(unit.id)?.let { put(unit.id, it) }
-            }
-        save(AtomSummaries(units, written), this.fingerprints + fingerprints)
+        val incoming = summaries.forPaths(fingerprints.keys)
+        val old = this.summaries
+        if (old == null || this.fingerprints.keys.all { it in fingerprints }) {
+            return save(incoming, this.fingerprints + fingerprints)
+        }
+        save(old.merge(incoming, fingerprints.keys), this.fingerprints + fingerprints)
     }
 
     /** The summaries of files unchanged in [files]; null before the first run. Changed files show as not summarized. */
     fun shownFor(files: List<ReviewSource>): AtomSummaries? {
         val summaries = summaries ?: return null
-        shown?.let { (forSummaries, forFiles, result) -> if (forSummaries === summaries && forFiles === files) return result }
-        return atomsForUnchanged(summaries, fingerprints, files).also { shown = Triple(summaries, files, it) }
+        shown[files]?.let { return it }
+        if (shown.size >= MAX_SHOWN_CACHE) shown.clear()
+        return atomsForUnchanged(summaries, fingerprints, files).also { shown[files] = it }
     }
 
     /** Whether every file in [files] has the same fingerprint as when [summaries] was written. */
     fun covers(files: List<ReviewSource>): Boolean =
         summaries != null && files.all { fingerprints[it.path] == it.fingerprint }
 
-    /** Whether [summaries] was written for the exact same file set and fingerprints as [files], so its merge plan can resume. */
-    fun matchesSnapshot(files: List<ReviewSource>): Boolean =
-        summaries != null && files.size == fingerprints.size && files.all { fingerprints[it.path] == it.fingerprint }
-
     /** Whether every file in [files] is covered by [summaries] and all of its units have summaries. */
     fun isCompleteFor(files: List<ReviewSource>): Boolean =
         covers(files) && shownFor(files)?.complete == true
+}
+
+/** View state of the Atoms page: the active outline [grouping] and the optional [scope] filter. */
+class AtomViewState<S : ReviewSource> {
+    var grouping = AtomGrouping.TOPICS
+
+    /** The part of the review the view shows and runs on; null for the whole review. */
+    var scope: AtomScope? = null
+
+    private val scoped = IdentityMemo<AtomScope, List<S>, List<S>>(firstByIdentity = false)
+
+    /** The files of [files] in [scope], the same list while neither changes so the view can tell when to rebuild. */
+    fun filesIn(files: List<S>): List<S> {
+        val scope = scope ?: return files
+        return scoped.get(scope, files) { current, list -> list.filter { current.contains(it.path) } }
+    }
 }
 
 /**
@@ -134,6 +138,8 @@ data class AtomScope(
         path in paths || directory?.let { it.isEmpty() || path.startsWith("${it.trimEnd('/')}/") } == true
 }
 
+private const val MAX_SHOWN_CACHE = 4
+
 /** [summaries] limited to the units of files whose fingerprint in [files] still matches [captured]. */
 internal fun atomsForUnchanged(
     summaries: AtomSummaries,
@@ -141,7 +147,6 @@ internal fun atomsForUnchanged(
     files: List<ReviewSource>,
 ): AtomSummaries {
     val current = files.associate { it.path to it.fingerprint }
-    if (summaries.units.all { current[it.path] != null && current[it.path] == captured[it.path] }) return summaries
-    val units = summaries.units.filter { current[it.path] != null && current[it.path] == captured[it.path] }
-    return summaries.subset(units)
+    val unchanged = summaries.files.keys.filterTo(HashSet()) { current[it] != null && current[it] == captured[it] }
+    return summaries.forPaths(unchanged)
 }

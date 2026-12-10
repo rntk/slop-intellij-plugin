@@ -93,6 +93,6 @@ class TreeSourcePreviewPlacementTest {
 
     @Test
     fun patchCountsSkipHeaders() {
-        assertEquals(2 to 1, patchLineCounts("--- a/x\n+++ b/x\n@@ -1 +1,2 @@\n-old\n+new\n+more\n context"))
+        assertEquals(2 to 1, patchLineCounts("--- a/x\n+++ b/x\n@@ -1,2 +1,3 @@\n---old\n+++new\n+more\n context"))
     }
 }

@@ -1,11 +1,12 @@
 package dev.insight.review.atoms
 
-import dev.insight.review.PatchSource
+import dev.insight.review.ReviewAtoms
 import dev.insight.review.ReviewCacheSession
 import dev.insight.review.ReviewDiskCache
 import dev.insight.review.ReviewSource
 import dev.insight.review.Summary
 import dev.insight.review.SummarySource
+import dev.insight.review.evidenceText
 import dev.insight.review.reviewFingerprint
 import dev.insight.review.reviewJson
 import kotlinx.coroutines.Dispatchers
@@ -19,7 +20,7 @@ internal class AtomSummaryCache(
 ) {
     private val slot = "atoms:$mode"
 
-    suspend fun restore(files: List<ReviewSource>): Map<String, AtomSummaries> {
+    suspend fun restore(files: List<ReviewSource>): Map<String, FileAtoms> {
         if (files.isEmpty()) return emptyMap()
         disk.preload(slot)
         return withContext(Dispatchers.IO) {
@@ -37,9 +38,28 @@ internal class AtomSummaryCache(
         }
     }
 
+    /** Restores any cached entries of [files] not yet in [target] and merges them into [target] while [current] holds. */
+    suspend fun restoreInto(
+        target: ReviewAtoms,
+        files: List<ReviewSource>,
+        current: () -> Boolean,
+    ): Boolean {
+        val before = target.fingerprints
+        val pending = files.filter { before[it.path] != it.fingerprint }
+        val restored = restore(pending)
+        if (restored.isEmpty() || !current()) return false
+        val loaded = pending.filter { it.path in restored && target.fingerprints[it.path] == before[it.path] }
+        if (loaded.isEmpty()) return false
+        target.merge(
+            AtomSummaries(loaded.associate { it.path to restored.getValue(it.path) }),
+            loaded.associate { it.path to it.fingerprint },
+        )
+        return true
+    }
+
     suspend fun save(
         files: List<ReviewSource>,
-        summaries: Map<String, AtomSummaries>,
+        summaries: Map<String, FileAtoms>,
     ) {
         if (summaries.isEmpty()) return
         disk.preload(slot)
@@ -62,7 +82,7 @@ internal class AtomSummaryCache(
     }
 
     // Bump when atom extraction, generation rules or the stored representation change.
-    private fun key(file: ReviewSource) = reviewFingerprint("atoms-2", file.path, file.fingerprint)
+    private fun key(file: ReviewSource) = reviewFingerprint("atoms-3", file.path, file.fingerprint)
 
     /** A concurrent partial save or interrupted regeneration cannot replace a complete plan. */
     private fun combine(
@@ -77,7 +97,7 @@ internal class AtomSummaryCache(
         return SavedFile(update.units.zip(previous.units) { new, old -> new.copy(summary = new.summary ?: old.summary) })
     }
 
-    private fun encode(summaries: AtomSummaries): SavedFile =
+    private fun encode(summaries: FileAtoms): SavedFile =
         SavedFile(
             summaries.units.map { unit ->
                 SavedUnit(
@@ -92,18 +112,18 @@ internal class AtomSummaryCache(
     private fun decode(
         encoded: String,
         file: ReviewSource,
-    ): AtomSummaries? =
+    ): FileAtoms? =
         runCatching {
             val saved = read(encoded) ?: return null
-            if (saved.units.isEmpty()) return AtomSummaries(emptyList())
-            val evidence = if (file is PatchSource) file.patch else file.text ?: return null
-            val lines = evidence.replace("\r\n", "\n").removeSuffix("\n").split('\n')
+            if (saved.units.isEmpty()) return FileAtoms.EMPTY
+            val evidence = file.evidenceText ?: return null
+            val lines = evidenceLines(evidence)
             val ids = HashSet<String>()
             val summaries = HashMap<String, Summary>()
             val units = saved.units.map { entry ->
                 val atoms = entry.atoms.map { atom ->
                     require(atom.first in 1..atom.last && atom.last <= lines.size && ids.add(atom.id))
-                    require((atom.kind == AtomKind.HUNK) == (file is PatchSource))
+                    require(atom.kind.dialect == file.dialect)
                     val text = lines.subList(atom.first - 1, atom.last).joinToString("\n")
                     ReviewAtom(atom.id, file.path, atom.kind, atom.label, atom.first..atom.last, text, atom.header, atom.weight, atom.trivial)
                 }
@@ -117,7 +137,7 @@ internal class AtomSummaryCache(
                 }?.let { summaries[unit.id] = it }
                 unit
             }
-            AtomSummaries(units, summaries)
+            FileAtoms(units, summaries)
         }.getOrNull()
 
     private fun read(encoded: String): SavedFile? =

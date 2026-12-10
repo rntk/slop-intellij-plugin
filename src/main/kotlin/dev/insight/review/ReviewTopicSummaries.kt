@@ -227,8 +227,29 @@ private data class Seed(
 )
 
 /** Summaries by the exact set of files beneath their node, deepest last; parts of files are left out. */
-private fun summariesByFiles(summaries: ReviewSummaries): Map<Set<String>, Seed> =
+private fun summariesByFiles(
+    summaries: ReviewSummaries,
+    ignoreBlank: Boolean = false,
+): Map<Set<String>, Seed> =
     summaries.tree.nodes
         .filter { it.kind != SummaryKind.CHUNK }
-        .mapNotNull { node -> summaries.summary(node.id)?.let { node.files.toSet() to Seed(node, it, node.id in summaries.cachedIds) } }
+        .mapNotNull { node ->
+            summaries.summary(node.id)?.takeUnless { ignoreBlank && it.text.isBlank() }
+                ?.let { node.files.toSet() to Seed(node, it, node.id in summaries.cachedIds) }
+        }
         .toMap()
+
+/** Rail text by topic identity, with an optional exact-file-set fallback for a scoped outline. */
+internal class TopicRailSummaries(
+    reading: ReviewSummaries?,
+    shared: ReviewSummaries? = null,
+    ignoreBlank: Boolean = false,
+) {
+    private val topicTexts = reading?.tree?.nodes.orEmpty().mapNotNull { node ->
+        reading?.text(node.id)?.takeUnless { ignoreBlank && it.isBlank() }?.let { node.identity to it }
+    }.toMap()
+    private val sharedByFiles = shared?.let { summariesByFiles(it, ignoreBlank) }.orEmpty()
+
+    fun text(node: TopicNode, files: () -> Set<String>): String? =
+        topicTexts["topic:${node.identity}"] ?: sharedByFiles.takeUnless { it.isEmpty() }?.get(files())?.summary?.text
+}

@@ -58,17 +58,15 @@ internal class ErrorHandlingAnalyzer(
 
         val psiFile = findOrParsePsi(target.path, source.absolutePath, fileType, target.text, target.side)
         val support = supports.firstOrNull { it.supportsFile(psiFile) }
-        val rawRanges = support?.findErrorHandling(psiFile).orEmpty() + findComments(psiFile)
-        val tagged =
-            rawRanges.map { range ->
-                val inDiff =
-                    when {
-                        !target.isDiff -> false
-                        target.side == ErrorHandlingSide.BEFORE -> true
-                        else -> (range.startLine..range.endLine).any { it in target.changedAfterLines }
-                    }
-                range.copy(side = target.side, inDiff = inDiff)
+        fun isInDiff(lines: IntRange): Boolean =
+            target.isDiff && (target.side == ErrorHandlingSide.BEFORE || lines.any { it in target.changedAfterLines })
+
+        val constructs =
+            support?.findErrorHandling(psiFile).orEmpty().map { range ->
+                range.copy(inDiff = isInDiff(range.startLine..range.endLine))
             }
+        val comments = findComments(psiFile, ::isInDiff)
+        val tagged = (constructs + comments).map { it.copy(side = target.side) }
         return FileErrorHandling(
             path = source.path,
             absolutePath = source.absolutePath,

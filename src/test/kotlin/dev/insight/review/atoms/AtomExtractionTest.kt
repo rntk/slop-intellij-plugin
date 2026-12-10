@@ -69,6 +69,57 @@ class AtomExtractionTest {
         assertEquals(diffAtoms(listOf(file("src/A.kt", patch)))[1].key, diffAtoms(listOf(file("src/A.kt", shifted)))[1].key)
     }
 
+    @Test fun `hunk with multiple independent changes splits into non-overlapping blocks`() {
+        val multiPatch =
+            """
+            @@ -1,12 +1,12 @@ fun work() {
+             ctx1
+            -import a
+            +import b
+             ctx2
+             ctx3
+             ctx4
+             ctx5
+             ctx6
+            -val x = 1
+            +val x = 2
+            +val y = 3
+             ctx7
+            """.trimIndent() + "\n"
+        val atoms = diffAtoms(listOf(file("src/A.kt", multiPatch)))
+        assertEquals(2, atoms.size)
+        val (first, second) = atoms
+        assertEquals("src/A.kt#1.1", first.id)
+        assertEquals("src/A.kt#1.2", second.id)
+        assertEquals(1..7, first.rows)
+        assertEquals(8..13, second.rows)
+        assertEquals(2, first.weight)
+        assertTrue(first.trivial)
+        assertEquals(3, second.weight)
+        assertFalse(second.trivial)
+        assertEquals("@@ -1,12 +1,12 @@ fun work() {", first.header)
+        assertEquals("@@ -1,12 +1,12 @@ fun work() {", second.header)
+        assertEquals(multiPatch.trimEnd('\n'), "${first.text}\n${second.text}")
+
+        val merged = AtomUnit.of(atoms)
+        assertEquals("fun work() {", merged.label)
+    }
+
+    @Test fun `no-newline marker stays inside a single change block`() {
+        val noNewlinePatch =
+            """
+            @@ -1,2 +1,2 @@ fun eof()
+            -old
+            \ No newline at end of file
+            +new
+            \ No newline at end of file
+            """.trimIndent() + "\n"
+        val atoms = diffAtoms(listOf(file("src/A.kt", noNewlinePatch)))
+        assertEquals(1, atoms.size)
+        assertEquals("src/A.kt#1", atoms.single().id)
+        assertEquals(2, atoms.single().weight)
+    }
+
     private val source =
         """
         package a

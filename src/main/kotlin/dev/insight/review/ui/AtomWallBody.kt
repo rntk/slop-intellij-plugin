@@ -5,7 +5,9 @@ import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.InsightBundle
 import dev.insight.review.atoms.AtomEntry
+import dev.insight.review.atoms.AtomRef
 import java.awt.Color
 import java.awt.Dimension
 import java.awt.Font
@@ -50,12 +52,6 @@ internal class AtomWallBody(
         val emptyText: WrappedText?,
     )
 
-    /** A unit, and the sentence of its summary, under a point; a null [segment] stands for the whole unit. */
-    data class Hit(
-        val entry: AtomEntry,
-        val segment: Int?,
-    )
-
     private val pad = JBUI.scale(PAD)
     private val gap = JBUI.scale(GAP)
     private val itemGap = JBUI.scale(ITEM_GAP)
@@ -64,7 +60,7 @@ internal class AtomWallBody(
     private val titleHeight = getFontMetrics(titleFont).height
     val marks = AtomWallMarks(path, viewed)
     private val titleRowHeight = maxOf(titleHeight, marks.iconHeight)
-    private val checkboxIndent = marks.gutterWidth + JBUI.scale(4)
+    private val checkboxIndent = marks.gutterWidth + JBUI.scale(CHECKBOX_GAP)
 
     /** Where the summary texts start, in this body's pixels. */
     val textLeft: Int get() = pad + checkboxIndent
@@ -109,7 +105,7 @@ internal class AtomWallBody(
             blocks =
                 entries.filterNot { onlyUnviewed && viewed.viewed(it, null) == true }.map { entry ->
                     val summary = entry.summary
-                    val textTop = y + titleRowHeight + JBUI.scale(2)
+                    val textTop = y + titleRowHeight + JBUI.scale(TITLE_GAP)
                     val items: List<Item>
                     val emptyText: WrappedText?
                     val bottom: Int
@@ -127,14 +123,18 @@ internal class AtomWallBody(
                         }
                         items = built
                         emptyText = null
-                        bottom = (if (items.isNotEmpty()) items.last().bottom else textTop) + JBUI.scale(4)
+                        bottom = (items.lastOrNull()?.bottom ?: textTop) + JBUI.scale(BLOCK_BOTTOM_PADDING)
                     } else {
                         items = emptyList()
                         emptyText =
-                            wrapped("No summary yet", textFont.deriveFont(Font.ITALIC), UIUtil.getContextHelpForeground(), textWidth).also {
+                            wrapped(
+                                InsightBundle.message("atoms.document.no.summary"),
+                                textFont.deriveFont(Font.ITALIC),
+                                UIUtil.getContextHelpForeground(),
+                            ).also {
                                 it.setSize(textWidth, it.preferredSize.height)
                             }
-                        bottom = textTop + emptyText.height + JBUI.scale(4)
+                        bottom = textTop + emptyText.height + JBUI.scale(BLOCK_BOTTOM_PADDING)
                     }
                     Block(entry, y, bottom, textTop, items, emptyText).also { y = bottom + gap }
                 }
@@ -182,17 +182,17 @@ internal class AtomWallBody(
     }
 
     /** The unit and sentence at [point] (this body's pixels); headings and padding stand for the whole unit. */
-    fun partAt(point: Point): Hit? {
+    fun partAt(point: Point): AtomRef? {
         val block = blocks.firstOrNull { point.y >= it.top && point.y < it.bottom } ?: return null
         if (point.x < 0 || point.x >= width) return null
-        if (block.items.isEmpty()) return Hit(block.entry, null)
-        val item = block.items.firstOrNull { point.y >= it.top && point.y < it.bottom } ?: return Hit(block.entry, null)
-        if (point.x < pad || point.x >= width - pad) return Hit(block.entry, null)
-        return Hit(block.entry, item.segment)
+        if (block.items.isEmpty()) return AtomRef(block.entry, null)
+        val item = block.items.firstOrNull { point.y >= it.top && point.y < it.bottom } ?: return AtomRef(block.entry, null)
+        if (point.x < pad || point.x >= width - pad) return AtomRef(block.entry, null)
+        return AtomRef(block.entry, item.segment)
     }
 
     /** The height of the first line of [hit]'s row: an atom's heading row, or a sentence's first text line. */
-    fun firstLineHeight(hit: Hit): Int =
+    fun firstLineHeight(hit: AtomRef): Int =
         if (hit.segment == null) titleRowHeight else maxOf(getFontMetrics(textFont).height, marks.iconHeight)
 
     /** The top of [unitId]'s block, in this body's pixels. */
@@ -302,6 +302,9 @@ internal class AtomWallBody(
         const val PAD = 10
         const val GAP = 20
         const val ITEM_GAP = 4
+        private const val CHECKBOX_GAP = 4
+        private const val TITLE_GAP = 2
+        private const val BLOCK_BOTTOM_PADDING = 4
         const val BLOCK_ALPHA = 70
         const val SUMMARY_FONT_SCALE = 1.2f
     }

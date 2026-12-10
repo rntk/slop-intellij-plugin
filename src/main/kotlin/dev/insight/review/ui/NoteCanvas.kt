@@ -61,6 +61,8 @@ internal class NoteCanvas(
     private val extension: CanvasExtension? = null,
 ) : JPanel(BorderLayout()),
     Disposable {
+    /** What the Atoms page asks of its review; set by the tab before the page is shown. */
+    internal var atomsActions: AtomsCanvasActions = AtomsCanvasActions()
     private val openFileAt: (String, Int?) -> Unit = sourceActions.openFileAt ?: { path, _ -> open(path) }
     private val showFileLines: (String, IntRange) -> Unit =
         sourceActions.showFileLines ?: { path, _ -> sourceActions.showDiffCard?.invoke(path) }
@@ -111,6 +113,12 @@ internal class NoteCanvas(
     private val sources: List<ReviewSourceBlock> get() = state.sources
     private val topics: TopicsCard? get() = state.topics
     private val grouping: TopicsCard? get() = state.grouping
+    private val atoms: AtomsContent? get() = state.atoms
+    private val atomsView =
+        lazy {
+            AtomsCanvasCard(vocabulary, project, { atomsActions }, reviewed, ::toggleViewedPaths) { refreshCard(CanvasTabKey.Atoms) }
+        }
+    internal val atomsPage by atomsView
     internal val topicsView get() = topicsCardBuilder.view
     internal val groupingView get() = groupingCardBuilder.view
     internal val topicsTreeView get() = topicsCardBuilder.treeView
@@ -331,6 +339,7 @@ internal class NoteCanvas(
         } else {
             restyleReview(CanvasTabKey.Grouping)
         }
+        if (atomsView.isInitialized()) atomsPage.syncReviewed()
         extension?.syncReviewed()
     }
 
@@ -398,6 +407,7 @@ internal class NoteCanvas(
                 explanation?.let { CanvasTabKey.Explanation to explanationCard(it) },
                 topics?.let { deferredOrBuild(CanvasTabKey.Topics) { topicsCard(it) } },
                 grouping?.let { deferredOrBuild(CanvasTabKey.Grouping) { groupingCard(it) } },
+                atoms?.let { CanvasTabKey.Atoms to atomsPage.card(it) },
             ).toMap() +
                 extension?.leadingCards().orEmpty() +
                 summaryCards +
@@ -948,6 +958,17 @@ internal class NoteCanvas(
         if (content != null) errorHandlingPage.show(content)
     }
 
+    /**
+     * Shows [content] on the Atoms page without rebuilding the canvas: only the header for a progress update, the page for
+     * new summaries. False when the page is not on the canvas.
+     */
+    fun updateAtoms(content: AtomsContent?): Boolean {
+        if (content == null || state.atoms == null) return false
+        state = state.copy(atoms = content)
+        if (!atomsView.isInitialized() || !atomsPage.updateHeaderIfCurrent(content)) refreshCard(CanvasTabKey.Atoms)
+        return true
+    }
+
     private fun replaceSummaryCard(
         key: CanvasTabKey,
         card: JPanel,
@@ -1012,7 +1033,6 @@ internal class NoteCanvas(
         val card =
             when (key) {
                 CanvasTabKey.DeepTopics,
-                CanvasTabKey.Atoms,
                 CanvasTabKey.Words,
                 CanvasTabKey.Semantic,
                 CanvasTabKey.Moves,
@@ -1020,6 +1040,7 @@ internal class NoteCanvas(
                 CanvasTabKey.Walkthrough,
                 ->
                     extension?.card(key, snapshotCards)
+                CanvasTabKey.Atoms -> atoms?.let(atomsPage::card)
                 CanvasTabKey.Topics -> topics?.let(::topicsCard)
                 CanvasTabKey.Grouping -> grouping?.let(::groupingCard)
                 is CanvasTabKey.SummaryPage, is CanvasTabKey.SummarySearch -> null
@@ -1066,6 +1087,7 @@ internal class NoteCanvas(
         groupingCardBuilder.dispose()
         chartsCardBuilder.dispose()
         Disposer.dispose(reportViewerCardBuilder)
+        if (atomsView.isInitialized()) Disposer.dispose(atomsPage)
         snapshotCards.dispose()
     }
 

@@ -4,17 +4,19 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
 import com.intellij.platform.ide.progress.withBackgroundProgress
+import dev.insight.InsightBundle
 import dev.insight.core.withFractionProgress
 import dev.insight.decisions.DecisionFn
 import dev.insight.llm.CompletionFn
 import dev.insight.review.ReviewAtoms
 import dev.insight.review.ReviewSource
 import dev.insight.review.atoms.AtomPhase
+import dev.insight.review.atoms.AtomRunPlan
 import dev.insight.review.atoms.AtomSummaries
+import dev.insight.review.atoms.AtomSummaryCache
 import dev.insight.review.atoms.AtomSummaryWorkflow
 import dev.insight.review.atoms.ReviewAtom
-import dev.insight.review.atoms.estimateAtomRunRequests
-import dev.insight.review.atoms.estimateUnitSummaryRequests
+import dev.insight.review.atoms.atomRunOutcomeMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -55,6 +57,7 @@ internal class AtomsRunner(
     fun <F : ReviewSource> start(
         files: List<F>,
         stored: ReviewAtoms,
+        cache: AtomSummaryCache? = null,
         current: () -> Boolean,
         extract: suspend (List<F>) -> List<ReviewAtom>,
         completion: suspend () -> CompletionFn,
@@ -65,7 +68,7 @@ internal class AtomsRunner(
     ): Job? {
         job?.takeIf { it.isActive }?.let { return it }
         message = null
-        progress = "Starting…"
+        progress = InsightBundle.message("atoms.runner.starting")
         val launched =
             scope.launch(start = CoroutineStart.LAZY) {
                 val run = coroutineContext[Job]
@@ -78,17 +81,11 @@ internal class AtomsRunner(
                     changed()
                 }
                 try {
-                    withBackgroundProgress(project, "Summarizing atoms", cancellable = true) {
-                        withFractionProgress("Finding atoms…") { report ->
-                            if (!fresh && stored.restore(files, ::live)) changed()
+                    withBackgroundProgress(project, InsightBundle.message("atoms.runner.title"), cancellable = true) {
+                        withFractionProgress(InsightBundle.message("atoms.runner.finding")) { report ->
+                            if (!fresh && cache != null && cache.restoreInto(stored, files, ::live)) changed()
                             if (!live()) return@withFractionProgress
-                            val previous = stored.summaries.takeUnless { fresh }
-                            val planned = if (fresh) null else stored.shownFor(files)
-                            val unplanned = if (fresh) files else files.filter { stored.fingerprints[it.path] != it.fingerprint }
-                            val unplannedPaths = unplanned.mapTo(HashSet()) { it.path }
-                            val paths = files.mapTo(LinkedHashSet()) { it.path }
-                            val plannedCounts = planned?.summaryCountsByFile().orEmpty()
-                            val savedCounts = (paths - unplannedPaths).associateWithTo(HashMap()) { plannedCounts[it] ?: 0 }
+                            val plan = AtomRunPlan.of(files, stored, fresh)
 
                             val onProgress: suspend (AtomPhase, Int, Int) -> Unit = { phase, done, total ->
                                 val text = atomProgressText(phase, done, total)
@@ -101,63 +98,52 @@ internal class AtomsRunner(
                                 }
                             }
                             val saveBatch: suspend (AtomSummaries) -> Unit = saveBatch@{ summaries ->
-                                // Regenerate keeps the old summaries shown until the new plan has a summary, so a stop or
-                                // failure before the first batch loses nothing.
-                                if (fresh && summaries.count == 0 && summaries.units.isNotEmpty()) return@saveBatch
-                                val counts = summaries.summaryCountsByFile()
-                                val updated = paths.filterTo(HashSet()) { savedCounts[it] != (counts[it] ?: 0) }
+                                if (plan.holdsBack(summaries)) return@saveBatch
+                                val updated = plan.changedFiles(summaries)
                                 if (updated.isNotEmpty()) {
-                                    stored.persist(files, summaries.byFile(updated))
-                                    updated.forEach { path -> savedCounts[path] = counts[path] ?: 0 }
+                                    cache?.save(files, summaries.byFile(updated))
+                                    plan.saved(summaries, updated)
                                 }
                                 withContext(Dispatchers.EDT) { keep(summaries) }
                             }
+                            val unplanned = plan.unplanned
                             val atoms = if (unplanned.isEmpty()) emptyList() else withContext(Dispatchers.Default) { extract(unplanned) }
                             if (!live()) return@withFractionProgress
-                            val missing = planned?.missing().orEmpty()
-                            if (atoms.isEmpty() && missing.isEmpty()) {
-                                if (unplanned.isNotEmpty()) saveBatch(planned ?: AtomSummaries(emptyList()))
-                                if (live() && planned?.units.isNullOrEmpty()) message = "No changes or declarations to summarize."
+                            if (plan.isIdle(atoms)) {
+                                plan.idleBatch()?.let { saveBatch(it) }
+                                if (live() && plan.plannedUnits.isEmpty()) message = InsightBundle.message("atoms.runner.empty")
                                 return@withFractionProgress
                             }
                             val complete =
                                 try {
                                     completion()
-                                } catch (e: IllegalStateException) {
-                                    if (live()) message = "No assistant is configured (${e.message}); set up a model in Settings."
-                                    return@withFractionProgress
-                                } catch (e: IllegalArgumentException) {
-                                    if (live()) message = "No assistant is configured (${e.message}); set up a model in Settings."
+                                } catch (e: RuntimeException) {
+                                    // CancellationException is an IllegalStateException; let it stop the run.
+                                    if (e is CancellationException || (e !is IllegalStateException && e !is IllegalArgumentException)) throw e
+                                    if (live()) message = InsightBundle.message("atoms.runner.no.assistant", e.message.toString())
                                     return@withFractionProgress
                                 }
                             val decide = if (atoms.isEmpty()) null else decisions()
-                            val requests =
-                                withContext(Dispatchers.Default) {
-                                    estimateAtomRunRequests(atoms, withDecisions = decide != null) + estimateUnitSummaryRequests(missing)
-                                }
+                            val requests = withContext(Dispatchers.Default) { plan.estimateRequests(atoms, withDecisions = decide != null) }
                             if (requests > 0 && !confirm(requests)) {
-                                if (live()) message = "Cancelled before it started."
+                                if (live()) message = InsightBundle.message("atoms.runner.cancelled")
                                 return@withFractionProgress
                             }
                             val workflow = AtomSummaryWorkflow(complete, decide)
                             val result =
                                 withContext(Dispatchers.Default) {
-                                    workflow.run(atoms, previous, onProgress, saveBatch, planned?.units.orEmpty())
+                                    workflow.run(atoms, plan.previous, onProgress, saveBatch, plan.plannedUnits)
                                 }
                             if (!live()) return@withFractionProgress
-                            message =
-                                result.error?.let { "Some atoms are still missing: $it" }
-                                    ?: result.warnings.firstOrNull()?.let { warning ->
-                                        if (result.warnings.size > 1) "$warning (+${result.warnings.size - 1} more)" else warning
-                                    }
+                            message = atomRunOutcomeMessage(result)
                         }
                     }
                 } catch (e: CancellationException) {
-                    if (job === run) message = "Stopped."
+                    if (job === run) message = InsightBundle.message("atoms.runner.stopped")
                     throw e
                 } catch (e: Exception) {
                     LOG.warn("Atom summaries failed", e)
-                    if (live()) message = "Atom summaries failed: ${e.message ?: e.javaClass.simpleName}"
+                    if (live()) message = InsightBundle.message("atoms.runner.failed", e.message ?: e.javaClass.simpleName)
                 } finally {
                     if (job === run) {
                         job = null
@@ -177,7 +163,7 @@ internal class AtomsRunner(
         val running = job ?: return
         job = null
         progress = null
-        message = "Stopped."
+        message = InsightBundle.message("atoms.runner.stopped")
         running.cancel()
         changed()
     }
@@ -198,6 +184,6 @@ internal fun atomProgressText(
     total: Int,
 ): String =
     when (phase) {
-        AtomPhase.MERGE -> if (total > 0) "Merging related atoms — $done of $total pairs" else "Merging related atoms"
-        AtomPhase.SUMMARIZE -> if (total > 0) "Summarizing — $done of $total units" else "Summarizing"
+        AtomPhase.MERGE -> if (total > 0) InsightBundle.message("atoms.runner.merge.progress", done.toString(), total.toString()) else InsightBundle.message("atoms.runner.merge")
+        AtomPhase.SUMMARIZE -> if (total > 0) InsightBundle.message("atoms.runner.summarize.progress", done.toString(), total.toString()) else InsightBundle.message("atoms.runner.summarize")
     }

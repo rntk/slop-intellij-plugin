@@ -4,6 +4,7 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.ThreeStateCheckBox
 import dev.insight.InsightBundle
 import java.awt.Cursor
+import dev.insight.review.atoms.AtomRef
 import java.awt.Graphics
 import java.awt.Graphics2D
 import java.awt.Rectangle
@@ -108,8 +109,8 @@ internal class AtomWallMarks(
     private val blocks = mutableMapOf<String, List<Mark>>()
     private var zoom = 0.0
     private var topClip = 0
-    var onToggle: (AtomWallBody.Hit) -> Unit = {}
-    var onHover: (AtomWallBody.Hit?) -> Unit = {}
+    var onToggle: (AtomRef) -> Unit = {}
+    var onHover: (AtomRef?) -> Unit = {}
     var onFocus: (Rectangle) -> Unit = {}
     val gutterWidth: Int get() = stamp.width
     val iconHeight: Int get() = stamp.height
@@ -123,20 +124,20 @@ internal class AtomWallMarks(
         val label = unitTitle(block.entry.unit)
         blocks[block.entry.unit.id] =
             buildList {
-                add(mark(AtomWallBody.Hit(block.entry, null), block.top, block.textTop, titleRowHeight, label))
+                add(mark(AtomRef(block.entry, null), block.top, block.textTop, titleRowHeight, label))
                 for (item in block.items) {
-                    add(mark(AtomWallBody.Hit(block.entry, item.segment), item.top, item.bottom, stamp.height, item.text.text))
+                    add(mark(AtomRef(block.entry, item.segment), item.top, item.bottom, stamp.height, item.text.text))
                 }
             }
     }
 
-    private fun mark(hit: AtomWallBody.Hit, top: Int, bottom: Int, iconRowHeight: Int, label: String): Mark =
+    private fun mark(hit: AtomRef, top: Int, bottom: Int, iconRowHeight: Int, label: String): Mark =
         Mark(hit, top, bottom, (iconRowHeight - stamp.height) / 2, label).also {
             it.sync()
             add(it)
         }
 
-    fun sync(hit: AtomWallBody.Hit) {
+    fun sync(hit: AtomRef) {
         blocks[hit.entry.unit.id].orEmpty().forEach {
             if (hit.segment == null || it.hit.segment == null || hit.segment == it.hit.segment) it.sync()
         }
@@ -173,7 +174,7 @@ internal class AtomWallMarks(
     }
 
     private inner class Mark(
-        val hit: AtomWallBody.Hit,
+        val hit: AtomRef,
         val top: Int,
         val bottom: Int,
         private val iconOffset: Int,

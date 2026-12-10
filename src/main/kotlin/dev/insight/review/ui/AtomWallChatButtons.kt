@@ -2,6 +2,9 @@ package dev.insight.review.ui
 
 import com.intellij.util.ui.JBUI
 import java.awt.Graphics
+import dev.insight.InsightBundle
+import dev.insight.review.atoms.AtomRef
+import dev.insight.review.atoms.atomKindLabel
 import java.awt.Rectangle
 import java.awt.event.FocusAdapter
 import java.awt.event.FocusEvent
@@ -19,11 +22,11 @@ internal class AtomWallChatButtons(
     private val body: AtomWallBody,
     private val port: AtomChatPort,
     /** The chat key of a row's hit. */
-    private val key: (AtomWallBody.Hit) -> String,
-    private val open: (AtomWallBody.Hit) -> Unit,
+    private val key: (AtomRef) -> String,
+    private val open: (AtomRef) -> Unit,
 ) : JPanel(null) {
     private class Row(
-        val hit: AtomWallBody.Hit,
+        val hit: AtomRef,
         val top: Int,
         val bottom: Int,
         val button: AtomChatButton,
@@ -32,7 +35,7 @@ internal class AtomWallChatButtons(
     private val rows = mutableListOf<Row>()
     private var zoom = 0.0
     private var topClip = 0
-    var onHover: (AtomWallBody.Hit?) -> Unit = {}
+    var onHover: (AtomRef?) -> Unit = {}
     var onFocus: (Rectangle) -> Unit = {}
 
     init {
@@ -41,17 +44,16 @@ internal class AtomWallChatButtons(
         isFocusable = false
         for (block in body.blocks) {
             val title = unitTitle(block.entry.unit)
-            add(AtomWallBody.Hit(block.entry, null), block.top, block.textTop, "the ${atomNoun(block)} $title")
+            val noun = atomKindLabel(block.entry.unit.kind).lowercase()
+            addRow(AtomRef(block.entry, null), block.top, block.textTop, InsightBundle.message("atoms.chat.about.block", noun, title))
             for (item in block.items) {
-                add(AtomWallBody.Hit(block.entry, item.segment), item.top, item.bottom, "this sentence of $title")
+                addRow(AtomRef(block.entry, item.segment), item.top, item.bottom, InsightBundle.message("atoms.chat.about.named.sentence", title))
             }
         }
     }
 
-    private fun atomNoun(block: AtomWallBody.Block) = dev.insight.review.atoms.atomKindLabel(block.entry.unit.kind).lowercase()
-
-    private fun add(
-        hit: AtomWallBody.Hit,
+    private fun addRow(
+        hit: AtomRef,
         top: Int,
         bottom: Int,
         what: String,
@@ -70,7 +72,9 @@ internal class AtomWallChatButtons(
                 addFocusListener(
                     object : FocusAdapter() {
                         override fun focusGained(e: FocusEvent) {
-                            if (e.cause != FocusEvent.Cause.MOUSE_EVENT) onFocus(Rectangle(0, top, body.width, bottom - top))
+                            if (e.cause != FocusEvent.Cause.MOUSE_EVENT) {
+                                onFocus(Rectangle(0, top, stripWidth(), minOf(bottom - top, body.firstLineHeight(hit))))
+                            }
                             repaint()
                         }
 
@@ -82,9 +86,6 @@ internal class AtomWallChatButtons(
         add(button)
     }
 
-    /** The width of the strip at 100%, which the wall leaves free of text. */
-    val stripWidth: Int get() = JBUI.scale(AtomChatButton.SIZE + 2)
-
     /** The row under body pixel [y], which reveals its button; null hides every button without a chat. */
     fun hover(y: Int?) {
         val hit = y?.let { at -> rows.lastOrNull { at >= it.top && at < it.bottom }?.hit }
@@ -92,15 +93,12 @@ internal class AtomWallChatButtons(
     }
 
     /** The shown part's row, whose button stays revealed. */
-    var active: AtomWallBody.Hit? = null
+    var active: AtomRef? = null
         set(value) {
             if (field == value) return
             field = value
             for (row in rows) row.button.revealed = row.hit == value
         }
-
-    /** Buttons for tests. */
-    internal fun buttons(): List<AtomChatButton> = rows.map { it.button }
 
     /**
      * Lays the strip over [bounds] (screen pixels) at [zoom]; rows above [topClip] are under the sticky file header. Buttons
@@ -144,6 +142,14 @@ internal class AtomWallChatButtons(
     }
 
     internal companion object {
+        private const val STRIP_TRAILING_SPACE = 2
+        private const val TEXT_GAP = 4
+
+        fun stripWidth(): Int = JBUI.scale(AtomChatButton.SIZE + STRIP_TRAILING_SPACE)
+
+        /** The button strip and the gap separating it from the text. */
+        fun gutterWidth(): Int = JBUI.scale(AtomChatButton.SIZE + STRIP_TRAILING_SPACE + TEXT_GAP)
+
         /** Below this zoom the rows are too small to point at, and the buttons are hidden. */
         const val MIN_ZOOM = 0.55
 

@@ -27,7 +27,6 @@ import java.awt.Color
 import java.awt.Dimension
 import java.awt.Graphics
 import java.awt.Graphics2D
-import java.awt.GridBagLayout
 import java.awt.RenderingHints
 import java.awt.geom.RoundRectangle2D
 import javax.swing.JButton
@@ -151,69 +150,75 @@ internal class ReviewStartScreen(
     }
 
     /**
-     * The checkboxes, a column per pipeline with the pipelines that fill in its result indented beneath it, so their order
-     * and dependence read at a glance; null when the page offers none.
+     * The pipeline groups share up to four columns, with dependent options indented beneath their parent.
      */
-    private fun pipelineColumns(): JComponent? =
-        if (pipelineBoxes.isEmpty()) {
-            null
-        } else {
-            JPanel(HorizontalLayout(0, SwingConstants.TOP)).apply {
-                isOpaque = false
-                val offered = pipelineBoxes.keys
-                offered.filter { it.follows == null || it.follows !in offered }.forEachIndexed { index, root ->
-                    add(
-                        JPanel(VerticalLayout(JBUI.scale(2))).apply {
-                            isOpaque = false
-                            if (index > 0) border = JBUI.Borders.emptyLeft(COLUMN_GAP)
+    private fun pipelineOptions(): JComponent? {
+        if (pipelineBoxes.isEmpty()) return null
+
+        val offered = pipelineBoxes.keys
+        val columns =
+            offered
+                .filter { it.follows == null || it.follows !in offered }
+                .withIndex()
+                .groupBy({ it.index.coerceAtMost(MAX_PIPELINE_COLUMNS - 1) }, { it.value })
+        return JPanel(HorizontalLayout(JBUI.scale(COLUMN_GAP), SwingConstants.TOP)).apply {
+            columns.values.forEach { roots ->
+                add(
+                    JPanel(VerticalLayout(JBUI.scale(2))).apply {
+                        roots.forEach { root ->
                             add(pipelineBoxes.getValue(root))
                             offered.filter { it.follows == root }.forEach { child ->
                                 add(
                                     JPanel(BorderLayout()).apply {
-                                        isOpaque = false
                                         border = JBUI.Borders.emptyLeft(CHILD_INDENT)
                                         add(pipelineBoxes.getValue(child))
                                     },
                                 )
                             }
-                        },
-                    )
-                }
+                        }
+                    },
+                )
             }
         }
+    }
 
     /**
-     * The last step: what to generate beside the primary action, under a line on what the action will do. Kept compact, as
-     * it is pinned below the files and takes height from them.
+     * The last step, pinned below the files, gives the pipeline choices the full width above the primary action.
      */
     private fun startSection(): JComponent {
-        val columns = pipelineColumns()
+        val options = pipelineOptions()
         val content =
-            JPanel(BorderLayout(JBUI.scale(16), 0)).apply {
+            JPanel(BorderLayout(0, JBUI.scale(4))).apply {
                 isOpaque = false
-                columns?.let { add(it, BorderLayout.CENTER) }
-                // Centered against the checkboxes beside it.
+                options?.let { add(it, BorderLayout.CENTER) }
                 add(
-                    JPanel(GridBagLayout()).apply {
-                        isOpaque = false
-                        add(continueButton)
+                    JPanel(BorderLayout(JBUI.scale(16), 0)).apply {
+                        add(continueSummary, BorderLayout.CENTER)
+                        add(
+                            JPanel(HorizontalLayout(JBUI.scale(8), SwingConstants.CENTER)).apply {
+                                if (options != null) add(toggleAllButton)
+                                add(continueButton)
+                            },
+                            BorderLayout.EAST,
+                        )
                     },
-                    BorderLayout.EAST,
+                    BorderLayout.SOUTH,
                 )
             }
         return StartSection(
             3,
-            if (columns == null) "Start the review" else "Generate and start",
-            continueSummary,
-            content,
-            headerAction = columns?.let { toggleAllButton },
-        )
+            if (options == null) "Start the review" else "Generate and start",
+            hint = null,
+            content = content,
+        ).apply {
+            border = JBUI.Borders.empty(6, 14, 6, 14)
+        }
     }
 
     /** The page shown in the editor; internal for tests. */
     internal val page: JComponent =
         JPanel(BorderLayout()).apply {
-            border = JBUI.Borders.empty(20, 28)
+            border = JBUI.Borders.empty(16, 28)
             val header =
                 JPanel(VerticalLayout(JBUI.scale(SECTION_GAP))).apply {
                     isOpaque = false
@@ -273,7 +278,8 @@ internal class ReviewStartScreen(
         const val MAX_WIDTH = 960
         const val MIN_BUTTON_WIDTH = 200
         const val SECTION_GAP = 12
-        const val COLUMN_GAP = 32
+        const val MAX_PIPELINE_COLUMNS = 4
+        const val COLUMN_GAP = 12
 
         /** About a checkbox's box and gap, so an indented label starts under its parent's label. */
         const val CHILD_INDENT = 22
@@ -304,7 +310,6 @@ private class StartSection(
     title: String,
     hint: JComponent?,
     content: JComponent,
-    headerAction: JComponent? = null,
 ) : JPanel(BorderLayout(0, JBUI.scale(8))) {
     init {
         isOpaque = false
@@ -327,15 +332,6 @@ private class StartSection(
                     },
                     BorderLayout.CENTER,
                 )
-                headerAction?.let {
-                    add(
-                        JPanel(BorderLayout()).apply {
-                            isOpaque = false
-                            add(it, BorderLayout.NORTH)
-                        },
-                        BorderLayout.EAST,
-                    )
-                }
             },
             BorderLayout.NORTH,
         )

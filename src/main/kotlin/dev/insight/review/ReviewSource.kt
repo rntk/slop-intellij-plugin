@@ -33,3 +33,10 @@ interface PatchSource : ReviewSource {
     /** The snapshot text a whole-file view opens: before for a deleted file, else after; null when unavailable. */
     val fullFileText: String?
 }
+
+/** The file's reviewable evidence: the unified patch for a [PatchSource], or the snapshot [ReviewSource.text]. */
+val ReviewSource.evidenceText: String? get() = if (this is PatchSource) patch else text
+
+/** Counts snapshot or patch rows, ignoring the empty row after a trailing newline. */
+internal fun sourceLineCount(text: String?): Int =
+    if (text.isNullOrEmpty()) 0 else text.count { it == '\n' } + if (text.endsWith('\n')) 0 else 1

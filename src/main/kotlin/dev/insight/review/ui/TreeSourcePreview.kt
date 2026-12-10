@@ -2,24 +2,20 @@ package dev.insight.review.ui
 
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
-import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.IconButton
 import com.intellij.openapi.util.Disposer
 import com.intellij.ui.InplaceButton
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBScrollPane
-import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.review.PatchSource
 import dev.insight.review.PreviewPlacement
 import dev.insight.review.PreviewSide
-import dev.insight.review.RadarSeries
 import dev.insight.review.ReviewSource
 import dev.insight.review.headingToPreview
-import dev.insight.review.patchLineCounts
 import dev.insight.review.treePreviewPlacement
 import java.awt.BorderLayout
 import java.awt.Color
@@ -40,7 +36,6 @@ import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.KeyStroke
-import javax.swing.Scrollable
 import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
 import javax.swing.Timer
@@ -89,7 +84,7 @@ internal class TreeSourcePreviewPanel(
                 if (value) AllIcons.General.PinSelected else AllIcons.General.Pin_tab,
             )
             pinButton.toolTipText = if (value) "Unpin preview (P)" else "Pin preview (P), so it stays while you explore"
-            header.background = if (value) pinnedHeaderColor else headerColor
+            header.background = if (value) pinnedHeaderColor else sourcePreviewHeaderColor
             repaint()
         }
 
@@ -135,17 +130,17 @@ internal class TreeSourcePreviewPanel(
         } else if (!target.directory) {
             val viewer = viewer(sources.single())
             add(viewer, BorderLayout.CENTER)
-            naturalBodyHeight = naturalViewerHeight(viewer, sources.single())
+            naturalBodyHeight = naturalViewerHeight(viewer)
         } else {
             val list =
-                WidthTrackingPanel().apply {
+                WidthTrackingColumn(JBUI.scale(FOLDER_GAP), JBUI.scale(16)).apply {
                     name = "charts-tree-source-preview-files"
                     border = JBUI.Borders.empty(6)
                 }
             var height = JBUI.scale(12)
             for (source in sources) {
                 val viewer = viewer(source)
-                val viewerHeight = naturalViewerHeight(viewer, source).coerceAtMost(JBUI.scale(FOLDER_BLOCK_MAX_HEIGHT))
+                val viewerHeight = naturalViewerHeight(viewer).coerceAtMost(JBUI.scale(FOLDER_BLOCK_MAX_HEIGHT))
                 viewer.preferredSize = Dimension(JBUI.scale(200), viewerHeight)
                 val block =
                     JPanel(BorderLayout()).apply {
@@ -195,27 +190,17 @@ internal class TreeSourcePreviewPanel(
         JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
             name = "charts-tree-source-preview-header"
             isOpaque = true
-            background = headerColor
+            background = sourcePreviewHeaderColor
             border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(JBColor.border()), JBUI.Borders.empty(5, 8, 5, 4))
             val name = target.path.substringAfterLast('/').ifEmpty { target.title }
             val parent = target.path.substringBeforeLast('/', "").takeIf { it.isNotEmpty() && it != target.path }
             val title =
                 JLabel(if (target.directory) "${target.title.removeSuffix("/")}/" else name).apply {
                     this.name = "charts-tree-source-preview-title"
-                    icon = if (target.directory) AllIcons.Nodes.Folder else FileTypeManager.getInstance().getFileTypeByFileName(name).icon
+                    icon = if (target.directory) AllIcons.Nodes.Folder else sourceFileIcon(name)
                     font = JBFont.label().asBold()
                     toolTipText = target.path.ifEmpty { target.title }
-                    if (!target.directory && open != null) {
-                        cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-                        toolTipText = "${target.path} · Double-click to open"
-                        addMouseListener(
-                            object : MouseAdapter() {
-                                override fun mouseClicked(e: MouseEvent) {
-                                    if (e.clickCount == 2 && SwingUtilities.isLeftMouseButton(e)) open.invoke(target.path)
-                                }
-                            },
-                        )
-                    }
+                    if (!target.directory && open != null) showSourcePath(target.path, open)
                 }
             val facts =
                 JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
@@ -276,66 +261,20 @@ internal class TreeSourcePreviewPanel(
             return listOf(dim("$totalFiles ${if (totalFiles == 1) "file" else "files"}$shown"))
         }
         val source = sources.singleOrNull() ?: return emptyList()
-        return if (source is PatchSource) {
-            val (added, removed) = patchLineCounts(source.patch)
-            listOfNotNull(
-                colored("+$added", RadarChartPanel.color(RadarSeries.ADDED)),
-                colored("−$removed", RadarChartPanel.color(RadarSeries.REMOVED)),
-            ) + source.facts.map(::dim)
-        } else {
-            val lines = source.text?.let { if (it.isEmpty()) 0 else it.count { c -> c == '\n' } + if (it.endsWith('\n')) 0 else 1 }
-            listOfNotNull(lines?.let { dim("$it ${if (it == 1) "line" else "lines"}") }) + source.facts.map(::dim)
-        }
+        return sourceFileCountFacts(source) + source.facts.map(::dim)
     }
 
-    private fun fileTitle(source: ReviewSource): JComponent =
-        JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
-            isOpaque = true
-            background = headerColor
-            border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(JBColor.border()), JBUI.Borders.empty(3, 4))
-            val name = source.path.substringAfterLast('/')
-            add(
-                JLabel(
-                    source.path
-                        .removePrefix(target.path)
-                        .removePrefix("/")
-                        .ifEmpty { name },
-                ).apply {
-                    icon = FileTypeManager.getInstance().getFileTypeByFileName(name).icon
-                    font = JBFont.small().asBold()
-                    toolTipText = source.path + if (open != null) " · Double-click to open" else ""
-                    if (open != null) {
-                        cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-                        addMouseListener(
-                            object : MouseAdapter() {
-                                override fun mouseClicked(e: MouseEvent) {
-                                    if (e.clickCount == 2 && SwingUtilities.isLeftMouseButton(e)) open.invoke(source.path)
-                                }
-                            },
-                        )
-                    }
-                },
-            )
-            if (source is PatchSource) {
-                val (added, removed) = patchLineCounts(source.patch)
-                add(colored("+$added", RadarChartPanel.color(RadarSeries.ADDED)))
-                add(colored("−$removed", RadarChartPanel.color(RadarSeries.REMOVED)))
-            }
-        }
+    private fun fileTitle(source: ReviewSource): JComponent {
+        val title = source.path.removePrefix(target.path).removePrefix("/").ifEmpty { source.path.substringAfterLast('/') }
+        val facts = if (source is PatchSource) sourceFileCountFacts(source) else emptyList()
+        return SourceFileTitleBar(source.path, title, facts, open = open)
+    }
 
     private fun dim(text: String) =
         JLabel(text).apply {
             font = JBFont.small()
             foreground = UIUtil.getContextHelpForeground()
         }
-
-    private fun colored(
-        text: String,
-        color: Color,
-    ) = JLabel(text).apply {
-        font = JBFont.small().asBold()
-        foreground = color
-    }
 
     private fun viewer(source: ReviewSource): JComponent =
         (createViewer?.invoke(source) ?: defaultViewer(source)).also {
@@ -344,46 +283,16 @@ internal class TreeSourcePreviewPanel(
 
     private fun defaultViewer(source: ReviewSource): JComponent = SourcePreviewViewers.create(source, project)
 
-    private fun naturalViewerHeight(
-        viewer: JComponent,
-        source: ReviewSource,
-    ): Int = SourcePreviewViewers.naturalHeight(viewer, source)
+    private fun naturalViewerHeight(viewer: JComponent): Int = SourcePreviewViewers.naturalHeight(viewer)
 
     override fun dispose() {
         viewers.forEach { (it as? Disposable)?.let(Disposer::dispose) }
         viewers.clear()
     }
 
-    private class WidthTrackingPanel :
-        JPanel(VerticalLayout(JBUI.scale(FOLDER_GAP))),
-        Scrollable {
-        init {
-            isOpaque = false
-        }
-
-        override fun getPreferredScrollableViewportSize(): Dimension = preferredSize
-
-        override fun getScrollableUnitIncrement(
-            visibleRect: Rectangle,
-            orientation: Int,
-            direction: Int,
-        ) = JBUI.scale(16)
-
-        override fun getScrollableBlockIncrement(
-            visibleRect: Rectangle,
-            orientation: Int,
-            direction: Int,
-        ) = visibleRect.height
-
-        override fun getScrollableTracksViewportWidth() = true
-
-        override fun getScrollableTracksViewportHeight() = false
-    }
-
     companion object {
         const val FOLDER_BLOCK_MAX_HEIGHT = 320
         const val FOLDER_GAP = 8
-        val headerColor = JBColor(Color(0xF3F5F8), Color(0x2B2D30))
         val pinnedHeaderColor = JBColor(Color(0xE8EEFA), Color(0x2E3440))
     }
 }
@@ -479,14 +388,7 @@ internal class TreeSourcePreviewController(
     private var lastAnchor: Rectangle? = null
     private var lastPointer: Point? = null
     private var headingToWindow = false
-    private val cache =
-        object : LinkedHashMap<TreeSourcePreviewTarget, TreeSourcePreviewPanel>(8, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<TreeSourcePreviewTarget, TreeSourcePreviewPanel>): Boolean {
-                if (size <= CACHED_WINDOWS || eldest.value === shown) return false
-                release(eldest.value)
-                return true
-            }
-        }
+    private val cache = ViewerLru<TreeSourcePreviewTarget, TreeSourcePreviewPanel>(CACHED_WINDOWS - 1)
     private val timer = Timer(0) { apply() }.apply { isRepeats = false }
 
     val shownTarget: TreeSourcePreviewTarget? get() = shown?.target
@@ -608,7 +510,7 @@ internal class TreeSourcePreviewController(
             hide()
             return
         }
-        val panel = cache[next] ?: build(next).also { cache[next] = it }
+        val panel = cache.getOrCreate(next) { build(next) }
         if (shown !== panel) {
             shown?.isVisible = false
             shown = panel
@@ -616,6 +518,7 @@ internal class TreeSourcePreviewController(
         }
         panel.isPinned = pinned == next
         panel.isVisible = true
+        cache.trim(setOf(next))
         lastAnchor = null
         position()
         changed()
@@ -720,7 +623,6 @@ internal class TreeSourcePreviewController(
     /** Releases every window's editors; the controller can show windows again afterwards. */
     fun release() {
         timer.stop()
-        cache.values.forEach(::release)
         cache.clear()
         shown = null
         placement = null
@@ -728,11 +630,6 @@ internal class TreeSourcePreviewController(
 
     /** Shows what it should after [release], such as when the board is shown again. */
     fun restore() = apply(force = true)
-
-    private fun release(panel: TreeSourcePreviewPanel) {
-        host.remove(panel)
-        Disposer.dispose(panel)
-    }
 
     override fun dispose() = release()
 

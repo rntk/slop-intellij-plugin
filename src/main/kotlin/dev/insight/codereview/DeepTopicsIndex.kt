@@ -20,6 +20,7 @@ import com.intellij.openapi.vfs.newvfs.events.VFileDeleteEvent
 import com.intellij.openapi.vfs.newvfs.events.VFileMoveEvent
 import com.intellij.openapi.vfs.newvfs.events.VFilePropertyChangeEvent
 import com.intellij.psi.PsiManager
+import dev.insight.review.OUTLINE_CONTAINER_KINDS
 import dev.insight.review.ReviewDiskCache
 import dev.insight.storage.InsightPaths
 import kotlinx.coroutines.CancellationException
@@ -229,7 +230,7 @@ internal class DeepTopicsIndexCore(
 
     private companion object {
         const val MAX_MISSES = 512
-        val OUTLINED_KINDS = (DEEP_TOPIC_CALLABLE_KINDS + DEEP_TOPIC_CONTAINER_KINDS).mapTo(HashSet()) { it.name }
+        val OUTLINED_KINDS = (DEEP_TOPIC_CALLABLE_KINDS + OUTLINE_CONTAINER_KINDS).mapTo(HashSet()) { it.name }
     }
 }
 

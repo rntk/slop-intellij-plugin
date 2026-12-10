@@ -31,7 +31,10 @@ data class AtomSourceFile(
     val declarations: List<AtomDeclaration>?,
 )
 
-/** One atom per hunk of every file, in file then patch order; large hunks are split into parts. Blank patches yield nothing. */
+/**
+ * One atom per independent change block of each hunk in file then patch order; large blocks are split into parts.
+ * Blank patches yield nothing.
+ */
 fun diffAtoms(
     files: List<ReviewFile>,
     options: AtomExtractOptions = AtomExtractOptions(),
@@ -41,35 +44,84 @@ private fun hunkAtoms(
     hunk: WalkHunk,
     options: AtomExtractOptions,
 ): List<ReviewAtom> {
-    val lines =
-        hunk.patch
-            .replace("\r\n", "\n")
-            .removeSuffix("\n")
-            .split('\n')
+    val lines = evidenceLines(hunk.patch)
     if (lines.all { it.isBlank() }) return emptyList()
     val label = hunk.section.ifEmpty { if (hunk.wholeFile) hunk.path.substringAfterLast('/') else "Hunk ${hunk.index}" }
-    val changed = lines.filterIndexed { index, line -> !(index == 0 && !hunk.wholeFile) && isChanged(line) }
-    val trivial = changed.isNotEmpty() && changed.all { trivialLine(it.drop(1)) }
-    val parts = lines.chunked(options.maxAtomLines.coerceAtLeast(1))
-    return parts.mapIndexed { part, slice ->
-        val first = hunk.patchRow + part * options.maxAtomLines
-        val sliceChanged = slice.filterIndexed { index, line -> !(part == 0 && index == 0 && !hunk.wholeFile) && isChanged(line) }
-        ReviewAtom(
-            id = if (parts.size == 1) hunk.id else "${hunk.id}.${part + 1}",
-            path = hunk.path,
-            kind = AtomKind.HUNK,
-            label = if (parts.size == 1) label else "$label (part ${part + 1} of ${parts.size})",
-            rows = first until first + slice.size,
-            text = slice.joinToString("\n"),
-            header = hunk.header,
-            weight = sliceChanged.size,
-            trivial = trivial,
-        )
+    val blockRanges = if (hunk.wholeFile) listOf(lines.indices) else independentBlockRanges(lines)
+    val chunkSize = options.maxAtomLines.coerceAtLeast(1)
+    return blockRanges.flatMapIndexed { blockIndex, blockRange ->
+        val blockLines = lines.subList(blockRange.first, blockRange.last + 1)
+        val blockStartRow = hunk.patchRow + blockRange.first
+        val blockId = if (blockRanges.size == 1) hunk.id else "${hunk.id}.${blockIndex + 1}"
+        val blockChanged =
+            blockLines.filterIndexed { index, line -> !(blockIndex == 0 && index == 0 && !hunk.wholeFile) && isChangedPatchRow(line) }
+        val trivial = blockChanged.isNotEmpty() && blockChanged.all { trivialLine(it.drop(1)) }
+        val parts = blockLines.chunked(chunkSize)
+        parts.mapIndexed { part, slice ->
+            val first = blockStartRow + part * chunkSize
+            val sliceChanged =
+                slice.filterIndexed { index, line ->
+                    !(blockIndex == 0 && part == 0 && index == 0 && !hunk.wholeFile) && isChangedPatchRow(line)
+                }
+            ReviewAtom(
+                id = if (parts.size == 1) blockId else "$blockId.${part + 1}",
+                path = hunk.path,
+                kind = AtomKind.HUNK,
+                label = if (parts.size == 1) label else "$label (part ${part + 1} of ${parts.size})",
+                rows = first until first + slice.size,
+                text = slice.joinToString("\n"),
+                header = hunk.header,
+                weight = sliceChanged.size,
+                trivial = trivial,
+            )
+        }
     }
 }
 
+/**
+ * Splits a hunk's lines (with `@@` header at index 0) into contiguous ranges, one per contiguous run of changed rows,
+ * dividing shared context lines at the midpoint between adjacent runs. Returns the whole hunk when there are at most one
+ * changed run.
+ */
+private fun independentBlockRanges(lines: List<String>): List<IntRange> {
+    val runs = mutableListOf<IntRange>()
+    var runStart = -1
+    var runEnd = -1
+    for (index in 1 until lines.size) {
+        val line = lines[index]
+        if (isChangedPatchRow(line)) {
+            if (runStart < 0) runStart = index
+            runEnd = index
+        } else if (runStart >= 0 && line.startsWith("\\")) {
+            // Keep "\ No newline at end of file" markers attached to the change run.
+            runEnd = index
+        } else if (runStart >= 0) {
+            runs += runStart..runEnd
+            runStart = -1
+        }
+    }
+    if (runStart >= 0) runs += runStart..runEnd
+    if (runs.size <= 1) return listOf(lines.indices)
+
+    val ranges = ArrayList<IntRange>(runs.size)
+    var start = 0
+    for (i in 0 until runs.lastIndex) {
+        val mid = (runs[i].last + runs[i + 1].first) / 2
+        ranges += start..mid
+        start = mid + 1
+    }
+    ranges += start..lines.lastIndex
+    return ranges
+}
+
+/**
+ * The rows of evidence [text] as atoms number them: CRLF normalized and one trailing newline ignored. Extraction, the
+ * summary cache, and chat prompts all split this way so cached and prompted rows match the extracted atoms.
+ */
+internal fun evidenceLines(text: String): List<String> = text.replace("\r\n", "\n").removeSuffix("\n").split('\n')
+
 /** Hunk bodies hold no file headers, so every leading `+` or `-` marks a changed row. */
-private fun isChanged(line: String) = line.startsWith("+") || line.startsWith("-")
+internal fun isChangedPatchRow(line: String) = line.startsWith("+") || line.startsWith("-")
 
 /**
  * One atom per declaration of each file, plus significant lines outside them as [AtomKind.REST] atoms; a file without
@@ -85,11 +137,7 @@ private fun sourceFileAtoms(
     options: AtomExtractOptions,
 ): List<ReviewAtom> {
     if (file.text.isBlank()) return emptyList()
-    val lines =
-        file.text
-            .replace("\r\n", "\n")
-            .split('\n')
-            .let { if (it.size > 1 && it.last().isEmpty()) it.dropLast(1) else it }
+    val lines = evidenceLines(file.text)
     val name = file.path.substringAfterLast('/')
     val usedIds = HashSet<String>()
 

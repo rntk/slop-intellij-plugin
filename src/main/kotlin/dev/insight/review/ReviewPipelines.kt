@@ -1,11 +1,13 @@
 package dev.insight.review
 
 /**
- * A generation pipeline a review can run through its chat command. The Start page schedules several, and [ReviewPipelineQueue]
- * runs them one by one, in this order: file summaries come before the topic and grouping summaries that reuse them.
+ * A generation pipeline a review can run through its chat [command], or for [ATOMS] through the Atoms page's own run. The
+ * Start page schedules several, and [ReviewPipelineQueue] runs them one by one, in this order: file summaries come before the
+ * topic and grouping summaries that reuse them.
  */
 internal enum class ReviewPipeline(
-    val command: ReviewCommand,
+    /** The chat command that runs this pipeline; null for [ATOMS], which runs outside the chat. */
+    val command: ReviewCommand?,
     val label: String,
     val tooltip: String,
 ) {
@@ -14,6 +16,7 @@ internal enum class ReviewPipeline(
     TOPIC_SUMMARIES(ReviewCommand.TOPIC_SUMMARIES, "Fill topic summaries", "Fill missing summaries for every topic and subtopic"),
     GROUPING(ReviewCommand.GROUPING, "Grouping", "Group every changed file by shared change cause and affected code"),
     GROUPING_SUMMARIES(ReviewCommand.GROUPING_SUMMARIES, "Fill grouping summaries", "Fill missing summaries for every group and subgroup"),
+    ATOMS(null, "Atoms", "Summarize every change and declaration of the whole review in brief, linked sentences"),
     WALKTHROUGH(ReviewCommand.WALKTHROUGH, "Walkthrough", "Trace what caused each change and what it leads to"),
     ;
 
@@ -26,9 +29,9 @@ internal enum class ReviewPipeline(
         }
 
     companion object {
-        /** Grouping and Walkthrough are available for diff reviews. */
-        val code: List<ReviewPipeline> = entries.filter { it.command in ReviewCommand.code }
-        val diff: List<ReviewPipeline> = entries.filter { it.command in ReviewCommand.diff }
+        /** Grouping and Walkthrough are available for diff reviews; Atoms for both. */
+        val code: List<ReviewPipeline> = entries.filter { it.command == null || it.command in ReviewCommand.code }
+        val diff: List<ReviewPipeline> = entries.filter { it.command == null || it.command in ReviewCommand.diff }
 
         /** Persisted [selection] text: pipeline names separated by commas; unknown names are dropped. */
         fun parse(text: String?): Set<ReviewPipeline> =

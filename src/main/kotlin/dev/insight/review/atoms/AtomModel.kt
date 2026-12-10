@@ -72,7 +72,7 @@ data class AtomUnit(
 
     val kind: AtomKind get() = atoms.first().kind
 
-    val label: String get() = atoms.joinToString(" + ") { it.label }
+    val label: String get() = atoms.map { it.label }.distinct().joinToString(" + ")
 
     val lineCount: Int get() = atoms.sumOf { it.rows.count() }
 
@@ -107,53 +107,43 @@ data class AtomUnit(
 }
 
 /**
- * Immutable summaries of [units] by unit id. Each [Summary] segment is a sentence whose [SummarySource.Rows] name rows of
- * its unit's evidence (patch rows for hunks, file lines otherwise).
+ * Immutable summaries of one file's [units] by unit id. Each [Summary] segment is a sentence whose [SummarySource.Rows]
+ * name rows of its unit's evidence (patch rows for hunks, file lines otherwise).
  */
-class AtomSummaries(
+class FileAtoms(
     val units: List<AtomUnit>,
     summaries: Map<String, Summary> = emptyMap(),
 ) {
     private val ids = units.associateBy { it.id }
-    private val byId: Map<String, Summary> = summaries.filterKeys { it in ids }
+    val summaries: Map<String, Summary> = summaries.filterKeys { it in ids }
 
-    fun summary(id: String): Summary? = byId[id]
+    fun summary(id: String): Summary? = summaries[id]
 
     fun unit(id: String): AtomUnit? = ids[id]
 
-    internal fun subset(units: List<AtomUnit>): AtomSummaries =
-        AtomSummaries(units, units.mapNotNull { unit -> summary(unit.id)?.let { unit.id to it } }.toMap())
-
-    internal fun summaryCountsByFile(): Map<String, Int> = units.asSequence().filter { it.id in byId }.groupingBy { it.path }.eachCount()
-
-    internal fun byFile(paths: Set<String>): Map<String, AtomSummaries> {
-        val unitsByPath = units.filter { it.path in paths }.groupBy { it.path }
-        return paths.associateWith { path -> subset(unitsByPath[path].orEmpty()) }
-    }
-
     /** Units still without a summary, in order. */
-    fun missing(): List<AtomUnit> = units.filter { it.id !in byId }
+    fun missing(): List<AtomUnit> = units.filter { it.id !in summaries }
 
-    val count: Int get() = byId.size
+    val count: Int get() = summaries.size
     val total: Int get() = units.size
-    val complete: Boolean get() = byId.size == units.size
+    val complete: Boolean get() = summaries.size == units.size
 
     /** These summaries with [added] replacing any for the same ids; ids of other units are ignored. */
-    fun with(added: Map<String, Summary>): AtomSummaries = AtomSummaries(units, byId + added.filterKeys { it in ids })
+    fun with(added: Map<String, Summary>): FileAtoms = FileAtoms(units, summaries + added.filterKeys { it in ids })
 
     /**
      * Summaries for [newUnits] whose content key matches a summarized unit here. Row citations move with the content,
      * so a hunk shifted by edits above it still cites the same lines.
      */
-    fun retainedIn(newUnits: List<AtomUnit>): AtomSummaries {
-        val old = units.filter { it.id in byId }.associateBy { it.key }
+    fun retainedIn(newUnits: List<AtomUnit>): FileAtoms {
+        val old = units.filter { it.id in summaries }.associateBy { it.key }
         val kept =
             newUnits.mapNotNull { unit ->
-                if (ids[unit.id] == unit) return@mapNotNull byId[unit.id]?.let { unit.id to it }
+                if (ids[unit.id] == unit) return@mapNotNull summaries[unit.id]?.let { unit.id to it }
                 val previous = old[unit.key] ?: return@mapNotNull null
-                unit.id to byId.getValue(previous.id).shifted(previous, unit)
+                unit.id to summaries.getValue(previous.id).shifted(previous, unit)
             }
-        return AtomSummaries(newUnits, kept.toMap())
+        return FileAtoms(newUnits, kept.toMap())
     }
 
     /** Copies [summary] from [from] to [to], whose atoms have the same content at possibly different rows. */
@@ -174,6 +164,89 @@ class AtomSummaries(
                 )
             },
         )
+
+    companion object {
+        val EMPTY = FileAtoms(emptyList())
+    }
+}
+
+/**
+ * Immutable per-file [FileAtoms] indexed by path. Files without units are omitted from [files], so every entry in [files]
+ * holds at least one unit.
+ */
+class AtomSummaries(
+    files: Map<String, FileAtoms> = emptyMap(),
+) {
+    constructor(
+        units: List<AtomUnit>,
+        summaries: Map<String, Summary> = emptyMap(),
+    ) : this(units.groupBy { it.path }.mapValues { (_, fileUnits) -> FileAtoms(fileUnits, summaries) })
+
+    val files: Map<String, FileAtoms> = files.filterValues { it.units.isNotEmpty() }
+    val units: List<AtomUnit> = this.files.values.flatMap { it.units }
+    private val fileByUnitId: Map<String, FileAtoms> =
+        buildMap {
+            for (file in this@AtomSummaries.files.values) {
+                for (unit in file.units) put(unit.id, file)
+            }
+        }
+
+    fun file(path: String): FileAtoms = files[path] ?: FileAtoms.EMPTY
+
+    fun summary(id: String): Summary? = fileByUnitId[id]?.summary(id)
+
+    fun unit(id: String): AtomUnit? = fileByUnitId[id]?.unit(id)
+
+    internal fun forPaths(paths: Set<String>): AtomSummaries =
+        if (files.keys.all { it in paths }) this else AtomSummaries(files.filterKeys { it in paths })
+
+    internal fun summaryCountsByFile(): Map<String, Int> = files.mapValues { it.value.count }
+
+    internal fun byFile(paths: Set<String>): Map<String, FileAtoms> = paths.associateWith { file(it) }
+
+    /** Units still without a summary, in order. */
+    fun missing(): List<AtomUnit> = files.values.flatMap { it.missing() }
+
+    val count: Int = this.files.values.sumOf { it.count }
+    val total: Int = units.size
+    val complete: Boolean get() = count == total
+
+    /** These summaries with [added] replacing any for the same ids; ids of other units are ignored. */
+    fun with(added: Map<String, Summary>): AtomSummaries {
+        val addedByPath = HashMap<String, MutableMap<String, Summary>>()
+        for ((id, summary) in added) {
+            val unit = unit(id) ?: continue
+            addedByPath.getOrPut(unit.path) { HashMap() }[id] = summary
+        }
+        if (addedByPath.isEmpty()) return this
+        return AtomSummaries(files.mapValues { (path, file) -> addedByPath[path]?.let(file::with) ?: file })
+    }
+
+    /**
+     * Summaries for [newUnits] whose content key matches a summarized unit here. Row citations move with the content,
+     * so a hunk shifted by edits above it still cites the same lines.
+     */
+    fun retainedIn(newUnits: List<AtomUnit>): AtomSummaries =
+        AtomSummaries(
+            newUnits.groupBy { it.path }.mapValues { (path, fileUnits) ->
+                files[path]?.retainedIn(fileUnits) ?: FileAtoms(fileUnits)
+            },
+        )
+
+    /** Replaces the files of [paths] with their entries from [incoming], keeping every other file unchanged. */
+    fun merge(
+        incoming: AtomSummaries,
+        paths: Set<String>,
+    ): AtomSummaries {
+        val merged = LinkedHashMap<String, FileAtoms>()
+        for ((path, file) in files) {
+            if (path !in paths) merged[path] = file
+        }
+        for ((path, file) in incoming.files) {
+            if (path in paths) merged[path] = file
+        }
+        return AtomSummaries(merged)
+    }
 }
 
 /** The rows one summary sentence describes, with their text, for showing only that snippet. */
@@ -203,9 +276,9 @@ class AtomDocument(
     val summaries: AtomSummaries,
 ) {
     val files: List<AtomFile> =
-        summaries.units
-            .groupBy { it.path }
-            .map { (path, units) -> AtomFile(path, units.sortedBy { it.rows.first }.map { AtomEntry(it, summaries.summary(it.id)) }) }
+        summaries.files.map { (path, file) ->
+            AtomFile(path, file.units.sortedBy { it.rows.first }.map { AtomEntry(it, file.summary(it.id)) })
+        }
 
     private val byPath = files.associateBy { it.path }
 
@@ -224,16 +297,7 @@ class AtomDocument(
         segment: Int,
     ): AtomEvidence? {
         val unit = summaries.unit(unitId) ?: return null
-        val rows =
-            summaries
-                .summary(unitId)
-                ?.segments
-                ?.getOrNull(segment)
-                ?.sources
-                ?.filterIsInstance<SummarySource.Rows>()
-                ?.map { it.first..it.last }
-                ?.sortedBy { it.first }
-                .orEmpty()
+        val rows = summaries.summary(unitId)?.citedRows(segment).orEmpty()
         if (rows.isEmpty()) return null
         val text = rows.joinToString("\n") { unit.text(it.first, it.last) }
         return AtomEvidence(unit.path, rows, unit.kind, text)

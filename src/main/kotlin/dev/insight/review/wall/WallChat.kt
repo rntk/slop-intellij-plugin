@@ -458,6 +458,9 @@ internal class WallChatPanel(
         addActionListener { action() }
     }
 
+    /** Whether this window holds unsent input in any of its conversations. */
+    fun hasDrafts(): Boolean = input.text.isNotEmpty() || drafts.values.any { it.isNotEmpty() }
+
     /** Asks the shown chat [text]. */
     fun send(text: String) = chats.active(path).send(text)
 

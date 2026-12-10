@@ -11,6 +11,7 @@ import dev.insight.agent.ToolRegistry
 import dev.insight.llm.CODE_AS_DATA
 import dev.insight.llm.CompletionFn
 import dev.insight.prompts.PromptTemplates
+import dev.insight.review.OUTLINE_CONTAINER_KINDS
 import dev.insight.review.OutlineDeclaration
 import dev.insight.review.RadarSymbolKind
 import dev.insight.review.RadarSymbols
@@ -64,17 +65,6 @@ class DeepTopicSource internal constructor(
                 if (lines.first == lines.last) "line ${lines.first}" else "lines ${lines.first}-${lines.last}",
             )
 }
-
-/** Container declarations that decompose into their child members when they have any. */
-internal val DEEP_TOPIC_CONTAINER_KINDS =
-    setOf(
-        RadarSymbolKind.CLASS,
-        RadarSymbolKind.INTERFACE,
-        RadarSymbolKind.ENUM,
-        RadarSymbolKind.STRUCT,
-        RadarSymbolKind.OBJECT,
-        RadarSymbolKind.IMPL,
-    )
 
 /** Callable declarations: a function/method is the smallest classified unit. */
 internal val DEEP_TOPIC_CALLABLE_KINDS =
@@ -155,7 +145,7 @@ internal fun extractDeepTopicUnitsFromOutline(
             decl.kind in DEEP_TOPIC_CALLABLE_KINDS -> {
                 result += buildUnit(qName, decl.kind, decl.lines, decl.symbols)
             }
-            decl.kind in DEEP_TOPIC_CONTAINER_KINDS -> {
+            decl.kind in OUTLINE_CONTAINER_KINDS -> {
                 val before = result.size
                 val nextOwners = owners + decl.name
                 for (child in decl.children) emitDeclaration(child, nextOwners, explicitTarget = false)

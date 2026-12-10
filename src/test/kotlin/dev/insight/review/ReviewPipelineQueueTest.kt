@@ -29,7 +29,10 @@ class ReviewPipelineQueueTest {
 
     @Test
     fun `code reviews offer no grouping pipelines and diff reviews offer all pipelines`() {
-        assertEquals(listOf(ReviewPipeline.SUMMARIES, ReviewPipeline.TOPICS, ReviewPipeline.TOPIC_SUMMARIES), ReviewPipeline.code)
+        assertEquals(
+            listOf(ReviewPipeline.SUMMARIES, ReviewPipeline.TOPICS, ReviewPipeline.TOPIC_SUMMARIES, ReviewPipeline.ATOMS),
+            ReviewPipeline.code,
+        )
         assertEquals(ReviewPipeline.entries, ReviewPipeline.diff)
     }
 }

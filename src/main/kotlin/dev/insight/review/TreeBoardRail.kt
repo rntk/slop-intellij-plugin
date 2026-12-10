@@ -1,5 +1,6 @@
 package dev.insight.review
 
+import dev.insight.InsightBundle
 import kotlin.math.max
 
 /** Whether the Tree board's right rail shows code Topics or change Groups. */
@@ -7,9 +8,16 @@ internal enum class TreeRailMode(
     val title: String,
     val singular: String,
     val plural: String,
+    private val command: String,
 ) {
-    TOPICS("Topics", "topic", "topics"),
-    GROUPING("Groups", "group", "groups"),
+    TOPICS("Topics", "topic", "topics", "/topics"),
+    GROUPING("Groups", "group", "groups", "/grouping"),
+    ;
+
+    val pendingTitle: String
+        get() = InsightBundle.message(if (this == GROUPING) "review.rail.awaiting.group" else "review.rail.awaiting.topic")
+    val pendingTooltip: String
+        get() = InsightBundle.message("review.rail.awaiting.tooltip", command)
 }
 
 /** One Topic or Group card in the Tree board's right rail. */
@@ -105,16 +113,7 @@ internal fun buildTreeRailModel(
             topicSummaries ?: ReviewSummaries(buildTopicSummaryTree(scopedTopics)),
             sharedSummaries,
         )
-    val topicTexts =
-        reading.tree.nodes
-            .mapNotNull { node ->
-                reading.text(node.id)?.let { node.identity to it }
-            }.toMap()
-    val sharedByFiles =
-        sharedSummaries.tree.nodes
-            .filter { it.kind != SummaryKind.CHUNK }
-            .mapNotNull { node -> sharedSummaries.text(node.id)?.let { node.files.toSet() to it } }
-            .toMap()
+    val summaries = TopicRailSummaries(reading, sharedSummaries)
 
     val cards = mutableListOf<TreeRailCard>()
 
@@ -126,7 +125,6 @@ internal fun buildTreeRailModel(
             val node = (entry as? TopicEntry.Topic)?.node ?: continue
             if (node.level > effectiveMaxLevel) continue
             val files = (node.first..node.last).mapTo(LinkedHashSet()) { outline.files[it].path }
-            val summary = topicTexts["topic:${node.identity}"] ?: sharedByFiles[files]
             val key = "${node.level}:${node.identity}"
             cards +=
                 TreeRailCard(
@@ -136,7 +134,7 @@ internal fun buildTreeRailModel(
                     family = node.path.firstOrNull(),
                     level = node.level,
                     files = files,
-                    summary = summary,
+                    summary = summaries.text(node) { files },
                     parentKey = parentKey,
                 )
             if (node.level < effectiveMaxLevel) {
@@ -148,13 +146,11 @@ internal fun buildTreeRailModel(
 
     outline.pending?.let { pending ->
         val pendingFiles = pending.mapTo(LinkedHashSet()) { outline.files[it].path }
-        val name = if (mode == TreeRailMode.GROUPING) "Awaiting group" else "Awaiting topic"
-        val command = if (mode == TreeRailMode.GROUPING) "/grouping" else "/topics"
         cards +=
             TreeRailCard(
                 key = "pending",
-                name = name,
-                fullPath = "Run $command to classify these files",
+                name = mode.pendingTitle,
+                fullPath = mode.pendingTooltip,
                 family = null,
                 level = effectiveMaxLevel,
                 files = pendingFiles,

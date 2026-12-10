@@ -143,17 +143,3 @@ private fun pointInTriangle(
     val positive = d1 > 0 || d2 > 0 || d3 > 0
     return !(negative && positive)
 }
-
-/** Added and removed line counts of a unified [patch], ignoring its file and hunk headers. */
-internal fun patchLineCounts(patch: String): Pair<Int, Int> {
-    var added = 0
-    var removed = 0
-    for (line in patch.lineSequence()) {
-        when {
-            line.startsWith("+++") || line.startsWith("---") -> Unit
-            line.startsWith("+") -> added++
-            line.startsWith("-") -> removed++
-        }
-    }
-    return added to removed
-}

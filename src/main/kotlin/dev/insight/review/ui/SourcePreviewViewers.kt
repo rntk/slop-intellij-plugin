@@ -1,6 +1,8 @@
 package dev.insight.review.ui
 
+import com.intellij.openapi.Disposable
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.Disposer
 import com.intellij.util.ui.JBUI
 import dev.insight.agent.SourceSide
 import dev.insight.diff.DiffFileEditor
@@ -9,6 +11,7 @@ import dev.insight.review.PatchSource
 import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSourceBlock
 import dev.insight.review.ReviewSourceRange
+import dev.insight.review.sourceLineCount
 import javax.swing.JComponent
 
 /**
@@ -27,7 +30,7 @@ internal object SourcePreviewViewers {
             val text = source.text.orEmpty()
             DiffSourceEditor(
                 ReviewSourceBlock(
-                    ReviewSourceRange(source.path, 1, maxOf(1, lineCount(text)), SourceSide.CURRENT),
+                    ReviewSourceRange(source.path, 1, maxOf(1, sourceLineCount(text)), SourceSide.CURRENT),
                     text,
                     fullText = text,
                     absolutePath = source.absolutePath,
@@ -40,16 +43,13 @@ internal object SourcePreviewViewers {
     fun supports(source: ReviewSource): Boolean = source is ReviewFile || (source !is PatchSource && source.text != null)
 
     /** The height that shows all of [viewer]'s content without scrolling. */
-    fun naturalHeight(
-        viewer: JComponent,
-        source: ReviewSource,
-    ): Int =
+    fun naturalHeight(viewer: JComponent): Int =
         when (viewer) {
             is DiffSourceEditor -> viewer.editor.lineHeight * maxOf(1, viewer.editor.document.lineCount) + JBUI.scale(20)
             is DiffFileEditor -> {
-                val patch = source as? PatchSource
-                val lines = maxOf(lineCount(patch?.before), lineCount(patch?.after), lineCount(patch?.patch), 1)
-                (viewer.editors.firstOrNull { !it.isDisposed }?.lineHeight ?: JBUI.scale(18)) * lines + JBUI.scale(64)
+                val editors = viewer.editors
+                val lines = maxOf(viewer.estimatedPreviewLineCount, editors.maxOfOrNull { it.document.lineCount } ?: 0)
+                (editors.firstOrNull()?.lineHeight ?: JBUI.scale(18)) * lines + JBUI.scale(64)
             }
             else -> viewer.preferredSize.height
         }
@@ -75,6 +75,30 @@ internal object SourcePreviewViewers {
             is DiffFileEditor -> viewer.zoomText(zoom)
         }
     }
+}
 
-    fun lineCount(text: String?): Int = if (text.isNullOrEmpty()) 0 else text.count { it == '\n' } + if (text.endsWith('\n')) 0 else 1
+/** Access-ordered cache that detaches and disposes its viewers when they are released. */
+internal class ViewerLru<K, V : JComponent>(
+    private val keepIdle: Int,
+) {
+    private val viewers = LinkedHashMap<K, V>(8, 0.75f, true)
+
+    fun getOrCreate(key: K, create: () -> V): V = viewers.getOrPut(key, create)
+
+    fun trim(active: Set<K>) {
+        val idle = viewers.keys.filter { it !in active }
+        for (key in idle.take((idle.size - keepIdle).coerceAtLeast(0))) {
+            viewers.remove(key)?.let(::release)
+        }
+    }
+
+    fun clear() {
+        viewers.values.forEach(::release)
+        viewers.clear()
+    }
+
+    private fun release(viewer: V) {
+        viewer.parent?.remove(viewer)
+        (viewer as? Disposable)?.let(Disposer::dispose)
+    }
 }

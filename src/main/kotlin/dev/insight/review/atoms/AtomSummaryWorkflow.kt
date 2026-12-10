@@ -51,17 +51,19 @@ class AtomSummaryWorkflow(
         planned: List<AtomUnit> = emptyList(),
     ): AtomSummaryResult {
         val merged = merger.merge(atoms) { done, total -> onProgress(AtomPhase.MERGE, done, total) }
-        return summarize(planned + merged.units, previous, onProgress, save, merged.requests, merged.warnings)
+        return summarize(planned + merged.units, previous, onProgress, save)
+            .copy(decisionRequests = merged.requests, warnings = merged.warnings)
     }
 
-    /** Writes missing summaries of already merged [units], such as after a failed run; [previous] is reused by content key. */
+    /**
+     * Writes missing summaries of already merged [units], such as after a failed run; [previous] is reused by content key.
+     * Makes no decision requests and reports no warnings; [run] adds those of its merge.
+     */
     suspend fun summarize(
         units: List<AtomUnit>,
         previous: AtomSummaries? = null,
         onProgress: suspend (phase: AtomPhase, done: Int, total: Int) -> Unit = { _, _, _ -> },
         save: suspend (AtomSummaries) -> Unit = {},
-        decisionRequests: Int = 0,
-        warnings: List<String> = emptyList(),
     ): AtomSummaryResult {
         var current = previous?.retainedIn(units) ?: AtomSummaries(units)
         save(current)
@@ -75,7 +77,7 @@ class AtomSummaryWorkflow(
                 current = current.with(batch)
                 save(current)
             }
-        return AtomSummaryResult(AtomDocument(current), decisionRequests, run.requests, warnings, run.error)
+        return AtomSummaryResult(AtomDocument(current), decisionRequests = 0, run.requests, warnings = emptyList(), run.error)
     }
 }
 
@@ -89,4 +91,4 @@ fun estimateAtomRunRequests(
     options: AtomOptions = AtomOptions(),
 ): Int =
     (if (withDecisions) estimateAtomMergeRequests(atoms, options.merge) else 0) +
-        estimateAtomSummaryRequests(atoms, options.summary)
+        estimateUnmergedAtomSummaryRequests(atoms, options.summary)

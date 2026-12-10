@@ -15,9 +15,9 @@ import dev.insight.review.ReviewDiskCache
 import dev.insight.review.ReviewedMarkStore
 import dev.insight.review.Summary
 import dev.insight.review.atoms.AtomSourceFile
-import dev.insight.review.atoms.AtomSummaries
 import dev.insight.review.atoms.AtomSummaryCache
 import dev.insight.review.atoms.AtomUnit
+import dev.insight.review.atoms.FileAtoms
 import dev.insight.review.atoms.sourceAtoms
 import dev.insight.settings.PreferenceKeys
 import kotlinx.coroutines.CoroutineScope
@@ -39,7 +39,7 @@ class StoragePlatformTest : FileEditorManagerTestCase() {
             val atom = sourceAtoms(listOf(AtomSourceFile(file.path, file.text, null))).single()
             val unit = AtomUnit.of(listOf(atom))
             val summary = Summary.plain("Returns one.")
-            AtomSummaryCache(disk, "code").save(files, mapOf(file.path to AtomSummaries(listOf(unit), mapOf(unit.id to summary))))
+            AtomSummaryCache(disk, "code").save(files, mapOf(file.path to FileAtoms(listOf(unit), mapOf(unit.id to summary))))
 
             val atoms = AtomSummaryCache(liveDisk, "code")
             assertEquals(summary, atoms.restore(files).getValue(file.path).summary(unit.id))

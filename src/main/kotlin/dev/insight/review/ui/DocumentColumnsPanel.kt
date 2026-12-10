@@ -69,7 +69,7 @@ internal abstract class DocumentColumnsPanel(
     protected val project: Project? = null,
     memory: CameraMemory = CameraMemory(),
 ) : CameraCanvas(memory) {
-    protected class RailItem(
+    internal class RailItem(
         val key: String,
         val name: String,
         val title: String,
@@ -929,7 +929,7 @@ internal abstract class DocumentColumnsPanel(
         if (headerAreas.any { it.first.contains(screen) }) return null
         val point = toDocument(screen)
         val section = sections.firstOrNull { it.bounds.contains(point) } ?: return null
-        val x = (point.x - section.bounds.x - 1).toInt()
+        val x = (point.x - section.bounds.x - SECTION_BORDER).toInt()
         val y = (point.y - section.bodyTop).toInt()
         if (y < 0 || y >= section.body.height || x < 0 || x >= section.body.width) return null
         return section to Point(x, y)
@@ -1369,7 +1369,7 @@ internal abstract class DocumentColumnsPanel(
             val body = section.body
             val code = g.create() as Graphics2D
             try {
-                code.translate(bounds.x + 1, section.bodyTop)
+                code.translate(bounds.x + SECTION_BORDER, section.bodyTop)
                 code.clip(Rectangle(0, 0, body.width, body.height))
                 when (body) {
                     is SourceTextView -> {
@@ -1727,6 +1727,7 @@ internal abstract class DocumentColumnsPanel(
         const val RAIL_CARD_WIDTH = 240
         const val RAIL_GAP = 6
         const val RAIL_ACCENT = 4
+        const val SECTION_BORDER = 1
         const val NOTE_INSET = 10
 
         /** A header's chat icon button, at 100%. */

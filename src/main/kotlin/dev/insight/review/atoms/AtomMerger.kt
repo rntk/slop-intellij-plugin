@@ -8,7 +8,10 @@ import dev.insight.decisions.DecisionFn
 import dev.insight.decisions.DecisionQuestion
 import dev.insight.decisions.DecisionRequest
 import dev.insight.llm.LlmContextLimitException
+import dev.insight.llm.packBatches
 import kotlinx.coroutines.CancellationException
+import java.util.Collections
+import java.util.IdentityHashMap
 
 private val LOG = logger<AtomMerger>()
 
@@ -52,83 +55,84 @@ class AtomMerger(
         atoms: List<ReviewAtom>,
         onProgress: suspend (done: Int, total: Int) -> Unit = { _, _ -> },
     ): AtomMergeResult {
-        val files = atoms.groupBy { it.path }.values.map { file -> deterministicGroups(file.sortedBy { it.rows.first }, options) }
-        val pairs = mergeablePairs(files, options)
-        val approved = HashSet<Pair<Int, Int>>()
-        var requests = 0
-        val warnings = mutableListOf<String>()
-        if (decide != null && pairs.isNotEmpty()) {
-            var done = 0
-            var failures = 0
-            var lastError: String? = null
-            var skipped = 0
-            onProgress(0, pairs.size)
+        val plan = mergePlan(atoms, options)
+        if (decide == null || plan.candidates.isEmpty()) return AtomMergeResult(plan.apply(emptySet(), options), 0, emptyList())
+        val decisions = Decisions(decide, plan.candidates.size, onProgress)
+        onProgress(0, plan.candidates.size)
+        // Sequential so request limits and progress stay simple; each request holds many pairs.
+        for (batch in mergeBatches(plan.candidates, options)) decisions.ask(batch)
+        return AtomMergeResult(plan.apply(decisions.approved, options), decisions.requests, decisions.warnings())
+    }
 
-            suspend fun ask(batch: List<Pair<Int, Int>>) {
-                if (requests >= options.maxRequests) {
-                    skipped += batch.size
+    /** Asks [decide] about batches of candidates, collecting the approved ones, request count and failures. */
+    private inner class Decisions(
+        private val decide: DecisionFn,
+        private val total: Int,
+        private val onProgress: suspend (done: Int, total: Int) -> Unit,
+    ) {
+        val approved = HashSet<MergeCandidate>()
+        var requests = 0
+            private set
+        private var done = 0
+        private var failures = 0
+        private var lastError: String? = null
+        private var skipped = 0
+
+        /** Asks about [batch] in one request, halving it on a context-limit failure; beyond the request limit it is skipped. */
+        suspend fun ask(batch: List<MergeCandidate>) {
+            if (requests >= options.maxRequests) {
+                skipped += batch.size
+                return
+            }
+            requests++
+            try {
+                val questions =
+                    batch.indices.associate { index ->
+                        ref(index) to DecisionQuestion.Noul(batch[index].left.first().dialect.mergeQuestion(ref(index)))
+                    }
+                val response = decide.invoke(DecisionRequest(state(batch), questions))
+                batch.forEachIndexed { index, candidate ->
+                    val noul = (response.answers[ref(index)] as? DecisionAnswer.Noul)?.noul
+                    if (noul != null && noul >= options.threshold) approved += candidate
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: LlmContextLimitException) {
+                if (batch.size > 1) {
+                    batch.chunked((batch.size + 1) / 2).forEach { ask(it) }
                     return
                 }
-                requests++
-                try {
-                    val state = state(batch.map { (file, index) -> files[file][index] to files[file][index + 1] })
-                    val questions =
-                        batch.indices.associate { index ->
-                            val (file, pairIndex) = batch[index]
-                            val template = if (files[file][pairIndex].first().kind == AtomKind.HUNK) DIFF_QUESTION else CODE_QUESTION
-                            ref(index) to DecisionQuestion.Noul(template.format(ref(index)))
-                        }
-                    val response = decide.invoke(DecisionRequest(state, questions))
-                    batch.forEachIndexed { index, pair ->
-                        val noul = (response.answers[ref(index)] as? DecisionAnswer.Noul)?.noul
-                        if (noul != null && noul >= options.threshold) approved += pair
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: LlmContextLimitException) {
-                    if (batch.size > 1) {
-                        batch.chunked((batch.size + 1) / 2).forEach { ask(it) }
-                        return
-                    }
-                    failures++
-                    lastError = e.message ?: e.javaClass.simpleName
-                } catch (e: Exception) {
-                    failures++
-                    lastError = e.message ?: e.javaClass.simpleName
-                    LOG.warn("Atom merge decisions failed", e)
-                }
-                done += batch.size
-                onProgress(done.coerceAtMost(pairs.size), pairs.size)
+                fail(e)
+            } catch (e: Exception) {
+                fail(e)
+                LOG.warn("Atom merge decisions failed", e)
             }
-            // Sequential so request limits and progress stay simple; each request holds many pairs.
-            for (batch in mergeBatches(pairs, files, options)) ask(batch)
-            if (failures > 0) warnings += "Merge decisions failed for $failures requests ($lastError); those atoms stay separate."
-            if (skipped > 0) warnings += "$skipped atom pairs stayed separate beyond the decisions request limit."
+            done += batch.size
+            onProgress(done.coerceAtMost(total), total)
         }
-        val units =
-            files.withIndex().flatMap { (fileIndex, groups) ->
-                val merged = mutableListOf<List<ReviewAtom>>()
-                groups.forEachIndexed { index, group ->
-                    val last = merged.lastOrNull()
-                    if (last != null && Pair(fileIndex, index - 1) in approved && fitsGroups(last + group, options)) {
-                        merged[merged.lastIndex] = last + group
-                    } else {
-                        merged += group
-                    }
-                }
-                merged.map(AtomUnit::of)
-            }
-        return AtomMergeResult(units, requests, warnings)
+
+        private fun fail(e: Exception) {
+            failures++
+            lastError = e.message ?: e.javaClass.simpleName
+        }
+
+        fun warnings(): List<String> =
+            listOfNotNull(
+                "Merge decisions failed for $failures requests ($lastError); those atoms stay separate.".takeIf { failures > 0 },
+                "$skipped atom pairs stayed separate beyond the decisions request limit.".takeIf { skipped > 0 },
+            )
     }
 
     private fun ref(index: Int) = "merge_${index + 1}"
 
-    private fun state(pairs: List<Pair<List<ReviewAtom>, List<ReviewAtom>>>) =
+    private fun state(candidates: List<MergeCandidate>) =
         JsonObject().apply {
             add(
                 "pairs",
                 JsonArray().apply {
-                    pairs.forEachIndexed { index, (first, second) ->
+                    candidates.forEachIndexed { index, candidate ->
+                        val first = candidate.left
+                        val second = candidate.right
                         add(
                             JsonObject().apply {
                                 addProperty("ref", ref(index))
@@ -151,14 +155,6 @@ class AtomMerger(
         }
 
     private companion object {
-        const val DIFF_QUESTION =
-            "Are the two neighbouring diff hunks in the pair with ref `%s` in `pairs` part of one logical change that one short " +
-                "summary should cover together? Answer no when they are separate changes that each deserve their own sentence."
-        const val CODE_QUESTION =
-            "Are the two neighbouring pieces of code in the pair with ref `%s` in `pairs` so tightly connected that one short " +
-                "summary should cover both, such as a helper used only by its neighbour or overloads of one operation? Answer no " +
-                "when they do separate things that each deserve their own sentence."
-
         fun clip(
             text: String,
             chars: Int,
@@ -179,10 +175,54 @@ fun estimateAtomMergeRequests(
     options: AtomMergeOptions = AtomMergeOptions(),
 ): Int {
     if (atoms.isEmpty() || options.maxRequests <= 0) return 0
+    val candidates = mergePlan(atoms, options).candidates
+    if (candidates.isEmpty()) return 0
+    return minOf(mergeBatches(candidates, options).size, options.maxRequests)
+}
+
+/** Two neighbouring groups of one file that a decision may join: [left] directly precedes [right]. */
+private class MergeCandidate(
+    val left: List<ReviewAtom>,
+    val right: List<ReviewAtom>,
+)
+
+/** Every file's groups after the deterministic pass, in row order, and the neighbouring pairs that fit the size cap. */
+private class MergePlan(
+    val files: List<List<List<ReviewAtom>>>,
+    val candidates: List<MergeCandidate>,
+) {
+    /** Units of every file, each [approved] candidate's right group joined onto its left neighbour's chain while the cap allows. */
+    fun apply(
+        approved: Collection<MergeCandidate>,
+        options: AtomMergeOptions,
+    ): List<AtomUnit> {
+        val joined = Collections.newSetFromMap(IdentityHashMap<List<ReviewAtom>, Boolean>())
+        approved.mapTo(joined) { it.right }
+        return files.flatMap { groups ->
+            val merged = mutableListOf<List<ReviewAtom>>()
+            for (group in groups) {
+                val last = merged.lastOrNull()
+                if (last != null && group in joined && fitsGroups(last + group, options)) {
+                    merged[merged.lastIndex] = last + group
+                } else {
+                    merged += group
+                }
+            }
+            merged.map(AtomUnit::of)
+        }
+    }
+}
+
+private fun mergePlan(
+    atoms: List<ReviewAtom>,
+    options: AtomMergeOptions,
+): MergePlan {
     val files = atoms.groupBy { it.path }.values.map { file -> deterministicGroups(file.sortedBy { it.rows.first }, options) }
-    val pairs = mergeablePairs(files, options)
-    if (pairs.isEmpty()) return 0
-    return minOf(mergeBatches(pairs, files, options).size, options.maxRequests)
+    val candidates =
+        files.flatMap { groups ->
+            groups.zipWithNext().filter { (left, right) -> fitsGroups(left + right, options) }.map { (left, right) -> MergeCandidate(left, right) }
+        }
+    return MergePlan(files, candidates)
 }
 
 /** Groups of one file after joining tiny atoms with a neighbour. */
@@ -225,36 +265,12 @@ private fun fitsGroups(
 ): Boolean =
     atoms.size <= 1 || (atoms.sumOf { it.rows.count() } <= options.maxLines && atoms.sumOf { it.text.length } <= options.maxChars)
 
-private fun mergeablePairs(
-    files: List<List<List<ReviewAtom>>>,
-    options: AtomMergeOptions,
-): List<Pair<Int, Int>> =
-    files.withIndex().flatMap { (fileIndex, groups) ->
-        (0 until groups.size - 1).filter { fitsGroups(groups[it] + groups[it + 1], options) }.map { Pair(fileIndex, it) }
-    }
-
-/** Pairs in order, cut so each request holds at most [AtomMergeOptions.pairsPerRequest] and about [AtomMergeOptions.stateChars]. */
+/** Candidates in order, cut so each request holds at most [AtomMergeOptions.pairsPerRequest] and about [AtomMergeOptions.stateChars]. */
 private fun mergeBatches(
-    pairs: List<Pair<Int, Int>>,
-    files: List<List<List<ReviewAtom>>>,
+    candidates: List<MergeCandidate>,
     options: AtomMergeOptions,
-): List<List<Pair<Int, Int>>> {
-    val result = mutableListOf<List<Pair<Int, Int>>>()
-    var current = mutableListOf<Pair<Int, Int>>()
-    var chars = 0
-    for (pair in pairs) {
-        val (file, index) = pair
-        val size =
-            minOf(files[file][index].sumOf { it.text.length }, options.pairChars) +
-                minOf(files[file][index + 1].sumOf { it.text.length }, options.pairChars) + 200
-        if (current.isNotEmpty() && (current.size >= options.pairsPerRequest || chars + size > options.stateChars)) {
-            result += current
-            current = mutableListOf()
-            chars = 0
-        }
-        current += pair
-        chars += size
+): List<List<MergeCandidate>> =
+    packBatches(candidates, options.pairsPerRequest, options.stateChars) { candidate ->
+        minOf(candidate.left.sumOf { it.text.length }, options.pairChars) +
+            minOf(candidate.right.sumOf { it.text.length }, options.pairChars) + 200
     }
-    if (current.isNotEmpty()) result += current
-    return result
-}

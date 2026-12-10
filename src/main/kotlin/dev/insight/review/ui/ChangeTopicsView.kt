@@ -10,6 +10,7 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.agent.SourceSide
 import dev.insight.diff.ReviewFile
+import dev.insight.review.PatchLineKind
 import dev.insight.review.PatchSource
 import dev.insight.review.RadarSeries
 import dev.insight.review.ReviewCodeLocation
@@ -23,6 +24,8 @@ import dev.insight.review.ReviewedFiles
 import dev.insight.review.SummaryNode
 import dev.insight.review.TopicNode
 import dev.insight.review.TopicOutline
+import dev.insight.review.TopicRailSummaries
+import dev.insight.review.TreeRailMode
 import dev.insight.review.buildTopicSummaryTree
 import dev.insight.review.topicOutline
 import dev.insight.review.topicReadingSummaries
@@ -301,40 +304,7 @@ internal class ChangeTopicsPanel(
         // Files awaiting a topic still get a placeholder in the leaf column.
         val depth = maxOf(state.railDepth(outline), if (outline.pending != null) 1 else 0)
         // A topic reads its own summary, else the summary of exactly its files, as in the hierarchy.
-        val topicTexts =
-            reading.tree.nodes
-                .mapNotNull { node -> reading.text(node.id)?.let { node.identity to it } }
-                .toMap()
-        val items =
-            outline.nodes.filter { it.level < depth }.map { node ->
-                RailItem(
-                    key = "${node.level}:${node.identity}",
-                    name = "topic:${node.level}:${node.identity}",
-                    title = node.name,
-                    family = node.path.first(),
-                    level = node.level,
-                    first = node.first,
-                    last = node.last,
-                    tooltip = node.fullPath,
-                    summary = topicTexts[ChangeTopicsViewState.identity(node)],
-                    summaryLabel = "Topic summary",
-                )
-            } +
-                listOfNotNull(
-                    outline.pending?.let { pending ->
-                        RailItem(
-                            key = "pending",
-                            name = "topic:pending",
-                            title = "Awaiting topic",
-                            family = null,
-                            level = depth - 1,
-                            first = pending.first,
-                            last = pending.last,
-                            tooltip = "Run /topics to classify these files",
-                            placeholder = true,
-                        )
-                    },
-                )
+        val items = topicDocumentRailItems(outline, depth, TreeRailMode.TOPICS, TopicRailSummaries(reading), "Topic summary")
         // A traced match beyond the files built so far extends the document down to it.
         val revealed =
             state.reveal?.let { target ->

@@ -21,9 +21,6 @@ import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ReviewedFiles
 import dev.insight.review.SummaryNode
 import dev.insight.review.WordScope
-import dev.insight.review.ui.AtomsCanvasActions
-import dev.insight.review.ui.AtomsCanvasCard
-import dev.insight.review.ui.AtomsCard
 import dev.insight.review.ui.CanvasExtension
 import dev.insight.review.ui.ChangeSummariesViewState
 import dev.insight.review.ui.ChangeSummaryActions
@@ -131,30 +128,6 @@ internal class CodeCanvasCards(
     private var toggleReviewed: ((List<String>, Boolean) -> Unit)? = null
     var wall: CodeWallContent? = null
 
-    /** What the Atoms page shows; null removes the page. */
-    var atoms: AtomsCard? = null
-
-    /** What the Atoms page asks of the review; set by the tab before the page is shown. */
-    internal var atomsActions = AtomsCanvasActions()
-
-    // One page for the tab session, so the document keeps its camera, page and pinned sentence across rebuilds.
-    private val atomsView =
-        lazy {
-            AtomsCanvasCard(ReviewVocabulary.CODE, project, { atomsActions }, reviewed, toggleReviewed) { refresh(CanvasTabKey.Atoms) }
-        }
-    internal val atomsPage by atomsView
-
-    /**
-     * Shows [content] on the Atoms page without rebuilding the canvas: only the header for a progress update, the page for
-     * new summaries. False when the page is not on the canvas.
-     */
-    fun updateAtoms(content: AtomsCard): Boolean {
-        if (atoms == null) return false
-        atoms = content
-        if (!atomsView.isInitialized() || atomsPage.needsRebuild(content)) refresh(CanvasTabKey.Atoms) else atomsPage.updateStatus(content)
-        return true
-    }
-
     // One view for the tab session, so block positions survive canvas rebuilds.
     private val wallView =
         lazy {
@@ -203,9 +176,7 @@ internal class CodeCanvasCards(
         this.toggleReviewed = toggleReviewed
     }
 
-    override fun syncReviewed() {
-        if (atomsView.isInitialized()) atomsPage.syncReviewed()
-    }
+    override fun syncReviewed() = Unit
 
     override fun update() {
         if (cloud?.words !== words?.count?.words) cloud = null
@@ -215,7 +186,6 @@ internal class CodeCanvasCards(
         listOfNotNull(
             wall?.let { CanvasTabKey.Wall to wallCard(it) },
             deepTopicsFiles?.let { CanvasTabKey.DeepTopics to deepTopicsCard(it) },
-            atoms?.let { CanvasTabKey.Atoms to atomsPage.card(it) },
             words?.let { CanvasTabKey.Words to wordsCard(it) },
         ).toMap()
 
@@ -227,7 +197,6 @@ internal class CodeCanvasCards(
     ): JPanel? =
         when (key) {
             CanvasTabKey.DeepTopics -> deepTopicsFiles?.let(::deepTopicsCard)
-            CanvasTabKey.Atoms -> atoms?.let(atomsPage::card)
             CanvasTabKey.Words -> words?.let(::wordsCard)
             CanvasTabKey.Wall -> wall?.let(::wallCard)
             else -> null
@@ -236,7 +205,6 @@ internal class CodeCanvasCards(
     override fun title(key: CanvasTabKey): String? =
         when (key) {
             CanvasTabKey.DeepTopics -> "Deep topics"
-            CanvasTabKey.Atoms -> "Atoms"
             CanvasTabKey.Words -> "Words"
             CanvasTabKey.Wall -> ReviewVocabulary.CODE.wallName
             else -> null
@@ -408,8 +376,6 @@ internal class CodeCanvasCards(
     override fun dispose() {
         words = null
         deepTopicsFiles = null
-        atoms = null
-        if (atomsView.isInitialized()) Disposer.dispose(atomsPage)
         wall = null
         cloud = null
     }

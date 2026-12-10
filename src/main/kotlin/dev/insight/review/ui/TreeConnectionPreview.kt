@@ -233,7 +233,7 @@ internal class TreeConnectionPreviewPanel(
             if (isPinned) "Unpin preview (or click the link again)" else "Pin preview (or click the link), so it stays while you explore"
         if (::header.isInitialized) {
             header.background =
-                if (isPinned) TreeSourcePreviewPanel.pinnedHeaderColor else TreeSourcePreviewPanel.headerColor
+                if (isPinned) TreeSourcePreviewPanel.pinnedHeaderColor else sourcePreviewHeaderColor
         }
         repaint()
     }
@@ -275,7 +275,7 @@ internal class TreeConnectionPreviewPanel(
             JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
                 name = "charts-tree-connection-header"
                 isOpaque = true
-                background = TreeSourcePreviewPanel.headerColor
+                background = sourcePreviewHeaderColor
                 border =
                     JBUI.Borders.compound(
                         JBUI.Borders.customLineBottom(JBColor.border()),

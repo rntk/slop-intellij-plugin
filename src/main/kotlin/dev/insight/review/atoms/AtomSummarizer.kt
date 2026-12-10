@@ -3,16 +3,20 @@ package dev.insight.review.atoms
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.intellij.openapi.diagnostic.logger
-import dev.insight.llm.CODE_AS_DATA
+import dev.insight.llm.Completion
 import dev.insight.llm.CompletionFn
+import dev.insight.llm.CompletionRequest
+import dev.insight.llm.DEFAULT_OUTPUT_TOKENS
+import dev.insight.llm.FinishReason
 import dev.insight.llm.JsonSchemas
 import dev.insight.llm.LlmApiException
 import dev.insight.llm.LlmContextLimitException
+import dev.insight.llm.LlmMessage
 import dev.insight.llm.LlmTruncatedException
 import dev.insight.llm.clipLine
 import dev.insight.llm.completeJson
 import dev.insight.llm.forEachConcurrently
-import dev.insight.prompts.PromptTemplates
+import dev.insight.llm.packBatches
 import dev.insight.review.Summary
 import dev.insight.review.SummarySegment
 import dev.insight.review.SummarySource
@@ -43,19 +47,13 @@ data class AtomSummaryRun(
     val error: String?,
 )
 
-/** System prompt for summarizing diff hunk units. */
-internal val ATOM_SUMMARY_DIFF_SYSTEM: String = PromptTemplates.load("atom-summary-diff-system.md") + "\n\n" + CODE_AS_DATA
-
-/** System prompt for summarizing source code units. */
-internal val ATOM_SUMMARY_CODE_SYSTEM: String = PromptTemplates.load("atom-summary-code-system.md") + "\n\n" + CODE_AS_DATA
-
 /**
- * Writes one or two cited sentences per [AtomUnit]. Diff hunks and source code units are batched separately with
- * dedicated prompts, bounded by [AtomSummaryOptions.batchChars] and [AtomSummaryOptions.unitsPerRequest],
- * [AtomSummaryOptions.concurrency] at a time. Citations are constrained by schema and normalized deterministically;
- * a unit with no valid cited sentence is asked again, with the reason, up to [AtomSummaryOptions.attempts] times. A
- * truncated answer splits its batch in halves; context-limit and API errors end the run; other failures leave the batch
- * for the next attempt.
+ * Writes brief summaries per [AtomUnit]. Diff units are summarized one joined unit at a time as plain text with
+ * deterministic citations to each atom's changed rows, avoiding IDs and LLM-generated line numbers. Source code units
+ * are batched with [AtomSummaryOptions.batchChars] and [AtomSummaryOptions.unitsPerRequest],
+ * [AtomSummaryOptions.concurrency] at a time, with schema-constrained line citations normalized deterministically. A unit
+ * without an accepted summary is asked again, with the reason, up to [AtomSummaryOptions.attempts] times. Truncated code
+ * batches split in halves; context-limit and API errors end the run; other failures leave the batch for the next attempt.
  */
 class AtomSummarizer(
     private val complete: CompletionFn,
@@ -114,7 +112,7 @@ class AtomSummarizer(
                     }
                 }
             }
-            forEachConcurrently(batches(round.map(::shown)), options.concurrency) { process(it) }
+            forEachConcurrently(batches(round.map { shown(it, options.unitChars) }), options.concurrency) { process(it) }
         }
         val failed = units.filter { it.id !in done }.map { it.id }
         val failure =
@@ -126,67 +124,9 @@ class AtomSummarizer(
         return AtomSummaryRun(failed, requests.get(), failure)
     }
 
-    /** A unit's evidence as shown to the model: rows in [shownRows], within [AtomSummaryOptions.unitChars]. */
-    private class Shown(
-        val unit: AtomUnit,
-        val parts: List<Pair<ReviewAtom, String>>,
-        val firstRow: Int,
-        val lastRow: Int,
-        val cut: Boolean,
-    ) {
-        val shownRows: IntRange get() = firstRow..lastRow
-        val chars: Int = parts.sumOf { it.second.length }
-    }
-
-    private fun shown(unit: AtomUnit): Shown {
-        var budget = options.unitChars
-        var firstRow: Int? = null
-        var lastRow = unit.rows.first - 1
-        var cut = false
-        val parts = mutableListOf<Pair<ReviewAtom, String>>()
-        for (atom in unit.atoms) {
-            if (cut) break
-            val lines = StringBuilder()
-            for ((row, line) in shownLines(atom)) {
-                val numbered = "$row|$line"
-                if (budget - numbered.length - 1 < 0 && firstRow != null) {
-                    cut = true
-                    break
-                }
-                if (lines.isNotEmpty()) lines.append('\n')
-                lines.append(numbered.take(budget.coerceAtLeast(200)))
-                budget -= numbered.length + 1
-                if (firstRow == null) firstRow = row
-                lastRow = row
-            }
-            if (lines.isNotEmpty()) parts += atom to lines.toString()
-        }
-        val start = firstRow ?: unit.rows.first
-        val end = if (firstRow != null) lastRow else start - 1
-        return Shown(unit, parts, start, end, cut)
-    }
-
-    private fun batches(units: List<Shown>): List<List<Shown>> {
-        val (diffs, code) = units.partition { it.unit.kind == AtomKind.HUNK }
-        return batchHomogeneous(diffs) + batchHomogeneous(code)
-    }
-
-    private fun batchHomogeneous(units: List<Shown>): List<List<Shown>> {
-        val result = mutableListOf<List<Shown>>()
-        var current = mutableListOf<Shown>()
-        var chars = 0
-        for (unit in units) {
-            if (current.isNotEmpty() && (current.size >= options.unitsPerRequest || chars + unit.chars > options.batchChars)) {
-                result += current
-                current = mutableListOf()
-                chars = 0
-            }
-            current += unit
-            chars += unit.chars
-        }
-        if (current.isNotEmpty()) result += current
-        return result
-    }
+    private fun batches(units: List<Shown>): List<List<Shown>> =
+        units.filter { it.unit.dialect == ReviewDialect.DIFF }.map { listOf(it) } +
+            packBatches(units.filter { it.unit.dialect == ReviewDialect.CODE }, options.unitsPerRequest, options.batchChars) { it.chars }
 
     private fun unitKey(index: Int): String = "u${index + 1}"
 
@@ -194,8 +134,85 @@ class AtomSummarizer(
         batch: List<Shown>,
         feedback: MutableMap<String, String>,
         requests: AtomicInteger,
+    ): Map<String, Summary> =
+        if (batch.first().unit.dialect == ReviewDialect.DIFF) {
+            requestDiff(batch.single(), feedback, requests)
+        } else {
+            requestCode(batch, feedback, requests)
+        }
+
+    private suspend fun requestDiff(
+        shown: Shown,
+        feedback: MutableMap<String, String>,
+        requests: AtomicInteger,
     ): Map<String, Summary> {
-        val system = if (batch.first().unit.kind == AtomKind.HUNK) ATOM_SUMMARY_DIFF_SYSTEM else ATOM_SUMMARY_CODE_SYSTEM
+        val user = diffPrompt(shown, feedback[shown.unit.id])
+        val completion = completeDiff(user, requests)
+        if (completion.finishReason == FinishReason.TRUNCATED && completion.content.isBlank()) {
+            throw LlmTruncatedException("LLM output was truncated before the diff summary was written")
+        }
+        val id = shown.unit.id
+        val summary = decodeDiffSummary(completion.content, shown.unit, shown.shownRows)
+        if (summary == null) {
+            feedback[id] = "The previous answer was empty; return a brief plain-text summary of the diff."
+            return emptyMap()
+        }
+        feedback.remove(id)
+        return mapOf(id to summary)
+    }
+
+    private suspend fun completeDiff(
+        user: String,
+        requests: AtomicInteger,
+    ): Completion {
+        val messages = listOf(LlmMessage.system(ReviewDialect.DIFF.summarySystemPrompt), LlmMessage.user(user))
+        var budget = DEFAULT_OUTPUT_TOKENS
+        for (attempt in 0 until 2) {
+            val completion =
+                try {
+                    requests.incrementAndGet()
+                    complete(CompletionRequest(messages, temperature = 0.2, maxTokens = budget, fitOutputToContext = true))
+                } catch (e: LlmTruncatedException) {
+                    if (attempt == 0) {
+                        budget *= 2
+                        continue
+                    }
+                    throw e
+                }
+            if (completion.finishReason == FinishReason.TRUNCATED && completion.content.isBlank() && attempt == 0) {
+                budget *= 2
+                continue
+            }
+            return completion
+        }
+        error("Unreachable")
+    }
+
+    private fun diffPrompt(
+        shown: Shown,
+        rejected: String?,
+    ): String =
+        buildString {
+            append("File: ").append(shown.unit.path)
+            rejected?.let { append("\nPrevious answer rejected: ").append(it) }
+            var lastLabel: String? = null
+            for ((atom, evidence) in shown.parts) {
+                append("\n\n")
+                if (atom.label.isNotEmpty() && atom.label != lastLabel) {
+                    append("Section: ").append(atom.label).append('\n')
+                    lastLabel = atom.label
+                }
+                append(evidence)
+            }
+            if (shown.cut) append("\n\n[Remaining lines omitted; summarize only the shown diff.]")
+        }
+
+    private suspend fun requestCode(
+        batch: List<Shown>,
+        feedback: MutableMap<String, String>,
+        requests: AtomicInteger,
+    ): Map<String, Summary> {
+        val system = batch.first().unit.dialect.summarySystemPrompt
         val user =
             JsonObject()
                 .apply {
@@ -253,7 +270,7 @@ class AtomSummarizer(
                 shown.parts.forEach { (atom, evidence) ->
                     add(
                         JsonObject().apply {
-                            addProperty(if (atom.kind == AtomKind.HUNK) "section" else "name", atom.label)
+                            addProperty(atom.dialect.partLabelKey, atom.label)
                             addProperty("evidence", evidence)
                         },
                     )
@@ -356,7 +373,7 @@ internal fun decodeAtomSummaries(
                         val clipped =
                             if (clippedLo <= clippedHi) {
                                 shownClip(unit, clippedLo, clippedHi, shownRows).map {
-                                    if (unit.kind == AtomKind.HUNK) narrowDiffRows(unit, it) else it
+                                    if (unit.dialect == ReviewDialect.DIFF) narrowDiffRows(unit, it) else it
                                 }
                             } else {
                                 emptyList()
@@ -423,7 +440,7 @@ private fun narrowDiffRows(
         unit.atoms
             .asSequence()
             .flatMap { shownLines(it).asSequence() }
-            .filter { (row, line) -> row in range.first..range.last && (line.startsWith("+") || line.startsWith("-")) }
+            .filter { (row, line) -> row in range.first..range.last && isChangedPatchRow(line) }
             .map { it.first }
             .toList()
     if (changedRows.isEmpty()) return range
@@ -436,74 +453,116 @@ private fun defaultSources(
 ): List<SummarySource.Rows> =
     unit
         .let { shownClip(it, shownRows.first, shownRows.last, shownRows) }
-        .map { if (unit.kind == AtomKind.HUNK) narrowDiffRows(unit, it) else it }
+        .map { if (unit.dialect == ReviewDialect.DIFF) narrowDiffRows(unit, it) else it }
         .distinct()
 
 /**
- * Estimates the completion requests [AtomSummarizer] needs for [units] under [options], accounting for diff/code
- * batch partitioning, [AtomSummaryOptions.unitsPerRequest], and [AtomSummaryOptions.batchChars] /
+ * Decodes a plain-text diff summary [raw] and attaches deterministic row citations from [unit]'s [shownRows],
+ * narrowing each atom's range to changed (`+`/`-`) rows when present and excluding stripped `@@` headers.
+ */
+internal fun decodeDiffSummary(
+    raw: String,
+    unit: AtomUnit,
+    shownRows: IntRange,
+): Summary? {
+    val unfenced =
+        raw.trim().let { trimmed ->
+            if (trimmed.startsWith("```") && trimmed.endsWith("```") && trimmed.indexOf('\n') in 3 until trimmed.length - 3) {
+                trimmed.substringAfter('\n').substringBeforeLast("```").trim()
+            } else {
+                trimmed
+            }
+        }
+    val cleaned =
+        unfenced
+            .lineSequence()
+            .map { line ->
+                line.trim().let {
+                    when {
+                        it.startsWith("- ") -> it.drop(2).trimStart()
+                        it.startsWith("* ") -> it.drop(2).trimStart()
+                        it.startsWith("• ") -> it.drop(2).trimStart()
+                        else -> it
+                    }
+                }
+            }.filter { it.isNotEmpty() }
+            .joinToString(" ")
+            .trim()
+    if (cleaned.isEmpty()) return null
+    val text = if (cleaned.last() in ".!?") cleaned else "$cleaned."
+    val sources = defaultSources(unit, shownRows)
+    if (sources.isEmpty()) return null
+    return Summary.of(listOf(SummarySegment(text, sources)))
+}
+
+/**
+ * Estimates the completion requests [AtomSummarizer] needs for [units] under [options], counting one request per diff
+ * unit and batching source code units by [AtomSummaryOptions.unitsPerRequest], [AtomSummaryOptions.batchChars], and
  * [AtomSummaryOptions.unitChars].
  */
 fun estimateUnitSummaryRequests(
     units: List<AtomUnit>,
     options: AtomSummaryOptions = AtomSummaryOptions(),
-): Int {
-    val (diffs, code) = units.partition { it.kind == AtomKind.HUNK }
-    return countBatches(diffs.map { shownEvidenceChars(it.atoms, options.unitChars) }, options) +
-        countBatches(code.map { shownEvidenceChars(it.atoms, options.unitChars) }, options)
-}
+): Int =
+    units.count { it.dialect == ReviewDialect.DIFF } +
+        countBatches(units.filter { it.dialect == ReviewDialect.CODE }, options)
 
 /**
  * Estimates the completion requests [AtomSummarizer] needs for unmerged [atoms] under [options], treating each atom
  * as its own unit as a conservative upper bound before merging.
  */
-fun estimateAtomSummaryRequests(
+fun estimateUnmergedAtomSummaryRequests(
     atoms: List<ReviewAtom>,
     options: AtomSummaryOptions = AtomSummaryOptions(),
-): Int {
-    val (diffs, code) = atoms.partition { it.kind == AtomKind.HUNK }
-    return countBatches(diffs.map { shownEvidenceChars(listOf(it), options.unitChars) }, options) +
-        countBatches(code.map { shownEvidenceChars(listOf(it), options.unitChars) }, options)
-}
+): Int =
+    estimateUnitSummaryRequests(atoms.map { AtomUnit.of(listOf(it)) }, options)
 
-private fun shownEvidenceChars(
-    atoms: List<ReviewAtom>,
-    unitChars: Int,
-): Int {
-    var budget = unitChars
-    var hasLine = false
-    var total = 0
-    for (atom in atoms) {
-        var partChars = 0
-        for ((row, line) in shownLines(atom)) {
-            val numberedLength = row.toString().length + 1 + line.length
-            if (budget - numberedLength - 1 < 0 && hasLine) return total + partChars
-            if (partChars > 0) partChars += 1
-            partChars += minOf(numberedLength, budget.coerceAtLeast(200))
-            budget -= numberedLength + 1
-            hasLine = true
-        }
-        total += partChars
-    }
-    return total
-}
-
+/** Requests [AtomSummarizer] makes for same-dialect [units], batched exactly as a summarize round does. */
 private fun countBatches(
-    unitCharCounts: List<Int>,
+    units: List<AtomUnit>,
     options: AtomSummaryOptions,
-): Int {
-    if (unitCharCounts.isEmpty()) return 0
-    var batches = 1
-    var count = 0
-    var chars = 0
-    for (unitChars in unitCharCounts) {
-        if (count > 0 && (count >= options.unitsPerRequest || chars + unitChars > options.batchChars)) {
-            batches++
-            count = 0
-            chars = 0
+): Int = packBatches(units.map { shown(it, options.unitChars) }, options.unitsPerRequest, options.batchChars) { it.chars }.size
+
+/** A unit's evidence as shown to the model: rows in [shownRows], within [AtomSummaryOptions.unitChars]. */
+private class Shown(
+    val unit: AtomUnit,
+    val parts: List<Pair<ReviewAtom, String>>,
+    val firstRow: Int,
+    val lastRow: Int,
+    val cut: Boolean,
+) {
+    val shownRows: IntRange get() = firstRow..lastRow
+    val chars: Int = parts.sumOf { it.second.length }
+}
+
+/** The numbered rows of [unit] shown to the model, cut once [unitChars] is spent but always with its first row. */
+private fun shown(
+    unit: AtomUnit,
+    unitChars: Int,
+): Shown {
+    var budget = unitChars
+    var firstRow: Int? = null
+    var lastRow = unit.rows.first - 1
+    var cut = false
+    val parts = mutableListOf<Pair<ReviewAtom, String>>()
+    for (atom in unit.atoms) {
+        if (cut) break
+        val lines = StringBuilder()
+        for ((row, line) in shownLines(atom)) {
+            val numbered = if (unit.dialect == ReviewDialect.DIFF) line else "$row|$line"
+            if (budget - numbered.length - 1 < 0 && firstRow != null) {
+                cut = true
+                break
+            }
+            if (lines.isNotEmpty()) lines.append('\n')
+            lines.append(numbered.take(budget.coerceAtLeast(200)))
+            budget -= numbered.length + 1
+            if (firstRow == null) firstRow = row
+            lastRow = row
         }
-        count++
-        chars += unitChars
+        if (lines.isNotEmpty()) parts += atom to lines.toString()
     }
-    return batches
+    val start = firstRow ?: unit.rows.first
+    val end = if (firstRow != null) lastRow else start - 1
+    return Shown(unit, parts, start, end, cut)
 }

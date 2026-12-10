@@ -16,6 +16,7 @@ import com.intellij.ui.SimpleColoredComponent
 import com.intellij.ui.tabs.JBTabs
 import com.intellij.ui.tabs.TabInfo
 import com.intellij.ui.tabs.impl.TabLabel
+import com.intellij.util.ui.JBUI
 import com.intellij.vcsUtil.VcsUtil
 import dev.insight.agent.ChatRole
 import dev.insight.agent.SourceSide
@@ -28,6 +29,7 @@ import dev.insight.llm.Completion
 import dev.insight.llm.LlmMessage
 import dev.insight.llm.LlmRole
 import dev.insight.llm.LlmToolCall
+import dev.insight.review.AtomScope
 import dev.insight.review.ReviewAtoms
 import dev.insight.review.ReviewCanvasEditorProvider
 import dev.insight.review.ReviewCanvasFile
@@ -47,6 +49,7 @@ import dev.insight.review.ui.AtomsRunner
 import dev.insight.review.ui.DiffSourceEditor
 import dev.insight.review.ui.NoteCanvas
 import dev.insight.review.ui.ReviewSidePages
+import dev.insight.review.ui.SourcePreviewViewers
 import dev.insight.review.ui.chooseView
 import dev.insight.review.ui.reportViewerEnabled
 import dev.insight.review.ui.shownView
@@ -1380,28 +1383,20 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
 
     fun `test the atoms view summarizes every change and keeps summaries only for unchanged files`() {
         val directory = Files.createTempDirectory("diff-atoms-cache")
-        val requested = mutableListOf<String>()
+        val requested =
+            java.util.Collections
+                .synchronizedList(mutableListOf<String>())
         fun openTab() =
             DiffReviewTab(project, null, { emptyList() }, {}, cache = ReviewDiskCache(directory), complete = { request ->
-                val units =
-                    com.google.gson.JsonParser
-                        .parseString(request.messages.last().content)
-                        .asJsonObject["units"]
-                        .asJsonObject
-                        .entrySet()
-                        .map { it.key to it.value.asJsonObject }
-                val answers =
-                    units.joinToString(",") { (key, unit) ->
-                        requested += unit["path"].asString
-                        val row =
-                            unit["parts"]
-                                .asJsonArray[0]
-                                .asJsonObject["evidence"]
-                                .asString
-                                .substringBefore('|')
-                        """"$key":[{"text":"Changes the value.","from":$row,"to":$row}]"""
-                    }
-                Completion("""{$answers}""")
+                val path =
+                    request.messages
+                        .last()
+                        .content
+                        .lineSequence()
+                        .first { it.startsWith("File: ") }
+                        .removePrefix("File: ")
+                requested += path
+                Completion("Changes the value.")
             })
         val tab = openTab()
         try {
@@ -1448,10 +1443,79 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                 requested.clear()
                 val regenerated = reopened.startAtoms(fresh = true)!!
                 PlatformTestUtil.waitWithEventsDispatching("Regenerate should refresh all atoms", { regenerated.isCompleted }, 20)
-                assertEquals(listOf(a.path, b.path), requested)
+                assertEquals(listOf(a.path, b.path), requested.sorted())
             } finally {
                 Disposer.dispose(reopened)
             }
+        } finally {
+            Disposer.dispose(tab)
+            ReviewDiskCache.clearDirectory(directory)
+        }
+    }
+
+    fun `test diff preview reserves room for both sides of a replacement`() {
+        val before = (1..10).joinToString("\n") { "old$it" }
+        val after = (1..10).joinToString("\n") { "new$it" }
+        val patch = buildString {
+            appendLine("@@ -1,10 +1,10 @@")
+            before.lineSequence().forEach { appendLine("-$it") }
+            after.lineSequence().forEach { appendLine("+$it") }
+        }
+        val viewer = DiffFileEditor(file("src/replaced.kt").copy(before = before, after = after, patch = patch), project)
+        try {
+            val lineHeight = viewer.editors.firstOrNull()?.lineHeight ?: JBUI.scale(18)
+            assertTrue(SourcePreviewViewers.naturalHeight(viewer) >= 20 * lineHeight + JBUI.scale(64))
+        } finally {
+            Disposer.dispose(viewer)
+        }
+    }
+
+    fun `test large atoms run asks for confirmation for its original scope and cancels when declined`() {
+        val directory = Files.createTempDirectory("atoms-large-run")
+        var completionCalls = 0
+        val tab =
+            DiffReviewTab(
+                project,
+                null,
+                { emptyList() },
+                {},
+                cache = ReviewDiskCache(directory),
+                complete = {
+                    completionCalls++
+                    Completion("{}")
+                },
+            )
+        try {
+            val patch =
+                (0 until 5010).joinToString("\n") { index ->
+                    val line = index * 4 + 1
+                    "@@ -$line,1 +$line,1 @@\n-old$index\n+new$index"
+                }
+            val huge = file("src/huge.kt").copy(patch = patch, fingerprint = "huge-1")
+            val other = file("src/other.kt")
+            val snapshot = ReviewSnapshot(listOf(huge, other), emptyList())
+            tab.update(snapshot)
+            chooseView(tab, "Atoms")
+
+            var askedRequests = 0
+            var askedWhat: String? = null
+            var askedScope: String? = null
+            tab.confirmLargeRun = { requests, what, scopeLabel ->
+                askedRequests = requests
+                askedWhat = what
+                askedScope = scopeLabel
+                false
+            }
+
+            val job = tab.startAtoms()!!
+            tab.openAtoms(AtomScope("Other topic", setOf(other.path)))
+            PlatformTestUtil.waitWithEventsDispatching("Declined atoms run should finish", { job.isCompleted }, 20)
+
+            assertTrue("Expected estimated requests > 500, got $askedRequests", askedRequests > 500)
+            assertEquals("atom summaries", askedWhat)
+            assertEquals(snapshot.comparison.summary, askedScope)
+            assertEquals(0, completionCalls)
+            assertNull(tab.state.atoms.shownFor(tab.state.snapshot.files))
         } finally {
             Disposer.dispose(tab)
             ReviewDiskCache.clearDirectory(directory)
@@ -1477,7 +1541,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             val stored = ReviewAtoms().apply { save(partial, mapOf(file.path to file.fingerprint)) }
             var extractCalls = 0
             var decisionCalls = 0
-            val summarizedRows = mutableListOf<String>()
+            val summarizedDiffs = mutableListOf<String>()
             var saved: AtomSummaries? = null
             val job =
                 runner.start(
@@ -1490,25 +1554,8 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                     },
                     completion = {
                         { request ->
-                            val units =
-                                JsonParser
-                                    .parseString(request.messages.last().content)
-                                    .asJsonObject["units"]
-                                    .asJsonObject
-                                    .entrySet()
-                                    .map { it.key to it.value.asJsonObject }
-                            val answers =
-                                units.joinToString(",") { (key, unit) ->
-                                    val row =
-                                        unit["parts"]
-                                            .asJsonArray[0]
-                                            .asJsonObject["evidence"]
-                                            .asString
-                                            .substringBefore('|')
-                                    summarizedRows += row
-                                    """"$key":[{"text":"Updates line.","from":$row,"to":$row}]"""
-                                }
-                            Completion("""{$answers}""")
+                            summarizedDiffs += request.messages.last().content
+                            Completion("Updates line.")
                         }
                     },
                     decisions = {
@@ -1520,7 +1567,9 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             PlatformTestUtil.waitWithEventsDispatching("Resumed atoms run should finish", { job.isCompleted }, 20)
             assertEquals(0, extractCalls)
             assertEquals(0, decisionCalls)
-            assertEquals(listOf("10"), summarizedRows)
+            assertEquals(1, summarizedDiffs.size)
+            assertTrue(summarizedDiffs.single().contains("-c\n+d"))
+            assertFalse(summarizedDiffs.single().contains("-a\n+b"))
             assertTrue(saved!!.complete)
         } finally {
             scope.cancel()

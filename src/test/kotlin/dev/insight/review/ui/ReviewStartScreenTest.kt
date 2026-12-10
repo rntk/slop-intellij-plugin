@@ -3,12 +3,39 @@ package dev.insight.review.ui
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.util.ui.JBUI
 import dev.insight.review.ReviewPipeline
 import dev.insight.review.ReviewVocabulary
 import dev.insight.settings.PreferenceKeys
+import java.awt.Container
 import javax.swing.JPanel
+import javax.swing.SwingUtilities
 
 class ReviewStartScreenTest : BasePlatformTestCase() {
+    fun testDiffStartButtonSitsBelowVisiblePipelineCheckboxes() {
+        val screen = createScreen(ReviewVocabulary.DIFF, ReviewPipeline.diff)
+        try {
+            val page = screen.page
+            page.setSize(JBUI.scale(760), JBUI.scale(600))
+
+            fun layout(container: Container) {
+                container.doLayout()
+                container.components.filterIsInstance<Container>().forEach(::layout)
+            }
+            layout(page)
+
+            val button = screen.continueButton
+            val buttonBounds = SwingUtilities.convertRectangle(button.parent, button.bounds, page)
+            for ((pipeline, box) in screen.pipelineBoxes) {
+                val bounds = SwingUtilities.convertRectangle(box.parent, box.bounds, page)
+                assertTrue("$pipeline should be above Start", bounds.y + bounds.height <= buttonBounds.y)
+                assertEquals("$pipeline should be fully visible", box.size, box.visibleRect.size)
+            }
+        } finally {
+            Disposer.dispose(screen)
+        }
+    }
+
     fun testBulkSelectionUsesThePipelinesOfferedByEachReview() {
         for ((vocabulary, pipelines) in listOf(
             ReviewVocabulary.CODE to ReviewPipeline.code,

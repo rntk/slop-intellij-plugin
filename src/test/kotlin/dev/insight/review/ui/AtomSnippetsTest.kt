@@ -5,6 +5,8 @@ import dev.insight.codereview.CodeFile
 import dev.insight.context.ContextScopeKind
 import dev.insight.context.directoryScope
 import dev.insight.review.AtomScope
+import dev.insight.review.AtomViewState
+import dev.insight.review.IdentityMemo
 import dev.insight.review.ReviewAtoms
 import dev.insight.review.Summary
 import dev.insight.review.SummarySegment
@@ -16,6 +18,7 @@ import dev.insight.review.atoms.AtomUnit
 import dev.insight.review.atoms.ReviewAtom
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -46,7 +49,8 @@ class AtomSnippetsTest {
         assertEquals(listOf(1..4, 9..9), mergeRows(listOf(9..9, 3..4, 1..2, 5..4)))
         assertEquals(3, lineDigits(120))
         assertEquals(1, lineDigits(0))
-        assertEquals(listOf("a", "b"), textLines("a\r\nb\n"))
+        val index = TextLineIndex("a\r\nb\n")
+        assertEquals(listOf("a", "b"), (0 until index.lineCount).map(index::line))
         assertEquals("Diff rows 3–5, 9", rowsLabel(listOf(3..5, 9..9), AtomKind.HUNK))
         assertEquals("Lines 12–13", rowsLabel(listOf(12..13), AtomKind.DECLARATION))
     }
@@ -125,26 +129,52 @@ class AtomSnippetsTest {
         val unitB = AtomUnit.of(listOf(ReviewAtom("lib/B.kt#b", b.path, AtomKind.FILE, "B", 1..1, "fun b() {}")))
         val summary = Summary(listOf(SummarySegment("Does it.")))
         val atoms = ReviewAtoms()
+        val view = AtomViewState<CodeFile>()
         val files = listOf(a, b)
-        assertSame(files, atoms.filesIn(files))
+        assertSame(files, view.filesIn(files))
 
-        atoms.scope = AtomScope("src/", emptySet(), "src")
-        val scoped = atoms.filesIn(files)
+        view.scope = AtomScope("src/", emptySet(), "src")
+        val scoped = view.filesIn(files)
         assertEquals(listOf(a), scoped)
-        assertSame(scoped, atoms.filesIn(files))
+        assertSame(scoped, view.filesIn(files))
         atoms.merge(AtomSummaries(listOf(unitA), mapOf(unitA.id to summary)), mapOf(a.path to a.fingerprint))
         assertTrue(atoms.isCompleteFor(scoped))
         assertFalse(atoms.covers(files))
         assertSame(atoms.shownFor(scoped), atoms.shownFor(scoped))
 
-        atoms.scope = AtomScope(b.path, setOf(b.path))
+        view.scope = AtomScope(b.path, setOf(b.path))
         atoms.merge(AtomSummaries(listOf(unitB)), mapOf(b.path to b.fingerprint))
-        atoms.scope = null
+        view.scope = null
         val shown = atoms.shownFor(files)!!
         assertEquals(setOf(unitA.id, unitB.id), shown.units.map { it.id }.toSet())
         assertEquals(summary, shown.summary(unitA.id))
         assertEquals(listOf(unitB.id), shown.missing().map { it.id })
         assertTrue(atoms.covers(files))
+    }
+
+    @Test
+    fun `interleaved shownFor calls keep reference stability per file list until save`() {
+        val a = CodeFile("src/A.kt", "/repo/src/A.kt", "fun a() {}\n")
+        val b = CodeFile("lib/B.kt", "/repo/lib/B.kt", "fun b() {}\n")
+        val unitA = AtomUnit.of(listOf(ReviewAtom("src/A.kt#a", a.path, AtomKind.FILE, "A", 1..1, "fun a() {}")))
+        val unitB = AtomUnit.of(listOf(ReviewAtom("lib/B.kt#b", b.path, AtomKind.FILE, "B", 1..1, "fun b() {}")))
+        val summary = Summary(listOf(SummarySegment("Does it.")))
+        val allFiles = listOf(a, b)
+        val scoped = listOf(a)
+        val atoms = ReviewAtoms()
+        val store = AtomSummaries(listOf(unitA, unitB), mapOf(unitA.id to summary, unitB.id to summary))
+        atoms.save(store, mapOf(a.path to a.fingerprint, b.path to b.fingerprint))
+
+        val scopedFirst = atoms.shownFor(scoped)!!
+        val allFirst = atoms.shownFor(allFiles)!!
+        assertSame(scopedFirst, atoms.shownFor(scoped))
+        assertSame(allFirst, atoms.shownFor(allFiles))
+
+        val refreshedStore = AtomSummaries(listOf(unitA, unitB), mapOf(unitA.id to summary, unitB.id to summary))
+        atoms.save(refreshedStore, mapOf(a.path to a.fingerprint, b.path to b.fingerprint))
+        val scopedAfterSave = atoms.shownFor(scoped)!!
+        assertNotSame(scopedFirst, scopedAfterSave)
+        assertSame(scopedAfterSave, atoms.shownFor(scoped))
     }
 
     @Test
@@ -163,7 +193,6 @@ class AtomSnippetsTest {
 
         val changedA = CodeFile(a.path, a.absolutePath, "fun a() = 99\n")
         val newUnitA = AtomUnit.of(listOf(ReviewAtom("src/A.kt#h1", a.path, AtomKind.HUNK, "H1", 1..1, "fun a() = 99")))
-        atoms.scope = AtomScope(a.path, setOf(a.path))
         atoms.merge(AtomSummaries(listOf(newUnitA), emptyMap()), mapOf(changedA.path to changedA.fingerprint))
 
         assertFalse(atoms.isCompleteFor(listOf(changedA)))
@@ -171,7 +200,6 @@ class AtomSnippetsTest {
         assertNull(shownA.summary(newUnitA.id))
         assertEquals(listOf(newUnitA.id), shownA.missing().map { it.id })
 
-        atoms.scope = null
         val shownAll = atoms.shownFor(listOf(changedA, b))!!
         assertNull(shownAll.summary(newUnitA.id))
         assertEquals(oldSummaryB, shownAll.summary(unitB.id))
@@ -192,21 +220,21 @@ class AtomSnippetsTest {
     @Test
     fun `status reads the run's state and the button what it would do`() {
         val unit = AtomUnit.of(listOf(atom("a", 1..2)))
-        val none = AtomsCard(emptyList(), null, dev.insight.review.ReviewTopics(emptyList()))
-        assertEquals("Generate", AtomsCanvasCard.buttonText(none))
-        assertEquals("Atoms (experimental) · 0 files · not summarized yet", AtomsCanvasCard.statusText(none))
+        val none = AtomsContent(emptyList(), null, dev.insight.review.ReviewTopics(emptyList()))
+        assertEquals("Generate", AtomsHeader.buttonText(none))
+        assertEquals("Atoms (experimental) · 0 files · not summarized yet", AtomsHeader.statusText(none))
         val partial = none.copy(summaries = AtomSummaries(listOf(unit)), progress = "Summarizing — 0 of 1 units")
-        assertEquals("Continue", AtomsCanvasCard.buttonText(partial))
+        assertEquals("Continue", AtomsHeader.buttonText(partial))
         assertEquals(
             "Atoms (experimental) · 0 files · 0 of 1 unit summarized · Summarizing — 0 of 1 units",
-            AtomsCanvasCard.statusText(partial),
+            AtomsHeader.statusText(partial),
         )
-        assertEquals("Stop", AtomsCanvasCard.buttonText(partial.copy(running = true)))
+        assertEquals("Stop", AtomsHeader.buttonText(partial.copy(running = true)))
         val done = none.copy(summaries = AtomSummaries(listOf(unit), mapOf(unit.id to Summary(listOf(SummarySegment("x"))))))
-        assertEquals("Regenerate", AtomsCanvasCard.buttonText(done))
+        assertEquals("Regenerate", AtomsHeader.buttonText(done))
         // Even when the filtered store is complete, new or edited files keep the button on Continue.
         val uncovered = done.copy(allFilesCovered = false)
-        assertEquals("Continue", AtomsCanvasCard.buttonText(uncovered))
+        assertEquals("Continue", AtomsHeader.buttonText(uncovered))
     }
 
     @Test
@@ -219,19 +247,52 @@ class AtomSnippetsTest {
         val summary = Summary(listOf(SummarySegment("Does it.")))
         val atoms = ReviewAtoms()
         assertFalse(atoms.isCompleteFor(listOf(a, b)))
-        assertFalse(atoms.matchesSnapshot(listOf(a, b)))
 
         val store = AtomSummaries(listOf(unitA, unitB), mapOf(unitA.id to summary, unitB.id to summary))
         atoms.save(store, mapOf(a.path to a.fingerprint, b.path to b.fingerprint))
         assertTrue(atoms.isCompleteFor(listOf(a, b)))
-        assertTrue(atoms.matchesSnapshot(listOf(a, b)))
 
         val editedB = CodeFile(b.path, b.absolutePath, "fun b() { changed() }\n")
         assertFalse(atoms.isCompleteFor(listOf(a, editedB)))
-        assertFalse(atoms.matchesSnapshot(listOf(a, editedB)))
 
         assertFalse(atoms.isCompleteFor(listOf(a, b, c)))
-        assertFalse(atoms.matchesSnapshot(listOf(a, b, c)))
+    }
+
+    @Test
+    fun `identity memo keeps reference stability until inputs change or clear is called`() {
+        var calls = 0
+        val identityMemo = IdentityMemo<AtomScope, List<String>, List<String>>()
+        val scope1 = AtomScope("s", setOf("a"))
+        val scopeEqual = AtomScope("s", setOf("a"))
+        val list1 = listOf("a")
+        fun copyFirst(list: List<String>): List<String> {
+            calls++
+            return list.toList()
+        }
+
+        val first = identityMemo.get(scope1, list1) { _, l -> copyFirst(l) }
+        assertSame(first, identityMemo.get(scope1, list1) { _, l -> copyFirst(l) })
+        assertEquals(1, calls)
+
+        // firstByIdentity = true treats a new equal instance as a miss.
+        identityMemo.get(scopeEqual, list1) { _, l -> copyFirst(l) }
+        assertEquals(2, calls)
+        identityMemo.clear()
+        identityMemo.get(scopeEqual, list1) { _, l -> copyFirst(l) }
+        assertEquals(3, calls)
+
+        // firstByIdentity = false matches equal first inputs while keeping list identity.
+        var eqCalls = 0
+        val eqMemo = IdentityMemo<AtomScope, List<String>, List<String>>(firstByIdentity = false)
+        fun copyEq(list: List<String>): List<String> {
+            eqCalls++
+            return list.toList()
+        }
+        val eqFirst = eqMemo.get(scope1, list1) { _, l -> copyEq(l) }
+        assertSame(eqFirst, eqMemo.get(scopeEqual, list1) { _, l -> copyEq(l) })
+        assertEquals(1, eqCalls)
+        eqMemo.get(scopeEqual, listOf("a")) { _, l -> copyEq(l) }
+        assertEquals(2, eqCalls)
     }
 
     @Test
@@ -244,6 +305,8 @@ class AtomSnippetsTest {
         val patch = "diff header\n@@ -10,4 +10,4 @@ fun a\n a\n-b\n+c\n d\n e\n@@ -40,1 +40,1 @@\n-x\n+y\n"
         val patchIndex = PatchLineIndex(patch)
         assertEquals(10, patchIndex.lineCount)
+        assertEquals(2, patchIndex.addedLines)
+        assertEquals(2, patchIndex.removedLines)
         for (window in listOf(null, 1..3, 5..6, 8..10, 9..10)) {
             val plain = PatchView(patch, 400, 1.0, window = window, highlighted = setOf(5, 9))
             val indexed = PatchView(patch, 400, 1.0, window = window, highlighted = setOf(5, 9), index = patchIndex)

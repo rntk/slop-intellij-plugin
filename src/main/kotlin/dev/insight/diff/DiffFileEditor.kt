@@ -28,6 +28,7 @@ import com.intellij.testFramework.LightVirtualFile
 import com.intellij.util.ui.JBUI
 import dev.insight.core.EmbeddedDiffPanel
 import dev.insight.core.createEmbeddedDiffPanel
+import dev.insight.review.sourceLineCount
 import dev.insight.review.ui.LineTrace
 import dev.insight.review.ui.highlightLines
 import java.awt.BorderLayout
@@ -165,6 +166,10 @@ internal class DiffFileEditor(
             file,
             session,
         ).apply { scrollTo?.let { putUserData(DiffUserDataKeys.SCROLL_TO_LINE, it) } }
+    /** Estimates the preview height until the native viewer has computed its diff. */
+    internal val estimatedPreviewLineCount: Int by lazy {
+        maxOf(1, sourceLineCount(file.patch), request.contents.maxOf { (it as? DocumentContent)?.document?.lineCount ?: 0 })
+    }
     internal val panel: EmbeddedDiffPanel = createEmbeddedDiffPanel(project, request)
     internal val editors: List<EditorEx>
         get() =
@@ -225,14 +230,11 @@ internal class DiffFileEditor(
             zoom: Double,
             lineHeight: Int? = null,
         ): Int {
-            val lineCount = maxOf(lines(file.before), lines(file.after), lines(file.patch), 1)
+            val lineCount = maxOf(sourceLineCount(file.before), sourceLineCount(file.after), sourceLineCount(file.patch), 1)
             return ((lineHeight ?: (JBUI.scale(20) * zoom).roundToInt()) * lineCount + (JBUI.scale(64) * zoom).roundToInt()).coerceIn(
                 (JBUI.scale(180) * zoom).roundToInt(),
                 (JBUI.scale(420) * zoom).roundToInt(),
             )
         }
-
-        private fun lines(text: String?): Int =
-            if (text.isNullOrEmpty()) 0 else text.lineSequence().toList().let { if (it.last().isEmpty()) it.size - 1 else it.size }
     }
 }

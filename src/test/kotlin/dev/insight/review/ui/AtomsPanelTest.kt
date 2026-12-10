@@ -13,6 +13,7 @@ import dev.insight.diff.ReviewDiffRequest
 import dev.insight.diff.ReviewFile
 import dev.insight.diff.ReviewSnapshot
 import dev.insight.review.AtomGrouping
+import dev.insight.review.AtomScope
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopics
 import dev.insight.review.ReviewVocabulary
@@ -34,6 +35,7 @@ import dev.insight.review.buildTopicSummaryTree
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -103,11 +105,11 @@ class AtomsPanelTest {
     private fun panel(
         topics: ReviewTopics = ReviewTopics(files, mapOf(fileA.path to "Core > Parsing", fileB.path to "Core > Output")),
         summaries: AtomSummaries? = summaries(),
-        view: AtomsViewState = AtomsViewState(),
+        view: AtomsReadingState = AtomsReadingState(),
         sources: List<dev.insight.review.ReviewSource> = files,
     ): AtomsPanel =
         AtomsPanel(
-            AtomsCard(sources, summaries, topics),
+            AtomsContent(sources, summaries, topics),
             view,
             AtomsPanelActions(),
             memory = CameraMemory().apply { camera = DocumentCamera(1.0, 0.0, 0.0) },
@@ -207,7 +209,7 @@ class AtomsPanelTest {
     @Test
     fun `sentence and block marks filter the document and reach the shared file only when unanimous`() {
         val reviewed = ReviewedFiles().apply { restore(files) }
-        val content = AtomsCard(files, summaries(withClose = false), ReviewTopics(files))
+        val content = AtomsContent(files, summaries(withClose = false), ReviewTopics(files))
         lateinit var card: AtomsCanvasCard
         lateinit var controls: JPanel
         val updates = mutableListOf<Boolean>()
@@ -417,7 +419,7 @@ class AtomsPanelTest {
 
     @Test
     fun `a pinned sentence survives a rebuild with new summaries`() {
-        val view = AtomsViewState()
+        val view = AtomsReadingState()
         val first = panel(view = view, summaries = summaries(withClose = false))
         clickAt(first, sentence(first, parse, 0))
         assertEquals(AtomsPanel.partKey(parse, 0), view.pinned)
@@ -557,6 +559,40 @@ class AtomsPanelTest {
     }
 
     @Test
+    fun `topic card widens when a lazy slot with longer lines is materialized`() {
+        val shortFiles =
+            (1..AtomSourceCards.INITIAL_FILES).map { i ->
+                CodeFile("src/S$i.kt", "/repo/src/S$i.kt", "val a = $i")
+            }
+        val wideFile =
+            CodeFile(
+                "src/Wide.kt",
+                "/repo/src/Wide.kt",
+                "val veryLongLine = \"" + "x".repeat(200) + "\"",
+            )
+        val cards = AtomSourceCards(null, null) { 500 }
+        var widenedCalls = 0
+        val card =
+            cards.files(
+                "Core",
+                "${shortFiles.size + 1} files",
+                shortFiles + wideFile,
+                600,
+                1.0,
+                onWantedWidthChanged = { widenedCalls++ },
+            )
+        val initialWanted = card.wantedWidth
+        assertTrue(initialWanted > 0)
+        assertEquals(0, widenedCalls)
+
+        val showLink = allDescendants(card).filterIsInstance<ActionLink>().single { it.name == "atom-file-show" }
+        showLink.doClick()
+
+        assertTrue("Expected card.wantedWidth (${card.wantedWidth}) > initialWanted ($initialWanted)", card.wantedWidth > initialWanted)
+        assertEquals(1, widenedCalls)
+    }
+
+    @Test
     fun `whole diff card and prewarm cache avoid building patch index synchronously on EDT`() {
         val rows = (1..450).joinToString("\n") { "+added line $it" }
         val patchA = "@@ -1,0 +1,450 @@\n$rows\n"
@@ -576,13 +612,13 @@ class AtomsPanelTest {
     }
 
     @Test
-    fun `switching atom scope resets camera position and back history while same scope keeps them`() {
+    fun `switching atom scope resets camera history and tabs while same scope keeps them`() {
         val longFiles =
             (1..4).map { i ->
                 ReviewFile("src/File$i.kt", "/repo/src/File$i.kt", null, "modified", "@@ -1,1 +1,1 @@\n-old$i\n+new$i\n", "f$i")
             }
         val topics = ReviewTopics(longFiles)
-        val whole = AtomsCard(longFiles, null, topics, scope = null)
+        val whole = AtomsContent(longFiles, null, topics, scope = null)
         val card = AtomsCanvasCard(ReviewVocabulary.DIFF, null, { AtomsCanvasActions() }) {}
         try {
             card.card(whole)
@@ -597,21 +633,47 @@ class AtomsPanelTest {
             firstPanel.back()
             assertTrue(firstPanel.hasReturnPoint)
             val movedCamera = firstPanel.camera
+            val path = longFiles.first().path
+            card.view.setFileTab(path, AtomFileTab.SUMMARY)
+            card.view.previewTab = AtomPreviewTab.SUMMARY
 
             val sameScopeUpdated = whole.copy(summaries = AtomSummaries(emptyList()))
             card.card(sameScopeUpdated)
             val rebuiltSameScope = card.panel!!
             assertEquals(movedCamera, rebuiltSameScope.camera)
             assertTrue(rebuiltSameScope.hasReturnPoint)
+            assertEquals(AtomFileTab.SUMMARY, card.view.fileTab(path))
+            assertEquals(AtomPreviewTab.SUMMARY, card.view.previewTab)
 
-            val scoped = AtomsCard(longFiles.take(1), null, ReviewTopics(longFiles.take(1)), scope = "src/File1.kt")
+            val scoped = AtomsContent(longFiles.take(1), null, ReviewTopics(longFiles.take(1)), scope = AtomScope(path, setOf(path)))
             card.card(scoped)
             val scopedPanel = card.panel!!
             assertEquals(DocumentCamera(DeepTopicsZoom.INITIAL, 0.0, 0.0), scopedPanel.camera)
             assertFalse(scopedPanel.hasReturnPoint)
+            assertEquals(AtomFileTab.ATOMS, card.view.fileTab(path))
+            assertEquals(AtomPreviewTab.SOURCE, card.view.previewTab)
         } finally {
             card.dispose()
         }
+    }
+
+    @Test
+    fun `the source index cache keeps current snapshots and ignores prewarm for retired snapshots`() {
+        val old = CodeFile("src/A.kt", "/repo/src/A.kt", "val old = 0")
+        val current = CodeFile(old.path, old.absolutePath, "val current = 1")
+        val cache = AtomSourceIndexCache()
+        cache.prewarm(listOf(old, current, fileA, fileB))
+        val currentText = cache.cachedTextIndex(current.text)
+        val currentPatch = cache.cachedPatchIndex(fileA.patch)
+        assertNotNull(currentText)
+        assertNotNull(currentPatch)
+
+        cache.retain(listOf(current, fileA))
+        cache.prewarm(listOf(old, fileB))
+        assertNull(cache.cachedTextIndex(old.text))
+        assertNull(cache.cachedPatchIndex(fileB.patch))
+        assertSame(currentText, cache.cachedTextIndex(current.text))
+        assertSame(currentPatch, cache.cachedPatchIndex(fileA.patch))
     }
 
     @Test
@@ -648,7 +710,7 @@ class AtomsPanelTest {
 
     @Test
     fun `dragging the card's edge widens it for later cards and a double click fits it to its code again`() {
-        val view = AtomsViewState()
+        val view = AtomsReadingState()
         val panel = panel(view = view)
         try {
             hoverAt(panel, sentence(panel, parse, 0))
@@ -770,6 +832,58 @@ class AtomsPanelTest {
     }
 
     @Test
+    fun `viewer pool keys by fingerprint so changed file content gets a new viewer`() {
+        val created = mutableListOf<FakeViewer>()
+        val cards = AtomSourceCards(null, null, nativeViewers = { FakeViewer().also(created::add) }) { 700 }
+        val v1 = CodeFile("src/Same.kt", "/repo/src/Same.kt", "val v = 1\n", fingerprint = "fp-1")
+        val v2 = CodeFile("src/Same.kt", "/repo/src/Same.kt", "val v = 2\n", fingerprint = "fp-2")
+
+        val card1 = cards.file(v1, 600, 1.0)
+        val viewer1 = allDescendants(card1).filterIsInstance<FakeViewer>().single()
+        cards.released(card1)
+
+        val card2 = cards.file(v2, 600, 1.0)
+        val viewer2 = allDescendants(card2).filterIsInstance<FakeViewer>().single()
+        assertEquals(2, created.size)
+        assertNotSame(viewer1, viewer2)
+
+        cards.dispose()
+        assertTrue(created.all { it.disposed })
+    }
+
+    @Test
+    fun `file header facts match before and after index cache prewarm`() {
+        val patch = "--- a/src/F.kt\n+++ b/src/F.kt\n@@ -1,2 +1,3 @@\n a\n---counter\n+++counter\n+d\n"
+        val diffFile = ReviewFile("src/F.kt", "/repo/src/F.kt", null, "modified", patch, "diff-fp")
+        val codeFile = CodeFile("src/C.kt", "/repo/src/C.kt", "line 1\nline 2\nline 3\n", fingerprint = "code-fp")
+        val cache = AtomSourceIndexCache()
+        val cards = AtomSourceCards(null, null, indexes = cache) { 500 }
+
+        fun factTexts(card: JComponent): List<String> =
+            allDescendants(card)
+                .filterIsInstance<JComponent>()
+                .single { it.name == "atom-card-facts" }
+                .let { container -> allDescendants(container).filterIsInstance<JLabel>().mapNotNull { it.text } }
+
+        val diffFactsBefore = factTexts(cards.file(diffFile, 600, 1.0))
+        val codeFactsBefore = factTexts(cards.file(codeFile, 600, 1.0))
+        assertTrue(diffFactsBefore.containsAll(listOf("+2", "−1")))
+        assertTrue(codeFactsBefore.contains("3 lines"))
+        assertNull(cache.cachedPatchIndex(patch))
+        assertNull(cache.cachedTextIndex(codeFile.text))
+
+        cache.prewarm(listOf(diffFile, codeFile))
+        assertNotNull(cache.cachedPatchIndex(patch))
+        assertNotNull(cache.cachedTextIndex(codeFile.text))
+
+        val diffFactsAfter = factTexts(cards.file(diffFile, 600, 1.0))
+        val codeFactsAfter = factTexts(cards.file(codeFile, 600, 1.0))
+        assertEquals(diffFactsBefore, diffFactsAfter)
+        assertEquals(codeFactsBefore, codeFactsAfter)
+        cards.dispose()
+    }
+
+    @Test
     fun `tall file and topic cards use the view's height and stay in view like a sentence's`() {
         val rows = (1..300).joinToString("\n") { "+added line $it" }
         val tallFile = ReviewFile("src/Tall.kt", "/repo/src/Tall.kt", null, "added", "@@ -0,0 +1,300 @@\n$rows\n", "t1")
@@ -858,7 +972,7 @@ class AtomsPanelTest {
     @Test
     fun `whole file checkbox previews the file, reflects partial state, and toggles all blocks and shared state`() {
         val reviewed = ReviewedFiles().apply { restore(files) }
-        val content = AtomsCard(files, summaries(), ReviewTopics(files))
+        val content = AtomsContent(files, summaries(), ReviewTopics(files))
         lateinit var card: AtomsCanvasCard
         lateinit var controls: JPanel
         val updates = mutableListOf<Pair<List<String>, Boolean>>()
@@ -956,7 +1070,7 @@ class AtomsPanelTest {
 
     @Test
     fun `whole file checkbox works without summaries and filters with show only unviewed`() {
-        val content = AtomsCard(files, summaries = null, ReviewTopics(files))
+        val content = AtomsContent(files, summaries = null, ReviewTopics(files))
         lateinit var card: AtomsCanvasCard
         lateinit var controls: JPanel
         card =
@@ -1039,10 +1153,10 @@ class AtomsPanelTest {
         val topics = ReviewTopics(files, mapOf(fileA.path to "Core > Parsing", fileB.path to "Core > Output"))
         val revSummaries = reviewSummaries()
         val topSummaries = topicSummaries(topics, mapOf("topic:core" to "Core changes.", "topic:core > parsing" to "Parsing changes."))
-        val view = AtomsViewState().apply { previewTab = AtomPreviewTab.SUMMARY }
+        val view = AtomsReadingState().apply { previewTab = AtomPreviewTab.SUMMARY }
         val panel =
             AtomsPanel(
-                AtomsCard(files, summaries(), topics, reviewSummaries = revSummaries, topicSummaries = topSummaries),
+                AtomsContent(files, summaries(), topics, reviewSummaries = revSummaries, topicSummaries = topSummaries),
                 view,
                 AtomsPanelActions(),
                 memory = CameraMemory().apply { camera = DocumentCamera(1.0, 0.0, 0.0) },
@@ -1067,10 +1181,10 @@ class AtomsPanelTest {
     fun `file header preview shows conditional Diff or Source and Summary tabs and switches content`() {
         val topics = ReviewTopics(files, mapOf(fileA.path to "Core > Parsing", fileB.path to "Core > Output"))
         val revSummaries = reviewSummaries(files, mapOf(fileA.path to "Parses input cleanly."))
-        val view = AtomsViewState()
+        val view = AtomsReadingState()
         val panel =
             AtomsPanel(
-                AtomsCard(files, summaries(), topics, reviewSummaries = revSummaries),
+                AtomsContent(files, summaries(), topics, reviewSummaries = revSummaries),
                 view,
                 AtomsPanelActions(),
                 memory = CameraMemory().apply { camera = DocumentCamera(1.0, 0.0, 0.0) },
@@ -1117,10 +1231,10 @@ class AtomsPanelTest {
     fun `file header preview without a file summary shows no tabs even when previewTab is SUMMARY`() {
         val topics = ReviewTopics(files, mapOf(fileA.path to "Core > Parsing", fileB.path to "Core > Output"))
         val revSummaries = reviewSummaries(files, mapOf(fileA.path to "Only A has a summary."))
-        val view = AtomsViewState().apply { previewTab = AtomPreviewTab.SUMMARY }
+        val view = AtomsReadingState().apply { previewTab = AtomPreviewTab.SUMMARY }
         val panel =
             AtomsPanel(
-                AtomsCard(files, summaries(), topics, reviewSummaries = revSummaries),
+                AtomsContent(files, summaries(), topics, reviewSummaries = revSummaries),
                 view,
                 AtomsPanelActions(),
                 memory = CameraMemory().apply { camera = DocumentCamera(1.0, 0.0, 0.0) },
@@ -1153,11 +1267,11 @@ class AtomsPanelTest {
                     "topic:core > parsing" to "Parsing changes.",
                 ),
             )
-        val view = AtomsViewState().apply { previewTab = AtomPreviewTab.SUMMARY }
+        val view = AtomsReadingState().apply { previewTab = AtomPreviewTab.SUMMARY }
 
         val topicsPanel =
             AtomsPanel(
-                AtomsCard(
+                AtomsContent(
                     files,
                     summaries(),
                     topics,
@@ -1209,7 +1323,7 @@ class AtomsPanelTest {
         val groupingSummaries = topicSummaries(topics, mapOf("topic:core" to "Shared refactor."), grouping = true)
         val groupingPanel =
             AtomsPanel(
-                AtomsCard(
+                AtomsContent(
                     files,
                     summaries(),
                     topics,
@@ -1245,8 +1359,8 @@ class AtomsPanelTest {
         val revSummaries = reviewSummaries()
         val panel =
             AtomsPanel(
-                AtomsCard(files, summaries(), topics, reviewSummaries = revSummaries),
-                AtomsViewState().apply { previewTab = AtomPreviewTab.SUMMARY },
+                AtomsContent(files, summaries(), topics, reviewSummaries = revSummaries),
+                AtomsReadingState().apply { previewTab = AtomPreviewTab.SUMMARY },
                 AtomsPanelActions(),
                 memory = CameraMemory().apply { camera = DocumentCamera(1.0, 0.0, 0.0) },
             ).apply {
@@ -1270,10 +1384,10 @@ class AtomsPanelTest {
         val topics = ReviewTopics(files, mapOf(fileA.path to "Core > Parsing", fileB.path to "Core > Output"))
         val revSummaries = reviewSummaries()
         val topSummaries = topicSummaries(topics, mapOf("topic:core" to "Core summary."))
-        val view = AtomsViewState()
+        val view = AtomsReadingState()
         val panel =
             AtomsPanel(
-                AtomsCard(files, summaries(), topics, reviewSummaries = revSummaries, topicSummaries = topSummaries),
+                AtomsContent(files, summaries(), topics, reviewSummaries = revSummaries, topicSummaries = topSummaries),
                 view,
                 AtomsPanelActions(),
                 memory = CameraMemory().apply { camera = DocumentCamera(1.0, 0.0, 0.0) },
@@ -1311,31 +1425,12 @@ class AtomsPanelTest {
     }
 
     @Test
-    fun `AtomsCanvasCard needsRebuild detects changes in reviewSummaries and topicSummaries`() {
-        val topics = ReviewTopics(files, mapOf(fileA.path to "Core > Parsing", fileB.path to "Core > Output"))
-        val rev1 = reviewSummaries()
-        val rev2 = reviewSummaries()
-        val top1 = topicSummaries(topics, mapOf("topic:core" to "One"))
-        val top2 = topicSummaries(topics, mapOf("topic:core" to "Two"))
-        val base = AtomsCard(files, summaries(), topics, reviewSummaries = rev1, topicSummaries = top1)
-        val card = AtomsCanvasCard(ReviewVocabulary.DIFF, null, { AtomsCanvasActions() }) {}
-        try {
-            card.card(base)
-            assertFalse(card.needsRebuild(base.copy()))
-            assertTrue(card.needsRebuild(base.copy(reviewSummaries = rev2)))
-            assertTrue(card.needsRebuild(base.copy(topicSummaries = top2)))
-        } finally {
-            card.dispose()
-        }
-    }
-
-    @Test
     fun `file block header shows Atoms and Summary tabs when a file summary exists and switches between them`() {
         val reviewed = ReviewedFiles().apply { restore(files) }
         // Keep the block tall enough that zooming out constrains the header's width before its height.
         val parserSummary = List(10) { "Whole file summary for Parser." }.joinToString("\n")
         val revSummaries = reviewSummaries(files, mapOf(fileA.path to parserSummary))
-        val content = AtomsCard(files, summaries(), ReviewTopics(files), reviewSummaries = revSummaries)
+        val content = AtomsContent(files, summaries(), ReviewTopics(files), reviewSummaries = revSummaries)
         lateinit var card: AtomsCanvasCard
         val updates = mutableListOf<Pair<List<String>, Boolean>>()
         card =
@@ -1448,3 +1543,9 @@ class AtomsPanelTest {
         }
     }
 }
+
+internal fun AtomsPanel.wall(path: String): AtomWallBody? =
+    (0 until sectionCount).firstOrNull { sectionPath(it) == path }?.let { sectionView(it) as? AtomWallBody }
+
+private fun AtomsPanel.fileMark(path: String): AtomFileMark? =
+    components.filterIsInstance<AtomFileMark>().firstOrNull { it.name == "atoms-file-viewed:$path" }

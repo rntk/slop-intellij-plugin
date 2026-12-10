@@ -6,8 +6,8 @@ import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.openapi.project.Project
 import dev.insight.codereview.CodeFile
-import dev.insight.codereview.DEEP_TOPIC_CONTAINER_KINDS
 import dev.insight.codereview.codeStructure
+import dev.insight.review.OUTLINE_CONTAINER_KINDS
 import dev.insight.review.OutlineDeclaration
 import dev.insight.review.SourceOutline
 import kotlinx.coroutines.CancellationException
@@ -19,7 +19,7 @@ import kotlinx.coroutines.withContext
 private val LOG = logger<AtomSourceFile>()
 
 /**
- * Leaf declarations of [outline]: containers in [DEEP_TOPIC_CONTAINER_KINDS] with children decompose into their members
+ * Leaf declarations of [outline]: containers in [OUTLINE_CONTAINER_KINDS] with children decompose into their members
  * (including properties, constants, variables, type aliases, and callables), while empty containers and all other
  * declarations stay single leaves.
  */
@@ -31,7 +31,7 @@ internal fun outlineAtomDeclarations(outline: SourceOutline): List<AtomDeclarati
         owners: List<String>,
     ) {
         val qName = (owners + decl.name).joinToString(".")
-        if (decl.kind in DEEP_TOPIC_CONTAINER_KINDS && decl.children.isNotEmpty()) {
+        if (decl.kind in OUTLINE_CONTAINER_KINDS && decl.children.isNotEmpty()) {
             val nextOwners = owners + decl.name
             for (child in decl.children) emit(child, nextOwners)
         } else {

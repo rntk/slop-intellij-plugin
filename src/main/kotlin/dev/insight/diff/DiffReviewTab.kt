@@ -7,10 +7,12 @@ import com.intellij.openapi.editor.ex.EditorEx
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.fileEditor.TextEditor
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.MessageDialogBuilder
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.util.ui.JBUI
+import dev.insight.InsightBundle
 import dev.insight.agent.ChatBackend
 import dev.insight.agent.ChatMessage
 import dev.insight.agent.ChatProfile
@@ -27,6 +29,7 @@ import dev.insight.chat.ChatSession
 import dev.insight.chat.LlmChatBackend
 import dev.insight.chat.SourcePoints
 import dev.insight.chat.showProjectSource
+import dev.insight.codereview.CONFIRM_REQUESTS
 import dev.insight.context.CodeContext
 import dev.insight.context.ContextData
 import dev.insight.context.ContextKeys
@@ -59,7 +62,6 @@ import dev.insight.diff.walk.walkChatTools
 import dev.insight.diff.walk.walkHunks
 import dev.insight.diff.walk.walkScopeHunks
 import dev.insight.llm.CompletionFn
-import dev.insight.review.AtomGrouping
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.CapturedReviewContext
 import dev.insight.review.ChartPathSearch
@@ -78,9 +80,8 @@ import dev.insight.review.ReviewedMarkStore
 import dev.insight.review.TOPIC_SUMMARIES_MISSING
 import dev.insight.review.TreeBriefer
 import dev.insight.review.WordScope
-import dev.insight.review.atoms.AtomChatFocus
-import dev.insight.review.atoms.AtomChatReview
-import dev.insight.review.atoms.atomChatPrompt
+import dev.insight.review.atoms.ReviewAtom
+import dev.insight.review.atoms.ReviewDialect
 import dev.insight.review.atoms.diffAtoms
 import dev.insight.review.chatFocus
 import dev.insight.review.current
@@ -89,10 +90,7 @@ import dev.insight.review.reviewProgressTitle
 import dev.insight.review.summariesFocus
 import dev.insight.review.summariesReply
 import dev.insight.review.topicsReply
-import dev.insight.review.ui.AtomChats
-import dev.insight.review.ui.AtomsCanvasActions
-import dev.insight.review.ui.AtomsCard
-import dev.insight.review.ui.AtomsRunner
+import dev.insight.review.ui.AtomsMode
 import dev.insight.review.ui.CanvasState
 import dev.insight.review.ui.ChartSearchActions
 import dev.insight.review.ui.NOTES_CHANGED
@@ -110,6 +108,7 @@ import dev.insight.review.ui.countStat
 import dev.insight.review.ui.findReportSourceFileSuspending
 import dev.insight.review.ui.readPsiThen
 import dev.insight.review.ui.readVirtualFileTextSuspending
+import dev.insight.review.ui.resolveCompletion
 import dev.insight.review.ui.summaryStats
 import dev.insight.review.ui.topicStats
 import dev.insight.review.wall.MAX_ADDED_FILE_BYTES
@@ -142,7 +141,7 @@ internal class DiffReviewTab(
     paths: Set<String>?,
     private val selectedPaths: () -> List<String>,
     showDiff: (String) -> Unit,
-    private val complete: CompletionFn? = null,
+    complete: CompletionFn? = null,
     focus: ChatFocus? = null,
     /** Opens a new tab whose chat is focused on a summary entry. */
     private val toChat: (ChatFocus) -> Unit = {},
@@ -154,10 +153,30 @@ internal class DiffReviewTab(
         DiffReviewState(paths, cache, project.service<ReviewedMarkStore>()),
         focus,
         ReviewVocabulary.DIFF,
+        complete,
     ) {
     private val sourcePoints = SourcePoints(project, "Diff chat")
     private val showDiffPath = showDiff
     private val openDirectoryDiff: (List<ReviewFile>) -> Unit = { files -> showDirectoryDiff(project, files, ::diffSession) }
+
+    /**
+     * Asks before a run of more than [CONFIRM_REQUESTS] requests; false cancels it. Called on the EDT with the estimated
+     * request count, what the run writes, and the scope captured when it started. Tests replace the dialog.
+     */
+    internal var confirmLargeRun: (Int, String, String) -> Boolean = { requests, what, scopeLabel ->
+        MessageDialogBuilder
+            .yesNo(
+                InsightBundle.message("dialog.diffreview.large.title"),
+                InsightBundle.message(
+                    "dialog.codereview.large.message",
+                    what,
+                    scopeLabel,
+                    requests.toString(),
+                ),
+            ).yesText(InsightBundle.message("dialog.codereview.large.yes"))
+            .noText(InsightBundle.message("dialog.codereview.large.no"))
+            .ask(project)
+    }
 
     /**
      * The Diffs wall's chats about single files, and under [WALL_CANVAS_CHAT] its own chat about all its diffs, kept for the
@@ -196,8 +215,6 @@ internal class DiffReviewTab(
                 state.walkthroughOrPending.hunk(key)?.let(::walkHunkName) ?: key
             }
         })
-    /** The Atoms page's chats about its sentences, atoms, files and topics, kept for the tab's life. */
-    private val atomChats = AtomChats(project, scope, ::atomChatBackend)
 
     private val diffCards: DiffCanvasCards =
         DiffCanvasCards(
@@ -249,8 +266,7 @@ internal class DiffReviewTab(
         ReviewContextSummaryLauncher(project, scope) {
             val context = captureContext()
             val files = state.snapshot.files
-            val rawComplete =
-                this@DiffReviewTab.complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
+            val rawComplete = resolveCompletion(complete)
             val complete =
                 tracedFileCompletion(files.map { TraceFile(it.path, patch = it.patch, before = it.before, after = it.after) }, rawComplete)
             createSummarizer(complete, context)
@@ -515,8 +531,7 @@ internal class DiffReviewTab(
                     }
                     return withContext(Dispatchers.EDT) { walkthroughReply() }
                 }
-                val rawComplete =
-                    this@DiffReviewTab.complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
+                val rawComplete = resolveCompletion(complete)
                 val complete =
                     tracedFileCompletion(
                         files.map { TraceFile(it.path, patch = it.patch, before = it.before, after = it.after) },
@@ -643,8 +658,7 @@ internal class DiffReviewTab(
                                     ?: return "$path is no longer part of this change, so there is no diff to discuss."
                             wallAddedSourceChatPrompt(path, text, promptOrComparison, budget.pinnedChars)
                         }
-                    val complete =
-                        this@DiffReviewTab.complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
+                    val complete = resolveCompletion(complete)
                     return LlmChatBackend(complete, wallChatTools(context) + projectContextTools(project), prompt, budget)
                         .reply(messages, onToolCall)
                 }
@@ -666,8 +680,7 @@ internal class DiffReviewTab(
                         Triple(captureContext(), state.wallFiles, state.snapshot.comparison.summary)
                     }
                 if (files.isEmpty()) return "The wall shows no changed files, so there is no diff to discuss."
-                val complete =
-                    this@DiffReviewTab.complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
+                val complete = resolveCompletion(complete)
                 val budget = configuredChatBudget(ChatProfile.FOCUSED)
                 return LlmChatBackend(
                     complete,
@@ -683,31 +696,6 @@ internal class DiffReviewTab(
      * canvas's own chat pins the steps and every card the canvas shows when the question is asked. Both read the rest of the
      * walkthrough, both sides of the changed files and current project files through read-only tools.
      */
-    /**
-     * One turn of an Atoms chat: the part it is about, with its code and summaries, is pinned; the same tools as a Diffs wall
-     * chat read the rest of the change, both sides of its files and current project files.
-     */
-    private fun atomChatBackend(focus: AtomChatFocus): ChatBackend =
-        object : ChatBackend {
-            override suspend fun reply(
-                messages: List<ChatMessage>,
-                onToolCall: suspend (ToolCallEvent) -> Unit,
-            ): String {
-                val budget = configuredChatBudget(ChatProfile.FOCUSED)
-                val (context, files, comparison) =
-                    withContext(Dispatchers.EDT) { Triple(captureContext(), state.snapshot.files, state.snapshot.comparison.summary) }
-                val wanted = focus.paths.toSet()
-                val prompt =
-                    withContext(Dispatchers.Default) {
-                        atomChatPrompt(focus, AtomChatReview.DIFF, files.filter { it.path in wanted }.associateBy { it.path }, comparison, budget.pinnedChars)
-                    }
-                val complete =
-                    this@DiffReviewTab.complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
-                return LlmChatBackend(complete, wallChatTools(context) + projectContextTools(project), prompt, budget)
-                    .reply(messages, onToolCall)
-            }
-        }
-
     private fun walkChatBackend(key: String): ChatBackend =
         object : ChatBackend {
             override suspend fun reply(
@@ -737,8 +725,7 @@ internal class DiffReviewTab(
                             walkCardChatPrompt(walk, key, comparison, budget.pinnedChars)
                         }
                     } ?: return "This change is no longer part of the diff, so there is nothing to discuss about it."
-                val complete =
-                    this@DiffReviewTab.complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
+                val complete = resolveCompletion(complete)
                 val tools = walkChatTools(files, walk, projectContextTools(project))
                 return LlmChatBackend(complete, tools.tools, prompt, budget, registry = tools.registry)
                     .reply(messages, onToolCall)
@@ -758,25 +745,6 @@ internal class DiffReviewTab(
             },
             BorderLayout.CENTER,
         )
-        diffCards.atomsActions =
-            AtomsCanvasActions(
-                generate = { fresh -> startAtoms(fresh) },
-                stop = { atomsRunner.stop() },
-                chooseGrouping = ::chooseAtomGrouping,
-                openFile = showDiffPath,
-                showDiffCard = { path ->
-                    if (state.showDiff(path) != null) {
-                        renderCanvas()
-                        canvas.focusDiff(path)
-                    }
-                },
-                showWholeReview = { openAtoms() },
-                remove = {
-                    state.hideAtoms()
-                    renderCanvas()
-                },
-                chats = atomChats,
-            )
         diffCards.walkthroughActions =
             WalkthroughActions(
                 run = { startWalkthrough(it, shownScope()) },
@@ -792,7 +760,6 @@ internal class DiffReviewTab(
         Disposer.register(this, chat)
         Disposer.register(this, canvas)
         Disposer.register(this, wallChats)
-        Disposer.register(this, atomChats)
         Disposer.register(this, walkChats)
         Disposer.register(this, sourcePoints)
         Disposer.register(this, followSession(updateControls = ::updateControls))
@@ -848,8 +815,7 @@ internal class DiffReviewTab(
                 }
             }
             walkJob?.cancel()
-            atomsRunner.reset()
-            restoreAtoms()
+            atoms.onRevisionChanged()
             walkJob = null
             walkProgress = null
             walkMessage = null
@@ -905,68 +871,41 @@ internal class DiffReviewTab(
         showCanvas { canvas.focusMoves() }
     }
 
-    private val atomsRunner = AtomsRunner(project, scope) { atomsChanged() }
+    override fun createAtomsMode(): AtomsMode<ReviewFile> =
+        object : AtomsMode<ReviewFile> {
+            override val dialect = ReviewDialect.DIFF
+            override val groupingChoice = true
+            override val stopOnRevisionChange = true
 
-    /** The outline the Atoms page groups by: the change's topics or its grouping, as chosen on the page. */
-    private fun atomsTopics() = if (state.atoms.grouping == AtomGrouping.GROUPING) state.grouping else state.topics
+            override suspend fun extract(files: List<ReviewFile>): List<ReviewAtom> = diffAtoms(files)
 
-    private fun atomsContent(): AtomsCard? {
-        if (!state.atomsVisible) return null
-        val files = state.atoms.filesIn(state.snapshot.files)
-        return AtomsCard(
-            files,
-            state.atoms.shownFor(files),
-            atomsTopics(),
-            state.atoms.grouping,
-            groupingChoice = true,
-            running = atomsRunner.running,
-            progress = atomsRunner.progress,
-            message = atomsRunner.message,
-            canRun = !state.refreshing && files.isNotEmpty(),
-            allFilesCovered = state.atoms.covers(files),
-            scope = state.atoms.scope?.label,
-            reviewSummaries = state.summaries,
-            topicSummaries = if (state.atoms.grouping == AtomGrouping.GROUPING) state.groupingSummaries else state.topicSummaries,
-        )
-    }
+            override fun chatTools(): List<ChatTool> = wallChatTools(captureContext()) + projectContextTools(project)
 
-    /** Updates the Atoms page and tile after a run's progress or saved batch, without rebuilding the canvas. */
-    override fun atomsChanged() {
-        if (disposed) return
-        atomsContent()?.let(diffCards::updateAtoms)
-        scheduleTileRefresh()
-    }
+            override fun scopeName(): String = state.snapshot.comparison.summary
 
-    /**
-     * Summarizes every hunk the Atoms page shows (the scope, or the whole snapshot) as atoms, or returns the run in progress.
-     * Summaries of unchanged hunks are reused unless [fresh], and those of files outside the run are kept; each saved batch
-     * lands on the page unless the diff changed meanwhile.
-     */
-    internal fun startAtoms(fresh: Boolean = false): Job? {
-        val files = state.atoms.filesIn(state.snapshot.files)
-        if (disposed || state.refreshing || files.isEmpty()) return null
-        val revision = state.revision
-        val fingerprints = files.associate { it.path to it.fingerprint }
-        return atomsRunner.start(
-            files = files,
-            stored = state.atoms,
-            current = { !disposed && state.revision == revision },
-            extract = { diffAtoms(it) },
-            completion = {
-                val raw = complete ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }
-                tracedFileCompletion(files.map { TraceFile(it.path, patch = it.patch, before = it.before, after = it.after) }, raw)
-            },
-            decisions = { if (complete == null) configuredDecisions() else null },
-            fresh = fresh,
-            save = { summaries -> state.atoms.merge(summaries, fingerprints) },
-        )
-    }
+            override suspend fun confirmLargeRun(
+                requests: Int,
+                scopeLabel: String,
+            ): Boolean = confirm(requests, "atom summaries", scopeLabel)
 
-    private fun chooseAtomGrouping(grouping: AtomGrouping) {
-        if (state.atoms.grouping == grouping) return
-        state.atoms.grouping = grouping
-        atomsChanged()
-    }
+            override fun traceFiles(files: List<ReviewFile>): List<TraceFile> =
+                files.map { TraceFile(it.path, patch = it.patch, before = it.before, after = it.after) }
+
+            override fun openFile(path: String) = showDiffPath(path)
+
+            override val showDiffCard: (String) -> Unit = { path ->
+                if (state.showDiff(path) != null) {
+                    renderCanvas()
+                    canvas.focusDiff(path)
+                }
+            }
+        }
+
+    private suspend fun confirm(
+        requests: Int,
+        what: String,
+        scopeLabel: String,
+    ): Boolean = requests <= CONFIRM_REQUESTS || withContext(Dispatchers.EDT) { !disposed && confirmLargeRun(requests, what, scopeLabel) }
 
     private var walkJob: Job? = null
 
@@ -1126,12 +1065,10 @@ internal class DiffReviewTab(
                 fun current() = walkJob === run && !disposed && state.revision == revision
                 try {
                     val client =
-                        complete?.let { Result.success(it) } ?: withContext(Dispatchers.IO) {
-                            try {
-                                Result.success<CompletionFn>(ChatSettings.getInstance().createClient()::complete)
-                            } catch (e: IllegalArgumentException) {
-                                Result.failure(e)
-                            }
+                        try {
+                            Result.success(resolveCompletion(complete))
+                        } catch (e: IllegalArgumentException) {
+                            Result.failure(e)
                         }
                     val raw =
                         client.getOrElse { e ->
@@ -1394,7 +1331,6 @@ internal class DiffReviewTab(
                 moves = if (state.movesVisible) state.moves else null,
                 wall = state.wallScope?.let { DiffsWallContent(it, state.wallFiles, snapshot.files) },
                 walkthrough = walkthroughContent(),
-                atoms = atomsContent(),
             )
         canvas.showNotes(
             CanvasState(
@@ -1404,6 +1340,7 @@ internal class DiffReviewTab(
                 topicsCard(),
                 explanation = explanations.result,
                 grouping = groupingCard(),
+                atoms = atomsCard(),
                 charts = chartsCard(snapshot),
                 reportViewer = reportViewerCard(),
                 errorHandling = errorHandlingCard(),

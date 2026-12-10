@@ -1458,7 +1458,8 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                                 val construct = site["construct"].asString
                                 val code = site["code"].asString
                                 synchronized(rankedConstructs) { rankedConstructs += construct }
-                                val prob = if ("TODO" in code) 0.92 else 0.15
+                                val hasTodo = code.lineSequence().any { it.startsWith(">") && "TODO" in it }
+                                val prob = if (hasTodo) 0.92 else 0.15
                                 id to DecisionAnswer.Noul(prob)
                             }
                         DecisionResponse("test", answers, DecisionUsage(1, 1))

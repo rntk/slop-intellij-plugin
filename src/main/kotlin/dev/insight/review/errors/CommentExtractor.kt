@@ -20,13 +20,17 @@ private data class RawComment(
     val kind: ErrorHandlingKind,
     val isBlock: Boolean,
     val standalone: Boolean,
+    val inDiff: Boolean,
 )
 
 /**
  * Extracts all comments and doc comments from [file]'s PSI tree, merging consecutive standalone
- * single-line comments of the same kind into a single [ErrorHandlingRange].
+ * single-line comments of the same kind and diff status into a single [ErrorHandlingRange].
  */
-fun findComments(file: PsiFile): List<ErrorHandlingRange> {
+fun findComments(
+    file: PsiFile,
+    isInDiff: (IntRange) -> Boolean = { false },
+): List<ErrorHandlingRange> {
     val fileText = file.text
     if (fileText.isEmpty()) return emptyList()
     val lines = LineMapper(fileText)
@@ -52,6 +56,7 @@ fun findComments(file: PsiFile): List<ErrorHandlingRange> {
                                 kind = kind,
                                 isBlock = isBlock,
                                 standalone = standalone,
+                                inDiff = isInDiff(startLine..endLine),
                             )
                     }
                     // Do not recurse into doc-comment children or nested comments.
@@ -87,6 +92,7 @@ fun findComments(file: PsiFile): List<ErrorHandlingRange> {
             kind = comment.kind,
             label = label,
             summary = commentSummary(fileText.substring(comment.startOffset, comment.endOffset)),
+            inDiff = comment.inDiff,
         )
     }
 }
@@ -99,6 +105,7 @@ private fun canMerge(
     !prev.isBlock &&
         !next.isBlock &&
         prev.kind == next.kind &&
+        prev.inDiff == next.inDiff &&
         prev.standalone &&
         next.standalone &&
         next.startLine == prev.endLine + 1 &&

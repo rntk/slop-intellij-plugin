@@ -27,7 +27,7 @@ class AtomChatPromptTest {
     private fun prompt(
         focus: AtomChatFocus,
         chars: Int = ATOM_CHAT_PINNED_CHARS,
-    ) = atomChatPrompt(focus, AtomChatReview.DIFF, mapOf(file.path to file), "main..topic", chars)
+    ) = atomChatPrompt(focus, ReviewDialect.DIFF, mapOf(file.path to file), "main..topic", chars)
 
     @Test
     fun `a sentence chat pins the sentence, the rows it cites and its atom`() {
@@ -56,10 +56,25 @@ class AtomChatPromptTest {
     }
 
     @Test
+    fun `a file chat keeps the numbered blank row at the budget boundary`() {
+        val source = CodeFile("src/A.kt", "/repo/src/A.kt", "first\n\nthird\n")
+        val text = atomChatPrompt(
+            AtomChatFocus.File(source.path, emptyList(), null),
+            ReviewDialect.CODE,
+            mapOf(source.path to source),
+            "src",
+            pinnedChars = 7,
+        )
+
+        assertTrue(text.contains("1|first\n2|\n[It continues at line 3 of 3;"))
+        assertFalse(text.contains("3|third"))
+    }
+
+    @Test
     fun `a review chat lists its files and pins code until the budget runs out`() {
         val other = ReviewFile("src/Writer.kt", "/repo/src/Writer.kt", null, "modified", "@@ -5 +5 @@\n-old\n+new\n", "b1")
         val focus = AtomChatFocus.Review(null, listOf(file.path, other.path), mapOf(file.path to units.map { AtomEntry(it, summary) }))
-        val text = atomChatPrompt(focus, AtomChatReview.DIFF, mapOf(file.path to file, other.path to other), "", 200)
+        val text = atomChatPrompt(focus, ReviewDialect.DIFF, mapOf(file.path to file, other.path to other), "", 200)
         assertTrue(text.contains("Files (2):\n- src/Parser.kt\n- src/Writer.kt"))
         assertTrue(text.contains("Atoms of src/Parser.kt"))
         assertTrue(text.contains("not pinned for size"))
@@ -72,7 +87,7 @@ class AtomChatPromptTest {
         val text =
             atomChatPrompt(
                 AtomChatFocus.Block(AtomUnit.of(listOf(atom)), null),
-                AtomChatReview.CODE,
+                ReviewDialect.CODE,
                 mapOf(source.path to source),
                 "src",
             )

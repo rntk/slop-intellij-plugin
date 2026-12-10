@@ -131,24 +131,36 @@ class AtomSummarizerTest {
         }
 
     @Test fun `request estimator accounts for unit count, batch character cap, and diff vs code partitioning`() {
-        assertEquals(0, estimateAtomSummaryRequests(emptyList()))
+        assertEquals(0, estimateUnmergedAtomSummaryRequests(emptyList()))
         assertEquals(0, estimateUnitSummaryRequests(emptyList()))
 
         val small = (0 until 25).map { testAtom("s$it", it * 10 + 1, lines = 1) }
-        assertEquals(3, estimateAtomSummaryRequests(small))
+        assertEquals(3, estimateUnmergedAtomSummaryRequests(small))
 
         val largeLine = "x".repeat(5_800)
         val largeAtoms =
             (0 until 1_200).map { i ->
                 ReviewAtom("A.kt#l$i", "A.kt", AtomKind.DECLARATION, "l$i", 1..1, largeLine)
             }
-        assertEquals(600, estimateAtomSummaryRequests(largeAtoms))
+        assertEquals(600, estimateUnmergedAtomSummaryRequests(largeAtoms))
         assertEquals(600, estimateUnitSummaryRequests(largeAtoms.map { AtomUnit.of(listOf(it)) }))
 
         val diffAtom = ReviewAtom("A.kt#1", "A.kt", AtomKind.HUNK, "Hunk 1", 1..2, "@@ -1 +1 @@\n+line", header = "@@ -1 +1 @@")
+        val diffAtom2 = ReviewAtom("A.kt#2", "A.kt", AtomKind.HUNK, "Hunk 2", 4..5, "@@ -4 +4 @@\n+other", header = "@@ -4 +4 @@")
         val codeAtom = testAtom("fn", 1, lines = 2)
-        assertEquals(2, estimateAtomSummaryRequests(listOf(diffAtom, codeAtom)))
-        assertEquals(2, estimateUnitSummaryRequests(listOf(AtomUnit.of(listOf(diffAtom)), AtomUnit.of(listOf(codeAtom)))))
+        val codeAtom2 = testAtom("fn2", 10, lines = 2)
+        assertEquals(3, estimateUnmergedAtomSummaryRequests(listOf(diffAtom, diffAtom2, codeAtom, codeAtom2)))
+        assertEquals(
+            3,
+            estimateUnitSummaryRequests(
+                listOf(
+                    AtomUnit.of(listOf(diffAtom)),
+                    AtomUnit.of(listOf(diffAtom2)),
+                    AtomUnit.of(listOf(codeAtom)),
+                    AtomUnit.of(listOf(codeAtom2)),
+                ),
+            ),
+        )
     }
 
     @Test fun `each batch is saved as it arrives`() =
@@ -238,22 +250,26 @@ class AtomSummarizerTest {
             val run =
                 AtomSummarizer({ request ->
                     requests += request
-                    citeFirstRow(request)
+                    if (request.messages.first().content == ReviewDialect.DIFF.summarySystemPrompt) {
+                        Completion("Adds a line.")
+                    } else {
+                        citeFirstRow(request)
+                    }
                 }, AtomSummaryOptions(concurrency = 1)).summarize(listOf(codeUnit, diffUnit)) {}
 
             assertEquals(emptyList<String>(), run.failed)
             assertEquals(2, requests.size)
 
-            val diffRequest = requests.first { it.messages.first().content == ATOM_SUMMARY_DIFF_SYSTEM }
-            val codeRequest = requests.first { it.messages.first().content == ATOM_SUMMARY_CODE_SYSTEM }
+            val diffRequest = requests.first { it.messages.first().content == ReviewDialect.DIFF.summarySystemPrompt }
+            val codeRequest = requests.first { it.messages.first().content == ReviewDialect.CODE.summarySystemPrompt }
 
-            val diffItem = units(diffRequest).getValue("u1")
-            assertFalse(diffItem.has("kind"))
-            assertFalse(diffItem.has("id"))
-            val diffPart = diffItem["parts"].asJsonArray[0].asJsonObject
-            assertEquals("foo", diffPart["section"].asString)
-            assertFalse(diffPart.has("hunk_header"))
-            assertEquals("2| context\n3|+added", diffPart["evidence"].asString)
+            assertNull(diffRequest.responseFormat)
+            val diffUser = diffRequest.messages.last().content
+            assertTrue(diffUser.contains("File: A.kt"))
+            assertTrue(diffUser.contains("Section: foo"))
+            assertTrue(diffUser.contains(" context\n+added"))
+            assertFalse(diffUser.contains("@@"))
+            assertFalse(diffUser.contains("2|"))
 
             val codeItem = units(codeRequest).getValue("u1")
             assertFalse(codeItem.has("kind"))
@@ -261,7 +277,7 @@ class AtomSummarizerTest {
             assertEquals("a", codePart["name"].asString)
         }
 
-    @Test fun `diff hunk header line is excluded from shown evidence and schema minimum`() =
+    @Test fun `diff hunk header line is excluded from shown evidence and changed rows are cited deterministically`() =
         runBlockingWithTimeout {
             val diffUnit =
                 AtomUnit.of(
@@ -278,32 +294,76 @@ class AtomSummarizerTest {
                     ),
                 )
             val requests = mutableListOf<CompletionRequest>()
+            val saved = mutableListOf<Map<String, Summary>>()
             AtomSummarizer({ request ->
                 requests += request
-                citeFirstRow(request)
-            }).summarize(listOf(diffUnit)) {}
+                Completion("Adds new line")
+            }).summarize(listOf(diffUnit)) { saved += it }
 
             val request = requests.single()
-            val evidence =
-                units(request)
-                    .getValue("u1")["parts"]
-                    .asJsonArray[0]
-                    .asJsonObject["evidence"]
-                    .asString
-            assertEquals("11| ctx\n12|+new\n13| ctx2", evidence)
+            assertNull(request.responseFormat)
+            val user = request.messages.last().content
+            assertEquals("File: A.kt\n\nSection: Hunk 1\n ctx\n+new\n ctx2", user)
 
-            val sentenceProps =
-                request.responseFormat!!
-                    .getAsJsonObject("json_schema")
-                    .getAsJsonObject("schema")
-                    .getAsJsonObject("properties")
-                    .getAsJsonObject("u1")
-                    .getAsJsonObject("items")
-                    .getAsJsonObject("properties")
-            assertEquals(11, sentenceProps.getAsJsonObject("from")["minimum"].asInt)
-            assertEquals(13, sentenceProps.getAsJsonObject("from")["maximum"].asInt)
-            assertEquals(11, sentenceProps.getAsJsonObject("to")["minimum"].asInt)
-            assertEquals(13, sentenceProps.getAsJsonObject("to")["maximum"].asInt)
+            val summary = saved.single().getValue(diffUnit.id)
+            assertEquals("Adds new line.", summary.text)
+            assertEquals(listOf(Rows(12, 12)), summary.segments.single().sources)
+        }
+
+    @Test fun `diff summary decoding normalizes whitespace, bullets and fences and attaches deterministic citations`() {
+        val mergedUnit =
+            AtomUnit.of(
+                listOf(
+                    hunk("h1", 1, "@@ -1,3 +1,3 @@\n ctx\n+a\n ctx2"),
+                    hunk("h2", 5, "@@ -9,3 +9,3 @@\n ctx\n-b\n ctx3"),
+                ),
+            )
+        val mergedSummary =
+            decodeDiffSummary(
+                """
+                ```
+                - Adds a
+                * Removes b
+                ```
+                """.trimIndent(),
+                mergedUnit,
+                2..8,
+            )!!
+        assertEquals("Adds a Removes b.", mergedSummary.text)
+        assertEquals(listOf(Rows(3, 3), Rows(7, 7)), mergedSummary.segments.single().sources)
+
+        val contextOnly =
+            AtomUnit.of(
+                listOf(
+                    ReviewAtom(
+                        id = "A.kt#whole",
+                        path = "A.kt",
+                        kind = AtomKind.HUNK,
+                        label = "A.kt",
+                        rows = 1..2,
+                        text = "Binary files differ\nRenamed without changes",
+                    ),
+                ),
+            )
+        val contextSummary = decodeDiffSummary("Renames file without edits!", contextOnly, 1..2)!!
+        assertEquals("Renames file without edits!", contextSummary.text)
+        assertEquals(listOf(Rows(1, 2)), contextSummary.segments.single().sources)
+        assertNull(decodeDiffSummary("  \n  ", contextOnly, 1..2))
+    }
+
+    @Test fun `empty diff summary is retried with feedback`() =
+        runBlockingWithTimeout {
+            val diffUnit = AtomUnit.of(listOf(hunk("h1", 1, "@@ -1,2 +1,2 @@\n-a\n+b")))
+            val requests = mutableListOf<CompletionRequest>()
+            val run =
+                AtomSummarizer({ request ->
+                    requests += request
+                    if (requests.size == 1) Completion("   ") else Completion("Replaces a with b.")
+                }).summarize(listOf(diffUnit)) {}
+
+            assertEquals(emptyList<String>(), run.failed)
+            assertEquals(2, requests.size)
+            assertTrue(requests[1].messages.last().content.contains("Previous answer rejected:"))
         }
 
     @Test fun `diff citations are narrowed to changed rows when present and kept when context-only`() {
