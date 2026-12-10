@@ -87,4 +87,43 @@ class CanvasSourceChainTest {
             canvasSourceChain(summarized, save.id).map { it.summary },
         )
     }
+
+    @Test fun `walk review uses only distinct source files from the selected branch`() {
+        val directory = CanvasSession.new("src", directory = true)
+        val attachment = save.copy(id = "attachment", parentId = save.id, kind = CardKind.ATTACHMENT, filePath = "Notes.md")
+        val external = save.copy(id = "external", parentId = attachment.id, filePath = "")
+        val walk = directory.copy(cards = directory.cards + listOf(entry, selection, unrelated, save, attachment, external))
+
+        assertEquals(listOf("Main.kt", "App.kt", "Store.kt"), canvasWalkPaths(session, save.id))
+        assertEquals(listOf("App.kt", "Store.kt"), canvasWalkPaths(walk, external.id))
+        assertTrue(canvasWalkPaths(walk, CANVAS_ROOT).isEmpty())
+        assertTrue(canvasWalkPaths(walk, "missing").isEmpty())
+
+        assertEquals(listOf("Main.kt", "App.kt", "Store.kt", "Other.kt"), canvasGraphPaths(session))
+        assertEquals(listOf("App.kt", "Other.kt", "Store.kt"), canvasGraphPaths(walk))
+    }
+
+    @Test fun `canvas session scopes expose walk and whole graph without single-file duplicates`() {
+        val singleRoot = CanvasSession.new("Main.kt")
+        assertEquals(emptyList<Any>(), canvasSessionScopes(singleRoot, CANVAS_ROOT, existingFilePath = "Main.kt"))
+        assertEquals(1, canvasSessionScopes(singleRoot, CANVAS_ROOT, existingFilePath = null).size)
+
+        val scopes = canvasSessionScopes(session, save.id, existingFilePath = "Store.kt")
+        assertEquals(2, scopes.size)
+        assertEquals(listOf("Main.kt", "App.kt", "Store.kt"), scopes[0].files)
+        assertEquals(listOf("Main.kt", "App.kt", "Store.kt", "Other.kt"), scopes[1].files)
+
+        // When the walk already covers every file in the graph, the graph scope is omitted.
+        val linear = CanvasSession.new("Main.kt").let { it.copy(cards = it.cards + listOf(entry, selection, save)) }
+        val linearScopes = canvasSessionScopes(linear, save.id, existingFilePath = "Store.kt")
+        assertEquals(1, linearScopes.size)
+        assertEquals(listOf("Main.kt", "App.kt", "Store.kt"), linearScopes.single().files)
+
+        // A directory root omits its empty walk and still exposes the session graph.
+        val directory = CanvasSession.new("src", directory = true)
+        val dirSession = directory.copy(cards = directory.cards + listOf(entry, unrelated))
+        val dirScopes = canvasSessionScopes(dirSession, CANVAS_ROOT)
+        assertEquals(1, dirScopes.size)
+        assertEquals(listOf("App.kt", "Other.kt"), dirScopes.single().files)
+    }
 }

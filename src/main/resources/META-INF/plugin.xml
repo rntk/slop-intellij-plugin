@@ -146,6 +146,8 @@
         <contextAction implementation="dev.insight.context.actions.ShowInSummaryTreeContextAction"/>
         <contextAction implementation="dev.insight.context.actions.OpenDeepTopicsContextAction"/>
         <contextAction implementation="dev.insight.context.actions.OpenCodeHeatmapContextAction"/>
+        <contextAction implementation="dev.insight.context.actions.OpenAtomsContextAction"/>
+        <contextAction implementation="dev.insight.context.actions.OpenErrorHandlingContextAction"/>
         <contextAction implementation="dev.insight.context.actions.SummarizeFileContextAction"/>
         <contextAction implementation="dev.insight.context.actions.SummarizeFileDiffContextAction"/>
         <contextAction implementation="dev.insight.context.actions.SummarizeDirectoryContextAction"/>

@@ -177,4 +177,24 @@ class ContextActionRulesTest {
         assertFalse(canOpenDeepTopics(facts(context(ContextScopeKind.FILE, SourceSide.BEFORE, lines = null), review = true)))
         assertFalse(canOpenDeepTopics(facts(context(ContextScopeKind.DIRECTORY, lines = null), file = false)))
     }
+
+    @Test
+    fun scopedCodeViewsAllowDirectoryFileAndNonPatchMultiFileScopes() {
+        val multiFile = context(ContextScopeKind.CHANGE, lines = null, path = null).copy(files = listOf("src/A.kt", "src/B.kt"))
+        val patchChange = multiFile.copy(isPatch = true)
+        val beforeChange = multiFile.copy(side = SourceSide.BEFORE)
+
+        assertTrue(canOpenScopedCodeView(facts(context(ContextScopeKind.DIRECTORY, lines = null))))
+        assertTrue(canOpenScopedCodeView(facts(context(ContextScopeKind.FILE, lines = null))))
+        assertTrue(canOpenScopedCodeView(facts(multiFile, file = false)))
+        assertTrue(canOpenDeepTopics(facts(multiFile, file = false)))
+
+        assertFalse(canOpenCodeTarget(facts(multiFile, file = false)))
+        assertFalse(canOpenScopedCodeView(facts(context(ContextScopeKind.SYMBOL, lines = 10..25, symbol = "class"))))
+        assertFalse(canOpenScopedCodeView(facts(context(ContextScopeKind.LINE, lines = 10..10))))
+        assertFalse(canOpenScopedCodeView(facts(context(ContextScopeKind.SUMMARY, lines = null))))
+        assertFalse(canOpenScopedCodeView(facts(patchChange, file = false)))
+        assertFalse(canOpenScopedCodeView(facts(beforeChange, file = false)))
+        assertFalse(canOpenDeepTopics(facts(patchChange, file = false)))
+    }
 }

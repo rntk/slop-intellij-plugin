@@ -62,6 +62,8 @@ internal interface CanvasCardHost {
 
     fun openSideBySide(cardId: String)
 
+    fun openCardContext(cardId: String, anchor: JComponent)
+
     fun attachFile(cardId: String)
 
     /** Opens the whole [file] from [cardId]'s usage list, listing its usage sites of [targetName] on that card. */
@@ -436,6 +438,15 @@ internal class CanvasCardView(
                     },
                 )
             }
+            add(
+                CanvasCardAction(
+                    "canvas-card-context",
+                    InsightBundle.message("canvas.card.context"),
+                    InsightBundle.message("canvas.card.context.description"),
+                ) {
+                    host.openCardContext(id, header.menuButton.takeIf { it.isShowing } ?: this@CanvasCardView)
+                },
+            )
             // A directory's listing is not a file to go to.
             if (!card.isDirectoryRoot) {
                 add(

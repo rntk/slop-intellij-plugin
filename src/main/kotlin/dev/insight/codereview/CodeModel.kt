@@ -79,8 +79,15 @@ data class CodeScope(
     val absolutePath: String,
     val entry: Boolean = false,
     val excludes: List<String> = emptyList(),
+    internal val filePaths: List<String>? = null,
+    internal val label: String? = null,
 ) {
-    val displayName: String get() = if (entry) "$path and its dependencies" else path.ifEmpty { "Project root" }
+    val displayName: String get() =
+        when {
+            filePaths != null -> label ?: if (filePaths.size == 1) filePaths.single() else "${filePaths.size} files"
+            entry -> "$path and its dependencies"
+            else -> path.ifEmpty { "Project root" }
+        }
     internal val exclusions: CodeExclusions by lazy { CodeExclusions(excludes, if (entry) "" else path) }
 }
 

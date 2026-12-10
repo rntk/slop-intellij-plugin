@@ -23,6 +23,7 @@ internal fun codePromptScope(
     scope: CodeScope,
     paths: Set<String>?,
 ): String {
+    if (scope.filePaths != null) return scope.label?.let { "the files in $it" } ?: "the selected files"
     val name =
         if (scope.entry) {
             "the entry file ${scope.path} and the project files it depends on (imports, calls and references, " +

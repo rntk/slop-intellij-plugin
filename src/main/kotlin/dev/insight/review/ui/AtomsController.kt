@@ -55,6 +55,8 @@ internal interface AtomsMode<S : ReviewSource> {
 
     fun openFile(path: String)
 
+    fun fileGeneration(): AtomsFileGeneration? = null
+
     val showDiffCard: ((String) -> Unit)? get() = null
 }
 
@@ -112,6 +114,7 @@ internal class AtomsController<S : ReviewSource>(
             scope = state.atomsView.scope,
             reviewSummaries = state.summaries,
             topicSummaries = if (useGrouping) state.groupingSummaries else state.topicSummaries,
+            fileGeneration = if (state.atomsView.scope == null) mode.fileGeneration() else null,
         )
     }
 

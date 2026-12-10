@@ -175,6 +175,48 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
         }
     }
 
+    fun testCanvasWalkViewsAndFileSummaryRunUseOnlyTheWalkFiles() {
+        val root = codeFile("walk/Root.java", "class Root {}\n")
+        val leaf = codeFile("walk/Leaf.java", "class Leaf {}\n")
+        val outside = myFixture.addFileToProject("outside/Other.java", "class Other {}\n").virtualFile
+        val files = listOf(root, leaf)
+        val snapshot = CodeSnapshot(CodeScope("walk", "", filePaths = files.map { it.path }.sorted(), label = "Canvas walk"), files)
+        val model = SummaryModel()
+        val panel = CodeReviewPanel(project, complete = model::complete)
+        val manager = FileEditorManager.getInstance(project)
+        try {
+            val review = panel.scopedReview(snapshot, "Canvas walk")!!
+            PlatformTestUtil.waitWithEventsDispatching("The walk review should load", { !review.state.refreshing }, 10)
+            assertSame(review, panel.scopedReview(snapshot, "Canvas walk"))
+            panel.setScope(outside.parent)
+            PlatformTestUtil.waitWithEventsDispatching("The live scope should load", { panel.listedFiles() == listOf("outside/Other.java") }, 20)
+            assertEquals(files, review.state.snapshot.files)
+            review.openDeepTopics()
+            assertTrue(manager.openFiles.any { it is ReviewCanvasFile && it.name.endsWith("Deep topics") })
+            review.openErrorHandling()
+            assertTrue(manager.openFiles.any { it is ReviewCanvasFile && it.name.endsWith("Constructs") })
+            review.openAtoms()
+            val atomsFile = manager.openFiles.single { it is ReviewCanvasFile && it.name.endsWith("Atoms") }
+            val editor = manager.getEditors(atomsFile).single()
+            fun button(name: String) = descendants(editor.component).filterIsInstance<JButton>().single { it.name == name }
+            assertTrue(button("atoms-generate-topics").isEnabled)
+            button("atoms-generate-file-summaries").doClick()
+            PlatformTestUtil.waitWithEventsDispatching("Summaries should fill the walk files", {
+                files.all { file ->
+                    val summaries = review.state.summaries
+                    summaries.tree.scopeNode(file.path, SummaryKind.FILE)?.let { summaries.text(it.id) != null } == true
+                }
+            }, 10)
+            assertFalse(button("atoms-generate-file-summaries").isVisible)
+            assertEquals(
+                files.map { it.path }.toSet(),
+                synchronized(model.requests) { model.requests.flatMap { model.nodes(it) }.map { it["location"].asString }.toSet() },
+            )
+        } finally {
+            Disposer.dispose(panel)
+        }
+    }
+
     fun `test chat points stay in the code scope and omit diff and flow tools`() {
         val tab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
         val manager = FileEditorManager.getInstance(project)

@@ -1,5 +1,8 @@
 package dev.insight.context.actions
 
+import com.intellij.openapi.application.EDT
+import com.intellij.openapi.application.readAction
+import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
 import com.intellij.psi.PsiElement
 import com.intellij.psi.SmartPointerManager
@@ -10,7 +13,12 @@ import dev.insight.callgraph.openCallGraph
 import dev.insight.callgraph.openFlowChart
 import dev.insight.canvas.openCanvasSession
 import dev.insight.codereview.DeepTopicsTarget
+import dev.insight.codereview.ScopedReviewOpener
+import dev.insight.codereview.ScopedReviewView
 import dev.insight.codereview.findCodeScopeFile
+import dev.insight.codereview.loadDirectorySnapshot
+import dev.insight.codereview.loadFilesSnapshot
+import dev.insight.codereview.loadSingleFileSnapshot
 import dev.insight.codereview.openCodeHeatmap
 import dev.insight.codereview.openDeepTopics
 import dev.insight.codereview.openOnCodeWall
@@ -20,9 +28,13 @@ import dev.insight.context.ContextKeys
 import dev.insight.context.ContextOrigin
 import dev.insight.context.ContextRequest
 import dev.insight.context.ContextScopeKind
+import dev.insight.context.ReviewDestination
+import dev.insight.context.ScopedReviewDestination
 import dev.insight.context.location
 import dev.insight.ui.SourceChainLocation
 import dev.insight.ui.openSourceChain
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** The directory or single file on canvas, with non-review hosts able to supply their own opener. */
 internal class OpenCanvasSessionContextAction : ContextAction {
@@ -237,11 +249,21 @@ internal class OpenCodeWallContextAction : ContextAction {
     }
 }
 
-/** Opens the Deep topics view for the picked directory, file, or symbol/class. */
+/** Opens the Deep topics view for the picked directory, file, symbol/class, or multi-file scope. */
 internal class OpenDeepTopicsContextAction : CodeTargetContextAction(::openDeepTopics) {
     override val id = "explore.deepTopics"
     override val title get() = InsightBundle.message("context.action.deep.topics")
     override val order = 55
+
+    override fun isAvailable(request: ContextRequest) = canOpenDeepTopics(request.facts())
+
+    override fun perform(request: ContextRequest) {
+        if (request.context.kind == ContextScopeKind.CHANGE) {
+            openScopedCodeView(request, ScopedReviewView.DEEP_TOPICS)
+        } else {
+            super.perform(request)
+        }
+    }
 }
 
 /** Opens the experimental Code heatmap for the picked directory, file, or symbol/class. */
@@ -251,13 +273,93 @@ internal class OpenCodeHeatmapContextAction : CodeTargetContextAction(::openCode
     override val order = 56
 }
 
+/** Opens Atoms for the picked directory, file, or non-patch multi-file scope when no scoped review destination covers it. */
+internal class OpenAtomsContextAction : ContextAction {
+    override val id = "explore.atoms"
+    override val title get() = InsightBundle.message("context.action.atoms")
+    override val group = "Explore"
+    override val order = 57
+
+    override fun isAvailable(request: ContextRequest): Boolean {
+        if (!canOpenScopedCodeView(request.facts())) return false
+        val scoped = request.data[ContextKeys.REVIEW_DESTINATIONS]?.get(ReviewDestination.ATOMS) as? ScopedReviewDestination
+        return scoped?.covers(request.context) != true
+    }
+
+    override fun perform(request: ContextRequest) {
+        openScopedCodeView(request, ScopedReviewView.ATOMS)
+    }
+}
+
+/** Opens Constructs (error handling & syntax constructs) for the picked directory, file, or non-patch multi-file scope. */
+internal class OpenErrorHandlingContextAction : ContextAction {
+    override val id = "explore.errorHandling"
+    override val title get() = InsightBundle.message("context.action.error.handling")
+    override val group = "Explore"
+    override val order = 58
+
+    override fun isAvailable(request: ContextRequest) = canOpenScopedCodeView(request.facts())
+
+    override fun perform(request: ContextRequest) {
+        openScopedCodeView(request, ScopedReviewView.ERROR_HANDLING)
+    }
+}
+
+private fun openScopedCodeView(
+    request: ContextRequest,
+    view: ScopedReviewView,
+) {
+    val context = request.context
+    val project = request.project
+    val opener = project.service<ScopedReviewOpener>()
+    when (context.kind) {
+        ContextScopeKind.DIRECTORY -> {
+            val path = context.path.orEmpty()
+            val title = path.substringAfterLast('/').ifEmpty { project.name }
+            val directory = request.data[ContextKeys.VIRTUAL_FILE]?.takeIf { it.isValid && it.isDirectory }
+            if (directory != null) {
+                opener.open(title, view) { loadDirectorySnapshot(project, directory) }
+                return
+            }
+            val absolutePath = context.absolutePath ?: return
+            opener.open(title, view) {
+                val dir = readAction { findCodeScopeFile(project, absolutePath, directory = true) }
+                if (dir == null) {
+                    withContext(Dispatchers.EDT) { report(project, InsightBundle.message("context.action.missing.file", context.location())) }
+                    null
+                } else {
+                    loadDirectorySnapshot(project, dir)
+                }
+            }
+        }
+        ContextScopeKind.FILE -> {
+            val file =
+                request.sourceFile()
+                    ?: return report(project, InsightBundle.message("context.action.missing.file", context.location()))
+            val title = context.path?.substringAfterLast('/') ?: file.name
+            opener.open(title, view) { loadSingleFileSnapshot(project, file) }
+        }
+        ContextScopeKind.CHANGE -> {
+            val absolutePaths =
+                request.data[ContextKeys.LINKED_FILES]
+                    .orEmpty()
+                    .mapNotNull { linked -> linked.absolutePath?.let { linked.path to it } }
+                    .toMap()
+            opener.open(context.label, view) {
+                loadFilesSnapshot(project, context.files, label = context.label, absolutePaths = absolutePaths)
+            }
+        }
+        else -> {}
+    }
+}
+
 /** Opens a view scoped like Deep topics for the picked directory, file, or symbol/class. */
 internal abstract class CodeTargetContextAction(
     private val open: (Project, DeepTopicsTarget) -> Unit,
 ) : ContextAction {
     override val group = "Explore"
 
-    override fun isAvailable(request: ContextRequest) = canOpenDeepTopics(request.facts())
+    override fun isAvailable(request: ContextRequest) = canOpenCodeTarget(request.facts())
 
     override fun perform(request: ContextRequest) {
         val context = request.context

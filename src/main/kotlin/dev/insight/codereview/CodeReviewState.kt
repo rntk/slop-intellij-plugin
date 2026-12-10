@@ -130,4 +130,5 @@ class CodeReviewState(
     }
 }
 
-internal val CodeSnapshot.reviewCacheContext: List<Any> get() = listOf(scope.path, scope.entry, scope.excludes)
+internal val CodeSnapshot.reviewCacheContext: List<Any>
+    get() = scope.filePaths?.let { listOf("files", it) } ?: listOf(scope.path, scope.entry, scope.excludes)

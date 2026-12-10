@@ -111,7 +111,7 @@ class CodeReviewToolWindowFactory :
  * Passes the Code Review panel to [action], creating it without showing the tool window: the review opens in the editor area,
  * and the side panel shows only once a chat is opened. Should the window have no panel yet, it is activated, which opens the hub.
  */
-private fun withCodeReviewPanel(
+internal fun withCodeReviewPanel(
     project: Project,
     action: (CodeReviewPanel) -> Unit,
 ) {
@@ -838,10 +838,31 @@ internal class CodeReviewPanel(
                         if (snapshot.scope.entry) file.path == target else target.isEmpty() || file.path.startsWith("$target/")
                     } == snapshot.files
             }
-        return matching ?: tabs.addFrozen(snapshot.scope.absolutePath.substringAfterLast('/'), create = { focus, toChat ->
+        return matching ?: addFrozenReview(snapshot, snapshot.scope.absolutePath.substringAfterLast('/'), setOf(target))
+    }
+
+    internal fun scopedReview(snapshot: CodeSnapshot, title: String): CodeReviewTab? {
+        if (disposed) return null
+        return tabs.all.firstOrNull { tab ->
+            !tab.state.refreshing &&
+                sameScopeFiles(tab.state.snapshot.scope, snapshot.scope) &&
+                tab.state.snapshot.files == snapshot.files &&
+                tab.state.snapshot.skipped == snapshot.skipped
+        } ?: addFrozenReview(snapshot, title, paths = null)
+    }
+
+    private fun sameScopeFiles(a: CodeScope, b: CodeScope): Boolean =
+        a.path == b.path &&
+            a.absolutePath == b.absolutePath &&
+            a.entry == b.entry &&
+            a.excludes == b.excludes &&
+            a.filePaths == b.filePaths
+
+    private fun addFrozenReview(snapshot: CodeSnapshot, title: String, paths: Set<String>?): CodeReviewTab =
+        tabs.addFrozen(title, create = { focus, toChat ->
             CodeReviewTab(
                 project,
-                setOf(target),
+                paths,
                 { emptyList() },
                 { path, line -> openFile(path, line, snapshot) },
                 complete = complete,
@@ -850,7 +871,6 @@ internal class CodeReviewPanel(
                 cache = reviewCache,
             )
         }) { tab -> tab.initializeSnapshot(snapshot.reviewCacheContext) { tab.update(snapshot) } }
-    }
 
     internal fun findFileSummary(
         path: String,

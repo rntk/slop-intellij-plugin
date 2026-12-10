@@ -46,6 +46,7 @@ import dev.insight.review.ReviewSymbols
 import dev.insight.review.ReviewTopicGenerator
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ReviewedMarkStore
+import dev.insight.review.SummaryKind
 import dev.insight.review.SymbolFile
 import dev.insight.review.TOPIC_SUMMARIES_MISSING
 import dev.insight.review.TreeBriefer
@@ -61,6 +62,7 @@ import dev.insight.review.seedTopicSummaries
 import dev.insight.review.summariesFocus
 import dev.insight.review.summariesReply
 import dev.insight.review.topicsReply
+import dev.insight.review.ui.AtomsFileGeneration
 import dev.insight.review.ui.AtomsMode
 import dev.insight.review.ui.CanvasState
 import dev.insight.review.ui.ChartSearchActions
@@ -654,6 +656,25 @@ internal class CodeReviewTab(
             override fun traceFiles(files: List<CodeFile>): List<TraceFile> = files.map { TraceFile(it.path, source = it.text) }
 
             override fun openFile(path: String) = openFile(path, null)
+
+            override fun fileGeneration(): AtomsFileGeneration? {
+                if (state.snapshot.scope.filePaths == null) return null
+                val missing = state.snapshot.files.filter { file ->
+                    state.summaries.tree.scopeNode(file.path, SummaryKind.FILE)?.let { state.summaries.text(it.id) == null } == true
+                }
+                return AtomsFileGeneration(
+                    topics =
+                        if (state.topics.complete) null else AtomsFileGeneration.Action(canSummarize) {
+                            if (canSummarize && !state.topics.complete) session.send("/topics")
+                        },
+                    summaries =
+                        missing.takeIf { it.isNotEmpty() }?.let { files ->
+                            AtomsFileGeneration.Action(files.any { canFillSummary(it.path, SummaryKind.FILE) }) {
+                                files.forEach { fillSummary(it.path, SummaryKind.FILE) }
+                            }
+                        },
+                )
+            }
         }
 
     /** Shows the Deep topics page on the canvas and focuses it. */

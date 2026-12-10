@@ -7,6 +7,13 @@ import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopics
 import dev.insight.review.atoms.AtomSummaries
 
+internal data class AtomsFileGeneration(
+    val topics: Action?,
+    val summaries: Action?,
+) {
+    class Action(val enabled: Boolean, val run: () -> Unit)
+}
+
 /** What the Atoms page shows: the review's files, their atom summaries so far, and the outline that groups them. */
 internal data class AtomsContent(
     val files: List<ReviewSource>,
@@ -29,6 +36,7 @@ internal data class AtomsContent(
     val reviewSummaries: ReviewSummaries? = null,
     /** Topic or grouping summaries matching [grouping], reused in topic/group preview tabs. */
     val topicSummaries: ReviewSummaries? = null,
+    val fileGeneration: AtomsFileGeneration? = null,
 ) {
     val complete: Boolean get() = summaries?.complete == true && allFilesCovered
 

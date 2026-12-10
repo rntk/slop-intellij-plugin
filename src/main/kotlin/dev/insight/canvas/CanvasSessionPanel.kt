@@ -16,6 +16,7 @@ import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.editor.ex.EditorEx
 import com.intellij.openapi.fileChooser.FileChooser
 import com.intellij.openapi.fileChooser.FileChooserDescriptor
+import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.DumbAwareAction
@@ -35,10 +36,20 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.InsightBundle
 import dev.insight.agent.ProjectFiles
+import dev.insight.agent.SourceSide
 import dev.insight.agent.ToolInputException
 import dev.insight.callgraph.CallGraphService
 import dev.insight.callgraph.SchematicGapWorkflow
-import dev.insight.context.showFileContext
+import dev.insight.context.CodeContext
+import dev.insight.context.ContextData
+import dev.insight.context.ContextKeys
+import dev.insight.context.ContextOrigin
+import dev.insight.context.ContextPick
+import dev.insight.context.ContextScopeKind
+import dev.insight.context.LinkedFile
+import dev.insight.context.capturedSourcePick
+import dev.insight.context.defaultScopeIndex
+import dev.insight.context.prepareContextPicker
 import dev.insight.core.openInEditor
 import dev.insight.core.withCountProgress
 import dev.insight.graph.CallGraphNode
@@ -930,6 +941,84 @@ internal class CanvasSessionPanel(
     private fun sideBySideAction(cardId: String) =
         popupAction("Side by side", "Open the chain from the root file to this card in a new tab") { openSideBySide(cardId) }
 
+    override fun openCardContext(cardId: String, anchor: JComponent) {
+        val card = model.card(cardId)
+        val line = card?.takeIf { !it.wholeFile && !it.isDirectoryRoot }?.let { it.firstLine + 1 }
+        showCanvasContext(cardId, anchor, RelativePoint.getCenterOf(anchor), line = line)
+    }
+
+    private fun showCanvasContext(
+        cardId: String,
+        owner: JComponent,
+        at: RelativePoint,
+        file: VirtualFile? = null,
+        line: Int? = null,
+        defaultToWalk: Boolean = false,
+    ) {
+        if (!ready || disposed) return
+        val session = model.session
+        val initialFile =
+            file?.takeIf { it.isValid }
+                ?: controller.source(cardId)?.file?.takeIf { it.isValid }
+                ?: if (cardId == CANVAS_ROOT) controller.rootFile.takeIf { it.isValid } else null
+        prepareContextPicker(project, owner, at) {
+            val resolvedFile =
+                initialFile
+                    ?: session.card(cardId)?.filePath?.takeIf { it.isNotBlank() }?.let { controller.findFile(it) }?.takeIf { it.isValid }
+            val basePick =
+                when {
+                    resolvedFile != null && !resolvedFile.isDirectory -> {
+                        val document = FileDocumentManager.getInstance().getDocument(resolvedFile)
+                        document?.let {
+                            capturedSourcePick(
+                                project,
+                                ContextOrigin.OTHER,
+                                relativePath(project, resolvedFile.path),
+                                resolvedFile.path,
+                                it.text,
+                                line?.coerceIn(1, it.lineCount),
+                            )
+                        }
+                    }
+                    resolvedFile != null && resolvedFile.isDirectory -> {
+                        val dirPath = relativePath(project, resolvedFile.path)
+                        val dirScope =
+                            CodeContext(
+                                ContextScopeKind.DIRECTORY,
+                                "Directory ${dirPath.ifEmpty { "." }}",
+                                dirPath,
+                                resolvedFile.path,
+                                null,
+                                SourceSide.CURRENT,
+                                "",
+                            )
+                        ContextPick(ContextOrigin.OTHER, listOf(dirScope), ContextData().put(ContextKeys.VIRTUAL_FILE, resolvedFile))
+                    }
+                    else -> null
+                }
+            val existingFilePath = basePick?.candidates?.firstOrNull { it.kind == ContextScopeKind.FILE }?.path
+            val sessionScopes = canvasSessionScopes(session, cardId, existingFilePath)
+            val candidates = basePick?.candidates.orEmpty() + sessionScopes
+            if (candidates.isEmpty()) return@prepareContextPicker null
+            val data = basePick?.data ?: ContextData()
+            val linkedPaths = sessionScopes.flatMap { it.files }.distinct()
+            if (linkedPaths.isNotEmpty()) {
+                data.put(
+                    ContextKeys.LINKED_FILES,
+                    linkedPaths.map { path -> LinkedFile(path, controller.findFile(path)?.path) },
+                )
+            }
+            val defaultIndex =
+                if (defaultToWalk) {
+                    candidates.indexOfFirst { it.kind == ContextScopeKind.CHANGE }.takeIf { it >= 0 }
+                        ?: defaultScopeIndex(candidates)
+                } else {
+                    defaultScopeIndex(candidates)
+                }
+            ContextPick(ContextOrigin.OTHER, candidates, data, defaultIndex)
+        }
+    }
+
     override fun expandToFile(cardId: String) {
         scope.launch(Dispatchers.EDT) {
             showStatus("Opening full file…")
@@ -997,7 +1086,20 @@ internal class CanvasSessionPanel(
         val linkTargets = link?.targets?.filter(controller::canFindUsages).orEmpty()
         val group =
             DefaultActionGroup().apply {
-                pane.source.file?.let { file -> add(popupAction("Context…") { showFileContext(project, file, line + 1, pane) }) }
+                val cardId = pane.owner
+                if (pane.source.file != null || canvasSessionScopes(model.session, cardId).isNotEmpty()) {
+                    add(
+                        popupAction(InsightBundle.message("canvas.context.open")) {
+                            showCanvasContext(
+                                cardId,
+                                pane,
+                                RelativePoint(event),
+                                file = pane.source.file,
+                                line = line + 1,
+                            )
+                        },
+                    )
+                }
                 if (pane.source.file == null && model.card(pane.owner)?.isDirectoryRoot != true) {
                     add(
                         popupAction("Go to source") {
@@ -1534,6 +1636,21 @@ internal class CanvasSessionPanel(
                     if (index == steps.lastIndex) font = font.deriveFont(Font.BOLD)
                 },
             )
+        }
+        steps.lastOrNull()?.let { (id, _) ->
+            val hasFile =
+                controller.source(id)?.file?.isValid == true ||
+                    (id == CANVAS_ROOT && controller.rootFile.isValid) ||
+                    model.card(id)?.filePath?.isNotBlank() == true
+            if (hasFile || canvasSessionScopes(model.session, id).isNotEmpty()) {
+                breadcrumbs.add(
+                    JButton(InsightBundle.message("canvas.context.open")).apply {
+                        name = "canvas-open-context"
+                        keyboardReachable()
+                        addActionListener { showCanvasContext(id, this, RelativePoint.getSouthWestOf(this), defaultToWalk = true) }
+                    },
+                )
+            }
         }
         trailBar.isVisible = ready
         breadcrumbs.revalidate()

@@ -70,6 +70,10 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
                     "explore.flowChart",
                     "explore.sideBySide",
                     "explore.summaryTree",
+                    "explore.deepTopics",
+                    "explore.codeHeatmap",
+                    "explore.atoms",
+                    "explore.errorHandling",
                     "explore.summarizeFile",
                     "explore.summarizeFileDiff",
                     "explore.summarizeDirectory",
@@ -276,5 +280,78 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
                 .toSet()
         assertTrue("explore.canvas" in editorIds)
         assertFalse("explore.canvasRelated" in editorIds)
+    }
+
+    fun testScopedViewsAreOfferedForFileDirectoryAndNonPatchChangeScopes() {
+        val fileReq = request(pick(), ContextScopeKind.FILE)
+        val fileIds = ContextActionRegistry.getInstance().actions(fileReq).map { it.id }.toSet()
+        assertTrue("explore.deepTopics" in fileIds)
+        assertTrue("explore.atoms" in fileIds)
+        assertTrue("explore.errorHandling" in fileIds)
+
+        val dir = directoryScope("src", listOf(CodeFile("src/A.java", "/repo/src/A.java", "text")))
+        val dirIds =
+            ContextActionRegistry
+                .getInstance()
+                .actions(ContextRequest(project, dir, listOf(dir), ContextOrigin.OTHER, ContextData(), null))
+                .map { it.id }
+                .toSet()
+        assertTrue("explore.deepTopics" in dirIds)
+        assertTrue("explore.atoms" in dirIds)
+        assertTrue("explore.errorHandling" in dirIds)
+
+        val nonPatchChange =
+            CodeContext(
+                ContextScopeKind.CHANGE,
+                "Canvas walk: A",
+                null,
+                null,
+                null,
+                SourceSide.CURRENT,
+                "src/A.java\nsrc/B.java",
+                isPatch = false,
+                files = listOf("src/A.java", "src/B.java"),
+            )
+        val changeIds =
+            ContextActionRegistry
+                .getInstance()
+                .actions(ContextRequest(project, nonPatchChange, listOf(nonPatchChange), ContextOrigin.OTHER, ContextData(), null))
+                .map { it.id }
+                .toSet()
+        assertTrue("explore.deepTopics" in changeIds)
+        assertTrue("explore.atoms" in changeIds)
+        assertTrue("explore.errorHandling" in changeIds)
+        assertFalse("explore.codeHeatmap" in changeIds)
+
+        val patchChange = nonPatchChange.copy(isPatch = true)
+        val patchIds =
+            ContextActionRegistry
+                .getInstance()
+                .actions(ContextRequest(project, patchChange, listOf(patchChange), ContextOrigin.OTHER, ContextData(), null))
+                .map { it.id }
+                .toSet()
+        assertFalse("explore.deepTopics" in patchIds)
+        assertFalse("explore.atoms" in patchIds)
+        assertFalse("explore.errorHandling" in patchIds)
+
+        val lineIds = ContextActionRegistry.getInstance().actions(request(pick(), ContextScopeKind.LINE)).map { it.id }.toSet()
+        assertFalse("explore.deepTopics" in lineIds)
+        assertFalse("explore.atoms" in lineIds)
+        assertFalse("explore.errorHandling" in lineIds)
+
+        val coveredData =
+            ContextData().put(
+                ContextKeys.REVIEW_DESTINATIONS,
+                mapOf(ReviewDestination.ATOMS to ScopedReviewDestination({ ctx -> "src/A.java" in ctx.files }) {}),
+            )
+        val coveredIds =
+            ContextActionRegistry
+                .getInstance()
+                .actions(ContextRequest(project, dir, listOf(dir), ContextOrigin.OTHER, coveredData, null))
+                .map { it.id }
+                .toSet()
+        assertTrue("review.atoms.scope" in coveredIds)
+        assertFalse("explore.atoms" in coveredIds)
+        assertTrue("explore.errorHandling" in coveredIds)
     }
 }

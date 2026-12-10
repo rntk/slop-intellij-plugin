@@ -97,12 +97,27 @@ internal fun canOpenSideBySide(f: ContextFacts) = f.onDisk && f.context.lines !=
 
 internal fun canShowInSummaryTree(f: ContextFacts) = f.onDisk && f.kind == ContextScopeKind.FILE
 
-internal fun canOpenDeepTopics(f: ContextFacts) =
+internal fun canOpenCodeTarget(f: ContextFacts) =
     when (f.kind) {
         ContextScopeKind.DIRECTORY -> f.hasFile
         ContextScopeKind.FILE -> f.onDisk
         ContextScopeKind.SYMBOL -> f.onDisk && f.context.lines != null
         else -> false
+    }
+
+internal fun canOpenScopedCodeView(f: ContextFacts) =
+    when (f.kind) {
+        ContextScopeKind.DIRECTORY -> f.hasFile
+        ContextScopeKind.FILE -> f.onDisk
+        ContextScopeKind.CHANGE -> !f.context.isPatch && f.context.side != SourceSide.BEFORE && f.context.files.isNotEmpty()
+        else -> false
+    }
+
+internal fun canOpenDeepTopics(f: ContextFacts) =
+    if (f.kind == ContextScopeKind.SYMBOL) {
+        f.onDisk && f.context.lines != null
+    } else {
+        canOpenScopedCodeView(f)
     }
 
 /** The most lines of a range the IDE diff is asked to highlight. */

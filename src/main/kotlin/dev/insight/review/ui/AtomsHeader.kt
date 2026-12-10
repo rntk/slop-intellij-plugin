@@ -30,6 +30,23 @@ internal class AtomsHeader(
     private val status: JLabel
     private val button: PillButton
     private val chatToggle: PillButton?
+    private var fileGeneration = content.fileGeneration
+    private val generateTopics =
+        fileGenerationButton("atoms-generate-topics", "atoms.header.generate.topics") { fileGeneration?.topics }
+    private val generateSummaries =
+        fileGenerationButton("atoms-generate-file-summaries", "atoms.header.generate.file.summaries") { fileGeneration?.summaries }
+
+    private fun fileGenerationButton(
+        name: String,
+        key: String,
+        action: () -> AtomsFileGeneration.Action?,
+    ): PillButton =
+        PillButton(InsightBundle.message(key), name, InsightBundle.message("$key.tooltip")).apply {
+            font = JBFont.small()
+            isVisible = action() != null
+            isEnabled = action()?.enabled == true
+            addActionListener { action()?.takeIf { it.enabled }?.run?.invoke() }
+        }
 
     init {
         val smallFont = JBFont.small()
@@ -114,7 +131,7 @@ internal class AtomsHeader(
                         listOf(document.controls()),
                         choices + listOfNotNull(whole, filter),
                         listOfNotNull(chatToggle),
-                        listOf(button, close),
+                        listOf(generateTopics, generateSummaries, button, close),
                     ),
                     BorderLayout.WEST,
                 )
@@ -138,6 +155,11 @@ internal class AtomsHeader(
     }
 
     fun updateStatus(content: AtomsContent) {
+        fileGeneration = content.fileGeneration
+        generateTopics.isVisible = fileGeneration?.topics != null
+        generateTopics.isEnabled = fileGeneration?.topics?.enabled == true
+        generateSummaries.isVisible = fileGeneration?.summaries != null
+        generateSummaries.isEnabled = fileGeneration?.summaries?.enabled == true
         status.text = statusText(content)
         button.apply {
             text = buttonText(content)
