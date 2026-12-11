@@ -2,7 +2,7 @@
 
 Summaries provide a hierarchical guide to a review scope, from an overall view down to files and sections. Claims link to supporting summaries or source and diff evidence so readers can trace them back to their context.
 
-Code Review and Diff Review share summaries across views, including [Hierarchy](hierarchy.md) and [Document](document.md). Readers can generate missing summaries, regenerate entries, and track reviewed status.
+Code Review and Diff Review share summaries across views, including [Hierarchy](hierarchy.md), [Document](document.md), and the [Summaries tab views](summaries-views.md). Readers can generate missing summaries, regenerate entries, and track reviewed status.
 
 Entry points for further exploration:
 

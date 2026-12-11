@@ -4,6 +4,8 @@ Manage Stored Data opens the Insight Storage & Data settings page, where users c
 
 The storage manager gathers data from feature contributors and carries out the requested operations. Each contributor connects its feature's stored data to the management flow.
 
+Model and provider options live on the [Settings](settings.md) page.
+
 Entry points for further exploration:
 
 - [StorageConfigurable.kt](../src/main/kotlin/dev/insight/storage/ui/StorageConfigurable.kt) — action and settings page
