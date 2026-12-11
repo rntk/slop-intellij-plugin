@@ -80,7 +80,6 @@
         <fileEditorProvider implementation="dev.insight.callgraph.SourceCallChainEditorProvider"/>
         <fileEditorProvider implementation="dev.insight.ui.SourceChainEditorProvider"/>
         <fileEditorProvider implementation="dev.insight.canvas.CanvasSessionEditorProvider"/>
-        <fileEditorProvider implementation="dev.insight.diff.DiffFlowChartEditorProvider"/>
         <diff.DiffExtension implementation="dev.insight.diff.ReviewDiffHighlighter"/>
         <projectService serviceInterface="dev.insight.links.SymbolIdFilter"
                         serviceImplementation="dev.insight.links.ProjectSymbolIdFilter"

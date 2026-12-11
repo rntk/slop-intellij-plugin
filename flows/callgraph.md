@@ -2,7 +2,7 @@
 
 The call graph shows how functions and other code elements call one another. It helps trace a symbol’s callers, callees, and nearby dependencies in the project.
 
-Readers can also open a symbol's source side by side with its callers and callees, or read it as a [flow chart](flow-chart.md).
+Readers can also open a symbol's source side by side with its callers and callees.
 
 Call relationships are based on code analysis and may not describe every runtime path.
 

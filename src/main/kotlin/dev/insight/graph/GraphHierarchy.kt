@@ -389,7 +389,7 @@ class DetailGraph(
     }
 }
 
-/** Shared name matching for graph symbols and the steps currently visible on a flow chart. */
+/** Shared name matching for graph symbols. */
 internal fun fuzzyNameSearch(
     query: String,
     ids: Iterable<Int>,

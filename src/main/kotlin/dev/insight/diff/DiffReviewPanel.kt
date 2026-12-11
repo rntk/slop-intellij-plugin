@@ -190,7 +190,7 @@ internal class DiffReviewPanel(
     private var staleFlushQueued = false
     private var repositoriesJob: Job? = null
 
-    /** Preparing a canvas or flowchart of the selected file; one at a time, as both resolve every changed file. */
+    /** Preparing a canvas of the selected file; one at a time, as it resolves every changed file. */
     private var openJob: Job? = null
     private var request = ReviewDiffRequest()
     private val tree = Tree(DefaultMutableTreeNode("Changes"))
@@ -433,24 +433,6 @@ internal class DiffReviewPanel(
                                 ContextPick(ContextOrigin.OTHER, listOf(directoryScope(path, folderFiles)), data)
                             }
                         }
-                    }
-                },
-                object : DumbAwareAction(
-                    InsightBundle.message("action.inline.open.flowchart"),
-                    InsightBundle.message("action.inline.open.flowchart.description"),
-                    null,
-                ) {
-                    override fun getActionUpdateThread() = ActionUpdateThread.EDT
-
-                    override fun update(e: AnActionEvent) {
-                        e.presentation.isEnabled = !state.refreshing &&
-                            openJob?.isActive != true &&
-                            tree.selectionCount == 1 &&
-                            selectedFile() != null
-                    }
-
-                    override fun actionPerformed(e: AnActionEvent) {
-                        openSelectionOnFlowchart()
                     }
                 },
                 tabs.toChatAction(
@@ -788,41 +770,6 @@ internal class DiffReviewPanel(
                 } catch (e: CancellationException) {
                     ensureActive()
                     status.text = "Opening canvas cancelled. Retry from the file menu."
-                    throw e
-                }
-            }
-    }
-
-    private fun openSelectionOnFlowchart() {
-        if (state.refreshing || openJob?.isActive == true || tree.selectionCount != 1) return
-        val selected = selectedFile() ?: return
-        val snapshot = state.snapshot
-        openJob =
-            scope.launch {
-                status.text = "Charting related changes for ${selected.path}…"
-                try {
-                    runCatchingReported(LOG, "Could not open diff on flowchart") {
-                        val prepared =
-                            withBackgroundProgress(project, "Charting related changes: ${selected.path}") {
-                                withContext(Dispatchers.Default) { prepareDiffFlowChart(project, snapshot, selected.path) }
-                            }
-                        check(!state.refreshing && state.snapshot == snapshot) { "The diff changed. Retry after refreshing." }
-                        prepared.openInEditor(project)
-                        val chart = prepared.chart
-                        status.text = "Charted ${chart.changed.size} changed functions in ${prepared.stamps.size} related files" +
-                            if (prepared.unavailable.isEmpty()) {
-                                ""
-                            } else {
-                                " · ${prepared.unavailable.size} files could not be analyzed (missing, unsupported, or different from the reviewed source)"
-                            }
-                        status.toolTipText = prepared.unavailable.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: status.text
-                    }.onFailure {
-                        status.text = "Could not open flowchart: ${describeFailure(it)}"
-                        status.toolTipText = status.text
-                    }
-                } catch (e: CancellationException) {
-                    ensureActive()
-                    status.text = "Opening flowchart cancelled. Retry from the file menu."
                     throw e
                 }
             }
