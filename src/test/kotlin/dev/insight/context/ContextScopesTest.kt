@@ -136,6 +136,27 @@ class ContextScopesTest {
     }
 
     @Test
+    fun emptyBeforeSideOmitsFileScopeWhenAfterIsPopulated() {
+        val emptyBeforeFile = file(patch = "@@ -0,0 +1,2 @@\n+first\n+second\n").copy(before = "", after = "first\nsecond\n")
+        val scopes = diffScopes(emptyBeforeFile, 1, SourceSide.BEFORE, emptyList(), null)
+        assertTrue(scopes.none { it.kind == ContextScopeKind.FILE })
+        val lineScope = scopes.first()
+        assertEquals(ContextScopeKind.LINE, lineScope.kind)
+        assertEquals(SourceSide.BEFORE, lineScope.side)
+        assertEquals("", lineScope.text)
+    }
+
+    @Test
+    fun unavailableBeforeSideKeepsPatchRowLineAndOmitsFileScope() {
+        val scopes = diffScopes(file().copy(before = null), 3, SourceSide.BEFORE, emptyList(), null)
+        val lineScope = scopes.first()
+        assertEquals(ContextScopeKind.LINE, lineScope.kind)
+        assertEquals(SourceSide.BEFORE, lineScope.side)
+        assertEquals("line 3", lineScope.text)
+        assertTrue(scopes.none { it.kind == ContextScopeKind.FILE })
+    }
+
+    @Test
     fun sourceScopesStartWithTheSelection() {
         val scopes = sourceScopes("src/A.kt", "/p/src/A.kt", before, 5, 5..6, listOf(method), 4..6)
         assertEquals(

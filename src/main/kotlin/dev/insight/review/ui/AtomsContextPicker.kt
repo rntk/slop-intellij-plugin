@@ -11,7 +11,6 @@ import dev.insight.context.ContextOrigin
 import dev.insight.context.ContextPick
 import dev.insight.context.ContextScopeKind
 import dev.insight.context.ContextSummaryActions
-import dev.insight.context.LinkedFile
 import dev.insight.context.ReviewDestination
 import dev.insight.context.capContext
 import dev.insight.context.capturedSourcePick
@@ -51,7 +50,7 @@ internal fun atomTopicContextPick(
     val destinations = host.reviewDestinations()
     if (destinations.isNotEmpty()) data.put(ContextKeys.REVIEW_DESTINATIONS, destinations)
     host.summaryActions?.let { data.put(ContextKeys.SUMMARY_GENERATION, it) }
-    data.put(ContextKeys.LINKED_FILES, files.map { LinkedFile(it.path, it.absolutePath) })
+    putReviewSources(data, files)
     putReviewWallOpeners(data, files, host.openOnWall)
     val single = files.singleOrNull()
     if (host.openOnCanvas != null && single != null) {

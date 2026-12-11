@@ -84,17 +84,18 @@ internal fun capContext(
     return text.substring(0, cut) + "… (truncated: ${omitted.count { it == '\n' } + if (omitted.endsWith('\n')) 0 else 1} more lines)\n"
 }
 
-private fun sourceLines(text: String): List<String> = text.replace("\r\n", "\n").removeSuffix("\n").split('\n')
-
-/** Lines [range] (1-based, inclusive) of [text], clamped to it. */
-private fun slice(
+/** Line slices of one source text; the text is split on first use and shared by every slice. */
+private class SourceSlicer(
     text: String,
-    range: IntRange,
-): String {
-    val lines = sourceLines(text)
-    val from = (range.first - 1).coerceIn(0, lines.size)
-    val to = range.last.coerceIn(from, lines.size)
-    return lines.subList(from, to).joinToString("\n")
+) {
+    private val lines by lazy(LazyThreadSafetyMode.NONE) { text.replace("\r\n", "\n").removeSuffix("\n").split('\n') }
+
+    /** Lines [range] (1-based, inclusive), clamped to the text. */
+    fun slice(range: IntRange): String {
+        val from = (range.first - 1).coerceIn(0, lines.size)
+        val to = range.last.coerceIn(from, lines.size)
+        return lines.subList(from, to).joinToString("\n")
+    }
 }
 
 private fun rangeLabel(range: IntRange) = if (range.first == range.last) "${range.first}" else "${range.first}-${range.last}"
@@ -111,7 +112,7 @@ internal fun sourceSymbolScope(
 ): CodeContext {
     val source =
         offsets?.takeIf { !it.isEmpty() && it.first >= 0 && it.last < text.length }?.let { text.substring(it) }
-            ?: slice(text, span.lines)
+            ?: SourceSlicer(text).slice(span.lines)
     return CodeContext(
         ContextScopeKind.SYMBOL,
         symbolLabel(span.symbol),
@@ -138,6 +139,7 @@ fun diffScopes(
     selection: IntRange? = null,
 ): List<CodeContext> {
     val sideText = (if (side == SourceSide.BEFORE) file.before else file.after).orEmpty()
+    val slicer = SourceSlicer(sideText)
 
     fun context(
         kind: ContextScopeKind,
@@ -149,14 +151,14 @@ fun diffScopes(
     ) = CodeContext(kind, label, file.path, file.absolutePath, lines, side, capContext(text), patch, symbol)
     return buildList {
         if (selection != null && sideText.isNotEmpty()) {
-            add(context(ContextScopeKind.SELECTION, "Selection ${rangeLabel(selection)}", selection, slice(sideText, selection)))
+            add(context(ContextScopeKind.SELECTION, "Selection ${rangeLabel(selection)}", selection, slicer.slice(selection)))
         }
         val hunk = line?.let { hunkAt(file.patch, it, side) }
         if (line != null) {
             // A side without loaded text still shows the line through its patch row.
             val text =
                 if (sideText.isNotEmpty()) {
-                    slice(sideText, line..line)
+                    slicer.slice(line..line)
                 } else {
                     hunk?.let { patchRow(it, line, side) }.orEmpty()
                 }
@@ -164,7 +166,7 @@ fun diffScopes(
         }
         for (span in symbols) {
             add(
-                context(ContextScopeKind.SYMBOL, symbolLabel(span.symbol), span.lines, slice(sideText, span.lines), symbol = span.symbol),
+                context(ContextScopeKind.SYMBOL, symbolLabel(span.symbol), span.lines, slicer.slice(span.lines), symbol = span.symbol),
             )
         }
         if (hunk !=
@@ -181,8 +183,7 @@ fun diffScopes(
             )
         }
         add(context(ContextScopeKind.FILE_DIFF, "Diff of ${file.path.substringAfterLast('/')}", null, file.patch, patch = true))
-        val whole = sideText.ifEmpty { file.fullFileText.orEmpty() }
-        if (whole.isNotEmpty()) add(context(ContextScopeKind.FILE, "File ${file.path.substringAfterLast('/')}", null, whole))
+        if (sideText.isNotEmpty()) add(context(ContextScopeKind.FILE, "File ${file.path.substringAfterLast('/')}", null, sideText))
         if (allFiles != null && allFiles.size > 1) add(changeScope(allFiles, side))
     }
 }
@@ -298,20 +299,21 @@ fun sourceScopes(
         payload: String,
         symbol: ContextSymbol? = null,
     ) = CodeContext(kind, label, path, absolutePath, lines, SourceSide.CURRENT, capContext(payload), symbol = symbol)
+    val slicer = SourceSlicer(text)
     return buildList {
         if (selection !=
             null
         ) {
-            add(context(ContextScopeKind.SELECTION, "Selection ${rangeLabel(selection)}", selection, slice(text, selection)))
+            add(context(ContextScopeKind.SELECTION, "Selection ${rangeLabel(selection)}", selection, slicer.slice(selection)))
         }
-        add(context(ContextScopeKind.LINE, "Line $line", line..line, slice(text, line..line)))
+        add(context(ContextScopeKind.LINE, "Line $line", line..line, slicer.slice(line..line)))
         for (span in symbols) {
             add(
-                context(ContextScopeKind.SYMBOL, symbolLabel(span.symbol), span.lines, slice(text, span.lines), span.symbol),
+                context(ContextScopeKind.SYMBOL, symbolLabel(span.symbol), span.lines, slicer.slice(span.lines), span.symbol),
             )
         }
-        if (vcsHunk != null) add(context(ContextScopeKind.HUNK, "Changed lines ${rangeLabel(vcsHunk)}", vcsHunk, slice(text, vcsHunk)))
-        add(context(ContextScopeKind.FILE, "File ${path.substringAfterLast('/')}", null, text))
+        if (vcsHunk != null) add(context(ContextScopeKind.HUNK, "Changed lines ${rangeLabel(vcsHunk)}", vcsHunk, slicer.slice(vcsHunk)))
+        add(sourceFileScope(path, absolutePath, text))
     }
 }
 
@@ -319,3 +321,19 @@ fun sourceScopes(
 fun defaultScopeIndex(candidates: List<CodeContext>): Int =
     listOf(ContextScopeKind.SELECTION, ContextScopeKind.SYMBOL, ContextScopeKind.HUNK, ContextScopeKind.LINE)
         .firstNotNullOfOrNull { kind -> candidates.indexOfFirst { it.kind == kind }.takeIf { it >= 0 } } ?: 0
+
+/** The whole source [text] as one scope. */
+internal fun sourceFileScope(
+    path: String,
+    absolutePath: String?,
+    text: String,
+): CodeContext =
+    CodeContext(
+        ContextScopeKind.FILE,
+        "File ${path.substringAfterLast('/')}",
+        path,
+        absolutePath,
+        null,
+        SourceSide.CURRENT,
+        capContext(text),
+    )

@@ -18,7 +18,7 @@ import com.intellij.psi.PsiFile
 import com.intellij.ui.awt.RelativePoint
 import dev.insight.agent.SourceSide
 import dev.insight.core.ProjectPaths
-import dev.insight.core.resolveDiffCaret
+import dev.insight.core.captureDiffSelection
 import dev.insight.diff.REVIEW_CONTEXT_FILES
 import dev.insight.diff.REVIEW_CONTEXT_SESSION
 import dev.insight.diff.REVIEW_DIFF_SESSION
@@ -145,21 +145,6 @@ internal fun captureReviewDiffPick(
         requestSession.addPickerActions(data, file, line)
     }
     val files = requestSession?.files ?: data[REVIEW_CONTEXT_FILES]
-    val selected = editor.caretModel.currentCaret
-    val selection =
-        if (caret.side != null && selected.hasSelection()) {
-            val document = editor.document
-            val start = document.getLineNumber(selected.selectionStart)
-            val end = document.getLineNumber(selected.selectionEnd - 1)
-            val first = resolveDiffCaret(viewer, request, editor, start)
-            val last = resolveDiffCaret(viewer, request, editor, end)
-            if (first.side == caret.side && last.side == caret.side && first.line >= 0 && last.line - first.line == end - start) {
-                (first.line + 1)..(last.line + 1)
-            } else {
-                null
-            }
-        } else {
-            null
-        }
+    val selection = caret.side?.let { captureDiffSelection(viewer, request, editor, it) }
     return { reviewDiffPick(project, ContextOrigin.IDE_DIFF, file, line, side, files, data, selection) }
 }

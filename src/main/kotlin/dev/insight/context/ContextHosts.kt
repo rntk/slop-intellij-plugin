@@ -111,7 +111,7 @@ internal fun reviewDiffPick(
 }
 
 /**
- * The picker's scopes for a project file's captured [text] at 1-based [line] (null for the whole file only), as from the Code wall.
+ * The picker's scopes for captured [text] at 1-based [line] (null for the whole file only), with optional 1-based [selection] lines.
  */
 internal fun capturedSourcePick(
     project: Project,
@@ -121,15 +121,14 @@ internal fun capturedSourcePick(
     text: String,
     line: Int?,
     data: ContextData = ContextData(),
+    selection: IntRange? = null,
 ): ContextPick {
     data.put(SUMMARY_SOURCE_TEXT, text)
     val scopes =
-        if (line ==
-            null
-        ) {
-            sourceScopes(path, absolutePath, text, 1, null, emptyList(), null).filter { it.kind == ContextScopeKind.FILE }
+        if (line == null) {
+            listOf(sourceFileScope(path, absolutePath, text))
         } else {
-            sourceScopes(path, absolutePath, text, line, null, symbolsForCapturedText(project, path, absolutePath, text, line), null)
+            sourceScopes(path, absolutePath, text, line, selection, symbolsForCapturedText(project, path, absolutePath, text, line), null)
         }
     findSourceFile(project, path, absolutePath)?.let { data.put(ContextKeys.VIRTUAL_FILE, it) }
     return ContextPick(origin, scopes, data)

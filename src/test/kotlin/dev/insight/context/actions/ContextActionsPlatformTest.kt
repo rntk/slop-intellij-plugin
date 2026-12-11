@@ -2,6 +2,7 @@ package dev.insight.context.actions
 
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.ide.CopyPasteManager
+import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.agent.SourceSide
 import dev.insight.codereview.CodeFile
@@ -93,6 +94,34 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
             assertTrue(action.id, action.title.isNotBlank() && !action.title.startsWith("!"))
             assertTrue(action.id, action.group in listOf("Open", "Explore", "Ask", "Edit", "Copy", "Review views"))
         }
+    }
+
+    fun testRegisteredOverrideReplacesTheExtensionEverywhereUntilDisposed() {
+        val registry = ContextActionRegistry.getInstance()
+        val request = request(pick(), ContextScopeKind.LINE)
+        val extension = action("copy.markdown")
+        assertSame(extension, registry.actions(request).single { it.id == "copy.markdown" })
+        val unavailable =
+            object : ContextAction {
+                override val id = "copy.markdown"
+                override val title = "Override"
+                override val group = "Copy"
+
+                override fun isAvailable(request: ContextRequest) = false
+
+                override fun perform(request: ContextRequest) {}
+            }
+        val scope = Disposer.newDisposable()
+        try {
+            registry.register(unavailable, scope)
+            assertSame(unavailable, registry.all().single { it.id == "copy.markdown" })
+            // The unavailable override hides the extension rather than falling back to it.
+            assertTrue(registry.actions(request).none { it.id == "copy.markdown" })
+        } finally {
+            Disposer.dispose(scope)
+        }
+        assertSame(extension, registry.all().single { it.id == "copy.markdown" })
+        assertSame(extension, registry.actions(request).single { it.id == "copy.markdown" })
     }
 
     fun testRegistryOffersTheActionsOfAFunctionSymbol() {

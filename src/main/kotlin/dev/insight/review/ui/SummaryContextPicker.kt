@@ -22,6 +22,7 @@ import dev.insight.context.prepareContextPicker
 import dev.insight.context.reviewDiffPick
 import dev.insight.context.reviewFilesPreview
 import dev.insight.context.sourceSymbolScope
+import dev.insight.diff.REVIEW_CONTEXT_FILES
 import dev.insight.diff.ReviewFile
 import dev.insight.review.OutlineDeclaration
 import dev.insight.review.PatchSource
@@ -77,7 +78,7 @@ internal fun addSummaryContextItem(
         val data = ContextData()
         if (reviewDestinations.isNotEmpty()) data.put(ContextKeys.REVIEW_DESTINATIONS, reviewDestinations)
         summaryActions?.let { data.put(ContextKeys.SUMMARY_GENERATION, it) }
-        if (files.size > 1) data.put(ContextKeys.LINKED_FILES, files.map { LinkedFile(it.path, it.absolutePath) })
+        if (files.size > 1) putReviewSources(data, files)
         putReviewWallOpeners(data, files, openOnWall)
         openOnCanvas?.takeIf { files.size == 1 }?.let { open ->
             data.put(ContextKeys.OPEN_ON_CANVAS) { context -> open(node.copy(lines = context.lines ?: node.lines)) }
@@ -141,13 +142,7 @@ internal fun errorTopicContextPick(
     putReviewWallOpeners(data, files, openOnWall)
 
     if (files.size > 1) {
-        data.put(
-            ContextKeys.LINKED_FILES,
-            files.map { file ->
-                val range = firstSiteByPath[file.path]?.range
-                LinkedFile(file.path, file.absolutePath, range?.let { it.startLine..it.endLine })
-            },
-        )
+        putReviewSources(data, files) { file -> firstSiteByPath[file.path]?.range?.let { it.startLine..it.endLine } }
         val scope =
             CodeContext(
                 ContextScopeKind.CHANGE,
@@ -229,13 +224,7 @@ internal fun deepTopicContextPick(
     putReviewWallOpeners(data, files, openOnWall)
 
     if (files.size > 1) {
-        data.put(
-            ContextKeys.LINKED_FILES,
-            files.map { file ->
-                val range = firstUnitByPath[file.path]?.lines
-                LinkedFile(file.path, file.absolutePath, range)
-            },
-        )
+        putReviewSources(data, files) { file -> firstUnitByPath[file.path]?.lines }
         val scope =
             CodeContext(
                 ContextScopeKind.CHANGE,
@@ -349,7 +338,7 @@ internal fun treeRailCardContextPick(
     val data = ContextData()
     if (reviewDestinations.isNotEmpty()) data.put(ContextKeys.REVIEW_DESTINATIONS, reviewDestinations)
     summaryActions?.let { data.put(ContextKeys.SUMMARY_GENERATION, it) }
-    data.put(ContextKeys.LINKED_FILES, files.map { LinkedFile(it.path, it.absolutePath) })
+    putReviewSources(data, files)
     putReviewWallOpeners(data, files, openOnWall)
     val single = files.singleOrNull()
     if (openOnCanvas != null && single != null) {
@@ -376,6 +365,21 @@ internal fun treeRailCardContextPick(
             listOf(topicScope)
         }
     return ContextPick(ContextOrigin.OTHER, scopes, data)
+}
+
+/**
+ * Carries the review [files] of a pick into [data]: their paths as linked files (with an optional line range from [lines]), and
+ * the captured diffs among them, so actions such as Git see the review's comparison and the old path of a rename. For a single
+ * diff, [singleFilePickerScopes] replaces the captured diffs with that file.
+ */
+internal fun putReviewSources(
+    data: ContextData,
+    files: List<ReviewSource>,
+    lines: (ReviewSource) -> IntRange? = { null },
+) {
+    data.put(ContextKeys.LINKED_FILES, files.map { LinkedFile(it.path, it.absolutePath, lines(it)) })
+    val diffs = files.filterIsInstance<ReviewFile>()
+    if (diffs.isNotEmpty()) data.put(REVIEW_CONTEXT_FILES, diffs)
 }
 
 internal fun putReviewWallOpeners(

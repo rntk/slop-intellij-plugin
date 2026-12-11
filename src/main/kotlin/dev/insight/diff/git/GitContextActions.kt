@@ -17,14 +17,12 @@ import com.intellij.vcsUtil.VcsUtil
 import dev.insight.InsightBundle
 import dev.insight.agent.codeScopeRoots
 import dev.insight.context.ContextAction
-import dev.insight.context.ContextKeys
 import dev.insight.context.ContextRequest
 import dev.insight.context.actions.GitTarget
 import dev.insight.context.actions.canTargetGit
 import dev.insight.context.actions.gitTargetList
 import dev.insight.context.actions.gitTargets
 import dev.insight.context.actions.report
-import dev.insight.diff.REVIEW_CONTEXT_FILES
 import git4idea.commands.Git
 import git4idea.commands.GitCommand
 import git4idea.commands.GitLineHandler
@@ -39,16 +37,11 @@ private const val GIT_GROUP = "Edit"
 /** The first Git with `--pathspec-from-file` for `git commit`. */
 private val PATHSPEC_FILE_GIT = GitVersion(2, 25, 0, 0)
 
-private fun ContextRequest.gitTargets(): List<GitTarget> =
-    gitTargets(
-        context,
-        data[ContextKeys.LINKED_FILES].orEmpty(),
-        data[REVIEW_CONTEXT_FILES] ?: listOfNotNull(data[ContextKeys.REVIEW_FILE]),
-    )
+private fun ContextRequest.gitTargets(): List<GitTarget> = gitTargets(context, data)
 
 /** Cheap: checks only the scope and that the project has a Git repository at all; files are resolved when the action runs. */
 private fun ContextRequest.canUseGit(): Boolean =
-    canTargetGit(context, data[ContextKeys.REVIEW_FILE] ?: data[REVIEW_CONTEXT_FILES]?.firstOrNull()) &&
+    canTargetGit(context, data) &&
         GitRepositoryManager.getInstance(project).repositories.isNotEmpty()
 
 /** Stages every file of the picked scope, such as all files of a topic or group, with `git add -A`. */

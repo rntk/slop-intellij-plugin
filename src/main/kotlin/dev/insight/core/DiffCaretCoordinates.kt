@@ -35,3 +35,21 @@ fun resolveDiffCaret(
     val side = request.contents.indexOfFirst { (it as? DocumentContent)?.document === editor.document }
     return DiffCaretCoordinates(side, if (side >= 0) editorLine else -1, isUnified = false)
 }
+
+/** Captures the current selection as contiguous, 1-based source lines on the caret's [side]. EDT only. */
+internal fun captureDiffSelection(
+    viewer: Any?,
+    request: ContentDiffRequest,
+    editor: Editor,
+    side: Int,
+): IntRange? {
+    val caret = editor.caretModel.currentCaret
+    if (side < 0 || !caret.hasSelection()) return null
+    val document = editor.document
+    val start = document.getLineNumber(caret.selectionStart)
+    val end = document.getLineNumber(caret.selectionEnd - 1)
+    val first = resolveDiffCaret(viewer, request, editor, start)
+    val last = resolveDiffCaret(viewer, request, editor, end)
+    if (first.side != side || last.side != side || first.line < 0 || last.line - first.line != end - start) return null
+    return (first.line + 1)..(last.line + 1)
+}

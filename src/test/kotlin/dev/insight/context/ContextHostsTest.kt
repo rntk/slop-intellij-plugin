@@ -1,9 +1,19 @@
 package dev.insight.context
 
 import com.intellij.diff.DiffContentFactory
+import com.intellij.diff.DiffTool
 import com.intellij.diff.contents.DocumentContent
+import com.intellij.diff.impl.DiffSettingsHolder.DiffSettings
 import com.intellij.diff.requests.SimpleDiffRequest
+import com.intellij.diff.tools.fragmented.UnifiedDiffTool
+import com.intellij.diff.tools.fragmented.UnifiedDiffViewer
+import com.intellij.diff.tools.simple.SimpleDiffTool
+import com.intellij.diff.tools.simple.SimpleDiffViewer
+import com.intellij.diff.tools.util.DiffDataKeys
+import com.intellij.openapi.actionSystem.impl.Utils
 import com.intellij.openapi.editor.EditorFactory
+import com.intellij.openapi.util.Disposer
+import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.TestActionEvent
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.agent.SourceSide
@@ -12,6 +22,7 @@ import dev.insight.context.actions.OpenCanvasSessionContextAction
 import dev.insight.context.actions.OpenDiffCanvasSessionContextAction
 import dev.insight.context.actions.OpenDiffsWallContextAction
 import dev.insight.context.actions.SessionWalkthroughAction
+import dev.insight.core.createEmbeddedDiffPanel
 import dev.insight.diff.ReviewDiffCaret
 import dev.insight.diff.ReviewDiffSession
 import dev.insight.diff.ReviewFile
@@ -163,6 +174,78 @@ class ContextHostsTest : BasePlatformTestCase() {
         assertFalse(ContextSummaryGeneration.canGenerate(request))
         data.put(EDITOR_DIFF_SUMMARY, evidence)
         assertTrue(ContextSummaryGeneration.canGenerate(request))
+    }
+
+    fun testStandaloneSideBySideDiffPreservesLeftSelection() {
+        val pick = standaloneDiffPick(SimpleDiffTool.INSTANCE, "void run()", "int x = 1;")
+        val selection = pick.candidates[pick.defaultIndex]
+        assertEquals(ContextScopeKind.SELECTION, selection.kind)
+        assertEquals(SourceSide.BEFORE, selection.side)
+        assertEquals(2..3, selection.lines)
+        assertEquals("    void run() {\n        int x = 1;", selection.text)
+    }
+
+    fun testStandaloneUnifiedDiffPreservesSameSideSelection() {
+        val pick = standaloneDiffPick(UnifiedDiffTool.INSTANCE, "int x = 2;", "int y = 3;")
+        val selection = pick.candidates[pick.defaultIndex]
+        assertEquals(ContextScopeKind.SELECTION, selection.kind)
+        assertEquals(SourceSide.AFTER, selection.side)
+        assertEquals(3..4, selection.lines)
+        assertEquals("        int x = 2;\n        int y = 3;", selection.text)
+    }
+
+    fun testStandaloneUnifiedDiffKeepsCaretScopesWhenSelectionCrossesSides() {
+        val pick = standaloneDiffPick(UnifiedDiffTool.INSTANCE, "int x = 1;", "int x = 2;")
+        assertEquals(
+            listOf(ContextScopeKind.LINE, ContextScopeKind.SYMBOL, ContextScopeKind.SYMBOL, ContextScopeKind.FILE),
+            pick.candidates.map { it.kind },
+        )
+        assertTrue(pick.candidates.all { it.side == SourceSide.AFTER })
+        assertEquals(3..3, pick.candidates.first().lines)
+        assertEquals("        int x = 2;", pick.candidates.first().text)
+    }
+
+    private fun standaloneDiffPick(
+        tool: DiffTool,
+        firstSelectedLine: String,
+        lastSelectedLine: String,
+    ): ContextPick {
+        val factory = DiffContentFactory.getInstance()
+        val request = SimpleDiffRequest("A.java", factory.create(project, before), factory.create(project, after), "Before", "After")
+        val settings = DiffSettings.getSettings()
+        val originalToolOrder = settings.diffToolsOrder.toList()
+        val panel = createEmbeddedDiffPanel(project, request)
+        try {
+            panel.switchToDiffTool(tool)
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+            val viewer = panel.activeViewer
+            val editor =
+                when (viewer) {
+                    is SimpleDiffViewer -> viewer.editor1
+                    is UnifiedDiffViewer -> {
+                        viewer.rediff(true)
+                        viewer.editor
+                    }
+                    else -> error("Unexpected viewer: $viewer")
+                }
+            val document = editor.document
+            val start = document.text.indexOf(firstSelectedLine)
+            val caret = document.text.indexOf(lastSelectedLine)
+            assertTrue(start >= 0 && caret > start)
+            editor.caretModel.moveToOffset(caret)
+            editor.selectionModel.setSelection(
+                document.getLineStartOffset(document.getLineNumber(start)),
+                document.getLineStartOffset(document.getLineNumber(caret) + 1),
+            )
+            val event = TestActionEvent.createTestEvent(Utils.createAsyncDataContext(editor.contentComponent))
+            assertSame(viewer, event.getData(DiffDataKeys.DIFF_VIEWER))
+            val prepare = captureStandaloneDiffPick(project, event, editor, request) { error("Expected captured diff text") }!!
+            editor.selectionModel.removeSelection()
+            return prepare()
+        } finally {
+            Disposer.dispose(panel)
+            settings.diffToolsOrder = originalToolOrder
+        }
     }
 
     fun testRenamedDiffSummaryAcceptsPreviousPath() {

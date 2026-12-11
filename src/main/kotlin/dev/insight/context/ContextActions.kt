@@ -66,12 +66,18 @@ fun arrangeActions(actions: List<ContextAction>): List<Pair<String, List<Context
             }.thenBy { it.key },
         ).map { (group, members) -> group to members.sortedWith(compareBy<ContextAction> { it.order }.thenBy { it.title }) }
 
-/** Extension and view-local context actions. */
+/**
+ * Extension and programmatic context actions, shared by every view in the application.
+ *
+ * Programmatic registrations are application-wide, not view-local: [actions] merges them with the extensions by id for every
+ * request. An override therefore replaces the extension with the same id in all views, even where the override is unavailable,
+ * until its registration is disposed and the extension returns.
+ */
 @Service(Service.Level.APP)
 class ContextActionRegistry {
     private val local = CopyOnWriteArrayList<ContextAction>()
 
-    /** Adds a view-local [action] until [parentDisposable] is disposed. */
+    /** Adds [action] for all views until [parentDisposable] is disposed; it replaces any extension or earlier registration with its id. */
     fun register(
         action: ContextAction,
         parentDisposable: Disposable,

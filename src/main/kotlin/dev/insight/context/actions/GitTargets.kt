@@ -1,8 +1,11 @@
 package dev.insight.context.actions
 
 import dev.insight.context.CodeContext
+import dev.insight.context.ContextData
+import dev.insight.context.ContextKeys
 import dev.insight.context.ContextScopeKind
 import dev.insight.context.LinkedFile
+import dev.insight.diff.REVIEW_CONTEXT_FILES
 import dev.insight.diff.ReviewFile
 
 /**
@@ -78,3 +81,20 @@ internal fun gitTargetList(
         targets.take(limit).forEach { append("  ").append(it.path).append('\n') }
         if (targets.size > limit) append("  … and ").append(targets.size - limit).append(" more\n")
     }
+
+/** [canTargetGit] for a pick's [data]: the captured diff, or the first of the captured review files, decides the comparison. */
+internal fun canTargetGit(
+    context: CodeContext,
+    data: ContextData,
+): Boolean = canTargetGit(context, data[ContextKeys.REVIEW_FILE] ?: data[REVIEW_CONTEXT_FILES]?.firstOrNull())
+
+/** [gitTargets] for a pick's [data], from its linked files and captured review files. */
+internal fun gitTargets(
+    context: CodeContext,
+    data: ContextData,
+): List<GitTarget> =
+    gitTargets(
+        context,
+        data[ContextKeys.LINKED_FILES].orEmpty(),
+        data[REVIEW_CONTEXT_FILES] ?: listOfNotNull(data[ContextKeys.REVIEW_FILE]),
+    )

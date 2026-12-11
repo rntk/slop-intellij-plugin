@@ -16,6 +16,7 @@ import com.intellij.openapi.vfs.VirtualFile
 import dev.insight.agent.SourceSide
 import dev.insight.callgraph.DiffService
 import dev.insight.canvas.relativePath
+import dev.insight.core.captureDiffSelection
 import dev.insight.core.resolveDiffCaret
 import dev.insight.diff.ReviewFile
 import dev.insight.diff.reviewPatch
@@ -101,6 +102,7 @@ internal fun captureStandaloneDiffPick(
             null
         }
     val side = if (index == 0 || index < 0 && right is EmptyContent) SourceSide.BEFORE else SourceSide.AFTER
+    val selection = if (buildEditorPick == null) captureDiffSelection(viewer, request, editor, index) else null
     val offset = editor.caretModel.offset
     return {
         val beforeText = before.toString()
@@ -126,6 +128,7 @@ internal fun captureStandaloneDiffPick(
                     text,
                     line.takeIf { it >= 0 }?.plus(1),
                     data,
+                    selection,
                 )
             ContextPick(pick.origin, pick.candidates.map { it.copy(side = side) }, pick.data)
         }
