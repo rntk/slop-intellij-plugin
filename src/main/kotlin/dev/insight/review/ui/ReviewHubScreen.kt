@@ -1,11 +1,13 @@
 package dev.insight.review.ui
 
+import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.project.Project
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.components.panels.VerticalLayout
+import com.intellij.ui.tabs.JBTabs
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
@@ -13,18 +15,22 @@ import dev.insight.review.ReviewCanvasFile
 import dev.insight.review.ReviewCanvasOwner
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.openReviewCanvas
+import dev.insight.ui.keyboardReachable
 import java.awt.BorderLayout
-import java.awt.FlowLayout
+import java.awt.Cursor
+import java.awt.Dimension
 import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JLabel
+import javax.swing.JLayeredPane
 import javax.swing.JPanel
 import javax.swing.ScrollPaneConstants
+import javax.swing.SwingUtilities
 
 /**
  * A review panel's hub in the editor area, "Diff Review: Views": the review tabs strip, where each tab shows its scope and
- * the tiles of its views (see [ReviewTab]), with a New tab button above it. The tool window's stripe button and the Open
- * Diff/Code Review actions open this page; the side panel itself holds only the selected tab's chat.
+ * the tiles of its views (see [ReviewTab]), with a "+" button in the tabs row to add a new tab. The tool window's stripe
+ * button and the Open Diff/Code Review actions open this page; the side panel itself holds only the selected tab's chat.
  */
 internal class ReviewHubScreen(
     private val project: Project,
@@ -33,12 +39,55 @@ internal class ReviewHubScreen(
     newTab: () -> Unit,
 ) : Disposable {
     private var disposed = false
-    private val tabsHost = JPanel(BorderLayout())
+    private var tabsView: JBTabs? = null
+    private val tabsHost =
+        object : JLayeredPane() {
+            override fun getPreferredSize(): Dimension =
+                tabsView?.component?.preferredSize ?: super.getPreferredSize()
+
+            override fun getMinimumSize(): Dimension =
+                tabsView?.component?.minimumSize ?: super.getMinimumSize()
+
+            override fun doLayout() {
+                val tabs = tabsView ?: return
+                val comp = tabs.component
+                comp.setBounds(0, 0, width, height)
+                comp.doLayout()
+                val btnSize = newTabButton.preferredSize
+                val lastLabelRect =
+                    tabs.tabs
+                        .mapNotNull { tabs.getTabLabel(it) }
+                        .filter { it.isVisible && it.width > 0 && it.parent != null }
+                        .map { SwingUtilities.convertRectangle(it.parent, it.bounds, comp) }
+                        .maxByOrNull { it.x + it.width }
+                val x =
+                    if (lastLabelRect != null) {
+                        (lastLabelRect.x + lastLabelRect.width + JBUI.scale(4))
+                            .coerceAtMost((width - btnSize.width).coerceAtLeast(0))
+                    } else {
+                        JBUI.scale(4)
+                    }
+                val y =
+                    if (lastLabelRect != null) {
+                        lastLabelRect.y + ((lastLabelRect.height - btnSize.height) / 2).coerceAtLeast(0)
+                    } else {
+                        JBUI.scale(4)
+                    }
+                newTabButton.setBounds(x, y, btnSize.width, btnSize.height)
+            }
+        }
 
     internal val newTabButton =
-        JButton("New tab").apply {
+        JButton(AllIcons.General.Add).apply {
             name = "review-hub-new-tab"
             toolTipText = vocabulary.newTabTooltip
+            accessibleContext.accessibleName = vocabulary.newTabTooltip
+            putClientProperty("JButton.buttonType", "toolBarButton")
+            isContentAreaFilled = false
+            isBorderPainted = false
+            cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+            preferredSize = JBUI.size(24, 24)
+            keyboardReachable()
             addActionListener { newTab() }
         }
 
@@ -50,10 +99,10 @@ internal class ReviewHubScreen(
             wrapStyleWord = true
             isOpaque = false
             border = JBUI.Borders.empty(2, 0)
-            font = JBFont.label()
+            font = JBFont.label().let { it.deriveFont(it.size2D * 1.2f) }
         }
 
-    /** The selected tab's summary of the whole source, beside the New tab button; hidden until there is one. */
+    /** The selected tab's summary of the whole source; hidden until there is one. */
     internal val overview =
         JBScrollPane(overviewText).apply {
             name = "review-hub-summary"
@@ -61,7 +110,7 @@ internal class ReviewHubScreen(
             isOpaque = false
             viewport.isOpaque = false
             horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
-            preferredSize = JBUI.size(100, 72)
+            preferredSize = JBUI.size(100, 86)
             isVisible = false
         }
 
@@ -99,12 +148,7 @@ internal class ReviewHubScreen(
                             foreground = UIUtil.getContextHelpForeground()
                         },
                     )
-                    add(
-                        JPanel(BorderLayout(JBUI.scale(12), 0)).apply {
-                            add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply { add(newTabButton) }, BorderLayout.WEST)
-                            add(overview, BorderLayout.CENTER)
-                        },
-                    )
+                    add(overview)
                 },
                 BorderLayout.NORTH,
             )
@@ -123,10 +167,13 @@ internal class ReviewHubScreen(
         ).apply { renameReview("Views") }
 
     /** Puts the review tabs strip, [tabs], on the page; it has one parent, so the panel hands it over once. */
-    fun showTabs(tabs: JComponent) {
+    fun showTabs(tabs: JBTabs) {
+        tabsView = tabs
         tabsHost.removeAll()
-        tabsHost.add(tabs, BorderLayout.CENTER)
+        tabsHost.add(tabs.component, JLayeredPane.DEFAULT_LAYER as Any)
+        tabsHost.add(newTabButton, JLayeredPane.PALETTE_LAYER as Any)
         tabsHost.revalidate()
+        tabsHost.repaint()
     }
 
     /** Shows the hub; [focus] moves the keyboard focus to it. */

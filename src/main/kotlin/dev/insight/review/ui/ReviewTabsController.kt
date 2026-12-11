@@ -91,7 +91,7 @@ internal class ReviewTabsController<T : ReviewTab<*, *>>(
 
     init {
         Disposer.register(parent, this)
-        hub.showTabs(tabs.component)
+        hub.showTabs(tabs)
         tabs.addListener(
             object : TabsListener {
                 override fun selectionChanged(

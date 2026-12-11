@@ -722,7 +722,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             assertEquals(ReviewDiffMode.LOCAL, first.state.snapshot.comparison.request.mode)
             assertFalse(first.session.busy)
             assertTrue(first.session.messages.none { it.role == ChatRole.USER })
-            withStart(panel).filterIsInstance<JButton>().single { it.text == "New tab" }.doClick()
+            withStart(panel).filterIsInstance<JButton>().single { it.name == "review-hub-new-tab" }.doClick()
             val second = tabs.selectedInfo!!.component as DiffReviewTab
             assertFalse("A new tab waits on the hub until one of its views is chosen", manager.isFileOpen(second.canvasFile))
             second.openCanvas(true)
@@ -1752,7 +1752,26 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             first.update(snapshot)
             first.state.addNote(first.state.revision, listOf("src/a.kt"), "First note")
 
-            withStart(panel).filterIsInstance<JButton>().single { it.text == "New tab" }.doClick()
+            val newTabBtn = withStart(panel).filterIsInstance<JButton>().single { it.name == "review-hub-new-tab" }
+            hub.setSize(900, 700)
+            hub.validate()
+            hub.doLayout()
+            val firstLabel = tabs.getTabLabel(tabs.selectedInfo!!)!!
+            val firstLabelBounds = javax.swing.SwingUtilities.convertRectangle(firstLabel.parent, firstLabel.bounds, hub)
+            val newTabBounds = javax.swing.SwingUtilities.convertRectangle(newTabBtn.parent, newTabBtn.bounds, hub)
+            assertTrue(
+                "New tab + button should be in PALETTE_LAYER",
+                javax.swing.JLayeredPane.getLayer(newTabBtn) > javax.swing.JLayeredPane.getLayer(tabs.component),
+            )
+            assertTrue(
+                "New tab + button ($newTabBounds) should sit after the tab ($firstLabelBounds)",
+                newTabBounds.x >= firstLabelBounds.x + firstLabelBounds.width,
+            )
+            assertTrue(
+                "New tab + button ($newTabBounds) should be in the tabs row ($firstLabelBounds)",
+                newTabBounds.y >= firstLabelBounds.y && newTabBounds.y < firstLabelBounds.y + firstLabelBounds.height,
+            )
+            newTabBtn.doClick()
             assertEquals("Review 2", tabs.selectedInfo!!.text)
             tabs.tabs.forEach { assertVisibleHeader(hub, tabs, it) }
             val second = tabs.selectedInfo!!.component as DiffReviewTab
