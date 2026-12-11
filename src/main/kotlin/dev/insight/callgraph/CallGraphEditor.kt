@@ -27,15 +27,11 @@ import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
-import dev.insight.core.ProjectPaths
 import dev.insight.core.describeFailure
 import dev.insight.core.openInEditor
 import dev.insight.core.runCatchingReported
-import dev.insight.entrypoints.EntryPointLens
-import dev.insight.entrypoints.EntryPointService
 import dev.insight.graph.CallDirection
 import dev.insight.graph.CallGraphResult
-import dev.insight.graph.GraphDecorations
 import dev.insight.ui.heading
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -153,11 +149,6 @@ private class CallGraphPanel(
     private var result: CallGraphResult? = null
     private val canvas = CallGraphCanvas(onSelect = ::selectionChanged, onOpen = ::navigate)
     private var job: Job? = null
-    private val entryPoints = project.service<EntryPointService>()
-    private val entryPointJob =
-        project.service<CallGraphService>().scope.launch(Dispatchers.EDT) {
-            entryPoints.entryPoints.collect { decorateEntryPoints() }
-        }
 
     init {
         border = JBUI.Borders.empty(20)
@@ -215,7 +206,6 @@ private class CallGraphPanel(
                     val built = service.build(root, request)
                     result = built
                     canvas.show(built?.graph)
-                    decorateEntryPoints()
                     status.text = built?.let(::summary) ?: "The function no longer exists."
                     built?.graph?.root?.let { title.text = "${it.name}  ${it.container}" }
                 }.onFailure {
@@ -245,16 +235,7 @@ private class CallGraphPanel(
         )?.takeIf { it.canNavigate() }?.navigate(true)
     }
 
-    private fun decorateEntryPoints() {
-        canvas.decorate(
-            result?.graph?.let {
-                EntryPointLens.decorate(GraphDecorations.NONE, it, entryPoints.entryPoints.value, ProjectPaths.rootPaths(project))
-            } ?: GraphDecorations.NONE,
-        )
-    }
-
     fun dispose() {
         job?.cancel()
-        entryPointJob.cancel()
     }
 }

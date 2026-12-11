@@ -167,10 +167,10 @@ class EnrichmentService(
             }
         }
 
-    /** Splits discovered starts without requiring a full enrichment run. */
+    /** Splits chosen starts without requiring a full enrichment run. */
     suspend fun splitFlows(
         result: CallGraphResult,
-        entries: List<dev.insight.entrypoints.EntryPoint>,
+        entries: List<EntryPoint>,
         progress: (String) -> Unit = {},
     ): dev.insight.enrichment.ApplicationFlowResult =
         withBackgroundProgress(project, "Splitting application flows") {

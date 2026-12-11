@@ -1,7 +1,6 @@
 package dev.insight.callgraph
 
-import dev.insight.entrypoints.EntryPoint
-import dev.insight.entrypoints.EntryPointKind
+import dev.insight.enrichment.EntryPoint
 import dev.insight.graph.CallGraphNode
 import dev.insight.graph.SymbolKind
 import java.nio.file.Path
@@ -24,9 +23,7 @@ internal fun CallGraphNode.manualFlowEntryPoint(projectRoots: Collection<String>
         path = base.relativize(file).toString().replace('\\', '/'),
         line = line,
         symbol = name,
-        kind = EntryPointKind.OTHER,
         title = listOf(container, name).filter { it.isNotBlank() }.joinToString("."),
         description = "Manually selected entrypoint",
-        confidence = 1.0,
     )
 }

@@ -43,7 +43,6 @@ import com.intellij.ui.content.ContentFactory
 import com.intellij.util.ui.JBUI
 import dev.insight.InsightBundle
 import dev.insight.context.showElementContext
-import dev.insight.core.ProjectPaths
 import dev.insight.core.describeFailure
 import dev.insight.core.openInEditor
 import dev.insight.core.runCatchingReported
@@ -55,9 +54,6 @@ import dev.insight.enrichment.Flow
 import dev.insight.enrichment.LensOptions
 import dev.insight.enrichment.SectionBy
 import dev.insight.enrichment.SectionLens
-import dev.insight.entrypoints.EntryPointLens
-import dev.insight.entrypoints.EntryPointService
-import dev.insight.entrypoints.EntryPointsPanel
 import dev.insight.graph.CallGraphResult
 import dev.insight.graph.DetailGraph
 import dev.insight.graph.GraphDecorations
@@ -265,15 +261,6 @@ class ProjectGraphToolWindowFactory :
         val canvasContent = ContentFactory.getInstance().createContent(reading, InsightBundle.message("toolwindow.tab.canvas"), false)
         canvasContent.setDisposer(reading)
         toolWindow.contentManager.addContent(canvasContent)
-        val entryPoints = EntryPointsPanel(project)
-        val entryContent =
-            ContentFactory.getInstance().createContent(
-                entryPoints,
-                InsightBundle.message("toolwindow.tab.entry.points"),
-                false,
-            )
-        entryContent.setDisposer(entryPoints)
-        toolWindow.contentManager.addContent(entryContent)
         val flows = ApplicationFlowsPanel(project)
         val flowsContent = ContentFactory.getInstance().createContent(flows, InsightBundle.message("toolwindow.tab.flows"), false)
         flowsContent.setDisposer(flows)
@@ -287,8 +274,6 @@ internal class ProjectGraphPanel(
 ) : JPanel(BorderLayout(0, JBUI.scale(8))),
     Disposable {
     private val service = project.service<CallGraphService>()
-    private val entryPoints = project.service<EntryPointService>()
-    private var entryPointJob: Job? = null
     private var result: CallGraphResult? = null
     private var hierarchy: GraphHierarchy? = null
 
@@ -633,10 +618,6 @@ internal class ProjectGraphPanel(
         }
         refreshLens()
         highlight()
-        entryPointJob =
-            service.scope.launch(Dispatchers.EDT) {
-                entryPoints.entryPoints.collect { if (!disposed) render(null) }
-            }
     }
 
     private fun toolbar() =
@@ -951,15 +932,7 @@ internal class ProjectGraphPanel(
             snapshot?.let { lens(GraphDecorations.NONE) { EnrichmentLens.decorate(it, tree.graph, shown, options) } }
                 ?: GraphDecorations.NONE
         val withChanges = changes?.let { lens(decorations) { decorateDiff(decorations, shown, it) } } ?: decorations
-        canvas.decorate(
-            EntryPointLens.decorate(
-                withChanges,
-                tree.graph,
-                entryPoints.entryPoints.value,
-                ProjectPaths.rootPaths(project),
-                shown::shownId,
-            ),
-        )
+        canvas.decorate(withChanges)
         highlight()
         markMatches()
         val target = focus?.let(shown::shownId)
@@ -1143,7 +1116,6 @@ internal class ProjectGraphPanel(
         job?.cancel()
         enrichJob?.cancel()
         diffJob?.cancel()
-        entryPointJob?.cancel()
     }
 
     private companion object {

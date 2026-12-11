@@ -1,7 +1,5 @@
 package dev.insight.enrichment
 
-import dev.insight.entrypoints.EntryPoint
-import dev.insight.entrypoints.EntryPointKind
 import dev.insight.graph.CallGraph
 import dev.insight.graph.CallGraphEdge
 import dev.insight.graph.CallGraphNode
@@ -19,7 +17,7 @@ class ApplicationFlowSplitterTest {
                     CallGraphNode(id, "$name()", "Example", "Main.kt:${id + 1}", 0, true, SymbolKind.FUNCTION, "/project/Main.kt")
                 }
             val graph = CallGraph(nodes, setOf(CallGraphEdge(0, 1), CallGraphEdge(0, 2)), false)
-            val entries = listOf(EntryPoint("Main.kt", 1, "start", EntryPointKind.APPLICATION, "Start", "", 1.0))
+            val entries = listOf(EntryPoint("Main.kt", 1, "start", "Start", ""))
             var calls = 0
             val splitter =
                 ApplicationFlowSplitter({

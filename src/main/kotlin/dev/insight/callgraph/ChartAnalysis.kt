@@ -162,7 +162,7 @@ internal fun chartReachability(
             "transitive_callers_truncated" to upTruncated,
             "transitive_callees" to down.size - 1,
             "transitive_callees_truncated" to downTruncated,
-            "entry_point_info" to if (entryPoint == null) "unavailable: run Entry Points search or Enrich" else "available",
+            "entry_point_info" to if (entryPoint == null) "unavailable: run Enrich" else "available",
             "is_entry_point" to entryPoint?.invoke(node),
             "reaching_entry_points_total" to entries.size,
             "reaching_entry_points" to
@@ -181,7 +181,7 @@ internal fun chartReachability(
                     mapOf("own" to effect?.first.orEmpty().sorted(), "reached_via_calls" to effect?.second.orEmpty().sorted())
                 },
             "evidence" to "Static in-project calls and rule-derived effects (storage/network imports, throw/raise). Entry points come " +
-                "from discovery and enrichment judgments. Reachability does not prove a path executes at runtime.",
+                "from enrichment judgments. Reachability does not prove a path executes at runtime.",
         ),
     )
 }
@@ -578,7 +578,7 @@ internal fun chartFlowCatalog(
     val unavailable =
         listOfNotNull(
             "named flows: run Enrich".takeIf { flows == null },
-            "entry points: run the Entry Points search or Enrich".takeIf { entryPoints == null },
+            "entry points: run Enrich".takeIf { entryPoints == null },
         )
 
     val result = linkedMapOf<String, Any?>()
@@ -605,12 +605,12 @@ internal fun chartFlowCatalog(
                 "summary" to semantics?.invoke(ep.node)?.summaryLabel,
                 "visible" to (ep.node in steps),
             )
-        } ?: "unavailable: run the Entry Points search or Enrich"
+        } ?: "unavailable: run Enrich"
     }
 
     result["unavailable"] = unavailable
     result["evidence"] =
-        "Named flows come from enrichment; entry points come from discovery and enrichment judgments; spine steps follow static in-project calls. Reachability does not prove a path executes at runtime."
+        "Named flows come from enrichment; entry points come from enrichment judgments; spine steps follow static in-project calls. Reachability does not prove a path executes at runtime."
 
     return Gson().toJson(result)
 }

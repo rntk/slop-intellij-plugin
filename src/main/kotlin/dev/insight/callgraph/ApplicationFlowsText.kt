@@ -2,21 +2,19 @@ package dev.insight.callgraph
 
 import dev.insight.enrichment.ApplicationFlow
 import dev.insight.enrichment.ApplicationFlowResult
+import dev.insight.enrichment.EntryPoint
 import dev.insight.enrichment.FlowGraph
-import dev.insight.entrypoints.EntryPoint
 import dev.insight.graph.RelationKind
 
 // Pure texts and decisions of the view, kept free of Swing.
-
-internal const val DISCOVERED_SOURCE_LABEL = "Source: discovered entrypoints"
 
 internal fun flowCountLabel(flows: Int) = "$flows ${if (flows == 1) "flow" else "flows"}"
 
 /** "title · path:line", how an entrypoint is named in choices. */
 internal fun entryPointLabel(entry: EntryPoint) = "${entry.title} · ${entry.path}:${entry.line}"
 
-/** The label of the flow source: a manually chosen [entry] or the discovered entrypoints. */
-internal fun sourceLabelText(entry: EntryPoint?) = entry?.let { "Source: ${entryPointLabel(it)}" } ?: DISCOVERED_SOURCE_LABEL
+/** The label of the flow source: the chosen [entry], if any. */
+internal fun sourceLabelText(entry: EntryPoint?) = entry?.let { "Source: ${entryPointLabel(it)}" } ?: "Source: none chosen"
 
 internal fun sourceHintText(entry: EntryPoint?) = entry?.let { "Source: ${it.title}" }.orEmpty()
 
@@ -30,7 +28,7 @@ internal fun entryChoiceLabel(
 internal fun entryDetails(
     entry: EntryPoint,
     flows: Int,
-) = "${entry.kind} · ${entry.path}:${entry.line} · ${flowCountLabel(flows)}" +
+) = "${entry.path}:${entry.line} · ${flowCountLabel(flows)}" +
     entry.description
         .takeIf { it.isNotBlank() }
         ?.let { " · $it" }
@@ -41,7 +39,7 @@ internal fun emptyFlowsNote(hasSplit: Boolean) =
     if (hasSplit) {
         "No flows were found for the current entrypoints."
     } else {
-        "Choose an entrypoint here or find entrypoints in the Entry Points tab, then click Split flows. " +
+        "Choose an entrypoint, then click Split flows. " +
             "Each entrypoint is split into logical flows, and every flow gets its own small graph."
     }
 
@@ -51,7 +49,7 @@ internal fun unmatchedNote(unmatched: List<EntryPoint>) =
 /** The status line before a split exists, or while one is not running. */
 internal fun unsplitStatus(selectedEntries: Int) =
     if (selectedEntries == 0) {
-        "Choose an entrypoint here or find them in the Entry Points tab."
+        "Choose an entrypoint to split into flows."
     } else {
         "$selectedEntries entrypoints selected · click Split flows."
     }

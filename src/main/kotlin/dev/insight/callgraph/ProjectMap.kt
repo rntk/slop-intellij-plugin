@@ -232,7 +232,7 @@ internal fun chartProjectMap(
                     "area" to area(it.node),
                 )
             }
-            ?: "unavailable: run the Entry Points search or Enrich"
+            ?: "unavailable: run Enrich"
         val flows = data.flows?.filter { areas.areaOf.containsKey(it.entry) }
         result["flows_total"] = flows?.size
         result["flows"] = flows?.take(MAP_FLOWS)?.map {
@@ -249,13 +249,13 @@ internal fun chartProjectMap(
     }
     result["unavailable"] =
         listOfNotNull(
-            "entry points: run the Entry Points search or Enrich".takeIf { entries == null },
+            "entry points: run Enrich".takeIf { entries == null },
             "rule effects (storage/network counts): run Enrich".takeIf { !effectsKnown },
             "function summaries of hubs: run Enrich".takeIf { data.summary == null },
             "named flows: run Enrich".takeIf { data.flows == null },
         )
     result["evidence"] = "Areas group files by directory, not by runtime behaviour. Call counts are static in-project calls; " +
-        "entry points come from discovery and enrichment judgments; effects are rule-derived from imports; summaries are " +
+        "entry points come from enrichment judgments; effects are rule-derived from imports; summaries are " +
         "model interpretations. Node IDs belong to this revision."
     return Gson().toJson(result)
 }

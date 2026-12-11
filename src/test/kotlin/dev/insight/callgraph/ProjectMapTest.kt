@@ -174,9 +174,9 @@ class ProjectMapTest {
         assertEquals(0, json["unavailable"].asJsonArray.size())
     }
 
-    @Test fun `missing discovery and enrichment are marked unavailable`() {
+    @Test fun `missing enrichment is marked unavailable`() {
         val json = map(ProjectMapData())
-        assertTrue(json["entry_points"].asString.startsWith("unavailable: run the Entry Points search"))
+        assertTrue(json["entry_points"].asString.startsWith("unavailable: run Enrich"))
         assertTrue(json["flows"].asString.startsWith("unavailable: run Enrich"))
         assertEquals(4, json["unavailable"].asJsonArray.size())
         val area = json.areas().first()

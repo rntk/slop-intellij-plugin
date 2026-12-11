@@ -1,6 +1,5 @@
 package dev.insight.callgraph
 
-import dev.insight.entrypoints.EntryPointKind
 import dev.insight.graph.CallGraphNode
 import dev.insight.graph.SymbolKind
 import org.junit.Assert.assertEquals
@@ -24,8 +23,6 @@ class ManualFlowEntryPointTest {
         assertEquals(12, entry.line)
         assertEquals("run", entry.symbol)
         assertEquals("Svc.run", entry.title)
-        assertEquals(EntryPointKind.OTHER, entry.kind)
-        assertEquals(1.0, entry.confidence, 0.0)
     }
 
     @Test fun `title is just the name without a container`() {

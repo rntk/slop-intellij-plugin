@@ -30,24 +30,3 @@ internal fun showElementContext(
         )
     }
 }
-
-/** Opens scopes from the current document of a file at a 1-based line, or the whole file when no line is supplied. */
-internal fun showFileContext(
-    project: Project,
-    file: com.intellij.openapi.vfs.VirtualFile,
-    line: Int?,
-    owner: JComponent,
-) {
-    prepareContextPicker(project, owner, RelativePoint.getCenterOf(owner)) {
-        if (!file.isValid) return@prepareContextPicker null
-        val document = FileDocumentManager.getInstance().getDocument(file) ?: return@prepareContextPicker null
-        capturedSourcePick(
-            project,
-            ContextOrigin.OTHER,
-            relativePath(project, file.path),
-            file.path,
-            document.text,
-            line?.coerceIn(1, document.lineCount),
-        )
-    }
-}

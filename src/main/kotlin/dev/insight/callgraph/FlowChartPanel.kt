@@ -47,8 +47,6 @@ import dev.insight.enrichment.Flow
 import dev.insight.enrichment.FlowChartLens
 import dev.insight.enrichment.SymbolFacts
 import dev.insight.enrichment.SymbolFactsExtractor
-import dev.insight.entrypoints.EntryPointLens
-import dev.insight.entrypoints.EntryPointService
 import dev.insight.graph.CallGraph
 import dev.insight.graph.CallGraphEdge
 import dev.insight.graph.CallGraphResult
@@ -58,7 +56,6 @@ import dev.insight.graph.FlowRegion
 import dev.insight.graph.FlowRegionEvidence
 import dev.insight.graph.FlowRegionPlan
 import dev.insight.graph.FlowStart
-import dev.insight.graph.GraphDecorations
 import dev.insight.graph.Section
 import dev.insight.graph.SourceSite
 import dev.insight.graph.flowRegionCandidates
@@ -99,8 +96,6 @@ internal class FlowChartPanel(
     Disposable {
     private val service = project.service<CallGraphService>()
     private val enrichment = project.service<EnrichmentService>()
-    private val entryPoints = project.service<EntryPointService>()
-    private var entryPointJob: Job? = null
     private var result: CallGraphResult? = null
     private var disposed = false
     private var enriching = false
@@ -808,15 +803,6 @@ internal class FlowChartPanel(
         flowCanvas.setCompact(true)
         refreshLens()
         updateFlowControls()
-        entryPointJob =
-            service.scope.launch(Dispatchers.EDT) {
-                entryPoints.entryPoints.collect {
-                    if (!disposed) {
-                        flowLens = null
-                        renderFlow()
-                    }
-                }
-            }
         // State and commands of the application graph panel, shared via the tool window's topic.
         project.messageBus.connect(this).subscribe(
             APPLICATION_GRAPH_TOPIC,
@@ -993,17 +979,7 @@ internal class FlowChartPanel(
                         built.graph,
                         snapshot,
                         colour,
-                        FlowChartLens(
-                            snapshot,
-                            built.graph,
-                            colour,
-                            EntryPointLens.decorate(
-                                GraphDecorations.NONE,
-                                built.graph,
-                                entryPoints.entryPoints.value,
-                                ProjectPaths.rootPaths(project),
-                            ),
-                        ),
+                        FlowChartLens(snapshot, built.graph, colour),
                     )
                 }
         flowLens = made
@@ -1264,7 +1240,6 @@ internal class FlowChartPanel(
 
     override fun dispose() {
         disposed = true
-        entryPointJob?.cancel()
         chatScope.cancel()
         // Normally the Disposer has already disposed these children before calling this, making Disposer.dispose a no-op;
         // it still releases them when a caller disposes this panel directly.

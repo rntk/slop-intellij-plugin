@@ -429,7 +429,7 @@ fun chartTools(
                         "The zoomed-out view of the project: areas (directories) with function, entry point and storage/network " +
                             "counts and hub functions, static call counts between areas, entry points and named " +
                             "flows (global sections on offset 0; " +
-                            "areas paged). Marks what is unavailable until Entry Points search or Enrich runs. Start broad questions here.",
+                            "areas paged). Marks what is unavailable until Enrich runs. Start broad questions here.",
                         obj(offset, required = emptyList()),
                     ) {
                         context.projectMap(it.nonnegativeInt("offset", 0))

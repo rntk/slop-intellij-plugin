@@ -8,7 +8,6 @@
         The chat answers with a llama.cpp (or other OpenAI-compatible) server configured in Settings → Tools → Insight Chat,
         using read-only tools to list, search, and read project files. Without a server, it uses local demo responses.
         <br/>Application Graph shows Java, Kotlin, Python, Go, Rust, JavaScript and TypeScript project symbols and relationships, highlighting the active file.
-        <br/>Entry Points (an Application Graph tab) compares application entry points found with the LLM API and Decisions API.
         <br/>Show Call Graph (Tools menu) draws the callers and callees of a function in any of those languages.
         <br/>Diff Review provides a canvas for reviewing working-tree or historical VCS changes, with scoped tabs, summaries and notes.
         <br/>Insight API Logs shows LLM and Decisions API requests and responses, with copying, export and persistent history for debugging.

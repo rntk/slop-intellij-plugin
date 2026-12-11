@@ -3,8 +3,7 @@ package dev.insight.callgraph
 import dev.insight.enrichment.ApplicationFlow
 import dev.insight.enrichment.ApplicationFlowResult
 import dev.insight.enrichment.FlowGraph
-import dev.insight.entrypoints.EntryPoint
-import dev.insight.entrypoints.EntryPointKind
+import dev.insight.enrichment.EntryPoint
 import dev.insight.graph.CallGraph
 import dev.insight.graph.CallGraphEdge
 import dev.insight.graph.CallGraphNode
@@ -17,7 +16,7 @@ class ApplicationFlowsTextTest {
     private fun entry(
         title: String = "Main",
         description: String = "",
-    ) = EntryPoint("src/Main.kt", 3, "main", EntryPointKind.OTHER, title, description, 1.0)
+    ) = EntryPoint("src/Main.kt", 3, "main", title, description)
 
     private fun flow(
         entry: EntryPoint = entry(),
@@ -31,8 +30,8 @@ class ApplicationFlowsTextTest {
         assertEquals("2 flows", flowCountLabel(2))
     }
 
-    @Test fun `source texts name the manual entry or the discovered ones`() {
-        assertEquals("Source: discovered entrypoints", sourceLabelText(null))
+    @Test fun `source texts name the chosen entry or its absence`() {
+        assertEquals("Source: none chosen", sourceLabelText(null))
         assertEquals("Source: Main · src/Main.kt:3", sourceLabelText(entry()))
         assertEquals("", sourceHintText(null))
         assertEquals("Source: Main", sourceHintText(entry()))
@@ -44,7 +43,7 @@ class ApplicationFlowsTextTest {
     }
 
     @Test fun `entry details append a non blank description`() {
-        assertEquals("Other · src/Main.kt:3 · 2 flows", entryDetails(entry(), 2))
+        assertEquals("src/Main.kt:3 · 2 flows", entryDetails(entry(), 2))
         assertTrue(entryDetails(entry(description = "  "), 1).endsWith("1 flow"))
         assertTrue(entryDetails(entry(description = "Runs it"), 1).endsWith("1 flow · Runs it"))
     }

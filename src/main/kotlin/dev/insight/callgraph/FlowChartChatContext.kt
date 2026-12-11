@@ -10,8 +10,6 @@ import dev.insight.core.ProjectPaths
 import dev.insight.enrichment.FlowChartLens
 import dev.insight.enrichment.SymbolFacts
 import dev.insight.enrichment.SymbolFactsExtractor
-import dev.insight.entrypoints.EntryPointLens
-import dev.insight.entrypoints.EntryPointService
 import dev.insight.graph.CallGraph
 import dev.insight.graph.CallGraphNode
 import dev.insight.graph.CallGraphResult
@@ -78,7 +76,6 @@ internal open class FlowChartChatContext(
     ChartReferences {
     private val project get() = host.project
     private val canvas get() = host.canvas
-    private val entryPoints = project.service<EntryPointService>()
     private val tours = project.service<ChartTourStore>()
     private val restorePoint = ChartRestorePoint(canvas, host.restoreGroup)
 
@@ -385,20 +382,13 @@ internal open class FlowChartChatContext(
         }
     }
 
-    /** Discovery, enrichment and flow selector data for [chartProjectMap]; PSI-free, safe off the EDT. */
+    /** Enrichment and flow selector data for [chartProjectMap]; PSI-free, safe off the EDT. */
     private fun projectMapData(
         graph: CallGraph,
         lens: FlowChartLens?,
         roots: List<String>,
     ): ProjectMapData {
         fun function(node: CallGraphNode) = node.inProject && node.kind == SymbolKind.FUNCTION
-        val discovered =
-            entryPoints.entryPoints.value.flatMap { entry ->
-                EntryPointLens
-                    .targets(graph, entry, roots)
-                    .filter(::function)
-                    .map { MapEntryPoint(it.id, entry.title, entry.kind.label, "discovery") }
-            }
         val judged =
             lens?.takeIf { it.knowsEntryPoints }?.let { l ->
                 graph.nodes.filter { function(it) && l.isEntryPoint(it.id) }.map {
@@ -412,7 +402,7 @@ internal open class FlowChartChatContext(
             }
         val enriched = lens?.flows != null
         return ProjectMapData(
-            if (discovered.isEmpty() && judged == null) null else (discovered + judged.orEmpty()).distinctBy { it.node },
+            judged,
             lens?.flows?.map { MapFlow(it.name, it.description, it.entry, it.nodes.size) },
             lens?.takeIf { enriched }?.let { l -> { id: Int -> l.effectsOf(id)?.own } },
             lens?.summaries?.takeIf { it.isNotEmpty() }?.let { s -> { id: Int -> s[id]?.label } },

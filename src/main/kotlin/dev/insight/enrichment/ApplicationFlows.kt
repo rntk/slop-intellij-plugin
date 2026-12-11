@@ -3,8 +3,6 @@ package dev.insight.enrichment
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonPrimitive
-import dev.insight.entrypoints.EntryPoint
-import dev.insight.entrypoints.EntryPointLens
 import dev.insight.graph.CallGraph
 import dev.insight.graph.CallGraphEdge
 import dev.insight.graph.RelationKind
@@ -154,8 +152,7 @@ class ApplicationFlowSplitter(
         }
         val starts =
             entries.distinctBy { Triple(it.path, it.line, it.symbol) }.associateWith {
-                EntryPointLens
-                    .targets(graph, it, projectRoots, exact = true)
+                listOfNotNull(entryPointTarget(graph, it, projectRoots))
                     .filter { node -> node.kind == SymbolKind.FUNCTION || node.kind == SymbolKind.CLASS }
                     .map { node -> node.id }
             }

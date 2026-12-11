@@ -6,7 +6,6 @@ import dev.insight.graph.FlowCard
 import dev.insight.graph.FlowRegionPlan
 import dev.insight.graph.FlowSource
 import dev.insight.graph.FlowStart
-import dev.insight.graph.GraphDecorations
 import dev.insight.graph.SourceSite
 import dev.insight.graph.SymbolKind
 import dev.insight.graph.budgetedOpenCalls
@@ -21,7 +20,6 @@ class FlowChartLens(
     snapshot: EnrichmentSnapshot?,
     private val graph: CallGraph,
     colorBy: ColorBy = ColorBy.DOMAIN,
-    private val entryPoints: GraphDecorations = GraphDecorations.NONE,
 ) {
     private val lens = snapshot?.let { Remapped.of(it, graph) }
     private val domains = snapshot?.enrichment?.domains.orEmpty()
@@ -40,13 +38,11 @@ class FlowChartLens(
     /** Named flows of the enrichment, remapped to the current build (what the flow selector offers); null without a snapshot. */
     val flows: List<Flow>? get() = lens?.flows
 
-    /** Discovered entry points (matched to graph nodes) or enrichment entry-point judgments. */
-    fun isEntryPoint(id: Int) =
-        entryPoints.nodes[id]?.entryPoint == true ||
-            (lens?.nodes?.get(id)?.entryPoint ?: 0.0) >= EnrichmentLens.ENTRY_POINT
+    /** Enrichment entry-point judgments. */
+    fun isEntryPoint(id: Int) = (lens?.nodes?.get(id)?.entryPoint ?: 0.0) >= EnrichmentLens.ENTRY_POINT
 
-    /** Whether any entry point information is available: discovered entry points or an enrichment snapshot. */
-    val knowsEntryPoints: Boolean get() = entryPoints.nodes.values.any { it.entryPoint } || lens != null
+    /** Whether entry point information is available, which requires an enrichment snapshot. */
+    val knowsEntryPoints: Boolean get() = lens != null
 
     /** Rule effects of [id], or null without an enrichment snapshot; see [Effects]. */
     fun effectsOf(id: Int): Effects? = if (lens == null) null else effects[id] ?: Effects(emptySet(), emptySet())
@@ -211,7 +207,6 @@ class FlowChartLens(
                 }.let { judged -> listOfNotNull(judged?.ifEmpty { null }, effectText(id)).joinToString(" · ") }
         val tooltip =
             listOfNotNull(
-                entryPoints.nodes[id]?.tooltip,
                 symbol?.signature?.takeIf { it.isNotBlank() },
                 symbol?.doc,
                 annotation?.importance?.let { "importance ${"%.1f".format(java.util.Locale.ROOT, it.score)}/${it.max}" },

@@ -22,8 +22,7 @@ import dev.insight.enrichment.ApplicationFlow
 import dev.insight.enrichment.ApplicationFlowResult
 import dev.insight.enrichment.EnrichmentService
 import dev.insight.enrichment.FlowGraph
-import dev.insight.entrypoints.EntryPoint
-import dev.insight.entrypoints.EntryPointService
+import dev.insight.enrichment.EntryPoint
 import dev.insight.graph.CallGraphResult
 import dev.insight.graph.GraphDecorations
 import dev.insight.graph.NodeDecoration
@@ -64,7 +63,6 @@ internal class ApplicationFlowsPanel(
     Disposable {
     private val service = project.service<CallGraphService>()
     private val enrichment = project.service<EnrichmentService>()
-    private val entryPoints = project.service<EntryPointService>()
 
     /** A finished split, kept until the next one: its ids refer to [built], which may since have been replaced. */
     private class Split(
@@ -75,7 +73,6 @@ internal class ApplicationFlowsPanel(
 
     private var split: Split? = null
     private var job: Job? = null
-    private var entryPointJob: Job? = null
     private var generation = 0
     private var disposed = false
 
@@ -85,22 +82,20 @@ internal class ApplicationFlowsPanel(
     /** Set while the application graph is rebuilding; mirrors the graph panel's build job via [APPLICATION_GRAPH_TOPIC]. */
     private var rebuilding = false
     private var manualEntry: EntryPoint? = null
-    private val sourceLabel = JLabel(DISCOVERED_SOURCE_LABEL)
+    private val sourceLabel = JLabel(sourceLabelText(null))
     private val chooseEntryButton =
         JButton("Choose entrypoint…").apply {
             toolTipText = "Search project functions by name or path and choose where flow splitting starts"
         }
-    private val discoveredButton = JButton("Use discovered entrypoints").apply { isEnabled = false }
     private var controlsSection: CollapsibleControls.Section
 
-    private fun selectedEntries(): List<EntryPoint> = manualEntry?.let(::listOf) ?: entryPoints.entryPoints.value
+    private fun selectedEntries(): List<EntryPoint> = listOfNotNull(manualEntry)
 
     private fun setManualEntry(entry: EntryPoint?) {
         manualEntry = entry
         sourceLabel.text = sourceLabelText(entry)
         sourceLabel.toolTipText = sourceLabel.text
         controlsSection.hint = sourceHintText(entry)
-        discoveredButton.isEnabled = entry != null
         updateStatus()
     }
 
@@ -197,7 +192,6 @@ internal class ApplicationFlowsPanel(
     init {
         border = JBUI.Borders.empty(8)
         chooseEntryButton.addActionListener { chooseEntryPoint() }
-        discoveredButton.addActionListener { setManualEntry(null) }
         entryChoice.addActionListener { showFlows() }
         zoomChoice.addActionListener {
             val zoom =
@@ -240,7 +234,6 @@ internal class ApplicationFlowsPanel(
                                     add(
                                         JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), JBUI.scale(4))).apply {
                                             add(chooseEntryButton)
-                                            add(discoveredButton)
                                             add(sourceLabel)
                                         },
                                         BorderLayout.CENTER,
@@ -269,10 +262,6 @@ internal class ApplicationFlowsPanel(
             BorderLayout.SOUTH,
         )
         showFlows()
-        entryPointJob =
-            service.scope.launch(Dispatchers.EDT) {
-                entryPoints.entryPoints.collect { if (!disposed) updateStatus() }
-            }
         // The latest graph and build state of the graph panel, shared via the tool window's topic.
         project.messageBus.connect(this).subscribe(
             APPLICATION_GRAPH_TOPIC,
@@ -308,13 +297,12 @@ internal class ApplicationFlowsPanel(
             }
         val entries = selectedEntries()
         if (entries.isEmpty()) {
-            status.text = "Choose an entrypoint here or find entrypoints in the Entry Points tab, then click Split flows."
+            status.text = "Choose an entrypoint, then click Split flows."
             return
         }
         val request = ++generation
         splitAction.text = "Cancel"
         chooseEntryButton.isEnabled = false
-        discoveredButton.isEnabled = false
         status.text = "Splitting entrypoint flows…"
         job =
             service.scope.launch(Dispatchers.EDT) {
@@ -346,7 +334,6 @@ internal class ApplicationFlowsPanel(
                         job = null
                         splitAction.text = "Split flows"
                         chooseEntryButton.isEnabled = true
-                        discoveredButton.isEnabled = manualEntry != null
                     }
                 }
             }
@@ -621,7 +608,6 @@ internal class ApplicationFlowsPanel(
     override fun dispose() {
         disposed = true
         job?.cancel()
-        entryPointJob?.cancel()
     }
 
     private companion object {
