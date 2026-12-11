@@ -941,7 +941,10 @@ internal class CanvasSessionPanel(
     private fun sideBySideAction(cardId: String) =
         popupAction("Side by side", "Open the chain from the root file to this card in a new tab") { openSideBySide(cardId) }
 
-    override fun openCardContext(cardId: String, anchor: JComponent) {
+    override fun openCardContext(
+        cardId: String,
+        anchor: JComponent,
+    ) {
         val card = model.card(cardId)
         val line = card?.takeIf { !it.wholeFile && !it.isDirectoryRoot }?.let { it.firstLine + 1 }
         showCanvasContext(cardId, anchor, RelativePoint.getCenterOf(anchor), line = line)
@@ -964,7 +967,12 @@ internal class CanvasSessionPanel(
         prepareContextPicker(project, owner, at) {
             val resolvedFile =
                 initialFile
-                    ?: session.card(cardId)?.filePath?.takeIf { it.isNotBlank() }?.let { controller.findFile(it) }?.takeIf { it.isValid }
+                    ?: session
+                        .card(cardId)
+                        ?.filePath
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { controller.findFile(it) }
+                        ?.takeIf { it.isValid }
             val basePick =
                 when {
                     resolvedFile != null && !resolvedFile.isDirectory -> {

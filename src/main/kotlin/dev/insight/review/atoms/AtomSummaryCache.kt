@@ -25,10 +25,11 @@ internal class AtomSummaryCache(
         disk.preload(slot)
         return withContext(Dispatchers.IO) {
             val entries =
-                disk.results(slot) { results ->
-                    val saved = results.getValue(ReviewDiskCache.ATOMS)
-                    files.mapNotNull { file -> saved[key(file)]?.let { file to it } }
-                }.orEmpty()
+                disk
+                    .results(slot) { results ->
+                        val saved = results.getValue(ReviewDiskCache.ATOMS)
+                        files.mapNotNull { file -> saved[key(file)]?.let { file to it } }
+                    }.orEmpty()
             buildMap {
                 for ((file, encoded) in entries) {
                     ensureActive()
@@ -120,23 +121,37 @@ internal class AtomSummaryCache(
             val lines = evidenceLines(evidence)
             val ids = HashSet<String>()
             val summaries = HashMap<String, Summary>()
-            val units = saved.units.map { entry ->
-                val atoms = entry.atoms.map { atom ->
-                    require(atom.first in 1..atom.last && atom.last <= lines.size && ids.add(atom.id))
-                    require(atom.kind.dialect == file.dialect)
-                    val text = lines.subList(atom.first - 1, atom.last).joinToString("\n")
-                    ReviewAtom(atom.id, file.path, atom.kind, atom.label, atom.first..atom.last, text, atom.header, atom.weight, atom.trivial)
-                }
-                val unit = AtomUnit.of(atoms)
-                entry.summary?.let(Summary::decode)?.takeIf { summary ->
-                    summary.segments.all { segment ->
-                        segment.sources.all { rows ->
-                            rows is SummarySource.Rows && atoms.any { rows.first in it.rows && rows.last in it.rows }
+            val units =
+                saved.units.map { entry ->
+                    val atoms =
+                        entry.atoms.map { atom ->
+                            require(atom.first in 1..atom.last && atom.last <= lines.size && ids.add(atom.id))
+                            require(atom.kind.dialect == file.dialect)
+                            val text = lines.subList(atom.first - 1, atom.last).joinToString("\n")
+                            ReviewAtom(
+                                atom.id,
+                                file.path,
+                                atom.kind,
+                                atom.label,
+                                atom.first..atom.last,
+                                text,
+                                atom.header,
+                                atom.weight,
+                                atom.trivial,
+                            )
                         }
-                    }
-                }?.let { summaries[unit.id] = it }
-                unit
-            }
+                    val unit = AtomUnit.of(atoms)
+                    entry.summary
+                        ?.let(Summary::decode)
+                        ?.takeIf { summary ->
+                            summary.segments.all { segment ->
+                                segment.sources.all { rows ->
+                                    rows is SummarySource.Rows && atoms.any { rows.first in it.rows && rows.last in it.rows }
+                                }
+                            }
+                        }?.let { summaries[unit.id] = it }
+                    unit
+                }
             FileAtoms(units, summaries)
         }.getOrNull()
 

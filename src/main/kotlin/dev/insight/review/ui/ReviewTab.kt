@@ -22,7 +22,6 @@ import dev.insight.InsightBundle
 import dev.insight.agent.ChatConversation
 import dev.insight.agent.ChatMessage
 import dev.insight.agent.ChatRole
-import dev.insight.agent.ChatTool
 import dev.insight.agent.ToolInputException
 import dev.insight.agent.findSourceFile
 import dev.insight.context.CodeContext

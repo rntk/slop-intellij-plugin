@@ -45,4 +45,3 @@ internal fun atomCardMaxHeight(
     margin: Int,
     minHeight: Int,
 ): Int = max(minHeight, viewHeight - 2 * margin)
-

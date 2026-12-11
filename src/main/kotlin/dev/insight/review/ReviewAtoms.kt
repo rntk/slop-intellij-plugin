@@ -10,15 +10,17 @@ enum class AtomGrouping {
     GROUPING,
     ;
 
-    val label: String get() = when (this) {
-        TOPICS -> InsightBundle.message("atoms.grouping.topics")
-        GROUPING -> InsightBundle.message("atoms.grouping.grouping")
-    }
+    val label: String get() =
+        when (this) {
+            TOPICS -> InsightBundle.message("atoms.grouping.topics")
+            GROUPING -> InsightBundle.message("atoms.grouping.grouping")
+        }
 
-    val noun: String get() = when (this) {
-        TOPICS -> InsightBundle.message("atoms.noun.topic")
-        GROUPING -> InsightBundle.message("atoms.noun.group")
-    }
+    val noun: String get() =
+        when (this) {
+            TOPICS -> InsightBundle.message("atoms.noun.topic")
+            GROUPING -> InsightBundle.message("atoms.noun.group")
+        }
 }
 
 /**
@@ -101,12 +103,10 @@ class ReviewAtoms {
     }
 
     /** Whether every file in [files] has the same fingerprint as when [summaries] was written. */
-    fun covers(files: List<ReviewSource>): Boolean =
-        summaries != null && files.all { fingerprints[it.path] == it.fingerprint }
+    fun covers(files: List<ReviewSource>): Boolean = summaries != null && files.all { fingerprints[it.path] == it.fingerprint }
 
     /** Whether every file in [files] is covered by [summaries] and all of its units have summaries. */
-    fun isCompleteFor(files: List<ReviewSource>): Boolean =
-        covers(files) && shownFor(files)?.complete == true
+    fun isCompleteFor(files: List<ReviewSource>): Boolean = covers(files) && shownFor(files)?.complete == true
 }
 
 /** View state of the Atoms page: the active outline [grouping] and the optional [scope] filter. */
@@ -134,8 +134,7 @@ data class AtomScope(
     val paths: Set<String>,
     val directory: String? = null,
 ) {
-    fun contains(path: String): Boolean =
-        path in paths || directory?.let { it.isEmpty() || path.startsWith("${it.trimEnd('/')}/") } == true
+    fun contains(path: String): Boolean = path in paths || directory?.let { it.isEmpty() || path.startsWith("${it.trimEnd('/')}/") } == true
 }
 
 private const val MAX_SHOWN_CACHE = 4

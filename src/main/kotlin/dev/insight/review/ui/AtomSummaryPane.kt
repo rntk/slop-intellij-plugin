@@ -42,8 +42,11 @@ internal class AtomSummaryPane(
             val link = reportLinkAtOffset(document, index, renderedLinks) ?: continue
             val start = textUi.modelToView2D(this, index, Position.Bias.Forward) ?: continue
             val end = textUi.modelToView2D(this, index + 1, Position.Bias.Backward) ?: continue
-            if (start.y == end.y && point.y >= start.y && point.y < start.maxY &&
-                point.x >= minOf(start.x, end.x) && point.x < maxOf(start.x, end.x)
+            if (start.y == end.y &&
+                point.y >= start.y &&
+                point.y < start.maxY &&
+                point.x >= minOf(start.x, end.x) &&
+                point.x < maxOf(start.x, end.x)
             ) {
                 return link
             }

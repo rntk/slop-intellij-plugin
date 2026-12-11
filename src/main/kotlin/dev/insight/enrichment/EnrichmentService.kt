@@ -10,7 +10,9 @@ import java.nio.file.Path
 
 /** Deletes the legacy enrichment cache and report files that earlier versions wrote for this project. */
 @Service(Service.Level.PROJECT)
-class EnrichmentService(private val project: Project) {
+class EnrichmentService(
+    private val project: Project,
+) {
     val cachePath: Path get() = InsightPaths.enrichmentCacheFile(InsightPaths.systemDir(), project.locationHash)
 
     val reportPath: Path get() = InsightPaths.enrichmentReportFile(InsightPaths.systemDir(), project.locationHash)

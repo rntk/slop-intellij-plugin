@@ -927,7 +927,11 @@ class SummarySplitViewTest : BasePlatformTestCase() {
             dirToggle("directory:src/nested").doClick()
             layout()
             assertTrue(dirToggle("directory:src/nested").isSelected)
-            assertEquals("explicit S toggle shows even a single-file directory summary", "Summary of directory:src/nested.", text("directory:src/nested"))
+            assertEquals(
+                "explicit S toggle shows even a single-file directory summary",
+                "Summary of directory:src/nested.",
+                text("directory:src/nested"),
+            )
         } finally {
             canvas.dispose()
         }

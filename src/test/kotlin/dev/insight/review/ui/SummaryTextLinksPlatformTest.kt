@@ -71,7 +71,13 @@ class SummaryTextLinksPlatformTest : BasePlatformTestCase() {
             PlatformTestUtil.waitWithEventsDispatching("The canvas link should open the referenced file", {
                 target in editors.selectedFiles
             }, 10)
-            assertEquals(1, editors.selectedTextEditor?.caretModel?.logicalPosition?.line)
+            assertEquals(
+                1,
+                editors.selectedTextEditor
+                    ?.caretModel
+                    ?.logicalPosition
+                    ?.line,
+            )
         } finally {
             panel.dispose()
         }

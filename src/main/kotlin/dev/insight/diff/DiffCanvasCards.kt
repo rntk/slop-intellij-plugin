@@ -5,7 +5,6 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.ui.awt.RelativePoint
 import dev.insight.context.CodeContext
 import dev.insight.context.ContextData
-import dev.insight.context.ContextKeys
 import dev.insight.context.ContextOrigin
 import dev.insight.context.ContextSummaryActions
 import dev.insight.context.prepareContextPicker

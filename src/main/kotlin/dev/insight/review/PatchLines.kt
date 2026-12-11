@@ -4,7 +4,10 @@ internal val PATCH_HUNK_HEADER = Regex("""^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @
 
 internal enum class PatchLineKind { CONTEXT, ADDED, REMOVED, HUNK, NOTE }
 
-internal fun patchBodyLineKind(inHunk: Boolean, first: Char?): PatchLineKind =
+internal fun patchBodyLineKind(
+    inHunk: Boolean,
+    first: Char?,
+): PatchLineKind =
     when {
         !inHunk || first == '[' || first == '\\' -> PatchLineKind.NOTE
         first == '+' -> PatchLineKind.ADDED

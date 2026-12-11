@@ -130,27 +130,28 @@ class TreeSourcePreviewTest : BasePlatformTestCase() {
     fun testPreviewReusesRecentWindowsAndReleasesTheLeastRecentlyUsedViewer() {
         val host = JPanel()
         val disposed = mutableListOf<String>()
-        val controller = TreeSourcePreviewController(
-            host = host,
-            sources = { target -> listOf(CodeFile(target.path, "/repo/${target.path}", "")) to 1 },
-            anchorBounds = { null },
-            project = project,
-            createViewer = { file ->
-                object : JPanel(), Disposable {
-                    override fun dispose() {
-                        disposed += file.path
+        val controller =
+            TreeSourcePreviewController(
+                host = host,
+                sources = { target -> listOf(CodeFile(target.path, "/repo/${target.path}", "")) to 1 },
+                anchorBounds = { null },
+                project = project,
+                createViewer = { file ->
+                    object : JPanel(), Disposable {
+                        override fun dispose() {
+                            disposed += file.path
+                        }
                     }
-                }
-            },
-            open = null,
-            following = false,
-            width = null,
-            followingChanged = {},
-            pinnedChanged = {},
-            widthChanged = {},
-            escape = {},
-            changed = {},
-        )
+                },
+                open = null,
+                following = false,
+                width = null,
+                followingChanged = {},
+                pinnedChanged = {},
+                widthChanged = {},
+                escape = {},
+                changed = {},
+            )
         val capacity = TreeSourcePreviewController.CACHED_WINDOWS
         val targets = List(capacity + 1) { TreeSourcePreviewTarget("$it.kt", directory = false, title = "$it.kt") }
         try {

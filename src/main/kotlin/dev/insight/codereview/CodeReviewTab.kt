@@ -391,9 +391,16 @@ internal class CodeReviewTab(
                 "Metrics",
                 "Count code metrics and function complexity for the current scope, and plot commit-range trends",
             ) {
-                state.readySemantic?.let { changes ->
-                    listOf(countStat(changes.declarations.count { it.kind == SymbolKind.FUNCTION }, "function counted", "functions counted"))
-                }.orEmpty()
+                state.readySemantic
+                    ?.let { changes ->
+                        listOf(
+                            countStat(
+                                changes.declarations.count { it.kind == SymbolKind.FUNCTION },
+                                "function counted",
+                                "functions counted",
+                            ),
+                        )
+                    }.orEmpty()
             },
             ReviewViewOption(
                 CanvasTabKey.ReportViewer,
@@ -701,13 +708,20 @@ internal class CodeReviewTab(
 
             override fun fileGeneration(): AtomsFileGeneration? {
                 if (state.snapshot.scope.filePaths == null) return null
-                val missing = state.snapshot.files.filter { file ->
-                    state.summaries.tree.scopeNode(file.path, SummaryKind.FILE)?.let { state.summaries.text(it.id) == null } == true
-                }
+                val missing =
+                    state.snapshot.files.filter { file ->
+                        state.summaries.tree
+                            .scopeNode(file.path, SummaryKind.FILE)
+                            ?.let { state.summaries.text(it.id) == null } == true
+                    }
                 return AtomsFileGeneration(
                     topics =
-                        if (state.topics.complete) null else AtomsFileGeneration.Action(canSummarize) {
-                            if (canSummarize && !state.topics.complete) session.send("/topics")
+                        if (state.topics.complete) {
+                            null
+                        } else {
+                            AtomsFileGeneration.Action(canSummarize) {
+                                if (canSummarize && !state.topics.complete) session.send("/topics")
+                            }
                         },
                     summaries =
                         missing.takeIf { it.isNotEmpty() }?.let { files ->
@@ -812,8 +826,11 @@ internal class CodeReviewTab(
                     .distinctBy { it.path }
             }
         val activeFile =
-            state.snapshot.scope.absolutePath.takeIf { it.isNotBlank() }
-                ?: state.snapshot.files.firstOrNull()?.absolutePath
+            state.snapshot.scope.absolutePath
+                .takeIf { it.isNotBlank() }
+                ?: state.snapshot.files
+                    .firstOrNull()
+                    ?.absolutePath
                 ?: FileEditorManager
                     .getInstance(project)
                     .selectedFiles
@@ -1266,7 +1283,10 @@ internal class CodeReviewTab(
         data.put(ContextKeys.OPEN_ON_CODE_WALL) { context ->
             if (disposed || state.refreshing) return@put
             val paths = context.files.toSet()
-            val selected = state.snapshot.files.filter { it.path in paths }.ifEmpty { listOf(file) }
+            val selected =
+                state.snapshot.files
+                    .filter { it.path in paths }
+                    .ifEmpty { listOf(file) }
             openCodeWall(selected, context.label)
         }
         return data

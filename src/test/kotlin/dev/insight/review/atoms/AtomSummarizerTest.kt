@@ -363,7 +363,13 @@ class AtomSummarizerTest {
 
             assertEquals(emptyList<String>(), run.failed)
             assertEquals(2, requests.size)
-            assertTrue(requests[1].messages.last().content.contains("Previous answer rejected:"))
+            assertTrue(
+                requests[1]
+                    .messages
+                    .last()
+                    .content
+                    .contains("Previous answer rejected:"),
+            )
         }
 
     @Test fun `diff citations are narrowed to changed rows when present and kept when context-only`() {
@@ -382,11 +388,12 @@ class AtomSummarizerTest {
                 ),
             )
         val answer =
-            JsonParser.parseString(
-                """{"u1":[
+            JsonParser
+                .parseString(
+                    """{"u1":[
                 {"text":"Updates logic.","from":2,"to":6},
                 {"text":"Context detail.","from":2,"to":2}]}""",
-            ).asJsonObject
+                ).asJsonObject
         val decoded = decodeAtomSummaries(answer, listOf("u1" to (hunk to 2..6)))
         val summary = decoded.summaries.getValue("u1")
         assertEquals(listOf(Rows(3, 5)), summary.segments[0].sources)
@@ -396,13 +403,14 @@ class AtomSummarizerTest {
     @Test fun `reversed and partially overlapping ranges are normalized and clipped deterministically`() {
         val unit = AtomUnit.of(listOf(testAtom("a", 10))) // rows 10..14
         val answer =
-            JsonParser.parseString(
-                """{"u1":[
+            JsonParser
+                .parseString(
+                    """{"u1":[
                 {"text":"Reversed.","from":14,"to":12},
                 {"text":"Left overlap.","from":8,"to":12},
                 {"text":"Right overlap.","from":13,"to":99},
                 {"text":"Disjoint.","from":90,"to":99}]}""",
-            ).asJsonObject
+                ).asJsonObject
         val decoded = decodeAtomSummaries(answer, listOf("u1" to (unit to 10..14)))
         val summary = decoded.summaries.getValue("u1")
         assertEquals(3, summary.segments.size)
@@ -429,20 +437,35 @@ class AtomSummarizerTest {
             )
         val decoded =
             decodeAtomSummaries(
-                JsonParser.parseString(
-                    """{
+                JsonParser
+                    .parseString(
+                        """{
                     "u1":[{"text":"Initializes cache."}],
                     "u2":[{"text":"Adds null check."}],
                     "u3":[{"text":"First."},{"text":"Second."}]}""",
-                ).asJsonObject,
+                    ).asJsonObject,
                 listOf(
                     "u1" to (codeUnit to 10..14),
                     "u2" to (diffUnit to 2..4),
                     "u3" to (codeUnit to 10..14),
                 ),
             )
-        assertEquals(listOf(Rows(10, 14)), decoded.summaries.getValue("u1").segments.single().sources)
-        assertEquals(listOf(Rows(3, 3)), decoded.summaries.getValue("u2").segments.single().sources)
+        assertEquals(
+            listOf(Rows(10, 14)),
+            decoded.summaries
+                .getValue("u1")
+                .segments
+                .single()
+                .sources,
+        )
+        assertEquals(
+            listOf(Rows(3, 3)),
+            decoded.summaries
+                .getValue("u2")
+                .segments
+                .single()
+                .sources,
+        )
         assertNull(decoded.summaries["u3"])
         assertTrue(decoded.problems.getValue("u3").contains("cites nothing"))
     }
@@ -485,7 +508,14 @@ class AtomSummarizerTest {
         val second = decoded.summaries.getValue("u2")
         assertEquals(1, second.segments.size)
         assertEquals(listOf(Rows(3, 3), Rows(7, 7)), second.segments.single().sources)
-        assertEquals(listOf(Rows(3, 3), Rows(7, 7)), decoded.summaries.getValue("u3").segments.single().sources)
+        assertEquals(
+            listOf(Rows(3, 3), Rows(7, 7)),
+            decoded.summaries
+                .getValue("u3")
+                .segments
+                .single()
+                .sources,
+        )
     }
 
     @Test fun `malformed bounds reject the citation instead of defaulting`() {
@@ -503,7 +533,14 @@ class AtomSummarizerTest {
         assertNull(decoded.summaries["u1"])
         assertTrue(decoded.problems.getValue("u1").contains("non-integer"))
         assertNull(decoded.summaries["u2"])
-        assertEquals(listOf(Rows(10, 14)), decoded.summaries.getValue("u3").segments.single().sources)
+        assertEquals(
+            listOf(Rows(10, 14)),
+            decoded.summaries
+                .getValue("u3")
+                .segments
+                .single()
+                .sources,
+        )
     }
 
     @Test fun `retry feedback does not name batch-local keys`() =
@@ -532,7 +569,9 @@ class AtomSummarizerTest {
             }).summarize(listOf(single, second)) {}
 
             val schema =
-                requests.single().responseFormat!!
+                requests
+                    .single()
+                    .responseFormat!!
                     .getAsJsonObject("json_schema")
                     .getAsJsonObject("schema")
             assertFalse(schema["additionalProperties"].asBoolean)

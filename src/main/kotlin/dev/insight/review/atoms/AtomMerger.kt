@@ -88,7 +88,14 @@ class AtomMerger(
             try {
                 val questions =
                     batch.indices.associate { index ->
-                        ref(index) to DecisionQuestion.Noul(batch[index].left.first().dialect.mergeQuestion(ref(index)))
+                        ref(index) to
+                            DecisionQuestion.Noul(
+                                batch[index]
+                                    .left
+                                    .first()
+                                    .dialect
+                                    .mergeQuestion(ref(index)),
+                            )
                     }
                 val response = decide.invoke(DecisionRequest(state(batch), questions))
                 batch.forEachIndexed { index, candidate ->
@@ -220,7 +227,11 @@ private fun mergePlan(
     val files = atoms.groupBy { it.path }.values.map { file -> deterministicGroups(file.sortedBy { it.rows.first }, options) }
     val candidates =
         files.flatMap { groups ->
-            groups.zipWithNext().filter { (left, right) -> fitsGroups(left + right, options) }.map { (left, right) -> MergeCandidate(left, right) }
+            groups
+                .zipWithNext()
+                .filter { (left, right) ->
+                    fitsGroups(left + right, options)
+                }.map { (left, right) -> MergeCandidate(left, right) }
         }
     return MergePlan(files, candidates)
 }
@@ -262,8 +273,7 @@ private fun deterministicGroups(
 private fun fitsGroups(
     atoms: List<ReviewAtom>,
     options: AtomMergeOptions,
-): Boolean =
-    atoms.size <= 1 || (atoms.sumOf { it.rows.count() } <= options.maxLines && atoms.sumOf { it.text.length } <= options.maxChars)
+): Boolean = atoms.size <= 1 || (atoms.sumOf { it.rows.count() } <= options.maxLines && atoms.sumOf { it.text.length } <= options.maxChars)
 
 /** Candidates in order, cut so each request holds at most [AtomMergeOptions.pairsPerRequest] and about [AtomMergeOptions.stateChars]. */
 private fun mergeBatches(

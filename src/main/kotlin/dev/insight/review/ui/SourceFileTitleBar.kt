@@ -35,10 +35,11 @@ internal class SourceFileTitleBar(
     init {
         isOpaque = true
         background = sourcePreviewHeaderColor
-        border = JBUI.Borders.compound(
-            JBUI.Borders.customLineBottom(JBColor.border()),
-            pixelBorder(zoomScaled(3, scale), zoomScaled(4, scale), zoomScaled(3, scale), zoomScaled(4, scale)),
-        )
+        border =
+            JBUI.Borders.compound(
+                JBUI.Borders.customLineBottom(JBColor.border()),
+                pixelBorder(zoomScaled(3, scale), zoomScaled(4, scale), zoomScaled(3, scale), zoomScaled(4, scale)),
+            )
         add(
             JLabel(title).apply {
                 icon = sourceFileIcon(path.substringAfterLast('/'))
@@ -50,10 +51,12 @@ internal class SourceFileTitleBar(
     }
 }
 
-internal fun sourceFileIcon(name: String) =
-    runCatching { FileTypeManager.getInstance().getFileTypeByFileName(name).icon }.getOrNull()
+internal fun sourceFileIcon(name: String) = runCatching { FileTypeManager.getInstance().getFileTypeByFileName(name).icon }.getOrNull()
 
-internal fun JLabel.showSourcePath(path: String, open: ((String) -> Unit)?) {
+internal fun JLabel.showSourcePath(
+    path: String,
+    open: ((String) -> Unit)?,
+) {
     toolTipText = path
     if (open == null) return
     cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
@@ -92,8 +95,11 @@ internal fun sourceFileCountFacts(
     )
 }
 
-private fun diffCountLabel(text: String, series: RadarSeries, scale: Double) =
-    JLabel(text).apply {
-        font = JBFont.small().asBold().zoomed(scale)
-        foreground = RadarChartPanel.color(series)
-    }
+private fun diffCountLabel(
+    text: String,
+    series: RadarSeries,
+    scale: Double,
+) = JLabel(text).apply {
+    font = JBFont.small().asBold().zoomed(scale)
+    foreground = RadarChartPanel.color(series)
+}

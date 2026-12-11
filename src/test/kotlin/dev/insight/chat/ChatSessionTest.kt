@@ -49,8 +49,7 @@ class ChatSessionTest : BasePlatformTestCase() {
                 project,
                 scope,
                 object : ChatBackendFactory {
-                    override fun create(): ChatBackend =
-                        error("Lifecycle operations must not create a backend")
+                    override fun create(): ChatBackend = error("Lifecycle operations must not create a backend")
 
                     override fun clear() {
                         lifecycle += "clear"

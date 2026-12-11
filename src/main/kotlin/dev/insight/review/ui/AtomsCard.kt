@@ -44,5 +44,8 @@ internal data class AtomsCard(
 
     private fun sameFiles(next: List<ReviewSource>): Boolean =
         files === next ||
-            (files.size == next.size && files.indices.all { files[it].path == next[it].path && files[it].fingerprint == next[it].fingerprint })
+            (
+                files.size == next.size &&
+                    files.indices.all { files[it].path == next[it].path && files[it].fingerprint == next[it].fingerprint }
+            )
 }

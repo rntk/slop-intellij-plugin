@@ -11,11 +11,11 @@ import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ReviewedFiles
 import dev.insight.review.TopicOutline
-import dev.insight.review.followingTop
 import dev.insight.review.atoms.AtomChatFocus
 import dev.insight.review.atoms.AtomDocument
 import dev.insight.review.atoms.AtomRef
 import dev.insight.review.atoms.AtomUnit
+import dev.insight.review.followingTop
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.cancel
 import java.awt.KeyboardFocusManager
@@ -64,7 +64,8 @@ internal class AtomsPanel(
     reviewed: ReviewedFiles? = null,
     /** The IDE's own viewers for whole files and diffs; without them the cards paint their code. */
     nativeViewers: ((ReviewSource) -> JComponent)? = null,
-) : DocumentColumnsPanel(vocabulary, project, memory), Accessible {
+) : DocumentColumnsPanel(vocabulary, project, memory),
+    Accessible {
     val document: AtomDocument? = card.summaries?.let(::AtomDocument)
     private val fileMarks = card.files.associate { it.path to view.viewed.forFile(it, reviewed) }
     private val rail =
@@ -154,7 +155,13 @@ internal class AtomsPanel(
         val host = actions.contextHost
         return AtomSummaryPane(project, scope, summary, width).apply {
             navigator =
-                summaryTextNavigator(project, path, entryPaths, summaryPaths, vocabulary == ReviewVocabulary.DIFF) { link, target, absolute ->
+                summaryTextNavigator(
+                    project,
+                    path,
+                    entryPaths,
+                    summaryPaths,
+                    vocabulary == ReviewVocabulary.DIFF,
+                ) { link, target, absolute ->
                     captureReportLinkContextPick(
                         project,
                         link.kind,
@@ -199,7 +206,14 @@ internal class AtomsPanel(
         val revealed = if (view.revealViewed && !view.showOnlyUnviewed) hiddenByFilter() else emptyList()
         view.revealViewed = false
         revealed.forEach(transitions::startGone)
-        layoutDocumentWithEmpty(outline.files, emptyMap(), items, rail.depth, loaded = view.documentFiles, emptyMessage = emptyMessage) { next ->
+        layoutDocumentWithEmpty(
+            outline.files,
+            emptyMap(),
+            items,
+            rail.depth,
+            loaded = view.documentFiles,
+            emptyMessage = emptyMessage,
+        ) { next ->
             view.documentFiles = next
             actions.refresh()
         }
@@ -279,7 +293,10 @@ internal class AtomsPanel(
         }
     }
 
-    private fun revealFocusedRow(index: Int, target: Rectangle) {
+    private fun revealFocusedRow(
+        index: Int,
+        target: Rectangle,
+    ) {
         val visible = Rectangle2D.Double(0.0, 0.0, width.toDouble(), height.toDouble())
         val screen = toScreen(target)
         if (screen.y < (sectionHeaderBottom(index) ?: 0.0) || !visible.contains(screen)) {
@@ -329,8 +346,7 @@ internal class AtomsPanel(
     override fun headerLeadingInset(
         file: ReviewSource,
         scale: Double,
-    ): Double =
-        (overlay(file.path)?.fileMark?.markWidth ?: 0).takeIf { it > 0 }?.let { (it + JBUI.scale(FILE_MARK_GAP)) * scale } ?: 0.0
+    ): Double = (overlay(file.path)?.fileMark?.markWidth ?: 0).takeIf { it > 0 }?.let { (it + JBUI.scale(FILE_MARK_GAP)) * scale } ?: 0.0
 
     override fun keepHoverOnExit(): Boolean =
         overlays.any { pointerOver(it.body.marks) || pointerOver(it.fileMark) || it.chat?.let(::pointerOver) == true }
@@ -343,9 +359,10 @@ internal class AtomsPanel(
         // Chat buttons follow the pointer at once; the source card waits for its hover delay.
         for ((index, overlay) in overlays.withIndex()) {
             val chat = overlay.chat ?: continue
-            val row = screen?.let { point ->
-                toScreen(bodyBounds(index)).takeIf { it.contains(point) }?.let { ((point.y - it.y) / camera.zoom).toInt() }
-            }
+            val row =
+                screen?.let { point ->
+                    toScreen(bodyBounds(index)).takeIf { it.contains(point) }?.let { ((point.y - it.y) / camera.zoom).toInt() }
+                }
             chat.hover(row)
         }
     }
@@ -418,7 +435,11 @@ internal class AtomsPanel(
                 focusOn(Rectangle(bounds.x, sectionBodyTop(index)!! + top, bounds.width, scaled(CHAT_FOCUS_BAND)), null)
                 pinPart(found)
             }
-            is AtomChatFocus.File -> outline.files.indexOfFirst { it.path == focus.path }.takeIf { it >= 0 }?.let(::focusFile)
+            is AtomChatFocus.File ->
+                outline.files
+                    .indexOfFirst { it.path == focus.path }
+                    .takeIf { it >= 0 }
+                    ?.let(::focusFile)
             is AtomChatFocus.Topic -> itemsByKey.values.firstOrNull { it.name == focus.id }?.let { focusItem(it.key) }
             is AtomChatFocus.Review -> Unit
         }
@@ -428,8 +449,16 @@ internal class AtomsPanel(
         val port = chatPort ?: return null
         val focus = fileChatFocus(file.path)
         val marker = port.marker(focus.key)
-        return HeaderChat(atomChatTooltip(InsightBundle.message("atoms.chat.about.file"), marker), marker.talked, marker.busy, marker.open) {
-            outline.files.indexOfFirst { it.path == file.path }.takeIf { it >= 0 }?.let(::pinFile)
+        return HeaderChat(
+            atomChatTooltip(InsightBundle.message("atoms.chat.about.file"), marker),
+            marker.talked,
+            marker.busy,
+            marker.open,
+        ) {
+            outline.files
+                .indexOfFirst { it.path == file.path }
+                .takeIf { it >= 0 }
+                ?.let(::pinFile)
             port.open(fileChatFocus(file.path))
         }
     }
@@ -472,10 +501,17 @@ internal class AtomsPanel(
         return Rectangle(x, y, (screen.maxX.roundToInt() - x).coerceAtLeast(1), screen.maxY.roundToInt() - y)
     }
 
-    private fun headerClip(index: Int, y: Int): Int = sectionHeaderBottom(index)?.let { ceil(it).toInt() - y } ?: 0
+    private fun headerClip(
+        index: Int,
+        y: Int,
+    ): Int = sectionHeaderBottom(index)?.let { ceil(it).toInt() - y } ?: 0
 
     private fun markControls() =
-        overlays.flatMap { overlay -> listOf(overlay.fileMark) + overlay.body.marks.components.asList() }
+        overlays.flatMap { overlay ->
+            listOf(overlay.fileMark) +
+                overlay.body.marks.components
+                    .asList()
+        }
 
     fun focusedMarkIndex(): Int? {
         val focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner ?: return null
@@ -570,7 +606,11 @@ internal class AtomsPanel(
 
     override fun sectionAlpha(index: Int): Double = sectionPath(index)?.let { transitions.alpha(AtomWallBody.fileKey(it)) } ?: 1.0
 
-    private fun toggleMark(file: ReviewSource, body: AtomWallBody, hit: AtomRef) {
+    private fun toggleMark(
+        file: ReviewSource,
+        body: AtomWallBody,
+        hit: AtomRef,
+    ) {
         val marks = fileMarks.getValue(body.path)
         val shared = marks.toggle(hit.entry, hit.segment, document?.file(body.path)?.entries.orEmpty())
         body.marks.sync(hit)
@@ -580,7 +620,10 @@ internal class AtomsPanel(
         if (view.showOnlyUnviewed && !disposed.get()) foldViewed(listOf(overlays.indexOfFirst { it.file.path == file.path }), hold = true)
     }
 
-    private fun toggleFileMark(index: Int, path: String) {
+    private fun toggleFileMark(
+        index: Int,
+        path: String,
+    ) {
         val entries = document?.file(path)?.entries.orEmpty()
         val value = fileMarks.getValue(path).toggleFile(entries)
         val overlay = overlays[index]
@@ -730,7 +773,10 @@ internal class AtomsPanel(
         val bounds = sectionBounds(anchor.section) ?: return
         val y =
             anchor.row?.let { row ->
-                overlays.getOrNull(anchor.section)?.body?.positionOf(row)?.let { checkNotNull(sectionBodyTop(anchor.section)) + it + anchor.offset }
+                overlays.getOrNull(anchor.section)?.body?.positionOf(row)?.let {
+                    checkNotNull(sectionBodyTop(anchor.section)) + it +
+                        anchor.offset
+                }
             } ?: (bounds.y + anchor.offset)
         shiftCamera(y - camera.y)
     }
@@ -786,7 +832,10 @@ internal class AtomsPanel(
             return
         }
         if (body.takesInput(ref)) return
-        val rows = body.blocks.flatMap { block -> listOf(AtomRef(block.entry, null)) + block.items.map { AtomRef(block.entry, it.segment) } }
+        val rows =
+            body.blocks.flatMap { block ->
+                listOf(AtomRef(block.entry, null)) + block.items.map { AtomRef(block.entry, it.segment) }
+            }
         val at = rows.indexOfFirst { it.unit.id == ref.unit.id && it.segment == ref.segment }
         val next = (at + 1 until rows.size).map(rows::get).firstOrNull(body::takesInput)
         if (next != null) pinPart(part(overlay.file, next)) else clearPins()
@@ -880,7 +929,12 @@ internal class AtomsPanel(
             when {
                 body == null -> 0
                 part.data === FileSummaryPart -> body.height
-                else -> (part.data as? AtomRef)?.let { ref -> body.blocks.firstOrNull { it.entry.unit.id == ref.unit.id } }?.let { it.bottom - it.top } ?: 0
+                else ->
+                    (part.data as? AtomRef)?.let { ref -> body.blocks.firstOrNull { it.entry.unit.id == ref.unit.id } }?.let {
+                        it.bottom -
+                            it.top
+                    }
+                        ?: 0
             }
     }
 
@@ -1001,7 +1055,9 @@ internal class AtomsPanel(
             summaryLabel = item.summaryLabel,
             initialTab = view.previewTab,
             chat =
-                if (item.placeholder) null else {
+                if (item.placeholder) {
+                    null
+                } else {
                     chatButton({ topicChatFocus(item) }, InsightBundle.message("atoms.chat.about.topic", card.grouping.noun))
                 },
             onTabChanged = { tab ->

@@ -1,10 +1,10 @@
 package dev.insight.review.ui
 
 import com.intellij.util.ui.JBUI
-import java.awt.Graphics
 import dev.insight.InsightBundle
 import dev.insight.review.atoms.AtomRef
 import dev.insight.review.atoms.atomKindLabel
+import java.awt.Graphics
 import java.awt.Rectangle
 import java.awt.event.FocusAdapter
 import java.awt.event.FocusEvent
@@ -72,7 +72,9 @@ internal class AtomWallChatButtons(
                         override fun focusGained(e: FocusEvent) {
                             val span = body.rowSpan(hit)
                             if (e.cause != FocusEvent.Cause.MOUSE_EVENT && !span.isEmpty()) {
-                                onFocus(Rectangle(0, span.first, stripWidth(), minOf(span.last + 1 - span.first, body.firstLineHeight(hit))))
+                                onFocus(
+                                    Rectangle(0, span.first, stripWidth(), minOf(span.last + 1 - span.first, body.firstLineHeight(hit))),
+                                )
                             }
                             repaint()
                         }
@@ -99,15 +101,15 @@ internal class AtomWallChatButtons(
             for (row in rows) row.button.revealed = row.hit == value
         }
 
-    /**
-     * Lays the strip over [bounds] (screen pixels) at [zoom]; rows above [topClip] are under the sticky file header. Buttons
-     * smaller than legible at a far zoom are left out.
-     */
     /** Every button follows its row on the next [place], as after rows folded or unfolded. */
     fun rowsMoved() {
         zoom = 0.0
     }
 
+    /**
+     * Lays the strip over [bounds] (screen pixels) at [zoom]; rows above [topClip] are under the sticky file header. Buttons
+     * smaller than legible at a far zoom are left out.
+     */
     fun place(
         bounds: Rectangle,
         zoom: Double,

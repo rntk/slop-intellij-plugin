@@ -30,7 +30,10 @@ data class Summary(
 
     /** The evidence rows cited by [segment], sorted by their starting row. */
     fun citedRows(segment: Int): List<IntRange> =
-        segments.getOrNull(segment)?.sources.orEmpty()
+        segments
+            .getOrNull(segment)
+            ?.sources
+            .orEmpty()
             .filterIsInstance<SummarySource.Rows>()
             .map { it.first..it.last }
             .sortedBy { it.first }

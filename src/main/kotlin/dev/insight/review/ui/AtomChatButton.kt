@@ -64,7 +64,9 @@ internal class AtomChatButton(
                 }
             },
         )
-        javax.swing.ToolTipManager.sharedInstance().registerComponent(this)
+        javax.swing.ToolTipManager
+            .sharedInstance()
+            .registerComponent(this)
     }
 
     /** Whether the button paints now; a hidden one lets clicks through to the row under it. */

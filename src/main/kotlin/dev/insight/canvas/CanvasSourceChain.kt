@@ -7,8 +7,12 @@ import dev.insight.context.ContextScopeKind
 import dev.insight.ui.SourceChainLocation
 
 /** Source files visited on this branch, in the order they were first reached. */
-internal fun canvasWalkPaths(session: CanvasSession, cardId: String): List<String> =
-    session.chain(cardId)
+internal fun canvasWalkPaths(
+    session: CanvasSession,
+    cardId: String,
+): List<String> =
+    session
+        .chain(cardId)
         .asSequence()
         .filterNot { it.isDirectoryRoot || it.kind == CardKind.ATTACHMENT }
         .map { it.filePath }

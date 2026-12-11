@@ -596,8 +596,7 @@ internal open class LinkedTextPane(
         return true
     }
 
-    protected fun followerFor(component: JComponent) =
-        LinkedTextFollower(project, scope, component, { navigator }, { shown?.index })
+    protected fun followerFor(component: JComponent) = LinkedTextFollower(project, scope, component, { navigator }, { shown?.index })
 
     private val follower = followerFor(this)
 

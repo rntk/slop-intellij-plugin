@@ -198,7 +198,13 @@ internal class AtomsController<S : ReviewSource>(
                 val wanted = focus.paths.toSet()
                 val prompt =
                     withContext(Dispatchers.Default) {
-                        atomChatPrompt(focus, mode.dialect, files.filter { it.path in wanted }.associateBy { it.path }, scopeName, budget.pinnedChars)
+                        atomChatPrompt(
+                            focus,
+                            mode.dialect,
+                            files.filter { it.path in wanted }.associateBy { it.path },
+                            scopeName,
+                            budget.pinnedChars,
+                        )
                     }
                 val complete = resolveCompletion(completionOverride)
                 return LlmChatBackend(complete, tools, prompt, budget).reply(messages, onToolCall)

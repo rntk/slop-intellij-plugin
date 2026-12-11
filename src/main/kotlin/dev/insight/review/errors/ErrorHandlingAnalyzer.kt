@@ -58,6 +58,7 @@ internal class ErrorHandlingAnalyzer(
 
         val psiFile = findOrParsePsi(target.path, source.absolutePath, fileType, target.text, target.side)
         val support = supports.firstOrNull { it.supportsFile(psiFile) }
+
         fun isInDiff(lines: IntRange): Boolean =
             target.isDiff && (target.side == ErrorHandlingSide.BEFORE || lines.any { it in target.changedAfterLines })
 

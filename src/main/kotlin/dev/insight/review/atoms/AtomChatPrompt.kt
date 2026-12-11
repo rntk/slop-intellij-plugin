@@ -34,7 +34,9 @@ fun atomChatPrompt(
             is AtomChatFocus.Topic -> {
                 append("topic: ").append(focus.outline.ifBlank { focus.title }).append('\n')
                 focus.summary?.takeIf { it.isNotBlank() }?.let {
-                    append("\nGenerated summary of this ${focus.noun.lowercase()} (model interpretation, not proof):\n").append(it.trim()).append('\n')
+                    append(
+                        "\nGenerated summary of this ${focus.noun.lowercase()} (model interpretation, not proof):\n",
+                    ).append(it.trim()).append('\n')
                 }
                 many(focus.files, focus.entries, dialect, sources, pin)
             }
@@ -61,7 +63,9 @@ private fun StringBuilder.sentence(
 ) {
     val unit = focus.unit
     atomHeader(unit)
-    append("\nThe summary sentence the question is about (generated, not proof):\n").append(focus.sentence.ifEmpty { "(empty)" }).append('\n')
+    append(
+        "\nThe summary sentence the question is about (generated, not proof):\n",
+    ).append(focus.sentence.ifEmpty { "(empty)" }).append('\n')
     if (focus.cited.isNotEmpty()) {
         append("\nCode the sentence cites, with ").append(dialect.rowNoun).append(" before \"|\":\n")
         focus.cited.forEachIndexed { index, rows ->
@@ -77,14 +81,25 @@ private fun StringBuilder.sentence(
 
 private fun StringBuilder.atomHeader(unit: AtomUnit) {
     append("path: ").append(unit.path).append('\n')
-    append("atom: ").append(unit.label).append(" (").append(unit.kind.wire).append(", rows ").append(rowsText(unit)).append(")\n")
+    append("atom: ")
+        .append(unit.label)
+        .append(" (")
+        .append(unit.kind.wire)
+        .append(", rows ")
+        .append(rowsText(unit))
+        .append(")\n")
 }
 
 private fun StringBuilder.otherSentences(
     summary: Summary?,
     focused: Int,
 ) {
-    val others = summary?.segments.orEmpty().withIndex().filter { it.index != focused && it.value.text.isNotBlank() }
+    val others =
+        summary
+            ?.segments
+            .orEmpty()
+            .withIndex()
+            .filter { it.index != focused && it.value.text.isNotBlank() }
     if (others.isEmpty()) return
     append("\nThe atom's other summary sentences:\n")
     others.forEach { append("- ").append(it.value.text.trim()).append('\n') }
@@ -111,8 +126,17 @@ private fun StringBuilder.block(
     }
     sources[unit.path]?.let { source ->
         val total = sourceLineCount(source.evidenceText)
-        if (total > 0) append("[The ").append(dialect.sourceNoun).append(" of ").append(unit.path).append(" has ").append(total)
-            .append(" lines; ").append(dialect.readOn(unit.path, 1, 0)).append("]\n")
+        if (total > 0) {
+            append("[The ")
+                .append(dialect.sourceNoun)
+                .append(" of ")
+                .append(unit.path)
+                .append(" has ")
+                .append(total)
+                .append(" lines; ")
+                .append(dialect.readOn(unit.path, 1, 0))
+                .append("]\n")
+        }
     }
 }
 
@@ -123,7 +147,11 @@ private fun StringBuilder.file(
     pin: Pinning,
 ) {
     append("path: ").append(focus.path).append('\n')
-    (sources[focus.path] as? PatchSource)?.previousPath?.takeIf { it != focus.path }?.let { append("previous path: ").append(it).append('\n') }
+    (sources[focus.path] as? PatchSource)?.previousPath?.takeIf { it != focus.path }?.let {
+        append(
+            "previous path: ",
+        ).append(it).append('\n')
+    }
     focus.summary?.takeIf { it.isNotBlank() }?.let {
         append("\nGenerated summary of this file (model interpretation, not proof):\n").append(it.trim()).append('\n')
     }
@@ -174,8 +202,18 @@ private fun StringBuilder.atomOutline(
     if (entries.isEmpty()) return
     append("\nAtoms of ").append(path).append(" and their generated summaries:\n")
     for (entry in entries) {
-        append("- ").append(entry.unit.label).append(" (rows ").append(rowsText(entry.unit)).append("): ")
-        append(entry.summary?.text?.trim()?.replace(Regex("\\s+"), " ")?.takeIf { it.isNotEmpty() } ?: "(not summarized yet)")
+        append("- ")
+            .append(entry.unit.label)
+            .append(" (rows ")
+            .append(rowsText(entry.unit))
+            .append("): ")
+        append(
+            entry.summary
+                ?.text
+                ?.trim()
+                ?.replace(Regex("\\s+"), " ")
+                ?.takeIf { it.isNotEmpty() } ?: "(not summarized yet)",
+        )
         append('\n')
     }
 }
@@ -197,8 +235,13 @@ private fun StringBuilder.pinSource(
     val (count, used) = appendFittingRows(lines, first = 1, room = pin.left)
     pin.left -= used
     if (count < lines.size) {
-        append("[It continues at line ").append(count + 1).append(" of ").append(lines.size).append("; ")
-            .append(dialect.readOn(path, count + 1, used)).append("]\n")
+        append("[It continues at line ")
+            .append(count + 1)
+            .append(" of ")
+            .append(lines.size)
+            .append("; ")
+            .append(dialect.readOn(path, count + 1, used))
+            .append("]\n")
         pin.left = 0
     }
 }
@@ -211,7 +254,15 @@ private fun StringBuilder.appendRows(
     val lines = evidenceLines(text)
     // The focused code is always pinned in part, even when the budget is spent, so the question has its evidence.
     val (count, used) = appendFittingRows(lines, first, maxOf(pin.left, MIN_FOCUS_CHARS))
-    if (count < lines.size) append("[").append(lines.size - count).append(" more rows from ").append(first + count).append(" not pinned for size.]\n")
+    if (count <
+        lines.size
+    ) {
+        append("[")
+            .append(lines.size - count)
+            .append(" more rows from ")
+            .append(first + count)
+            .append(" not pinned for size.]\n")
+    }
     pin.left = (pin.left - used).coerceAtLeast(0)
 }
 

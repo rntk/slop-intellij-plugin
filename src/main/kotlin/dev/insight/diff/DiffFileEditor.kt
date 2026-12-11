@@ -166,6 +166,7 @@ internal class DiffFileEditor(
             file,
             session,
         ).apply { scrollTo?.let { putUserData(DiffUserDataKeys.SCROLL_TO_LINE, it) } }
+
     /** Estimates the preview height until the native viewer has computed its diff. */
     internal val estimatedPreviewLineCount: Int by lazy {
         maxOf(1, sourceLineCount(file.patch), request.contents.maxOf { (it as? DocumentContent)?.document?.lineCount ?: 0 })

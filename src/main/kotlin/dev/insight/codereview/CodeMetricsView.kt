@@ -20,13 +20,11 @@ import dev.insight.diff.DeclarationMetrics
 import dev.insight.diff.Metric
 import dev.insight.diff.MetricGroup
 import dev.insight.diff.MetricTrendChart
-import dev.insight.diff.MetricTrendPoint
 import dev.insight.diff.MetricTrendResult
 import dev.insight.diff.SemanticChanges
 import dev.insight.diff.SemanticMode
 import dev.insight.diff.SemanticResult
 import dev.insight.graph.SymbolKind
-import dev.insight.review.CanvasTabKey
 import dev.insight.review.ui.PillButton
 import dev.insight.review.ui.PillComboBox
 import dev.insight.review.ui.viewSelector
@@ -588,7 +586,11 @@ internal class CodeMetricsCard(
                         }
 
                     fun submitTrend() {
-                        val range = rangeBox.editor.item?.toString().orEmpty().trim()
+                        val range =
+                            rangeBox.editor.item
+                                ?.toString()
+                                .orEmpty()
+                                .trim()
                         trendRangeDraft = range
                         actions.loadMetricTrend(range)
                     }

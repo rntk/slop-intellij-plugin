@@ -43,10 +43,10 @@ import org.junit.ClassRule
 import org.junit.Test
 import java.awt.Point
 import java.awt.event.KeyEvent
+import java.awt.event.MouseEvent
 import java.awt.geom.Point2D
 import javax.accessibility.AccessibleRole
 import javax.accessibility.AccessibleState
-import java.awt.event.MouseEvent
 import javax.swing.JCheckBox
 import javax.swing.JComponent
 import javax.swing.JLabel
@@ -227,7 +227,11 @@ class AtomsPanelTest {
                 },
             ) { controls = card.card(content) }
         controls = card.card(content)
-        fun toggle(unit: AtomUnit, segment: Int? = null) {
+
+        fun toggle(
+            unit: AtomUnit,
+            segment: Int? = null,
+        ) {
             val panel = card.panel!!
             panel.animated = false
             panel.setSize(2600, 1400)
@@ -248,10 +252,24 @@ class AtomsPanelTest {
             assertSame(original, card.panel)
             assertTrue(updates.isEmpty())
             filter().doClick()
-            assertEquals(listOf(1), card.panel!!.wall(fileA.path)!!.blocks.first().items.map { it.segment })
+            assertEquals(
+                listOf(1),
+                card.panel!!
+                    .wall(fileA.path)!!
+                    .blocks
+                    .first()
+                    .items
+                    .map { it.segment },
+            )
 
             toggle(parse)
-            assertEquals(listOf(close.id), card.panel!!.wall(fileA.path)!!.shownBlocks.map { it.entry.unit.id })
+            assertEquals(
+                listOf(close.id),
+                card.panel!!
+                    .wall(fileA.path)!!
+                    .shownBlocks
+                    .map { it.entry.unit.id },
+            )
             assertTrue(updates.isEmpty())
             toggle(close)
             assertEquals(listOf(true), updates)
@@ -314,7 +332,12 @@ class AtomsPanelTest {
         assertEquals("Replaces b with c and d.", parseBlock.items[0].text.text)
         assertEquals("This keeps parsing lenient.", parseBlock.items[1].text.text)
         assertTrue(parseBlock.items[1].top > parseBlock.items[0].bottom)
-        assertEquals(expectedSize, parseBlock.items[0].text.font.size2D, 0.01f)
+        assertEquals(
+            expectedSize,
+            parseBlock.items[0]
+                .text.font.size2D,
+            0.01f,
+        )
 
         val closeBlock = wall.blocks.first { it.entry.unit.id == close.id }
         assertTrue(closeBlock.items.isEmpty())
@@ -471,6 +494,7 @@ class AtomsPanelTest {
     fun `a long title stretches its own section more than a short one`() {
         val long = "Request parsing and validation of incoming configuration payloads before dispatch"
         val panel = panel(topics = ReviewTopics(files, mapOf(fileA.path to long, fileB.path to "Output")))
+
         fun card(path: String) =
             panel.sectionBounds((0 until panel.sectionCount).single { panel.sectionPath(it) == path })!!.height * DeepTopicsZoom.MIN
         val longCard = card(fileA.path)
@@ -546,7 +570,13 @@ class AtomsPanelTest {
 
         showLinks.first().doClick()
         assertEquals(AtomSourceCards.INITIAL_FILES + 1, allDescendants(component).filterIsInstance<SourceTextView>().size)
-        assertEquals(many.size - AtomSourceCards.INITIAL_FILES - 1, allDescendants(component).filterIsInstance<ActionLink>().count { it.name == "atom-file-show" })
+        assertEquals(
+            many.size - AtomSourceCards.INITIAL_FILES - 1,
+            allDescendants(component).filterIsInstance<ActionLink>().count {
+                it.name ==
+                    "atom-file-show"
+            },
+        )
 
         component.setSize(600, 500)
         component.doLayout()
@@ -702,7 +732,10 @@ class AtomsPanelTest {
             hoverAt(panel, at)
             val card = panel.shownNote() as AtomSourceCard
             assertTrue(card.height < panel.height / 3)
-            assertTrue("the card at ${card.y} is far from its sentence at ${at.y}", card.y <= at.y && card.y + card.height >= at.y - JBUI.scale(30))
+            assertTrue(
+                "the card at ${card.y} is far from its sentence at ${at.y}",
+                card.y <= at.y && card.y + card.height >= at.y - JBUI.scale(30),
+            )
         } finally {
             panel.dispose()
         }
@@ -722,7 +755,9 @@ class AtomsPanelTest {
                 id: Int,
                 xOnScreen: Int,
                 clicks: Int = 1,
-            ) = grip.dispatchEvent(MouseEvent(grip, id, 0, MouseEvent.BUTTON1_DOWN_MASK, 1, 1, xOnScreen, 10, clicks, false, MouseEvent.BUTTON1))
+            ) = grip.dispatchEvent(
+                MouseEvent(grip, id, 0, MouseEvent.BUTTON1_DOWN_MASK, 1, 1, xOnScreen, 10, clicks, false, MouseEvent.BUTTON1),
+            )
             mouse(MouseEvent.MOUSE_PRESSED, 500)
             mouse(MouseEvent.MOUSE_DRAGGED, 300)
             mouse(MouseEvent.MOUSE_RELEASED, 300)
@@ -762,6 +797,7 @@ class AtomsPanelTest {
             file: CodeFile,
         ): Int {
             card.setSize(600, card.preferredSize.height)
+
             fun layOut(container: java.awt.Container) {
                 container.doLayout()
                 container.components.forEach { (it as? java.awt.Container)?.let(::layOut) }
@@ -783,7 +819,9 @@ class AtomsPanelTest {
         assertEquals(2, allDescendants(pair).filterIsInstance<SourceTextView>().size)
     }
 
-    private class FakeViewer : JPanel(), com.intellij.openapi.Disposable {
+    private class FakeViewer :
+        JPanel(),
+        com.intellij.openapi.Disposable {
         var disposed = false
 
         init {
@@ -805,7 +843,11 @@ class AtomsPanelTest {
         assertTrue(allDescendants(first).filterIsInstance<SourceTextView>().isEmpty())
         assertSame(created.single(), allDescendants(first).filterIsInstance<FakeViewer>().single())
         assertEquals(700, first.preferredSize.height)
-        assertEquals(com.intellij.util.ui.JBUI.scale(AtomSourceCards.SOURCE_MAX_WIDTH), first.wantedWidth)
+        assertEquals(
+            com.intellij.util.ui.JBUI
+                .scale(AtomSourceCards.SOURCE_MAX_WIDTH),
+            first.wantedWidth,
+        )
 
         // A rebuild of the same card, such as on zoom, reuses its viewer.
         cards.released(first)
@@ -896,6 +938,7 @@ class AtomsPanelTest {
             )
         try {
             val margin = JBUI.scale(AtomsPanel.CARD_MARGIN)
+
             fun assertFillsView(what: String) {
                 val card = panel.shownNote() as AtomSourceCard
                 assertEquals("$what card height", panel.height - 2 * margin, card.height)
@@ -1019,7 +1062,12 @@ class AtomsPanelTest {
             assertNull(panel.shownNote())
 
             // Partial sentence mark makes the whole-file checkbox indeterminate.
-            val sp = SwingUtilities.convertPoint(panel, Point(sentence(panel, parse, 0, checkbox = true).x.toInt(), sentence(panel, parse, 0, checkbox = true).y.toInt()), sentenceBox)
+            val sp =
+                SwingUtilities.convertPoint(
+                    panel,
+                    Point(sentence(panel, parse, 0, checkbox = true).x.toInt(), sentence(panel, parse, 0, checkbox = true).y.toInt()),
+                    sentenceBox,
+                )
             clickAt(sentenceBox, Point2D.Double(sp.x.toDouble(), sp.y.toDouble()))
             assertTrue(fileMark.accessibleContext.accessibleStateSet.contains(AccessibleState.INDETERMINATE))
             assertFalse(fileMark.isSelected)
@@ -1047,7 +1095,12 @@ class AtomsPanelTest {
             val parseBlock = panel.wall(fileA.path)!!.marks.getComponent(0) as JCheckBox
             val closeBlock = panel.wall(fileA.path)!!.marks.getComponent(3) as JCheckBox
             clickAt(parseBlock, Point2D.Double(2.0, 2.0))
-            assertTrue(panel.fileMark(fileA.path)!!.accessibleContext.accessibleStateSet.contains(AccessibleState.INDETERMINATE))
+            assertTrue(
+                panel
+                    .fileMark(fileA.path)!!
+                    .accessibleContext.accessibleStateSet
+                    .contains(AccessibleState.INDETERMINATE),
+            )
             clickAt(closeBlock, Point2D.Double(2.0, 2.0))
             panel = prepare()
             assertTrue(panel.fileMark(fileA.path)!!.isSelected)
@@ -1222,7 +1275,13 @@ class AtomsPanelTest {
             assertTrue(panel.hideViewed())
             now += AtomRowTransitions.COLLAPSE_MS
             panel.stepTransitionsNow()
-            assertFalse(panel.wall(fileA.path)!!.describe().first().contains("Replaces b with c and d."))
+            assertFalse(
+                panel
+                    .wall(fileA.path)!!
+                    .describe()
+                    .first()
+                    .contains("Replaces b with c and d."),
+            )
             assertEquals(1, refreshes)
         } finally {
             panel.dispose()
@@ -1233,11 +1292,23 @@ class AtomsPanelTest {
         val revealed = foldingPanel(view, { now })
         try {
             assertFalse(view.revealViewed)
-            assertFalse(revealed.wall(fileA.path)!!.describe().first().contains("Replaces b with c and d."))
+            assertFalse(
+                revealed
+                    .wall(fileA.path)!!
+                    .describe()
+                    .first()
+                    .contains("Replaces b with c and d."),
+            )
             revealed.stepTransitionsNow()
             now += AtomRowTransitions.EXPAND_MS
             revealed.stepTransitionsNow()
-            assertTrue(revealed.wall(fileA.path)!!.describe().first().contains("Replaces b with c and d."))
+            assertTrue(
+                revealed
+                    .wall(fileA.path)!!
+                    .describe()
+                    .first()
+                    .contains("Replaces b with c and d."),
+            )
         } finally {
             revealed.dispose()
         }
@@ -1249,9 +1320,10 @@ class AtomsPanelTest {
     ): ReviewSummaries {
         val tree = buildSummaryTree(sources)
         val texts =
-            tree.nodes.mapNotNull { node ->
-                if (node.kind == SummaryKind.FILE) fileTexts[node.path]?.let { node.id to Summary.plain(it) } else null
-            }.toMap()
+            tree.nodes
+                .mapNotNull { node ->
+                    if (node.kind == SummaryKind.FILE) fileTexts[node.path]?.let { node.id to Summary.plain(it) } else null
+                }.toMap()
         return ReviewSummaries(tree, texts)
     }
 
@@ -1263,14 +1335,14 @@ class AtomsPanelTest {
         val raw = buildTopicSummaryTree(topics)
         val tree = if (grouping) raw.asGrouping() else raw
         val texts =
-            tree.nodes.mapNotNull { node ->
-                byIdentity[node.identity]?.let { node.id to Summary.plain(it) }
-            }.toMap()
+            tree.nodes
+                .mapNotNull { node ->
+                    byIdentity[node.identity]?.let { node.id to Summary.plain(it) }
+                }.toMap()
         return ReviewSummaries(tree, texts)
     }
 
-    private fun tabStrip(card: AtomSourceCard) =
-        allDescendants(card).firstOrNull { it.name == "atom-preview-tabs" }
+    private fun tabStrip(card: AtomSourceCard) = allDescendants(card).firstOrNull { it.name == "atom-preview-tabs" }
 
     private fun sourceTab(card: AtomSourceCard) =
         allDescendants(card).filterIsInstance<JToggleButton>().single { it.name == "atom-preview-tab-source" }
@@ -1600,11 +1672,11 @@ class AtomsPanelTest {
             val section = panel.sectionBounds(index(panel, path))!!
             val top = panel.screenOf(Point2D.Double(section.x.toDouble(), section.y.toDouble())).y
             val bottom = top + JBUI.scale(40)
-            return panel.linkAreas()
+            return panel
+                .linkAreas()
                 .filter { (label, area) ->
                     (label == "Atoms" || label == "Summary") && area.centerY in top..bottom
-                }
-                .toMap()
+                }.toMap()
         }
 
         try {

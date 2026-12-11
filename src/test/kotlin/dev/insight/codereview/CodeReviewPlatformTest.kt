@@ -189,7 +189,11 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             PlatformTestUtil.waitWithEventsDispatching("The walk review should load", { !review.state.refreshing }, 10)
             assertSame(review, panel.scopedReview(snapshot, "Canvas walk"))
             panel.setScope(outside.parent)
-            PlatformTestUtil.waitWithEventsDispatching("The live scope should load", { panel.listedFiles() == listOf("outside/Other.java") }, 20)
+            PlatformTestUtil.waitWithEventsDispatching(
+                "The live scope should load",
+                { panel.listedFiles() == listOf("outside/Other.java") },
+                20,
+            )
             assertEquals(files, review.state.snapshot.files)
             review.openDeepTopics()
             assertTrue(manager.openFiles.any { it is ReviewCanvasFile && it.name.endsWith("Deep topics") })
@@ -198,6 +202,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             review.openAtoms()
             val atomsFile = manager.openFiles.single { it is ReviewCanvasFile && it.name.endsWith("Atoms") }
             val editor = manager.getEditors(atomsFile).single()
+
             fun button(name: String) = descendants(editor.component).filterIsInstance<JButton>().single { it.name == name }
             assertTrue(button("atoms-generate-topics").isEnabled)
             button("atoms-generate-file-summaries").doClick()
@@ -210,7 +215,12 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             assertFalse(button("atoms-generate-file-summaries").isVisible)
             assertEquals(
                 files.map { it.path }.toSet(),
-                synchronized(model.requests) { model.requests.flatMap { model.nodes(it) }.map { it["location"].asString }.toSet() },
+                synchronized(model.requests) {
+                    model.requests
+                        .flatMap { model.nodes(it) }
+                        .map { it["location"].asString }
+                        .toSet()
+                },
             )
         } finally {
             Disposer.dispose(panel)
@@ -238,12 +248,16 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             val review = panel.scopedReview(snapshot, "Topics walk")!!
             PlatformTestUtil.waitWithEventsDispatching("The walk review should load", { !review.state.refreshing }, 10)
             panel.setScope(outside.parent)
-            PlatformTestUtil.waitWithEventsDispatching("The live scope should load", { panel.listedFiles() == listOf("topics-outside/Gamma.java") }, 20)
+            PlatformTestUtil.waitWithEventsDispatching("The live scope should load", {
+                panel.listedFiles() ==
+                    listOf("topics-outside/Gamma.java")
+            }, 20)
             assertEquals(files, review.state.snapshot.files)
 
             review.openTopics()
             val topicsFile = manager.openFiles.single { it is ReviewCanvasFile && it.name.endsWith("Topics") }
             val editor = manager.getEditors(topicsFile).single()
+
             fun generateButton() = descendants(editor.component).filterIsInstance<JButton>().single { it.name == "topics-generate" }
             assertTrue(generateButton().isEnabled)
             assertEquals("Classify", generateButton().text)
@@ -261,7 +275,13 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             val single = codeFile("topics-single/Solo.java", "class Solo {}\n")
             val singleSnapshot =
                 CodeSnapshot(
-                    CodeScope("topics-single/Solo.java", "", entry = false, filePaths = listOf("topics-single/Solo.java"), label = "Solo.java"),
+                    CodeScope(
+                        "topics-single/Solo.java",
+                        "",
+                        entry = false,
+                        filePaths = listOf("topics-single/Solo.java"),
+                        label = "Solo.java",
+                    ),
                     listOf(single),
                 )
             requestedPaths.clear()
@@ -551,11 +571,13 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             assertEquals(listOf("1 function counted"), tileStats(tab, "view-metrics"))
             assertTrue(metricsTable()!!.rows().any { it.metric == dev.insight.diff.Metric.FUNCTIONS && it.value == 1 })
 
-            dev.insight.review.ui.selectView(descendants(tab.canvas), "semantic-mode", "COMPLEXITY")
+            dev.insight.review.ui
+                .selectView(descendants(tab.canvas), "semantic-mode", "COMPLEXITY")
             val complexity = descendants(tab.canvas).filterIsInstance<CodeComplexityChart>().single()
             assertEquals(listOf("alpha"), complexity.rows().map { it.qualifiedName })
 
-            dev.insight.review.ui.selectView(descendants(tab.canvas), "semantic-mode", "TREND")
+            dev.insight.review.ui
+                .selectView(descendants(tab.canvas), "semantic-mode", "TREND")
             assertTrue(descendants(tab.canvas).filterIsInstance<JLabel>().any { it.name == "trend-idle" })
 
             descendants(tab).filterIsInstance<JButton>().single { it.text == "Clear tabs" }.doClick()

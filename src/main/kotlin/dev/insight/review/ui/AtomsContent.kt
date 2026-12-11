@@ -11,7 +11,10 @@ internal data class AtomsFileGeneration(
     val topics: Action?,
     val summaries: Action?,
 ) {
-    class Action(val enabled: Boolean, val run: () -> Unit)
+    class Action(
+        val enabled: Boolean,
+        val run: () -> Unit,
+    )
 }
 
 /** What the Atoms page shows: the review's files, their atom summaries so far, and the outline that groups them. */
@@ -53,5 +56,8 @@ internal data class AtomsContent(
 
     private fun sameFiles(next: List<ReviewSource>): Boolean =
         files === next ||
-            (files.size == next.size && files.indices.all { files[it].path == next[it].path && files[it].fingerprint == next[it].fingerprint })
+            (
+                files.size == next.size &&
+                    files.indices.all { files[it].path == next[it].path && files[it].fingerprint == next[it].fingerprint }
+            )
 }

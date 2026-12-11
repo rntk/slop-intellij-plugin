@@ -113,7 +113,10 @@ internal class AtomSourceCard(
             )
         border =
             if (resize == null) {
-                JBUI.Borders.compound(MatteBorder(0, zoomScaled(FOCUS_STRIPE_WIDTH, scale), 0, 0, JBUI.CurrentTheme.Focus.focusColor()), inner)
+                JBUI.Borders.compound(
+                    MatteBorder(0, zoomScaled(FOCUS_STRIPE_WIDTH, scale), 0, 0, JBUI.CurrentTheme.Focus.focusColor()),
+                    inner,
+                )
             } else {
                 inner
             }
@@ -156,6 +159,7 @@ internal class AtomSourceCard(
             }
             sourceBtn.isSelected = activeTabState == AtomPreviewTab.SOURCE
             summaryBtn.isSelected = activeTabState == AtomPreviewTab.SUMMARY
+
             fun switchTo(tab: AtomPreviewTab) {
                 if (activeTabState == tab) return
                 activeTabState = tab
@@ -413,7 +417,15 @@ internal class AtomSourceCards(
             body.add(paintedView(file, window, highlighted, scale))
         }
         val facts =
-            listOf(dim("${file.path} · ${rowsLabel(rows.rows, rows.kind)}${if (rows.wholeUnit) " · " + InsightBundle.message("atoms.preview.whole.unit") else ""}", scale))
+            listOf(
+                dim(
+                    "${file.path} · ${rowsLabel(
+                        rows.rows,
+                        rows.kind,
+                    )}${if (rows.wholeUnit) " · " + InsightBundle.message("atoms.preview.whole.unit") else ""}",
+                    scale,
+                ),
+            )
         val header =
             header(
                 title(title, null, scale),
@@ -445,7 +457,15 @@ internal class AtomSourceCards(
             header(
                 title,
                 listOfNotNull(parent?.let { dim("$it/", scale) }) + sourceFileCountFacts(file, scale, indexes) +
-                    dim((listOf(InsightBundle.message(if (file is PatchSource) "atoms.preview.whole.diff" else "atoms.preview.whole.file")) + file.facts).joinToString(" · "), scale),
+                    dim(
+                        (
+                            listOf(
+                                InsightBundle.message(if (file is PatchSource) "atoms.preview.whole.diff" else "atoms.preview.whole.file"),
+                            ) +
+                                file.facts
+                        ).joinToString(" · "),
+                        scale,
+                    ),
                 listOfNotNull(chat, openButton(file, scale)),
                 emptyList(),
                 scale,
@@ -562,7 +582,10 @@ internal class AtomSourceCards(
         return block to wanted
     }
 
-    private fun fileTitle(file: ReviewSource, scale: Double): JComponent =
+    private fun fileTitle(
+        file: ReviewSource,
+        scale: Double,
+    ): JComponent =
         SourceFileTitleBar(file.path, file.path, sourceFileCountFacts(file, scale, indexes), scale, openFile).also {
             installFileMenu?.invoke(it, file)
         }
@@ -620,7 +643,12 @@ internal class AtomSourceCards(
                         add(
                             ActionLink(
                                 when {
-                                    hidden > PatchView.MAX_LINES -> InsightBundle.message("atoms.preview.diff.more.remaining", PatchView.MAX_LINES.toString(), hidden.toString())
+                                    hidden > PatchView.MAX_LINES ->
+                                        InsightBundle.message(
+                                            "atoms.preview.diff.more.remaining",
+                                            PatchView.MAX_LINES.toString(),
+                                            hidden.toString(),
+                                        )
                                     hidden == 1 -> InsightBundle.message("atoms.preview.diff.more.one")
                                     else -> InsightBundle.message("atoms.preview.diff.more.many", hidden.toString())
                                 },
@@ -754,7 +782,10 @@ internal class AtomSourceCards(
                 add(dim(label, scale).apply { name = "$componentName-label" })
                 add(text)
             }
-        val sourceLabel = InsightBundle.message(if (files.firstOrNull() is PatchSource) "atoms.preview.tab.diff" else "atoms.preview.tab.source")
+        val sourceLabel =
+            InsightBundle.message(
+                if (files.firstOrNull() is PatchSource) "atoms.preview.tab.diff" else "atoms.preview.tab.source",
+            )
         return SummaryTab(body, sourceLabel, wrapAt)
     }
 
@@ -861,7 +892,10 @@ internal class AtomSourceCards(
         scale: Double,
     ) = label(text, JBFont.small(), UIUtil.getContextHelpForeground(), scale).apply { toolTipText = null }
 
-    private data class ViewerKey(val path: String, val fingerprint: String)
+    private data class ViewerKey(
+        val path: String,
+        val fingerprint: String,
+    )
 
     companion object {
         /** Files a topic's card builds before its "Show more" link. */

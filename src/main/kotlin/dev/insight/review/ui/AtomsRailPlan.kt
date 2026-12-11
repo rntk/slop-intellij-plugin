@@ -44,13 +44,14 @@ internal fun atomsRailPlan(
 
     val depth = maxOf(minOf(outline.depth, MAX_RAIL_LEVELS), if (outline.pending != null) 1 else 0)
     val mode = if (card.grouping == AtomGrouping.GROUPING) TreeRailMode.GROUPING else TreeRailMode.TOPICS
-    val items = topicDocumentRailItems(
-        outline,
-        depth,
-        mode,
-        TopicRailSummaries(reading, shared, ignoreBlank = true),
-        InsightBundle.message(if (mode == TreeRailMode.GROUPING) "atoms.preview.summary.group" else "atoms.preview.summary.topic"),
-        pendingTooltip = InsightBundle.message("atoms.rail.pending.tooltip", card.grouping.label),
-    )
+    val items =
+        topicDocumentRailItems(
+            outline,
+            depth,
+            mode,
+            TopicRailSummaries(reading, shared, ignoreBlank = true),
+            InsightBundle.message(if (mode == TreeRailMode.GROUPING) "atoms.preview.summary.group" else "atoms.preview.summary.topic"),
+            pendingTooltip = InsightBundle.message("atoms.rail.pending.tooltip", card.grouping.label),
+        )
     return AtomsRailPlan(outline, depth, items, fileSummaries)
 }

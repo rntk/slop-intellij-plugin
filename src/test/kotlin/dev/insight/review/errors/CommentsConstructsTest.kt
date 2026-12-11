@@ -233,8 +233,24 @@ class CommentsConstructsTest : BasePlatformTestCase() {
         val result = runBlockingWithTimeout { ErrorHandlingAnalyzer(project).analyze(listOf(reviewFile)) }.files.single()
         assertEquals(
             listOf(
-                ErrorHandlingRange(3, 3, ErrorHandlingKind.COMMENT, "line comment", "Existing comment", ErrorHandlingSide.AFTER, inDiff = false),
-                ErrorHandlingRange(4, 4, ErrorHandlingKind.COMMENT, "line comment", "New TODO comment", ErrorHandlingSide.AFTER, inDiff = true),
+                ErrorHandlingRange(
+                    3,
+                    3,
+                    ErrorHandlingKind.COMMENT,
+                    "line comment",
+                    "Existing comment",
+                    ErrorHandlingSide.AFTER,
+                    inDiff = false,
+                ),
+                ErrorHandlingRange(
+                    4,
+                    4,
+                    ErrorHandlingKind.COMMENT,
+                    "line comment",
+                    "New TODO comment",
+                    ErrorHandlingSide.AFTER,
+                    inDiff = true,
+                ),
             ),
             result.comments(),
         )

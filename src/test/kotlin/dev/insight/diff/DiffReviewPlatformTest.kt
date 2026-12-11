@@ -1386,6 +1386,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
         val requested =
             java.util.Collections
                 .synchronizedList(mutableListOf<String>())
+
         fun openTab() =
             DiffReviewTab(project, null, { emptyList() }, {}, cache = ReviewDiskCache(directory), complete = { request ->
                 val path =
@@ -1429,7 +1430,9 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                 reopened.update(tab.state.snapshot)
                 chooseView(reopened, "Atoms")
                 PlatformTestUtil.waitWithEventsDispatching("Unchanged atoms should be restored", {
-                    reopened.state.atoms.shownFor(reopened.state.snapshot.files)?.total == 1
+                    reopened.state.atoms
+                        .shownFor(reopened.state.snapshot.files)
+                        ?.total == 1
                 }, 20)
                 assertTrue(requested.isEmpty())
                 val continued = reopened.startAtoms()!!
@@ -1456,11 +1459,12 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
     fun `test diff preview reserves room for both sides of a replacement`() {
         val before = (1..10).joinToString("\n") { "old$it" }
         val after = (1..10).joinToString("\n") { "new$it" }
-        val patch = buildString {
-            appendLine("@@ -1,10 +1,10 @@")
-            before.lineSequence().forEach { appendLine("-$it") }
-            after.lineSequence().forEach { appendLine("+$it") }
-        }
+        val patch =
+            buildString {
+                appendLine("@@ -1,10 +1,10 @@")
+                before.lineSequence().forEach { appendLine("-$it") }
+                after.lineSequence().forEach { appendLine("+$it") }
+            }
         val viewer = DiffFileEditor(file("src/replaced.kt").copy(before = before, after = after, patch = patch), project)
         try {
             val lineHeight = viewer.editors.firstOrNull()?.lineHeight ?: JBUI.scale(18)

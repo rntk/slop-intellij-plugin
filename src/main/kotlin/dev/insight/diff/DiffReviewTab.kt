@@ -1277,7 +1277,8 @@ internal class DiffReviewTab(
                     try {
                         val repo =
                             resolveTrendRepository()
-                                ?: throw com.intellij.openapi.vcs.VcsException("No Git repository found in this project.")
+                                ?: throw com.intellij.openapi.vcs
+                                    .VcsException("No Git repository found in this project.")
                         val trend =
                             loadMetricTrend(project, repo, trimmed) { done, total ->
                                 withContext(Dispatchers.EDT) {
@@ -1303,7 +1304,9 @@ internal class DiffReviewTab(
     }
 
     private suspend fun resolveTrendRepository(): String? {
-        state.snapshot.comparison.request.repository?.takeIf { it.isNotBlank() }?.let { return it }
+        state.snapshot.comparison.request.repository
+            ?.takeIf { it.isNotBlank() }
+            ?.let { return it }
         val repositories =
             withContext(Dispatchers.IO) {
                 ReviewDiffProvider.EP_NAME.extensionList
@@ -1316,7 +1319,9 @@ internal class DiffReviewTab(
                 .selectedFiles
                 .firstOrNull()
                 ?.path
-        val roots = dev.insight.core.ProjectPaths.rootPathsSuspending(project)
+        val roots =
+            dev.insight.core.ProjectPaths
+                .rootPathsSuspending(project)
         return preferredReviewRepository(repositories, activeFile, roots)
     }
 

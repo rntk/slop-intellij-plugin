@@ -212,7 +212,10 @@ class AtomSummarizer(
         feedback: MutableMap<String, String>,
         requests: AtomicInteger,
     ): Map<String, Summary> {
-        val system = batch.first().unit.dialect.summarySystemPrompt
+        val system =
+            batch
+                .first()
+                .unit.dialect.summarySystemPrompt
         val user =
             JsonObject()
                 .apply {
@@ -334,7 +337,11 @@ internal fun decodeAtomSummaries(
         val sentenceArray =
             when {
                 rawEntry.isJsonArray -> rawEntry.asJsonArray
-                rawEntry.isJsonObject -> rawEntry.asJsonObject.get("sentences")?.takeIf { it.isJsonArray }?.asJsonArray
+                rawEntry.isJsonObject ->
+                    rawEntry.asJsonObject
+                        .get("sentences")
+                        ?.takeIf { it.isJsonArray }
+                        ?.asJsonArray
                 else -> null
             }
         val items =
@@ -514,8 +521,7 @@ fun estimateUnitSummaryRequests(
 fun estimateUnmergedAtomSummaryRequests(
     atoms: List<ReviewAtom>,
     options: AtomSummaryOptions = AtomSummaryOptions(),
-): Int =
-    estimateUnitSummaryRequests(atoms.map { AtomUnit.of(listOf(it)) }, options)
+): Int = estimateUnitSummaryRequests(atoms.map { AtomUnit.of(listOf(it)) }, options)
 
 /** Requests [AtomSummarizer] makes for same-dialect [units], batched exactly as a summarize round does. */
 private fun countBatches(

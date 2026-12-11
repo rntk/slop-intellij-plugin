@@ -45,9 +45,12 @@ internal fun trendPathSpecs(
     val explicitPaths = scopePaths?.map { it.trim('/') }?.filter { it.isNotEmpty() }
     if (scopePaths != null && "" !in scopePaths) {
         val resolved =
-            explicitPaths.orEmpty().mapNotNull { path ->
-                absolutePathForScopeEntry(path, snapshot)?.let(::repoRelative)
-            }.filter { it.isNotEmpty() }.distinct()
+            explicitPaths
+                .orEmpty()
+                .mapNotNull { path ->
+                    absolutePathForScopeEntry(path, snapshot)?.let(::repoRelative)
+                }.filter { it.isNotEmpty() }
+                .distinct()
         if (resolved.isNotEmpty()) return resolved
         return snapshot.files
             .mapNotNull { repoRelative(it.absolutePath) }
@@ -62,7 +65,10 @@ internal fun trendPathSpecs(
             .distinct()
     }
 
-    val scopeRel = snapshot.scope.absolutePath.takeIf { it.isNotEmpty() }?.let(::repoRelative)
+    val scopeRel =
+        snapshot.scope.absolutePath
+            .takeIf { it.isNotEmpty() }
+            ?.let(::repoRelative)
     return if (scopeRel.isNullOrEmpty()) emptyList() else listOf(scopeRel)
 }
 

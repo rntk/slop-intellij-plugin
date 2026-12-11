@@ -114,7 +114,11 @@ private fun canMerge(
 
 private fun isDocComment(comment: PsiComment): Boolean {
     if (comment is PsiDocCommentBase) return true
-    val tokenName = comment.node?.elementType?.toString().orEmpty()
+    val tokenName =
+        comment.node
+            ?.elementType
+            ?.toString()
+            .orEmpty()
     return tokenName.contains("DOC_COMMENT") || tokenName.contains("KDOC") || tokenName.contains("JSDOC")
 }
 

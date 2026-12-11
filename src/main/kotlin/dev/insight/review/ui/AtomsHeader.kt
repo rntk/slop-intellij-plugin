@@ -82,7 +82,11 @@ internal class AtomsHeader(
             }
         val whole =
             content.scope?.label?.let {
-                PillButton(InsightBundle.message("atoms.header.whole"), "atoms-whole-review", InsightBundle.message("atoms.header.whole.tooltip", it)).apply {
+                PillButton(
+                    InsightBundle.message("atoms.header.whole"),
+                    "atoms-whole-review",
+                    InsightBundle.message("atoms.header.whole.tooltip", it),
+                ).apply {
                     font = smallFont
                     addActionListener { actions.showWholeReview() }
                 }
@@ -119,8 +123,9 @@ internal class AtomsHeader(
                 }
             }
         val close =
-            InplaceButton(IconButton(InsightBundle.message("atoms.header.remove"), AllIcons.Actions.Close, AllIcons.Actions.CloseHovered)) { actions.remove() }
-                .apply { cursor = Cursor.getDefaultCursor() }
+            InplaceButton(IconButton(InsightBundle.message("atoms.header.remove"), AllIcons.Actions.Close, AllIcons.Actions.CloseHovered)) {
+                actions.remove()
+            }.apply { cursor = Cursor.getDefaultCursor() }
         component =
             JPanel(BorderLayout(zoomScaled(8, 1.0), 0)).apply {
                 name = "atoms-controls"
@@ -178,12 +183,32 @@ internal class AtomsHeader(
             val counts =
                 when {
                     summaries == null -> InsightBundle.message("atoms.header.not.summarized")
-                    else -> InsightBundle.message(if (summaries.total == 1) "atoms.header.summarized.one" else "atoms.header.summarized.many", summaries.count.toString(), summaries.total.toString())
+                    else ->
+                        InsightBundle.message(
+                            if (summaries.total ==
+                                1
+                            ) {
+                                "atoms.header.summarized.one"
+                            } else {
+                                "atoms.header.summarized.many"
+                            },
+                            summaries.count.toString(),
+                            summaries.total.toString(),
+                        )
                 }
             return listOfNotNull(
                 InsightBundle.message("atoms.header.title"),
                 content.scope?.label,
-                InsightBundle.message(if (content.files.size == 1) "atoms.file.count.one" else "atoms.file.count.many", content.files.size.toString()),
+                InsightBundle.message(
+                    if (content.files.size ==
+                        1
+                    ) {
+                        "atoms.file.count.one"
+                    } else {
+                        "atoms.file.count.many"
+                    },
+                    content.files.size.toString(),
+                ),
                 counts,
                 content.progress,
                 content.message,

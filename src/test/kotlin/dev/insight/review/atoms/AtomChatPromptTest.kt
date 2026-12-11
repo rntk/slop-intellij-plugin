@@ -58,13 +58,14 @@ class AtomChatPromptTest {
     @Test
     fun `a file chat keeps the numbered blank row at the budget boundary`() {
         val source = CodeFile("src/A.kt", "/repo/src/A.kt", "first\n\nthird\n")
-        val text = atomChatPrompt(
-            AtomChatFocus.File(source.path, emptyList(), null),
-            ReviewDialect.CODE,
-            mapOf(source.path to source),
-            "src",
-            pinnedChars = 7,
-        )
+        val text =
+            atomChatPrompt(
+                AtomChatFocus.File(source.path, emptyList(), null),
+                ReviewDialect.CODE,
+                mapOf(source.path to source),
+                "src",
+                pinnedChars = 7,
+            )
 
         assertTrue(text.contains("1|first\n2|\n[It continues at line 3 of 3;"))
         assertFalse(text.contains("3|third"))

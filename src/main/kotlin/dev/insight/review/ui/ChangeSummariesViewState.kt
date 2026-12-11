@@ -68,8 +68,10 @@ internal class ChangeSummariesViewState(
     var mode = ReviewSummariesMode.HIERARCHY
     var tagsCloud = false
     var softWrap = false
+
     /** Show directory summaries in Split view; when false, only root and file summaries show unless toggled per directory. */
     var showDirectorySummaries = false
+
     /** Directory node identities whose summaries are explicitly shown in Split view when [showDirectorySummaries] is false. */
     val shownDirectorySummaries = hashSetOf<String>()
     var showOnlyUnviewed = false

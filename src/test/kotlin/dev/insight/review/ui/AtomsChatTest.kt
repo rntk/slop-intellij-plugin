@@ -178,6 +178,7 @@ class AtomsChatTest {
         val dock = AtomChatDock(store, onClose = {}, reveal = {})
         val first = AtomChatFocus.File(fileA.path, emptyList(), null)
         val second = AtomChatFocus.File(fileB.path, emptyList(), null)
+
         fun shownWindow() = dock.components.filterIsInstance<WallChatPanel>().single()
 
         try {

@@ -139,7 +139,11 @@ internal class AtomChatDock(
                 add(title, BorderLayout.CENTER)
                 add(show, BorderLayout.EAST)
             }
-        val rows = JPanel(com.intellij.ui.components.panels.VerticalLayout(JBUI.scale(3))).apply { isOpaque = false }
+        val rows =
+            JPanel(
+                com.intellij.ui.components.panels
+                    .VerticalLayout(JBUI.scale(3)),
+            ).apply { isOpaque = false }
         rows.add(top)
         where?.let {
             rows.add(

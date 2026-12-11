@@ -399,7 +399,16 @@ class SemanticChangesViewTest {
             canvas.showNotes(cards, DiffCanvasContent(semantic = SemanticResult.Counting, defaultTrendRange = "main..topic"))
             selectView(descendants(canvas), "semantic-mode", "TREND")
 
-            assertEquals("Calculating… / Idle should be reachable even while semantic diff counts", "Enter a Git commit range such as HEAD~10..HEAD or HEAD~10..main and click Analyze.", descendants(canvas).filterIsInstance<JLabel>().single { it.name == "trend-idle" }.text)
+            assertEquals(
+                "Calculating… / Idle should be reachable even while semantic diff counts",
+                "Enter a Git commit range such as HEAD~10..HEAD or HEAD~10..main and click Analyze.",
+                descendants(canvas)
+                    .filterIsInstance<JLabel>()
+                    .single {
+                        it.name ==
+                            "trend-idle"
+                    }.text,
+            )
 
             val rangeBox = descendants(canvas).filterIsInstance<JComboBox<*>>().single { it.name == "trend-range" }
             assertEquals("main..topic", rangeBox.editor.item)
@@ -438,8 +447,32 @@ class SemanticChangesViewTest {
                     repository = "/repo",
                     points =
                         listOf(
-                            MetricTrendPoint("0000000", "0000000", "base", "dev", 1_700_000_000L, true, mapOf(Metric.CYCLOMATIC to 4, Metric.CODE_LINES to 20), emptyList()),
-                            MetricTrendPoint("1111111", "1111111", "add branch", "dev", 1_700_000_100L, false, mapOf(Metric.CYCLOMATIC to 7, Metric.CODE_LINES to 25), listOf("a.kt")),
+                            MetricTrendPoint(
+                                "0000000",
+                                "0000000",
+                                "base",
+                                "dev",
+                                1_700_000_000L,
+                                true,
+                                mapOf(
+                                    Metric.CYCLOMATIC to 4,
+                                    Metric.CODE_LINES to 20,
+                                ),
+                                emptyList(),
+                            ),
+                            MetricTrendPoint(
+                                "1111111",
+                                "1111111",
+                                "add branch",
+                                "dev",
+                                1_700_000_100L,
+                                false,
+                                mapOf(
+                                    Metric.CYCLOMATIC to 7,
+                                    Metric.CODE_LINES to 25,
+                                ),
+                                listOf("a.kt"),
+                            ),
                         ),
                     trackedFilesCount = 1,
                     skippedFilesCount = 1,

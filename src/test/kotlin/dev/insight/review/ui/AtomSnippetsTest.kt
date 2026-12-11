@@ -265,6 +265,7 @@ class AtomSnippetsTest {
         val scope1 = AtomScope("s", setOf("a"))
         val scopeEqual = AtomScope("s", setOf("a"))
         val list1 = listOf("a")
+
         fun copyFirst(list: List<String>): List<String> {
             calls++
             return list.toList()
@@ -284,6 +285,7 @@ class AtomSnippetsTest {
         // firstByIdentity = false matches equal first inputs while keeping list identity.
         var eqCalls = 0
         val eqMemo = IdentityMemo<AtomScope, List<String>, List<String>>(firstByIdentity = false)
+
         fun copyEq(list: List<String>): List<String> {
             eqCalls++
             return list.toList()

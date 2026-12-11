@@ -28,7 +28,10 @@ internal class AtomChats(
             scope,
             backend = { key -> backend(focuses[key] ?: error("No Atoms chat focus for $key")) },
             welcome = { key -> atomChatWelcome(focuses[key]) },
-            subject = { key -> focuses[key]?.let { InsightBundle.message("atoms.chat.subject", it.levelLabel.lowercase(), it.title) } ?: InsightBundle.message("atoms.chat.subject.default") },
+            subject = { key ->
+                focuses[key]?.let { InsightBundle.message("atoms.chat.subject", it.levelLabel.lowercase(), it.title) }
+                    ?: InsightBundle.message("atoms.chat.subject.default")
+            },
         )
 
     init {

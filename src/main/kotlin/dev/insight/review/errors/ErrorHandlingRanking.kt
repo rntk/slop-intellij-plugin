@@ -143,8 +143,8 @@ class ErrorHandlingRanker(
                     "about",
                     "Code construct sites (error handling, control flow, resources, concurrency, comments) that static analysis " +
                         "found in the source files of a code review. Each question shows one site: its file, the " +
-                        "construct kind and label (e.g. `Try / Catch: catch`, `Loop: for`, `Comment: line comment`), and its code with line " +
-                        "numbers. Judge the question against that construct and its context. Lines marked with `>` are " +
+                        "construct kind and label (e.g. `Try / Catch: catch`, `Loop: for`, `Comment: line comment`), and its code " +
+                        "with line numbers. Judge the question against that construct and its context. Lines marked with `>` are " +
                         "the site itself; the other lines are surrounding context.",
                 )
             }

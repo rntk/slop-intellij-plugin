@@ -5,7 +5,6 @@ import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.DefaultActionGroup
-import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.event.DocumentEvent
@@ -50,7 +49,6 @@ import dev.insight.context.prepareContextPicker
 import dev.insight.context.reviewDiffPick
 import dev.insight.core.ProjectPaths
 import dev.insight.core.describeFailure
-import dev.insight.core.openInEditor
 import dev.insight.core.runCatchingReported
 import dev.insight.review.ReviewDiskCache
 import dev.insight.review.ReviewPipeline

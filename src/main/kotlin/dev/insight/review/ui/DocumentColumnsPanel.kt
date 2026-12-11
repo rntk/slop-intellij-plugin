@@ -1364,7 +1364,10 @@ internal abstract class DocumentColumnsPanel(
         val noteHeight = component.preferredSize.height
         val y =
             if (anchor.part) {
-                anchor.top.coerceAtMost((height - noteHeight).toDouble()).coerceAtLeast(0.0).roundToInt()
+                anchor.top
+                    .coerceAtMost((height - noteHeight).toDouble())
+                    .coerceAtLeast(0.0)
+                    .roundToInt()
             } else {
                 stickyNoteY(anchor.top, anchor.bottom, noteHeight).roundToInt()
             }
@@ -1453,7 +1456,11 @@ internal abstract class DocumentColumnsPanel(
             val alpha = sectionAlpha(section.index).coerceIn(0.0, 1.0)
             if (alpha <= 0.0) continue
             val g = g.create() as Graphics2D
-            if (alpha < 1.0) g.composite = java.awt.AlphaComposite.SrcOver.derive(alpha.toFloat())
+            if (alpha < 1.0) {
+                g.composite =
+                    java.awt.AlphaComposite.SrcOver
+                        .derive(alpha.toFloat())
+            }
             g.color = UIUtil.getListBackground()
             g.fill(bounds)
             val body = section.body
@@ -1538,7 +1545,9 @@ internal abstract class DocumentColumnsPanel(
             }
             val layer = g.create() as Graphics2D
             try {
-                layer.composite = java.awt.AlphaComposite.SrcOver.derive(alpha.toFloat())
+                layer.composite =
+                    java.awt.AlphaComposite.SrcOver
+                        .derive(alpha.toFloat())
                 paintHeader(layer, section, zoom)
             } finally {
                 layer.dispose()
@@ -1595,8 +1604,16 @@ internal abstract class DocumentColumnsPanel(
                 )
         }
         val overview = overviewTitles && zoom < OVERVIEW_ZOOM - ZOOM_EPSILON
-        if (!overview) lines += CardLine(listOfNotNull(countLabel(item.last - item.first + 1), item.levelLabel).joinToString(" · "), small, help)
-        if (!overview) resultBadge(item.key)?.let { (badge, tooltip) -> lines += CardLine(badge, small, TraceStyle.MATCH_TEXT, tooltip = tooltip) }
+        if (!overview) {
+            lines +=
+                CardLine(listOfNotNull(countLabel(item.last - item.first + 1), item.levelLabel).joinToString(" · "), small, help)
+        }
+        if (!overview) {
+            resultBadge(item.key)?.let { (badge, tooltip) ->
+                lines +=
+                    CardLine(badge, small, TraceStyle.MATCH_TEXT, tooltip = tooltip)
+            }
+        }
         val links =
             listOfNotNull(
                 directoryDiffAction(item)?.let { Hit("View diff", Rectangle2D.Double(), "View the diff of these files", it) },
@@ -1669,12 +1686,14 @@ internal abstract class DocumentColumnsPanel(
 
     protected fun sectionHeaderBottom(index: Int): Double? = headerArea(sections[index].bounds, camera.zoom)?.maxY
 
-    protected fun sectionHeaderArea(index: Int): Rectangle2D.Double? =
-        sections.getOrNull(index)?.let { headerArea(it.bounds, camera.zoom) }
+    protected fun sectionHeaderArea(index: Int): Rectangle2D.Double? = sections.getOrNull(index)?.let { headerArea(it.bounds, camera.zoom) }
 
     protected val sectionHeaderHeight: Int get() = headerHeight
 
-    private fun headerArea(bounds: Rectangle, zoom: Double): Rectangle2D.Double? {
+    private fun headerArea(
+        bounds: Rectangle,
+        zoom: Double,
+    ): Rectangle2D.Double? {
         val screen = toScreen(bounds)
         if (screen.y > height || screen.maxY < 0) return null
         // A header never covers more than its own section.
@@ -1728,9 +1747,14 @@ internal abstract class DocumentColumnsPanel(
             val x = right - side
             val y = centerY - side / 2
             if (chat.open) {
-                g.color = com.intellij.ui.ColorUtil.withAlpha(JBUI.CurrentTheme.Link.Foreground.ENABLED, 0.18)
+                g.color =
+                    com.intellij.ui.ColorUtil
+                        .withAlpha(JBUI.CurrentTheme.Link.Foreground.ENABLED, 0.18)
                 val arc = JBUI.scale(6) * scale
-                g.fill(java.awt.geom.RoundRectangle2D.Double(x, y, side, side, arc, arc))
+                g.fill(
+                    java.awt.geom.RoundRectangle2D
+                        .Double(x, y, side, side, arc, arc),
+                )
             }
             val icon = AllIcons.Toolwindows.ToolWindowMessages
             val iconScale = side * 0.72 / icon.iconWidth
@@ -1745,7 +1769,10 @@ internal abstract class DocumentColumnsPanel(
             if ((chat.talked || chat.busy) && !chat.open) {
                 val dot = maxOf(side * 0.32, 3.0)
                 g.color = if (chat.busy) JBUI.CurrentTheme.Focus.focusColor() else JBUI.CurrentTheme.Link.Foreground.ENABLED
-                g.fill(java.awt.geom.Ellipse2D.Double(x + side - dot, y, dot, dot))
+                g.fill(
+                    java.awt.geom.Ellipse2D
+                        .Double(x + side - dot, y, dot, dot),
+                )
             }
             hits += Hit("Chat", Rectangle2D.Double(x, area.y, side, area.height), chat.tooltip, chat.action)
             right = x - inset

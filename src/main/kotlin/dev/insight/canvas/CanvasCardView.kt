@@ -62,7 +62,10 @@ internal interface CanvasCardHost {
 
     fun openSideBySide(cardId: String)
 
-    fun openCardContext(cardId: String, anchor: JComponent)
+    fun openCardContext(
+        cardId: String,
+        anchor: JComponent,
+    )
 
     fun attachFile(cardId: String)
 

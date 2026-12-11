@@ -42,7 +42,13 @@ sealed class AtomChatFocus {
         val segment: Int,
         val summary: Summary?,
     ) : AtomChatFocus() {
-        val sentence: String = summary?.segments?.getOrNull(segment)?.text?.trim().orEmpty()
+        val sentence: String =
+            summary
+                ?.segments
+                ?.getOrNull(segment)
+                ?.text
+                ?.trim()
+                .orEmpty()
 
         /** The rows the sentence cites, in row order; empty when it cites none. */
         val cited: List<IntRange> = summary?.citedRows(segment).orEmpty()

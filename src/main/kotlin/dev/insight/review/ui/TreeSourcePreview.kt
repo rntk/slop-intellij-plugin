@@ -265,7 +265,11 @@ internal class TreeSourcePreviewPanel(
     }
 
     private fun fileTitle(source: ReviewSource): JComponent {
-        val title = source.path.removePrefix(target.path).removePrefix("/").ifEmpty { source.path.substringAfterLast('/') }
+        val title =
+            source.path
+                .removePrefix(target.path)
+                .removePrefix("/")
+                .ifEmpty { source.path.substringAfterLast('/') }
         val facts = if (source is PatchSource) sourceFileCountFacts(source) else emptyList()
         return SourceFileTitleBar(source.path, title, facts, open = open)
     }

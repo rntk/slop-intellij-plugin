@@ -49,7 +49,12 @@ class AtomRunPlanTest {
     }
 
     @Test fun `a fully planned run is idle only while no unit is missing`() {
-        val plan = AtomRunPlan.of(listOf(a, b), stored(AtomSummaries(unitsA + unitsB, summarized(*unitsA.toTypedArray())), a, b), fresh = false)
+        val plan =
+            AtomRunPlan.of(
+                listOf(a, b),
+                stored(AtomSummaries(unitsA + unitsB, summarized(*unitsA.toTypedArray())), a, b),
+                fresh = false,
+            )
 
         assertTrue(plan.unplanned.isEmpty())
         assertEquals(unitsB, plan.missing)
@@ -80,7 +85,7 @@ class AtomRunPlanTest {
         plan.saved(first, setOf(b.path))
         assertTrue(plan.changedFiles(first).isEmpty())
 
-        val second = AtomSummaries(unitsA + unitsB, summarized(*unitsB.toTypedArray()))  // a lost its summary
+        val second = AtomSummaries(unitsA + unitsB, summarized(*unitsB.toTypedArray())) // a lost its summary
         assertEquals(setOf(a.path, b.path), plan.changedFiles(second))
         plan.saved(second, setOf(b.path))
         assertEquals(setOf(a.path), plan.changedFiles(second))

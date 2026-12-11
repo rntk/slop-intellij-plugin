@@ -119,7 +119,11 @@ internal class AtomsRunner(
                                     completion()
                                 } catch (e: RuntimeException) {
                                     // CancellationException is an IllegalStateException; let it stop the run.
-                                    if (e is CancellationException || (e !is IllegalStateException && e !is IllegalArgumentException)) throw e
+                                    if (e is CancellationException ||
+                                        (e !is IllegalStateException && e !is IllegalArgumentException)
+                                    ) {
+                                        throw e
+                                    }
                                     if (live()) message = InsightBundle.message("atoms.runner.no.assistant", e.message.toString())
                                     return@withFractionProgress
                                 }
@@ -184,6 +188,20 @@ internal fun atomProgressText(
     total: Int,
 ): String =
     when (phase) {
-        AtomPhase.MERGE -> if (total > 0) InsightBundle.message("atoms.runner.merge.progress", done.toString(), total.toString()) else InsightBundle.message("atoms.runner.merge")
-        AtomPhase.SUMMARIZE -> if (total > 0) InsightBundle.message("atoms.runner.summarize.progress", done.toString(), total.toString()) else InsightBundle.message("atoms.runner.summarize")
+        AtomPhase.MERGE ->
+            if (total >
+                0
+            ) {
+                InsightBundle.message("atoms.runner.merge.progress", done.toString(), total.toString())
+            } else {
+                InsightBundle.message("atoms.runner.merge")
+            }
+        AtomPhase.SUMMARIZE ->
+            if (total >
+                0
+            ) {
+                InsightBundle.message("atoms.runner.summarize.progress", done.toString(), total.toString())
+            } else {
+                InsightBundle.message("atoms.runner.summarize")
+            }
     }

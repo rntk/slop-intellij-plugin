@@ -154,7 +154,17 @@ class AtomMergerTest {
             AtomMerger(fake::decide).merge(hunks)
             val questions = fake.requests.single().questions
             assertEquals(2, questions.size)
-            assertTrue(questions.getValue("merge_1").instructions.asString.contains("neighbouring diff hunks"))
-            assertTrue(questions.getValue("merge_2").instructions.asString.contains("neighbouring pieces of code"))
+            assertTrue(
+                questions
+                    .getValue("merge_1")
+                    .instructions.asString
+                    .contains("neighbouring diff hunks"),
+            )
+            assertTrue(
+                questions
+                    .getValue("merge_2")
+                    .instructions.asString
+                    .contains("neighbouring pieces of code"),
+            )
         }
 }

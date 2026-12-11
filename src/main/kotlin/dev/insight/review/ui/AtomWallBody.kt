@@ -110,8 +110,7 @@ internal class AtomWallBody(
         }
 
     /** Whether [point] (this body's pixels) is on the whole-file summary. */
-    fun onFileSummary(point: Point): Boolean =
-        showingFileSummary && point.x >= 0 && point.x < width && point.y >= 0 && point.y < height
+    fun onFileSummary(point: Point): Boolean = showingFileSummary && point.x >= 0 && point.x < width && point.y >= 0 && point.y < height
 
     fun summaryLink(point: Point): ReportLink? = summaryPane?.linkAtPoint(Point(point.x - pad, point.y - pad))
 
@@ -207,8 +206,7 @@ internal class AtomWallBody(
     }
 
     /** How opaque [hit]'s controls are painted, following its row and block. */
-    fun rowAlpha(hit: AtomRef): Double =
-        alpha(blockKey(hit.unit.id)) * (hit.segment?.let { alpha(itemKey(hit.unit.id, it)) } ?: 1.0)
+    fun rowAlpha(hit: AtomRef): Double = alpha(blockKey(hit.unit.id)) * (hit.segment?.let { alpha(itemKey(hit.unit.id, it)) } ?: 1.0)
 
     /** Where [hit]'s row is now, in this body's pixels, clipped to its block; empty once folded away. */
     fun rowSpan(hit: AtomRef): IntRange {

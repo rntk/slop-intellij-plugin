@@ -47,8 +47,7 @@ internal fun atomSentenceRows(
                 document.summaries
                     .summary(unit.id)
                     ?.citedRows(it)
-            }
-            ?.flatMap { unit.clip(minOf(it.first, it.last), maxOf(it.first, it.last)) }
+            }?.flatMap { unit.clip(minOf(it.first, it.last), maxOf(it.first, it.last)) }
             ?.map { it.first..it.last }
             .orEmpty()
     return if (cited.isEmpty()) {
@@ -113,8 +112,19 @@ internal fun rowsLabel(
 internal fun unitTitle(unit: AtomUnit): String =
     when (unit.kind) {
         AtomKind.HUNK -> unit.label
-        AtomKind.FILE, AtomKind.REST -> InsightBundle.message("atoms.rows.title.range", unit.rows.first.toString(), unit.rows.last.toString())
-        AtomKind.DECLARATION -> InsightBundle.message("atoms.rows.title.declaration", unit.label, unit.rows.first.toString(), unit.rows.last.toString())
+        AtomKind.FILE, AtomKind.REST ->
+            InsightBundle.message(
+                "atoms.rows.title.range",
+                unit.rows.first.toString(),
+                unit.rows.last.toString(),
+            )
+        AtomKind.DECLARATION ->
+            InsightBundle.message(
+                "atoms.rows.title.declaration",
+                unit.label,
+                unit.rows.first.toString(),
+                unit.rows.last.toString(),
+            )
     }
 
 /** The rows a snippet of [unit] may show as context; see [AtomSentenceRows.bounds]. */

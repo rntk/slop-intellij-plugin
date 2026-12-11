@@ -244,6 +244,7 @@ class AtomExtractionTest {
 
     @Test fun `outline atom declarations include non-callable declarations and decompose containers`() {
         val empty = RadarSymbols()
+
         fun decl(
             kind: RadarSymbolKind,
             name: String,

@@ -841,7 +841,10 @@ internal class CodeReviewPanel(
         return matching ?: addFrozenReview(snapshot, snapshot.scope.absolutePath.substringAfterLast('/'), setOf(target))
     }
 
-    internal fun scopedReview(snapshot: CodeSnapshot, title: String): CodeReviewTab? {
+    internal fun scopedReview(
+        snapshot: CodeSnapshot,
+        title: String,
+    ): CodeReviewTab? {
         if (disposed) return null
         return tabs.all.firstOrNull { tab ->
             !tab.state.refreshing &&
@@ -851,14 +854,21 @@ internal class CodeReviewPanel(
         } ?: addFrozenReview(snapshot, title, paths = null)
     }
 
-    private fun sameScopeFiles(a: CodeScope, b: CodeScope): Boolean =
+    private fun sameScopeFiles(
+        a: CodeScope,
+        b: CodeScope,
+    ): Boolean =
         a.path == b.path &&
             a.absolutePath == b.absolutePath &&
             a.entry == b.entry &&
             a.excludes == b.excludes &&
             a.filePaths == b.filePaths
 
-    private fun addFrozenReview(snapshot: CodeSnapshot, title: String, paths: Set<String>?): CodeReviewTab =
+    private fun addFrozenReview(
+        snapshot: CodeSnapshot,
+        title: String,
+        paths: Set<String>?,
+    ): CodeReviewTab =
         tabs.addFrozen(title, create = { focus, toChat ->
             CodeReviewTab(
                 project,

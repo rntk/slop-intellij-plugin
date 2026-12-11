@@ -191,7 +191,10 @@ class CodeMetricsViewTest {
         val canvas = NoteCanvas({ openedFiles += it to null }, {}, extension = cards).apply { setSize(1200, 800) }
         try {
             cards.semantic = SemanticResult.Counting
-            canvas.showNotes(dev.insight.review.ui.CanvasState(emptyList()))
+            canvas.showNotes(
+                dev.insight.review.ui
+                    .CanvasState(emptyList()),
+            )
             assertEquals(setOf(CanvasTabKey.Semantic), canvas.pageKeys)
             assertEquals("Metrics", canvas.tabs.getTitleAt(0))
             assertEquals("Counting…", descendants(canvas).filterIsInstance<JLabel>().single { it.name == "semantic-counting" }.text)
@@ -215,14 +218,20 @@ class CodeMetricsViewTest {
             assertEquals(listOf("HEAD~5..HEAD"), requestedTrends)
 
             cards.metricTrend = MetricTrendResult.Loading("HEAD~5..HEAD", 2, 5)
-            canvas.showNotes(dev.insight.review.ui.CanvasState(emptyList()))
+            canvas.showNotes(
+                dev.insight.review.ui
+                    .CanvasState(emptyList()),
+            )
             assertEquals(
                 "Calculating metrics for HEAD~5..HEAD (2/5)…",
                 descendants(canvas).filterIsInstance<JLabel>().single { it.name == "trend-loading" }.text,
             )
 
             cards.metricTrend = MetricTrendResult.Failed("HEAD~5..HEAD", "bad revision")
-            canvas.showNotes(dev.insight.review.ui.CanvasState(emptyList()))
+            canvas.showNotes(
+                dev.insight.review.ui
+                    .CanvasState(emptyList()),
+            )
             assertEquals(
                 "Could not calculate metric trend: bad revision",
                 descendants(canvas).filterIsInstance<JLabel>().single { it.name == "trend-error" }.text,
@@ -234,20 +243,50 @@ class CodeMetricsViewTest {
                     repository = "/repo",
                     points =
                         listOf(
-                            MetricTrendPoint("0000000", "0000000", "base", "dev", 1_700_000_000L, true, mapOf(Metric.CYCLOMATIC to 4, Metric.CODE_LINES to 20), emptyList()),
-                            MetricTrendPoint("1111111", "1111111", "add", "dev", 1_700_000_100L, false, mapOf(Metric.CYCLOMATIC to 7, Metric.CODE_LINES to 25), listOf("src/a.kt")),
+                            MetricTrendPoint(
+                                "0000000",
+                                "0000000",
+                                "base",
+                                "dev",
+                                1_700_000_000L,
+                                true,
+                                mapOf(
+                                    Metric.CYCLOMATIC to 4,
+                                    Metric.CODE_LINES to 20,
+                                ),
+                                emptyList(),
+                            ),
+                            MetricTrendPoint(
+                                "1111111",
+                                "1111111",
+                                "add",
+                                "dev",
+                                1_700_000_100L,
+                                false,
+                                mapOf(
+                                    Metric.CYCLOMATIC to 7,
+                                    Metric.CODE_LINES to 25,
+                                ),
+                                listOf("src/a.kt"),
+                            ),
                         ),
                     trackedFilesCount = 1,
                     skippedFilesCount = 1,
                 )
             cards.semantic = SemanticResult.Ready(changes)
             cards.metricTrend = MetricTrendResult.Ready(trend)
-            canvas.showNotes(dev.insight.review.ui.CanvasState(emptyList()))
+            canvas.showNotes(
+                dev.insight.review.ui
+                    .CanvasState(emptyList()),
+            )
             assertEquals("1 file skipped", descendants(canvas).filterIsInstance<JLabel>().single { it.name == "trend-skipped" }.text)
             assertEquals(Metric.CYCLOMATIC, descendants(canvas).filterIsInstance<MetricTrendChart>().single().metric)
 
             @Suppress("UNCHECKED_CAST")
-            val trendMetricBox = descendants(canvas).filterIsInstance<JComboBox<*>>().single { it.name == "trend-metric" } as JComboBox<Metric>
+            val trendMetricBox =
+                descendants(
+                    canvas,
+                ).filterIsInstance<JComboBox<*>>().single { it.name == "trend-metric" } as JComboBox<Metric>
             trendMetricBox.selectedItem = Metric.CODE_LINES
             assertEquals(Metric.CODE_LINES, descendants(canvas).filterIsInstance<MetricTrendChart>().single().metric)
 
@@ -258,9 +297,17 @@ class CodeMetricsViewTest {
             assertEquals(listOf("B.beta", "A.alpha"), complexity.rows().map { it.qualifiedName })
 
             @Suppress("UNCHECKED_CAST")
-            val complexityMetricBox = descendants(canvas).filterIsInstance<JComboBox<*>>().single { it.name == "semantic-metric" } as JComboBox<Metric>
+            val complexityMetricBox =
+                descendants(
+                    canvas,
+                ).filterIsInstance<JComboBox<*>>().single { it.name == "semantic-metric" } as JComboBox<Metric>
             complexityMetricBox.selectedItem = Metric.CODE_LINES
-            assertEquals(listOf("A.alpha", "B.beta"), descendants(canvas).filterIsInstance<CodeComplexityChart>().single().rows().map { it.qualifiedName })
+            assertEquals(
+                listOf("A.alpha", "B.beta"),
+                descendants(canvas).filterIsInstance<CodeComplexityChart>().single().rows().map {
+                    it.qualifiedName
+                },
+            )
 
             // Switch back to Metrics and click a single-file metric (TODOS -> src/b.kt).
             selectView(descendants(canvas), "semantic-mode", "METRICS")

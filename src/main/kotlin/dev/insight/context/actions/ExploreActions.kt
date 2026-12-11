@@ -306,7 +306,9 @@ private fun openScopedCodeView(
             opener.open(title, view) {
                 val dir = readAction { findCodeScopeFile(project, absolutePath, directory = true) }
                 if (dir == null) {
-                    withContext(Dispatchers.EDT) { report(project, InsightBundle.message("context.action.missing.file", context.location())) }
+                    withContext(
+                        Dispatchers.EDT,
+                    ) { report(project, InsightBundle.message("context.action.missing.file", context.location())) }
                     null
                 } else {
                     loadDirectorySnapshot(project, dir)

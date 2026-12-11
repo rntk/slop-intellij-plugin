@@ -15,7 +15,8 @@ class ReviewPickGitTargetsTest : BasePlatformTestCase() {
     private val builders: List<Pair<String, (List<ReviewSource>) -> ContextPick?>> =
         listOf(
             "Tree board" to { sources ->
-                val card = TreeRailCard("0:core", "Core", "Core > Auth", "Core", 0, sources.map { it.path }.toCollection(LinkedHashSet()), null)
+                val card =
+                    TreeRailCard("0:core", "Core", "Core > Auth", "Core", 0, sources.map { it.path }.toCollection(LinkedHashSet()), null)
                 treeRailCardContextPick(project, card, sources)
             },
             "Atoms" to { sources -> atomTopicContextPick(project, "Core > Auth", sources, AtomsContextHost()) },

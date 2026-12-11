@@ -83,7 +83,10 @@ internal class ViewerLru<K, V : JComponent>(
 ) {
     private val viewers = LinkedHashMap<K, V>(8, 0.75f, true)
 
-    fun getOrCreate(key: K, create: () -> V): V = viewers.getOrPut(key, create)
+    fun getOrCreate(
+        key: K,
+        create: () -> V,
+    ): V = viewers.getOrPut(key, create)
 
     fun trim(active: Set<K>) {
         val idle = viewers.keys.filter { it !in active }

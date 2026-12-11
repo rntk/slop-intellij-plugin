@@ -287,7 +287,12 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
 
         for (kind in listOf(ContextScopeKind.SYMBOL, ContextScopeKind.HUNK, ContextScopeKind.FILE_DIFF, ContextScopeKind.FILE)) {
             val req = request(diffPick, kind)
-            val ids = ContextActionRegistry.getInstance().actions(req).map { it.id }.toSet()
+            val ids =
+                ContextActionRegistry
+                    .getInstance()
+                    .actions(req)
+                    .map { it.id }
+                    .toSet()
             assertTrue(kind.name, "explore.canvas" in ids)
             assertTrue(kind.name, "explore.canvasRelated" in ids)
         }
@@ -312,7 +317,12 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
 
     fun testScopedViewsAreOfferedForFileDirectoryAndNonPatchChangeScopes() {
         val fileReq = request(pick(), ContextScopeKind.FILE)
-        val fileIds = ContextActionRegistry.getInstance().actions(fileReq).map { it.id }.toSet()
+        val fileIds =
+            ContextActionRegistry
+                .getInstance()
+                .actions(fileReq)
+                .map { it.id }
+                .toSet()
         assertTrue("explore.topics" in fileIds)
         assertTrue("explore.deepTopics" in fileIds)
         assertTrue("explore.atoms" in fileIds)
@@ -366,7 +376,12 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
         assertFalse("explore.atoms" in patchIds)
         assertFalse("explore.errorHandling" in patchIds)
 
-        val lineIds = ContextActionRegistry.getInstance().actions(request(pick(), ContextScopeKind.LINE)).map { it.id }.toSet()
+        val lineIds =
+            ContextActionRegistry
+                .getInstance()
+                .actions(request(pick(), ContextScopeKind.LINE))
+                .map { it.id }
+                .toSet()
         assertFalse("explore.topics" in lineIds)
         assertFalse("explore.deepTopics" in lineIds)
         assertFalse("explore.atoms" in lineIds)

@@ -36,9 +36,14 @@ internal class AtomViewedState {
 internal class AtomFileViewed(
     val shared: Boolean,
 ) {
-    private data class Sentence(val index: Int, val summary: SummarySegment)
+    private data class Sentence(
+        val index: Int,
+        val summary: SummarySegment,
+    )
 
-    private class BlockMarks(val default: Boolean) {
+    private class BlockMarks(
+        val default: Boolean,
+    ) {
         val sentences = mutableMapOf<Sentence, Boolean>()
     }
 

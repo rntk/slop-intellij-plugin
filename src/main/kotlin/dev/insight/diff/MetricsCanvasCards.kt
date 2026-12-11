@@ -374,7 +374,11 @@ internal class MetricsCanvasCards(
                         }
 
                     fun submitTrend() {
-                        val range = rangeBox.editor.item?.toString().orEmpty().trim()
+                        val range =
+                            rangeBox.editor.item
+                                ?.toString()
+                                .orEmpty()
+                                .trim()
                         trendRangeDraft = range
                         actions.loadMetricTrend(range)
                     }

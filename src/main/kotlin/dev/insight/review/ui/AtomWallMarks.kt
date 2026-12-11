@@ -3,8 +3,8 @@ package dev.insight.review.ui
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.ThreeStateCheckBox
 import dev.insight.InsightBundle
-import java.awt.Cursor
 import dev.insight.review.atoms.AtomRef
+import java.awt.Cursor
 import java.awt.Graphics
 import java.awt.Graphics2D
 import java.awt.Rectangle
@@ -82,7 +82,11 @@ internal abstract class AtomMarkCheckBox : JCheckBox() {
         val icon = g.create() as Graphics2D
         try {
             val alpha = paintAlpha.coerceIn(0.0, 1.0)
-            if (alpha < 1.0) icon.composite = java.awt.AlphaComposite.SrcOver.derive(alpha.toFloat())
+            if (alpha < 1.0) {
+                icon.composite =
+                    java.awt.AlphaComposite.SrcOver
+                        .derive(alpha.toFloat())
+            }
             icon.scale(paintScale, paintScale)
             icon.translate(0.0, paintOffsetY)
             markStamp.state =
@@ -107,10 +111,11 @@ internal class AtomWallMarks(
     private val path: String,
     private val viewed: AtomFileViewed,
 ) : JPanel(null) {
-    private val stamp = ThreeStateCheckBox().apply {
-        isOpaque = false
-        size = preferredSize
-    }
+    private val stamp =
+        ThreeStateCheckBox().apply {
+            isOpaque = false
+            size = preferredSize
+        }
     private val blocks = LinkedHashMap<String, List<Mark>>()
     private var zoom = 0.0
     private var topClip = 0
@@ -128,7 +133,11 @@ internal class AtomWallMarks(
         isFocusable = false
     }
 
-    fun addBlock(block: AtomWallBody.Block, titleRowHeight: Int, body: AtomWallBody) {
+    fun addBlock(
+        block: AtomWallBody.Block,
+        titleRowHeight: Int,
+        body: AtomWallBody,
+    ) {
         this.body = body
         val label = unitTitle(block.entry.unit)
         blocks[block.entry.unit.id] =
@@ -140,7 +149,11 @@ internal class AtomWallMarks(
             }
     }
 
-    private fun mark(hit: AtomRef, iconRowHeight: Int, label: String): Mark =
+    private fun mark(
+        hit: AtomRef,
+        iconRowHeight: Int,
+        label: String,
+    ): Mark =
         Mark(hit, (iconRowHeight - stamp.height) / 2, label).also {
             it.sync()
             add(it)
@@ -167,7 +180,11 @@ internal class AtomWallMarks(
     /** The checkboxes in reading order that can take focus now. */
     fun focusable(): List<JCheckBox> = blocks.values.flatten().filter { it.isVisible }
 
-    fun place(bounds: Rectangle, zoom: Double, topClip: Int) {
+    fun place(
+        bounds: Rectangle,
+        zoom: Double,
+        topClip: Int,
+    ) {
         this.topClip = topClip.coerceIn(0, bounds.height)
         setBounds(bounds)
         if (this.zoom != zoom) {
@@ -183,7 +200,10 @@ internal class AtomWallMarks(
         }
     }
 
-    override fun contains(x: Int, y: Int): Boolean = y >= topClip && super.contains(x, y)
+    override fun contains(
+        x: Int,
+        y: Int,
+    ): Boolean = y >= topClip && super.contains(x, y)
 
     override fun paintChildren(g: Graphics) {
         val clipped = g.create()
@@ -233,10 +253,11 @@ internal class AtomFileMark(
     val path: String,
     private val state: () -> Boolean?,
 ) : AtomMarkCheckBox() {
-    private val stamp = ThreeStateCheckBox().apply {
-        isOpaque = false
-        size = preferredSize
-    }
+    private val stamp =
+        ThreeStateCheckBox().apply {
+            isOpaque = false
+            size = preferredSize
+        }
     private var scale = 1.0
     private var headerHeight = stamp.height
 
@@ -266,7 +287,10 @@ internal class AtomFileMark(
 
     override fun onKeyboardFocus() = onFocus()
 
-    fun place(area: Rectangle2D.Double?, headerHeight: Int) {
+    fun place(
+        area: Rectangle2D.Double?,
+        headerHeight: Int,
+    ) {
         if (area == null) {
             isVisible = false
             setBounds(0, 0, 0, 0)

@@ -284,20 +284,68 @@ class AtomSummaryCacheTest {
             val invalidPayloads =
                 listOf(
                     "{not-json",
-                    mutateValidJson { obj -> obj.getAsJsonArray("units")[0].asJsonObject.getAsJsonArray("atoms").remove(0) },
-                    mutateValidJson { obj -> obj.getAsJsonArray("units")[0].asJsonObject.getAsJsonArray("atoms")[0].asJsonObject.addProperty("first", 0) },
-                    mutateValidJson { obj -> obj.getAsJsonArray("units")[0].asJsonObject.getAsJsonArray("atoms")[0].asJsonObject.addProperty("first", 3) },
-                    mutateValidJson { obj -> obj.getAsJsonArray("units")[0].asJsonObject.getAsJsonArray("atoms")[0].asJsonObject.addProperty("last", 99) },
                     mutateValidJson { obj ->
-                        val secondId = obj.getAsJsonArray("units")[0].asJsonObject.getAsJsonArray("atoms")[0].asJsonObject["id"].asString
-                        obj.getAsJsonArray("units")[1].asJsonObject.getAsJsonArray("atoms")[0].asJsonObject.addProperty("id", secondId)
+                        obj
+                            .getAsJsonArray("units")[0]
+                            .asJsonObject
+                            .getAsJsonArray("atoms")
+                            .remove(0)
                     },
-                    mutateValidJson { obj -> obj.getAsJsonArray("units")[0].asJsonObject.getAsJsonArray("atoms")[0].asJsonObject.addProperty("kind", "HUNK") },
+                    mutateValidJson { obj ->
+                        obj
+                            .getAsJsonArray("units")[0]
+                            .asJsonObject
+                            .getAsJsonArray("atoms")[0]
+                            .asJsonObject
+                            .addProperty("first", 0)
+                    },
+                    mutateValidJson { obj ->
+                        obj
+                            .getAsJsonArray("units")[0]
+                            .asJsonObject
+                            .getAsJsonArray("atoms")[0]
+                            .asJsonObject
+                            .addProperty("first", 3)
+                    },
+                    mutateValidJson { obj ->
+                        obj
+                            .getAsJsonArray("units")[0]
+                            .asJsonObject
+                            .getAsJsonArray("atoms")[0]
+                            .asJsonObject
+                            .addProperty("last", 99)
+                    },
+                    mutateValidJson { obj ->
+                        val secondId =
+                            obj
+                                .getAsJsonArray("units")[0]
+                                .asJsonObject
+                                .getAsJsonArray("atoms")[0]
+                                .asJsonObject["id"]
+                                .asString
+                        obj
+                            .getAsJsonArray("units")[1]
+                            .asJsonObject
+                            .getAsJsonArray("atoms")[0]
+                            .asJsonObject
+                            .addProperty("id", secondId)
+                    },
+                    mutateValidJson { obj ->
+                        obj
+                            .getAsJsonArray("units")[0]
+                            .asJsonObject
+                            .getAsJsonArray("atoms")[0]
+                            .asJsonObject
+                            .addProperty("kind", "HUNK")
+                    },
                 )
 
             for (payload in invalidPayloads) {
                 writeRaw(payload)
-                assertTrue("Expected decode rejection for payload: $payload", AtomSummaryCache(diskCache, "code").restore(listOf(source)).isEmpty())
+                assertTrue(
+                    "Expected decode rejection for payload: $payload",
+                    AtomSummaryCache(diskCache, "code").restore(listOf(source)).isEmpty(),
+                )
             }
 
             // Sanity check: restoring the untouched valid JSON works again.

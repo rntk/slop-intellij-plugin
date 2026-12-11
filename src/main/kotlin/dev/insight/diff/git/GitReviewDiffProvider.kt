@@ -163,7 +163,11 @@ class GitReviewDiffProvider : ReviewDiffProvider {
                 }
             val parentLine =
                 try {
-                    Git.getInstance().runCommand(parentHandler).getOutputOrThrow().trim()
+                    Git
+                        .getInstance()
+                        .runCommand(parentHandler)
+                        .getOutputOrThrow()
+                        .trim()
                 } catch (_: VcsException) {
                     ""
                 }

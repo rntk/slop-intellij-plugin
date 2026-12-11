@@ -108,7 +108,12 @@ class AtomSummaryWorkflowTest {
             val expectedUnits = listOf(plannedUnit, reusedUnit, mergedUnit, AtomUnit.of(listOf(separate)))
             assertEquals(expectedUnits, result.document.summaries.units)
             assertTrue(result.document.summaries.complete)
-            assertEquals("Kept summary.", result.document.summaries.summary(reusedUnit.id)?.text)
+            assertEquals(
+                "Kept summary.",
+                result.document.summaries
+                    .summary(reusedUnit.id)
+                    ?.text,
+            )
 
             // Save is called first with the merge plan + reused summary before any completion executes,
             // then once after each accepted 1-unit batch.
@@ -197,7 +202,12 @@ class AtomSummaryWorkflowTest {
             assertTrue(result.error!!.contains("network down"))
             assertFalse(result.document.summaries.complete)
             assertEquals(listOf(fails), result.document.summaries.missing())
-            assertEquals("Reused.", result.document.summaries.summary(reused.id)?.text)
+            assertEquals(
+                "Reused.",
+                result.document.summaries
+                    .summary(reused.id)
+                    ?.text,
+            )
             assertNotNull(result.document.summaries.summary(succeeds.id))
             assertNull(result.document.summaries.summary(fails.id))
 
