@@ -47,7 +47,6 @@ internal data class TopicsCanvasActions(
 internal data class TopicsCardLabels(
     val title: String,
     val tooltip: String,
-    val command: String = "/topics",
     val singular: String = "topic",
     val plural: String = "topics",
     val closeText: String = "Remove change topics",
@@ -370,9 +369,9 @@ internal class TopicsCanvasCard(
                                 name = "topics-generate",
                                 tooltip =
                                     if (topics.complete) {
-                                        "Classify every ${labels.entry} again (${labels.command})"
+                                        "Classify every ${labels.entry} again"
                                     } else {
-                                        "Give every remaining ${labels.entry} a ${labels.singular} (${labels.command})"
+                                        "Give every remaining ${labels.entry} a ${labels.singular}"
                                     },
                                 primary = true,
                             ).apply {

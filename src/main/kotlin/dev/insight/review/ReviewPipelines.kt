@@ -1,24 +1,34 @@
 package dev.insight.review
 
 /**
- * A generation pipeline a review can run through its chat [command], or for [ATOMS] through the Atoms page's own run. The
- * Start page schedules several, and [ReviewPipelineQueue] runs them one by one, in this order: file summaries come before the
+ * A generation pipeline a review runs in the background, outside its chat: from the view that shows its result, or scheduled
+ * from the Start page. [ReviewPipelineQueue] runs scheduled ones one by one, in this order: file summaries come before the
  * topic and grouping summaries that reuse them.
  */
 internal enum class ReviewPipeline(
-    /** The chat command that runs this pipeline; null for [ATOMS], which runs outside the chat. */
-    val command: ReviewCommand?,
     val label: String,
     val tooltip: String,
+    /** The pipeline reads a diff, so only diff reviews offer it. */
+    private val diffOnly: Boolean = false,
 ) {
-    SUMMARIES(ReviewCommand.SUMMARIES, "Summaries", "Summarize every file and folder, up to the whole review"),
-    TOPICS(ReviewCommand.TOPICS, "Topics", "Classify every file by code subsystem and capability"),
-    TOPIC_SUMMARIES(ReviewCommand.TOPIC_SUMMARIES, "Fill topic summaries", "Fill missing summaries for every topic and subtopic"),
-    GROUPING(ReviewCommand.GROUPING, "Grouping", "Group every changed file by shared change cause and affected code"),
-    GROUPING_SUMMARIES(ReviewCommand.GROUPING_SUMMARIES, "Fill grouping summaries", "Fill missing summaries for every group and subgroup"),
-    ATOMS(null, "Atoms", "Summarize every change and declaration of the whole review in brief, linked sentences"),
-    WALKTHROUGH(ReviewCommand.WALKTHROUGH, "Walkthrough", "Trace what caused each change and what it leads to"),
+    SUMMARIES("Summaries", "Summarize every file and folder, up to the whole review"),
+    TOPICS("Topics", "Classify every file by code subsystem and capability"),
+    TOPIC_SUMMARIES("Fill topic summaries", "Fill missing summaries for every topic and subtopic"),
+    GROUPING("Grouping", "Group every changed file by shared change cause and affected code", diffOnly = true),
+    GROUPING_SUMMARIES("Fill grouping summaries", "Fill missing summaries for every group and subgroup", diffOnly = true),
+    ATOMS("Atoms", "Summarize every change and declaration of the whole review in brief, linked sentences"),
+    WALKTHROUGH("Walkthrough", "Trace what caused each change and what it leads to", diffOnly = true),
     ;
+
+    /** The background progress title of a run; [subject] is the tab's evidence vocabulary, "code" or "change". */
+    fun progressTitle(subject: String): String =
+        when (this) {
+            SUMMARIES, TOPIC_SUMMARIES, GROUPING_SUMMARIES -> "Generating $subject summaries"
+            TOPICS -> "Generating $subject topics"
+            GROUPING -> "Generating $subject grouping"
+            ATOMS -> "Generating $subject atoms"
+            WALKTHROUGH -> "Walking through the $subject"
+        }
 
     /** The pipeline whose result this one fills in, so the Start page shows it beneath; null for a pipeline of its own. */
     val follows: ReviewPipeline? get() =
@@ -30,8 +40,8 @@ internal enum class ReviewPipeline(
 
     companion object {
         /** Grouping and Walkthrough are available for diff reviews; Atoms for both. */
-        val code: List<ReviewPipeline> = entries.filter { it.command == null || it.command in ReviewCommand.code }
-        val diff: List<ReviewPipeline> = entries.filter { it.command == null || it.command in ReviewCommand.diff }
+        val code: List<ReviewPipeline> = entries.filterNot { it.diffOnly }
+        val diff: List<ReviewPipeline> = entries
 
         /** Persisted [selection] text: pipeline names separated by commas; unknown names are dropped. */
         fun parse(text: String?): Set<ReviewPipeline> =

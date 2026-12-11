@@ -120,7 +120,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
         val model = DiffWordsModel().apply { updateFiles(files) }
         val words = wordChanges(files)
         model.setWordCount(files, model.scope, words)
-        val explanation = ExplainResult("/explain", "An explanation.", running = false)
+        val explanation = ExplainResult("Explain", "An explanation.", running = false)
         val cards = DiffCanvasCards({})
         val canvas = NoteCanvas({}, {}, extension = cards).apply { setSize(1200, 800) }
         try {

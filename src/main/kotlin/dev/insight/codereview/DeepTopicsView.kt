@@ -173,7 +173,6 @@ internal class DeepTopicsView(
                 TopicsCardLabels(
                     title = "Deep topics",
                     tooltip = "Functions, methods, and types grouped by responsibility using PSI",
-                    command = "Classify",
                     closeText = if (onClose != null) "Remove deep topics" else "Clear deep topics",
                     entry = "symbol",
                     entries = "symbols",

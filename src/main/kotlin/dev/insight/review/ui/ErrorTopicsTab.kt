@@ -112,7 +112,6 @@ internal class ErrorTopicsTab(
                 TopicsCardLabels(
                     "Construct topics",
                     "Construct sites grouped by their role and what they act on",
-                    command = "Classify",
                     closeText = "Remove construct topics",
                     entry = "site",
                     entries = "sites",

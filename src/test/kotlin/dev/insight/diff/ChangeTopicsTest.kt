@@ -14,8 +14,6 @@ import dev.insight.review.SummaryKind
 import dev.insight.review.TopicEntry
 import dev.insight.review.buildSummaryTree
 import dev.insight.review.groupingReply
-import dev.insight.review.isGroupingRequest
-import dev.insight.review.isTopicsRequest
 import dev.insight.review.normalizeTopic
 import dev.insight.review.reviewJson
 import dev.insight.review.summarize
@@ -437,13 +435,6 @@ class ChangeTopicsTest {
         assertTrue(state.isCollapsed(storage))
         state.summaryFilter = ""
         assertTrue("Clearing the field restores the folding", state.fullOutline(card).nodes.all(state::isCollapsed))
-    }
-
-    @Test fun `command recognizes topics without capturing ordinary questions`() {
-        listOf("topics", "/topics", " /TOPICS auth ").forEach { assertTrue(isTopicsRequest(it)) }
-        listOf("topics about auth", "/topicsExtra", "What topics changed?").forEach { assertFalse(isTopicsRequest(it)) }
-        listOf("grouping", "/grouping", " /GROUPING errors ").forEach { assertTrue(isGroupingRequest(it)) }
-        listOf("grouping about errors", "/groupingExtra", "How are files grouped?").forEach { assertFalse(isGroupingRequest(it)) }
     }
 
     @Test fun `grouping generator orders change cause before code subsystem and stays independent of topics`() =

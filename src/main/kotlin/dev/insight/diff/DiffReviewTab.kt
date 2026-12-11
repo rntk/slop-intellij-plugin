@@ -16,6 +16,7 @@ import dev.insight.InsightBundle
 import dev.insight.agent.ChatBackend
 import dev.insight.agent.ChatMessage
 import dev.insight.agent.ChatProfile
+import dev.insight.agent.ChatRole
 import dev.insight.agent.ChatTool
 import dev.insight.agent.SourcePoint
 import dev.insight.agent.SourceSide
@@ -66,10 +67,10 @@ import dev.insight.review.CanvasTabKey
 import dev.insight.review.CapturedReviewContext
 import dev.insight.review.ChartPathSearch
 import dev.insight.review.ChatFocus
+import dev.insight.review.ExplainTarget
 import dev.insight.review.GROUPING_SUMMARIES_MISSING
 import dev.insight.review.ReviewCodeLocation
 import dev.insight.review.ReviewCodeNavigation
-import dev.insight.review.ReviewCommand
 import dev.insight.review.ReviewDiskCache
 import dev.insight.review.ReviewNote
 import dev.insight.review.ReviewPipeline
@@ -85,11 +86,9 @@ import dev.insight.review.atoms.ReviewDialect
 import dev.insight.review.atoms.diffAtoms
 import dev.insight.review.chatFocus
 import dev.insight.review.current
-import dev.insight.review.groupingReply
-import dev.insight.review.reviewProgressTitle
-import dev.insight.review.summariesFocus
-import dev.insight.review.summariesReply
-import dev.insight.review.topicsReply
+import dev.insight.review.explainRequest
+import dev.insight.review.incompleteSummariesReport
+import dev.insight.review.incompleteTopicsReport
 import dev.insight.review.ui.AtomsMode
 import dev.insight.review.ui.CanvasState
 import dev.insight.review.ui.ChartSearchActions
@@ -353,8 +352,8 @@ internal class DiffReviewTab(
                 ),
             topicActions =
                 TopicCanvasActions(
-                    fillTopicSummaries = { if (canSummarize) session.send("/topic-summaries") },
-                    generateTopics = { if (canSummarize) session.send("/topics") },
+                    fillTopicSummaries = { startPipeline(ReviewPipeline.TOPIC_SUMMARIES) },
+                    generateTopics = { startPipeline(ReviewPipeline.TOPICS) },
                     removeTopics = {
                         state.hideTopics()
                         renderCanvas()
@@ -363,8 +362,8 @@ internal class DiffReviewTab(
                 ),
             groupingActions =
                 TopicCanvasActions(
-                    fillTopicSummaries = { if (canSummarize) session.send("/grouping-summaries") },
-                    generateTopics = { if (canSummarize) session.send("/grouping") },
+                    fillTopicSummaries = { startPipeline(ReviewPipeline.GROUPING_SUMMARIES) },
+                    generateTopics = { startPipeline(ReviewPipeline.GROUPING) },
                     removeTopics = {
                         state.hideGrouping()
                         renderCanvas()
@@ -475,7 +474,7 @@ internal class DiffReviewTab(
     }
 
     override val session =
-        object : ChatSession(
+        ChatSession(
             project,
             scope,
             backendFactory = { createBackend() },
@@ -485,17 +484,82 @@ internal class DiffReviewTab(
                     "Ask about ${focus.label}. Its summaries and diff are in this chat's context; other project files are read when a " +
                         "question needs them."
                 } else {
-                    "Ask about ${if (paths == null) "the current changes" else "the selected files' changes"}, " +
-                        "or type /summaries to read the change from the whole down to each file. " +
-                        "Use /topics to read every diff as one document grouped by code topic, or /grouping to " +
-                        "group by shared change cause. " +
-                        "Use Explain on a summary, or /explain with a path, to learn how a change works and why."
+                    "Ask about ${if (paths == null) "the current changes" else "the selected files' changes"}. " +
+                        "Summaries, Topics, Grouping, Walkthrough and Explain run from the review's views."
                 },
-        ) {
-            override fun replyProgressTitle(text: String): String? =
-                reviewProgressTitle(text, "change", ReviewCommand.diff)
-                    .takeUnless { ReviewCommand.parse(text, ReviewCommand.diff) == ReviewCommand.WALKTHROUGH }
+        )
+
+    override val subject = "change"
+
+    override suspend fun runPipeline(pipeline: ReviewPipeline): String? {
+        if (pipeline == ReviewPipeline.WALKTHROUGH) {
+            // The Walkthrough page shows its own progress; a scheduled run builds it without opening the page.
+            val job = withContext(Dispatchers.EDT) { startWalkthrough() } ?: return null
+            try {
+                job.join()
+            } catch (e: CancellationException) {
+                job.cancel()
+                throw e
+            }
+            return withContext(Dispatchers.EDT) { walkthroughReply().takeUnless { state.walkthrough?.complete == true } }
         }
+        val (context, files) = withContext(Dispatchers.EDT) { captureContext() to state.snapshot.files }
+        val complete =
+            tracedFileCompletion(
+                files.map { TraceFile(it.path, patch = it.patch, before = it.before, after = it.after) },
+                resolveCompletion(complete),
+            )
+        val readDiffs = { diffReviewTools(context).single { it.definition.name == "read_diff_files" } }
+        return when (pipeline) {
+            ReviewPipeline.TOPICS -> {
+                val run =
+                    withCountProgress("Classifying changed files…", "files classified") { onProgress ->
+                        diffTopicGenerator(complete, readDiffs(), contextCharsForOutput = configuredContextCharsForOutput(48_000))
+                            .run(context.startTopics(), "", context::assignTopic, {}, onProgress)
+                    }
+                incompleteTopicsReport(run)
+            }
+            ReviewPipeline.GROUPING -> {
+                val run =
+                    withCountProgress("Grouping changed files…", "files grouped") { onProgress ->
+                        diffGroupingGenerator(complete, readDiffs(), contextCharsForOutput = configuredContextCharsForOutput(48_000))
+                            .run(context.startGrouping(), "", context::assignGrouping, {}, onProgress)
+                    }
+                incompleteTopicsReport(run, grouping = true)
+            }
+            ReviewPipeline.SUMMARIES, ReviewPipeline.TOPIC_SUMMARIES, ReviewPipeline.GROUPING_SUMMARIES -> {
+                // Code walks the tree and batches the requests; the model only writes text, without a chat history or tool loop.
+                val run =
+                    withCountProgress("Summarizing the change…", "summaries") { onProgress ->
+                        createSummarizer(complete, context)
+                            .run(
+                                when (pipeline) {
+                                    ReviewPipeline.TOPIC_SUMMARIES -> context.startTopicSummaries()
+                                    ReviewPipeline.GROUPING_SUMMARIES -> context.startGroupingSummaries()
+                                    else -> context.startSummaries()
+                                },
+                                "",
+                                when (pipeline) {
+                                    ReviewPipeline.TOPIC_SUMMARIES -> context::summarizeTopics
+                                    ReviewPipeline.GROUPING_SUMMARIES -> context::summarizeGrouping
+                                    else -> context::summarize
+                                },
+                                {},
+                                onProgress,
+                            )
+                    }
+                when (pipeline) {
+                    ReviewPipeline.TOPIC_SUMMARIES -> incompleteSummariesReport(run, TOPIC_SUMMARIES_MISSING)
+                    ReviewPipeline.GROUPING_SUMMARIES -> incompleteSummariesReport(run, GROUPING_SUMMARIES_MISSING)
+                    else -> incompleteSummariesReport(run)
+                }
+            }
+            else -> error("Diff reviews do not run ${pipeline.label} here")
+        }
+    }
+
+    override suspend fun explainReply(target: ExplainTarget): String =
+        createBackend().reply(listOf(ChatMessage(ChatRole.USER, explainRequest(target, diff = true)))) {}
 
     private fun createBackend(): ChatBackend =
         object : ChatBackend {
@@ -517,91 +581,11 @@ internal class DiffReviewTab(
                         )
                     }
                 val files = snapshot.files
-                val question = messages.lastOrNull()?.text.orEmpty()
-                val command = ReviewCommand.parse(question, ReviewCommand.diff)
-                if (command == ReviewCommand.WALKTHROUGH) {
-                    val job =
-                        withContext(Dispatchers.EDT) {
-                            if (runningPipeline != ReviewPipeline.WALKTHROUGH) openWalkthrough()
-                            startWalkthrough(summariesFocus(question).ifEmpty { null })
-                        } ?: return "There are no changed files to walk through."
-                    try {
-                        job.join()
-                    } catch (e: CancellationException) {
-                        job.cancel()
-                        throw e
-                    }
-                    return withContext(Dispatchers.EDT) { walkthroughReply() }
-                }
-                val rawComplete = resolveCompletion(complete)
-                val complete =
-                    tracedFileCompletion(
-                        files.map { TraceFile(it.path, patch = it.patch, before = it.before, after = it.after) },
-                        rawComplete,
-                    )
-                if (command == ReviewCommand.TOPICS) {
-                    val run =
-                        withCountProgress("Classifying changed files…", "files classified") { onProgress ->
-                            diffTopicGenerator(
-                                complete,
-                                diffReviewTools(context).single {
-                                    it.definition.name == "read_diff_files"
-                                },
-                                contextCharsForOutput = configuredContextCharsForOutput(48_000),
-                            ).run(context.startTopics(), summariesFocus(question), context::assignTopic, onToolCall, onProgress)
-                        }
-                    return topicsReply(run)
-                }
-                if (command == ReviewCommand.GROUPING) {
-                    val run =
-                        withCountProgress("Grouping changed files…", "files grouped") { onProgress ->
-                            diffGroupingGenerator(
-                                complete,
-                                diffReviewTools(context).single {
-                                    it.definition.name == "read_diff_files"
-                                },
-                                contextCharsForOutput = configuredContextCharsForOutput(48_000),
-                            ).run(context.startGrouping(), summariesFocus(question), context::assignGrouping, onToolCall, onProgress)
-                        }
-                    return groupingReply(run)
-                }
-                if (command == ReviewCommand.SUMMARIES ||
-                    command == ReviewCommand.TOPIC_SUMMARIES ||
-                    command == ReviewCommand.GROUPING_SUMMARIES
-                ) {
-                    val topicSummaries = command == ReviewCommand.TOPIC_SUMMARIES
-                    val groupingSummaries = command == ReviewCommand.GROUPING_SUMMARIES
-                    // Code walks the tree and batches the requests; the model only writes text, without a chat history or tool loop.
-                    val run =
-                        withCountProgress("Summarizing the change…", "summaries") { onProgress ->
-                            createSummarizer(complete, context)
-                                .run(
-                                    when {
-                                        topicSummaries -> context.startTopicSummaries()
-                                        groupingSummaries -> context.startGroupingSummaries()
-                                        else -> context.startSummaries()
-                                    },
-                                    summariesFocus(question),
-                                    when {
-                                        topicSummaries -> context::summarizeTopics
-                                        groupingSummaries -> context::summarizeGrouping
-                                        else -> context::summarize
-                                    },
-                                    onToolCall,
-                                    onProgress,
-                                )
-                        }
-                    return when {
-                        topicSummaries -> summariesReply(run, missing = TOPIC_SUMMARIES_MISSING)
-                        groupingSummaries -> summariesReply(run, missing = GROUPING_SUMMARIES_MISSING)
-                        else -> summariesReply(run)
-                    }
-                }
-                val request = chatTurn(messages, files, diff = true) ?: return "There are no changed files to explain."
+                if (files.isEmpty()) return "There are no changed files."
                 // Reviews accumulate evidence for many rounds; evict in chunks so the request prefix stays cacheable.
                 val budget = configuredChatBudget(ChatProfile.REVIEW)
                 return LlmChatBackend(
-                    rawComplete,
+                    resolveCompletion(complete),
                     chatTools(context),
                     diffReviewPrompt() + diffFocusPrompt(files, turnFocus),
                     budget,
@@ -612,7 +596,7 @@ internal class DiffReviewTab(
                             { withContext(Dispatchers.EDT) { focusState(snapshot, turnFocus) } }
                         },
                     contextLabel = if (turnFocus == null) "Current diff snapshot" else "Current focus snapshot",
-                ).reply(request, onToolCall)
+                ).reply(messages, onToolCall)
             }
         }
 
@@ -739,7 +723,7 @@ internal class DiffReviewTab(
 
     init {
         minimumSize = JBUI.size(300, 200)
-        chat.input.emptyText.text = "/summaries, /topics, /grouping, /walkthrough, /explain or ask about this tab's changes…"
+        chat.input.emptyText.text = "Ask about this tab's changes…"
         add(
             tileArea(scopeLabel) {
                 state.clearNotes()
@@ -1155,7 +1139,7 @@ internal class DiffReviewTab(
         return job
     }
 
-    /** The chat's answer to /walkthrough once its run ended. */
+    /** The report of a scheduled walkthrough run once it ended. */
     private fun walkthroughReply(): String {
         val walkthrough = state.walkthrough ?: return walkMessage ?: "The walkthrough did not run."
         val coverage = walkthrough.coverage()

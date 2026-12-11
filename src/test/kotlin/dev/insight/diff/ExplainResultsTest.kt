@@ -1,7 +1,5 @@
 package dev.insight.diff
 
-import dev.insight.agent.ChatMessage
-import dev.insight.agent.ChatRole
 import dev.insight.review.ExplainResults
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -10,56 +8,40 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExplainResultsTest {
-    @Test fun `completion publishes the answer only once`() {
+    @Test fun `a run shows progress under its heading, then its answer`() {
         val results = ExplainResults()
-        val request = ChatMessage(ChatRole.USER, "/explain src/app")
-        assertTrue(results.update(listOf(request), busy = true))
-        assertTrue(results.result!!.running)
-        val progress = listOf(request, ChatMessage(ChatRole.TOOL, "read_code"))
-        assertFalse(results.update(progress, busy = true))
-        val finished = progress + ChatMessage(ChatRole.ASSISTANT, "The cache avoids repeated reads.")
-        // File-trace notifications can arrive before the session has finished publishing the reply.
-        assertFalse(results.update(finished, busy = true))
-        assertTrue(results.update(finished, busy = false))
-        assertEquals("The cache avoids repeated reads.", results.result!!.text)
-        assertFalse(results.result!!.running)
-        assertFalse(results.update(finished, busy = false))
-        assertFalse(results.update(finished + ChatMessage(ChatRole.USER, "Another question"), busy = true))
-        assertEquals("The cache avoids repeated reads.", results.result!!.text)
-    }
-
-    @Test fun `failures and cancellation replace the progress message`() {
-        listOf("The response failed: connection refused", "Stopped.").forEach { notice ->
-            val results = ExplainResults()
-            val request = ChatMessage(ChatRole.USER, "/explain")
-            results.update(listOf(request), busy = true)
-            assertTrue(results.update(listOf(request, ChatMessage(ChatRole.NOTICE, notice)), busy = false))
-            assertEquals(notice, results.result!!.text)
-            assertFalse(results.result!!.running)
-        }
-    }
-
-    @Test fun `repeating a command starts a new result and a new chat forgets it`() {
-        val results = ExplainResults()
-        val request = ChatMessage(ChatRole.USER, "/explain")
-        val history = listOf(request, ChatMessage(ChatRole.ASSISTANT, "First answer"))
-        results.update(listOf(request), busy = true)
-        results.update(history, busy = false)
-        val repeated = history + request.copy()
-        assertTrue(results.update(repeated, busy = true))
-        assertTrue(results.result!!.running)
-        assertTrue(results.update(repeated + ChatMessage(ChatRole.ASSISTANT, "Second answer"), busy = false))
-        assertEquals("Second answer", results.result!!.text)
-        assertTrue(results.update(emptyList(), busy = false))
         assertNull(results.result)
-        assertFalse(results.update(emptyList(), busy = false))
+        results.start("Explain src/app")
+        assertTrue(results.running)
+        assertEquals("Explain src/app", results.result!!.heading)
+        results.finish("The cache avoids repeated reads.")
+        assertFalse(results.running)
+        assertEquals("Explain src/app", results.result!!.heading)
+        assertEquals("The cache avoids repeated reads.", results.result!!.text)
+    }
+
+    @Test fun `a new run replaces the previous answer`() {
+        val results = ExplainResults()
+        results.start("Explain src/app")
+        results.finish("First answer")
+        results.start("Explain src/db")
+        assertTrue(results.running)
+        results.finish("Second answer")
+        assertEquals("Explain src/db", results.result!!.heading)
+        assertEquals("Second answer", results.result!!.text)
     }
 
     @Test fun `an empty answer leaves a visible explanation instead of a blank result`() {
         val results = ExplainResults()
-        val request = ChatMessage(ChatRole.USER, "/explain")
-        results.update(listOf(request), busy = true)
-        results.update(listOf(request, ChatMessage(ChatRole.ASSISTANT, "")), busy = false)
+        results.start("Explain")
+        results.finish("")
         assertTrue(results.result!!.text.contains("No explanation was returned"))
+        assertFalse(results.running)
+    }
+
+    @Test fun `finishing without a started run shows nothing`() {
+        val results = ExplainResults()
+        results.finish("Orphan answer")
+        assertNull(results.result)
     }
 }

@@ -176,10 +176,6 @@ internal fun normalizeTopic(value: String): String? {
     return parts.joinToString(" > ")
 }
 
-internal fun isTopicsRequest(text: String): Boolean = ReviewCommand.parse(text) == ReviewCommand.TOPICS
-
-internal fun isGroupingRequest(text: String): Boolean = ReviewCommand.parse(text) == ReviewCommand.GROUPING
-
 data class ReviewTopicsRun(
     val topics: ReviewTopics,
     val requests: Int,
@@ -356,6 +352,7 @@ class ReviewTopicGenerator internal constructor(
     }
 }
 
+/** The report of a Topics run, written by code: what landed on the canvas, or what is still missing and why. */
 internal fun topicsReply(
     run: ReviewTopicsRun,
     empty: String = "There are no changed files to classify.",
@@ -366,11 +363,12 @@ internal fun topicsReply(
         if (run.topics.complete) {
             ""
         } else {
-            "\n\nSome files still need topics. Run /topics to continue." +
+            "\n\nSome files still need topics. Click Continue on the Topics page." +
                 (run.error?.let { " Last failure: ${it.take(300)}" } ?: "")
         }
 }
 
+/** The report of a Grouping run; see [topicsReply]. */
 internal fun groupingReply(
     run: ReviewTopicsRun,
     empty: String = "There are no changed files to group.",
@@ -381,7 +379,18 @@ internal fun groupingReply(
         if (run.topics.complete) {
             ""
         } else {
-            "\n\nSome files still need grouping. Run /grouping to continue." +
+            "\n\nSome files still need grouping. Click Continue on the Grouping page." +
                 (run.error?.let { " Last failure: ${it.take(300)}" } ?: "")
         }
 }
+
+/** The report of a Topics or [grouping] run that left files unassigned; null when it completed or had no files. */
+internal fun incompleteTopicsReport(
+    run: ReviewTopicsRun,
+    grouping: Boolean = false,
+): String? =
+    when {
+        run.topics.files.isEmpty() || run.topics.complete -> null
+        grouping -> groupingReply(run)
+        else -> topicsReply(run)
+    }

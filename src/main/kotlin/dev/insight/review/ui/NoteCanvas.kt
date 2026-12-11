@@ -172,7 +172,6 @@ internal class NoteCanvas(
             TopicsCardLabels(
                 vocabulary.groupingTitle,
                 vocabulary.groupingTooltip,
-                command = "/grouping",
                 singular = "group",
                 plural = "groups",
                 closeText = "Remove change grouping",

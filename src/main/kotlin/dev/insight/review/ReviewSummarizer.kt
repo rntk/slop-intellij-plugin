@@ -156,7 +156,7 @@ class ReviewSummarizer internal constructor(
         onProgress: suspend (done: Int, total: Int) -> Unit = { _, _ -> },
         /** Limits generation to these nodes; existing text outside them is only context. */
         nodeIds: Set<Int>? = null,
-        /** Adds query context without changing the normal summary instructions or the explicit /summaries focus. */
+        /** Adds query context without changing the normal summary instructions or the run's explicit focus. */
         queryContext: String = "",
         /** Optional instructions for this regeneration, preserved in full including paragraph breaks. */
         instructions: String = "",
@@ -392,16 +392,14 @@ private val SummaryNode.requestKind: String
 
 private val TOPIC_SUMMARY_GUIDANCE = PromptTemplates.load("review-topic-summary.md")
 
-internal fun summariesFocus(text: String): String = text.trim().substringAfter(" ", "").trim()
-
-/** The [summariesReply] hint for /topic-summaries, whose unsummarized topics show in Hierarchy rather than the Summaries card. */
+/** The [summariesReply] hint for a topic summaries run, whose unsummarized topics show in Hierarchy rather than the Summaries card. */
 internal const val TOPIC_SUMMARIES_MISSING = "Topics without summaries show file names in Hierarchy. Click Fill summaries to continue."
 
-/** The [summariesReply] hint for /grouping-summaries, whose unsummarized groups show in Hierarchy rather than the Summaries card. */
+/** The [summariesReply] hint for a grouping summaries run, whose unsummarized groups show in Hierarchy rather than the Summaries card. */
 internal const val GROUPING_SUMMARIES_MISSING = "Groups without summaries show file names in Hierarchy. Click Fill summaries to continue."
 
 /**
- * The chat reply to /summaries, written by code: the root summary, or what is still missing and why.
+ * The report of a summaries run, written by code: the root summary, or what is still missing and why.
  * [empty] answers a tree without files; [missing] tells where unsummarized nodes show.
  */
 internal fun summariesReply(
@@ -417,3 +415,9 @@ internal fun summariesReply(
         "${summaries.missing().size} nodes. " +
         "$missing${run.error?.let { " Last failure: ${it.take(300)}" } ?: ""}]"
 }
+
+/** The [summariesReply] of a run that left summaries missing; null when it completed or had no files to summarize. */
+internal fun incompleteSummariesReport(
+    run: ReviewSummaryRun,
+    missing: String = "They show their names in the Summaries card.",
+): String? = if (run.summaries.total == 0 || run.summaries.complete) null else summariesReply(run, missing = missing)

@@ -8,16 +8,17 @@ internal enum class TreeRailMode(
     val title: String,
     val singular: String,
     val plural: String,
-    private val command: String,
+    /** The pipeline that assigns the cards, named in hints. */
+    val pipeline: String,
 ) {
-    TOPICS("Topics", "topic", "topics", "/topics"),
-    GROUPING("Groups", "group", "groups", "/grouping"),
+    TOPICS("Topics", "topic", "topics", "Topics"),
+    GROUPING("Groups", "group", "groups", "Grouping"),
     ;
 
     val pendingTitle: String
         get() = InsightBundle.message(if (this == GROUPING) "review.rail.awaiting.group" else "review.rail.awaiting.topic")
     val pendingTooltip: String
-        get() = InsightBundle.message("review.rail.awaiting.tooltip", command)
+        get() = InsightBundle.message("review.rail.awaiting.tooltip", pipeline)
 }
 
 /** One Topic or Group card in the Tree board's right rail. */

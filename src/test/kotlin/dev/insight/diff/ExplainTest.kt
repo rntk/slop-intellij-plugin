@@ -5,70 +5,26 @@ import dev.insight.review.ReviewSummaries
 import dev.insight.review.SummaryLevel
 import dev.insight.review.buildSummaryTree
 import dev.insight.review.chainTo
-import dev.insight.review.explainCommand
+import dev.insight.review.explainHeading
 import dev.insight.review.explainRequest
-import dev.insight.review.isExplainRequest
 import dev.insight.review.summarize
 import dev.insight.review.textOf
-import dev.insight.review.typedExplainTarget
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class ExplainCommandTest {
+class ExplainTest {
     private fun file(path: String) = ReviewFile(path, "/repo/$path", null, "modified", "-old\n+new\n", "1")
 
     private val paths = listOf("src/app/Cache.kt", "src/app/Store.kt", "docs/README.md")
     private val tree = buildSummaryTree(paths.map(::file))
     private val summaries = ReviewSummaries(tree).summarize(tree.nodes.associate { it.id to "Summary of ${it.identity}." })
 
-    @Test fun `only the explain command is an explain request`() {
-        assertTrue(isExplainRequest("/explain"))
-        assertTrue(isExplainRequest(" /explain src/app why"))
-        assertTrue(isExplainRequest("/explain\nwhy is it cached"))
-        assertFalse(isExplainRequest("/explainer"))
-        assertFalse(isExplainRequest("explain this"))
-    }
-
-    @Test fun `the command keeps the location on its first line and the instructions below`() {
-        assertEquals("/explain src/app/", explainCommand("src/app/", "  "))
-        assertEquals("/explain src/app/\nWhy a cache?\nFocus on errors.", explainCommand("src/app/", " Why a cache?\nFocus on errors. "))
-    }
-
-    @Test fun `a typed folder explains the files beneath it with its summary and the rest as instructions`() {
-        val target = typedExplainTarget("/explain src/app/ why is the store separate?", summaries, paths)
-        assertEquals("src/app/", target.label)
-        assertEquals(listOf("src/app/Cache.kt", "src/app/Store.kt"), target.files)
-        assertEquals(
-            listOf("Summary of root.", "Summary of directory:src.", "Summary of directory:src/app."),
-            target.context.map { it.text },
-        )
-        assertEquals("why is the store separate?", target.instructions)
-        assertNull(target.lines)
-    }
-
-    @Test fun `a typed file with a line range explains those lines`() {
-        val target = typedExplainTarget("/explain ./src/app/Cache.kt:10-24", summaries, paths)
-        assertEquals(listOf("src/app/Cache.kt"), target.files)
-        assertEquals(10..24, target.lines)
-        assertEquals("Summary of file:src/app/Cache.kt.", target.context.last().text)
-        assertEquals("", target.instructions)
-    }
-
-    @Test fun `no path, a dot or a word that names nothing in scope explains the whole scope`() {
-        listOf("/explain", "/explain .").forEach { command ->
-            val target = typedExplainTarget(command, summaries, paths)
-            assertEquals(paths, target.files)
-            assertEquals(listOf("Summary of root."), target.context.map { it.text })
-            assertEquals("", target.instructions)
-        }
-        val question = typedExplainTarget("/explain how does caching work", summaries, paths)
-        assertEquals(paths, question.files)
-        assertEquals("how does caching work", question.instructions)
-        assertEquals("", typedExplainTarget("/explain . ", summaries, paths).instructions)
-        assertEquals("focus on errors", typedExplainTarget("/explain . focus on errors", summaries, paths).instructions)
+    @Test fun `the heading keeps the location on its first line and the instructions below`() {
+        assertEquals("Explain src/app/", explainHeading("src/app/", "  "))
+        assertEquals("Explain src/app/\nWhy a cache?\nFocus on errors.", explainHeading("src/app/", " Why a cache?\nFocus on errors. "))
     }
 
     @Test fun `a link target is the summary entry with what the dialog asked`() {

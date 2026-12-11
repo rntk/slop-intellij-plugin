@@ -9,7 +9,6 @@ import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
-import dev.insight.review.TreeRailMode
 import dev.insight.review.TreeRailModel
 import dev.insight.review.TreeRailPlacement
 import dev.insight.review.treeRailColumnLefts
@@ -467,7 +466,7 @@ internal class TreeBoardRail(
 
     fun tooltip(placement: TreeRailPlacement): String = "${placement.card.fullPath} · ${countText(placement)}"
 
-    private fun emptyText(): String = "No ${model.mode.plural} yet (${if (model.mode == TreeRailMode.GROUPING) "/grouping" else "/topics"})"
+    private fun emptyText(): String = "No ${model.mode.plural} yet (run ${model.mode.pipeline})"
 
     private fun countText(placement: TreeRailPlacement): String {
         val total = placement.card.files.size

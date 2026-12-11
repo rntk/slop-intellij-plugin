@@ -16,7 +16,7 @@ import java.awt.Dimension
 import javax.swing.JComponent
 
 /**
- * What an /explain turn explains: the [files] beneath a summary entry, the [lines] of one file's part, the [context] of
+ * What an Explain run explains: the [files] beneath a summary entry, the [lines] of one file's part, the [context] of
  * summaries from the root down to the entry, and the user's [instructions].
  */
 internal data class ExplainTarget(
@@ -32,14 +32,6 @@ internal data class SummaryLevel(
     val label: String,
     val text: String,
 )
-
-internal fun isExplainRequest(text: String): Boolean = ReviewCommand.parse(text) == ReviewCommand.EXPLAIN
-
-/** The command as the transcript shows it: the entry's location, then the instructions on the following lines. */
-internal fun explainCommand(
-    location: String,
-    instructions: String,
-): String = ("/explain $location" + if (instructions.isBlank()) "" else "\n" + instructions.trim()).trim()
 
 /** The summary of [node] in [summaries], found by identity: the card may show another version of the tree. */
 internal fun ReviewSummaries.textOf(node: SummaryNode): String? = tree.byIdentity(node.identity)?.let { text(it.id) }
@@ -66,53 +58,20 @@ private fun levelLabel(node: SummaryNode): String =
         else -> node.location
     }
 
-/** The target of an Explain link: the summary entry [node], with what [dialog] asked. */
+/** The heading of an Explain result: the entry's [location], then the [instructions] on the following lines. */
+internal fun explainHeading(
+    location: String,
+    instructions: String,
+): String = ("Explain $location" + if (instructions.isBlank()) "" else "\n" + instructions.trim()).trim()
+
+/** The target of an Explain link: the summary entry [node], with the [instructions] its dialog asked. */
 internal fun explainTarget(
     node: SummaryNode,
     summaries: ReviewSummaries,
-    dialog: ExplainDialog,
-): ExplainTarget = ExplainTarget(node.location, node.files, node.lines, summaries.chainTo(node), dialog.instructions)
+    instructions: String,
+): ExplainTarget = ExplainTarget(node.location, node.files, node.lines, summaries.chainTo(node), instructions)
 
-/**
- * A typed `/explain [path[:first-last]] [instructions]` among the [paths] in scope. `.` or no path explains the whole scope;
- * a first word that names no file or folder in scope is part of the instructions.
- */
-internal fun typedExplainTarget(
-    text: String,
-    summaries: ReviewSummaries,
-    paths: List<String>,
-): ExplainTarget {
-    val rest = text.trim().drop("/explain".length).trim()
-    val token = rest.split(Regex("\\s+"), limit = 2).first()
-    val range = Regex("""^(.+):(\d+)-(\d+)$""").matchEntire(token)
-    val path = (range?.groupValues?.get(1) ?: token).removePrefix("./").trimEnd('/')
-    val root = token == "." || token == "./"
-    val files = if (root || path.isEmpty()) emptyList() else paths.filter { it == path || it.startsWith("$path/") }
-    if (files.isEmpty()) {
-        return ExplainTarget(
-            "the whole scope",
-            paths,
-            context = summaries.rootChain(),
-            instructions = if (root) rest.drop(token.length).trim() else rest,
-        )
-    }
-    val lines = range?.let { it.groupValues[2].toInt()..it.groupValues[3].toInt() }?.takeIf { !it.isEmpty() && files.size == 1 }
-    val node = summaries.tree.scopeNode(path)
-    return ExplainTarget(
-        token,
-        files,
-        lines,
-        node?.let { summaries.chainTo(it) } ?: summaries.rootChain(),
-        instructions = rest.drop(token.length).trim(),
-    )
-}
-
-private fun ReviewSummaries.rootChain(): List<SummaryLevel> = if (tree.nodes.isEmpty()) emptyList() else chainTo(tree.root)
-
-/**
- * Expands an /explain command for its turn only: the transcript keeps the command as typed. [diff] chooses
- * the diff or code review tools.
- */
+/** The request of an Explain run on [target]; [diff] chooses the diff or code review tools. */
 internal fun explainRequest(
     target: ExplainTarget,
     diff: Boolean,
@@ -160,7 +119,7 @@ internal fun explainRequest(
 
 internal const val MAX_LISTED_FILES = 40
 
-/** Asks what the explanation should focus on before an /explain turn starts. */
+/** Asks what the explanation should focus on before an Explain run starts. */
 internal class ExplainDialog(
     project: Project,
     private val heading: String,

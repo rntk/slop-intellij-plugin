@@ -4,7 +4,6 @@ import dev.insight.agent.ChatTool
 import dev.insight.agent.intArg
 import dev.insight.agent.objectTool
 import dev.insight.llm.JsonSchemas
-import dev.insight.review.ReviewCommand
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummarizer
 import dev.insight.review.ReviewSummaryTree
@@ -57,5 +56,3 @@ internal fun changeSummariesJson(
             map["children"] = node.children
         }
     }
-
-internal fun isSummariesRequest(text: String): Boolean = ReviewCommand.parse(text) == ReviewCommand.SUMMARIES

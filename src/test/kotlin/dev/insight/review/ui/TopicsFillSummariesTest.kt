@@ -26,7 +26,6 @@ class TopicsFillSummariesTest : BasePlatformTestCase() {
             TopicsCardLabels(
                 "Grouping",
                 "Grouping",
-                command = "/grouping",
                 singular = "group",
                 plural = "groups",
             ),

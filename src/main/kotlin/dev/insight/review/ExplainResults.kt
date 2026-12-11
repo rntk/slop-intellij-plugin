@@ -2,51 +2,33 @@ package dev.insight.review
 
 import com.intellij.ui.components.JBTextArea
 import com.intellij.util.ui.JBUI
-import dev.insight.agent.ChatMessage
-import dev.insight.agent.ChatRole
 import java.awt.BorderLayout
 import javax.swing.JPanel
 
-/** The latest explanation stays in the review canvas, even when its chat or the Application Graph is hidden. */
+/** The latest explanation, under the [heading] of what it explains; it stays in the review canvas until the next one. */
 internal data class ExplainResult(
-    val command: String,
+    val heading: String,
     val text: String,
     val running: Boolean,
 )
 
-/** Observes the owning chat on the EDT, including failures and cancellation, without changing its transcript. */
+/** The explanation an Explain run is writing or wrote last, apart from the review chat (EDT). */
 internal class ExplainResults {
-    private var request: ChatMessage? = null
     var result: ExplainResult? = null
         private set
 
-    /** True only when the canvas needs an update; tool progress must not keep selecting the result tab. */
-    fun update(
-        messages: List<ChatMessage>,
-        busy: Boolean,
-    ): Boolean {
-        val index = messages.indexOfLast { it.role == ChatRole.USER }
-        if (index < 0) {
-            request = null
-            return (result != null).also { result = null }
-        }
-        val latest = messages[index]
-        if (!isExplainRequest(latest.text)) return false
-        if (latest !== request) {
-            request = latest
-            result = ExplainResult(latest.text, "Explaining… The result will appear here when finished.", running = true)
-            return true
-        }
-        if (busy) return false
-        val outcome = messages.drop(index + 1).lastOrNull { it.role == ChatRole.ASSISTANT || it.role == ChatRole.NOTICE }
-        val next =
-            ExplainResult(
-                latest.text,
-                outcome?.text?.takeIf { it.isNotBlank() }
-                    ?: "No explanation was returned. See the review chat for details or try Explain again.",
-                running = false,
-            )
-        return (next != result).also { result = next }
+    val running: Boolean get() = result?.running == true
+
+    /** An Explain run for [heading] started. */
+    fun start(heading: String) {
+        result = ExplainResult(heading, "Explaining… The result will appear here when finished.", running = true)
+    }
+
+    /** The run for the current heading ended with [text], blank when it returned nothing. */
+    fun finish(text: String?) {
+        val heading = result?.heading ?: return
+        result =
+            ExplainResult(heading, text?.takeIf { it.isNotBlank() } ?: "No explanation was returned. Try Explain again.", running = false)
     }
 }
 
@@ -63,6 +45,6 @@ internal fun explanationCard(result: ExplainResult): JPanel =
                 columns = 80
                 caretPosition = 0
             }
-        add(text(result.command), BorderLayout.NORTH)
+        add(text(result.heading), BorderLayout.NORTH)
         add(text(result.text), BorderLayout.CENTER)
     }

@@ -1272,7 +1272,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
         val scoped = DiffReviewTab(project, setOf("src/a.kt"), { emptyList() }, {})
         try {
             scoped.update(ReviewSnapshot(listOf(file("src/a.kt"), file("src/b.kt")), emptyList()))
-            // Stay on the EDT so the queued turn cannot contact a backend during this test.
+            // Stay on the EDT so the started run cannot contact a backend during this test.
             scoped.session.send("Review A")
             assertTrue(scoped.session.busy)
             scoped.invalidate(stop = true, setOf("/project/src/b.kt"))
@@ -1312,38 +1312,24 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             tab.schedule(pipelines)
             PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
             assertEquals(pipelines.toSet(), tab.scheduledPipelines)
-            assertFalse(tab.session.busy)
+            assertFalse(tab.workBusy)
 
             tab.update(ReviewSnapshot(listOf(file("src/a.kt").copy(patch = "@@ -1 +1 @@\n-old\n+new\n")), emptyList()))
             PlatformTestUtil.waitWithEventsDispatching(
                 "The scheduled pipelines should finish",
-                { tab.scheduledPipelines.isEmpty() && !tab.session.busy },
+                { tab.scheduledPipelines.isEmpty() && !tab.workBusy },
                 20,
             )
             assertTrue(tab.state.walkthrough?.complete == true)
-            assertFalse(tab.state.walkthroughVisible)
-            val expected = listOf("/summaries", "/walkthrough")
-            assertEquals(
-                expected,
-                tab.session.messages
-                    .filter { it.role == ChatRole.USER }
-                    .map { it.text },
-            )
+            assertFalse("A scheduled walkthrough does not open its view", tab.state.walkthroughVisible)
+            assertTrue(tab.session.messages.none { it.role == ChatRole.USER })
 
+            val walkthrough = tab.state.walkthrough
             tab.schedule(listOf(ReviewPipeline.WALKTHROUGH))
             PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
             assertTrue(tab.scheduledPipelines.isEmpty())
-            assertEquals(
-                expected,
-                tab.session.messages
-                    .filter { it.role == ChatRole.USER }
-                    .map { it.text },
-            )
-
-            tab.session.send("/walkthrough")
-            PlatformTestUtil.waitWithEventsDispatching("The explicit command should finish", { !tab.session.busy }, 20)
-            assertTrue(tab.state.walkthroughVisible)
-            assertEquals(dev.insight.review.CanvasTabKey.Walkthrough, tab.canvas.selectedKey)
+            assertFalse("A finished walkthrough is not rebuilt", tab.workBusy)
+            assertSame(walkthrough, tab.state.walkthrough)
         } finally {
             Disposer.dispose(tab)
         }
@@ -1369,10 +1355,6 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             assertEquals(dev.insight.diff.walk.HunkStatus.UNLINKED, walkthrough.statusOf("src/a.kt#1"))
             assertTrue(requests.isNotEmpty())
             assertEquals(listOf("0 steps", "0 / 1 changes linked"), tileStats(tab, "view-walkthrough"))
-
-            tab.session.send("/walkthrough error handling")
-            PlatformTestUtil.waitWithEventsDispatching("The command should finish", { !tab.session.busy }, 20)
-            assertTrue(tab.session.messages.any { it.text.startsWith("Built the walkthrough: 0 steps") })
 
             tab.update(ReviewSnapshot(listOf(file("src/b.kt").copy(patch = "@@ -1 +1 @@\n-x\n+y\n")), emptyList()))
             assertNull("A new diff hides the old walkthrough", tab.state.walkthrough)
@@ -1891,20 +1873,14 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             assertTrue(tab.state.summariesVisible)
             assertTrue(tab.state.summaries.complete)
             assertEquals(1, descendants(tab.canvas).count { it.name == "summary-split-panels" })
-            assertEquals("Reopening completed summaries must not send a turn", 0, tab.session.messages.count { it.text == "/summaries" })
+            assertFalse("Reopening completed summaries must not start a run", tab.workBusy)
 
             // Stay on the EDT so the queued turn cannot contact a backend during this test.
             descendants(tab.canvas).filterIsInstance<JButton>().single { it.text == "Regenerate" }.doClick()
-            assertTrue(tab.session.busy)
-            assertEquals(
-                "/summaries",
-                tab.session.messages
-                    .last { it.role == ChatRole.USER }
-                    .text,
-            )
+            assertTrue(tab.workBusy)
+            assertTrue("Summaries run outside the chat", tab.session.messages.none { it.role == ChatRole.USER })
             open.doClick()
-            assertEquals("Opening while busy must not send another turn", 1, tab.session.messages.count { it.text == "/summaries" })
-            tab.session.stop()
+            assertTrue(tab.workBusy)
         } finally {
             Disposer.dispose(panel)
         }

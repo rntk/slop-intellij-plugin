@@ -19,7 +19,6 @@ import dev.insight.review.buildSummaryTree
 import dev.insight.review.relatedSummaryNodes
 import dev.insight.review.resummaryRequest
 import dev.insight.review.reviewJson
-import dev.insight.review.summariesFocus
 import dev.insight.review.summariesReply
 import dev.insight.review.summarize
 import dev.insight.testing.runBlockingWithTimeout
@@ -332,16 +331,6 @@ class ChangeSummaryTest {
         assertEquals(setOf(app.id, a.id), resummaryRequest(partial, app, false, "").nodeIds)
         val leaf = resummaryRequest(original, a, true, "")
         assertEquals(setOf(a.id), leaf.nodeIds)
-    }
-
-    @Test fun `command detection and focus`() {
-        assertTrue(isSummariesRequest("/summaries"))
-        assertTrue(isSummariesRequest(" Summaries "))
-        assertTrue(isSummariesRequest("/summaries focus on tests"))
-        assertFalse(isSummariesRequest("/summariesx"))
-        assertFalse(isSummariesRequest("/description"))
-        assertEquals("the parser", summariesFocus("/summaries  the parser "))
-        assertEquals("", summariesFocus("/summaries"))
     }
 
     /** Answers every request by summarizing each node of the request as "<kind> <location>", unless [answer] says otherwise. */

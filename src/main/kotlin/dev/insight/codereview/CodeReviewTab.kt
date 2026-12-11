@@ -19,6 +19,7 @@ import dev.insight.InsightBundle
 import dev.insight.agent.ChatBackend
 import dev.insight.agent.ChatMessage
 import dev.insight.agent.ChatProfile
+import dev.insight.agent.ChatRole
 import dev.insight.agent.ChatTool
 import dev.insight.agent.ToolCallEvent
 import dev.insight.agent.ToolInputException
@@ -52,10 +53,11 @@ import dev.insight.review.CanvasTabKey
 import dev.insight.review.CapturedReviewContext
 import dev.insight.review.ChartPathSearch
 import dev.insight.review.ChatFocus
+import dev.insight.review.ExplainTarget
 import dev.insight.review.ReviewCodeLocation
-import dev.insight.review.ReviewCommand
 import dev.insight.review.ReviewDiskCache
 import dev.insight.review.ReviewNote
+import dev.insight.review.ReviewPipeline
 import dev.insight.review.ReviewSummarizer
 import dev.insight.review.ReviewSummarySnapshot
 import dev.insight.review.ReviewSummaryTarget
@@ -74,11 +76,10 @@ import dev.insight.review.atoms.codeAtoms
 import dev.insight.review.chatFocus
 import dev.insight.review.current
 import dev.insight.review.estimateSummaryRequests
-import dev.insight.review.reviewProgressTitle
+import dev.insight.review.explainRequest
+import dev.insight.review.incompleteSummariesReport
+import dev.insight.review.incompleteTopicsReport
 import dev.insight.review.seedTopicSummaries
-import dev.insight.review.summariesFocus
-import dev.insight.review.summariesReply
-import dev.insight.review.topicsReply
 import dev.insight.review.ui.AtomsFileGeneration
 import dev.insight.review.ui.AtomsMode
 import dev.insight.review.ui.CanvasState
@@ -129,8 +130,8 @@ private val LOG = logger<CodeReviewTab>()
 
 /**
  * Owns one conversation and canvas about the code in scope. File selection never changes this tab's scope. While a
- * /summaries, /topic-summaries or /topics run is in progress, snapshot updates are held and applied when the chat is idle
- * again, so an edit elsewhere does not stop a long run; ordinary chat turns stop on a new revision like Diff Review.
+ * Summaries, Topics or topic summaries run is in progress, snapshot updates are held and applied when it ends, so an edit
+ * elsewhere does not stop a long run; chat turns stop on a new revision like Diff Review.
  * [complete] replaces the configured model (tests).
  */
 internal class CodeReviewTab(
@@ -307,8 +308,8 @@ internal class CodeReviewTab(
                 ),
             topicActions =
                 TopicCanvasActions(
-                    generateTopics = { if (canSummarize) session.send("/topics") },
-                    fillTopicSummaries = { if (canSummarize) session.send("/topic-summaries") },
+                    generateTopics = { startPipeline(ReviewPipeline.TOPICS) },
+                    fillTopicSummaries = { startPipeline(ReviewPipeline.TOPIC_SUMMARIES) },
                     removeTopics = {
                         state.hideTopics()
                         renderCanvas()
@@ -428,7 +429,7 @@ internal class CodeReviewTab(
     }
 
     override val session =
-        object : ChatSession(
+        ChatSession(
             project,
             scope,
             backendFactory = { createBackend() },
@@ -439,13 +440,77 @@ internal class CodeReviewTab(
                         "question needs them."
                 } else {
                     "Ask about ${if (paths == null) "the code in scope" else "the selected files and folders"}. " +
-                        "Type /summaries to read it " +
-                        "from the whole scope down to each file, or /topics to group the files by responsibility. " +
-                        "Use Explain on a summary, or /explain with a path, to learn how the code works and why."
+                        "Summaries, Topics and Explain run from the review's views."
                 },
-        ) {
-            override fun replyProgressTitle(text: String): String = reviewProgressTitle(text, "code", ReviewCommand.code)
+        )
+
+    override val subject = "code"
+
+    override suspend fun runPipeline(pipeline: ReviewPipeline): String? {
+        val context = withContext(Dispatchers.EDT) { captureContext() }
+        val complete =
+            tracedFileCompletion(
+                context.snapshot.files.map { TraceFile(it.path, source = it.text) },
+                resolveCompletion(complete),
+            )
+        return when (pipeline) {
+            ReviewPipeline.TOPICS -> {
+                val requests = withContext(Dispatchers.EDT) { estimateTopicRequests(state.topics) }
+                if (!confirm(requests, "topics")) return null
+                val run =
+                    pipeline {
+                        withCountProgress("Classifying files in scope…", "files classified") { onProgress ->
+                            ReviewTopicGenerator(
+                                complete,
+                                codeReviewTools(context).single { it.definition.name == READ_CODE_TOOL },
+                                system = CODE_TOPIC_SYSTEM,
+                                evidence = codeTopicEvidence(context.snapshot) { state.summaries },
+                                concurrency = CODE_TOPIC_CONCURRENCY,
+                                contextCharsForOutput = configuredContextCharsForOutput(48_000),
+                            ).run(context.startTopics(), "", context::assignTopic, {}, onProgress)
+                        }
+                    }
+                incompleteTopicsReport(run)
+            }
+            ReviewPipeline.SUMMARIES, ReviewPipeline.TOPIC_SUMMARIES -> {
+                val topicSummaries = pipeline == ReviewPipeline.TOPIC_SUMMARIES
+                val evidence = CodeSummaryEvidence(context.snapshot)
+                val (summaries, topics) = withContext(Dispatchers.EDT) { state.summaries to state.topicSummaries }
+                val requests =
+                    withContext(Dispatchers.Default) {
+                        val job = currentCoroutineContext()
+                        val start = if (topicSummaries) seedTopicSummaries(topics, summaries) else summaries
+                        estimateSummaryRequests(
+                            start,
+                            CODE_SUMMARY_OPTIONS,
+                            evidence,
+                            restartComplete = !topicSummaries,
+                            checkCanceled = { job.ensureActive() },
+                        )
+                    }
+                if (!confirm(requests, if (topicSummaries) "topic summaries" else "summaries")) return null
+                // Code walks the tree and batches the requests; the model only writes text, without a chat history or tool loop.
+                val run =
+                    pipeline {
+                        withCountProgress("Summarizing the code…", "summaries") { onProgress ->
+                            createSummarizer(complete, evidence)
+                                .run(
+                                    if (topicSummaries) context.startTopicSummaries() else context.startSummaries(),
+                                    "",
+                                    if (topicSummaries) context::summarizeTopics else context::summarize,
+                                    {},
+                                    onProgress,
+                                )
+                        }
+                    }
+                if (topicSummaries) incompleteSummariesReport(run, TOPIC_SUMMARIES_MISSING) else incompleteSummariesReport(run)
+            }
+            else -> error("Code reviews do not run ${pipeline.label}")
         }
+    }
+
+    override suspend fun explainReply(target: ExplainTarget): String =
+        createBackend().reply(listOf(ChatMessage(ChatRole.USER, explainRequest(target, diff = false)))) {}
 
     private fun createBackend(): ChatBackend =
         object : ChatBackend {
@@ -461,70 +526,10 @@ internal class CodeReviewTab(
                             focus?.current(state.snapshot.byPath.keys, state.summaries, state.topicSummaries),
                         )
                     }
-                val question = messages.lastOrNull()?.text.orEmpty()
-                val rawComplete = resolveCompletion(complete)
-                val complete =
-                    tracedFileCompletion(
-                        context.snapshot.files.map { TraceFile(it.path, source = it.text) },
-                        rawComplete,
-                    )
-                val command = ReviewCommand.parse(question, ReviewCommand.code)
-                if (command == ReviewCommand.TOPICS) {
-                    val requests = withContext(Dispatchers.EDT) { estimateTopicRequests(state.topics) }
-                    if (!confirm(requests, "topics")) return cancelledReply(requests)
-                    val run =
-                        pipeline {
-                            withCountProgress("Classifying files in scope…", "files classified") { onProgress ->
-                                ReviewTopicGenerator(
-                                    complete,
-                                    codeReviewTools(context).single { it.definition.name == READ_CODE_TOOL },
-                                    system = CODE_TOPIC_SYSTEM,
-                                    evidence = codeTopicEvidence(context.snapshot) { state.summaries },
-                                    concurrency = CODE_TOPIC_CONCURRENCY,
-                                    contextCharsForOutput = configuredContextCharsForOutput(48_000),
-                                ).run(context.startTopics(), summariesFocus(question), context::assignTopic, onToolCall, onProgress)
-                            }
-                        }
-                    return topicsReply(run, empty = "There are no files in scope to classify.")
-                }
-                if (command == ReviewCommand.SUMMARIES || command == ReviewCommand.TOPIC_SUMMARIES) {
-                    val topicSummaries = command == ReviewCommand.TOPIC_SUMMARIES
-                    val evidence = CodeSummaryEvidence(context.snapshot)
-                    val (summaries, topics) = withContext(Dispatchers.EDT) { state.summaries to state.topicSummaries }
-                    val requests =
-                        withContext(Dispatchers.Default) {
-                            val job = currentCoroutineContext()
-                            val start = if (topicSummaries) seedTopicSummaries(topics, summaries) else summaries
-                            estimateSummaryRequests(
-                                start,
-                                CODE_SUMMARY_OPTIONS,
-                                evidence,
-                                restartComplete = !topicSummaries,
-                                checkCanceled = { job.ensureActive() },
-                            )
-                        }
-                    if (!confirm(requests, if (topicSummaries) "topic summaries" else "summaries")) return cancelledReply(requests)
-                    // Code walks the tree and batches the requests; the model only writes text, without a chat history or tool loop.
-                    val run =
-                        pipeline {
-                            withCountProgress("Summarizing the code…", "summaries") { onProgress ->
-                                createSummarizer(complete, evidence)
-                                    .run(
-                                        if (topicSummaries) context.startTopicSummaries() else context.startSummaries(),
-                                        summariesFocus(question),
-                                        if (topicSummaries) context::summarizeTopics else context::summarize,
-                                        onToolCall,
-                                        onProgress,
-                                    )
-                            }
-                        }
-                    val empty = "There are no files in scope to summarize."
-                    return if (topicSummaries) summariesReply(run, empty, TOPIC_SUMMARIES_MISSING) else summariesReply(run, empty)
-                }
-                val request = chatTurn(messages, context.snapshot.files, diff = false) ?: return "There are no files in scope to explain."
+                if (context.snapshot.files.isEmpty()) return "There are no files in scope."
                 // Reviews accumulate evidence for many rounds; evict in chunks so the request prefix stays cacheable.
                 return LlmChatBackend(
-                    rawComplete,
+                    resolveCompletion(complete),
                     chatTools(context),
                     codeReviewPrompt(scopeName) + codeFocusPrompt(context.snapshot, turnFocus),
                     configuredChatBudget(ChatProfile.REVIEW),
@@ -535,7 +540,7 @@ internal class CodeReviewTab(
                             { withContext(Dispatchers.EDT) { focusOverview(context.snapshot, turnFocus) } }
                         },
                     contextLabel = if (turnFocus == null) "Current code scope" else "Current focus",
-                ).reply(request, onToolCall)
+                ).reply(messages, onToolCall)
             }
         }
 
@@ -616,7 +621,7 @@ internal class CodeReviewTab(
 
     init {
         minimumSize = JBUI.size(300, 200)
-        chat.input.emptyText.text = "/summaries, /topics, /explain or ask about the code in scope…"
+        chat.input.emptyText.text = "Ask about the code in scope…"
         add(
             tileArea(scopeLabel) {
                 state.clearNotes()
@@ -628,7 +633,7 @@ internal class CodeReviewTab(
         Disposer.register(this, canvas)
         Disposer.register(this, wallChats)
         Disposer.register(this, sourcePoints)
-        Disposer.register(this, followSession(before = { if (!session.busy) applyHeld() }, updateControls = ::updateControls))
+        Disposer.register(this, followSession(updateControls = ::updateControls))
         updateControls()
     }
 
@@ -636,7 +641,7 @@ internal class CodeReviewTab(
     fun invalidate(stop: Boolean) {
         if (stop) {
             cancelInitialSnapshot()
-            requeueRunningPipeline()
+            stopWorkForRefresh()
             session.stop()
             holding = false
             pendingSnapshot = null
@@ -666,7 +671,7 @@ internal class CodeReviewTab(
             atoms.onRevisionChanged()
             scopedSummaryFill.cancel()
             canvas.stopTopicSummaryRun()
-            requeueRunningPipeline()
+            stopWorkForRefresh()
             session.stop()
             wallChats.stop()
             sourcePoints.clear()
@@ -720,7 +725,7 @@ internal class CodeReviewTab(
                             null
                         } else {
                             AtomsFileGeneration.Action(canSummarize) {
-                                if (canSummarize && !state.topics.complete) session.send("/topics")
+                                if (!state.topics.complete) startPipeline(ReviewPipeline.TOPICS)
                             }
                         },
                     summaries =
@@ -926,13 +931,15 @@ internal class CodeReviewTab(
         holding = true
     }
 
-    /** A pipeline run ended (EDT). Held updates apply once the chat is idle. */
+    /** A pipeline run ended (EDT); held updates apply once its background run has ended too, see [workFinished]. */
     internal fun pipelineEnded() {
         pipelineRuns = (pipelineRuns - 1).coerceAtLeast(0)
         stopCanvasRefresh()
         if (!disposed) summariesChanged()
-        if (!session.busy) applyHeld()
+        if (!workBusy) applyHeld()
     }
+
+    override fun workFinished() = applyHeld()
 
     private fun applyHeld() {
         if (pipelineRuns > 0 || !holding) return
@@ -953,9 +960,6 @@ internal class CodeReviewTab(
         requests: Int,
         what: String,
     ): Boolean = requests <= CONFIRM_REQUESTS || withContext(Dispatchers.EDT) { !disposed && confirmLargeRun(requests, what) }
-
-    private fun cancelledReply(requests: Int) =
-        "Cancelled: this run needs about $requests model requests. Choose a smaller folder in the Code Review panel, or start it again to confirm."
 
     /** Shows up to [CODE_SOURCE_LINES] lines of a file from the start of [lines] (a part) or from its head. */
     private fun showSourceBlock(

@@ -20,9 +20,9 @@ import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import dev.insight.InsightBundle
 import dev.insight.agent.ChatConversation
-import dev.insight.agent.ChatMessage
 import dev.insight.agent.ChatRole
 import dev.insight.agent.ToolInputException
+import dev.insight.agent.describeChatFailure
 import dev.insight.agent.findSourceFile
 import dev.insight.context.CodeContext
 import dev.insight.context.ContextData
@@ -57,20 +57,19 @@ import dev.insight.review.SummaryNode
 import dev.insight.review.chatFocus
 import dev.insight.review.errors.ErrorHandlingAnalyzer
 import dev.insight.review.errors.ErrorHandlingResult
-import dev.insight.review.explainCommand
-import dev.insight.review.explainRequest
+import dev.insight.review.explainHeading
 import dev.insight.review.explainTarget
-import dev.insight.review.isExplainRequest
 import dev.insight.review.openReviewCanvas
 import dev.insight.review.textOf
-import dev.insight.review.typedExplainTarget
 import dev.insight.settings.ChatSettings
 import dev.insight.ui.REVIEW_SUMMARIES_NOTIFICATION_GROUP
 import dev.insight.ui.notifyWorkbench
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -429,11 +428,15 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
     /** Empties the state's snapshot when the tab is disposed. */
     protected abstract fun clearSnapshot()
 
-    /** Follows the chat: [before] runs first on every change, then the controls, cards and explanation are updated. */
+    /** The tab's controls, updated when the chat or a background run changes; see [followSession]. */
+    private var updateControls: () -> Unit = {}
+
+    /** Follows the chat: [before] runs first on every change, then the controls and cards are updated. */
     protected fun followSession(
         before: () -> Unit = {},
         updateControls: () -> Unit,
     ): Disposable {
+        this.updateControls = updateControls
         canvas.atomsActions = atoms.actions
         Disposer.register(this, atoms)
         canvas.reviewDestinations = ::reviewDestinations
@@ -473,20 +476,12 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         }
         canvas.onReportViewerChanged = { scheduleTileRefresh() }
         return session.subscribe {
-            if (!session.busy) {
-                runningPipeline = null
-                generatingReviewSummaries = false
-            }
             before()
             scopedSummaryFill.resume()
             updateControls()
             // A busy turn notifies on every request and tool call; its saves refresh the cards through the run timer.
             if (session.busy) scheduleCanvasRefresh() else summariesChanged()
             scheduleTileRefresh()
-            if (explanations.update(session.messages, session.busy)) {
-                renderCanvas()
-                if (explanations.result != null) showCanvas { canvas.focusExplanation() }
-            }
         }
     }
 
@@ -504,7 +499,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
     private val summariesAvailable: Boolean get() =
         !disposed &&
             !state.refreshing &&
-            !session.busy &&
+            !workBusy &&
             !canvas.topicSummariesRunning &&
             state.snapshotFiles.isNotEmpty()
 
@@ -570,7 +565,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
     protected val canSummarize: Boolean get() = summariesAvailable && !scopedSummaryFill.busy
 
     protected fun summarize() {
-        if (canSummarize) session.send("/summaries")
+        startPipeline(ReviewPipeline.SUMMARIES)
     }
 
     protected fun clearOriginalSummaries() {
@@ -579,54 +574,148 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         summariesChanged()
     }
 
-    /** The target of the /explain command an Explain link sent, until its turn takes it; see [takeExplain]. */
-    private var pendingExplain: Pair<String, ExplainTarget>? = null
+    /** The evidence vocabulary of progress titles: "code" or "change". */
+    protected abstract val subject: String
 
-    /** Asks what to focus on, then sends /explain for a summary entry; its files and lines need no parsing of the command. */
+    /**
+     * Runs [pipeline] on the current source, off the EDT; never [ReviewPipeline.ATOMS], which the Atoms page runs. Returns
+     * the run's report when it left work undone, or null when it completed, had nothing to do or was declined.
+     */
+    protected abstract suspend fun runPipeline(pipeline: ReviewPipeline): String?
+
+    /** Answers the Explain request for [target], off the EDT, with the tools and context of this tab's chat but not its transcript. */
+    protected abstract suspend fun explainReply(target: ExplainTarget): String
+
+    /** The pipeline or Explain run in progress; the review runs one at a time, apart from its chat. */
+    private var work: Job? = null
+
+    internal val workBusy: Boolean get() = work?.isActive == true
+
+    /**
+     * Starts [run] in the background under the IDE progress [title], unless other work is running. Failures are reported in a
+     * notification; cancelling the progress stops the run.
+     */
+    private fun startWork(
+        title: String,
+        run: suspend () -> Unit,
+    ): Job? {
+        if (disposed || workBusy) return null
+        val job =
+            scope.launch(start = CoroutineStart.LAZY) {
+                val self = coroutineContext.job
+                try {
+                    withBackgroundProgress(project, title) { withContext(Dispatchers.Default) { run() } }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    logger<ReviewTab<*, *>>().warn("$title failed", e)
+                    if (!disposed) {
+                        notifyWorkbench(
+                            project,
+                            "$title failed",
+                            describeChatFailure(e).take(500),
+                            NotificationType.ERROR,
+                            REVIEW_SUMMARIES_NOTIFICATION_GROUP,
+                        )
+                    }
+                } finally {
+                    withContext(NonCancellable + Dispatchers.EDT) { workEnded(self) }
+                }
+            }
+        work = job
+        job.start()
+        if (!disposed) {
+            updateControls()
+            summariesChanged()
+        }
+        return job
+    }
+
+    private fun workEnded(job: Job) {
+        if (work !== job) return
+        work = null
+        runningPipeline = null
+        generatingReviewSummaries = false
+        if (disposed) return
+        stopCanvasRefresh()
+        workFinished()
+        updateControls()
+        summariesChanged()
+    }
+
+    /** A background run ended (EDT), before the cards update. */
+    protected open fun workFinished() {}
+
+    /** Cancels the pipeline or Explain run in progress. */
+    protected fun stopWork() {
+        work?.cancel()
+    }
+
+    /**
+     * Runs [pipeline] now in the background, unless the tab cannot summarize at the moment; an incomplete run reports what is
+     * left in a notification. Unlike [schedule], it runs even when the pipeline is done, which regenerates its result.
+     */
+    internal fun startPipeline(pipeline: ReviewPipeline): Job? {
+        if (!canSummarize) return null
+        if (pipeline == ReviewPipeline.ATOMS) return atoms.start(wholeReview = true)
+        runningPipeline = pipeline
+        return startWork(pipeline.progressTitle(subject)) {
+            val report = runPipeline(pipeline) ?: return@startWork
+            withContext(Dispatchers.EDT) {
+                if (!disposed) {
+                    notifyWorkbench(
+                        project,
+                        "${pipeline.label} incomplete",
+                        report.take(800),
+                        NotificationType.WARNING,
+                        REVIEW_SUMMARIES_NOTIFICATION_GROUP,
+                    )
+                }
+            }
+        }.also { if (it == null) runningPipeline = null }
+    }
+
+    /** Asks what to focus on, then explains a summary entry in the background; the result shows on the Explanation page. */
     protected fun explain(node: SummaryNode) {
         if (!canSummarize) return
         val dialog = ExplainDialog(project, node.location, state.summaries.textOf(node))
-        if (!dialog.showAndGet() || !canSummarize) return
-        val target = explainTarget(node, state.summaries, dialog)
-        val command = explainCommand(node.location, target.instructions)
-        pendingExplain = command to target
-        session.send(command)
+        if (dialog.showAndGet()) startExplain(node, dialog.instructions)
     }
 
-    /** The pending link target when [question] is its command, else the typed one; limited to the [paths] still in scope (EDT). */
-    private fun takeExplain(
-        question: String,
-        paths: List<String>,
-    ): ExplainTarget {
-        val pending = pendingExplain?.takeIf { it.first == question.trim() }?.second
-        pendingExplain = null
-        val inScope = paths.toSet()
-        return pending?.let { it.copy(files = it.files.filter(inScope::contains)) } ?: typedExplainTarget(question, state.summaries, paths)
-    }
-
-    /** Prepares a chat turn on [files]; null for an /explain whose target has no files left. */
-    protected suspend fun chatTurn(
-        messages: List<ChatMessage>,
-        files: List<S>,
-        diff: Boolean,
-    ): List<ChatMessage>? {
-        val question = messages.lastOrNull()?.text.orEmpty()
-        val explain =
-            if (isExplainRequest(
-                    question,
-                )
-            ) {
-                withContext(Dispatchers.EDT) { takeExplain(question, files.map { it.path }) }
-            } else {
-                null
+    /** Explains the summary entry [node] with the user's [instructions] in the background; null when it cannot start now. */
+    internal fun startExplain(
+        node: SummaryNode,
+        instructions: String,
+    ): Job? {
+        if (!canSummarize) return null
+        val explained = explainTarget(node, state.summaries, instructions)
+        val inScope = state.snapshotFiles.mapTo(hashSetOf()) { it.path }
+        val target = explained.copy(files = explained.files.filter(inScope::contains))
+        if (target.files.isEmpty()) return null
+        explanations.start(explainHeading(node.location, target.instructions))
+        val job =
+            startWork("Explaining the $subject") {
+                val text =
+                    try {
+                        explainReply(target)
+                    } catch (e: CancellationException) {
+                        withContext(NonCancellable + Dispatchers.EDT) { showExplanation("Stopped.") }
+                        throw e
+                    } catch (e: Exception) {
+                        logger<ReviewTab<*, *>>().warn("Explain failed", e)
+                        "The explanation failed: ${describeChatFailure(e)}"
+                    }
+                withContext(Dispatchers.EDT) { showExplanation(text) }
             }
-        if (explain != null && explain.files.isEmpty()) return null
-        // Only this turn carries the command's instructions; the transcript keeps the command as typed.
-        return if (explain == null) {
-            messages
-        } else {
-            messages.dropLast(1) + messages.last().copy(text = explainRequest(explain, diff))
-        }
+        renderCanvas()
+        showCanvas { canvas.focusExplanation() }
+        return job
+    }
+
+    private fun showExplanation(text: String?) {
+        if (disposed) return
+        explanations.finish(text)
+        renderCanvas()
     }
 
     /** Puts the summaries card on the canvas and shows it; the summaries are generated from the card or a [schedule]. */
@@ -808,7 +897,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
     private val pipelines = ReviewPipelineQueue()
     private var pipelineCheck = false
 
-    /** The scheduled pipeline whose chat turn runs now, if any. */
+    /** The pipeline whose background run is in progress, if any. */
     protected var runningPipeline: ReviewPipeline? = null
         private set
 
@@ -816,8 +905,8 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
     val scheduledPipelines: Set<ReviewPipeline> get() = pipelines.scheduled
 
     /**
-     * Runs [scheduled] one after another through this tab's chat, or Atoms through its own run on the whole review, each once
-     * the chat, canvas, and Atoms run are idle and the source is loaded. Pipelines with nothing left to generate are skipped
+     * Runs [scheduled] one after another in the background, or Atoms through its own run on the whole review, each once
+     * other runs, the canvas, and the Atoms run are idle and the source is loaded. Pipelines with nothing left to generate are skipped
      * rather than regenerated.
      */
     fun schedule(scheduled: Collection<ReviewPipeline>) {
@@ -826,7 +915,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         runScheduled()
     }
 
-    /** Starts the next scheduled pipeline when the tab is ready; deferred, so it never sends from within a chat notification. */
+    /** Starts the next scheduled pipeline when the tab is ready; deferred, so it never starts from within a state notification. */
     protected fun runScheduled() {
         if (pipelineCheck || disposed || pipelines.scheduled.isEmpty()) return
         pipelineCheck = true
@@ -834,36 +923,31 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
             pipelineCheck = false
             if (disposed) return@invokeLater
             pipelines.next(canSummarize && !atoms.running) { state.isDone(it) }?.let {
-                val command = it.command
-                if (command == null) {
-                    // Nothing to run on: go on with the next pipeline.
-                    if (atoms.start(wholeReview = true) == null) runScheduled()
-                } else {
-                    runningPipeline = it
-                    session.send(command.command)
-                }
+                // Nothing to run on: go on with the next pipeline.
+                if (startPipeline(it) == null) runScheduled()
             }
         }
     }
 
-    /** Before a source refresh stops the chat: the scheduled pipeline it interrupts runs again, continuing on the new source. */
-    protected fun requeueRunningPipeline() {
-        val running = runningPipeline?.takeIf { session.busy } ?: return
+    /**
+     * Stops the background run before a source refresh; the pipeline it interrupts runs again, continuing on the new source.
+     */
+    protected fun stopWorkForRefresh() {
+        runningPipeline?.takeIf { workBusy }?.let { pipelines.schedule(listOf(it)) }
         runningPipeline = null
-        pipelines.schedule(listOf(running))
+        stopWork()
     }
 
     /**
-     * Stops every run that works on the previous source (chat turn, scoped and targeted fills, resummarizations) and clears
-     * the flags that gate the controls, so views and pipelines can start again once the source reloads. The scheduled
-     * pipeline that was running is queued again.
+     * Stops every run that works on the previous source (chat turn, background run, scoped and targeted fills,
+     * resummarizations) and clears the flags that gate the controls, so views and pipelines can start again once the source
+     * reloads. The pipeline that was running is queued again.
      */
     protected fun stopRunningWork(stopChat: () -> Unit) {
         scopedSummaryFill.cancel()
         canvas.stopSummaryRuns()
-        requeueRunningPipeline()
+        stopWorkForRefresh()
         stopChat()
-        runningPipeline = null
         generatingReviewSummaries = false
     }
 
@@ -904,7 +988,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         val summaries = state.summaries
         return ReviewSummarySnapshot(
             summaries = summaries,
-            running = generatingReviewSummaries && session.busy,
+            running = generatingReviewSummaries && workBusy,
             canGenerate = summariesAvailable,
             pendingIds = scopedSummaryFill.pendingIds(summaries),
             pendingFiles = scopedSummaryFill.pendingFiles,

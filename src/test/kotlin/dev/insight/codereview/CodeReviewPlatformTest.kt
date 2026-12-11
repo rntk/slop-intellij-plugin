@@ -16,6 +16,7 @@ import dev.insight.llm.CompletionRequest
 import dev.insight.review.ReviewCanvasEditorProvider
 import dev.insight.review.ReviewCanvasFile
 import dev.insight.review.ReviewNote
+import dev.insight.review.ReviewPipeline
 import dev.insight.review.ReviewSourceRange
 import dev.insight.review.SummaryKind
 import dev.insight.review.WordScope
@@ -117,7 +118,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             assertTrue(manager.isFileOpen(topics))
             tab.openSummaries()
             assertEquals(2, manager.openFiles.filterIsInstance<ReviewCanvasFile>().size)
-            assertFalse(tab.session.busy)
+            assertFalse(tab.workBusy)
         } finally {
             Disposer.dispose(tab)
         }
@@ -265,7 +266,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             generateButton().doClick()
             PlatformTestUtil.waitWithEventsDispatching(
                 "Walk topics should finish",
-                { review.state.topics.complete && !review.session.busy },
+                { review.state.topics.complete && !review.workBusy },
                 10,
             )
             assertEquals(setOf("topics-walk/Alpha.java", "topics-walk/Beta.java"), requestedPaths.toSet())
@@ -298,7 +299,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             singleButton.doClick()
             PlatformTestUtil.waitWithEventsDispatching(
                 "Single-file topic should finish",
-                { singleReview.state.topics.complete && !singleReview.session.busy },
+                { singleReview.state.topics.complete && !singleReview.workBusy },
                 10,
             )
             assertEquals(setOf("topics-single/Solo.java"), requestedPaths.toSet())
@@ -524,7 +525,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             chooseView(tab, "Document")
             assertEquals(dev.insight.review.CanvasTabKey.Document, tab.canvas.selectedKey)
             assertTrue(descendants(tab.canvas).any { it is dev.insight.review.ui.ChangeSummaryDocumentPanel })
-            assertFalse(tab.session.busy)
+            assertFalse(tab.workBusy)
             assertTrue(tab.session.messages.none { it.role == ChatRole.USER })
         } finally {
             Disposer.dispose(tab)
@@ -797,7 +798,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
         try {
             val first = codeSnapshot(codeFile("src/a.kt", "fun a() = 1\n"), codeFile("src/b.kt", "fun b() = 2\n"))
             tab.update(first)
-            tab.session.send("/summaries")
+            tab.startPipeline(ReviewPipeline.SUMMARIES)
             PlatformTestUtil.waitWithEventsDispatching("The run should start", { started.get() > 0 }, 10)
             val edited =
                 codeSnapshot(
@@ -808,19 +809,13 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             tab.update(edited)
             assertEquals(first.files, tab.state.snapshot.files)
             assertSame(edited, tab.pendingSnapshot)
-            assertTrue(tab.session.busy)
+            assertTrue(tab.workBusy)
+            assertTrue("Pipelines run outside the chat", tab.session.messages.none { it.role == ChatRole.USER })
 
             gate.complete(Unit)
-            PlatformTestUtil.waitWithEventsDispatching("The run should finish", { !tab.session.busy }, 10)
+            PlatformTestUtil.waitWithEventsDispatching("The run should finish", { !tab.workBusy }, 10)
             assertNull(tab.pendingSnapshot)
             assertEquals(edited.files, tab.state.snapshot.files)
-            assertTrue("A held update must not stop the run", tab.session.messages.none { it.text == "Stopped." })
-            assertTrue(
-                tab.session.messages
-                    .last { it.role == ChatRole.ASSISTANT }
-                    .text
-                    .contains("[4 summaries · 2 requests]"),
-            )
             // The unchanged file keeps its summary; the edited one and the folder above it are missing again.
             val tree = tab.state.summaries.tree
             assertNotNull(tab.state.summaries.text(tree.nodes.single { it.kind == SummaryKind.FILE && it.path == "src/a.kt" }.id))
@@ -916,13 +911,16 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
         try {
             tab.update(codeSnapshot(codeFile("src/a.kt", "fun a() = 1\n")))
             assertFalse(manager.isFileOpen(tab.canvasFile))
-            tab.session.send("/explain src/a.kt")
+            val node =
+                tab.state.summaries.tree.nodes
+                    .single { it.kind == SummaryKind.FILE && it.path == "src/a.kt" }
+            assertNotNull(tab.startExplain(node, ""))
             assertTrue(manager.openFiles.filterIsInstance<ReviewCanvasFile>().any { it.name.endsWith("Explaining…") })
             PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
             assertEquals("Explaining…", tab.canvas.tabs.getTitleAt(tab.canvas.tabs.selectedIndex))
 
             gate.complete(Completion("The function returns a constant."))
-            PlatformTestUtil.waitWithEventsDispatching("The explanation should finish", { !tab.session.busy }, 10)
+            PlatformTestUtil.waitWithEventsDispatching("The explanation should finish", { !tab.workBusy }, 10)
             PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
             assertEquals("Explanation", tab.canvas.tabs.getTitleAt(tab.canvas.tabs.selectedIndex))
             assertTrue(
@@ -933,8 +931,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             // Ordinary canvas refreshes must retain the answer.
             tab.update(codeSnapshot(codeFile("src/a.kt", "fun a() = 1\n")))
             assertTrue((0 until tab.canvas.tabs.tabCount).any { tab.canvas.tabs.getTitleAt(it) == "Explanation" })
-            tab.session.clear()
-            assertFalse((0 until tab.canvas.tabs.tabCount).any { tab.canvas.tabs.getTitleAt(it) == "Explanation" })
+            assertTrue("Explain runs outside the chat", tab.session.messages.none { it.role == ChatRole.USER })
         } finally {
             gate.cancel()
             Disposer.dispose(tab)

@@ -94,7 +94,7 @@ internal class ChangeTopicHierarchyPanel(
                     0,
                     pending.count(),
                     active = false,
-                    tooltip = "Run /topics to classify these files",
+                    tooltip = "Run Topics to classify these files",
                     toggle = null,
                     placeholder = true,
                 )
