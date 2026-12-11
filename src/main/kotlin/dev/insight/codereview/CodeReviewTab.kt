@@ -1,14 +1,18 @@
 package dev.insight.codereview
 
+import com.intellij.notification.NotificationType
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.smartReadAction
 import com.intellij.openapi.components.service
+import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.MessageDialogBuilder
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.text.StringUtil
+import com.intellij.openapi.vcs.VcsException
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.util.ui.JBUI
 import dev.insight.InsightBundle
@@ -29,7 +33,20 @@ import dev.insight.chat.LlmChatBackend
 import dev.insight.chat.SourcePoints
 import dev.insight.context.ContextData
 import dev.insight.context.ContextKeys
+import dev.insight.core.ProjectPaths
 import dev.insight.core.withCountProgress
+import dev.insight.diff.DEFAULT_MAX_TREND_COMMITS
+import dev.insight.diff.DiffReviewLoader
+import dev.insight.diff.MetricTrendPoint
+import dev.insight.diff.MetricTrendResult
+import dev.insight.diff.ReviewDiffMode
+import dev.insight.diff.ReviewDiffProvider
+import dev.insight.diff.ReviewDiffRequest
+import dev.insight.diff.SemanticResult
+import dev.insight.diff.loadMetricTrend
+import dev.insight.diff.preferredReviewRepository
+import dev.insight.diff.showDirectoryDiff
+import dev.insight.graph.SymbolKind
 import dev.insight.llm.CompletionFn
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.CapturedReviewContext
@@ -95,6 +112,7 @@ import dev.insight.settings.ChatSettings
 import dev.insight.settings.configuredChatBudget
 import dev.insight.settings.configuredContextChars
 import dev.insight.settings.configuredContextCharsForOutput
+import dev.insight.ui.notifyWorkbench
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -193,10 +211,23 @@ internal class CodeReviewTab(
             onDeepTopicsChanged = ::scheduleTileRefresh,
             deepTopicsCompletion = complete?.let { c -> { c } },
             openDeepTopicsNode = { node -> showSourceBlock(node.path, node.lines) },
+            metricActions =
+                CodeMetricCardActions(
+                    removeSemantic = {
+                        state.hideSemantic()
+                        renderCanvas()
+                    },
+                    loadMetricTrend = ::loadMetricTrend,
+                    openTrendCommit = ::openTrendCommit,
+                ),
         )
     private val wordsModel = CodeWordsModel(ALL_FILES)
     private var wordsJob: Job? = null
     private var wordView = CodeWordView.WORDS
+    private var semanticJob: Job? = null
+    private var semanticCounting: List<CodeFile>? = null
+    private var trendJob: Job? = null
+    private var trendRunId = 0L
 
     private fun createSummarizer(
         complete: CompletionFn,
@@ -356,6 +387,15 @@ internal class CodeReviewTab(
                     .orEmpty()
             },
             ReviewViewOption(
+                CanvasTabKey.Semantic,
+                "Metrics",
+                "Count code metrics and function complexity for the current scope, and plot commit-range trends",
+            ) {
+                state.readySemantic?.let { changes ->
+                    listOf(countStat(changes.declarations.count { it.kind == SymbolKind.FUNCTION }, "function counted", "functions counted"))
+                }.orEmpty()
+            },
+            ReviewViewOption(
                 CanvasTabKey.ReportViewer,
                 "Report viewer",
                 "Read Markdown or text files and agent reports with smart clickable project paths, line links, and context picker support",
@@ -374,6 +414,7 @@ internal class CodeReviewTab(
         when (key) {
             CanvasTabKey.DeepTopics -> openDeepTopics()
             CanvasTabKey.Words -> openWords()
+            CanvasTabKey.Semantic -> openSemantic()
             CanvasTabKey.Wall -> openCodeWall(state.snapshot.files, ALL_FILES)
             else -> super.openView(key)
         }
@@ -624,6 +665,7 @@ internal class CodeReviewTab(
             sourcePoints.clear()
         }
         if (state.wordsVisible) countWords()
+        if (state.semanticVisible) countSemantic()
         // The viewed file closes when it leaves the scope; an edit to it, or to code it reaches, is followed again.
         if (fileViewPath != null && fileViewPath !in state.snapshot.byPath) {
             closeFileView()
@@ -690,6 +732,120 @@ internal class CodeReviewTab(
         countWords()
         renderCanvas()
         showCanvas { canvas.focusWords() }
+    }
+
+    /** Counted from the current snapshot by code, so the metrics card needs no chat turn. */
+    fun openSemantic() {
+        state.showSemantic()
+        countSemantic()
+        renderCanvas()
+        showCanvas { canvas.focusSemantic() }
+    }
+
+    private fun countSemantic() {
+        val files = state.snapshot.files
+        if (!state.semanticVisible || !state.semanticPending || semanticCounting === files) return
+        semanticJob?.cancel()
+        semanticCounting = files
+        semanticJob =
+            scope.launch {
+                val result =
+                    try {
+                        SemanticResult.Ready(withContext(Dispatchers.Default) { countCodeMetrics(project, files) })
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        if (e is ControlFlowException || e is VirtualMachineError) throw e
+                        LOG.warn("Code metrics analysis failed", e)
+                        SemanticResult.Failed(e.message ?: e.javaClass.simpleName)
+                    }
+                if (semanticCounting === files) semanticCounting = null
+                if (!disposed && state.setSemantic(files, result)) renderCanvas()
+            }
+    }
+
+    private fun loadMetricTrend(range: String) {
+        val trimmed = range.trim()
+        trendJob?.cancel()
+        val runId = ++trendRunId
+        val capturedSnapshot = state.snapshot
+        val capturedScopePaths = state.scopePaths
+        state.setMetricTrend(MetricTrendResult.Loading(trimmed))
+        renderCanvas()
+        trendJob =
+            scope.launch {
+                val result =
+                    try {
+                        val repo =
+                            resolveTrendRepository()
+                                ?: throw VcsException("No Git repository found in this project.")
+                        val pathSpecs = trendPathSpecs(repo, capturedSnapshot, capturedScopePaths)
+                        val trend =
+                            loadMetricTrend(project, repo, trimmed, DEFAULT_MAX_TREND_COMMITS, pathSpecs) { done, total ->
+                                withContext(Dispatchers.EDT) {
+                                    if (!disposed && trendRunId == runId && state.metricTrend is MetricTrendResult.Loading) {
+                                        state.setMetricTrend(MetricTrendResult.Loading(trimmed, done, total))
+                                        renderCanvas()
+                                    }
+                                }
+                            }
+                        MetricTrendResult.Ready(trend)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        if (e is ControlFlowException || e is VirtualMachineError) throw e
+                        LOG.warn("Metric trend analysis failed", e)
+                        MetricTrendResult.Failed(trimmed, e.message ?: e.javaClass.simpleName)
+                    }
+                if (!disposed && trendRunId == runId) {
+                    state.setMetricTrend(result)
+                    renderCanvas()
+                }
+            }
+    }
+
+    private suspend fun resolveTrendRepository(): String? {
+        val repositories =
+            withContext(Dispatchers.IO) {
+                ReviewDiffProvider.EP_NAME.extensionList
+                    .flatMap { it.repositories(project) }
+                    .distinctBy { it.path }
+            }
+        val activeFile =
+            state.snapshot.scope.absolutePath.takeIf { it.isNotBlank() }
+                ?: state.snapshot.files.firstOrNull()?.absolutePath
+                ?: FileEditorManager
+                    .getInstance(project)
+                    .selectedFiles
+                    .firstOrNull()
+                    ?.path
+        val roots = ProjectPaths.rootPathsSuspending(project)
+        return preferredReviewRepository(repositories, activeFile, roots)
+    }
+
+    private fun openTrendCommit(point: MetricTrendPoint) {
+        if (point.isBaseline) return
+        val repo = (state.metricTrend as? MetricTrendResult.Ready)?.trend?.repository ?: return
+        scope.launch {
+            try {
+                val request = ReviewDiffRequest(ReviewDiffMode.REVISIONS, repo, "${point.hash}^", point.hash)
+                val snapshot = withContext(Dispatchers.IO) { DiffReviewLoader(project).load(emptySet(), request) }
+                if (!disposed && snapshot.files.isNotEmpty()) {
+                    showDirectoryDiff(project, snapshot.files) { null }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                if (e is ControlFlowException || e is VirtualMachineError) throw e
+                LOG.debug("Could not open diff for trend commit ${point.shortHash}", e)
+                notifyWorkbench(
+                    project,
+                    "Commit diff unavailable",
+                    "Could not open diff for ${point.shortHash}: ${e.message ?: e.javaClass.simpleName}",
+                    NotificationType.WARNING,
+                )
+            }
+        }
     }
 
     /** Counts the words of one file or directory of the scope, or of every file again. */
@@ -959,6 +1115,8 @@ internal class CodeReviewTab(
         codeCards.words = if (state.wordsVisible) CodeWordsPage(wordsModel.count, wordsModel.scope, wordsModel.scopes, wordView) else null
         codeCards.wall = state.wallScope?.let { CodeWallContent(it, state.wallFiles, snapshot.files) }
         codeCards.deepTopicsFiles = if (state.deepTopicsVisible) state.snapshot.files else null
+        codeCards.semantic = if (state.semanticVisible) state.semantic else null
+        codeCards.metricTrend = state.metricTrend
         canvas.showNotes(
             CanvasState(
                 state.notes,
@@ -1118,6 +1276,8 @@ internal class CodeReviewTab(
 
     override fun dispose() {
         wordsJob?.cancel()
+        semanticJob?.cancel()
+        trendJob?.cancel()
         holding = false
         pendingSnapshot = null
         super.dispose()

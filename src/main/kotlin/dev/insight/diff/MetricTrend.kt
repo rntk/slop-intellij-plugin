@@ -350,13 +350,22 @@ internal suspend fun loadMetricTrend(
     range: String,
     maxCommits: Int = DEFAULT_MAX_TREND_COMMITS,
     onProgress: suspend (done: Int, total: Int) -> Unit = { _, _ -> },
+): MetricTrend = loadMetricTrend(project, repository, range, maxCommits, emptyList(), onProgress)
+
+internal suspend fun loadMetricTrend(
+    project: Project,
+    repository: String,
+    range: String,
+    maxCommits: Int,
+    pathSpecs: List<String>,
+    onProgress: suspend (done: Int, total: Int) -> Unit = { _, _ -> },
 ): MetricTrend {
     val validated = validateCommitRange(range)
     val providers = ReviewDiffProvider.EP_NAME.extensionList
     val (provider, history) =
         withContext(Dispatchers.IO) {
             providers.firstNotNullOfOrNull { candidate ->
-                candidate.commitRangeHistory(project, repository, validated, maxCommits)?.let { candidate to it }
+                candidate.commitRangeHistory(project, repository, validated, maxCommits, pathSpecs)?.let { candidate to it }
             }
         } ?: throw VcsException("The selected Git repository is unavailable. Enable the Git plugin and choose a repository.")
 

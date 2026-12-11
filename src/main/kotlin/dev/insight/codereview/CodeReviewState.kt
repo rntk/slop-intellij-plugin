@@ -1,5 +1,8 @@
 package dev.insight.codereview
 
+import dev.insight.diff.MetricTrendResult
+import dev.insight.diff.SemanticChanges
+import dev.insight.diff.SemanticResult
 import dev.insight.review.ReviewDiskCache
 import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSourceBlock
@@ -81,6 +84,48 @@ class CodeReviewState(
         deepTopicsVisible = false
     }
 
+    /** Whether the Metrics card is on the canvas; counting needs PSI, so the tab delivers it with [setSemantic]. */
+    var semanticVisible = false
+        private set
+    private var semanticOf: List<CodeFile>? = null
+    private var semanticCounted: SemanticResult? = null
+
+    /** The result for the current snapshot; [SemanticResult.Counting] until one is delivered. */
+    internal val semantic: SemanticResult
+        get() = semanticCounted?.takeIf { semanticOf === snapshot.files } ?: SemanticResult.Counting
+    internal val semanticPending: Boolean get() = semantic === SemanticResult.Counting
+
+    /** The semantic metrics when counted for the current snapshot, else null; reading it starts no count. */
+    internal val readySemantic: SemanticChanges? get() = (semantic as? SemanticResult.Ready)?.changes
+
+    /** Keeps [result] unless the snapshot changed since [files] were counted. */
+    internal fun setSemantic(
+        files: List<CodeFile>,
+        result: SemanticResult,
+    ): Boolean {
+        if (files !== snapshot.files) return false
+        semanticCounted = result
+        semanticOf = files
+        return true
+    }
+
+    fun showSemantic() {
+        if (semantic is SemanticResult.Failed) semanticCounted = null
+        semanticVisible = true
+    }
+
+    fun hideSemantic() {
+        semanticVisible = false
+    }
+
+    /** Commit-range metric trend state for the Trend view of the Metrics card. */
+    internal var metricTrend: MetricTrendResult = MetricTrendResult.Idle
+        private set
+
+    internal fun setMetricTrend(result: MetricTrendResult) {
+        metricTrend = result
+    }
+
     /** The scope of the Code wall while it is on the canvas; see [wallFiles]. */
     var wallScope: WallScope? = null
         private set
@@ -98,6 +143,7 @@ class CodeReviewState(
         super.clearNotes()
         wordsVisible = false
         deepTopicsVisible = false
+        semanticVisible = false
         wallScope = null
     }
 

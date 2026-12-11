@@ -465,6 +465,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
                     "Constructs",
                     "Code wall",
                     "Words",
+                    "Metrics",
                     "Report viewer",
                 ),
                 viewLabels(tab),
@@ -482,6 +483,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
                     "Constructs",
                     "Code wall",
                     "Words",
+                    "Metrics",
                     "Report viewer",
                     "Open chat",
                 ),
@@ -531,6 +533,34 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             descendants(tab).filterIsInstance<JButton>().single { it.text == "Clear tabs" }.doClick()
             assertFalse(tab.state.wordsVisible)
             assertFalse(dev.insight.review.CanvasTabKey.Words in tab.canvas.pageKeys)
+        } finally {
+            Disposer.dispose(tab)
+        }
+    }
+
+    fun `test metrics count current state in the background and support trend mode`() {
+        val tab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
+        try {
+            tab.update(codeSnapshot(codeFile("src/a.kt", "fun alpha(x: Int): Int = if (x > 0) x else 0\n")))
+            tab.openSemantic()
+            assertEquals(dev.insight.review.CanvasTabKey.Semantic, tab.canvas.selectedKey)
+            assertEquals("Metrics", tab.canvas.pageTitle(dev.insight.review.CanvasTabKey.Semantic))
+
+            fun metricsTable() = descendants(tab.canvas).filterIsInstance<CodeMetricsTable>().singleOrNull()
+            PlatformTestUtil.waitWithEventsDispatching("Metrics should be counted", { metricsTable() != null }, 20)
+            assertEquals(listOf("1 function counted"), tileStats(tab, "view-metrics"))
+            assertTrue(metricsTable()!!.rows().any { it.metric == dev.insight.diff.Metric.FUNCTIONS && it.value == 1 })
+
+            dev.insight.review.ui.selectView(descendants(tab.canvas), "semantic-mode", "COMPLEXITY")
+            val complexity = descendants(tab.canvas).filterIsInstance<CodeComplexityChart>().single()
+            assertEquals(listOf("alpha"), complexity.rows().map { it.qualifiedName })
+
+            dev.insight.review.ui.selectView(descendants(tab.canvas), "semantic-mode", "TREND")
+            assertTrue(descendants(tab.canvas).filterIsInstance<JLabel>().any { it.name == "trend-idle" })
+
+            descendants(tab).filterIsInstance<JButton>().single { it.text == "Clear tabs" }.doClick()
+            assertFalse(tab.state.semanticVisible)
+            assertFalse(dev.insight.review.CanvasTabKey.Semantic in tab.canvas.pageKeys)
         } finally {
             Disposer.dispose(tab)
         }

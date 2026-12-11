@@ -139,6 +139,14 @@ interface ReviewDiffProvider {
         repository: String,
         range: String,
         maxCommits: Int = DEFAULT_MAX_TREND_COMMITS,
+    ): CommitRangeHistory? = commitRangeHistory(project, repository, range, maxCommits, emptyList())
+
+    fun commitRangeHistory(
+        project: Project,
+        repository: String,
+        range: String,
+        maxCommits: Int,
+        pathSpecs: List<String>,
     ): CommitRangeHistory? = null
 
     fun readFileAtRevision(

@@ -13,6 +13,9 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.context.ContextSummaryActions
 import dev.insight.context.ReviewDestination
+import dev.insight.diff.MetricTrendPoint
+import dev.insight.diff.MetricTrendResult
+import dev.insight.diff.SemanticResult
 import dev.insight.llm.CompletionFn
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.FileSummaries
@@ -52,9 +55,16 @@ internal data class CodeWallLinks(
     val openOnWall: ((List<CodeFile>, String) -> Unit)? = null,
 )
 
+/** Optional metrics card actions supplied by [CodeReviewTab]. */
+internal data class CodeMetricCardActions(
+    val removeSemantic: () -> Unit = {},
+    val loadMetricTrend: (String) -> Unit = {},
+    val openTrendCommit: ((MetricTrendPoint) -> Unit)? = null,
+)
+
 /**
- * The code review's own canvas pages: the Code wall and the cloud of the words in scope. Set [wall] and [words] before the
- * canvas rebuilds.
+ * The code review's own canvas pages: the Code wall, Deep topics, Words, and Metrics. Set [wall], [words],
+ * [deepTopicsFiles], [semantic], and [metricTrend] before the canvas rebuilds.
  */
 internal class CodeCanvasCards(
     private val open: (String) -> Unit,
@@ -64,7 +74,7 @@ internal class CodeCanvasCards(
     /** Switches the Words page between the words and the constructs of the scope. */
     private val chooseWordView: (CodeWordView) -> Unit = {},
     /** Opens a wall block's file in the editor, at the double-clicked line when there is one. */
-    openWallFile: (path: String, line: Int?) -> Unit = { _, _ -> },
+    private val openWallFile: (path: String, line: Int?) -> Unit = { _, _ -> },
     /** Shows every file of the scope on the wall. */
     showAllFiles: () -> Unit = {},
     /** The chats wall blocks unfold; null leaves blocks without a Chat tab. */
@@ -73,6 +83,7 @@ internal class CodeCanvasCards(
     private val project: Project? = null,
     reviewDestinations: () -> Map<ReviewDestination, () -> Unit> = { emptyMap() },
     contextSummaryActions: ContextSummaryActions? = null,
+    private val metricActions: CodeMetricCardActions = CodeMetricCardActions(),
 ) : CanvasExtension {
     private var wallLinks: CodeWallLinks? = null
     private var removeDeepTopics: () -> Unit = {}
@@ -96,6 +107,7 @@ internal class CodeCanvasCards(
         onDeepTopicsChanged: () -> Unit = {},
         deepTopicsCompletion: (suspend () -> CompletionFn?)? = null,
         openDeepTopicsNode: ((SummaryNode) -> Unit)? = null,
+        metricActions: CodeMetricCardActions = CodeMetricCardActions(),
     ) : this(
         open,
         removeWords,
@@ -107,6 +119,7 @@ internal class CodeCanvasCards(
         project,
         reviewDestinations,
         contextSummaryActions,
+        metricActions,
     ) {
         this.wallLinks = wallLinks
         this.removeDeepTopics = removeDeepTopics
@@ -127,6 +140,15 @@ internal class CodeCanvasCards(
     private var reviewed: ReviewedFiles? = null
     private var toggleReviewed: ((List<String>, Boolean) -> Unit)? = null
     var wall: CodeWallContent? = null
+    var semantic: SemanticResult? = null
+    var metricTrend: MetricTrendResult = MetricTrendResult.Idle
+
+    private val metricsCard =
+        CodeMetricsCard(
+            openFile = { path, line -> if (line == null) open(path) else openWallFile(path, line) },
+            actions = metricActions,
+            refresh = { refresh(CanvasTabKey.Semantic) },
+        ).also { Disposer.register(this, it) }
 
     // One view for the tab session, so block positions survive canvas rebuilds.
     private val wallView =
@@ -187,6 +209,7 @@ internal class CodeCanvasCards(
             wall?.let { CanvasTabKey.Wall to wallCard(it) },
             deepTopicsFiles?.let { CanvasTabKey.DeepTopics to deepTopicsCard(it) },
             words?.let { CanvasTabKey.Words to wordsCard(it) },
+            semantic?.let { CanvasTabKey.Semantic to metricsCard.card(it, metricTrend) },
         ).toMap()
 
     override fun trailingCards(snapshots: SnapshotCanvasCards): Map<CanvasTabKey, JPanel> = emptyMap()
@@ -198,6 +221,7 @@ internal class CodeCanvasCards(
         when (key) {
             CanvasTabKey.DeepTopics -> deepTopicsFiles?.let(::deepTopicsCard)
             CanvasTabKey.Words -> words?.let(::wordsCard)
+            CanvasTabKey.Semantic -> semantic?.let { metricsCard.card(it, metricTrend) }
             CanvasTabKey.Wall -> wall?.let(::wallCard)
             else -> null
         }
@@ -206,6 +230,7 @@ internal class CodeCanvasCards(
         when (key) {
             CanvasTabKey.DeepTopics -> "Deep topics"
             CanvasTabKey.Words -> "Words"
+            CanvasTabKey.Semantic -> "Metrics"
             CanvasTabKey.Wall -> ReviewVocabulary.CODE.wallName
             else -> null
         }
@@ -377,6 +402,8 @@ internal class CodeCanvasCards(
         words = null
         deepTopicsFiles = null
         wall = null
+        semantic = null
+        metricTrend = MetricTrendResult.Idle
         cloud = null
     }
 

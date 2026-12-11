@@ -119,6 +119,7 @@ class GitReviewDiffProvider : ReviewDiffProvider {
         repository: String,
         range: String,
         maxCommits: Int,
+        pathSpecs: List<String>,
     ): CommitRangeHistory? {
         val root =
             GitRepositoryManager
@@ -141,6 +142,10 @@ class GitReviewDiffProvider : ReviewDiffProvider {
                     "--end-of-options",
                     validated,
                 )
+                if (pathSpecs.isNotEmpty()) {
+                    addParameters("--")
+                    addParameters(pathSpecs)
+                }
             }
         val output = Git.getInstance().runCommand(logHandler).getOutputOrThrow()
         val parsed = parseCommitLogOutput(output)
