@@ -208,7 +208,7 @@ private fun patchRow(
 }
 
 /** Every file's patch under a `---`/`+++` header, as one patch. */
-private fun changeScope(
+internal fun changeScope(
     files: List<ReviewFile>,
     side: SourceSide,
 ): CodeContext {

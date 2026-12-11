@@ -10,7 +10,9 @@ import dev.insight.context.CodeContext
 import dev.insight.context.ContextData
 import dev.insight.context.ContextKeys
 import dev.insight.context.ContextOrigin
+import dev.insight.context.ContextPick
 import dev.insight.context.ContextSummaryActions
+import dev.insight.context.changeScope
 import dev.insight.context.capturedSourcePick
 import dev.insight.context.prepareContextPicker
 import dev.insight.context.reviewDiffPick
@@ -147,6 +149,10 @@ internal class DiffsWallView(
         ).also { Disposer.register(this, it) }
     val card: JPanel get() = view.card
 
+    init {
+        project?.let { p -> view.onContextAll = { point -> showContextAll(p, point) } }
+    }
+
     /** Updates the wall after reviewed marks change in another view. */
     fun syncReviewed() = view.syncReviewed()
 
@@ -163,6 +169,53 @@ internal class DiffsWallView(
         openReportFile(p, src.path, line?.new?.let { it..it }, absolutePath = src.absolutePath)
     }
 
+    /** Opens the context picker for every file open on the wall: the whole wall as one change, or the file's own scopes for one. */
+    private fun showContextAll(
+        project: Project,
+        point: RelativePoint,
+    ) {
+        val files = store.wallFiles()
+        if (files.isEmpty()) return
+        val data = contextData(files.first(), null, files, walk = files.size == 1)
+        prepareContextPicker(project, point.component, point) {
+            if (files.size == 1) {
+                val file = files.first()
+                val side = if (file.after != null) SourceSide.AFTER else SourceSide.BEFORE
+                reviewDiffPick(project, ContextOrigin.DIFFS_WALL, file, null, side, files, data)
+            } else {
+                val side = if (files.any { it.after != null }) SourceSide.AFTER else SourceSide.BEFORE
+                data.put(REVIEW_CONTEXT_FILES, files)
+                ContextPick(ContextOrigin.DIFFS_WALL, listOf(changeScope(files, side)), data)
+            }
+        }
+    }
+
+    /** What the picker's actions need from the wall: its destinations, summaries, and ways to open or walk the picked scope. */
+    private fun contextData(
+        file: ReviewFile,
+        number: Int?,
+        contextFiles: List<ReviewFile>,
+        walk: Boolean = true,
+    ): ContextData {
+        val data = ContextData()
+        reviewDestinations?.invoke()?.let { data.put(ContextKeys.REVIEW_DESTINATIONS, it) }
+        summaryActions?.let { data.put(ContextKeys.SUMMARY_GENERATION, it) }
+        openOnWall?.let { open ->
+            data.put(ContextKeys.OPEN_ON_DIFFS_WALL) { context ->
+                val paths = if (context.kind == dev.insight.context.ContextScopeKind.CHANGE) context.files.toSet() else setOf(file.path)
+                val selected = contextFiles.filter { it.path in paths }
+                if (selected.isNotEmpty()) open(selected, context.label)
+            }
+        }
+        openOnCanvas?.let { open ->
+            data.put(ContextKeys.OPEN_ON_CANVAS) { context ->
+                context.path?.let { open(it, context.lines?.first ?: number) }
+            }
+        }
+        if (walk) walkScope?.let { walkFn -> data.put(ContextKeys.WALK_SCOPE) { context -> walkFn(file, context) } }
+        return data
+    }
+
     /** Opens the context picker for a right-click on [block]: the diff scopes at the row, and the whole wall as one change. */
     private fun showContext(
         project: Project,
@@ -173,28 +226,8 @@ internal class DiffsWallView(
         val file = store.scopeFileFor(block.path)
         if (file != null) {
             val (side, number) = wallLineSide(line)
-            val data = ContextData()
-            reviewDestinations?.invoke()?.let { data.put(ContextKeys.REVIEW_DESTINATIONS, it) }
-            summaryActions?.let { data.put(ContextKeys.SUMMARY_GENERATION, it) }
             val contextFiles = store.contextScopeFiles()
-            openOnWall?.let { open ->
-                data.put(ContextKeys.OPEN_ON_DIFFS_WALL) { context ->
-                    val paths = if (context.kind == dev.insight.context.ContextScopeKind.CHANGE) context.files.toSet() else setOf(file.path)
-                    val selected = contextFiles.filter { it.path in paths }
-                    if (selected.isNotEmpty()) open(selected, context.label)
-                }
-            }
-            openOnCanvas?.let { open ->
-                data.put(ContextKeys.OPEN_ON_CANVAS) { context ->
-                    context.path?.let {
-                        open(
-                            it,
-                            context.lines?.first ?: number,
-                        )
-                    }
-                }
-            }
-            walkScope?.let { walk -> data.put(ContextKeys.WALK_SCOPE) { context -> walk(file, context) } }
+            val data = contextData(file, number, contextFiles)
             prepareContextPicker(project, point.component, point) {
                 reviewDiffPick(project, ContextOrigin.DIFFS_WALL, file, number, side, contextFiles, data)
             }

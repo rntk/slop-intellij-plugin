@@ -54,6 +54,9 @@ internal class WallCardStore<F : ReviewSource>(
 
     fun isAddedSource(path: String): Boolean = path in addedSources
 
+    /** The files open on the wall: its scope's files and the cards added to it. */
+    fun wallFiles(): List<F> = (files + addedScopeFiles.values).distinctBy { it.path }
+
     fun contextScopeFiles(): List<F> = (snapshotFiles() + addedScopeFiles.values).distinctBy { it.path }
 
     private fun baseBlockFor(file: F): WallBlock {

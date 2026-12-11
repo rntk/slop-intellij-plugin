@@ -217,6 +217,20 @@ internal class WallView(
         }
     private val allLink = ActionLink(labels.showAll) { showAll() }.apply { font = headerControlFont() }
 
+    /** Opens the host's context picker over every file open on the wall; there only when the host sets [onContextAll]. */
+    internal var onContextAll: ((RelativePoint) -> Unit)? = null
+        set(value) {
+            field = value
+            contextLink.isVisible = value != null
+        }
+    private val contextLink: ActionLink =
+        ActionLink("Context") { onContextAll?.invoke(RelativePoint.getSouthWestOf(contextLink)) }.apply {
+            name = "${labels.id}-context"
+            font = headerControlFont()
+            toolTipText = "Pick a scope over every file open on the wall: summarize, chat, open elsewhere or use Git"
+            isVisible = false
+        }
+
     /** Unfolds the wall's own chat about all its files; there only with [chats]. */
     private val canvasChatLink =
         ActionLink(labels.canvasChatLink) { toggleCanvasChat() }.apply {
@@ -279,13 +293,10 @@ internal class WallView(
             isOpaque = false
             add(label)
             add(zoomLabel)
-            add(modeLink)
-            add(unviewedLink)
-            add(markAllViewedLink)
-            add(summariesLink)
-            add(loadMoreLink)
-            add(allLink)
-            add(canvasChatLink)
+            for (control in listOf(modeLink, unviewedLink, markAllViewedLink, summariesLink, loadMoreLink, allLink, contextLink, canvasChatLink)) {
+                add(HeaderDivider(control))
+                add(control)
+            }
         }
 
     /** The wall's card; a page lifts [header] out of it to pin the header above its scroll pane. */
@@ -3816,10 +3827,10 @@ internal class WallView(
     }
 
     private companion object {
-        const val HEADER_CONTROL_FONT_SCALE = 1.2f
+        const val HEADER_CONTROL_FONT_SCALE = 1.38f
         const val CARD_HEADER_SCALE = 0.92f
         const val CARD_HEADER_QUIET_SCALE = 0.9f
-        const val CARD_HEADER_CONTROL_SCALE = CARD_HEADER_QUIET_SCALE * HEADER_CONTROL_FONT_SCALE
+        const val CARD_HEADER_CONTROL_SCALE = CARD_HEADER_QUIET_SCALE * 1.2f
         val CHAT_TAB_WIDTH = JBUI.scale(18)
         val CHAT_TAB_HEIGHT = JBUI.scale(60)
         const val MIN_TAB_FONT_SIZE = 7f
@@ -3848,5 +3859,34 @@ internal class WallView(
             fallback: Color,
             background: Color,
         ): Color = ColorUtil.mix(background, scheme.getAttributes(key)?.backgroundColor ?: fallback, 0.7)
+    }
+}
+
+/**
+ * A thin vertical rule before a header control that shows and hides with it, so the controls read as separate buttons.
+ */
+private class HeaderDivider(
+    control: JComponent,
+) : JComponent() {
+    init {
+        isVisible = control.isVisible
+        control.addComponentListener(
+            object : ComponentAdapter() {
+                override fun componentShown(e: ComponentEvent) {
+                    isVisible = true
+                }
+
+                override fun componentHidden(e: ComponentEvent) {
+                    isVisible = false
+                }
+            },
+        )
+    }
+
+    override fun getPreferredSize(): Dimension = Dimension(JBUI.scale(1), JBUI.scale(16))
+
+    override fun paintComponent(g: Graphics) {
+        g.color = JBColor.border()
+        g.fillRect(0, 0, width, height)
     }
 }
