@@ -239,7 +239,7 @@ internal class CanvasChatView(
                     ChatSession(
                         host.project,
                         host.scope,
-                        backendFactory = ChatBackendFactory { _ -> host.services.chatBackend(host.actions, cardId) },
+                        backendFactory = ChatBackendFactory { host.services.chatBackend(host.actions, cardId) },
                         welcome = welcome(),
                         restored = saved.messages.toChatMessages(),
                     )

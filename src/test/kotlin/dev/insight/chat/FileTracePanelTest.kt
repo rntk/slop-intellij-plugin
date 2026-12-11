@@ -143,7 +143,7 @@ class FileTracePanelTest : BasePlatformTestCase() {
     fun `test Files tab combines accepted reads by turn and clears with chat`() {
         val scope = CoroutineScope(SupervisorJob())
         val session =
-            ChatSession(project, scope, backendFactory = { _ ->
+            ChatSession(project, scope, backendFactory = {
                 object : ChatBackend {
                     override suspend fun reply(
                         messages: List<ChatMessage>,
@@ -192,7 +192,7 @@ class FileTracePanelTest : BasePlatformTestCase() {
         myFixture.addFileToProject("flows/AGENTS.md", "Keep it brief.\nUse a couple of links.")
         val scope = CoroutineScope(SupervisorJob())
         val session =
-            ChatSession(project, scope, backendFactory = { _ ->
+            ChatSession(project, scope, backendFactory = {
                 var round = 0
                 LlmChatBackend({
                     when (round++) {

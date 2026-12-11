@@ -49,7 +49,7 @@ class ChatSessionTest : BasePlatformTestCase() {
                 project,
                 scope,
                 object : ChatBackendFactory {
-                    override fun create(suggestFollowups: (List<String>) -> Unit): ChatBackend =
+                    override fun create(): ChatBackend =
                         error("Lifecycle operations must not create a backend")
 
                     override fun clear() {
@@ -78,7 +78,7 @@ class ChatSessionTest : BasePlatformTestCase() {
         var requests = 0
         var factories = 0
         val session =
-            ChatSession(project, scope, backendFactory = { _ ->
+            ChatSession(project, scope, backendFactory = {
                 factories++
                 object : ChatBackend {
                     override suspend fun reply(
@@ -118,7 +118,7 @@ class ChatSessionTest : BasePlatformTestCase() {
         val started = CompletableDeferred<Unit>()
         val cancelled = CompletableDeferred<Unit>()
         val session =
-            ChatSession(project, scope, backendFactory = { _ ->
+            ChatSession(project, scope, backendFactory = {
                 object : ChatBackend {
                     override suspend fun reply(
                         messages: List<ChatMessage>,
@@ -151,7 +151,7 @@ class ChatSessionTest : BasePlatformTestCase() {
         val started = CompletableDeferred<Unit>()
         val cancelled = CompletableDeferred<Unit>()
         val session =
-            ChatSession(project, scope, backendFactory = { _ ->
+            ChatSession(project, scope, backendFactory = {
                 object : ChatBackend {
                     override suspend fun reply(
                         messages: List<ChatMessage>,
@@ -175,7 +175,6 @@ class ChatSessionTest : BasePlatformTestCase() {
             PlatformTestUtil.waitWithEventsDispatching("Backend should be cancelled", { cancelled.isCompleted }, 5)
             PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
             assertTrue(session.messages.isEmpty())
-            assertTrue(session.followups.isEmpty())
             session.send("A closed conversation must stay closed")
             assertTrue(session.messages.isEmpty())
         } finally {
@@ -187,7 +186,7 @@ class ChatSessionTest : BasePlatformTestCase() {
         val scope = CoroutineScope(SupervisorJob())
         var requested = false
         val session =
-            ChatSession(project, scope, backendFactory = { _ ->
+            ChatSession(project, scope, backendFactory = {
                 requested = true
                 error("A discarded turn must never reach its backend")
             })
@@ -211,7 +210,7 @@ class ChatSessionTest : BasePlatformTestCase() {
             ChatSession(
                 project,
                 scope,
-                backendFactory = { _ ->
+                backendFactory = {
                     object : ChatBackend {
                         override suspend fun reply(
                             messages: List<ChatMessage>,
@@ -246,7 +245,7 @@ class ChatSessionTest : BasePlatformTestCase() {
         val scope = CoroutineScope(SupervisorJob())
         val received = mutableListOf<List<ChatMessage>>()
         val session =
-            ChatSession(project, scope, backendFactory = { _ ->
+            ChatSession(project, scope, backendFactory = {
                 object : ChatBackend {
                     override suspend fun reply(
                         messages: List<ChatMessage>,
@@ -305,7 +304,7 @@ class ChatSessionTest : BasePlatformTestCase() {
         val replied = mutableListOf<String?>()
         val received = mutableListOf<List<ChatMessage>>()
         val session =
-            ChatSession(project, scope, backendFactory = { _ ->
+            ChatSession(project, scope, backendFactory = {
                 created += ChatModelSelection.current()
                 object : ChatBackend {
                     override suspend fun reply(

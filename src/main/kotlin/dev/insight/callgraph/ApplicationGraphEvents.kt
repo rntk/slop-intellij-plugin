@@ -4,7 +4,6 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.util.messages.Topic
 import dev.insight.graph.CallGraphResult
-import dev.insight.graph.FlowStart
 import java.util.EventListener
 import javax.swing.JComponent
 
@@ -38,12 +37,6 @@ interface ApplicationGraphListener : EventListener {
     fun rebuildRequested() {}
 
     fun enrichRequested() {}
-
-    fun reportRequested() {}
-
-    fun showInGraph(source: Int) {}
-
-    fun addToChart(start: FlowStart) {}
 }
 
 /** Publishes [block] on [APPLICATION_GRAPH_TOPIC]; call on the EDT. */

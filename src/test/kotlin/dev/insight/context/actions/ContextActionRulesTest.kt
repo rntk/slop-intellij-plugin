@@ -56,7 +56,6 @@ class ContextActionRulesTest {
             if (canOpenOnCanvas(f)) add("canvas")
             if (canOpenDiffRelatedOnCanvas(f)) add("canvasRelated")
             if (canShowCallGraph(f)) add("graph")
-            if (canAddToFlowChart(f)) add("chart")
             if (canOpenSideBySide(f)) add("chain")
             if (canShowInSummaryTree(f)) add("tree")
         }
@@ -85,12 +84,12 @@ class ContextActionRulesTest {
     @Test
     fun symbolScopesByKind() {
         assertEquals(
-            listOf("editor", "canvas", "graph", "chart", "chain"),
+            listOf("editor", "canvas", "graph", "chain"),
             available(facts(context(ContextScopeKind.SYMBOL, symbol = "function"))),
         )
-        assertEquals(listOf("editor", "canvas", "chart", "chain"), available(facts(context(ContextScopeKind.SYMBOL, symbol = "class"))))
-        assertEquals(listOf("editor", "canvas", "chart", "chain"), available(facts(context(ContextScopeKind.SYMBOL, symbol = "property"))))
-        // A declaration of a language without call-graph support is neither graph nor chart material.
+        assertEquals(listOf("editor", "canvas", "chain"), available(facts(context(ContextScopeKind.SYMBOL, symbol = "class"))))
+        assertEquals(listOf("editor", "canvas", "chain"), available(facts(context(ContextScopeKind.SYMBOL, symbol = "property"))))
+        // A declaration of a language without call-graph support is not graph material.
         assertEquals(listOf("editor", "canvas", "chain"), available(facts(context(ContextScopeKind.SYMBOL, symbol = "symbol"))))
     }
 
@@ -112,7 +111,7 @@ class ContextActionRulesTest {
     @Test
     fun anAfterSideBehavesLikeTheFileOnDisk() {
         val f = facts(context(ContextScopeKind.SYMBOL, SourceSide.AFTER, symbol = "function"), ContextOrigin.CODE_WALL)
-        assertEquals(listOf("editor", "canvas", "graph", "chart", "chain"), available(f))
+        assertEquals(listOf("editor", "canvas", "graph", "chain"), available(f))
     }
 
     @Test
@@ -120,9 +119,9 @@ class ContextActionRulesTest {
         val wall = { kind: ContextScopeKind, canvas: Boolean ->
             available(facts(context(kind, SourceSide.AFTER, symbol = "function"), ContextOrigin.DIFFS_WALL, review = true, canvas = canvas))
         }
-        assertEquals(listOf("editor", "diff", "canvas", "canvasRelated", "graph", "chart", "chain"), wall(ContextScopeKind.SYMBOL, true))
+        assertEquals(listOf("editor", "diff", "canvas", "canvasRelated", "graph", "chain"), wall(ContextScopeKind.SYMBOL, true))
         // Opening only the file on canvas does not need the host's diff-graph callback; opening related diff files does.
-        assertEquals(listOf("editor", "diff", "canvas", "graph", "chart", "chain"), wall(ContextScopeKind.SYMBOL, false))
+        assertEquals(listOf("editor", "diff", "canvas", "graph", "chain"), wall(ContextScopeKind.SYMBOL, false))
         assertEquals(listOf("editor", "diff", "canvas", "canvasRelated", "chain"), wall(ContextScopeKind.HUNK, true))
         assertEquals(listOf("editor", "diff", "canvas", "canvasRelated", "chain"), wall(ContextScopeKind.FILE_DIFF, true))
         val file = context(ContextScopeKind.FILE, SourceSide.AFTER, lines = null)

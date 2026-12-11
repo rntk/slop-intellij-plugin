@@ -67,7 +67,7 @@ enum class ChatProfile(
     /** A chat about one file or a wall of files, whose data is pinned: short turns, few reads. */
     FOCUSED(fallbackContextChars = 64_000, historyMessages = 40, toolRounds = 40, evictionTarget = 0.85),
 
-    /** The project and chart assistants: tools find the evidence, nothing is pinned. */
+    /** The project assistant: tools find the evidence, nothing is pinned. */
     ASSISTANT(fallbackContextChars = 64_000, historyMessages = 40, toolRounds = 100, evictionTarget = 0.85),
 
     /** Review and schematic chats, which accumulate evidence over many rounds; evict in chunks so the prefix stays cacheable. */

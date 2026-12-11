@@ -6,10 +6,6 @@ import com.intellij.openapi.components.service
 import com.intellij.testFramework.FileEditorManagerTestCase
 import com.intellij.testFramework.PlatformTestUtil
 import dev.insight.InsightBundle
-import dev.insight.callgraph.ChartScene
-import dev.insight.callgraph.ChartTourStore
-import dev.insight.callgraph.SavedTour
-import dev.insight.callgraph.StoryBeat
 import dev.insight.codereview.CodeFile
 import dev.insight.review.ReviewDiskCache
 import dev.insight.review.ReviewedMarkStore
@@ -92,9 +88,6 @@ class StoragePlatformTest : FileEditorManagerTestCase() {
             val markStore = project.service<ReviewedMarkStore>()
             markStore.set("scope-1", listOf("src/A.kt"), true)
 
-            val tourStore = project.service<ChartTourStore>()
-            tourStore.put(SavedTour("DemoTour", "Demo Tour", emptyList(), listOf(StoryBeat("Step 1", ChartScene())), savedAt = 1234L))
-
             val props = PropertiesComponent.getInstance(project)
             props.setValue(PreferenceKeys.ERROR_HANDLING_IGNORE_PATTERNS, "test/")
 
@@ -106,7 +99,6 @@ class StoragePlatformTest : FileEditorManagerTestCase() {
             assertTrue(cacheItem!!.isCleanableCache)
 
             assertTrue(scanned.any { it.id == "current:reviewed-marks" })
-            assertTrue(scanned.any { it.id == "current:chart-tour:DemoTour" })
             assertTrue(scanned.any { it.id == "current:pref:${PreferenceKeys.ERROR_HANDLING_IGNORE_PATTERNS}" })
             assertTrue(scanned.any { it.id == "ide:chat-settings" })
 
@@ -116,16 +108,14 @@ class StoragePlatformTest : FileEditorManagerTestCase() {
                         setOf(
                             "current:review-cache",
                             "current:reviewed-marks",
-                            "current:chart-tour:DemoTour",
                             "current:pref:${PreferenceKeys.ERROR_HANDLING_IGNORE_PATTERNS}",
                         )
                 }
             val deleteResult = manager.deleteItems(targetsToDelete)
-            assertEquals(4, deleteResult.deletedCount)
+            assertEquals(3, deleteResult.deletedCount)
             assertTrue(deleteResult.failures.isEmpty())
 
             assertEquals(ReviewedMarkStore.Summary(0, 0), markStore.summary())
-            assertTrue(tourStore.tours.isEmpty())
             assertFalse(props.isValueSet(PreferenceKeys.ERROR_HANDLING_IGNORE_PATTERNS))
 
             // Clearing ReviewDiskCache must keep already-loaded slots writable without throwing IllegalStateException.
@@ -137,7 +127,6 @@ class StoragePlatformTest : FileEditorManagerTestCase() {
             val rescanned = manager.scan()
             assertNull(rescanned.firstOrNull { it.id == "current:review-cache" })
             assertFalse(rescanned.any { it.id == "current:reviewed-marks" })
-            assertFalse(rescanned.any { it.id == "current:chart-tour:DemoTour" })
         }
 
     fun `test legacy boards require explicit saved data deletion`() =

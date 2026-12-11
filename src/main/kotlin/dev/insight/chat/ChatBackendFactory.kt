@@ -8,10 +8,7 @@ import dev.insight.settings.configuredChatBudget
 
 /** Creates a backend for each turn on IO; owned UI resources are cleared/disposed on the EDT. */
 fun interface ChatBackendFactory {
-    fun create(suggestFollowups: (List<String>) -> Unit): ChatBackend
-
-    /** The chart used by this backend and its session UI; null for conversations without a chart. */
-    fun chartContext(): ChartChatContext? = null
+    fun create(): ChatBackend
 
     fun clear() {}
 
@@ -24,7 +21,7 @@ internal class ProjectChatBackendFactory(
 ) : ChatBackendFactory {
     private val sourcePoints = SourcePoints(project, "Chat")
 
-    override fun create(suggestFollowups: (List<String>) -> Unit): ChatBackend {
+    override fun create(): ChatBackend {
         val client = ChatSettings.getInstance().createClient()
         return LlmChatBackend(
             client::complete,

@@ -478,7 +478,7 @@ internal class DiffReviewTab(
         object : ChatSession(
             project,
             scope,
-            backendFactory = { _ -> createBackend() },
+            backendFactory = { createBackend() },
             onClear = sourcePoints::clear,
             welcome =
                 if (focus != null) {
@@ -597,13 +597,13 @@ internal class DiffReviewTab(
                         else -> summariesReply(run)
                     }
                 }
-                val turn = chatTurn(messages, files, diff = true) ?: return "There are no changed files to explain."
+                val request = chatTurn(messages, files, diff = true) ?: return "There are no changed files to explain."
                 // Reviews accumulate evidence for many rounds; evict in chunks so the request prefix stays cacheable.
                 val budget = configuredChatBudget(ChatProfile.REVIEW)
                 return LlmChatBackend(
                     rawComplete,
-                    chatTools(context) + turn.chartTools,
-                    turn.prompt(diffReviewPrompt()) + diffFocusPrompt(files, turnFocus),
+                    chatTools(context),
+                    diffReviewPrompt() + diffFocusPrompt(files, turnFocus),
                     budget,
                     context =
                         if (turnFocus == null) {
@@ -612,7 +612,7 @@ internal class DiffReviewTab(
                             { withContext(Dispatchers.EDT) { focusState(snapshot, turnFocus) } }
                         },
                     contextLabel = if (turnFocus == null) "Current diff snapshot" else "Current focus snapshot",
-                ).reply(turn.request, onToolCall)
+                ).reply(request, onToolCall)
             }
         }
 

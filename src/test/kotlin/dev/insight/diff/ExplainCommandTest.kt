@@ -108,7 +108,7 @@ class ExplainCommandTest {
                 context = listOf(SummaryLevel("All changes", "Adds offline mode."), SummaryLevel("src/app/", "Caches reads.")),
                 instructions = "Why is the store separate?",
             )
-        val request = explainRequest(target, diff = true, chart = """{"revision":3,"functions":[]}""", chartNotice = null)
+        val request = explainRequest(target, diff = true)
         assertTrue(request.startsWith("Explain src/app/ (2 files):\n- src/app/Cache.kt\n- src/app/Store.kt"))
         assertTrue(request.contains("1. All changes: Adds offline mode.\n2. src/app/ (this entry): Caches reads."))
         assertTrue(request.indexOf("Adds offline mode.") < request.indexOf("Why is the store separate?"))
@@ -117,27 +117,17 @@ class ExplainCommandTest {
         assertTrue(request.contains("say so instead of guessing"))
         assertTrue(request.contains("read_diff_files"))
         assertTrue(request.contains("add_diff_notes"))
-        assertTrue(request.contains("present_story"))
-        assertTrue(request.contains("""{"revision":3,"functions":[]}"""))
-        val code =
-            explainRequest(
-                target.copy(lines = 5..9, context = emptyList(), instructions = ""),
-                diff = false,
-                chart = null,
-                chartNotice = "the graph is building.",
-            )
+        val code = explainRequest(target.copy(lines = 5..9, context = emptyList(), instructions = ""), diff = false)
         assertTrue(code.startsWith("Explain src/app/, lines 5-9"))
         assertTrue(code.contains("read_code"))
         assertTrue(code.contains("add_code_notes"))
-        assertFalse(code.contains("present_story"))
-        assertTrue(code.contains("No diagrams on the Flow Chart: the graph is building."))
         assertFalse(code.contains("The user asks"))
         assertFalse(code.contains("Context, from"))
     }
 
     @Test fun `long scopes list a bounded number of files`() {
         val many = (1..100).map { "src/F$it.kt" }
-        val request = explainRequest(ExplainTarget("src/", many), diff = false, chart = null, chartNotice = null)
+        val request = explainRequest(ExplainTarget("src/", many), diff = false)
         assertTrue(request.contains("- src/F40.kt\n- … and 60 more"))
         assertFalse(request.contains("src/F41.kt"))
     }

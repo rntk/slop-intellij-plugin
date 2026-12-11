@@ -4,13 +4,9 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.readAction
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
-import com.intellij.psi.PsiElement
-import com.intellij.psi.SmartPointerManager
 import dev.insight.InsightBundle
 import dev.insight.callgraph.CallGraphAnalyzer
-import dev.insight.callgraph.ProjectGraphAnalyzer
 import dev.insight.callgraph.openCallGraph
-import dev.insight.callgraph.openFlowChart
 import dev.insight.canvas.openCanvasSession
 import dev.insight.codereview.DeepTopicsTarget
 import dev.insight.codereview.ScopedReviewOpener
@@ -113,35 +109,6 @@ internal class ShowCallGraphContextAction : ContextAction {
                     ?.let { it to CallGraphAnalyzer.describe(project, it, 0, 0).name }
             },
             show = { (function, name) -> openCallGraph(project, function, name) },
-        )
-    }
-}
-
-/** The declaration the context covers, added to the Application Graph's flow chart. */
-internal class AddToFlowChartContextAction : ContextAction {
-    override val id = "explore.flowChart"
-    override val title get() = InsightBundle.message("context.action.flow.chart")
-    override val group = "Explore"
-    override val order = 30
-
-    override fun isAvailable(request: ContextRequest) = canAddToFlowChart(request.facts())
-
-    override fun perform(request: ContextRequest) {
-        val context = request.context
-        val symbol = context.symbol ?: return
-        val lines = context.lines ?: return
-        val file =
-            request.sourceFile() ?: return report(request.project, InsightBundle.message("context.action.missing.file", context.location()))
-        val project = request.project
-        resolveThenShow(
-            project,
-            InsightBundle.message("context.action.missing.symbol", symbol.name, context.path ?: file.name),
-            resolve = {
-                declarationAt(project, file, lines.first, symbol) { element: PsiElement ->
-                    element.takeIf { ProjectGraphAnalyzer.kind(it)?.name?.lowercase() == symbol.kind }
-                }?.let { SmartPointerManager.getInstance(project).createSmartPsiElementPointer(it) }
-            },
-            show = { pointer -> openFlowChart(project, pointer) },
         )
     }
 }

@@ -25,7 +25,6 @@ import dev.insight.agent.ChatRole
 import dev.insight.agent.ChatTool
 import dev.insight.agent.ToolInputException
 import dev.insight.agent.findSourceFile
-import dev.insight.callgraph.ExplainChartResult
 import dev.insight.context.CodeContext
 import dev.insight.context.ContextData
 import dev.insight.context.ContextScopeKind
@@ -59,8 +58,6 @@ import dev.insight.review.SummaryNode
 import dev.insight.review.chatFocus
 import dev.insight.review.errors.ErrorHandlingAnalyzer
 import dev.insight.review.errors.ErrorHandlingResult
-import dev.insight.review.explainChartFor
-import dev.insight.review.explainChartPrompt
 import dev.insight.review.explainCommand
 import dev.insight.review.explainRequest
 import dev.insight.review.explainTarget
@@ -608,21 +605,12 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         return pending?.let { it.copy(files = it.files.filter(inScope::contains)) } ?: typedExplainTarget(question, state.summaries, paths)
     }
 
-    /** The request and chart tools of a chat turn, with the /explain instructions when [messages] end with one. */
-    protected class ChatTurn(
-        val request: List<ChatMessage>,
-        val chartTools: List<ChatTool>,
-    ) {
-        /** [prompt] with the chart instructions when the turn has chart tools. */
-        fun prompt(prompt: String) = prompt + if (chartTools.isEmpty()) "" else "\n\n" + explainChartPrompt()
-    }
-
     /** Prepares a chat turn on [files]; null for an /explain whose target has no files left. */
     protected suspend fun chatTurn(
         messages: List<ChatMessage>,
         files: List<S>,
         diff: Boolean,
-    ): ChatTurn? {
+    ): List<ChatMessage>? {
         val question = messages.lastOrNull()?.text.orEmpty()
         val explain =
             if (isExplainRequest(
@@ -634,25 +622,12 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
                 null
             }
         if (explain != null && explain.files.isEmpty()) return null
-        val chart = explainChartFor(project, explain, messages) { paths -> files.filter { it.path in paths }.map { it.absolutePath } }
-        if (explain != null) withContext(Dispatchers.EDT) { explanations.chartPrepared(chart) }
         // Only this turn carries the command's instructions; the transcript keeps the command as typed.
-        val request =
-            if (explain == null) {
-                messages
-            } else {
-                messages.dropLast(1) +
-                    messages.last().copy(
-                        text =
-                            explainRequest(
-                                explain,
-                                diff,
-                                (chart as? ExplainChartResult.Ready)?.chart?.functions,
-                                (chart as? ExplainChartResult.Unavailable)?.reason,
-                            ),
-                    )
-            }
-        return ChatTurn(request, (chart as? ExplainChartResult.Ready)?.chart?.tools.orEmpty())
+        return if (explain == null) {
+            messages
+        } else {
+            messages.dropLast(1) + messages.last().copy(text = explainRequest(explain, diff))
+        }
     }
 
     /** Puts the summaries card on the canvas and shows it; the summaries are generated from the card or a [schedule]. */

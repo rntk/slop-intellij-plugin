@@ -58,15 +58,11 @@ class SourceCallChainTextTest {
         assertEquals("3 functions · 2 calls · incomplete", callGraphSummary(3, 2, true))
     }
 
-    @Test fun `focus and explore buttons depend on the selection`() {
+    @Test fun `focus button depends on the selection`() {
         assertFalse(canFocusOnNode(null, null))
         assertFalse(canFocusOnNode(0, true))
         assertFalse(canFocusOnNode(2, false))
         assertFalse(canFocusOnNode(2, null))
         assertTrue(canFocusOnNode(2, true))
-        assertTrue(canExploreFlow(null, null))
-        assertTrue(canExploreFlow(0, true))
-        assertFalse(canExploreFlow(2, false))
-        assertFalse(canExploreFlow(2, null))
     }
 }

@@ -30,11 +30,6 @@ internal object PreferenceKeys {
             ControlsSection("graph", "search", "Application Graph Search section", "Search section in Application Graph"),
             ControlsSection("graph", "changes", "Application Graph Changes section", "Changes section in Application Graph"),
             ControlsSection("graph", "legend", "Application Graph Legend section", "Legend section in Application Graph"),
-            ControlsSection("chart", "view", "Flow Chart View section", "View section in Flow Chart"),
-            ControlsSection("chart", "edit", "Flow Chart Edit section", "Edit section in Flow Chart"),
-            ControlsSection("chart", "subflows", "Flow Chart Subflows section", "Subflows section in Flow Chart"),
-            ControlsSection("chart", "search", "Flow Chart Search section", "Search section in Flow Chart"),
-            ControlsSection("chart", "chat", "Flow Chart Chat section", "Chat section in Flow Chart"),
         )
 
     /** The key of a collapsible toolbar section; fails fast for one missing from [CONTROLS_SECTIONS]. */

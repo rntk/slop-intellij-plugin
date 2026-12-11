@@ -189,7 +189,7 @@ internal class WallChats(
             object : ChatSession(
                 project,
                 scope,
-                backendFactory = ChatBackendFactory { _ -> backend(path) },
+                backendFactory = ChatBackendFactory { backend(path) },
                 welcome = welcome(path),
                 restored = restored,
             ) {

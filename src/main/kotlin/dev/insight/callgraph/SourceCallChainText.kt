@@ -71,9 +71,3 @@ internal fun canFocusOnNode(
     id: Int?,
     inProject: Boolean?,
 ) = id != null && id != 0 && inProject == true
-
-/** Whether the selection can be explored as a flow: nothing selected means the root, otherwise a project function. */
-internal fun canExploreFlow(
-    id: Int?,
-    inProject: Boolean?,
-) = id == null || inProject == true

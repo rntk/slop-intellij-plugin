@@ -33,9 +33,6 @@ internal fun ContextRequest.facts() =
         hasCanvasCallback = ContextKeys.OPEN_ON_CANVAS in data,
     )
 
-/** Symbol kinds the application graph and flow chart can show. */
-private val CHART_SYMBOL_KINDS = setOf("function", "class", "property")
-
 private val ContextFacts.kind get() = context.kind
 
 /** Code whose lines can be found in the file on disk: not the removed side of a diff, not a comparison of several files, and not a summary. */
@@ -86,12 +83,6 @@ internal fun canOpenCodeWall(f: ContextFacts) =
         !f.hasReviewFile &&
         f.origin != ContextOrigin.CODE_WALL &&
         f.kind in setOf(ContextScopeKind.FILE, ContextScopeKind.SYMBOL, ContextScopeKind.LINE, ContextScopeKind.SELECTION)
-
-internal fun canAddToFlowChart(f: ContextFacts) =
-    f.onDisk &&
-        f.kind == ContextScopeKind.SYMBOL &&
-        f.context.lines != null &&
-        f.context.symbol?.kind in CHART_SYMBOL_KINDS
 
 internal fun canOpenSideBySide(f: ContextFacts) = f.onDisk && f.context.lines != null
 

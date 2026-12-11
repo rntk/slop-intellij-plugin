@@ -11,7 +11,6 @@ import dev.insight.graph.FlowLane
 import dev.insight.graph.FlowLoop
 import dev.insight.graph.FlowRef
 import dev.insight.graph.FlowRegion
-import dev.insight.graph.FlowRegionEvidence
 import dev.insight.graph.FlowStep
 import dev.insight.graph.presentation
 import java.awt.Dimension
@@ -129,20 +128,10 @@ data class FlowBanner(
     val lane: FlowLane,
 ) : FlowShape
 
-/** Semantic provenance for any rendered element, including visual connectors. */
-data class FlowChatTarget(
-    val kind: String,
-    val owner: Int?,
-    val nodes: List<Int> = emptyList(),
-    val label: String? = null,
-    val region: FlowRegionEvidence? = null,
-)
-
 /** [shapes] are in painting order: frames, lines, then everything drawn over them. [lanes]: x extents of the columns. */
 data class FlowGeometry(
     val size: Dimension,
     val shapes: List<FlowShape>,
-    val chatTargets: Map<FlowShape, FlowChatTarget> = emptyMap(),
     val lanes: List<IntRange> = emptyList(),
 ) {
     /** Cards by function. */
@@ -172,29 +161,6 @@ private class FlowLayouter(
     private val back = mutableListOf<FlowShape>()
     private val lines = mutableListOf<FlowShape>()
     private val front = mutableListOf<FlowShape>()
-    private val chatTargets = java.util.IdentityHashMap<FlowShape, FlowChatTarget>()
-
-    /** Nested blocks retain their more specific provenance; a parent owns the remaining connectors. */
-    private fun scoped(
-        block: Block,
-        target: FlowChatTarget,
-    ): Block =
-        object : Block(block.left, block.right, block.height, block.open) {
-            init {
-                this.target = target
-            }
-
-            override fun place(
-                x: Int,
-                y: Int,
-            ) {
-                val counts = listOf(back.size, lines.size, front.size)
-                block.place(x, y)
-                listOf(back, lines, front).forEachIndexed { index, shapes ->
-                    for (i in counts[index] until shapes.size) chatTargets.putIfAbsent(shapes[i], target)
-                }
-            }
-        }
 
     /**
      * Extents left and right of the spine, height, and how to place it with the spine at x and the top at y. The flow
@@ -206,8 +172,6 @@ private class FlowLayouter(
         val height: Int,
         val open: Boolean = true,
     ) {
-        var target: FlowChatTarget? = null
-
         abstract fun place(
             x: Int,
             y: Int,
@@ -221,20 +185,18 @@ private class FlowLayouter(
         val lanes = mutableListOf<IntRange>()
         for (lane in chart.lanes) {
             nextLeft = true
-            val target = FlowChatTarget("function", lane.root.node, listOf(lane.root.node), lane.title)
-            val body = scoped(sequence(blocks(listOf(lane.root), alternate = true, parent = null) + end()), target)
+            val body = sequence(blocks(listOf(lane.root), alternate = true, parent = null) + end())
             val bannerHeight = measure.banner(lane, m.bannerWidth)
             val spine = x + maxOf(body.left, m.bannerWidth / 2)
             val banner = FlowBanner(Rectangle(spine - m.bannerWidth / 2, m.margin, m.bannerWidth, bannerHeight), lane)
             front += banner
-            chatTargets[banner] = target
             val top = m.margin + bannerHeight + m.gap * 2
             body.place(spine, top)
             lanes += x..spine + maxOf(body.right, m.bannerWidth - m.bannerWidth / 2)
             x = lanes.last().last + m.laneGap
             bottom = maxOf(bottom, top + body.height)
         }
-        return FlowGeometry(Dimension(x - m.laneGap + m.margin, bottom + m.margin), back + lines + front, chatTargets, lanes)
+        return FlowGeometry(Dimension(x - m.laneGap + m.margin, bottom + m.margin), back + lines + front, lanes)
     }
 
     private fun line(
@@ -243,12 +205,9 @@ private class FlowLayouter(
         x2: Int,
         y2: Int,
         style: FlowLineStyle = FlowLineStyle.NORMAL,
-        target: FlowChatTarget? = null,
     ) {
         if (x1 != x2 || y1 != y2) {
-            val segment = FlowSegment(Point(x1, y1), Point(x2, y2), style)
-            lines += segment
-            if (target != null) chatTargets[segment] = target
+            lines += FlowSegment(Point(x1, y1), Point(x2, y2), style)
         }
     }
 
@@ -259,52 +218,32 @@ private class FlowLayouter(
         parent: Int?,
     ): List<Block> =
         items.flatMap { item ->
-            val target =
-                when (item) {
-                    is FlowStep -> FlowChatTarget("function", item.node, listOf(item.node), item.card.title)
-                    is FlowRef -> FlowChatTarget("reference", parent, listOf(item.node), item.title)
-                    is FlowRegion ->
-                        FlowChatTarget(
-                            "region",
-                            item.plan.evidence.owner,
-                            item.plan.evidence.sites
-                                .map { it.callee }
-                                .distinct(),
-                            item.plan.title,
-                            item.plan.evidence,
-                        )
-                    is FlowDecision -> FlowChatTarget("decision", parent, label = item.question)
-                    is FlowLoop -> FlowChatTarget("loop", parent, label = item.label)
-                    is FlowExit -> FlowChatTarget("exit", parent, label = item.text)
-                }
-            val result =
-                when (item) {
-                    is FlowStep -> listOfNotNull(callers(item, parent), step(item, alternate), subflow(item, alternate))
-                    is FlowRef -> listOf(ref(item))
-                    is FlowExit -> listOf(exit(item))
-                    is FlowDecision -> listOf(decision(item, parent))
-                    is FlowLoop ->
-                        listOf(
-                            frame("↻ " + item.label, blocks(item.items, alternate, parent), FlowPillStyle.LOOP, null, loop = true),
-                        )
-                    is FlowRegion ->
-                        listOfNotNull(
-                            region(item, alternate),
-                            if (item.expanded) {
-                                frame(
-                                    "▾ ${item.plan.title}",
-                                    blocks(item.items, alternate, parent),
-                                    FlowPillStyle.SUBFLOW,
-                                    null,
-                                    loop = false,
-                                    regionKey = item.plan.evidence.key,
-                                )
-                            } else {
-                                null
-                            },
-                        )
-                }
-            result.map { scoped(it, target) }
+            when (item) {
+                is FlowStep -> listOfNotNull(callers(item, parent), step(item, alternate), subflow(item, alternate))
+                is FlowRef -> listOf(ref(item))
+                is FlowExit -> listOf(exit(item))
+                is FlowDecision -> listOf(decision(item, parent))
+                is FlowLoop ->
+                    listOf(
+                        frame("↻ " + item.label, blocks(item.items, alternate, parent), FlowPillStyle.LOOP, null, loop = true),
+                    )
+                is FlowRegion ->
+                    listOfNotNull(
+                        region(item, alternate),
+                        if (item.expanded) {
+                            frame(
+                                "▾ ${item.plan.title}",
+                                blocks(item.items, alternate, parent),
+                                FlowPillStyle.SUBFLOW,
+                                null,
+                                loop = false,
+                                regionKey = item.plan.evidence.key,
+                            )
+                        } else {
+                            null
+                        },
+                    )
+            }
         }
 
     /**
@@ -383,7 +322,7 @@ private class FlowLayouter(
                 blocks.forEachIndexed { index, block ->
                     block.place(x, top)
                     top += block.height
-                    if (index < blocks.lastIndex && block.open) line(x, top, x, top + m.gap, style, block.target)
+                    if (index < blocks.lastIndex && block.open) line(x, top, x, top + m.gap, style)
                     top += m.gap
                 }
             }

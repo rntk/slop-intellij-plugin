@@ -32,13 +32,13 @@ class PreferenceKeysTest {
 
     @Test
     fun registeredControlsSectionsBuildTheirRegisteredKey() {
-        assertTrue(PreferenceKeys.controlsSection("chart", "search") in all.map { it.key })
-        assertTrue(PreferenceKeys.controlsSection("chart", "chat") in all.map { it.key })
+        assertTrue(PreferenceKeys.controlsSection("graph", "search") in all.map { it.key })
+        assertTrue(PreferenceKeys.controlsSection("graph", "legend") in all.map { it.key })
     }
 
     @Test
     fun anUnregisteredControlsSectionCannotBeBuilt() {
-        assertThrows(IllegalArgumentException::class.java) { PreferenceKeys.controlsSection("chart", "unregistered") }
-        assertFalse(all.any { it.key.endsWith("chart.controls.unregistered") })
+        assertThrows(IllegalArgumentException::class.java) { PreferenceKeys.controlsSection("graph", "unregistered") }
+        assertFalse(all.any { it.key.endsWith("graph.controls.unregistered") })
     }
 }

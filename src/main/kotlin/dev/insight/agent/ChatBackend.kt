@@ -3,15 +3,10 @@ package dev.insight.agent
 /** [USER] and [ASSISTANT] messages are conversation; [TOOL] events and [NOTICE]s are shown but never sent to a model. */
 enum class ChatRole { USER, ASSISTANT, TOOL, NOTICE }
 
-/**
- * [revision] and [storyId] are the chart graph revision and active story ID an assistant reply's references belong to.
- * [model] names the model that wrote an assistant reply, when known.
- */
+/** [model] names the model that wrote an assistant reply, when known. */
 data class ChatMessage(
     val role: ChatRole,
     val text: String,
-    val revision: Int? = null,
-    val storyId: Int? = null,
     val toolCall: ToolCallEvent? = null,
     val model: String? = null,
 )

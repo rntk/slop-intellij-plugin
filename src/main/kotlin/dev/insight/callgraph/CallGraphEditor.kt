@@ -140,10 +140,6 @@ private class CallGraphPanel(
     private val libraries = JBCheckBox("Library calls")
     private val refresh = JButton("Refresh")
     private val focus = JButton("Focus selected").apply { isEnabled = false }
-    private val exploreFlow =
-        JButton("Explore flow").apply {
-            toolTipText = "Explore the selected function, or the root, as compact expandable subflows"
-        }
     private val title = heading("Call graph", JBFont.h0())
     private val status = JLabel(" ")
     private var result: CallGraphResult? = null
@@ -163,7 +159,6 @@ private class CallGraphPanel(
                         add(libraries)
                         add(refresh)
                         add(focus)
-                        add(exploreFlow)
                     },
                     BorderLayout.CENTER,
                 )
@@ -187,10 +182,6 @@ private class CallGraphPanel(
                 root = it
                 rebuild()
             }
-        }
-        exploreFlow.addActionListener {
-            val pointer = canvas.selected?.let { result?.pointers?.getOrNull(it) } ?: root
-            openFlowChart(project, pointer)
         }
         rebuild()
     }
@@ -222,7 +213,6 @@ private class CallGraphPanel(
     private fun selectionChanged(id: Int?) {
         val inProject = id?.let { result?.graph?.nodes?.getOrNull(it) }?.inProject
         focus.isEnabled = canFocusOnNode(id, inProject)
-        exploreFlow.isEnabled = canExploreFlow(id, inProject)
     }
 
     private fun navigate(id: Int) {

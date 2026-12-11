@@ -95,19 +95,6 @@ import javax.swing.event.DocumentEvent
 
 internal const val TOOL_WINDOW_ID = "Application Graph"
 
-/** Shared by editor actions and the call graph's semantic exploration entry point. */
-fun openFlowChart(
-    project: Project,
-    pointer: SmartPsiElementPointer<PsiElement>,
-) {
-    val window = ToolWindowManager.getInstance(project).getToolWindow(TOOL_WINDOW_ID) ?: return
-    window.activate {
-        val content = window.contentManager.contents.firstOrNull { it.component is FlowChartPanel } ?: return@activate
-        window.contentManager.setSelectedContent(content)
-        (content.component as FlowChartPanel).addToChart(pointer)
-    }
-}
-
 /** Tools menu: opens the application graph and highlights the local changes and their callers and callees. */
 class ShowChangesInGraphAction : DumbAwareAction() {
     override fun getActionUpdateThread() = ActionUpdateThread.BGT
@@ -179,15 +166,6 @@ abstract class GraphSymbolAction : AnAction() {
     }
 }
 
-/** Adds the symbol to the dedicated Flow Chart panel in the Application Graph tool window. */
-class AddToFlowChartAction : GraphSymbolAction() {
-    override fun perform(
-        e: AnActionEvent,
-        project: Project,
-        pointer: SmartPsiElementPointer<PsiElement>,
-    ) = openFlowChart(project, pointer)
-}
-
 /**
  * Opens the symbol and what it calls side by side, as the application graph's node menu does, without the tool window.
  * Reuses the last application graph while the code is unchanged, otherwise builds one in the background.
@@ -253,10 +231,6 @@ class ProjectGraphToolWindowFactory :
         val content = ContentFactory.getInstance().createContent(panel, InsightBundle.message("toolwindow.tab.application.graph"), false)
         content.setDisposer(panel)
         toolWindow.contentManager.addContent(content)
-        val chart = FlowChartPanel(project)
-        val chartContent = ContentFactory.getInstance().createContent(chart, InsightBundle.message("toolwindow.tab.flow.chart"), false)
-        chartContent.setDisposer(chart)
-        toolWindow.contentManager.addContent(chartContent)
         val reading = CanvasPanel(project)
         val canvasContent = ContentFactory.getInstance().createContent(reading, InsightBundle.message("toolwindow.tab.canvas"), false)
         canvasContent.setDisposer(reading)
@@ -603,12 +577,6 @@ internal class ProjectGraphPanel(
                     override fun rebuildRequested() = rebuild()
 
                     override fun enrichRequested() = enrich()
-
-                    override fun reportRequested() = openReport()
-
-                    override fun showInGraph(source: Int) {
-                        this@ProjectGraphPanel.showInGraph(source)
-                    }
                 },
             )
         }

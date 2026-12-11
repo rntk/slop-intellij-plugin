@@ -4,7 +4,7 @@ A Kotlin plugin for JetBrains IDEs that combines interactive codebase visualizat
 
 ## Overview
 
-- **Application & Call Graphs**: Multi-language static analysis and interactive views for exploring project structure, symbol relationships, call hierarchies, side-by-side source flows, and control-flow charts.
+- **Application & Call Graphs**: Multi-language static analysis and interactive views for exploring project structure, symbol relationships, call hierarchies, and side-by-side source flows.
 - **Diff Review**: Canvas-based workspace for reviewing working-tree or historical VCS changes with scoped tabs, flow mapping, and source-grounded annotations.
 - **Code Review**: Canvas-based workspace for understanding the code in the project or a folder, with chat tools, summaries from the whole scope down to each file and the parts of large files, and topics.
 - **LLM Chat & Tooling**: Configurable local and hosted LLM integration equipped with read-only project tools for codebase Q&A, enrichment, and guided chart navigation.
@@ -56,7 +56,6 @@ Both helpers accept `lint` to check Kotlin style, `format` to apply fixes in pla
 
 - [`build.gradle.kts`](build.gradle.kts) — Build configuration, target platform settings, and Gradle tasks.
 - [`docker.sh`](docker.sh) — Containerized build, test, and artifact export workflow.
-- [`flows/flowchart.md`](flows/flowchart.md) — Design notes for flow charts and interactive chart chat.
 - [`flows/code-review.md`](flows/code-review.md) — High-level overview of Code Review.
 - [`flows/canvas-session.md`](flows/canvas-session.md) — High-level overview of Canvas sessions: walking the code graph with a chat per card.
 - `META-INF/plugin.xml` (under `src/main/resources/`) — Plugin descriptor registering tool windows, actions, settings, and language extensions.

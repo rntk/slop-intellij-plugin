@@ -424,7 +424,7 @@ internal class CodeReviewTab(
         object : ChatSession(
             project,
             scope,
-            backendFactory = { _ -> createBackend() },
+            backendFactory = { createBackend() },
             onClear = sourcePoints::clear,
             welcome =
                 if (focus != null) {
@@ -514,12 +514,12 @@ internal class CodeReviewTab(
                     val empty = "There are no files in scope to summarize."
                     return if (topicSummaries) summariesReply(run, empty, TOPIC_SUMMARIES_MISSING) else summariesReply(run, empty)
                 }
-                val turn = chatTurn(messages, context.snapshot.files, diff = false) ?: return "There are no files in scope to explain."
+                val request = chatTurn(messages, context.snapshot.files, diff = false) ?: return "There are no files in scope to explain."
                 // Reviews accumulate evidence for many rounds; evict in chunks so the request prefix stays cacheable.
                 return LlmChatBackend(
                     rawComplete,
-                    chatTools(context) + turn.chartTools,
-                    turn.prompt(codeReviewPrompt(scopeName)) + codeFocusPrompt(context.snapshot, turnFocus),
+                    chatTools(context),
+                    codeReviewPrompt(scopeName) + codeFocusPrompt(context.snapshot, turnFocus),
                     configuredChatBudget(ChatProfile.REVIEW),
                     context =
                         if (turnFocus == null) {
@@ -528,7 +528,7 @@ internal class CodeReviewTab(
                             { withContext(Dispatchers.EDT) { focusOverview(context.snapshot, turnFocus) } }
                         },
                     contextLabel = if (turnFocus == null) "Current code scope" else "Current focus",
-                ).reply(turn.request, onToolCall)
+                ).reply(request, onToolCall)
             }
         }
 

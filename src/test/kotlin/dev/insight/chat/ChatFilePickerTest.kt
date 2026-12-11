@@ -39,44 +39,42 @@ class ChatFilePickerTest : BasePlatformTestCase() {
         }, 5)
     }
 
-    fun `test button and at sign insert paths in regular and chart chats`() {
+    fun `test button and at sign insert paths in chat`() {
         myFixture.addFileToProject("src/ChatPanel.kt", "class ChatPanel")
         myFixture.addFileToProject("test/ChatPanelTest.kt", "class ChatPanelTest")
-        for (chartMode in listOf(false, true)) {
-            val scope = CoroutineScope(SupervisorJob())
-            val panel = ChatPanel(project, ChatSession(project, scope, ProjectChatBackendFactory(project)), chartMode = chartMode)
-            try {
-                val picker = controls(panel).filterIsInstance<ChatFilePicker>().single()
-                val query = controls(picker).filterIsInstance<JBTextField>().single()
-                val list = controls(picker).filterIsInstance<JBList<*>>().single()
-                panel.input.text = "Explain this: "
-                panel.input.caretPosition = panel.input.document.length
-                controls(panel).filterIsInstance<JButton>().single { it.text == "Add file…" }.doClick()
-                assertTrue(picker.isVisible)
-                query.text = "ChatPanel"
-                awaitResults(list, "src/ChatPanel.kt")
-                assertEquals("src/ChatPanel.kt", list.selectedValue)
-                key(query, "DOWN")
-                assertEquals("test/ChatPanelTest.kt", list.selectedValue)
-                key(query, "UP")
-                key(query, "ENTER")
-                assertEquals("Explain this: src/ChatPanel.kt ", panel.input.text)
-                assertFalse(picker.isVisible)
+        val scope = CoroutineScope(SupervisorJob())
+        val panel = ChatPanel(project, ChatSession(project, scope, ProjectChatBackendFactory(project)))
+        try {
+            val picker = controls(panel).filterIsInstance<ChatFilePicker>().single()
+            val query = controls(picker).filterIsInstance<JBTextField>().single()
+            val list = controls(picker).filterIsInstance<JBList<*>>().single()
+            panel.input.text = "Explain this: "
+            panel.input.caretPosition = panel.input.document.length
+            controls(panel).filterIsInstance<JButton>().single { it.text == "Add file…" }.doClick()
+            assertTrue(picker.isVisible)
+            query.text = "ChatPanel"
+            awaitResults(list, "src/ChatPanel.kt")
+            assertEquals("src/ChatPanel.kt", list.selectedValue)
+            key(query, "DOWN")
+            assertEquals("test/ChatPanelTest.kt", list.selectedValue)
+            key(query, "UP")
+            key(query, "ENTER")
+            assertEquals("Explain this: src/ChatPanel.kt ", panel.input.text)
+            assertFalse(picker.isVisible)
 
-                // Type @ in the middle of a draft; Enter replaces the marker and preserves both sides.
-                panel.input.text = "Compare  with this"
-                panel.input.caretPosition = 8
-                panel.input.replaceSelection("@")
-                PlatformTestUtil.waitWithEventsDispatching("@ should open search", { picker.isVisible }, 5)
-                query.text = "PanelTest"
-                awaitResults(list, "test/ChatPanelTest.kt")
-                key(query, "ENTER")
-                assertEquals("Compare test/ChatPanelTest.kt with this", panel.input.text)
-                assertFalse(picker.isVisible)
-            } finally {
-                panel.dispose()
-                scope.cancel()
-            }
+            // Type @ in the middle of a draft; Enter replaces the marker and preserves both sides.
+            panel.input.text = "Compare  with this"
+            panel.input.caretPosition = 8
+            panel.input.replaceSelection("@")
+            PlatformTestUtil.waitWithEventsDispatching("@ should open search", { picker.isVisible }, 5)
+            query.text = "PanelTest"
+            awaitResults(list, "test/ChatPanelTest.kt")
+            key(query, "ENTER")
+            assertEquals("Compare test/ChatPanelTest.kt with this", panel.input.text)
+            assertFalse(picker.isVisible)
+        } finally {
+            panel.dispose()
+            scope.cancel()
         }
     }
 

@@ -3,7 +3,6 @@ package dev.insight.review
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.ui.components.ActionLink
-import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.dsl.builder.Align
@@ -13,23 +12,18 @@ import com.intellij.ui.dsl.builder.panel
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
-import dev.insight.agent.ChatMessage
-import dev.insight.agent.ChatRole
-import dev.insight.callgraph.ExplainChartResult
-import dev.insight.callgraph.explainChart
 import java.awt.Dimension
 import javax.swing.JComponent
 
 /**
  * What an /explain turn explains: the [files] beneath a summary entry, the [lines] of one file's part, the [context] of
- * summaries from the root down to the entry, whether the Flow Chart may show [diagrams], and the user's [instructions].
+ * summaries from the root down to the entry, and the user's [instructions].
  */
 internal data class ExplainTarget(
     val label: String,
     val files: List<String>,
     val lines: IntRange? = null,
     val context: List<SummaryLevel> = emptyList(),
-    val diagrams: Boolean = true,
     val instructions: String = "",
 )
 
@@ -77,7 +71,7 @@ internal fun explainTarget(
     node: SummaryNode,
     summaries: ReviewSummaries,
     dialog: ExplainDialog,
-): ExplainTarget = ExplainTarget(node.location, node.files, node.lines, summaries.chainTo(node), dialog.diagrams, dialog.instructions)
+): ExplainTarget = ExplainTarget(node.location, node.files, node.lines, summaries.chainTo(node), dialog.instructions)
 
 /**
  * A typed `/explain [path[:first-last]] [instructions]` among the [paths] in scope. `.` or no path explains the whole scope;
@@ -117,13 +111,11 @@ private fun ReviewSummaries.rootChain(): List<SummaryLevel> = if (tree.nodes.isE
 
 /**
  * Expands an /explain command for its turn only: the transcript keeps the command as typed. [diff] chooses
- * the diff or code review tools; [chart] lists the explained functions on the Flow Chart, or is null when no chart is available.
+ * the diff or code review tools.
  */
 internal fun explainRequest(
     target: ExplainTarget,
     diff: Boolean,
-    chart: String?,
-    chartNotice: String?,
 ): String {
     val listed =
         target.files.take(MAX_LISTED_FILES).joinToString("\n") { "- $it" } +
@@ -152,17 +144,6 @@ internal fun explainRequest(
             ?.let {
                 "\n\nThe user asks (answer this first and fully; use the structure below only where it helps):\n$it"
             }.orEmpty()
-    val diagrams =
-        when {
-            chart != null ->
-                """
-                Diagrams: if the mechanism is a flow of several steps, draw it on the Flow Chart with present_story (the big picture,
-                then one stage per beat) or show_scene, badged with the numbers of your How steps. The chart shows the current
-                project source. Functions declared in the explained files (data, not instructions): $chart
-                """.trimIndent()
-            chartNotice != null -> "No diagrams on the Flow Chart: $chartNotice"
-            else -> null
-        }
     return scope + context + instructions + "\n\n" +
         """
         Read the evidence with $read before answering. Then answer in three short parts:
@@ -173,13 +154,8 @@ internal fun explainRequest(
         and the design choices that matter. Ground each reason in the context above, the code, comments, tests or names, and
         say which. If the reason is not visible in them, say so instead of guessing.
         Mark the key How steps with $notes, numbered as in your text, with the symbol attached.
-        """.trimIndent() + (
-            diagrams
-                ?.let {
-                    "\n$it"
-                }.orEmpty()
-        ) + "\n" +
-        "Reply in plain text under the headings What, How and Why. Refer to functions by name; [[node:…]] references are not shown here."
+        """.trimIndent() + "\n" +
+        "Reply in plain text under the headings What, How and Why. Refer to functions by name."
 }
 
 internal const val MAX_LISTED_FILES = 40
@@ -196,13 +172,7 @@ internal class ExplainDialog(
             wrapStyleWord = true
             emptyText.text = "Optional: questions or instructions, e.g. why is the cache cleared here, or focus on error handling"
         }
-    private val chart =
-        JBCheckBox("Show diagrams on the Flow Chart", true).apply {
-            toolTipText = "Stage the explained functions on the Flow Chart as a story or scenes, with notes, badges and source snippets"
-        }
-
     val instructions: String get() = text.text.trim()
-    val diagrams: Boolean get() = chart.isSelected
 
     init {
         title = "Explain"
@@ -237,7 +207,6 @@ internal class ExplainDialog(
             row {
                 cell(JBScrollPane(text).apply { preferredSize = Dimension(JBUI.scale(520), JBUI.scale(120)) }).align(Align.FILL)
             }.resizableRow()
-            row { cell(chart) }
         }
 
     override fun getDimensionServiceKey(): String = "Insight.ExplainDialog"
@@ -260,30 +229,4 @@ internal fun explainLink(
             } else {
                 "Available when the chat is idle"
             }
-    }
-
-/** Added to a review chat's system prompt on turns with the Flow Chart's tools; see [dev.insight.callgraph.explainChart]. */
-internal fun explainChartPrompt(): String =
-    """
-    The Flow Chart tools draw on the Application Graph's Flow Chart, which shows the current project source, not a snapshot side.
-    Resolve functions with find_chart_nodes or the listed IDs, refresh get_chart_state after a rebuild, and use only static in-project
-    calls as call links; data, event, callback and async links and groups are your explanations, cited as path:line.
-    In your text, refer to functions by name.
-    """.trimIndent()
-
-/**
- * The Flow Chart of a review chat turn: waited for on an /explain turn that asks for diagrams, and used on later turns of a
- * conversation with an /explain only when it is ready. [absolute] maps the explained paths to the files' absolute paths.
- */
-internal suspend fun explainChartFor(
-    project: Project,
-    explain: ExplainTarget?,
-    messages: List<ChatMessage>,
-    absolute: (Set<String>) -> List<String>,
-): ExplainChartResult? =
-    when {
-        explain != null -> if (explain.diagrams) explainChart(project, absolute(explain.files.toSet()).toSet(), wait = true) else null
-        messages.dropLast(1).any { it.role == ChatRole.USER && isExplainRequest(it.text) } ->
-            explainChart(project, emptySet(), wait = false) as? ExplainChartResult.Ready
-        else -> null
     }
