@@ -6,6 +6,7 @@ import com.intellij.util.concurrency.AppExecutorUtil
 import com.intellij.util.ui.JBUI
 import dev.insight.InsightBundle
 import dev.insight.review.PatchSource
+import dev.insight.review.ReportLink
 import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ReviewedFiles
@@ -15,9 +16,12 @@ import dev.insight.review.atoms.AtomChatFocus
 import dev.insight.review.atoms.AtomDocument
 import dev.insight.review.atoms.AtomRef
 import dev.insight.review.atoms.AtomUnit
+import dev.insight.ui.uiCoroutineScope
+import kotlinx.coroutines.cancel
 import java.awt.KeyboardFocusManager
 import java.awt.Point
 import java.awt.Rectangle
+import java.awt.event.MouseEvent
 import java.awt.geom.Rectangle2D
 import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
@@ -124,6 +128,8 @@ internal class AtomsPanel(
     private val chatPort = actions.chat
     private var chatSubscription: com.intellij.openapi.Disposable? = null
     private val cardMargin = JBUI.scale(CARD_MARGIN)
+    private val summaryScope = project?.let { uiCoroutineScope(it) }
+    private val summaryPaths = card.files.map { it.path }
     private val sources =
         AtomSourceCards(
             project,
@@ -133,7 +139,39 @@ internal class AtomsPanel(
             nativeViewers,
             AtomCardResize(drag = { widen, _ -> widenCard(widen) }, reset = { resizeCard(null) }),
             installFileMenu = { component, file -> installEntryMenu(component, EntryTarget.OfFile(file), null) },
+            summaryPane = ::summaryPane,
+            onSummaryRendered = ::relayoutNote,
         ) { atomCardMaxHeight(height, cardMargin, JBUI.scale(MIN_CARD_HEIGHT)) }
+
+    private fun summaryPane(
+        summary: String,
+        width: Int,
+        path: String?,
+        entryPaths: List<String>,
+    ): AtomSummaryPane? {
+        val project = project?.takeUnless { it.isDisposed } ?: return null
+        val scope = summaryScope ?: return null
+        val host = actions.contextHost
+        return AtomSummaryPane(project, scope, summary, width).apply {
+            navigator =
+                summaryTextNavigator(project, path, entryPaths, summaryPaths, vocabulary == ReviewVocabulary.DIFF) { link, target, absolute ->
+                    captureReportLinkContextPick(
+                        project,
+                        link.kind,
+                        target,
+                        link.lines,
+                        card.files,
+                        card.reviewSummaries?.tree,
+                        host.reviewDestinations(),
+                        host.summaryActions,
+                        host.openOnWall,
+                        host.openOnCanvas,
+                        absolute,
+                    )
+                }
+            markdown = summary
+        }
+    }
 
     /** The height of the block the shown sentence belongs to, in document pixels; 0 when no part is shown. */
     private var shownBlockHeight = 0
@@ -453,6 +491,8 @@ internal class AtomsPanel(
 
     override fun dispose() {
         disposed.set(true)
+        stopSummaryLinks()
+        summaryScope?.cancel()
         transitionTimer.stop()
         prewarmTask?.cancel(true)
         prewarmTask = null
@@ -468,6 +508,20 @@ internal class AtomsPanel(
         }
     }
 
+    override fun addNotify() {
+        super.addNotify()
+        if (!disposed.get()) overlays.forEach { it.body.summaryPane?.watchLinks() }
+    }
+
+    override fun removeNotify() {
+        stopSummaryLinks()
+        super.removeNotify()
+    }
+
+    private fun stopSummaryLinks() {
+        overlays.forEach { it.body.summaryPane?.unwatchLinks() }
+    }
+
     // Sections
 
     override fun sectionBody(file: ReviewSource): JComponent {
@@ -481,18 +535,31 @@ internal class AtomsPanel(
                 },
             )
         val fileSummary = fileSummaries[file.path]?.takeIf { view.fileTab(file.path) == AtomFileTab.SUMMARY }
+        val bodyWidth = docMinWidth - 2 * SECTION_BORDER
+        val summaryPane = fileSummary?.let { summaryPane(it.trim(), bodyWidth, file.path, listOf(file.path)) }
         return AtomWallBody(
             file.path,
             entries,
-            docMinWidth - 2 * SECTION_BORDER,
+            bodyWidth,
             placeholder,
             fileMarks.getValue(file.path),
             view.showOnlyUnviewed,
             fileSummary,
             chatGutter = if (chatPort != null) AtomWallChatButtons.gutterWidth() else 0,
-        ).also {
-            it.transitions = transitions
-            it.relayout()
+            summaryPane = summaryPane,
+        ).also { wall ->
+            wall.transitions = transitions
+            wall.relayout()
+            summaryPane?.onRendered = {
+                val anchor = captureAnchor()
+                if (wall.relayout()) {
+                    refreshShownBlockHeight()
+                    relayoutSections()
+                    anchor?.let(::restoreAnchor)
+                    placeMarks()
+                }
+                repaint()
+            }
         }
     }
 
@@ -734,6 +801,30 @@ internal class AtomsPanel(
         if (wall.onFileSummary(point)) return DocumentPart(file, fileSummaryKey(file.path), FileSummaryPart)
         val hit = wall.partAt(point) ?: return null
         return part(file, hit)
+    }
+
+    private fun summaryLinkAt(point: Point): Pair<LinkedTextFollower, ReportLink>? =
+        sectionBodyAt(point) { body, local ->
+            val wall = body as? AtomWallBody ?: return@sectionBodyAt null
+            val link = wall.summaryLink(local) ?: return@sectionBodyAt null
+            wall.summaryPane?.linksOn(this)?.let { it to link }
+        }
+
+    override fun getToolTipText(event: MouseEvent): String? =
+        summaryLinkAt(event.point)?.let { (follower, link) -> follower.tooltip(link) } ?: super.getToolTipText(event)
+
+    override fun handleClick(event: MouseEvent): Boolean {
+        val (follower, link) = summaryLinkAt(event.point) ?: return false
+        follower.activate(link, event.point, shift = event.isShiftDown, inEditor = event.isControlDown || event.isMetaDown)
+        return true
+    }
+
+    override fun showBodyPopup(event: MouseEvent): Boolean {
+        val (follower, link) = summaryLinkAt(event.point) ?: return false
+        val menu = JPopupMenu()
+        follower.addMenuItems(menu, link, event.point)
+        menu.show(this, event.x, event.y)
+        return true
     }
 
     /** The part standing for a file's whole summary: it previews the whole file or diff, like a file heading. */

@@ -433,7 +433,7 @@ internal interface ContextualLinkedTextNavigator : LinkedTextNavigator {
  * width, so it suits wrapping layouts; [onRendered] runs when a text finishes rendering in the background or the project's
  * files or names change how it links while it is shown, as its height may have changed with them.
  */
-internal class LinkedTextPane(
+internal open class LinkedTextPane(
     private val project: Project,
     private val scope: CoroutineScope,
 ) : JEditorPane() {
@@ -521,15 +521,24 @@ internal class LinkedTextPane(
 
     override fun addNotify() {
         super.addNotify()
+        watchLinks()
+    }
+
+    /** Starts watching for changes when a host paints this pane without adding it as a child. */
+    fun watchLinks() {
         links.addListener(linksChanged)
-        showMarkdown(notify = false)
+        showMarkdown(notify = true)
     }
 
     override fun removeNotify() {
+        unwatchLinks()
+        super.removeNotify()
+    }
+
+    fun unwatchLinks() {
         links.removeListener(linksChanged)
         rendering?.cancel()
         rendering = null
-        super.removeNotify()
     }
 
     /**
@@ -587,7 +596,10 @@ internal class LinkedTextPane(
         return true
     }
 
-    private val follower = LinkedTextFollower(project, scope, this, { navigator }, { shown?.index })
+    protected fun followerFor(component: JComponent) =
+        LinkedTextFollower(project, scope, component, { navigator }, { shown?.index })
+
+    private val follower = followerFor(this)
 
     /** Follows [link] through the [navigator], or in the editor when there is none or [inEditor] asks for it. */
     private fun activate(

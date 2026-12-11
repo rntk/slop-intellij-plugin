@@ -381,6 +381,8 @@ internal class AtomSourceCards(
     private val nativeViewers: ((ReviewSource) -> JComponent)? = null,
     private val resize: AtomCardResize? = null,
     private val installFileMenu: ((JComponent, ReviewSource) -> Unit)? = null,
+    private val summaryPane: ((String, Int, String?, List<String>) -> AtomSummaryPane?)? = null,
+    private val onSummaryRendered: (() -> Unit)? = null,
     private val maxHeight: () -> Int,
 ) : Disposable {
     private val viewers = ViewerLru<ViewerKey, JComponent>(KEPT_VIEWERS)
@@ -448,7 +450,7 @@ internal class AtomSourceCards(
                 emptyList(),
                 scale,
             )
-        val tab = summaryTab(summary, summaryLabel, "atom-file-summary", width, scale, file is PatchSource)
+        val tab = summaryTab(summary, summaryLabel, "atom-file-summary", width, scale, listOf(file), file.path)
         val native = nativeViewer(file, scale)
         val body = native ?: column(scale).apply { add(wholeView(file, scale)) }
         val naturalHeight = native?.let { { SourcePreviewViewers.naturalHeight(it) } }
@@ -492,7 +494,7 @@ internal class AtomSourceCards(
                 scale,
             )
         val body = TopicFilesBody(files, scale, maxHeight, ::fileBlock, ::fileTitle, onWantedWidthChanged)
-        val tab = summaryTab(topicSummary, summaryLabel, "atom-topic-summary", width, scale, files.firstOrNull() is PatchSource)
+        val tab = summaryTab(topicSummary, summaryLabel, "atom-topic-summary", width, scale, files)
         return card(header, body.component, null, { body.wantedWidth }, scale, tab, initialTab, onTabChanged).apply {
             name = "atom-files"
             body.attach(this)
@@ -723,28 +725,37 @@ internal class AtomSourceCards(
         componentName: String,
         width: Int,
         scale: Double,
-        diff: Boolean,
+        files: List<ReviewSource>,
+        path: String? = null,
     ): SummaryTab? {
         if (summary == null) return null
         val innerWidth = (width - scrollableChromeWidth(scale)).coerceAtLeast(1)
-        val text =
-            WrappedText(summary, innerWidth).apply {
-                name = componentName
-                isEditable = false
-                isOpaque = false
-                lineWrap = true
-                wrapStyleWord = true
-                border = null
-                font = JBFont.label().forSummaryText().zoomed(scale)
+        val linked = summaryPane?.invoke(summary, innerWidth, path, files.map { it.path })
+        val (text, wrapAt) =
+            if (linked != null) {
+                linked.onRendered = onSummaryRendered
+                linked to linked::wrapAt
+            } else {
+                val plain =
+                    WrappedText(summary, innerWidth).apply {
+                        isEditable = false
+                        isOpaque = false
+                        lineWrap = true
+                        wrapStyleWord = true
+                        border = null
+                    }
+                plain to plain::wrapAt
             }
+        text.name = componentName
+        text.font = JBFont.label().forSummaryText().zoomed(scale)
         val body =
             WidthTrackingColumn(zoomScaled(CONTENT_GAP, scale), zoomScaled(16, scale)).apply {
                 name = "atom-summary-body"
                 add(dim(label, scale).apply { name = "$componentName-label" })
                 add(text)
             }
-        val sourceLabel = InsightBundle.message(if (diff) "atoms.preview.tab.diff" else "atoms.preview.tab.source")
-        return SummaryTab(body, sourceLabel, text::wrapAt)
+        val sourceLabel = InsightBundle.message(if (files.firstOrNull() is PatchSource) "atoms.preview.tab.diff" else "atoms.preview.tab.source")
+        return SummaryTab(body, sourceLabel, wrapAt)
     }
 
     /** A card's header: [title] with [actions] at its end, a line of dimmed [facts], then any [extra] rows such as the sentence. */

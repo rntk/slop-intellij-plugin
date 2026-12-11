@@ -1003,6 +1003,13 @@ internal abstract class DocumentColumnsPanel(
         }
     }
 
+    protected fun <T> sectionBodyAt(
+        screen: Point,
+        hit: (JComponent, Point) -> T?,
+    ): T? = bodyPoint(screen)?.let { (section, point) -> hit(section.body, point) }
+
+    protected open fun showBodyPopup(event: MouseEvent): Boolean = false
+
     /** The entry menu of the rail card [key], or of the file `file:<path>`, as a right click would show it. */
     internal fun entryMenu(key: String): javax.swing.JPopupMenu? {
         val target =
@@ -1018,6 +1025,10 @@ internal abstract class DocumentColumnsPanel(
 
     private fun menu(e: MouseEvent) {
         if (!e.isPopupTrigger) return
+        if (showBodyPopup(e)) {
+            e.consume()
+            return
+        }
         // Code shows its own navigation menu.
         if (project != null && locationAt(e.point) != null) return
         val item = itemAt(e.point)?.takeUnless { it.placeholder }

@@ -119,6 +119,9 @@ internal abstract class CameraCanvas(
         screen: Point,
     ) {}
 
+    /** Handles a click on an interactive region before the canvas applies its usual click behavior. */
+    protected open fun handleClick(event: MouseEvent): Boolean = false
+
     /** Screen pixels a sticky header covers at the top of the viewport at [zoom], kept clear when focusing. */
     protected open fun stickyInset(zoom: Double): Double = 0.0
 
@@ -171,7 +174,7 @@ internal abstract class CameraCanvas(
                     dragging = false
                     if (wasDragging) {
                         updateHover()
-                    } else if (!e.isPopupTrigger && e.modifiersEx and MODIFIERS == 0 && e.clickCount <= 1) {
+                    } else if (!e.isPopupTrigger && e.clickCount <= 1 && !handleClick(e) && e.modifiersEx and MODIFIERS == 0) {
                         click(toDocument(e.point), e.point)
                     }
                 }

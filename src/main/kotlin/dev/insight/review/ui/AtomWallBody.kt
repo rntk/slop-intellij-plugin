@@ -6,6 +6,7 @@ import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.InsightBundle
+import dev.insight.review.ReportLink
 import dev.insight.review.atoms.AtomEntry
 import dev.insight.review.atoms.AtomRef
 import java.awt.AlphaComposite
@@ -38,6 +39,7 @@ internal class AtomWallBody(
     fileSummary: String? = null,
     /** Width kept free of text at the right edge for chat buttons; 0 without chats. */
     chatGutter: Int = 0,
+    val summaryPane: AtomSummaryPane? = null,
 ) : JComponent() {
     /** One summary sentence in a block, laid out on its own line from [top] to [bottom] in this body's pixels. */
     class Item(
@@ -87,7 +89,8 @@ internal class AtomWallBody(
     /** Every block built, including ones folded away; see [shownBlocks]. */
     val blocks: List<Block>
     private val placeholderText: WrappedText?
-    private val fileSummaryText: WrappedText?
+    private val fileSummaryText: String? = fileSummary?.trim()
+    private val fileSummaryView: JComponent?
 
     /** How rows fold away and back; null shows every row as built. */
     var transitions: AtomRowTransitions? = null
@@ -110,6 +113,8 @@ internal class AtomWallBody(
     fun onFileSummary(point: Point): Boolean =
         showingFileSummary && point.x >= 0 && point.x < width && point.y >= 0 && point.y < height
 
+    fun summaryLink(point: Point): ReportLink? = summaryPane?.linkAtPoint(Point(point.x - pad, point.y - pad))
+
     /** The unit id and sentence highlighted now, if any; a null sentence highlights the whole unit. */
     var active: Pair<String, Int?>? = null
         set(value) {
@@ -126,18 +131,16 @@ internal class AtomWallBody(
         }
 
     init {
-        if (fileSummary != null) {
+        if (fileSummaryText != null) {
             blocks = emptyList()
             placeholderText = null
-            val summary =
-                wrapped(fileSummary.trim(), textFont, null, textWidth).also {
-                    it.setSize(textWidth, it.preferredSize.height)
-                }
-            fileSummaryText = summary
-            preferredSize = Dimension(width, pad + summary.height + pad)
-            size = preferredSize
+            fileSummaryView = summaryPane?.apply {
+                font = textFont
+                wrapAt(textWidth)
+            } ?: wrapped(fileSummaryText, textFont, null, textWidth)
+            relayout()
         } else {
-            fileSummaryText = null
+            fileSummaryView = null
             blocks =
                 entries.filterNot { onlyUnviewed && viewed.viewed(it, null) == true }.map { entry ->
                     val summary = entry.summary
@@ -221,8 +224,13 @@ internal class AtomWallBody(
      * without the gone rows.
      */
     fun relayout(): Boolean {
-        if (fileSummaryText != null) return false
         val before = height
+        fileSummaryView?.let { summary ->
+            summary.setSize(textWidth, summary.preferredSize.height)
+            preferredSize = Dimension(layoutWidth, pad + summary.height + pad)
+            size = preferredSize
+            return height != before
+        }
         val bodyHeight: Int
         if (blocks.isEmpty()) {
             bodyHeight = pad + (placeholderText?.height ?: 0) + pad
@@ -359,7 +367,7 @@ internal class AtomWallBody(
                 g2.color = JBUI.CurrentTheme.Focus.focusColor()
                 g2.fillRect(0, 0, JBUI.scale(3), height)
             }
-            fileSummaryText?.let { text ->
+            fileSummaryView?.let { text ->
                 val inner = g2.create() as Graphics2D
                 try {
                     inner.translate(pad, pad)
@@ -486,7 +494,7 @@ internal class AtomWallBody(
 
     /** Test hook: each shown block's unit id and its shown sentences, or the whole-file summary when active. */
     internal fun describe(): List<String> =
-        fileSummaryText?.let { listOf("summary: ${it.text}") }
+        fileSummaryText?.let { listOf("summary: $it") }
             ?: shownBlocks.map { block ->
                 val id = block.entry.unit.id
                 val body =

@@ -4,13 +4,79 @@ import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.util.ui.JBFont
+import com.intellij.util.ui.JBUI
+import dev.insight.codereview.codeFile
 import dev.insight.review.ReportTargetKind
+import dev.insight.review.ReviewSummaries
+import dev.insight.review.ReviewTopics
+import dev.insight.review.ReviewVocabulary
+import dev.insight.review.Summary
+import dev.insight.review.SummaryKind
+import dev.insight.review.buildSummaryTree
+import java.awt.Point
+import java.awt.event.MouseEvent
+import java.awt.geom.Point2D
 import javax.swing.JMenuItem
 import javax.swing.JPanel
 import javax.swing.JPopupMenu
 
 @Suppress("ktlint:standard:function-naming")
 class SummaryTextLinksPlatformTest : BasePlatformTestCase() {
+    fun `test Atoms file summary follows Markdown links on the canvas and resolves lines in the preview`() {
+        val sourceText = "fun first() = 1\nfun second() = 2\n"
+        val sourcePath = "src/A.kt"
+        val targetPath = "src/B.kt"
+        myFixture.addFileToProject(sourcePath, sourceText)
+        val target = myFixture.addFileToProject(targetPath, sourceText).virtualFile
+        val files = listOf(codeFile(sourcePath, sourceText), codeFile(targetPath, sourceText))
+        val tree = buildSummaryTree(files)
+        val node = tree.nodes.single { it.kind == SummaryKind.FILE && it.path == sourcePath }
+        val summary = Summary.plain("See L2 and [the other file](src/B.kt#L2).")
+        val content = AtomsContent(files, null, ReviewTopics(files), reviewSummaries = ReviewSummaries(tree, mapOf(node.id to summary)))
+        val view =
+            AtomsReadingState().apply {
+                setFileTab(sourcePath, AtomFileTab.SUMMARY)
+                previewTab = AtomPreviewTab.SUMMARY
+                pinnedFile = sourcePath
+            }
+        val panel = AtomsPanel(content, view, AtomsPanelActions(), ReviewVocabulary.CODE, project)
+        try {
+            panel.animated = false
+            panel.setSize(2400, 1200)
+            panel.zoomTo(1.0, Point(0, 0))
+            val index = panel.outline.files.indexOfFirst { it.path == sourcePath }
+            val wall = panel.sectionView(index) as AtomWallBody
+            val pane = checkNotNull(wall.summaryPane)
+            val preview = checkNotNull(findDescendant<AtomSummaryPane>(checkNotNull(panel.shownNote())))
+            PlatformTestUtil.waitWithEventsDispatching("Both summaries should resolve their links", {
+                listOf(pane, preview).all { summaryPane ->
+                    summaryPane.renderedLinks.any { it.primaryPath == sourcePath && it.lines == 2..2 } &&
+                        summaryPane.renderedLinks.any { it.primaryPath == targetPath && it.lines == 2..2 }
+                }
+            }, 10)
+
+            val renderedText = pane.document.getText(0, pane.document.length)
+            assertFalse(renderedText.contains("src/B.kt"))
+            val start = renderedText.indexOf("the other file")
+            assertTrue(start >= 0)
+            val glyph = pane.modelToView2D(start + 1)
+            val pad = JBUI.scale(AtomWallBody.PAD)
+            val x = checkNotNull(panel.sectionBounds(index)).x + 1 + pad + glyph.x
+            val y = checkNotNull(panel.sectionBodyTop(index)) + pad + glyph.centerY
+            val screen = panel.screenOf(Point2D.Double(x, y))
+            for (id in listOf(MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED)) {
+                panel.dispatchEvent(MouseEvent(panel, id, 0, 0, screen.x.toInt(), screen.y.toInt(), 1, false, MouseEvent.BUTTON1))
+            }
+            val editors = FileEditorManager.getInstance(project)
+            PlatformTestUtil.waitWithEventsDispatching("The canvas link should open the referenced file", {
+                target in editors.selectedFiles
+            }, 10)
+            assertEquals(1, editors.selectedTextEditor?.caretModel?.logicalPosition?.line)
+        } finally {
+            panel.dispose()
+        }
+    }
+
     private fun summaryPane(text: String) = WrappedSummaryText(text, 400, JBFont.label(), emptyMap())
 
     private fun install(
