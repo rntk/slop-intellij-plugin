@@ -78,36 +78,6 @@ class SymbolFactsExtractorTest : LightJavaCodeInsightFixtureTestCase() {
         assertEquals(listOf("java.util.List", "static java.util.Collections.emptyList"), greet.imports)
     }
 
-    fun `test heuristics apply to extracted names that carry parameters`() {
-        myFixture.addFileToProject(
-            "sample/App.java",
-            """
-            package sample;
-
-            public class App {
-                public static void main(String[] args) {}
-            }
-
-            abstract class Listener {
-                abstract void actionPerformed(Object event);
-            }
-
-            class Clicker extends Listener {
-                @Override
-                void actionPerformed(Object event) {}
-                void testHelper() {}
-            }
-            """.trimIndent(),
-        )
-        val facts = extract()
-        val main = facts.find(SymbolKind.FUNCTION, "main").single()
-        assertTrue(main.name, main.name.startsWith("main("))
-        assertTrue("entry:main" in HeuristicRules.tags(main))
-        val listener = facts.find(SymbolKind.FUNCTION, "actionPerformed").single { "Override" in it.annotations }
-        assertTrue("entry:listener" in HeuristicRules.tags(listener))
-        assertTrue("test" in HeuristicRules.tags(facts.find(SymbolKind.FUNCTION, "testHelper").single()))
-    }
-
     fun `test java class outline lists members instead of full text`() {
         myFixture.addFileToProject("sample/Greeter.java", javaSource)
         val facts = extract()

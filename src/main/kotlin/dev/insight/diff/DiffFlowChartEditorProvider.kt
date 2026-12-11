@@ -276,7 +276,6 @@ private class DiffFlowChartEditor(
                                 project.service<EnrichmentService>().summarizeSubflows(
                                     batch,
                                     chart.facts,
-                                    chart.lens.freshSummaries(chart.facts),
                                 )
                             }
                         if (disposed) return@launch

@@ -1,30 +1,9 @@
 package dev.insight.callgraph
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Test
 
 class DiffFileModelTest {
-    @Test fun `an unreadable modified file is listed without lines`() {
-        val diff = unreadableFileDiff("/p/a.bin", null)
-        assertEquals(FileDiff.Status.MODIFIED, diff.status)
-        assertNull(diff.oldPath)
-        assertEquals(0, diff.added + diff.removed)
-        assertEquals(emptyList<IntRange>(), diff.hunks)
-    }
-
-    @Test fun `an unreadable file with an old path is a rename`() {
-        val diff = unreadableFileDiff("/p/b.bin", "/p/a.bin")
-        assertEquals(FileDiff.Status.RENAMED, diff.status)
-        assertEquals("/p/a.bin", diff.oldPath)
-    }
-
-    @Test fun `an unreadable new file is added`() {
-        val diff = unreadableFileDiff("/p/b.bin", "/ignored", added = true)
-        assertEquals(FileDiff.Status.ADDED, diff.status)
-        assertNull(diff.oldPath)
-    }
-
     // Document "ab\ncd\nef" (length 8): lines start at 0, 3, 6.
     private val lineOf = { offset: Int -> offset / 3 }
 

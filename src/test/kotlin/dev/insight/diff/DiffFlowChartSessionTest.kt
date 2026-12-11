@@ -73,7 +73,7 @@ class DiffFlowChartSessionTest : BasePlatformTestCase() {
             )
         val unrelated = file("Unrelated.java", null, "class Unrelated { void go() {} }")
         val prepared =
-            background { prepareDiffFlowChart(project, ReviewSnapshot(listOf(root, helper, unrelated), emptyList()), root.path, null) }
+            background { prepareDiffFlowChart(project, ReviewSnapshot(listOf(root, helper, unrelated), emptyList()), root.path) }
         val chart = prepared.chart
 
         fun name(id: Int) =
@@ -117,7 +117,7 @@ class DiffFlowChartSessionTest : BasePlatformTestCase() {
     fun testRejectsSourceThatDiffersFromTheReviewedAfterSide() {
         val root = file("Root.java", "class Root {}", "class Root { void run() {} }").copy(after = "class Root { void other() {} }")
         try {
-            background { prepareDiffFlowChart(project, ReviewSnapshot(listOf(root), emptyList()), root.path, null) }
+            background { prepareDiffFlowChart(project, ReviewSnapshot(listOf(root), emptyList()), root.path) }
             fail("Must reject unavailable reviewed source")
         } catch (e: IllegalStateException) {
             assertTrue(e.message.orEmpty(), e.message.orEmpty().contains("matching the reviewed after-side"))

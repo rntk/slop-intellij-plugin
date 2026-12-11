@@ -107,7 +107,7 @@ class DiffFlowChartTest {
                 truncated = false,
             )
         val changes = mapOf(0 to DeclarationChange(3, 1, false), 2 to DeclarationChange(4, 0, true), 6 to DeclarationChange(1, 1, false))
-        val chart = DiffFlowChart(graph, FlowChartLens(null, graph), changes, listOf(0, 2, 6), emptyMap(), emptyMap())
+        val chart = DiffFlowChart(graph, FlowChartLens(graph), changes, listOf(0, 2, 6), emptyMap(), emptyMap())
         val source = chart.source()
         val built = buildFlowChart(chart.board(source, compact = false), source)
         assertEquals(listOf("n0(n1(n2) n3)", "n6(->n3)"), built.lanes.map { render(it.root) })
@@ -139,7 +139,7 @@ class DiffFlowChartTest {
         val chart =
             DiffFlowChart(
                 graph,
-                FlowChartLens(null, graph),
+                FlowChartLens(graph),
                 mapOf(
                     0 to DeclarationChange(1, 0, false),
                     2 to DeclarationChange(1, 0, false),

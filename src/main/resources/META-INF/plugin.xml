@@ -3,19 +3,18 @@
     <name>Insight Workbench</name>
     <vendor url="https://github.com/rntk/slop-intellij-plugin">rntk</vendor>
     <description><![CDATA[
-        Explore your codebase with interactive application and call graphs, review source and VCS changes, and ask questions about your project from the IDE.
+        Explore your codebase with interactive call graphs, review source and VCS changes, and ask questions about your project from the IDE.
         <br/>
         The chat answers with a llama.cpp (or other OpenAI-compatible) server configured in Settings → Tools → Insight Chat,
         using read-only tools to list, search, and read project files. Without a server, it uses local demo responses.
-        <br/>Application Graph shows Java, Kotlin, Python, Go, Rust, JavaScript and TypeScript project symbols and relationships, highlighting the active file.
-        <br/>Show Call Graph (Tools menu) draws the callers and callees of a function in any of those languages.
+        <br/>Show Call Graph (Tools menu) draws the callers and callees of a function in Java, Kotlin, Python, Go, Rust, JavaScript and TypeScript.
         <br/>Diff Review provides a canvas for reviewing working-tree or historical VCS changes, with scoped tabs, summaries and notes.
         <br/>Insight API Logs shows LLM and Decisions API requests and responses, with copying, export and persistent history for debugging.
         <br/>Code Review (Tools menu, or Review Code in Directory in the Project view) reviews the code in the project, a folder, or an entry file and the files it depends on, with a chat, summaries from the whole scope down to each file, and topics.
     ]]></description>
     <change-notes><![CDATA[
         <ul>
-            <li>Application and call graphs for Java, Kotlin, Python, Go, Rust, JavaScript, and TypeScript when the corresponding language plugins are installed.</li>
+            <li>Call graphs for Java, Kotlin, Python, Go, Rust, JavaScript, and TypeScript when the corresponding language plugins are installed.</li>
             <li>Code and diff review workspaces with navigation, summaries, and notes.</li>
             <li>Project chat with configurable LLM providers, and API request logs.</li>
         </ul>
@@ -40,8 +39,6 @@
                         interface="dev.insight.callgraph.CallGraphLanguageSupport" dynamic="true"/>
         <extensionPoint qualifiedName="dev.insight.errorHandlingLanguageSupport"
                         interface="dev.insight.review.errors.ErrorHandlingLanguageSupport" dynamic="true"/>
-        <extensionPoint qualifiedName="dev.insight.diffBaseProvider"
-                        interface="dev.insight.callgraph.DiffBaseProvider" dynamic="true"/>
         <extensionPoint qualifiedName="dev.insight.contextAction"
                         interface="dev.insight.context.ContextAction" dynamic="true"/>
         <extensionPoint qualifiedName="dev.insight.reviewDiffProvider"
@@ -59,8 +56,6 @@
                            key="notification.group.insight.review.summaries"/>
         <notificationGroup id="Insight Workbench" displayType="BALLOON" isLogByDefault="true"
                            key="notification.group.insight.workbench"/>
-        <toolWindow id="Application Graph" anchor="right" icon="/icons/application-graph.svg"
-                    factoryClass="dev.insight.callgraph.ProjectGraphToolWindowFactory"/>
         <toolWindow id="Insight Chat" anchor="right" icon="/icons/chat.svg"
                     factoryClass="dev.insight.chat.ChatToolWindowFactory"/>
         <toolWindow id="Canvas Sessions" anchor="right" icon="/icons/canvas-sessions.svg"
@@ -210,10 +205,6 @@
         </action>
         <action id="Insight.OpenCanvasSession" class="dev.insight.canvas.OpenCanvasSessionAction"
                 icon="/icons/insight.svg">
-        </action>
-        <action id="Insight.ShowChanges" class="dev.insight.callgraph.ShowChangesInGraphAction"
-                icon="/icons/insight.svg">
-            <add-to-group group-id="Insight.ToolsMenu" anchor="last"/>
         </action>
         <action id="Insight.ManageStoredData" class="dev.insight.storage.ui.ManageStoredDataAction">
             <add-to-group group-id="Insight.ToolsMenu" anchor="last"/>

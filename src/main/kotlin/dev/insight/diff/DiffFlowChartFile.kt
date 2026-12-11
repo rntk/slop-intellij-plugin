@@ -10,7 +10,6 @@ import dev.insight.callgraph.CallSiteAnalyzer
 import dev.insight.callgraph.DiffService
 import dev.insight.callgraph.ProgressiveSchematic
 import dev.insight.callgraph.nodeLineRanges
-import dev.insight.enrichment.EnrichmentSnapshot
 import dev.insight.enrichment.FlowChartLens
 import dev.insight.enrichment.SymbolFactsExtractor
 import dev.insight.graph.CallGraphResult
@@ -32,14 +31,12 @@ internal class DiffFlowChartFile(
 /**
  * Charts the change around [path] as flow: the same evidence as the diff canvas (changed files whose source matches the
  * reviewed after-side, resolved whole, and the selected file's connected component of calls, references and
- * inheritance), with declarations mapped to the lines this diff changes. Labels come from [enrichment] where it
- * describes this code. Call off the EDT.
+ * inheritance), with declarations mapped to the lines this diff changes. Call off the EDT.
  */
 internal suspend fun prepareDiffFlowChart(
     project: Project,
     snapshot: ReviewSnapshot,
     path: String,
-    enrichment: EnrichmentSnapshot?,
 ): DiffFlowChartFile {
     val selected = snapshot.files.firstOrNull { it.path == path } ?: error("$path is no longer in this diff.")
     val eligible = matchingDiffSources(project, snapshot)
@@ -64,7 +61,7 @@ internal suspend fun prepareDiffFlowChart(
     // Line comparison needs no PSI.
     val lineChanges = texts.mapValues { (_, sides) -> sides.first?.let { DiffService.lineChanges(it, sides.second) }.orEmpty() }
     val result = exploration.result
-    val lens = FlowChartLens(enrichment, result.graph)
+    val lens = FlowChartLens(result.graph)
     val absolute = component.associateBy { supported.getValue(it).path }
     return smartReadAction(project) {
         val documents = PsiDocumentManager.getInstance(project)

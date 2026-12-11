@@ -52,7 +52,6 @@ import dev.insight.core.ProjectPaths
 import dev.insight.core.describeFailure
 import dev.insight.core.openInEditor
 import dev.insight.core.runCatchingReported
-import dev.insight.enrichment.EnrichmentService
 import dev.insight.review.ReviewDiskCache
 import dev.insight.review.ReviewPipeline
 import dev.insight.review.ReviewVocabulary
@@ -803,10 +802,9 @@ internal class DiffReviewPanel(
                 status.text = "Charting related changes for ${selected.path}…"
                 try {
                     runCatchingReported(LOG, "Could not open diff on flowchart") {
-                        val enrichment = project.service<EnrichmentService>().latest
                         val prepared =
                             withBackgroundProgress(project, "Charting related changes: ${selected.path}") {
-                                withContext(Dispatchers.Default) { prepareDiffFlowChart(project, snapshot, selected.path, enrichment) }
+                                withContext(Dispatchers.Default) { prepareDiffFlowChart(project, snapshot, selected.path) }
                             }
                         check(!state.refreshing && state.snapshot == snapshot) { "The diff changed. Retry after refreshing." }
                         prepared.openInEditor(project)

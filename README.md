@@ -4,7 +4,7 @@ A Kotlin plugin for JetBrains IDEs that combines interactive codebase visualizat
 
 ## Overview
 
-- **Application & Call Graphs**: Multi-language static analysis and interactive views for exploring project structure, symbol relationships, call hierarchies, and side-by-side source flows.
+- **Call Graphs**: Multi-language static analysis and interactive views for exploring symbol relationships, call hierarchies, and side-by-side source flows.
 - **Diff Review**: Canvas-based workspace for reviewing working-tree or historical VCS changes with scoped tabs, flow mapping, and source-grounded annotations.
 - **Code Review**: Canvas-based workspace for understanding the code in the project or a folder, with chat tools, summaries from the whole scope down to each file and the parts of large files, and topics.
 - **LLM Chat & Tooling**: Configurable local and hosted LLM integration equipped with read-only project tools for codebase Q&A, enrichment, and guided chart navigation.

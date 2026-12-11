@@ -1,5 +1,10 @@
 package dev.insight.callgraph
 
+import com.intellij.codeInsight.hint.HintManager
+import com.intellij.openapi.actionSystem.ActionUpdateThread
+import com.intellij.openapi.actionSystem.AnAction
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ModalityState
@@ -25,15 +30,21 @@ import com.intellij.openapi.fileEditor.FileEditorPolicy
 import com.intellij.openapi.fileEditor.FileEditorProvider
 import com.intellij.openapi.fileEditor.FileEditorState
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.util.UserDataHolderBase
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.openapi.wm.StatusBar
+import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
+import com.intellij.psi.SmartPointerManager
+import com.intellij.psi.SmartPsiElementPointer
 import com.intellij.testFramework.LightVirtualFile
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBScrollPane
@@ -44,12 +55,15 @@ import dev.insight.core.readSynchronously
 import dev.insight.graph.CallDirection
 import dev.insight.graph.CallGraphEdge
 import dev.insight.graph.CallGraphResult
+import dev.insight.graph.SymbolKind
 import dev.insight.graph.hierarchy
 import dev.insight.ui.childSupervisorScope
 import dev.insight.ui.runOnEdtWithWriteIntent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
@@ -86,6 +100,111 @@ fun openSourceCallChain(
     name: String,
 ) {
     SourceCallChainFile(result, chain, name).openInEditor(project)
+}
+
+/**
+ * Searchable action on the symbol at the caret, the symbol referenced at the caret, or the selected declaration.
+ * Inside a parameter or local variable, it acts on the declaration around it.
+ */
+abstract class GraphSymbolAction : AnAction() {
+    override fun getActionUpdateThread() = ActionUpdateThread.BGT
+
+    override fun update(e: AnActionEvent) {
+        val project = e.project
+        e.presentation.isEnabledAndVisible = project != null && target(e)?.let { inContent(project, it) } == true
+    }
+
+    override fun actionPerformed(e: AnActionEvent) {
+        val project = e.project ?: return
+        val element = target(e) ?: return
+        perform(e, project, SmartPointerManager.getInstance(project).createSmartPsiElementPointer(element))
+    }
+
+    protected abstract fun perform(
+        e: AnActionEvent,
+        project: Project,
+        pointer: SmartPsiElementPointer<PsiElement>,
+    )
+
+    private fun target(e: AnActionEvent): PsiElement? {
+        e.getData(CommonDataKeys.PSI_ELEMENT)?.let(::declaration)?.let { return it }
+        val file = e.getData(CommonDataKeys.PSI_FILE) ?: return null
+        val offset = e.getData(CommonDataKeys.CARET)?.offset ?: return null
+        return declaration(file.findElementAt(offset) ?: return null)
+    }
+
+    /** The innermost declaration around [element] that the call graph can show. */
+    private fun declaration(element: PsiElement): PsiElement? {
+        var current: PsiElement? = element.navigationElement
+        while (current != null && current !is PsiFile) {
+            if (ProjectGraphAnalyzer.kind(current) in CHART_KINDS) return current
+            current = current.parent
+        }
+        return null
+    }
+
+    /** Project content only. */
+    private fun inContent(
+        project: Project,
+        element: PsiElement,
+    ): Boolean = element.containingFile?.virtualFile?.let { ProjectFileIndex.getInstance(project).isInContent(it) } == true
+
+    private companion object {
+        val CHART_KINDS = setOf(SymbolKind.FUNCTION, SymbolKind.CLASS, SymbolKind.PROPERTY, SymbolKind.SYMBOL)
+    }
+}
+
+/**
+ * Opens the symbol and what it calls side by side.
+ * Reuses the last project call graph while the code is unchanged, otherwise builds one in the background.
+ */
+class OpenSideBySideAction : GraphSymbolAction() {
+    override fun perform(
+        e: AnActionEvent,
+        project: Project,
+        pointer: SmartPsiElementPointer<PsiElement>,
+    ) {
+        val editor = e.getData(CommonDataKeys.EDITOR)
+        val service = project.service<CallGraphService>()
+
+        fun showNotice(text: String) {
+            if (project.isDisposed) return
+            if (editor != null && !editor.isDisposed) {
+                HintManager.getInstance().showInformationHint(editor, text)
+            } else {
+                StatusBar.Info.set(text, project)
+            }
+        }
+        service.scope.launch(Dispatchers.EDT) {
+            try {
+                val built = service.currentProject()
+                val found =
+                    withBackgroundProgress(project, "Preparing source call chain") {
+                        withContext(Dispatchers.Default) {
+                            val node =
+                                readAction {
+                                    val element = pointer.element ?: return@readAction null
+                                    val path = element.containingFile?.virtualFile?.path
+                                    built.graph.nodes.firstOrNull {
+                                        ProgressManager.checkCanceled()
+                                        it.filePath == path && built.pointers.getOrNull(it.id)?.element == element
+                                    }
+                                } ?: return@withContext null
+                            built.graph.hierarchy().sourceCallChain(node.id) to node.name
+                        }
+                    }
+                if (found == null) {
+                    showNotice("This symbol is not in the call graph.")
+                    return@launch
+                }
+                openSourceCallChain(project, built, found.first, found.second)
+            } catch (e: CancellationException) {
+                ensureActive()
+                showNotice("Side-by-side view cancelled. Choose Side by side to retry.")
+                throw e
+            }
+        }
+    }
 }
 
 class SourceCallChainEditorProvider :
@@ -224,7 +343,7 @@ internal class SourceCallChainPanel(
         }
         add(
             JLabel(
-                "Source uses current file contents. Call relationships are a graph snapshot; reopen from Application Graph after edits.",
+                "Source uses current file contents. Call relationships are a graph snapshot; reopen after edits.",
             ),
             BorderLayout.SOUTH,
         )
@@ -610,7 +729,7 @@ internal class SourceCallChainPanel(
         ) {
             body.removeAll()
             if (source == null || document == null) {
-                body.add(JLabel("Source is no longer available. Reopen from Application Graph."))
+                body.add(JLabel("Source is no longer available. Reopen the side-by-side view."))
             } else {
                 val viewer = EditorFactory.getInstance().createViewer(document, project) as EditorEx
                 editor = viewer

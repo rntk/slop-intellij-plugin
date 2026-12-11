@@ -12,11 +12,9 @@ data class LayoutMetrics(
     val margin: Int,
 )
 
-/** [sections] is set by [layoutSections] only. */
 data class GraphLayout(
     val boxes: Map<Int, Rectangle>,
     val size: Dimension,
-    val sections: SectionFrames? = null,
 )
 
 /**

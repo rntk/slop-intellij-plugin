@@ -18,69 +18,42 @@ class FileEnrichmentCacheTest {
 
     private fun path(): Path = folder.root.toPath().resolve("nested/cache.json")
 
-    private val full =
-        NodeAnnotation(
-            concerns = mapOf("storage" to 0.8, "network" to 0.1),
-            phase = ChoiceValue("run", mapOf("run" to 0.7, "init" to 0.3), 0.9),
-            layer = ChoiceValue("service", mapOf("service" to 1.0), 0.5),
-            importance = ScoreValue(3.5, 5, 0.75),
-            entryPoint = 0.2,
-            utility = 0.0,
-            domain = ChoiceValue("billing", mapOf("billing" to 0.6, "none" to 0.4), 0.8),
-        )
-
-    @Test fun `round trips nodes edges and texts`() =
+    @Test fun `round trips texts`() =
         runBlockingWithTimeout {
             val cache = FileEnrichmentCache(path())
-            cache.putNode("a", full)
-            cache.putNode("b", NodeAnnotation())
-            cache.putEdge("e", EdgeAnnotation(0.25, 0.75))
             cache.putText("t", "{\"label\":\"unicode ✓\"}")
             cache.flush()
             val reloaded = FileEnrichmentCache(path())
-            assertEquals(full, reloaded.node("a"))
-            assertEquals(NodeAnnotation(), reloaded.node("b"))
-            assertEquals(EdgeAnnotation(0.25, 0.75), reloaded.edge("e"))
             assertEquals("{\"label\":\"unicode ✓\"}", reloaded.text("t"))
-            assertNull(reloaded.node("missing"))
+            assertNull(reloaded.text("missing"))
         }
 
-    @Test fun `missing fields get Kotlin defaults`() {
+    @Test fun `ignores invalid or legacy entries while loading valid texts`() {
         Files.createDirectories(path().parent)
         Files.writeString(
             path(),
-            """{"version":1,"nodes":{"a":{"entryPoint":0.5,"phase":{"choice":"run"}},"bad":7},"edges":{"e":{}},"texts":{}}""",
+            """{"version":1,"nodes":{"a":{"entryPoint":0.5}},"texts":{"ok":"hello","bad":{"nested":true}}}""",
         )
         val cache = FileEnrichmentCache(path())
-        assertEquals(NodeAnnotation(entryPoint = 0.5, phase = ChoiceValue("run", emptyMap(), 0.0)), cache.node("a"))
-        assertNull(cache.node("bad"))
-        assertEquals(EdgeAnnotation(0.0, 0.0), cache.edge("e"))
+        assertEquals("hello", cache.text("ok"))
+        assertNull(cache.text("bad"))
     }
-
-    @Test fun `non finite numbers are stored as zero`() =
-        runBlockingWithTimeout {
-            val cache = FileEnrichmentCache(path())
-            cache.putEdge("e", EdgeAnnotation(Double.NaN, Double.POSITIVE_INFINITY))
-            cache.flush()
-            assertEquals(EdgeAnnotation(0.0, 0.0), FileEnrichmentCache(path()).edge("e"))
-        }
 
     @Test fun `corrupt file starts empty and can be overwritten`() =
         runBlockingWithTimeout {
             Files.createDirectories(path().parent)
             Files.writeString(path(), "{ this is not json")
             val cache = FileEnrichmentCache(path())
-            assertNull(cache.node("a"))
-            cache.putNode("a", full)
+            assertNull(cache.text("a"))
+            cache.putText("a", "value")
             cache.flush()
-            assertEquals(full, FileEnrichmentCache(path()).node("a"))
+            assertEquals("value", FileEnrichmentCache(path()).text("a"))
         }
 
     @Test fun `version mismatch starts empty`() {
         Files.createDirectories(path().parent)
-        Files.writeString(path(), """{"version":${FileEnrichmentCache.VERSION + 1},"nodes":{"a":{}},"edges":{},"texts":{"t":"x"}}""")
+        Files.writeString(path(), """{"version":${FileEnrichmentCache.VERSION + 1},"texts":{"t":"x"}}""")
         val cache = FileEnrichmentCache(path())
-        assertNull(cache.node("a"))
         assertNull(cache.text("t"))
     }
 
@@ -137,7 +110,7 @@ class FileEnrichmentCacheTest {
                     (0 until 8).map { t ->
                         Callable {
                             repeat(50) {
-                                cache.putEdge("$t-$it", EdgeAnnotation(it / 100.0, 0.5))
+                                cache.putText("$t-$it", "v-$t-$it")
                                 if (it % 10 == 0) runBlockingWithTimeout { cache.flush() }
                             }
                         }
@@ -149,7 +122,7 @@ class FileEnrichmentCacheTest {
             }
             cache.flush()
             val reloaded = FileEnrichmentCache(path())
-            assertEquals(EdgeAnnotation(0.49, 0.5), reloaded.edge("7-49"))
-            assertEquals(400, (0 until 8).sumOf { t -> (0 until 50).count { reloaded.edge("$t-$it") != null } })
+            assertEquals("v-7-49", reloaded.text("7-49"))
+            assertEquals(400, (0 until 8).sumOf { t -> (0 until 50).count { reloaded.text("$t-$it") != null } })
         }
 }

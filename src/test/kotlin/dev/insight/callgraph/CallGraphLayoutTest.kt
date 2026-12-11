@@ -4,7 +4,6 @@ import dev.insight.graph.CallGraph
 import dev.insight.graph.CallGraphEdge
 import dev.insight.graph.CallGraphNode
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.awt.Dimension
@@ -26,7 +25,6 @@ class CallGraphLayoutTest {
         val layout = layoutCallGraph(graph(emptyList()), metrics)
         assertTrue(layout.boxes.isEmpty())
         assertEquals(Dimension(0, 0), layout.size)
-        assertNull(layout.sections)
     }
 
     @Test fun `a single root sits in the margin`() {
