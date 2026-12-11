@@ -6,17 +6,13 @@ import com.intellij.openapi.application.readAction
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
-import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.MessageDialogBuilder
 import com.intellij.openapi.vfs.LocalFileSystem
-import com.intellij.openapi.wm.ToolWindow
-import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.SearchTextField
 import com.intellij.ui.components.JBList
 import com.intellij.ui.components.JBScrollPane
-import com.intellij.ui.content.ContentFactory
 import com.intellij.util.ui.JBUI
 import dev.insight.InsightBundle
 import dev.insight.callgraph.CallGraphService
@@ -42,25 +38,6 @@ import javax.swing.Timer
 import javax.swing.event.DocumentEvent
 
 private val LOG = logger<CanvasSessionsPanel>()
-
-internal const val CANVAS_SESSIONS_WINDOW = "Canvas Sessions"
-
-class CanvasSessionsToolWindowFactory :
-    ToolWindowFactory,
-    DumbAware {
-    override fun createToolWindowContent(
-        project: Project,
-        toolWindow: ToolWindow,
-    ) {
-        val panel = CanvasSessionsPanel(project)
-        toolWindow.contentManager.addContent(
-            ContentFactory.getInstance().createContent(panel, "", false).apply {
-                setDisposer(panel)
-                preferredFocusableComponent = panel.search.textEditor
-            },
-        )
-    }
-}
 
 /** Project-wide saved sessions, with disk reads off the EDT and filename-only fuzzy filtering. */
 internal class CanvasSessionsPanel(

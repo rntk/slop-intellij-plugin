@@ -69,16 +69,16 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
         - Directory `src/demo/`.
         """.trimIndent() + "\n"
 
-    fun `test report viewer opens from tile and destination, indexes project reports, and jumps to exact line`() {
+    fun `test report viewer opens on the tab canvas, indexes project reports, and jumps to exact line`() {
         val widgetFile = myFixture.addFileToProject("src/demo/Widget.java", sampleJava).virtualFile
         myFixture.addFileToProject("reports/audit.md", reportMarkdown)
 
         val tab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
         try {
             tab.update(codeSnapshot(codeFile("src/demo/Widget.java", sampleJava)))
-            assertTrue("Stats must stay empty before a report is loaded", tileStats(tab, "view-report-viewer").isEmpty())
+            assertTrue("Stats must stay empty before a report is loaded", reportViewerStats(tab).isEmpty())
 
-            chooseView(tab, "Report viewer")
+            tab.openReportViewer()
             assertEquals(CanvasTabKey.ReportViewer, tab.canvas.selectedKey)
             assertTrue(tab.state.reportViewerVisible)
 
@@ -106,7 +106,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
             assertEquals(1, panes.size)
 
             tab.refreshTiles()
-            assertEquals(listOf("3 links", "1 file"), tileStats(tab, "view-report-viewer"))
+            assertEquals(listOf("3 links", "1 file"), reportViewerStats(tab))
 
             // Clicking a resolved link opens the project file at the target line.
             assertTrue(openReportFile(project, "src/demo/Widget.java", fileLinks[1].lines))
@@ -324,7 +324,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
         val tab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
         try {
             tab.update(codeSnapshot(codeFile("src/demo/Widget.java", sampleJava)))
-            chooseView(tab, "Report viewer")
+            tab.openReportViewer()
             val builder = tab.canvas.reportViewerBuilder
             PlatformTestUtil.waitWithEventsDispatching("Project report index should load", {
                 builder.view.indexLoaded
@@ -375,7 +375,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
         val tab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
         try {
             tab.update(codeSnapshot(codeFile("src/demo/Widget.java", sampleJava)))
-            chooseView(tab, "Report viewer")
+            tab.openReportViewer()
             val builder = tab.canvas.reportViewerBuilder
             PlatformTestUtil.waitWithEventsDispatching("Report files should be indexed", {
                 "docs/first.md" in builder.view.reportFiles && "reports/second.md" in builder.view.reportFiles
@@ -440,7 +440,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
         val manager = FileEditorManager.getInstance(project)
         try {
             tab.update(codeSnapshot(codeFile("src/demo/Widget.java", sampleJava)))
-            chooseView(tab, "Report viewer")
+            tab.openReportViewer()
             val builder = tab.canvas.reportViewerBuilder
             PlatformTestUtil.waitWithEventsDispatching("Report files should be indexed", {
                 builder.view.reportFiles.size >= 40
@@ -558,7 +558,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
         val tab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
         try {
             tab.update(codeSnapshot(codeFile("src/demo/Widget.java", sampleJava)))
-            chooseView(tab, "Report viewer")
+            tab.openReportViewer()
             val builder = tab.canvas.reportViewerBuilder
             PlatformTestUtil.waitWithEventsDispatching("Project report files should be indexed", {
                 "reports/audit.md" in builder.view.reportFiles
@@ -614,7 +614,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
         val pickerLifetime = Disposer.newDisposable()
         try {
             tab.update(codeSnapshot(codeFile("src/demo/Widget.java", sampleJava)))
-            chooseView(tab, "Report viewer")
+            tab.openReportViewer()
             val builder = tab.canvas.reportViewerBuilder
             val report = "# Findings\n\nKeep **this excerpt** here."
             builder.loadPastedText(report)
@@ -690,7 +690,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
         val tab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
         try {
             tab.update(codeSnapshot(codeFile("src/demo/Widget.java", sampleJava)))
-            chooseView(tab, "Report viewer")
+            tab.openReportViewer()
             val builder = tab.canvas.reportViewerBuilder
 
             fun awaitReport(raw: Boolean = false) {
@@ -758,7 +758,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
                     codeFile("src/demo/Gadget.java", "package demo;\n\npublic class Gadget {}\n"),
                 ),
             )
-            chooseView(tab, "Report viewer")
+            tab.openReportViewer()
             val builder = tab.canvas.reportViewerBuilder
             builder.loadPastedText(
                 "Fix `src/demo/Widget.java:L4-L5`, then `src/demo/Gadget.java` and `src/demo/Widget.java:L7` in `src/demo/`.\n",
@@ -949,3 +949,6 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
             listOf(it) + if (it is Container) descendants(it) else emptyList()
         }
 }
+
+/** The Report viewer's stats, which the hub no longer shows on a tab tile, as "value label" texts. */
+private fun reportViewerStats(tab: ReviewTab<*, *>): List<String> = tab.canvas.reportViewerStats().map { "${it.value} ${it.label}" }

@@ -403,13 +403,6 @@ internal class CodeReviewTab(
                         )
                     }.orEmpty()
             },
-            ReviewViewOption(
-                CanvasTabKey.ReportViewer,
-                "Report viewer",
-                "Read Markdown or text files and agent reports with smart clickable project paths, line links, and context picker support",
-            ) {
-                canvas.reportViewerStats()
-            },
         )
 
     override fun sourceStats(): List<ReviewTileStat> {

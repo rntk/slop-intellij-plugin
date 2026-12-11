@@ -26,7 +26,6 @@ import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.wm.IdeGlassPane
-import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.ui.JBColor
 import com.intellij.ui.awt.RelativePoint
@@ -56,6 +55,7 @@ import dev.insight.graph.CallGraphNode
 import dev.insight.links.SymbolCandidate
 import dev.insight.links.SymbolMention
 import dev.insight.review.ui.LinkedTextNavigator
+import dev.insight.review.ui.WorkbenchToolPages
 import dev.insight.ui.ApplicationUiCoroutineScope
 import dev.insight.ui.CanvasZoomAnchor
 import dev.insight.ui.ComponentMouseEvents
@@ -255,7 +255,7 @@ internal class CanvasSessionPanel(
         JButton("Sessions").apply {
             keyboardReachable()
             toolTipText = "Browse saved canvas sessions and search by file name"
-            addActionListener { ToolWindowManager.getInstance(project).getToolWindow(CANVAS_SESSIONS_WINDOW)?.activate(null) }
+            addActionListener { WorkbenchToolPages.getInstance(project).openCanvasSessions() }
         }
     private val sessionActions =
         JButton("Session ▾").apply {

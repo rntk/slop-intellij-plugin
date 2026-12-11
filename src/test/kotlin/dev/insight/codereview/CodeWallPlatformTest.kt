@@ -64,7 +64,6 @@ class CodeWallPlatformTest : BasePlatformTestCase() {
                     "Code wall",
                     "Words",
                     "Metrics",
-                    "Report viewer",
                 ),
                 viewLabels(tab),
             )

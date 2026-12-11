@@ -49,11 +49,14 @@ import dev.insight.review.summarize
 import dev.insight.review.ui.AtomsRunner
 import dev.insight.review.ui.DiffSourceEditor
 import dev.insight.review.ui.NoteCanvas
+import dev.insight.review.ui.API_LOGS_TOOL
+import dev.insight.review.ui.CANVAS_SESSIONS_TOOL
+import dev.insight.review.ui.REPORT_VIEWER_TOOL
 import dev.insight.review.ui.ReviewHubScreen
+import dev.insight.review.ui.WorkbenchToolPages
 import dev.insight.review.ui.ReviewSidePages
 import dev.insight.review.ui.SourcePreviewViewers
 import dev.insight.review.ui.chooseView
-import dev.insight.review.ui.reportViewerEnabled
 import dev.insight.review.ui.shownView
 import dev.insight.review.ui.tileStats
 import dev.insight.review.ui.viewLabels
@@ -81,7 +84,7 @@ import kotlin.math.roundToInt
 @Suppress("ktlint:standard:function-naming")
 class DiffReviewPlatformTest : FileEditorManagerTestCase() {
     fun testHubOverviewUsesEightyPercentOfHeaderWidth() {
-        val hub = ReviewHubScreen(project, ReviewVocabulary.DIFF) {}
+        val hub = ReviewHubScreen(project, ReviewVocabulary.DIFF, {}) {}
         try {
             hub.showOverview("A summary of the changes. ".repeat(80))
             val header = hub.overview.parent
@@ -98,6 +101,32 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                 assertEquals(viewport.width, viewport.view.width)
             }
         } finally {
+            Disposer.dispose(hub)
+        }
+    }
+
+    fun testHubToolsOpenScopeIndependentPagesInTheEditor() {
+        var reportViewerOpened = 0
+        val hub = ReviewHubScreen(project, ReviewVocabulary.DIFF, { reportViewerOpened++ }) {}
+        val manager = FileEditorManager.getInstance(project)
+        try {
+            assertEquals(
+                listOf("Report viewer", "Canvas sessions", "API logs"),
+                hub.toolsGrid.tiles.map { it.title },
+            )
+            hub.toolsGrid.click(REPORT_VIEWER_TOOL)
+            assertEquals(1, reportViewerOpened)
+
+            hub.toolsGrid.click(CANVAS_SESSIONS_TOOL)
+            assertTrue(manager.openFiles.any { it is ReviewCanvasFile && it.name == WorkbenchToolPages.CANVAS_SESSIONS_TITLE })
+            hub.toolsGrid.click(API_LOGS_TOOL)
+            assertTrue(manager.openFiles.any { it is ReviewCanvasFile && it.name == WorkbenchToolPages.API_LOGS_TITLE })
+
+            // Opening a tool again reuses its page.
+            hub.toolsGrid.click(CANVAS_SESSIONS_TOOL)
+            assertEquals(1, manager.openFiles.count { it.name == WorkbenchToolPages.CANVAS_SESSIONS_TITLE })
+        } finally {
+            manager.openFiles.filterIsInstance<ReviewCanvasFile>().forEach(manager::closeFile)
             Disposer.dispose(hub)
         }
     }
@@ -171,13 +200,11 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                     "Metrics",
                     "Moves",
                     "Walkthrough",
-                    "Report viewer",
                     "Open chat",
                 ),
                 tab.tileGrid.tiles.map { it.title },
             )
             assertFalse("No files, nothing to open", viewsEnabled(tab))
-            assertTrue("The Report viewer needs no files", reportViewerEnabled(tab))
             assertTrue("The source and chat tiles stay enabled", tab.tileGrid.isTileEnabled("source") && tab.tileGrid.isTileEnabled("chat"))
             tab.update(ReviewSnapshot(listOf(file("a.kt").copy(patch = "@@ -1 +1 @@\n-oldWord\n+newWord\n")), emptyList()))
             assertTrue(viewsEnabled(tab))
@@ -238,7 +265,6 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             // While the files refresh nothing can be chosen, and the tiles say why.
             tab.invalidate(false)
             assertFalse(viewsEnabled(tab))
-            assertTrue("The Report viewer stays open while refreshing", reportViewerEnabled(tab))
             assertTrue(
                 tab.tileGrid.tileComponents
                     .getValue("view-words")
@@ -1761,7 +1787,6 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                     "Metrics",
                     "Moves",
                     "Walkthrough",
-                    "Report viewer",
                 ),
                 viewLabels(first),
             )

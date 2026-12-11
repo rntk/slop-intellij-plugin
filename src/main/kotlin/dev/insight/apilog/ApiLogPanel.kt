@@ -8,12 +8,9 @@ import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.fileChooser.FileChooserFactory
 import com.intellij.openapi.fileChooser.FileSaverDescriptor
 import com.intellij.openapi.ide.CopyPasteManager
-import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.MessageDialogBuilder
 import com.intellij.openapi.util.io.FileUtil
-import com.intellij.openapi.wm.ToolWindow
-import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.ui.ColoredTreeCellRenderer
 import com.intellij.ui.JBSplitter
@@ -23,7 +20,6 @@ import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTabbedPane
 import com.intellij.ui.components.JBTextArea
-import com.intellij.ui.content.ContentFactory
 import com.intellij.ui.treeStructure.Tree
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
@@ -140,22 +136,6 @@ object ApiLogs {
             if (Files.exists(legacy) && !FileUtil.delete(legacy.toFile())) LOG.warn("Could not delete legacy API traffic logs $legacy")
         } catch (e: Exception) {
             LOG.warn("Could not delete legacy API traffic logs $legacy", e)
-        }
-    }
-}
-
-class ApiLogToolWindowFactory :
-    ToolWindowFactory,
-    DumbAware {
-    override fun createToolWindowContent(
-        project: Project,
-        toolWindow: ToolWindow,
-    ) {
-        val factory = ContentFactory.getInstance()
-        val tabs = listOf("LLM" to { ApiLogs.llm }, "Decisions" to { ApiLogs.decisions })
-        for ((title, log) in tabs) {
-            val panel = ApiLogPanel(project, log)
-            toolWindow.contentManager.addContent(factory.createContent(panel, title, false).apply { setDisposer(panel) })
         }
     }
 }

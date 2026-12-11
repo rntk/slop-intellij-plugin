@@ -448,13 +448,6 @@ internal class DiffReviewTab(
             ) {
                 walkTileStats(state.walkthrough)
             },
-            ReviewViewOption(
-                CanvasTabKey.ReportViewer,
-                "Report viewer",
-                "Read Markdown or text files and agent reports with smart clickable project paths, line links, and context picker support",
-            ) {
-                canvas.reportViewerStats()
-            },
         )
 
     /** The changed lines, once the words have been counted for the current snapshot; counting is left to the charts. */

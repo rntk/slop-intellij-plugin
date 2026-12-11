@@ -58,17 +58,11 @@
                            key="notification.group.insight.workbench"/>
         <toolWindow id="Insight Chat" anchor="right" icon="/icons/chat.svg"
                     factoryClass="dev.insight.chat.ChatToolWindowFactory"/>
-        <toolWindow id="Canvas Sessions" anchor="right" icon="/icons/canvas-sessions.svg"
-                    factoryClass="dev.insight.canvas.CanvasSessionsToolWindowFactory"/>
         <!-- Review tool windows hold only the selected review tab's chat; their stripe buttons open the hub in the editor. -->
         <toolWindow id="Diff Review" anchor="right" icon="/icons/diff-review.svg" doNotActivateOnStart="true"
                     factoryClass="dev.insight.diff.DiffReviewToolWindowFactory"/>
         <toolWindow id="Code Review" anchor="right" icon="/icons/code-review.svg" doNotActivateOnStart="true"
                     factoryClass="dev.insight.codereview.CodeReviewToolWindowFactory"/>
-        <!-- Raw request/response traffic of the LLM and Decisions APIs, for debugging. -->
-        <toolWindow id="Insight API Logs" anchor="bottom" icon="/icons/api-logs.svg"
-                    secondary="true" doNotActivateOnStart="true"
-                    factoryClass="dev.insight.apilog.ApiLogToolWindowFactory"/>
         <applicationConfigurable parentId="tools" id="dev.insight.workbench.chat"
                                  bundle="messages.InsightBundle" key="configurable.insight.chat.display.name"
                                  instance="dev.insight.settings.ChatSettingsConfigurable"/>

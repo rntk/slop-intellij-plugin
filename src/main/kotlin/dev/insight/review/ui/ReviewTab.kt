@@ -254,7 +254,8 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         add(ReviewDestination.WORDS, CanvasTabKey.Words)
         add(ReviewDestination.METRICS, CanvasTabKey.Semantic)
         add(ReviewDestination.MOVES, CanvasTabKey.Moves)
-        add(ReviewDestination.REPORT_VIEWER, CanvasTabKey.ReportViewer)
+        // The Report viewer is a hub tool rather than one of the tab's views, but it still opens on this tab's canvas.
+        destinations[ReviewDestination.REPORT_VIEWER] = { if (!disposed && !state.refreshing) openReportViewer() }
         return destinations
     }
 
@@ -320,16 +321,12 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
             )
         }
 
-    /**
-     * View tiles open only while the tab has files and is not refreshing; the reason shows on the disabled tiles. The Report
-     * viewer stays open: it reads project, external and pasted reports, and uses the review's files only to enrich links.
-     */
+    /** View tiles open only while the tab has files and is not refreshing; the reason shows on the disabled tiles. */
     protected fun updateViewTiles() {
         val enabled = !state.refreshing && state.snapshotFiles.isNotEmpty()
         val reason = if (state.refreshing) "Loading the files; the views open once they are loaded" else vocabulary.noFiles
         views.forEach {
-            val open = enabled || it.key == CanvasTabKey.ReportViewer
-            tileGrid.setTileEnabled(viewTileId(it.key), open, reason.takeUnless { open })
+            tileGrid.setTileEnabled(viewTileId(it.key), enabled, reason.takeUnless { enabled })
         }
         scheduleTileRefresh()
     }

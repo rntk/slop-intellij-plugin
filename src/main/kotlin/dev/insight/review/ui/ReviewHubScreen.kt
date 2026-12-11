@@ -35,10 +35,14 @@ import kotlin.math.roundToInt
  * A review panel's hub in the editor area, "Diff Review: Views": the review tabs strip, where each tab shows its scope and
  * the tiles of its views (see [ReviewTab]), with a "+" button in the tabs row to add a new tab. The tool window's stripe
  * button and the Open Diff/Code Review actions open this page; the side panel itself holds only the selected tab's chat.
+ * Below the tabs, a Tools section opens the pages that do not depend on a tab's scope: the Report viewer, the saved canvas
+ * sessions, and the API logs.
  */
 internal class ReviewHubScreen(
     private val project: Project,
     private val vocabulary: ReviewVocabulary,
+    /** Opens the Report viewer on the selected tab's canvas, adding a tab when there is none. */
+    openReportViewer: () -> Unit,
     /** Adds a review tab for the whole source. */
     newTab: () -> Unit,
 ) : Disposable {
@@ -171,6 +175,43 @@ internal class ReviewHubScreen(
         if (!overviewTimer.isRunning) overviewTimer.start()
     }
 
+    /** The tiles of the pages that do not depend on a tab's scope; internal for tests. */
+    internal val toolsGrid =
+        ReviewTileGrid(
+            listOf(
+                ReviewTile(
+                    REPORT_VIEWER_TOOL,
+                    "Report viewer",
+                    "Read Markdown or text files and agent reports with smart clickable project paths, line links, and context picker support",
+                    openReportViewer,
+                ),
+                ReviewTile(
+                    CANVAS_SESSIONS_TOOL,
+                    "Canvas sessions",
+                    "Browse, search, and reopen the saved canvas sessions of this project",
+                ) { WorkbenchToolPages.getInstance(project).openCanvasSessions() },
+                ReviewTile(
+                    API_LOGS_TOOL,
+                    "API logs",
+                    "Inspect the raw request and response traffic of the LLM and Decisions APIs",
+                ) { WorkbenchToolPages.getInstance(project).openApiLogs() },
+            ),
+        )
+
+    private val toolsSection =
+        JPanel(VerticalLayout(JBUI.scale(6))).apply {
+            name = "review-hub-tools"
+            border = JBUI.Borders.emptyTop(16)
+            add(JLabel("Tools").apply { font = JBFont.label().asBold().biggerOn(2f) })
+            add(
+                JLabel("Not tied to a tab's scope").apply {
+                    font = JBFont.label()
+                    foreground = UIUtil.getContextHelpForeground()
+                },
+            )
+            add(toolsGrid)
+        }
+
     /** The page shown in the editor; internal for tests. */
     internal val page: JComponent =
         JPanel(BorderLayout()).apply {
@@ -203,6 +244,7 @@ internal class ReviewHubScreen(
                 BorderLayout.NORTH,
             )
             add(tabsHost, BorderLayout.CENTER)
+            add(toolsSection, BorderLayout.SOUTH)
         }
 
     val file =
@@ -238,3 +280,8 @@ internal class ReviewHubScreen(
         file.setValid(false)
     }
 }
+
+/** The ids of the hub's Tools tiles. */
+internal const val REPORT_VIEWER_TOOL = "tool-report-viewer"
+internal const val CANVAS_SESSIONS_TOOL = "tool-canvas-sessions"
+internal const val API_LOGS_TOOL = "tool-api-logs"

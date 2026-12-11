@@ -365,7 +365,15 @@ internal class CodeReviewPanel(
     /**
      * The hub in the editor area, with the review tabs and the tiles of their views; the tool window's stripe button opens it.
      */
-    internal val hub = ReviewHubScreen(project, ReviewVocabulary.CODE) { tabs.add() }
+    internal val hub =
+        ReviewHubScreen(
+            project,
+            ReviewVocabulary.CODE,
+            openReportViewer = {
+                if (tabs.selected == null) tabs.add()
+                tabs.selected?.openReportViewer()
+            },
+        ) { tabs.add() }
 
     /** The Start page in the editor area, where the scope is chosen and its files browsed; each tab's Scope tile opens it. */
     internal val start: ReviewStartScreen =

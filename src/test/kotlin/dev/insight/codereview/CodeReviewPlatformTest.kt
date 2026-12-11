@@ -487,7 +487,6 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
                     "Code wall",
                     "Words",
                     "Metrics",
-                    "Report viewer",
                 ),
                 viewLabels(tab),
             )
@@ -505,7 +504,6 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
                     "Code wall",
                     "Words",
                     "Metrics",
-                    "Report viewer",
                     "Open chat",
                 ),
                 tab.tileGrid.tiles.map {
