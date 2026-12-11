@@ -44,8 +44,6 @@ interface ApplicationGraphListener : EventListener {
     fun showInGraph(source: Int) {}
 
     fun addToChart(start: FlowStart) {}
-
-    fun openInCanvas(source: Int) {}
 }
 
 /** Publishes [block] on [APPLICATION_GRAPH_TOPIC]; call on the EDT. */

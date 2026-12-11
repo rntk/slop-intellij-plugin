@@ -26,7 +26,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
 import java.awt.FlowLayout
 import javax.swing.DefaultComboBoxModel
@@ -48,7 +47,6 @@ internal class CanvasPanel(
     private var job: Job? = null
     private var disposed = false
     private var updating = false
-    private var root: Int? = null
     private var enriching = false
     private var revision = 0
     private val scopeLabel = JLabel("Application functions")
@@ -93,7 +91,6 @@ internal class CanvasPanel(
                                         add(
                                             JButton("Application scope").apply {
                                                 addActionListener {
-                                                    root = null
                                                     flowChoice.selectedIndex = 0
                                                     scopeLabel.text =
                                                         "Application functions"
@@ -124,7 +121,6 @@ internal class CanvasPanel(
         )
         flowChoice.addActionListener {
             if (!updating) {
-                root = null
                 val flow = (flowChoice.selectedItem as? FlowChoice)?.flow
                 scopeLabel.text = flow?.let { "${it.nodes.size} functions" } ?: "Application functions"
                 scopeLabel.toolTipText = flow?.description
@@ -150,25 +146,15 @@ internal class CanvasPanel(
                 override fun statusChanged(text: String) = setStatus(text)
 
                 override fun busyChanged(busy: Boolean) = setBusy(busy)
-
-                override fun openInCanvas(source: Int) = openFunction(source)
             },
         )
     }
 
     fun showResult(built: CallGraphResult) {
-        val old = result
-        val oldRoot = root?.let { id -> old?.graph?.nodes?.firstOrNull { it.id == id } }
-        root = oldRoot?.let { matchingNodeId(built.graph, it) }
         result = built
         invalidateReading()
         refreshLens()
-        scopeLabel.text = root?.let { id ->
-            built.graph.nodes
-                .firstOrNull { it.id == id }
-                ?.let { "Call path: ${it.name}" }
-        }
-            ?: (flowChoice.selectedItem as? FlowChoice)?.flow?.let { "${it.nodes.size} functions" } ?: "Application functions"
+        scopeLabel.text = (flowChoice.selectedItem as? FlowChoice)?.flow?.let { "${it.nodes.size} functions" } ?: "Application functions"
         status.text = "Choose a scope and Generate canvas to read its topics."
         generateAction.isEnabled = true
     }
@@ -209,21 +195,6 @@ internal class CanvasPanel(
         status.text = "Building application graph…"
     }
 
-    fun openFunction(id: Int) {
-        val node = result?.graph?.nodes?.firstOrNull { it.id == id } ?: return
-        updating = true
-        try {
-            flowChoice.selectedIndex = 0
-        } finally {
-            updating = false
-        }
-        root = id
-        scopeLabel.text = "Call path: ${node.name}"
-        invalidateReading()
-        project.activateGraphTab(this)
-        status.text = "Generate canvas for ${node.name} and its callees."
-    }
-
     private fun invalidateReading() {
         revision++
         job?.cancel()
@@ -236,7 +207,6 @@ internal class CanvasPanel(
         val built = result ?: return
         val requestRevision = ++revision
         val flow = (flowChoice.selectedItem as? FlowChoice)?.flow
-        val start = root
         job =
             service.scope.launch(Dispatchers.EDT) {
                 generateAction.text = "Cancel"
@@ -245,16 +215,9 @@ internal class CanvasPanel(
                     runCatchingReported(LOG, "Canvas generation failed") {
                         val data =
                             withBackgroundProgress(project, "Generating canvas") {
-                                val ids =
-                                    if (start == null) {
-                                        null
-                                    } else {
-                                        withContext(Dispatchers.Default) { reachableThroughCalls(built.graph, start) { ensureActive() } }
-                                    }
                                 withPhaseProgress("Grouping source into topics…", "") { onProgress ->
                                     enrichment.generateCanvas(
                                         built,
-                                        nodeIds = ids,
                                         flow = flow,
                                         progress = { phase, done, total ->
                                             onProgress(phase, done, total)

@@ -7,7 +7,6 @@ import com.intellij.openapi.project.Project
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import dev.insight.core.ProjectPaths
 import dev.insight.core.withPhaseProgress
-import dev.insight.core.withTextProgress
 import dev.insight.graph.CallGraph
 import dev.insight.graph.CallGraphResult
 import dev.insight.graph.FlowRegionEvidence
@@ -84,12 +83,11 @@ class EnrichmentService(
     /** Copies full physical source lines and groups and summarizes them off the EDT. */
     suspend fun generateCanvas(
         result: CallGraphResult,
-        nodeIds: List<Int>? = null,
         flow: Flow? = null,
         progress: EnrichmentProgress = EnrichmentProgress.NONE,
     ): CanvasData =
         withContext(Dispatchers.Default) {
-            val selected = nodeIds ?: flow?.nodes
+            val selected = flow?.nodes
             val sources =
                 smartReadAction(project) {
                     val lineStarts = hashMapOf<com.intellij.psi.PsiFile, IntArray>()
@@ -164,27 +162,6 @@ class EnrichmentService(
                     }
                 }
                 snapshot
-            }
-        }
-
-    /** Splits chosen starts without requiring a full enrichment run. */
-    suspend fun splitFlows(
-        result: CallGraphResult,
-        entries: List<EntryPoint>,
-        progress: (String) -> Unit = {},
-    ): dev.insight.enrichment.ApplicationFlowResult =
-        withBackgroundProgress(project, "Splitting application flows") {
-            withTextProgress("Reading source facts…") { report ->
-                val facts = extractFacts(result)
-                val roots = ProjectPaths.rootPathsSuspending(project)
-                withContext(Dispatchers.Default) {
-                    dev.insight.enrichment
-                        .ApplicationFlowSplitter(llm()::complete, loadedCache())
-                        .split(result.graph, entries, roots, facts, latest) { message ->
-                            report(message)
-                            progress(message)
-                        }
-                }
             }
         }
 

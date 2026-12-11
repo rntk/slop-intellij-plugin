@@ -5,30 +5,11 @@ import dev.insight.enrichment.CanvasDocument
 import dev.insight.enrichment.CanvasLine
 import dev.insight.enrichment.CanvasRange
 import dev.insight.enrichment.CanvasTopic
-import dev.insight.graph.CallGraph
-import dev.insight.graph.CallGraphEdge
-import dev.insight.graph.CallGraphNode
-import dev.insight.graph.RelationKind
-import dev.insight.graph.SymbolKind
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CanvasLogicTest {
-    private fun node(
-        id: Int,
-        name: String = "f$id",
-        container: String = "C",
-        path: String? = "/p/a.kt",
-        kind: SymbolKind = SymbolKind.FUNCTION,
-    ) = CallGraphNode(id, name, container, "", 0, true, kind, path)
-
-    private fun graph(
-        nodes: List<CallGraphNode>,
-        vararg edges: CallGraphEdge,
-    ) = CallGraph(nodes, edges.toSet(), false)
-
     private fun line(text: String) = CanvasLine(text, 0, "/p/a.kt", 1)
 
     private fun data(
@@ -36,44 +17,6 @@ class CanvasLogicTest {
         topics: List<CanvasTopic> = emptyList(),
         failures: Int = 0,
     ) = CanvasData(CanvasDocument(List(lines) { line("l$it") }), topics, failures)
-
-    @Test fun `reachable functions follow calls breadth first and tolerate cycles`() {
-        val g =
-            graph(
-                List(5) { node(it) },
-                CallGraphEdge(0, 1),
-                CallGraphEdge(0, 2),
-                CallGraphEdge(1, 3),
-                CallGraphEdge(3, 0),
-                CallGraphEdge(4, 0),
-                CallGraphEdge(2, 4, RelationKind.REFERENCE),
-            )
-        assertEquals(listOf(0, 1, 2, 3), reachableThroughCalls(g, 0))
-        assertEquals(listOf(4, 0, 1, 2, 3), reachableThroughCalls(g, 4))
-        assertEquals(listOf(2), reachableThroughCalls(g, 2))
-    }
-
-    @Test fun `cancellation is checked while walking`() {
-        val g = graph(List(2) { node(it) }, CallGraphEdge(0, 1))
-        var checks = 0
-        reachableThroughCalls(g, 0) { checks++ }
-        assertEquals(2, checks)
-    }
-
-    @Test fun `a root is found again by file, name, container and kind`() {
-        val rebuilt =
-            graph(
-                listOf(
-                    node(7, "go"),
-                    node(8, "go", container = "D"),
-                    node(9, "go", kind = SymbolKind.CLASS),
-                    node(10, "go", path = "/p/b.kt"),
-                ),
-            )
-        assertEquals(7, matchingNodeId(rebuilt, node(1, "go")))
-        assertNull(matchingNodeId(rebuilt, node(1, "other")))
-        assertNull(matchingNodeId(graph(emptyList()), node(1)))
-    }
 
     @Test fun `summary reports topics, lines and failures`() {
         val topics = listOf(CanvasTopic("A", listOf(CanvasRange(0, 1))))

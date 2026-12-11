@@ -261,10 +261,6 @@ class ProjectGraphToolWindowFactory :
         val canvasContent = ContentFactory.getInstance().createContent(reading, InsightBundle.message("toolwindow.tab.canvas"), false)
         canvasContent.setDisposer(reading)
         toolWindow.contentManager.addContent(canvasContent)
-        val flows = ApplicationFlowsPanel(project)
-        val flowsContent = ContentFactory.getInstance().createContent(flows, InsightBundle.message("toolwindow.tab.flows"), false)
-        flowsContent.setDisposer(flows)
-        toolWindow.contentManager.addContent(flowsContent)
         panel.refresh()
     }
 }

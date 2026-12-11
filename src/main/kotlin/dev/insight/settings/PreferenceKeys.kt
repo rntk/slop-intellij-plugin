@@ -25,7 +25,6 @@ internal object PreferenceKeys {
     private val CONTROLS_SECTIONS =
         listOf(
             ControlsSection("canvas", "controls", "Canvas controls expanded", "Canvas panel controls toolbar"),
-            ControlsSection("flows", "controls", "Flows controls expanded", "Flows panel controls toolbar"),
             ControlsSection("graph", "view", "Application Graph View section", "View section in Application Graph"),
             ControlsSection("graph", "filters", "Application Graph Filters section", "Filters section in Application Graph"),
             ControlsSection("graph", "search", "Application Graph Search section", "Search section in Application Graph"),

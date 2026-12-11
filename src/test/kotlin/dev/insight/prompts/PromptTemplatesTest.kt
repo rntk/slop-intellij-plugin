@@ -28,10 +28,4 @@ class PromptTemplatesTest {
         assertThrows(IllegalArgumentException::class.java) { PromptTemplates.load("../secret.md") }
         assertThrows(IllegalStateException::class.java) { PromptTemplates.load("missing-template.md") }
     }
-
-    @Test fun `entrypoint answer template renders its enum without unresolved placeholders`() {
-        val prompt = PromptTemplates.render("entrypoint-answer.md", mapOf("kinds" to "application|cli"))
-        assertTrue(prompt.contains("\"kind\": \"application|cli\""))
-        assertFalse(prompt.contains("{{"))
-    }
 }

@@ -2,39 +2,8 @@ package dev.insight.callgraph
 
 import dev.insight.enrichment.CanvasData
 import dev.insight.enrichment.CanvasLine
-import dev.insight.graph.CallGraph
-import dev.insight.graph.CallGraphNode
-import dev.insight.graph.RelationKind
 
 // Swing-free decisions of the canvas panel and reading view.
-
-/** [start] is the first function in the result, followed by every function it reaches through calls, breadth first. */
-internal fun reachableThroughCalls(
-    graph: CallGraph,
-    start: Int,
-    checkCanceled: () -> Unit = {},
-): List<Int> {
-    val calls =
-        graph.edges
-            .filter { it.kind == RelationKind.CALL }
-            .groupBy({ it.caller }, { it.callee })
-    val seen = linkedSetOf(start)
-    val queue = ArrayDeque(listOf(start))
-    while (queue.isNotEmpty()) {
-        checkCanceled()
-        calls[queue.removeFirst()].orEmpty().forEach { if (seen.add(it)) queue.add(it) }
-    }
-    return seen.toList()
-}
-
-/** The id in [graph] of the function [old] stood for in an earlier build: same file, name, container and kind. */
-internal fun matchingNodeId(
-    graph: CallGraph,
-    old: CallGraphNode,
-): Int? =
-    graph.nodes
-        .firstOrNull { it.filePath == old.filePath && it.name == old.name && it.container == old.container && it.kind == old.kind }
-        ?.id
 
 /** The status line shown once a canvas has been generated. */
 internal fun canvasSummary(data: CanvasData): String {
