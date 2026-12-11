@@ -5,7 +5,6 @@ Metrics in Diff Review compares code before and after a change, while Metrics in
 Entry points for further exploration:
 
 - [SemanticChanges.kt](../src/main/kotlin/dev/insight/diff/SemanticChanges.kt) — comparison data and analysis
-- [SemanticChangesView.kt](../src/main/kotlin/dev/insight/diff/SemanticChangesView.kt) — diff metrics views and navigation
+- [MetricsCanvasCards.kt](../src/main/kotlin/dev/insight/diff/MetricsCanvasCards.kt) — diff metrics cards and navigation
 - [CodeMetricsView.kt](../src/main/kotlin/dev/insight/codereview/CodeMetricsView.kt) — current-state code metrics, complexity ranking, and trend card
 - [MetricTrend.kt](../src/main/kotlin/dev/insight/diff/MetricTrend.kt) — commit-range history and cumulative metric trend calculation
-- [MetricTrendChart.kt](../src/main/kotlin/dev/insight/diff/MetricTrendChart.kt) — commit trend line chart and interaction
