@@ -1,5 +1,6 @@
 package dev.insight.review.ui
 
+import dev.insight.ui.UiMotion
 import java.awt.Dimension
 import java.awt.Point
 import java.awt.Rectangle
@@ -16,8 +17,8 @@ internal object SummaryTreeMotion {
 
     /** Slow at both ends, so a transition starts and settles gently. */
     fun ease(progress: Double): Double {
-        val t = progress.coerceIn(0.0, 1.0)
-        return if (t < 0.5) 4 * t * t * t else 1 - Math.pow(-2 * t + 2, 3.0) / 2
+        if (UiMotion.isReducedMotionEnabled()) return 1.0
+        return UiMotion.easeInOutCubic(progress)
     }
 
     fun lerp(

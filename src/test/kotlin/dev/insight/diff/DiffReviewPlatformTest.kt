@@ -37,6 +37,7 @@ import dev.insight.review.ReviewDiskCache
 import dev.insight.review.ReviewNote
 import dev.insight.review.ReviewPipeline
 import dev.insight.review.ReviewSourceRange
+import dev.insight.review.ReviewVocabulary
 import dev.insight.review.SummaryKind
 import dev.insight.review.SummarySegment
 import dev.insight.review.SummarySource
@@ -48,6 +49,7 @@ import dev.insight.review.summarize
 import dev.insight.review.ui.AtomsRunner
 import dev.insight.review.ui.DiffSourceEditor
 import dev.insight.review.ui.NoteCanvas
+import dev.insight.review.ui.ReviewHubScreen
 import dev.insight.review.ui.ReviewSidePages
 import dev.insight.review.ui.SourcePreviewViewers
 import dev.insight.review.ui.chooseView
@@ -78,6 +80,28 @@ import kotlin.math.roundToInt
 
 @Suppress("ktlint:standard:function-naming")
 class DiffReviewPlatformTest : FileEditorManagerTestCase() {
+    fun testHubOverviewUsesEightyPercentOfHeaderWidth() {
+        val hub = ReviewHubScreen(project, ReviewVocabulary.DIFF) {}
+        try {
+            hub.showOverview("A summary of the changes. ".repeat(80))
+            val header = hub.overview.parent
+            for (pageWidth in listOf(1500, 400, 1000)) {
+                hub.page.setSize(JBUI.scale(pageWidth), JBUI.scale(600))
+                hub.page.doLayout()
+                header.doLayout()
+                hub.overview.doLayout()
+                val viewport = hub.overview.viewport
+                viewport.doLayout()
+
+                assertEquals((header.width * 0.8).roundToInt(), hub.overview.width)
+                assertTrue(viewport.width > 0)
+                assertEquals(viewport.width, viewport.view.width)
+            }
+        } finally {
+            Disposer.dispose(hub)
+        }
+    }
+
     fun testSummariesAndTopicsUseIndependentNativeEditorTabs() {
         val tab = DiffReviewTab(project, null, { emptyList() }, {})
         val manager = FileEditorManager.getInstance(project)

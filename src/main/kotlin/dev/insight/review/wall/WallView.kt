@@ -47,6 +47,8 @@ import dev.insight.settings.PreferenceKeys
 import dev.insight.ui.AccessibleCanvas
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.keyboardReachable
+import dev.insight.ui.CardChrome
+import dev.insight.ui.UiMotion
 import dev.insight.ui.labelListCellRenderer
 import dev.insight.ui.paintFocusRing
 import dev.insight.ui.pixelBorder
@@ -2283,8 +2285,13 @@ internal class WallView(
         val started = System.nanoTime()
         animation =
             Timer(15) {
-                val t = ((System.nanoTime() - started) / 1e6 / ANIMATION_MS).coerceAtMost(1.0)
-                val eased = 1 - (1 - t).pow(3)
+                val t =
+                    if (UiMotion.isReducedMotionEnabled()) {
+                        1.0
+                    } else {
+                        ((System.nanoTime() - started) / 1e6 / ANIMATION_MS).coerceAtMost(1.0)
+                    }
+                val eased = UiMotion.easeOutCubic(t)
                 place(
                     fromZoom + (target - fromZoom) * eased,
                     (from.x + (position.x - from.x) * eased).roundToInt(),
@@ -2640,9 +2647,30 @@ internal class WallView(
 
         override fun paintComponent(g: Graphics) {
             if (views.isNotEmpty()) return
-            g.color = UIUtil.getContextHelpForeground()
-            g.font = JBFont.label()
-            g.drawString(emptyWallMessage(), JBUI.scale(24), JBUI.scale(24) + g.fontMetrics.ascent)
+            val g2 = g.create() as Graphics2D
+            try {
+                UISettings.setupAntialiasing(g2)
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+                val message = emptyWallMessage()
+                g2.font = JBFont.label()
+                val fm = g2.fontMetrics
+                val padX = JBUI.scale(20)
+                val padY = JBUI.scale(14)
+                val textW = fm.stringWidth(message)
+                val boxW = (textW + padX * 2).coerceAtMost((width - JBUI.scale(32)).coerceAtLeast(textW + padX))
+                val boxH = fm.height + padY * 2
+                val x = ((width - boxW) / 2).coerceAtLeast(JBUI.scale(16))
+                val y = ((height - boxH) / 3).coerceAtLeast(JBUI.scale(16))
+                val arc = JBUI.scale(CardChrome.CORNER_ARC).toFloat()
+                g2.color = CardChrome.ELEVATED_BACKGROUND
+                g2.fill(RoundRectangle2D.Float(x.toFloat(), y.toFloat(), boxW.toFloat(), boxH.toFloat(), arc, arc))
+                g2.color = CardChrome.BORDER_COLOR
+                g2.draw(RoundRectangle2D.Float(x.toFloat(), y.toFloat(), boxW.toFloat(), boxH.toFloat(), arc, arc))
+                g2.color = UIUtil.getContextHelpForeground()
+                g2.drawString(message, x + padX, y + padY + fm.ascent)
+            } finally {
+                g2.dispose()
+            }
         }
     }
 

@@ -9,6 +9,7 @@ import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.review.ReviewVocabulary
+import dev.insight.ui.CardChrome
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
 import java.awt.BorderLayout
@@ -164,7 +165,7 @@ internal class FileViewCanvasCard(
         return card
     }
 
-    private fun cardBorder() = JBUI.Borders.compound(JBUI.Borders.customLine(JBColor.border(), 1), JBUI.Borders.empty(1))
+    private fun cardBorder() = CardChrome.cardBorder()
 
     private fun files(count: Int) = if (count == 1) "1 file" else "$count files"
 

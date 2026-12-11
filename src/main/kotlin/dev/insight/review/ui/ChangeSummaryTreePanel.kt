@@ -1011,7 +1011,7 @@ internal class ChangeSummaryTreePanel(
             add(ghost.label)
         }
         motionFrame(0.0)
-        next.timer.start()
+        if (motion === next) next.timer.start()
         return true
     }
 
@@ -1019,7 +1019,6 @@ internal class ChangeSummaryTreePanel(
     internal fun motionFrame(progress: Double) {
         val current = motion ?: return
         val t = SummaryTreeMotion.ease(progress)
-        val done = progress >= 1.0
         for (entry in entries) {
             val key = entry.node.key
             val target = layout.targets[key] ?: continue
@@ -1050,7 +1049,7 @@ internal class ChangeSummaryTreePanel(
                     }
             if (target != null && port.viewPosition != target) port.viewPosition = target
         }
-        if (done) endMotion()
+        if (t >= 1.0) endMotion()
         repaint()
     }
 

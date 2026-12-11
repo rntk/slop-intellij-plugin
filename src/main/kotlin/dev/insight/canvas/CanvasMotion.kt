@@ -1,5 +1,6 @@
 package dev.insight.canvas
 
+import dev.insight.ui.UiMotion
 import kotlin.math.roundToInt
 
 /** A short, retargetable transition. Repeated layouts with the same destination do not restart it. */
@@ -65,5 +66,5 @@ internal class CanvasMotion(
     private fun progress(
         start: Long,
         now: Long,
-    ) = ((now - start).toDouble() / durationNanos).coerceIn(0.0, 1.0)
+    ) = if (UiMotion.isReducedMotionEnabled()) 1.0 else ((now - start).toDouble() / durationNanos).coerceIn(0.0, 1.0)
 }

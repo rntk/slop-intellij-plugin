@@ -26,6 +26,7 @@ import dev.insight.review.ui.WrappedSummaryText
 import dev.insight.review.ui.pathKeys
 import dev.insight.review.ui.summaryLinkTree
 import dev.insight.review.ui.updateReviewPresentation
+import dev.insight.ui.UiMotion
 import java.awt.Component
 import java.awt.Container
 import java.awt.Point
@@ -176,6 +177,34 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
             panel.motionFrame(1.0)
             assertTrue(branch.children.all { port.viewRect.contains(button(it.key).bounds) })
         } finally {
+            panel.dispose()
+        }
+    }
+
+    fun testReducedMotionRemovesFoldedChildrenOnTheFirstFrame() {
+        val summaries = deepSummaries()
+        val branch = summaryLinkTree(summaries).children.first()
+        val panel =
+            ChangeSummaryTreePanel(
+                SummariesCard(summaries, false, false),
+                ChangeSummariesViewState().apply { treeLevel = 100 },
+                1.0,
+                ChangeSummaryActions({}, {}, {}, {}),
+                project,
+            ).apply { animated = true }
+        val previous = UiMotion.reducedMotionOverride
+        try {
+            UiMotion.reducedMotionOverride = true
+            val childNames = branch.children.map { "summary-tree:${it.key}" }.toSet()
+            val before = treeButtons(panel)
+            assertTrue(childNames.isNotEmpty())
+            assertTrue(before.map { it.name }.containsAll(childNames))
+
+            before.single { it.name == "summary-tree:${branch.key}" }.doClick()
+
+            assertTrue(treeButtons(panel).none { it.name in childNames })
+        } finally {
+            UiMotion.reducedMotionOverride = previous
             panel.dispose()
         }
     }

@@ -15,6 +15,8 @@ import dev.insight.review.ReviewCanvasFile
 import dev.insight.review.ReviewCanvasOwner
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.openReviewCanvas
+import dev.insight.ui.CardChrome
+import dev.insight.ui.UiMotion
 import dev.insight.ui.keyboardReachable
 import java.awt.BorderLayout
 import java.awt.Cursor
@@ -26,6 +28,8 @@ import javax.swing.JLayeredPane
 import javax.swing.JPanel
 import javax.swing.ScrollPaneConstants
 import javax.swing.SwingUtilities
+import javax.swing.Timer
+import kotlin.math.roundToInt
 
 /**
  * A review panel's hub in the editor area, "Diff Review: Views": the review tabs strip, where each tab shows its scope and
@@ -98,19 +102,42 @@ internal class ReviewHubScreen(
             lineWrap = true
             wrapStyleWord = true
             isOpaque = false
-            border = JBUI.Borders.empty(2, 0)
-            font = JBFont.label().let { it.deriveFont(it.size2D * 1.2f) }
+            border = JBUI.Borders.empty(8, 12)
+            font = JBFont.label().let { it.deriveFont(it.size2D * 1.15f) }
         }
+
+    private val overviewTargetHeight get() = JBUI.scale(92)
+    private var overviewAnimStart = 0L
+    private var overviewFromHeight = 0
+    private var overviewToHeight = 0
+    private val overviewTimer =
+        Timer(16) {
+            val elapsed = (System.nanoTime() - overviewAnimStart).toDouble() / 180_000_000.0
+            val t = UiMotion.easeOutCubic(elapsed)
+            val h = (overviewFromHeight + (overviewToHeight - overviewFromHeight) * t).roundToInt()
+            overview.preferredSize = Dimension(overview.preferredSize.width, h)
+            if (elapsed >= 1.0) {
+                stopOverviewTimer()
+                if (overviewToHeight == 0) overview.isVisible = false
+            }
+            page.revalidate()
+            page.repaint()
+        }.apply { isCoalesce = true }
+
+    private fun stopOverviewTimer() {
+        if (overviewTimer.isRunning) overviewTimer.stop()
+    }
 
     /** The selected tab's summary of the whole source; hidden until there is one. */
     internal val overview =
         JBScrollPane(overviewText).apply {
             name = "review-hub-summary"
-            border = null
-            isOpaque = false
+            border = CardChrome.cardBorder(focused = false)
+            background = CardChrome.ELEVATED_BACKGROUND
+            isOpaque = true
             viewport.isOpaque = false
             horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
-            preferredSize = JBUI.size(100, 86)
+            preferredSize = JBUI.size(100, 92)
             isVisible = false
         }
 
@@ -121,11 +148,27 @@ internal class ReviewHubScreen(
             overviewText.text = shown ?: ""
             overviewText.caretPosition = 0
         }
-        if (overview.isVisible != (shown != null)) {
-            overview.isVisible = shown != null
-            page.revalidate()
-            page.repaint()
+        val wantVisible = shown != null
+        val targetH = if (wantVisible) overviewTargetHeight else 0
+        if (UiMotion.isReducedMotionEnabled() || !page.isShowing) {
+            stopOverviewTimer()
+            overview.preferredSize = Dimension(overview.preferredSize.width, overviewTargetHeight)
+            if (overview.isVisible != wantVisible) {
+                overview.isVisible = wantVisible
+                page.revalidate()
+                page.repaint()
+            }
+            return
         }
+        if (overview.isVisible == wantVisible && !overviewTimer.isRunning) return
+        if (wantVisible && !overview.isVisible) {
+            overview.preferredSize = Dimension(overview.preferredSize.width, 0)
+            overview.isVisible = true
+        }
+        overviewFromHeight = overview.preferredSize.height
+        overviewToHeight = targetH
+        overviewAnimStart = System.nanoTime()
+        if (!overviewTimer.isRunning) overviewTimer.start()
     }
 
     /** The page shown in the editor; internal for tests. */
@@ -133,7 +176,14 @@ internal class ReviewHubScreen(
         JPanel(BorderLayout()).apply {
             border = JBUI.Borders.empty(20, 28)
             add(
-                JPanel(VerticalLayout(JBUI.scale(10))).apply {
+                object : JPanel(VerticalLayout(JBUI.scale(10))) {
+                    override fun doLayout() {
+                        super.doLayout()
+                        if (overview.isVisible) {
+                            overview.setSize((overview.width * 0.8).roundToInt(), overview.height)
+                        }
+                    }
+                }.apply {
                     border = JBUI.Borders.emptyBottom(12)
                     add(JLabel(vocabulary.hubHeading).apply { font = JBFont.label().asBold().biggerOn(4f) })
                     add(
@@ -183,6 +233,7 @@ internal class ReviewHubScreen(
 
     override fun dispose() {
         disposed = true
+        stopOverviewTimer()
         FileEditorManager.getInstance(project).closeFile(file)
         file.setValid(false)
     }

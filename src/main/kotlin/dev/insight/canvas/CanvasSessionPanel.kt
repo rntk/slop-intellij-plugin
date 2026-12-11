@@ -68,6 +68,7 @@ import dev.insight.ui.openSourceChain
 import dev.insight.ui.popupAction
 import dev.insight.ui.showActionPopup
 import dev.insight.ui.showCardSearch
+import dev.insight.ui.UiMotion
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
 import kotlinx.coroutines.CancellationException
@@ -217,8 +218,13 @@ internal class CanvasSessionPanel(
     private var zoomStarted = 0L
     private val zoomFrames: Timer =
         Timer(16) {
-            val t = ((System.nanoTime() - zoomStarted).toDouble() / VIEW_GLIDE_NANOS).coerceIn(0.0, 1.0)
-            val eased = 1 - (1 - t).pow(3)
+            val t =
+                if (UiMotion.isReducedMotionEnabled()) {
+                    1.0
+                } else {
+                    ((System.nanoTime() - zoomStarted).toDouble() / VIEW_GLIDE_NANOS).coerceIn(0.0, 1.0)
+                }
+            val eased = UiMotion.easeOutCubic(t)
             zoomLevelTo(if (t >= 1) zoomTarget else zoomFrom + (zoomTarget - zoomFrom) * eased, null)
             if (t >= 1) zoomFrames.stop()
         }

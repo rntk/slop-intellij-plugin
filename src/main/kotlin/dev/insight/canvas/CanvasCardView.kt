@@ -10,6 +10,8 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.InsightBundle
 import dev.insight.review.ui.LinkedTextNavigator
+import dev.insight.ui.CardChrome
+import dev.insight.ui.RoundedCardBorder
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomUnscaled
 import kotlinx.coroutines.CoroutineScope
@@ -1054,7 +1056,11 @@ internal class CanvasCardView(
         // Reserve the highlight width without thickening the normal outline.
         border =
             BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(accent, line),
+                RoundedCardBorder(
+                    color = accent,
+                    arc = scaled(CardChrome.CORNER_ARC).coerceAtLeast(4),
+                    strokeWidth = line,
+                ),
                 pixel(scaled(8) + scaled(2) - line),
             )
     }

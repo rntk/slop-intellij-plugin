@@ -21,6 +21,7 @@ import dev.insight.review.ReviewedFiles
 import dev.insight.review.SummaryNode
 import dev.insight.review.TopicOutline
 import dev.insight.review.topicRadar
+import dev.insight.ui.CardChrome
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
 import java.awt.BorderLayout
@@ -721,7 +722,7 @@ internal class TopicsCanvasCard(
 
     private fun cardWidth(default: Int) = scaled(default)
 
-    private fun cardBorder() = JBUI.Borders.compound(JBUI.Borders.customLine(JBColor.border(), 1), JBUI.Borders.empty(1))
+    private fun cardBorder() = CardChrome.cardBorder()
 
     private fun files(count: Int) = if (count == 1) "1 ${labels.entry}" else "$count ${labels.entries}"
 

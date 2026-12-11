@@ -28,6 +28,7 @@ import dev.insight.review.fillSummaryRequest
 import dev.insight.review.resummaryRequest
 import dev.insight.review.seedTopicSummaries
 import dev.insight.review.wall.WallView
+import dev.insight.ui.CardChrome
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
 import java.awt.BorderLayout
@@ -1079,12 +1080,7 @@ internal class NoteCanvas(
             setBounds(gap, gap, scaled(600), preferredSize.height)
         }
 
-    private fun cardBorder(highlighted: Boolean) =
-        if (highlighted) {
-            JBUI.Borders.customLine(JBUI.CurrentTheme.Focus.focusColor(), 2)
-        } else {
-            JBUI.Borders.compound(JBUI.Borders.customLine(JBColor.border(), 1), JBUI.Borders.empty(1))
-        }
+    private fun cardBorder(highlighted: Boolean) = CardChrome.cardBorder(focused = highlighted)
 
     private fun scaled(value: Int) = zoomScaled(value, zoom)
 

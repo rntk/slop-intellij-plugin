@@ -33,6 +33,7 @@ import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
 import dev.insight.review.resummaryRequest
 import dev.insight.ui.notifyWorkbench
+import dev.insight.ui.CardChrome
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
 import java.awt.BorderLayout
@@ -1157,12 +1158,7 @@ internal class SummariesCanvasCards(
 
     private fun cardWidth(default: Int) = scaled(default)
 
-    private fun cardBorder(highlighted: Boolean) =
-        if (highlighted) {
-            JBUI.Borders.customLine(JBUI.CurrentTheme.Focus.focusColor(), 2)
-        } else {
-            JBUI.Borders.compound(JBUI.Borders.customLine(JBColor.border(), 1), JBUI.Borders.empty(1))
-        }
+    private fun cardBorder(highlighted: Boolean) = CardChrome.cardBorder(focused = highlighted)
 
     private fun scaled(value: Int) = zoomScaled(value, zoom)
 

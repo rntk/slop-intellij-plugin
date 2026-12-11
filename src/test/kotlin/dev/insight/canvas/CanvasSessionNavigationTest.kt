@@ -4,12 +4,15 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.psi.PsiFile
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase
+import com.intellij.util.ui.JBUI
+import dev.insight.ui.zoomScaled
 import java.awt.Dimension
 import java.awt.Point
 import java.awt.event.ActionEvent
 import java.awt.event.InputEvent
 import java.awt.event.MouseEvent
 import java.awt.event.MouseWheelEvent
+import java.awt.image.BufferedImage
 import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.JRootPane
@@ -17,6 +20,37 @@ import javax.swing.JViewport
 import javax.swing.KeyStroke
 
 class CanvasSessionNavigationTest : LightJavaCodeInsightFixtureTestCase() {
+    fun testZoomedCardOutlineRetainsItsInsetsAndDistinguishesRevealFromFocus() =
+        withLongPanel { panel, cards, _ ->
+            panel.zoomTo(2.0)
+            val card = cards.first()
+            val insets = card.insets
+            val thickEdgeY = zoomScaled(2, panel.zoom) - 1
+
+            fun outlinePixel(): Int {
+                val image = BufferedImage(120, 60, BufferedImage.TYPE_INT_ARGB)
+                val graphics = image.createGraphics()
+                try {
+                    card.border.paintBorder(card, graphics, 0, 0, image.width, image.height)
+                } finally {
+                    graphics.dispose()
+                }
+                return image.getRGB(image.width / 2, thickEdgeY)
+            }
+
+            assertEquals(0, outlinePixel())
+            card.highlighted = true
+            val revealed = outlinePixel()
+            assertEquals(255, revealed ushr 24)
+            assertEquals(insets, card.insets)
+
+            card.focused = true
+            assertEquals(insets, card.insets)
+            val focused = outlinePixel()
+            assertEquals(JBUI.CurrentTheme.Focus.focusColor().rgb, focused)
+            assertTrue("Reveal and focus should have distinct outline colors", revealed != focused)
+        }
+
     fun testUnfocusedWheelAndKeysScrollCanvasNotCards() =
         withLongPanel { panel, cards, viewport ->
             val (first, _) = cards

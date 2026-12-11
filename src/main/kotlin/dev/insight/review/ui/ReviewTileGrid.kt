@@ -1,9 +1,11 @@
 package dev.insight.review.ui
 
+import com.intellij.ide.ui.UISettings
 import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.ui.UiMotion
 import java.awt.BasicStroke
 import java.awt.Color
 import java.awt.Cursor
@@ -32,6 +34,8 @@ import javax.swing.KeyStroke
 import javax.swing.Scrollable
 import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
+import javax.swing.Timer
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -72,12 +76,56 @@ internal class ReviewTileGrid(
         isOpaque = false
         val byId = LinkedHashMap<String, TileCard>()
         for (tile in this.tiles) {
-            val card = TileCard(tile)
+            val card = TileCard(tile, ::moveFocusFrom)
             byId[tile.id] = card
             add(card)
         }
         cards = byId
         tileComponents = byId
+    }
+
+    private fun moveFocusFrom(
+        source: TileCard,
+        keyCode: Int,
+    ) {
+        val enabled = cards.values.filter { it.tileEnabled && it.isVisible }
+        if (enabled.isEmpty()) return
+        val next =
+            when (keyCode) {
+                KeyEvent.VK_HOME -> enabled.first()
+                KeyEvent.VK_END -> enabled.last()
+                KeyEvent.VK_LEFT -> {
+                    val idx = enabled.indexOf(source)
+                    if (idx > 0) enabled[idx - 1] else enabled.last()
+                }
+                KeyEvent.VK_RIGHT -> {
+                    val idx = enabled.indexOf(source)
+                    if (idx >= 0 && idx + 1 < enabled.size) enabled[idx + 1] else enabled.first()
+                }
+                KeyEvent.VK_UP, KeyEvent.VK_DOWN -> nearestInRowDirection(source, enabled, down = keyCode == KeyEvent.VK_DOWN)
+                else -> null
+            }
+        next?.requestFocusInWindow()
+    }
+
+    private fun nearestInRowDirection(
+        source: TileCard,
+        enabled: List<TileCard>,
+        down: Boolean,
+    ): TileCard? {
+        val cx = source.x + source.width / 2
+        val cy = source.y + source.height / 2
+        val candidates =
+            enabled.filter { card ->
+                if (card === source) false
+                else if (down) card.y > source.y + source.height / 2
+                else card.y + card.height / 2 < source.y
+            }
+        return candidates.minByOrNull { card ->
+            val dy = abs((card.y + card.height / 2) - cy)
+            val dx = abs((card.x + card.width / 2) - cx)
+            dy * 2 + dx
+        }
     }
 
     /** Replaces the stats shown at the bottom of tile [id]; empty hides the stats row. */
@@ -225,15 +273,51 @@ private class PassThroughTextArea : JTextArea() {
 
 private class TileCard(
     private val tile: ReviewTile,
+    private val onMoveFocus: (TileCard, Int) -> Unit,
 ) : JPanel(null) {
     var tileEnabled: Boolean = true
         private set
     private var hovered = false
     private var pressed = false
     private var selected = false
+    private var hoverProgress = 0f
+    private var disabledReason: String? = null
+    private var currentStats: List<ReviewTileStat> = emptyList()
+
+    private val hoverTimer =
+        Timer(HOVER_FRAME_MS) {
+            val target = if (hovered && tileEnabled) 1f else 0f
+            val step = HOVER_STEP
+            hoverProgress =
+                when {
+                    UiMotion.isReducedMotionEnabled() -> target
+                    hoverProgress < target -> min(target, hoverProgress + step)
+                    else -> max(target, hoverProgress - step)
+                }
+            repaint()
+            if (hoverProgress == target) stopHoverTimer()
+        }.apply { isCoalesce = true }
+
+    private fun stopHoverTimer() {
+        if (hoverTimer.isRunning) hoverTimer.stop()
+    }
+
+    private fun animateHover() {
+        if (UiMotion.isReducedMotionEnabled()) {
+            hoverProgress = if (hovered && tileEnabled) 1f else 0f
+            repaint()
+            return
+        }
+        if (!hoverTimer.isRunning) hoverTimer.start()
+    }
 
     private val titleArea = textArea(tile.title, scaledFont(JBFont.label().asBold().biggerOn(2f), 1.1f), strong = true)
     private val hintArea = textArea(tile.hint, scaledFont(JBFont.small(), 1.2f), strong = false)
+    private val statusArea =
+        textArea("", JBFont.small(), strong = false).apply {
+            name = "review-tile-status"
+            isVisible = false
+        }
     private val statsPanel =
         JPanel().apply {
             layout = BoxLayout(this, BoxLayout.X_AXIS)
@@ -250,28 +334,32 @@ private class TileCard(
         toolTipText = tile.hint
         add(titleArea)
         add(hintArea)
+        add(statusArea)
         add(statsPanel)
+        updateAccessibleDescription()
 
         val mouse =
             object : MouseAdapter() {
                 override fun mouseEntered(e: MouseEvent) {
                     hovered = tileEnabled
-                    repaint()
+                    animateHover()
                 }
 
                 override fun mouseExited(e: MouseEvent) {
                     hovered = false
                     pressed = false
-                    repaint()
+                    animateHover()
                 }
 
                 override fun mousePressed(e: MouseEvent) {
                     pressed = tileEnabled && SwingUtilities.isLeftMouseButton(e)
+                    repaint()
                 }
 
                 override fun mouseReleased(e: MouseEvent) {
                     val fire = pressed && SwingUtilities.isLeftMouseButton(e) && contains(e.point)
                     pressed = false
+                    repaint()
                     if (fire) activate()
                 }
             }
@@ -290,6 +378,21 @@ private class TileCard(
         inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "activate-tile")
         inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, 0), "activate-tile")
         actionMap.put("activate-tile", activateAction)
+        for (keyCode in listOf(KeyEvent.VK_LEFT, KeyEvent.VK_RIGHT, KeyEvent.VK_UP, KeyEvent.VK_DOWN, KeyEvent.VK_HOME, KeyEvent.VK_END)) {
+            val actionKey = "move-tile-$keyCode"
+            inputMap.put(KeyStroke.getKeyStroke(keyCode, 0), actionKey)
+            actionMap.put(
+                actionKey,
+                object : AbstractAction() {
+                    override fun actionPerformed(e: java.awt.event.ActionEvent?) = onMoveFocus(this@TileCard, keyCode)
+                },
+            )
+        }
+    }
+
+    override fun removeNotify() {
+        stopHoverTimer()
+        super.removeNotify()
     }
 
     fun activate() {
@@ -301,13 +404,20 @@ private class TileCard(
         reason: String?,
     ) {
         tileEnabled = enabled
+        disabledReason = reason?.takeIf { it.isNotBlank() }
         if (!enabled) {
             hovered = false
             pressed = false
+            animateHover()
         }
+        statusArea.text = disabledReason.orEmpty()
+        statusArea.foreground = UIUtil.getInactiveTextColor()
+        statusArea.isVisible = !enabled && disabledReason != null
         isFocusable = enabled
         cursor = Cursor.getPredefinedCursor(if (enabled) Cursor.HAND_CURSOR else Cursor.DEFAULT_CURSOR)
         toolTipText = if (enabled) tile.hint else reason ?: tile.hint
+        updateAccessibleDescription()
+        revalidate()
         repaint()
     }
 
@@ -318,15 +428,24 @@ private class TileCard(
     }
 
     fun setStats(stats: List<ReviewTileStat>) {
+        currentStats = stats
         statsPanel.removeAll()
         for ((index, stat) in stats.withIndex()) {
             if (index > 0) statsPanel.add(Box.createHorizontalStrut(JBUI.scale(16)))
             statsPanel.add(statView(stat))
         }
         statsPanel.isVisible = stats.isNotEmpty()
+        updateAccessibleDescription()
         statsPanel.revalidate()
         revalidate()
         repaint()
+    }
+
+    private fun updateAccessibleDescription() {
+        val parts = mutableListOf(tile.hint)
+        if (!tileEnabled && disabledReason != null) parts += disabledReason!!
+        if (currentStats.isNotEmpty()) parts += currentStats.joinToString(", ") { "${it.value} ${it.label}" }
+        (this as javax.accessibility.Accessible).accessibleContext.accessibleDescription = parts.joinToString(". ")
     }
 
     private fun statView(stat: ReviewTileStat): JComponent {
@@ -392,6 +511,7 @@ private class TileCard(
         val inner = max(1, width - 2 * pad)
         var h = pad + wrappedHeight(titleArea, inner) + JBUI.scale(4) + wrappedHeight(hintArea, inner)
         if (statsPanel.isVisible) h += JBUI.scale(12) + statsPanel.preferredSize.height
+        if (statusArea.isVisible) h += JBUI.scale(8) + wrappedHeight(statusArea, inner)
         h += pad
         return max(JBUI.scale(ReviewTileGrid.MIN_TILE_HEIGHT), h)
     }
@@ -413,28 +533,39 @@ private class TileCard(
         val titleH = wrappedHeight(titleArea, inner)
         titleArea.setBounds(pad, pad, inner, titleH)
         val hintY = pad + titleH + JBUI.scale(4)
-        hintArea.setBounds(pad, hintY, inner, wrappedHeight(hintArea, inner))
+        val hintH = wrappedHeight(hintArea, inner)
+        hintArea.setBounds(pad, hintY, inner, hintH)
+        var bottomY = height - pad
+        if (statusArea.isVisible) {
+            val statusH = wrappedHeight(statusArea, inner)
+            bottomY -= statusH
+            statusArea.setBounds(pad, max(hintY + hintH + JBUI.scale(4), bottomY), inner, statusH)
+            bottomY -= JBUI.scale(4)
+        }
         if (statsPanel.isVisible) {
             val statsH = statsPanel.preferredSize.height
-            statsPanel.setBounds(pad, max(hintY, height - pad - statsH), inner, statsH)
+            statsPanel.setBounds(pad, max(hintY + hintH + JBUI.scale(4), bottomY - statsH), inner, statsH)
         }
     }
 
     override fun paintComponent(g: Graphics) {
         val g2 = g.create() as Graphics2D
         try {
+            UISettings.setupAntialiasing(g2)
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
             g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
             val arc = JBUI.scale(12).toFloat()
-            g2.color =
-                when {
-                    hovered && tileEnabled -> HOVER_BACKGROUND
-                    else -> TILE_BACKGROUND
-                }
+            val bg = UiMotion.lerpColor(TILE_BACKGROUND, HOVER_BACKGROUND, hoverProgress)
+            g2.color = if (pressed && tileEnabled) JBUI.CurrentTheme.ActionButton.pressedBackground() else bg
             g2.fill(RoundRectangle2D.Float(0f, 0f, width.toFloat(), height.toFloat(), arc, arc))
 
             val borderWidth = if (selected) 2f else 1f
-            g2.color = if (selected) JBUI.CurrentTheme.Focus.focusColor() else JBColor.border()
+            g2.color =
+                when {
+                    selected -> JBUI.CurrentTheme.Focus.focusColor()
+                    hovered && tileEnabled -> UiMotion.lerpColor(JBColor.border(), JBUI.CurrentTheme.Focus.focusColor(), 0.35f)
+                    else -> JBColor.border()
+                }
             g2.stroke = BasicStroke(borderWidth)
             g2.draw(
                 RoundRectangle2D.Float(
@@ -460,6 +591,8 @@ private class TileCard(
     }
 
     private companion object {
+        const val HOVER_FRAME_MS = 16
+        const val HOVER_STEP = 0.16f
         val TILE_BACKGROUND: Color = JBColor.namedColor("ReviewTile.background", JBColor(0xFFFFFF, 0x313438))
         val HOVER_BACKGROUND: Color = JBColor.namedColor("ReviewTile.hoverBackground", JBColor(0xEEF3FD, 0x3A3D42))
     }
