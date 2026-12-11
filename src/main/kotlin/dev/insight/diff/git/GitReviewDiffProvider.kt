@@ -3,15 +3,20 @@ package dev.insight.diff.git
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vcs.ProjectLevelVcsManager
 import com.intellij.openapi.vcs.VcsException
+import dev.insight.diff.CommitRangeHistory
 import dev.insight.diff.ReviewChanges
 import dev.insight.diff.ReviewComparison
 import dev.insight.diff.ReviewDiffMode
 import dev.insight.diff.ReviewDiffProvider
 import dev.insight.diff.ReviewDiffRequest
 import dev.insight.diff.ReviewRepository
+import dev.insight.diff.SemanticMetrics
+import dev.insight.diff.parseCommitLogOutput
+import dev.insight.diff.validateCommitRange
 import git4idea.GitVcs
 import git4idea.changes.GitChangeUtils
 import git4idea.commands.Git
+import git4idea.commands.GitBinaryHandler
 import git4idea.commands.GitCommand
 import git4idea.commands.GitLineHandler
 import git4idea.repo.GitRepository
@@ -107,5 +112,108 @@ class GitReviewDiffProvider : ReviewDiffProvider {
         // The changelist cache can lag behind the selected repository's working tree.
         val untrackedPaths = if (request.mode.usesWorkingTree) Git.getInstance().untrackedFilePaths(project, root, null) else emptySet()
         return ReviewChanges(changes, comparison, untrackedPaths)
+    }
+
+    override fun commitRangeHistory(
+        project: Project,
+        repository: String,
+        range: String,
+        maxCommits: Int,
+    ): CommitRangeHistory? {
+        val root =
+            GitRepositoryManager
+                .getInstance(project)
+                .repositories
+                .firstOrNull { it.root.path == repository }
+                ?.root ?: return null
+        val validated = validateCommitRange(range)
+        val logHandler =
+            GitLineHandler(project, root, GitCommand.LOG).apply {
+                setSilent(true)
+                addParameters(
+                    "--first-parent",
+                    "-m",
+                    "--root",
+                    "--max-count=${maxCommits + 1}",
+                    "--name-status",
+                    "-M",
+                    "--format=%x1e%H%x1f%h%x1f%at%x1f%an%x1f%s",
+                    "--end-of-options",
+                    validated,
+                )
+            }
+        val output = Git.getInstance().runCommand(logHandler).getOutputOrThrow()
+        val parsed = parseCommitLogOutput(output)
+        val truncated = parsed.size > maxCommits
+        val commits = (if (truncated) parsed.take(maxCommits) else parsed).reversed()
+        var baselineHash: String? = null
+        var baselineShortHash: String? = null
+        var baselineSubject: String? = null
+        var baselineTimestampSeconds: Long? = null
+        if (commits.isNotEmpty()) {
+            val parentHandler =
+                GitLineHandler(project, root, GitCommand.LOG).apply {
+                    setSilent(true)
+                    addParameters("-n", "1", "--format=%H%x1f%h%x1f%at%x1f%s", "${commits.first().hash}^")
+                }
+            val parentLine =
+                try {
+                    Git.getInstance().runCommand(parentHandler).getOutputOrThrow().trim()
+                } catch (_: VcsException) {
+                    ""
+                }
+            val parts = parentLine.split('\u001f', limit = 4)
+            if (parts.size == 4 && parts[0].isNotBlank()) {
+                baselineHash = parts[0].trim()
+                baselineShortHash = parts[1].trim()
+                baselineTimestampSeconds = parts[2].trim().toLongOrNull()
+                baselineSubject = parts[3]
+            }
+        }
+        return CommitRangeHistory(
+            range = validated,
+            repository = repository,
+            baselineHash = baselineHash,
+            baselineShortHash = baselineShortHash,
+            baselineSubject = baselineSubject,
+            baselineTimestampSeconds = baselineTimestampSeconds,
+            commits = commits,
+            truncated = truncated,
+        )
+    }
+
+    override fun readFileAtRevision(
+        project: Project,
+        repository: String,
+        revision: String,
+        path: String,
+    ): String? {
+        val root =
+            GitRepositoryManager
+                .getInstance(project)
+                .repositories
+                .firstOrNull { it.root.path == repository }
+                ?.root ?: return null
+        val handler =
+            GitBinaryHandler(project, root, GitCommand.SHOW).apply {
+                setSilent(true)
+                addParameters("$revision:$path")
+            }
+        val bytes =
+            try {
+                handler.run()
+            } catch (_: VcsException) {
+                return null
+            }
+        if (bytes.size > SemanticMetrics.MAX_TEXT) return null
+        val inspectLimit = minOf(bytes.size, BINARY_PROBE_BYTES)
+        for (i in 0 until inspectLimit) {
+            if (bytes[i] == 0.toByte()) return null
+        }
+        return String(bytes, Charsets.UTF_8)
+    }
+
+    private companion object {
+        const val BINARY_PROBE_BYTES = 8192
     }
 }

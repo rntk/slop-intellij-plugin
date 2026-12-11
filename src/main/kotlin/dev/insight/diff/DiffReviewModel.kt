@@ -145,6 +145,14 @@ class DiffReviewState(
     /** Whether the semantic count is wanted by a visible card. */
     internal val semanticWanted: Boolean get() = semanticVisible || (wordsVisible && wordsModel.needsConstructs)
 
+    /** Commit-range metric trend state for the Trend view of the Metrics card. */
+    internal var metricTrend: MetricTrendResult = MetricTrendResult.Idle
+        private set
+
+    internal fun setMetricTrend(result: MetricTrendResult) {
+        metricTrend = result
+    }
+
     /** Whether the moved-code chart is on the canvas; found from the current snapshot's patches when first needed. */
     var movesVisible = false
         private set

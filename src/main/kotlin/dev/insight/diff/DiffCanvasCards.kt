@@ -42,6 +42,8 @@ internal data class MetricCardActions(
     val removeMoves: () -> Unit = {},
     val chooseWordScope: (WordScope) -> Unit = {},
     val chooseWordView: (DiffWordView) -> Unit = {},
+    val loadMetricTrend: (String) -> Unit = {},
+    val openTrendCommit: ((MetricTrendPoint) -> Unit)? = null,
 )
 
 /** Content of the diff review's own canvas pages, alongside the shared canvas state. */
@@ -50,6 +52,8 @@ internal data class DiffCanvasContent(
     val words: DiffWordsPage? = null,
     val wordFiles: List<ReviewFile> = emptyList(),
     val semantic: SemanticResult? = null,
+    val metricTrend: MetricTrendResult = MetricTrendResult.Idle,
+    val defaultTrendRange: String = "HEAD~10..HEAD",
     val moves: CodeMoves? = null,
     val wall: DiffsWallContent? = null,
     val walkthrough: WalkthroughContent? = null,
@@ -196,6 +200,8 @@ internal class DiffCanvasCards(
                 removeMoves = metricActions.removeMoves,
                 chooseWordScope = metricActions.chooseWordScope,
                 chooseWordView = metricActions.chooseWordView,
+                loadMetricTrend = metricActions.loadMetricTrend,
+                openTrendCommit = metricActions.openTrendCommit,
                 refresh = { refresh(it) },
             ),
             project,
@@ -218,7 +224,13 @@ internal class DiffCanvasCards(
     }
 
     override fun update() {
-        metricsCards.update(content.wordFiles, content.semantic, content.moves)
+        metricsCards.update(
+            content.wordFiles,
+            content.semantic,
+            content.moves,
+            content.metricTrend,
+            content.defaultTrendRange,
+        )
         val diffsByKey = content.diffs.associateBy { it.diffKey }
         diffEditors.entries.removeIf { (key, editor) ->
             (diffsByKey[key] != editor.file).also { if (it) Disposer.dispose(editor) }

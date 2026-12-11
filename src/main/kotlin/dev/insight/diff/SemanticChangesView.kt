@@ -40,6 +40,7 @@ internal enum class SemanticMode(
 ) {
     METRICS("Metrics"),
     COMPLEXITY("Complexity"),
+    TREND("Trend"),
 }
 
 /** The metrics the complexity scatter can plot per function. */

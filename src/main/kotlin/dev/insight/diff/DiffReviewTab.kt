@@ -234,6 +234,8 @@ internal class DiffReviewTab(
                     },
                     chooseWordScope = ::chooseWordScope,
                     chooseWordView = ::chooseWordView,
+                    loadMetricTrend = ::loadMetricTrend,
+                    openTrendCommit = ::openTrendCommit,
                     removeMoves = {
                         state.hideMoves()
                         renderCanvas()
@@ -429,7 +431,7 @@ internal class DiffReviewTab(
             ReviewViewOption(
                 CanvasTabKey.Semantic,
                 "Metrics",
-                "Count code metrics from both sides of every changed file: totals and function complexity before and after",
+                "Count code metrics from both sides of every changed file, function complexity, and commit-range trends",
             ) {
                 state.readySemantic?.let { listOf(countStat(it.declarations.size, "function counted", "functions counted")) }.orEmpty()
             },
@@ -1260,6 +1262,88 @@ internal class DiffReviewTab(
 
     private var semanticJob: Job? = null
     private var semanticCounting: List<ReviewFile>? = null
+    private var trendJob: Job? = null
+    private var trendRunId = 0L
+
+    private fun loadMetricTrend(range: String) {
+        val trimmed = range.trim()
+        trendJob?.cancel()
+        val runId = ++trendRunId
+        state.setMetricTrend(MetricTrendResult.Loading(trimmed))
+        renderCanvas()
+        trendJob =
+            scope.launch {
+                val result =
+                    try {
+                        val repo =
+                            resolveTrendRepository()
+                                ?: throw com.intellij.openapi.vcs.VcsException("No Git repository found in this project.")
+                        val trend =
+                            loadMetricTrend(project, repo, trimmed) { done, total ->
+                                withContext(Dispatchers.EDT) {
+                                    if (!disposed && trendRunId == runId && state.metricTrend is MetricTrendResult.Loading) {
+                                        state.setMetricTrend(MetricTrendResult.Loading(trimmed, done, total))
+                                        renderCanvas()
+                                    }
+                                }
+                            }
+                        MetricTrendResult.Ready(trend)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        if (e is com.intellij.openapi.diagnostic.ControlFlowException || e is VirtualMachineError) throw e
+                        LOG.warn("Metric trend analysis failed", e)
+                        MetricTrendResult.Failed(trimmed, e.message ?: e.javaClass.simpleName)
+                    }
+                if (!disposed && trendRunId == runId) {
+                    state.setMetricTrend(result)
+                    renderCanvas()
+                }
+            }
+    }
+
+    private suspend fun resolveTrendRepository(): String? {
+        state.snapshot.comparison.request.repository?.takeIf { it.isNotBlank() }?.let { return it }
+        val repositories =
+            withContext(Dispatchers.IO) {
+                ReviewDiffProvider.EP_NAME.extensionList
+                    .flatMap { it.repositories(project) }
+                    .distinctBy { it.path }
+            }
+        val activeFile =
+            com.intellij.openapi.fileEditor.FileEditorManager
+                .getInstance(project)
+                .selectedFiles
+                .firstOrNull()
+                ?.path
+        val roots = dev.insight.core.ProjectPaths.rootPathsSuspending(project)
+        return preferredReviewRepository(repositories, activeFile, roots)
+    }
+
+    private fun openTrendCommit(point: MetricTrendPoint) {
+        if (point.isBaseline) return
+        val repo = (state.metricTrend as? MetricTrendResult.Ready)?.trend?.repository ?: return
+        scope.launch {
+            try {
+                val request = ReviewDiffRequest(ReviewDiffMode.REVISIONS, repo, "${point.hash}^", point.hash)
+                val snapshot = withContext(Dispatchers.IO) { DiffReviewLoader(project).load(emptySet(), request) }
+                if (!disposed && snapshot.files.isNotEmpty()) {
+                    openDirectoryDiff(snapshot.files)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                if (e is com.intellij.openapi.diagnostic.ControlFlowException || e is VirtualMachineError) throw e
+                LOG.debug("Could not open diff for trend commit ${point.shortHash}", e)
+                notifyWorkbench(
+                    project,
+                    "Commit diff unavailable",
+                    "Could not open diff for ${point.shortHash}: ${e.message ?: e.javaClass.simpleName}",
+                    com.intellij.notification.NotificationType.WARNING,
+                )
+            }
+        }
+    }
 
     private fun countSemantic() {
         val files = state.snapshot.files
@@ -1328,6 +1412,8 @@ internal class DiffReviewTab(
                 words = if (state.wordsVisible) state.wordsModel.page(state.semantic) else null,
                 wordFiles = state.snapshot.files,
                 semantic = if (state.semanticVisible) state.semantic else null,
+                metricTrend = state.metricTrend,
+                defaultTrendRange = defaultTrendRange(state.snapshot.comparison),
                 moves = if (state.movesVisible) state.moves else null,
                 wall = state.wallScope?.let { DiffsWallContent(it, state.wallFiles, snapshot.files) },
                 walkthrough = walkthroughContent(),
@@ -1479,6 +1565,7 @@ internal class DiffReviewTab(
     override fun clearSnapshot() = state.update(ReviewSnapshot(emptyList(), emptyList()))
 
     override fun dispose() {
+        trendJob?.cancel()
         fullFileSnapshots.clear()
         super.dispose()
     }

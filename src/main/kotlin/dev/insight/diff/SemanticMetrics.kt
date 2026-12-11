@@ -94,6 +94,24 @@ internal class SemanticMetrics(
         return FileMetrics(file.path, file.status, old?.vector.orEmpty(), new?.vector.orEmpty(), declarations)
     }
 
+    fun isPotentialSourceFile(path: String): Boolean =
+        FileTypeManager.getInstance().getFileTypeByFileName(path.substringAfterLast('/')) is LanguageFileType
+
+    fun countText(
+        path: String,
+        text: String,
+    ): MetricVector? {
+        if (text.length > MAX_TEXT) return null
+        val type =
+            FileTypeManager.getInstance().getFileTypeByFileName(path.substringAfterLast('/')) as? LanguageFileType
+                ?: return null
+        val psi = parse(path, type, text)
+        val supports = psi.callGraphSupports()
+        if (supports.isEmpty()) return null
+        if (text.isEmpty()) return emptyMap()
+        return Side(psi, path.substringBeforeLast('/', ""), supports).vector
+    }
+
     private fun parse(
         path: String,
         type: LanguageFileType,

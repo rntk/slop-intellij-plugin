@@ -134,6 +134,20 @@ interface ReviewDiffProvider {
         request: ReviewDiffRequest,
     ): ReviewChanges?
 
+    fun commitRangeHistory(
+        project: Project,
+        repository: String,
+        range: String,
+        maxCommits: Int = DEFAULT_MAX_TREND_COMMITS,
+    ): CommitRangeHistory? = null
+
+    fun readFileAtRevision(
+        project: Project,
+        repository: String,
+        revision: String,
+        path: String,
+    ): String? = null
+
     companion object {
         val EP_NAME = ExtensionPointName.create<ReviewDiffProvider>("dev.insight.reviewDiffProvider")
     }

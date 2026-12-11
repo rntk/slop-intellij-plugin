@@ -100,7 +100,10 @@ class SemanticChangesViewTest {
             assertEquals(1, canvas.tabs.tabCount)
             assertEquals("Semantic changes", canvas.tabs.getTitleAt(0))
             val modes = descendants(canvas).filterIsInstance<javax.swing.JComboBox<*>>().single { it.name == "semantic-mode" }
-            assertEquals(listOf("Metrics", "Complexity"), (0 until modes.itemCount).map { (modes.getItemAt(it) as SemanticMode).label })
+            assertEquals(
+                listOf("Metrics", "Complexity", "Trend"),
+                (0 until modes.itemCount).map { (modes.getItemAt(it) as SemanticMode).label },
+            )
             assertEquals("1 file skipped", descendants(canvas).filterIsInstance<JLabel>().single { it.name == "semantic-skipped" }.text)
             assertTrue(
                 descendants(canvas)
@@ -372,6 +375,90 @@ class SemanticChangesViewTest {
             selectView(descendants(canvas), "semantic-mode", "COMPLEXITY")
             assertTrue(descendants(canvas).none { it is SemanticComplexityChart })
             assertTrue(descendants(canvas).filterIsInstance<JLabel>().any { it.text == "No functions in the changed files." })
+        } finally {
+            Disposer.dispose(canvas)
+        }
+    }
+
+    @Test
+    fun testTrendModeStatesMetricSwitchingAndAnalyzeSubmission() {
+        val requested = mutableListOf<String>()
+        val openedCommits = mutableListOf<MetricTrendPoint>()
+        lateinit var canvas: NoteCanvas
+        val cards =
+            DiffCanvasCards(
+                open = {},
+                metricActions =
+                    MetricCardActions(
+                        loadMetricTrend = { requested += it },
+                        openTrendCommit = { openedCommits += it },
+                    ),
+            )
+        canvas = NoteCanvas({}, {}, extension = cards).apply { setSize(1200, 800) }
+        try {
+            canvas.showNotes(cards, DiffCanvasContent(semantic = SemanticResult.Counting, defaultTrendRange = "main..topic"))
+            selectView(descendants(canvas), "semantic-mode", "TREND")
+
+            assertEquals("Calculating… / Idle should be reachable even while semantic diff counts", "Enter a Git commit range such as HEAD~10..HEAD or HEAD~10..main and click Analyze.", descendants(canvas).filterIsInstance<JLabel>().single { it.name == "trend-idle" }.text)
+
+            val rangeBox = descendants(canvas).filterIsInstance<JComboBox<*>>().single { it.name == "trend-range" }
+            assertEquals("main..topic", rangeBox.editor.item)
+            rangeBox.editor.item = "HEAD~5..HEAD"
+            val analyze = descendants(canvas).filterIsInstance<javax.swing.JButton>().single { it.name == "trend-analyze" }
+            analyze.doClick()
+            assertEquals(listOf("HEAD~5..HEAD"), requested)
+
+            canvas.showNotes(
+                cards,
+                DiffCanvasContent(
+                    semantic = SemanticResult.Counting,
+                    metricTrend = MetricTrendResult.Loading("HEAD~5..HEAD", 2, 5),
+                ),
+            )
+            assertEquals(
+                "Calculating metrics for HEAD~5..HEAD (2/5)…",
+                descendants(canvas).filterIsInstance<JLabel>().single { it.name == "trend-loading" }.text,
+            )
+
+            canvas.showNotes(
+                cards,
+                DiffCanvasContent(
+                    semantic = SemanticResult.Counting,
+                    metricTrend = MetricTrendResult.Failed("HEAD~5..HEAD", "bad revision"),
+                ),
+            )
+            assertEquals(
+                "Could not calculate metric trend: bad revision",
+                descendants(canvas).filterIsInstance<JLabel>().single { it.name == "trend-error" }.text,
+            )
+
+            val trend =
+                MetricTrend(
+                    range = "HEAD~5..HEAD",
+                    repository = "/repo",
+                    points =
+                        listOf(
+                            MetricTrendPoint("0000000", "0000000", "base", "dev", 1_700_000_000L, true, mapOf(Metric.CYCLOMATIC to 4, Metric.CODE_LINES to 20), emptyList()),
+                            MetricTrendPoint("1111111", "1111111", "add branch", "dev", 1_700_000_100L, false, mapOf(Metric.CYCLOMATIC to 7, Metric.CODE_LINES to 25), listOf("a.kt")),
+                        ),
+                    trackedFilesCount = 1,
+                    skippedFilesCount = 1,
+                )
+            canvas.showNotes(
+                cards,
+                DiffCanvasContent(
+                    semantic = SemanticResult.Ready(changes),
+                    metricTrend = MetricTrendResult.Ready(trend),
+                ),
+            )
+            assertEquals("1 file skipped", descendants(canvas).filterIsInstance<JLabel>().single { it.name == "trend-skipped" }.text)
+            val chart = descendants(canvas).filterIsInstance<MetricTrendChart>().single()
+            assertEquals(Metric.CYCLOMATIC, chart.metric)
+
+            @Suppress("UNCHECKED_CAST")
+            val metricBox = descendants(canvas).filterIsInstance<JComboBox<*>>().single { it.name == "trend-metric" } as JComboBox<Metric>
+            metricBox.selectedItem = Metric.CODE_LINES
+            assertEquals(Metric.CODE_LINES, descendants(canvas).filterIsInstance<MetricTrendChart>().single().metric)
         } finally {
             Disposer.dispose(canvas)
         }
