@@ -20,6 +20,8 @@ import dev.insight.agent.ToolChatRunner
 import dev.insight.agent.ToolInputException
 import dev.insight.callgraph.DiffService
 import dev.insight.chat.ChatPanel
+import dev.insight.codereview.CodeFile
+import dev.insight.context.ReviewDestination
 import dev.insight.core.ProjectOpenedSignal
 import dev.insight.llm.Completion
 import dev.insight.llm.LlmMessage
@@ -185,6 +187,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                     "Hierarchy",
                     "Document",
                     "Topics",
+                    "Deep topics",
                     "Grouping",
                     "Atoms",
                     "Charts",
@@ -1705,6 +1708,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                     "Hierarchy",
                     "Document",
                     "Topics",
+                    "Deep topics",
                     "Grouping",
                     "Atoms",
                     "Charts",
@@ -1867,6 +1871,42 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                 val added = context.addNotes(listOf(ReviewNote(listOf("src/a.kt", "src/b.kt"), "Changes both.")))
                 assertEquals("Added 1 note.", added)
             }
+        } finally {
+            Disposer.dispose(tab)
+        }
+    }
+
+    fun `test diff review builds deep topics files and opens deep topics view`() {
+        val modified = ReviewFile("src/Mod.kt", "/p/src/Mod.kt", null, "modified", "-a\n+b\n", "1", "fun old() {}", "fun updated() {}")
+        val deleted = ReviewFile("src/Del.kt", "/p/src/Del.kt", null, "deleted", "-gone\n", "2", "fun gone() {}", null)
+        val noSource = ReviewFile("src/Empty.kt", "/p/src/Empty.kt", null, "modified", "", "3", null, null)
+        assertEquals(
+            listOf(
+                CodeFile("src/Mod.kt", "/p/src/Mod.kt", "fun updated() {}"),
+                CodeFile("src/Del.kt", "/p/src/Del.kt", "fun gone() {}"),
+            ),
+            diffDeepTopicsFiles(listOf(modified, deleted, noSource)),
+        )
+        val local = diffDeepTopicsEvidence(listOf(modified, deleted, noSource))
+        assertTrue(local.workingTree)
+        assertEquals(setOf("src/Mod.kt", "src/Del.kt"), local.sources.keys)
+        assertTrue(local.sources.getValue("src/Mod.kt").isCurrentCheckout())
+        assertFalse(local.sources.getValue("src/Del.kt").isCurrentCheckout())
+        // A comparison of two revisions keeps its topics out of the live index and navigates the reviewed sides.
+        val historical = diffDeepTopicsEvidence(listOf(modified.copy(workingTree = false)))
+        assertFalse(historical.workingTree)
+        assertFalse(historical.sources.getValue("src/Mod.kt").isCurrentCheckout())
+
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {})
+        try {
+            tab.update(ReviewSnapshot(listOf(modified, deleted), emptyList()))
+            assertTrue(ReviewDestination.DEEP_TOPICS in tab.reviewDestinations())
+            assertTrue("Deep topics" in viewLabels(tab))
+
+            chooseView(tab, "Deep topics")
+            assertEquals(CanvasTabKey.DeepTopics, tab.canvas.selectedKey)
+            assertTrue(tab.state.isShown(CanvasTabKey.DeepTopics))
+            assertEquals("Deep topics", shownView(tab))
         } finally {
             Disposer.dispose(tab)
         }

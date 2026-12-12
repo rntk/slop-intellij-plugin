@@ -40,6 +40,9 @@ data class ReviewFile(
     override val fullFileText: String? get() = if (status == "deleted") before else after
     internal val diffKey get() = diffCardKey(path)
 
+    /** Whether [fullFileText] is the file as it is now in the checkout, so a line of it can be opened there. */
+    internal fun isCurrentCheckout(): Boolean = workingTree && status != "deleted"
+
     // Swing tree renderers call toString before applying their custom label.
     override fun toString(): String = path.substringAfterLast('/')
 }
@@ -131,6 +134,11 @@ class DiffReviewState(
 
     internal override fun isDone(pipeline: ReviewPipeline): Boolean =
         if (pipeline == ReviewPipeline.WALKTHROUGH) walkthrough?.complete == true else super.isDone(pipeline)
+
+    private val deepTopicsInput = SnapshotBound<DiffDeepTopicsEvidence> { snapshot.files }
+
+    /** What Deep topics classifies, converted once per snapshot rather than on every canvas render. */
+    internal val deepTopicsEvidence: DiffDeepTopicsEvidence get() = deepTopicsInput.getOrPut { diffDeepTopicsEvidence(snapshot.files) }
 
     private val preview = SnapshotBound<Walkthrough> { snapshot.files }
 

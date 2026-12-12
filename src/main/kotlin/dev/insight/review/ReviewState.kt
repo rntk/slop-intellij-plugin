@@ -2,6 +2,7 @@ package dev.insight.review
 
 import dev.insight.agent.ToolInputException
 import dev.insight.review.atoms.AtomSummaryCache
+import dev.insight.review.atoms.AtomTopicCache
 import dev.insight.review.wall.WallScope
 
 /** The words of a review state's errors: "diff" or "code" phrasing of the same checks. */
@@ -129,6 +130,7 @@ abstract class ReviewState<S : ReviewSource> internal constructor(
 
     /** Disk cache for per-file atom summaries in this review mode; null in tests without disk storage. */
     internal val atomCache: AtomSummaryCache? = cache?.let { AtomSummaryCache(it, mode) }
+    internal val atomTopicCache = cache?.let { AtomTopicCache(it, mode) }
 
     /** Whether a scheduled pipeline can be skipped because it is complete or unavailable for this review. */
     internal open fun isDone(pipeline: ReviewPipeline): Boolean =

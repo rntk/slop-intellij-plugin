@@ -175,6 +175,12 @@ class ContextActionRulesTest {
         assertFalse(canOpenDeepTopics(facts(context(ContextScopeKind.CHANGE, lines = null, path = null), file = false)))
         assertFalse(canOpenDeepTopics(facts(context(ContextScopeKind.FILE, SourceSide.BEFORE, lines = null), review = true)))
         assertFalse(canOpenDeepTopics(facts(context(ContextScopeKind.DIRECTORY, lines = null), file = false)))
+        assertTrue(canOpenDeepTopics(facts(context(ContextScopeKind.FILE_DIFF, SourceSide.AFTER, lines = null), review = true)))
+        assertFalse(canOpenDeepTopics(facts(context(ContextScopeKind.FILE_DIFF, SourceSide.BEFORE, lines = null), review = true)))
+        assertFalse(
+            canOpenDeepTopics(facts(context(ContextScopeKind.FILE_DIFF, SourceSide.AFTER, lines = null), file = false, review = true)),
+        )
+        assertFalse(canOpenCodeTarget(facts(context(ContextScopeKind.FILE_DIFF, SourceSide.AFTER, lines = null), review = true)))
     }
 
     @Test

@@ -104,3 +104,10 @@ internal fun progressFraction(
     done: Int,
     total: Int,
 ): Double = if (total == 0) 1.0 else done.toDouble() / total
+
+internal fun summarizingProgressStatus(
+    done: Int,
+    total: Int,
+) = "Summarizing topics… $done of $total summaries"
+
+internal fun topicSummariesFailedStatus(e: Throwable) = "Topic summaries failed: ${e.describe()}"

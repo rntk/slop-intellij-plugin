@@ -7,6 +7,7 @@ import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummaryTree
 import dev.insight.review.ReviewTopics
 import dev.insight.review.atoms.AtomSummaries
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -53,5 +54,12 @@ class AtomsContentTest {
         assertTrue(card.changesDocument(card.copy(reviewSummaries = summaries)))
         assertTrue(card.changesDocument(card.copy(topicSummaries = summaries)))
         assertFalse(card.copy(reviewSummaries = summaries).changesDocument(card.copy(reviewSummaries = summaries)))
+    }
+
+    @Test
+    fun `atom topics are offered beside topics, and grouping only where chosen`() {
+        assertEquals(listOf(AtomGrouping.TOPICS, AtomGrouping.ATOM_TOPICS), card.groupings)
+        assertEquals(AtomGrouping.entries, card.copy(groupingChoice = true).groupings)
+        assertTrue(card.changesDocument(card.copy(grouping = AtomGrouping.ATOM_TOPICS)))
     }
 }

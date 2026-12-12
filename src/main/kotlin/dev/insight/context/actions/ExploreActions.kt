@@ -230,7 +230,7 @@ internal class OpenTopicsContextAction : ContextAction {
     }
 }
 
-/** Opens the Deep topics view for the picked directory, file, symbol/class, or multi-file scope. */
+/** Opens the Deep topics view for the picked directory, file (or file diff's on-disk file), symbol/class, or multi-file scope. */
 internal class OpenDeepTopicsContextAction : CodeTargetContextAction(::openDeepTopics) {
     override val id = "explore.deepTopics"
     override val title get() = InsightBundle.message("context.action.deep.topics")
@@ -364,7 +364,7 @@ internal abstract class CodeTargetContextAction(
                     show = { dir -> open(project, DeepTopicsTarget.Directory(path, dir.path, label)) },
                 )
             }
-            ContextScopeKind.FILE -> {
+            ContextScopeKind.FILE, ContextScopeKind.FILE_DIFF -> {
                 val file =
                     request.sourceFile()
                         ?: return report(project, InsightBundle.message("context.action.missing.file", context.location()))

@@ -2,8 +2,11 @@ package dev.insight.review.ui
 
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.EDT
+import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
+import com.intellij.platform.ide.progress.withBackgroundProgress
+import dev.insight.InsightBundle
 import dev.insight.agent.ChatBackend
 import dev.insight.agent.ChatMessage
 import dev.insight.agent.ChatProfile
@@ -12,6 +15,7 @@ import dev.insight.agent.ToolCallEvent
 import dev.insight.agent.TraceFile
 import dev.insight.agent.tracedFileCompletion
 import dev.insight.chat.LlmChatBackend
+import dev.insight.core.withFractionProgress
 import dev.insight.decisions.configuredDecisions
 import dev.insight.llm.CompletionFn
 import dev.insight.review.AtomGrouping
@@ -20,11 +24,14 @@ import dev.insight.review.CanvasTabKey
 import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewState
 import dev.insight.review.atoms.AtomChatFocus
+import dev.insight.review.atoms.AtomTopicWorkflow
 import dev.insight.review.atoms.ReviewAtom
 import dev.insight.review.atoms.ReviewDialect
 import dev.insight.review.atoms.atomChatPrompt
 import dev.insight.settings.configuredChatBudget
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -50,6 +57,7 @@ internal interface AtomsMode<S : ReviewSource> {
     suspend fun confirmLargeRun(
         requests: Int,
         scopeLabel: String,
+        what: String,
     ): Boolean
 
     fun traceFiles(files: List<S>): List<TraceFile>
@@ -77,6 +85,10 @@ internal class AtomsController<S : ReviewSource>(
     private val runner = AtomsRunner(project, scope) { changed() }
     private val chats = AtomChats(project, scope, ::chatBackend)
     private var restoreJob: Job? = null
+    private var topicJob: Job? = null
+    private var topicLabels: Map<String, String> = emptyMap()
+    private var topicStatus: String? = null
+    private var topicsLoaded = false
 
     init {
         Disposer.register(this, chats)
@@ -86,7 +98,8 @@ internal class AtomsController<S : ReviewSource>(
         AtomsCanvasActions(
             generate = { fresh -> start(fresh) },
             stop = { runner.stop() },
-            chooseGrouping = if (mode.groupingChoice) ::chooseGrouping else ({}),
+            toggleAtomTopics = ::toggleAtomTopics,
+            chooseGrouping = ::chooseGrouping,
             openFile = mode::openFile,
             showDiffCard = mode.showDiffCard,
             showWholeReview = openWholeReview,
@@ -100,22 +113,26 @@ internal class AtomsController<S : ReviewSource>(
     fun content(): AtomsContent? {
         if (!state.isShown(CanvasTabKey.Atoms)) return null
         val files = state.atomsView.filesIn(state.snapshotFiles)
-        val useGrouping = mode.groupingChoice && state.atomsView.grouping == AtomGrouping.GROUPING
+        val grouping = state.atomsView.grouping.takeIf { mode.groupingChoice || it != AtomGrouping.GROUPING } ?: AtomGrouping.TOPICS
+        val useGrouping = grouping == AtomGrouping.GROUPING
         return AtomsContent(
             files,
             state.atoms.shownFor(files),
             if (useGrouping) state.grouping else state.topics,
-            state.atomsView.grouping,
+            grouping,
             groupingChoice = mode.groupingChoice,
             running = runner.running,
             progress = runner.progress,
             message = runner.message,
-            canRun = !state.refreshing && files.isNotEmpty(),
+            canRun = topicJob == null && !state.refreshing && files.isNotEmpty(),
             allFilesCovered = state.atoms.covers(files),
             scope = state.atomsView.scope,
             reviewSummaries = state.summaries,
             topicSummaries = if (useGrouping) state.groupingSummaries else state.topicSummaries,
             fileGeneration = if (state.atomsView.scope == null) mode.fileGeneration() else null,
+            atomTopics = topicLabels,
+            atomTopicsRunning = topicJob != null,
+            atomTopicsStatus = topicStatus,
         )
     }
 
@@ -134,17 +151,21 @@ internal class AtomsController<S : ReviewSource>(
         val files = state.atomsView.filesIn(state.snapshotFiles)
         restoreJob =
             scope.launch {
-                if (cache.restoreInto(state.atoms, files) { !isDisposed() && state.revision == revision }) changed()
+                val restored = cache.restoreInto(state.atoms, files) { !isDisposed() && state.revision == revision }
+                loadTopics()
+                if (restored || topicLabels.isNotEmpty()) changed()
             }
     }
 
     fun onRevisionChanged() {
         chats.stop()
+        topicJob?.cancel()
+        topicStatus = null
         if (mode.stopOnRevisionChange) runner.reset()
         restore()
     }
 
-    val running: Boolean get() = runner.running
+    val running: Boolean get() = runner.running || topicJob != null
 
     /** Starts a run on the page's scope, or on the [wholeReview] whatever scope the page shows. */
     fun start(
@@ -152,7 +173,7 @@ internal class AtomsController<S : ReviewSource>(
         wholeReview: Boolean = false,
     ): Job? {
         val files = if (wholeReview) state.snapshotFiles else state.atomsView.filesIn(state.snapshotFiles)
-        if (isDisposed() || state.refreshing || files.isEmpty()) return null
+        if (isDisposed() || state.refreshing || files.isEmpty() || topicJob != null) return null
         val scopeLabel = mode.confirmScopeLabel(if (wholeReview) null else state.atomsView.scope)
         val revision = state.revision
         val fingerprints = files.associate { it.path to it.fingerprint }
@@ -165,7 +186,7 @@ internal class AtomsController<S : ReviewSource>(
             completion = { tracedFileCompletion(mode.traceFiles(files), resolveCompletion(completionOverride)) },
             decisions = { if (completionOverride == null) configuredDecisions() else null },
             fresh = fresh,
-            confirm = { requests -> mode.confirmLargeRun(requests, scopeLabel) },
+            confirm = { requests -> mode.confirmLargeRun(requests, scopeLabel, InsightBundle.message("atoms.runner.summary.kind")) },
             save = { summaries ->
                 // An earlier run must not replace an already restored summary for newer file evidence.
                 val currentByPath = state.snapshotFiles.associate { it.path to it.fingerprint }
@@ -179,8 +200,91 @@ internal class AtomsController<S : ReviewSource>(
         )
     }
 
+    private suspend fun loadTopics() {
+        if (topicsLoaded) return
+        val labels = state.atomTopicCache?.load().orEmpty()
+        if (topicsLoaded) return
+        topicLabels = labels + topicLabels
+        topicsLoaded = true
+    }
+
+    private fun toggleAtomTopics() {
+        topicJob?.let {
+            it.cancel()
+            return
+        }
+        val content = content() ?: return
+        if (!content.canGenerateAtomTopics) return
+        val atoms = content.summaries ?: return
+        val files = state.atomsView.filesIn(state.snapshotFiles)
+        val scopeLabel = mode.confirmScopeLabel(state.atomsView.scope)
+        val revision = state.revision
+        val fileTopics = state.topics.labels
+        val job =
+            scope.launch(start = CoroutineStart.LAZY) {
+                fun live() = !isDisposed() && !state.refreshing && state.revision == revision
+
+                try {
+                    withBackgroundProgress(project, InsightBundle.message("atoms.topics.title"), cancellable = true) {
+                        withFractionProgress(InsightBundle.message("atoms.topics.title")) { report ->
+                            loadTopics()
+                            if (!live()) return@withFractionProgress
+                            val keys = atoms.units.mapTo(HashSet()) { it.key }
+                            val missing = keys.count { it !in topicLabels }
+                            if (missing == 0) return@withFractionProgress
+                            if (!mode.confirmLargeRun(missing, scopeLabel, InsightBundle.message("atoms.topics.kind"))) {
+                                return@withFractionProgress
+                            }
+                            val complete = tracedFileCompletion(mode.traceFiles(files), resolveCompletion(completionOverride))
+                            val saved = topicLabels
+                            val error =
+                                withContext(Dispatchers.Default) {
+                                    AtomTopicWorkflow(complete).run(
+                                        files,
+                                        atoms,
+                                        saved,
+                                        fileTopics,
+                                        save = { key, label ->
+                                            state.atomTopicCache?.save(key, label, keys.size)
+                                            withContext(Dispatchers.EDT) {
+                                                if (!live()) throw CancellationException()
+                                                topicLabels = topicLabels + (key to label)
+                                            }
+                                        },
+                                        onProgress = { done, total ->
+                                            val status = InsightBundle.message("atoms.topics.progress", done.toString(), total.toString())
+                                            report(status, if (total > 0) done.toDouble() / total else null)
+                                            withContext(Dispatchers.EDT) {
+                                                if (live()) {
+                                                    topicStatus = status
+                                                    changed()
+                                                }
+                                            }
+                                        },
+                                    )
+                                }
+                            if (live()) topicStatus = error?.let { InsightBundle.message("atoms.topics.failed", it.take(300)) }
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    if (live()) topicStatus = InsightBundle.message("atoms.topics.stopped")
+                    throw e
+                } catch (e: Exception) {
+                    logger<AtomsController<*>>().warn("Atom topics failed", e)
+                    if (live()) topicStatus = InsightBundle.message("atoms.topics.failed", e.message.orEmpty().take(300))
+                } finally {
+                    topicJob = null
+                    changed()
+                }
+            }
+        topicStatus = null
+        topicJob = job
+        job.start()
+        changed()
+    }
+
     private fun chooseGrouping(grouping: AtomGrouping) {
-        if (state.atomsView.grouping == grouping) return
+        if (state.atomsView.grouping == grouping || (grouping == AtomGrouping.GROUPING && !mode.groupingChoice)) return
         state.atomsView.grouping = grouping
         changed()
     }
@@ -213,6 +317,7 @@ internal class AtomsController<S : ReviewSource>(
         }
 
     override fun dispose() {
+        topicJob?.cancel()
         restoreJob?.cancel()
         runner.reset()
     }

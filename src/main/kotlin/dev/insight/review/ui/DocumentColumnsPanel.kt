@@ -87,6 +87,13 @@ internal abstract class DocumentColumnsPanel(
         val missingSummary: String = "No summary yet",
         val summaryLabel: String = "Summary",
         val levelLabel: String? = null,
+        /** What the card counts, in place of its file count, such as atoms for a card beside part of its files. */
+        val countText: String? = null,
+        /**
+         * The subclass's own data placing the card beside parts of its files rather than whole files; see [itemSpan].
+         * Such cards don't stretch whole sections for their titles; subclasses can stretch their parts via [stretchAnchoredItems].
+         */
+        val anchor: Any? = null,
     )
 
     /** What a context menu or margin note stands for: a file section or a rail card. */
@@ -379,13 +386,20 @@ internal abstract class DocumentColumnsPanel(
     /** "1 file", "3 files": what a rail card or its summary spans. */
     protected open fun countLabel(count: Int): String = pluralCount(count, "file")
 
-    /** A section heading's link text: a source file's full path, or a diff's file name. */
-    protected open fun headerTitle(file: ReviewSource): String = if (file is PatchSource) file.path.substringAfterLast('/') else file.path
+    private fun itemCount(item: RailItem): String = item.countText ?: countLabel(item.last - item.first + 1)
 
-    /** The facts after a section heading's link. */
+    /**
+     * The document pixels from top to bottom that a card with an [RailItem.anchor] stands beside, as its sections are laid
+     * out now; null spans its files' whole sections.
+     */
+    protected open fun itemSpan(item: RailItem): Pair<Int, Int>? = null
+
+    /** A section heading's link text: the file name, with its folder left to [headerDetails]. */
+    protected open fun headerTitle(file: ReviewSource): String = file.path.substringAfterLast('/')
+
+    /** The dimmed text after a section heading's link: the file's folder and facts. */
     protected open fun headerDetails(file: ReviewSource): String =
-        (listOfNotNull(file.path.substringBeforeLast('/', "").takeIf { file is PatchSource && it.isNotEmpty() }) + file.facts)
-            .joinToString(" · ")
+        (listOfNotNull(file.path.substringBeforeLast('/', "").takeIf { it.isNotEmpty() }) + file.facts).joinToString(" · ")
 
     protected open fun headerIcon(file: ReviewSource): Icon? {
         val name = (file as? DeepTopicSource)?.filePath?.substringAfterLast('/') ?: file.path.substringAfterLast('/')
@@ -576,7 +590,7 @@ internal abstract class DocumentColumnsPanel(
                 },
             )
             add(
-                JLabel("${item.summaryLabel} · ${countLabel(item.last - item.first + 1)}").apply {
+                JLabel("${item.summaryLabel} · ${itemCount(item)}").apply {
                     font = cardFont(JBFont.small())
                     foreground = help
                 },
@@ -791,25 +805,42 @@ internal abstract class DocumentColumnsPanel(
     }
 
     /**
+     * Stretches parts inside [bodies] so anchored rail cards ([RailItem.anchor] != null) fit their titles down to
+     * [OVERVIEW_TITLE_ZOOM], before whole-section heights are measured. [neededHeight] returns the minimum document-pixel
+     * span a card needs, and [interBodyGap] is the document-pixel distance from one body's bottom to the next body's top.
+     */
+    protected open fun stretchAnchoredItems(
+        bodies: List<JComponent>,
+        items: List<RailItem>,
+        neededHeight: (RailItem) -> Int,
+        interBodyGap: Int,
+    ) {}
+
+    private fun overviewTitleHeight(item: RailItem): Int {
+        val zoom = OVERVIEW_TITLE_ZOOM
+        val inset = scaled(6)
+        val metrics = getFontMetrics(cardTitleFont(item, cardScale(zoom)))
+        val lines = wrap(item.title, metrics, cardWidth - titleInsets(item, railScale(zoom)))
+        // The card's border and the rounding to whole screen pixels take a pixel or two each side.
+        val pixels = 2 * inset + lines.size * metrics.height + 4
+        return ceil(pixels / zoom).toInt()
+    }
+
+    /**
      * Extra height per section so that each card's whole title fits down to the farthest zoom: cards are as tall as their
      * sections, so a card over one small file would otherwise be too short to show it when zoomed out. The sections grow
      * with their cards, so each card keeps standing beside exactly its own files.
      */
     private fun titleStretch(bodies: List<JComponent>): List<Int> {
-        val zoom = OVERVIEW_TITLE_ZOOM
+        stretchAnchoredItems(bodies, items, ::overviewTitleHeight, 2 * SECTION_BORDER + sectionGap + headerHeight)
         val heights =
             bodies.map { body ->
                 body.setSize(docWidth - 2, body.preferredSize.height)
                 sectionHeight(body, ((body as? PatchView)?.hiddenLines ?: 0) > 0)
             }
-        val inset = scaled(6)
         val needs =
-            items.map { item ->
-                val metrics = getFontMetrics(cardTitleFont(item, cardScale(zoom)))
-                val lines = wrap(item.title, metrics, cardWidth - titleInsets(item, railScale(zoom)))
-                // The card's border and the rounding to whole screen pixels take a pixel or two each side.
-                val pixels = 2 * inset + lines.size * metrics.height + 4
-                CardNeed(item.first..minOf(item.last, bodies.lastIndex), ceil(pixels / zoom).toInt())
+            items.filter { it.anchor == null }.map { item ->
+                CardNeed(item.first..minOf(item.last, bodies.lastIndex), overviewTitleHeight(item))
             }
         return sectionStretch(heights, sectionGap, needs)
     }
@@ -899,8 +930,8 @@ internal abstract class DocumentColumnsPanel(
 
     /** [item]'s rail card in document pixels. */
     private fun cardBounds(item: RailItem): Rectangle {
-        val top = sections[item.first].bounds.y
-        val bottom = sections[shownLast(item)].bounds.let { it.y + it.height }
+        val (top, bottom) =
+            itemSpan(item) ?: (sections[item.first].bounds.y to sections[shownLast(item)].bounds.let { it.y + it.height })
         return Rectangle(railLeft + (depth - 1 - item.level) * (cardWidth + railGap), top, cardWidth, bottom - top)
     }
 
@@ -1419,6 +1450,7 @@ internal abstract class DocumentColumnsPanel(
     private fun noteSpan(target: EntryTarget): Pair<Int, Int> {
         val range = noteIdentity(target).second
         val section = sections.getOrNull(range.first) ?: return 0 to 0
+        (target as? EntryTarget.OfItem)?.let { itemSpan(it.item) }?.let { return it }
         val top = (target as? EntryTarget.OfPart)?.let { partTop(it.part) }?.let { section.bodyTop + it } ?: section.bounds.y
         return top to (sections.getOrNull(range.last) ?: section).bounds.let { it.y + it.height }
     }
@@ -1606,7 +1638,7 @@ internal abstract class DocumentColumnsPanel(
         val overview = overviewTitles && zoom < OVERVIEW_ZOOM - ZOOM_EPSILON
         if (!overview) {
             lines +=
-                CardLine(listOfNotNull(countLabel(item.last - item.first + 1), item.levelLabel).joinToString(" · "), small, help)
+                CardLine(listOfNotNull(itemCount(item), item.levelLabel).joinToString(" · "), small, help)
         }
         if (!overview) {
             resultBadge(item.key)?.let { (badge, tooltip) ->

@@ -8,18 +8,23 @@ import java.util.IdentityHashMap
 enum class AtomGrouping {
     TOPICS,
     GROUPING,
+
+    /** Topics per atom unit (hunk, declaration, or merged group); rail cards stand beside units rather than whole files. */
+    ATOM_TOPICS,
     ;
 
     val label: String get() =
         when (this) {
             TOPICS -> InsightBundle.message("atoms.grouping.topics")
             GROUPING -> InsightBundle.message("atoms.grouping.grouping")
+            ATOM_TOPICS -> InsightBundle.message("atoms.grouping.atomTopics")
         }
 
     val noun: String get() =
         when (this) {
             TOPICS -> InsightBundle.message("atoms.noun.topic")
             GROUPING -> InsightBundle.message("atoms.noun.group")
+            ATOM_TOPICS -> InsightBundle.message("atoms.noun.atomTopic")
         }
 }
 

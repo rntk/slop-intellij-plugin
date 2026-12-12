@@ -107,9 +107,11 @@ class AtomsPanelTest {
         summaries: AtomSummaries? = summaries(),
         view: AtomsReadingState = AtomsReadingState(),
         sources: List<dev.insight.review.ReviewSource> = files,
+        atomTopics: Map<String, String> = emptyMap(),
+        grouping: AtomGrouping = AtomGrouping.TOPICS,
     ): AtomsPanel =
         AtomsPanel(
-            AtomsContent(sources, summaries, topics),
+            AtomsContent(sources, summaries, topics, grouping, atomTopics = atomTopics),
             view,
             AtomsPanelActions(),
             memory = CameraMemory().apply { camera = DocumentCamera(1.0, 0.0, 0.0) },
@@ -118,6 +120,53 @@ class AtomsPanelTest {
             setSize(2600, 1400)
             paintOnce(this)
         }
+
+    @Test fun `atom topic cards stand beside exactly their atoms' blocks`() {
+        val panel =
+            panel(
+                grouping = AtomGrouping.ATOM_TOPICS,
+                atomTopics =
+                    mapOf(
+                        parse.key to "Core > Syntax > Grammar",
+                        close.key to "Core > Lifecycle",
+                        write.key to "Core > Syntax > Output",
+                    ),
+            )
+        try {
+            // Files keep their file topic order: Writer (Core > Output) before Parser (Core > Parsing).
+            assertEquals(listOf(fileB.path, fileA.path), panel.outline.files.map { it.path })
+            val a = index(panel, fileA.path)
+            val b = index(panel, fileB.path)
+
+            fun edges(
+                section: Int,
+                unit: AtomUnit,
+            ): Pair<Int, Int> {
+                val block = (panel.sectionView(section) as AtomWallBody).blocks.single { it.entry.unit.id == unit.id }
+                val top = panel.sectionBodyTop(section)!!
+                return top + block.top to top + block.bottom
+            }
+
+            fun card(key: String): Pair<Int, Int> = panel.railCardBounds(key)!!.let { it.y to it.y + it.height }
+            val writeKey = "${fileB.path}#${write.id}"
+            val parseKey = "${fileA.path}#${parse.id}"
+            val closeKey = "${fileA.path}#${close.id}"
+            assertEquals(
+                listOf("atom:0:$writeKey", "atom:1:$writeKey", "atom:2:$writeKey", "atom:2:$parseKey", "atom:1:$closeKey"),
+                panel.railKeys,
+            )
+            // One top-level card runs from Writer's hunk to Parser's last hunk; Syntax covers Writer's hunk and Parser's first.
+            assertEquals(edges(b, write).first to edges(a, close).second, card("atom:0:$writeKey"))
+            assertEquals(edges(b, write).first to edges(a, parse).second, card("atom:1:$writeKey"))
+            assertEquals(edges(b, write), card("atom:2:$writeKey"))
+            assertEquals(edges(a, parse), card("atom:2:$parseKey"))
+            assertEquals(edges(a, close), card("atom:1:$closeKey"))
+            // A card beside one hunk is shorter than its file's section.
+            assertTrue(panel.railCardBounds("atom:1:$closeKey")!!.height < panel.sectionBounds(a)!!.height)
+        } finally {
+            panel.dispose()
+        }
+    }
 
     private fun index(
         panel: AtomsPanel,
@@ -500,6 +549,86 @@ class AtomsPanelTest {
         val longCard = card(fileA.path)
         val shortCard = card(fileB.path)
         assertTrue("a long title gets only $longCard px against $shortCard px", longCard > shortCard + 24)
+    }
+
+    @Test
+    fun `atom topic cards stretch their blocks so every title fits at the farthest zoom`() {
+        val panel =
+            panel(
+                grouping = AtomGrouping.ATOM_TOPICS,
+                atomTopics =
+                    mapOf(
+                        parse.key to "Core > Syntax > Grammar",
+                        close.key to "Core > Lifecycle",
+                        write.key to "Core > Syntax > Output",
+                    ),
+            )
+        try {
+            for (key in panel.railKeys) {
+                val cardHeight = panel.railCardBounds(key)!!.height * DeepTopicsZoom.MIN
+                assertTrue("atom topic card $key is only $cardHeight px tall at the farthest zoom", cardHeight >= 24)
+            }
+        } finally {
+            panel.dispose()
+        }
+    }
+
+    @Test
+    fun `a long atom topic title stretches its own block more than a short one`() {
+        val long = "Request parsing and validation of incoming configuration payloads before dispatch"
+        val panel =
+            panel(
+                grouping = AtomGrouping.ATOM_TOPICS,
+                atomTopics =
+                    mapOf(
+                        parse.key to "Core > $long",
+                        close.key to "Core > Short",
+                        write.key to "Other > Output",
+                    ),
+            )
+        try {
+            fun blockHeight(
+                path: String,
+                unit: AtomUnit,
+            ): Double {
+                val block = panel.wall(path)!!.blocks.single { it.entry.unit.id == unit.id }
+                return (block.bottom - block.top) * DeepTopicsZoom.MIN
+            }
+            val longBlock = blockHeight(fileA.path, parse)
+            val shortBlock = blockHeight(fileA.path, close)
+            assertTrue("a long atom topic gets only $longBlock px against $shortBlock px", longBlock > shortBlock + 24)
+
+            val parseCard = panel.railCardBounds("atom:1:${fileA.path}#${parse.id}")!!.height * DeepTopicsZoom.MIN
+            assertTrue("long atom topic card is only $parseCard px tall at the farthest zoom", parseCard >= 24)
+        } finally {
+            panel.dispose()
+        }
+    }
+
+    @Test
+    fun `an atom topic card spanning across files accounts for the cross-file gap and fits at the farthest zoom`() {
+        val longTop = "Cross-file configuration synchronization and verification pipeline"
+        val panel =
+            panel(
+                grouping = AtomGrouping.ATOM_TOPICS,
+                atomTopics =
+                    mapOf(
+                        write.key to "$longTop > Writer",
+                        parse.key to "$longTop > Parser",
+                        close.key to "$longTop > Cleanup",
+                    ),
+            )
+        try {
+            val topKey = panel.railKeys.first { it.startsWith("atom:0:") }
+            val topCard = panel.railCardBounds(topKey)!!.height * DeepTopicsZoom.MIN
+            assertTrue("cross-file atom topic card is only $topCard px tall at the farthest zoom", topCard >= 24)
+            for (key in panel.railKeys) {
+                val cardHeight = panel.railCardBounds(key)!!.height * DeepTopicsZoom.MIN
+                assertTrue("atom topic card $key is only $cardHeight px tall at the farthest zoom", cardHeight >= 24)
+            }
+        } finally {
+            panel.dispose()
+        }
     }
 
     @Test

@@ -25,7 +25,7 @@ internal data class AtomsContent(
     /** The outline the files are grouped by; without labels the files read in path order. */
     val topics: ReviewTopics,
     val grouping: AtomGrouping = AtomGrouping.TOPICS,
-    /** Whether the reader can choose between Topics and Grouping (diff reviews). */
+    /** Whether the reader can also choose Grouping (diff reviews); Topics and Atom Topics are always offered. */
     val groupingChoice: Boolean = false,
     val running: Boolean = false,
     val progress: String? = null,
@@ -40,7 +40,18 @@ internal data class AtomsContent(
     /** Topic or grouping summaries matching [grouping], reused in topic/group preview tabs. */
     val topicSummaries: ReviewSummaries? = null,
     val fileGeneration: AtomsFileGeneration? = null,
+    /** Hierarchical labels keyed by atom unit content. */
+    val atomTopics: Map<String, String> = emptyMap(),
+    val atomTopicsRunning: Boolean = false,
+    val atomTopicsStatus: String? = null,
 ) {
+    /** What the rail can show: Topics, Grouping where offered, and Atom Topics. */
+    val groupings: List<AtomGrouping>
+        get() = AtomGrouping.entries.filter { groupingChoice || it != AtomGrouping.GROUPING }
+
+    val canGenerateAtomTopics: Boolean
+        get() = canRun && !running && summaries?.units.orEmpty().any { it.key !in atomTopics }
+
     val complete: Boolean get() = summaries?.complete == true && allFilesCovered
 
     /** Whether [next] changes the layout or content of the document, as opposed to run status alone. */
@@ -48,6 +59,7 @@ internal data class AtomsContent(
         summaries !== next.summaries ||
             !sameFiles(next.files) ||
             topics.labels != next.topics.labels ||
+            atomTopics != next.atomTopics ||
             grouping != next.grouping ||
             groupingChoice != next.groupingChoice ||
             scope != next.scope ||

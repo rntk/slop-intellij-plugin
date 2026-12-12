@@ -54,6 +54,8 @@ internal data class TopicsCardLabels(
     /** Entries of the card, such as "file" or "site"; summaries and source previews are offered only for files. */
     val entry: String = "file",
     val entries: String = "files",
+    /** Whether the card offers Fill summaries for its topics; on by default for files. */
+    val fillSummaries: Boolean = entry == "file",
 ) {
     val forFiles: Boolean get() = entry == "file"
 }
@@ -381,16 +383,23 @@ internal class TopicsCanvasCard(
                                 addActionListener { topicActions.generateTopics() }
                             },
                         )
-                        if (labels.forFiles) {
+                        if (labels.fillSummaries) {
+                            val summariesRunning = topicActions.topicSummariesRunning()
                             add(
                                 PillButton(
-                                    "Fill summaries",
+                                    if (summariesRunning) "Stop summaries" else "Fill summaries",
+                                    name = "topics-fill-summaries",
                                     tooltip =
-                                        "Fill missing summaries for every ${labels.singular} and sub${labels.singular}, " +
-                                            "including folded ${labels.plural}",
+                                        if (summariesRunning) {
+                                            "Stop writing ${labels.singular} summaries; Fill summaries continues later"
+                                        } else {
+                                            "Fill missing summaries for every ${labels.singular} and sub${labels.singular}, " +
+                                                "including folded ${labels.plural}"
+                                        },
                                 ).apply {
                                     font = smallFont
                                     isEnabled =
+                                        summariesRunning ||
                                         content.canRun &&
                                         !generationRunning &&
                                         outline.nodes.isNotEmpty() &&

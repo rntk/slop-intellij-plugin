@@ -38,10 +38,14 @@ internal fun pluralCount(
     plural: String = singular + "s",
 ): String = if (count == 1) "1 $singular" else "$count $plural"
 
-/** A rail card over the sections [sections] that needs at least [height] document pixels, from its first section's top to its last one's bottom. */
+/**
+ * A rail card over the elements [sections] that needs at least [height] document pixels, from its first element's top
+ * to its last one's bottom, including [trailing] extra pixels past the last element when the card extends beyond it.
+ */
 internal class CardNeed(
     val sections: IntRange,
     val height: Int,
+    val trailing: Int = 0,
 )
 
 /**
@@ -53,12 +57,24 @@ internal fun sectionStretch(
     heights: List<Int>,
     gap: Int,
     needs: List<CardNeed>,
+): List<Int> = spanStretch(heights, List(maxOf(0, heights.size - 1)) { gap }, needs)
+
+/**
+ * Extra pixels for each element in [heights] so that every card in [needs] spans at least its height, where `gaps[i]`
+ * is the distance between element `i` and element `i + 1`. Inner cards are met first, and their growth counts towards
+ * the cards around them; a card's shortfall is shared evenly by the elements it covers.
+ */
+internal fun spanStretch(
+    heights: List<Int>,
+    gaps: List<Int>,
+    needs: List<CardNeed>,
 ): List<Int> {
     val extra = IntArray(heights.size)
     for (need in needs.sortedBy { it.sections.last - it.sections.first }) {
         val range = need.sections.first.coerceAtLeast(0)..need.sections.last.coerceAtMost(heights.lastIndex)
         if (range.isEmpty()) continue
-        val span = range.sumOf { heights[it] + extra[it] } + gap * (range.last - range.first)
+        val between = (range.first until range.last).sumOf { gaps[it] }
+        val span = range.sumOf { heights[it] + extra[it] } + between + need.trailing
         val missing = need.height - span
         if (missing <= 0) continue
         val count = range.last - range.first + 1

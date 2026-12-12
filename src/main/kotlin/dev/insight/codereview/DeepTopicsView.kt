@@ -17,7 +17,10 @@ import dev.insight.agent.projectContextTools
 import dev.insight.context.ContextSummaryActions
 import dev.insight.context.ReviewDestination
 import dev.insight.llm.CompletionFn
+import dev.insight.review.ReviewCacheSession
+import dev.insight.review.ReviewDiskCache
 import dev.insight.review.ReviewSource
+import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummaryTree
 import dev.insight.review.ReviewTopics
 import dev.insight.review.ReviewVocabulary
@@ -37,6 +40,7 @@ import dev.insight.review.ui.TopicsCard
 import dev.insight.review.ui.TopicsCardLabels
 import dev.insight.review.ui.addDeepTopicContextItem
 import dev.insight.settings.ChatSettings
+import dev.insight.settings.configuredContextChars
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -60,6 +64,12 @@ import javax.swing.SwingConstants
 private val LOG = logger<DeepTopicsView>()
 
 private const val RENDER_BATCH_MS = 150L
+
+private const val SUMMARIES_STOPPED = "Stopped. Fill summaries to continue."
+
+/** Empty values for the kinds of saved review results Deep topics does not keep, so saving merges only topic summaries. */
+private val NO_SUMMARIES = ReviewSummaries(ReviewSummaryTree(emptyList()))
+private val NO_TOPICS = ReviewTopics(emptyList())
 
 /**
  * The selected model's completion with its client created now, on IO: a missing or invalid model fails here, once, rather
@@ -97,6 +107,11 @@ internal class DeepTopicsView(
     private val reviewDestinations: () -> Map<ReviewDestination, () -> Unit> = { emptyMap() },
     private val summaryActions: ContextSummaryActions? = null,
     private val index: DeepTopicsIndexCore? = project?.let { DeepTopicsIndex.getInstance(it).core },
+    /** Input characters a topic summary request may use. */
+    private val summaryContextChars: () -> Int = { configuredContextChars() },
+    /** Saved topic summaries by the content of each topic, reused across scopes and sessions; null keeps them in memory. */
+    private val summaryCache: ReviewCacheSession? =
+        project?.let { ReviewCacheSession(ReviewDiskCache.forProject(it), DEEP_TOPIC_SUMMARY_CACHE_MODE) },
 ) : Disposable {
     /** Marker panel so [dev.insight.review.ui.NoteCanvas] fills the viewport and skips outer card borders. */
     class Card : JPanel(BorderLayout())
@@ -117,7 +132,15 @@ internal class DeepTopicsView(
     private var renderQueued = false
 
     /** The request by content: reloaded [CodeFile]s are new objects even when their text is unchanged. */
-    private var lastRequest: Triple<List<Triple<String, String, String>>, IntRange?, String?>? = null
+    private var lastRequest: Pair<Triple<List<Triple<String, String, String>>, IntRange?, String?>, Boolean>? = null
+
+    /** Whether the shown files are the current checkout, whose topics the project's [index] keeps. */
+    private var liveIndex = true
+
+    /** Topics of files that are not the current checkout, such as a revision under review: kept for this view, never saved. */
+    private val isolatedIndex by lazy { DeepTopicsIndexCore({ null }, { _, _ -> }) }
+
+    private val activeIndex: DeepTopicsIndexCore? get() = if (liveIndex) index else isolatedIndex
     private var scopeLabel: String? = null
     private var allUnits: List<DeepTopicSource> = emptyList()
 
@@ -138,6 +161,19 @@ internal class DeepTopicsView(
     private var topics: ReviewTopics? = null
     private val reasons = HashMap<String, String>()
     private var card: TopicsCard? = null
+
+    /** Summaries of the shown topics and subtopics, kept where a topic and everything beneath it is unchanged. */
+    private var topicSummaries: ReviewSummaries? = null
+
+    /** Set once saved summaries are loaded, so the next card restores them into [topicSummaries]. */
+    private var restoreSummaries = false
+    private var summaryJob: Job? = null
+    private var summaryRun = 0
+
+    init {
+        summaryCache?.load(DEEP_TOPIC_SUMMARY_CACHE_CONTEXT)
+    }
+
     private val unsubscribeIndexClear: (() -> Unit)? =
         if (project != null && index === DeepTopicsIndex.getInstance(project).core) {
             DeepTopicsIndex.getInstance(project).addClearListener(::onIndexCleared)
@@ -154,6 +190,8 @@ internal class DeepTopicsView(
             topicActions =
                 TopicCanvasActions(
                     generateTopics = ::classifyOrStop,
+                    fillTopicSummaries = ::summarizeOrStop,
+                    topicSummariesRunning = ::isSummarizing,
                     removeTopics = { onClose?.invoke() ?: clearTopics() },
                 ),
             canvasActions =
@@ -176,6 +214,7 @@ internal class DeepTopicsView(
                     closeText = if (onClose != null) "Remove deep topics" else "Clear deep topics",
                     entry = "symbol",
                     entries = "symbols",
+                    fillSummaries = true,
                 ),
             stickHeadersToBodyViewport = true,
         )
@@ -200,6 +239,8 @@ internal class DeepTopicsView(
         extractJob?.cancel()
         extractJob = null
         stopClassification()
+        stopSummaries()
+        topicSummaries = null
         lastRequest = null
         allUnits = emptyList()
         fileUnits = emptyMap()
@@ -222,6 +263,7 @@ internal class DeepTopicsView(
      * saves continue without a visible Stop control. Showing the files again extracts them again if needed.
      */
     fun stop() {
+        var stopped = false
         if (extractJob?.isActive == true) {
             extractRun++
             extractJob?.cancel()
@@ -231,8 +273,18 @@ internal class DeepTopicsView(
         if (classifyJob?.isActive == true) {
             stopClassification()
             status = "Stopped. Classify again to continue."
+            stopped = true
             card = null
         }
+        if (summaryJob?.isActive == true) {
+            stopSummaries()
+            status = SUMMARIES_STOPPED
+            stopped = true
+            card = null
+        }
+        // The stopped jobs no longer render, and showing the same files again keeps this component: draw the
+        // stopped state now, or the kept card would still offer Stop with classification disabled.
+        if (stopped) render()
     }
 
     private fun isExtracting(): Boolean = extractJob?.isActive == true
@@ -242,11 +294,22 @@ internal class DeepTopicsView(
         scopeLabel: String? = null,
         targetLines: IntRange? = null,
         targetName: String? = null,
+        /** False for sources that are not the current checkout, so classifying them never rewrites the project's index. */
+        liveIndex: Boolean = true,
     ) {
         this.scopeLabel = scopeLabel
-        val request = Triple(files.map { Triple(it.path, it.absolutePath, it.text) }, targetLines, targetName)
+        val request = Triple(files.map { Triple(it.path, it.absolutePath, it.text) }, targetLines, targetName) to liveIndex
         if (request == lastRequest && (extractJob?.isActive == true || topics != null)) return
         lastRequest = request
+        if (liveIndex != this.liveIndex) {
+            // Topics read from one index must not be shown, or saved, as the other's.
+            stopClassification()
+            stopSummaries()
+            this.liveIndex = liveIndex
+            topics = null
+            reasons.clear()
+            topicSummaries = null
+        }
         sourcesByPath = files.associateBy { it.path }
 
         if (files.isEmpty()) {
@@ -254,6 +317,7 @@ internal class DeepTopicsView(
             extractJob?.cancel()
             extractJob = null
             stopClassification()
+            stopSummaries()
             allUnits = emptyList()
             fileUnits = emptyMap()
             outlinedFiles = emptySet()
@@ -275,26 +339,32 @@ internal class DeepTopicsView(
         val startClearEpoch = clearEpoch
         extractJob?.cancel()
         val wasClassifying = classifyJob?.isActive == true
+        val wasSummarizing = summaryJob?.isActive == true
         stopClassification()
+        stopSummaries()
         if (wasClassifying) status = "Stopped because the files changed. Classify again to continue."
+        if (wasSummarizing) status = "Stopped because the files changed. Fill summaries to continue."
 
         if (project == null) {
             val extractions = files.map { deepTopicExtraction(it, outline = null, targetLines, targetName) }
             val units = extractions.flatMap { it.units }
             val declarations = extractions.flatMap { it.fileUnits.entries }.associate { it.key to it.value }
             val extraction = DeepTopicExtraction(units, declarations, emptySet())
-            applyExtractedUnits(extraction, targetLines == null, index?.restore(units).orEmpty())
+            applyExtractedUnits(extraction, targetLines == null, activeIndex?.restore(units).orEmpty())
             return
         }
 
+        val core = activeIndex
+        val live = this.liveIndex
         extractJob =
             scope.value.launch {
                 try {
                     val extraction = extractDeepTopicUnits(project, files, targetLines, targetName)
+                    summaryCache?.preload(DEEP_TOPIC_SUMMARY_CACHE_CONTEXT)
                     clearJob?.join()
                     val (saved, imported) =
                         withContext(Dispatchers.IO) {
-                            index?.restore(extraction.units).orEmpty() to index?.let { importedEntries(it, extraction) }.orEmpty()
+                            core?.restore(extraction.units).orEmpty() to core?.takeIf { live }?.let { importedEntries(it, extraction) }.orEmpty()
                         }
                     withContext(Dispatchers.EDT) {
                         if (currentExtract == extractRun) {
@@ -337,6 +407,8 @@ internal class DeepTopicsView(
     ) {
         // A run started on the previous symbols must not save its answers onto these.
         stopClassification()
+        stopSummaries()
+        restoreSummaries = summaryCache != null
         val units = extraction.units
         allUnits = units
         fileUnits = extraction.fileUnits
@@ -361,13 +433,27 @@ internal class DeepTopicsView(
 
     private fun content(): TopicsCard? {
         val current = topics ?: return null
-        val canRun = classifyJob?.isActive != true && !isExtracting() && clearJob?.isActive != true
+        val canRun = classifyJob?.isActive != true && !isExtracting() && clearJob?.isActive != true && !isSummarizing()
         card?.takeIf { it.canRun == canRun }?.let { return it }
         val tree = reasonTree ?: deepTopicReasonTree(allUnits + importUnits).also { reasonTree = it }
         // Derived after every change of labels, so import blocks follow the code they import as it is classified.
         val derived = deriveImportTopics(importUnits, allUnits, current.labels, importedTopics)
         val (shown, shownReasons) = withDerivedTopics(current, allUnits + importUnits, reasons, derived)
-        return TopicsCard(shown, deepTopicReasons(tree, shownReasons), canRun = canRun).also { card = it }
+        val summaries = shownTopicSummaries(shown)
+        return TopicsCard(shown, deepTopicReasons(tree, shownReasons), canRun = canRun, topicSummaries = summaries).also { card = it }
+    }
+
+    /** The summaries of [shown]'s topics: unchanged topics keep theirs, and saved ones fill the rest once loaded. */
+    private fun shownTopicSummaries(shown: ReviewTopics): ReviewSummaries {
+        val previous = topicSummaries
+        var next = deepTopicSummariesFor(shown, previous)
+        val cache = summaryCache
+        if (cache != null && (next !== previous || restoreSummaries) && cache.isLoaded(DEEP_TOPIC_SUMMARY_CACHE_CONTEXT)) {
+            restoreSummaries = false
+            next = cache.restoreSummaries(ReviewDiskCache.FILLED, next)
+        }
+        topicSummaries = next
+        return next
     }
 
     /** Coalesces the refreshes of a run's answers into one render per [RENDER_BATCH_MS]. */
@@ -466,8 +552,14 @@ internal class DeepTopicsView(
     }
 
     private fun onIndexCleared() {
+        // Topics of a revision are not in the project's index, so clearing it leaves them.
+        if (!liveIndex) return
         clearEpoch++
         stopClassification()
+        stopSummaries()
+        summaryCache?.forget(ReviewDiskCache.FILLED)
+        topicSummaries = null
+        restoreSummaries = false
         topics = topics?.let { ReviewTopics(allUnits) }
         importedTopics = emptyMap()
         reasons.clear()
@@ -480,12 +572,13 @@ internal class DeepTopicsView(
     private fun clearTopics() {
         if (clearJob?.isActive == true) return
         stopClassification()
+        stopSummaries()
         clearEpoch++
         val declarations = fileUnits
         val units = allUnits
         val files = wholeFiles
-        val store = project?.let(DeepTopicsIndex::getInstance)
-        val core = index
+        val store = project?.takeIf { liveIndex }?.let(DeepTopicsIndex::getInstance)
+        val core = activeIndex
         if (core != null) {
             val generation = core.generation
             clearJob =
@@ -519,6 +612,122 @@ internal class DeepTopicsView(
 
     internal fun isRunning(): Boolean = classifyJob?.isActive == true
 
+    private fun stopSummaries() {
+        summaryRun++
+        summaryJob?.cancel()
+        summaryJob = null
+    }
+
+    internal fun isSummarizing(): Boolean = summaryJob?.isActive == true
+
+    /**
+     * Fills the missing summaries of every topic and subtopic, or stops the run. Symbols take their classification reasons
+     * as summaries where they have one; topics are written bottom up from the summaries of their symbols and subtopics.
+     */
+    internal fun summarizeOrStop() {
+        if (isSummarizing()) {
+            stopSummaries()
+            status = SUMMARIES_STOPPED
+            card = null
+            render()
+            return
+        }
+        val content = content() ?: return
+        if (!content.canRun || content.topics.labels.isEmpty()) return
+        val start = deepTopicSummaryStart(content.topicSummaries, content.summaries)
+        topicSummaries = start
+        if (start.complete) {
+            summaryCache?.save(NO_SUMMARIES, NO_TOPICS, start)
+            card = null
+            render()
+            return
+        }
+        val tree = start.tree
+        val evidence = DeepTopicSummaryEvidence(scopeLabel)
+        val current = ++summaryRun
+
+        fun isCurrent() = current == summaryRun
+        status = "Summarizing topics…"
+        card = null
+        summaryJob =
+            scope.value.launch {
+                suspend fun summarize(progress: RawProgressReporter?) {
+                    val complete =
+                        try {
+                            completion()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            LOG.info("Deep topics model is not usable: ${e.message}")
+                            status = modelUnusableStatus(e)
+                            return
+                        }
+                    if (complete == null) {
+                        status = "No model is configured. Set one up in Insight Chat settings."
+                        return
+                    }
+                    val contextChars = withContext(Dispatchers.EDT) { summaryContextChars() }
+                    val result =
+                        withContext(Dispatchers.Default) {
+                            summarizeDeepTopics(
+                                complete,
+                                start,
+                                evidence,
+                                save = { entries ->
+                                    withContext(Dispatchers.EDT) {
+                                        val known = topicSummaries
+                                        // Topics that changed since the run started end it rather than take its answers.
+                                        if (!isCurrent() || known == null || known.tree !== tree) {
+                                            throw CancellationException("The topics changed")
+                                        }
+                                        known.summarize(entries).also {
+                                            topicSummaries = it
+                                            summaryCache?.save(NO_SUMMARIES, NO_TOPICS, it)
+                                            scheduleRender()
+                                        }
+                                    }
+                                },
+                                onProgress = { done, total ->
+                                    withContext(Dispatchers.EDT) {
+                                        progress?.fraction(progressFraction(done, total))
+                                        progress?.text("$done of $total topic summaries")
+                                        if (isCurrent()) status = summarizingProgressStatus(done, total)
+                                    }
+                                },
+                                maxContextChars = contextChars,
+                            )
+                        }
+                    if (isCurrent()) {
+                        status = lastFailureStatus(result.error)
+                            ?: "Some topics could not be summarized. Fill summaries to continue.".takeUnless { result.summaries.complete }
+                    }
+                }
+                try {
+                    if (project == null) {
+                        summarize(null)
+                    } else {
+                        withBackgroundProgress(project, "Summarizing deep topics", cancellable = true) {
+                            reportRawProgress { summarize(it) }
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    if (isCurrent()) status = SUMMARIES_STOPPED
+                    throw e
+                } catch (e: Exception) {
+                    LOG.warn("Deep topic summaries failed", e)
+                    if (isCurrent()) status = topicSummariesFailedStatus(e)
+                } finally {
+                    if (isCurrent()) {
+                        summaryJob = null
+                        card = null
+                        render()
+                        onChanged()
+                    }
+                }
+            }
+        render()
+    }
+
     internal fun classifyOrStop() {
         if (classifyJob?.isActive == true) {
             stopClassification()
@@ -528,14 +737,14 @@ internal class DeepTopicsView(
             return
         }
         // Symbols being replaced must not be classified: their answers could land on the new symbols.
-        if (isExtracting() || clearJob?.isActive == true) return
+        if (isExtracting() || clearJob?.isActive == true || isSummarizing()) return
         val currentTopics = topics ?: return
         val units = allUnits
         if (units.isEmpty()) return
-        val core = index
+        val core = activeIndex
         val generation = core?.generation
         val savedPaths = mutableSetOf<String>()
-        val store = project?.let(DeepTopicsIndex::getInstance)
+        val store = project?.takeIf { liveIndex }?.let(DeepTopicsIndex::getInstance)
         val classified = unitsByPath
         val declarations = fileUnits
         val parsedFiles = outlinedFiles
@@ -593,7 +802,7 @@ internal class DeepTopicsView(
                                             savedPaths +=
                                                 core.mutate(generation) {
                                                     context.ensureActive()
-                                                    val sourceExists = project == null || !Files.notExists(Path.of(unit.absolutePath))
+                                                    val sourceExists = store == null || !Files.notExists(Path.of(unit.absolutePath))
                                                     if (sourceExists &&
                                                         core.put(
                                                             unit,
@@ -667,6 +876,7 @@ internal class DeepTopicsView(
         extractJob?.cancel()
         extractJob = null
         stopClassification()
+        stopSummaries()
         if (scope.isInitialized()) scope.value.cancel()
         cameraKeys.dispose()
         topicsCard.dispose()

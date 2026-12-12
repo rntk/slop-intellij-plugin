@@ -40,6 +40,7 @@ internal class AtomWallBody(
     /** Width kept free of text at the right edge for chat buttons; 0 without chats. */
     chatGutter: Int = 0,
     val summaryPane: AtomSummaryPane? = null,
+    private val topics: Map<String, String> = emptyMap(),
 ) : JComponent() {
     /** One summary sentence in a block, laid out on its own line from [top] to [bottom] in this body's pixels. */
     class Item(
@@ -65,6 +66,10 @@ internal class AtomWallBody(
         var bottom: Int = 0
             internal set
         var textTop: Int = 0
+            internal set
+        var naturalHeight: Int = 0
+            internal set
+        var extraHeight: Int = 0
             internal set
     }
 
@@ -256,8 +261,10 @@ internal class AtomWallBody(
                         (itemY - itemGap * maxItem).roundToInt() + bottomPad
                     }
                 val natural = naturalBottom - block.top
-                block.bottom = block.top + (natural * q).roundToInt()
-                y += (natural + gap) * q
+                block.naturalHeight = natural
+                val full = natural + block.extraHeight
+                block.bottom = block.top + (full * q).roundToInt()
+                y += (full + gap) * q
                 maxBlock = maxOf(maxBlock, q)
             }
             bodyHeight = (y - gap * maxBlock).roundToInt() + pad
@@ -429,7 +436,7 @@ internal class AtomWallBody(
         val metrics = g2.getFontMetrics(titleFont)
         g2.font = titleFont
         g2.color = UIUtil.getContextHelpForeground()
-        val title = unitTitle(block.entry.unit)
+        val title = listOfNotNull(topics[block.entry.unit.key], unitTitle(block.entry.unit)).joinToString(" · ")
         val titleBaseline = block.top + (titleRowHeight - titleHeight) / 2 + metrics.ascent
         withAlpha(g2, if (dim) DIM_ALPHA else 1.0) { it.drawString(clipText(title, metrics, itemTextWidth), textLeft, titleBaseline) }
         if (block.items.isNotEmpty()) {

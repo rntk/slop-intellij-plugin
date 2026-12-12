@@ -105,10 +105,10 @@ internal fun canOpenScopedCodeView(f: ContextFacts) =
     }
 
 internal fun canOpenDeepTopics(f: ContextFacts) =
-    if (f.kind == ContextScopeKind.SYMBOL) {
-        f.onDisk && f.context.lines != null
-    } else {
-        canOpenScopedCodeView(f)
+    when (f.kind) {
+        ContextScopeKind.SYMBOL -> f.onDisk && f.context.lines != null
+        ContextScopeKind.FILE_DIFF -> f.onDisk
+        else -> canOpenScopedCodeView(f)
     }
 
 /** The most lines of a range the IDE diff is asked to highlight. */

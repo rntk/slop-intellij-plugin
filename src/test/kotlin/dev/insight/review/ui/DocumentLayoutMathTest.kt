@@ -52,4 +52,22 @@ class DocumentLayoutMathTest {
     @Test fun `sectionStretch ignores cards past the built sections`() {
         assertEquals(listOf(0), sectionStretch(listOf(10), 0, listOf(CardNeed(3..4, 100))))
     }
+
+    @Test fun `spanStretch accounts for variable gaps and trailing distance`() {
+        val extra =
+            spanStretch(
+                heights = listOf(10, 10, 10),
+                gaps = listOf(5, 20),
+                needs =
+                    listOf(
+                        CardNeed(0..1, 55),
+                        CardNeed(0..2, 100),
+                        CardNeed(2..2, 30, trailing = 12),
+                    ),
+            )
+        // First card (0..1) needs 55, natural 25 -> missing 30 -> +15 each -> 25, 25.
+        // Third card (2..2) needs 30 with trailing 12, natural 10 -> missing 8 -> +8 -> 18.
+        // Outer card (0..2) now spans (25+25+18) + (5+20) = 93 -> missing 7 -> +2, +2, +3.
+        assertEquals(listOf(17, 17, 11), extra)
+    }
 }

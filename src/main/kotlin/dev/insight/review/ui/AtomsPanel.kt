@@ -5,6 +5,7 @@ import com.intellij.ui.awt.RelativePoint
 import com.intellij.util.concurrency.AppExecutorUtil
 import com.intellij.util.ui.JBUI
 import dev.insight.InsightBundle
+import dev.insight.review.AtomGrouping
 import dev.insight.review.PatchSource
 import dev.insight.review.ReportLink
 import dev.insight.review.ReviewSource
@@ -13,6 +14,7 @@ import dev.insight.review.ReviewedFiles
 import dev.insight.review.TopicOutline
 import dev.insight.review.atoms.AtomChatFocus
 import dev.insight.review.atoms.AtomDocument
+import dev.insight.review.atoms.AtomEntry
 import dev.insight.review.atoms.AtomRef
 import dev.insight.review.atoms.AtomUnit
 import dev.insight.review.followingTop
@@ -67,6 +69,8 @@ internal class AtomsPanel(
 ) : DocumentColumnsPanel(vocabulary, project, memory),
     Accessible {
     val document: AtomDocument? = card.summaries?.let(::AtomDocument)
+    /** Whether the rail shows atom topics beside each unit's block rather than file topics beside whole files. */
+    private val atomTopicRail = card.grouping == AtomGrouping.ATOM_TOPICS
     private val fileMarks = card.files.associate { it.path to view.viewed.forFile(it, reviewed) }
     private val rail =
         atomsRailPlan(
@@ -77,9 +81,18 @@ internal class AtomsPanel(
             } else {
                 emptyMap()
             },
+            atomEntries = ::wallEntries,
         )
     val outline: TopicOutline get() = rail.outline
     private val fileSummaries: Map<String, String> get() = rail.fileSummaries
+
+    /** The units [path]'s wall builds blocks for, in order: viewed ones are left out while only unviewed ones show. */
+    private fun wallEntries(path: String): List<AtomEntry> {
+        val entries = document?.file(path)?.entries.orEmpty()
+        val marks = fileMarks[path]
+        if (!view.showOnlyUnviewed || marks == null) return entries
+        return entries.filterNot { marks.viewed(it, null) == true }
+    }
 
     private class SectionOverlay(
         val file: ReviewSource,
@@ -314,7 +327,7 @@ internal class AtomsPanel(
     override fun isOptimizedDrawingEnabled() = false
 
     override fun headerTabs(file: ReviewSource): List<HeaderTab> {
-        if (fileSummaries[file.path] == null) return emptyList()
+        if (atomTopicRail || fileSummaries[file.path] == null) return emptyList()
         val active = view.fileTab(file.path)
         return listOf(
             HeaderTab(
@@ -377,14 +390,23 @@ internal class AtomsPanel(
 
     private fun fileChatFocus(path: String) = AtomChatFocus.File(path, document?.file(path)?.entries.orEmpty(), fileSummaries[path])
 
+    /** The files [item] spans, in document order. */
+    private fun itemFiles(item: RailItem): List<ReviewSource> =
+        outline.files.subList(item.first, (item.last + 1).coerceAtMost(outline.files.size))
+
+    /** The units [item] stands beside per file: an atom topic card's own units, else its files' every unit. */
+    private fun itemEntries(item: RailItem): Map<String, List<AtomEntry>> =
+        (item.anchor as? AtomTopicSpan)?.entriesByPath
+            ?: itemFiles(item).associate { it.path to document?.file(it.path)?.entries.orEmpty() }
+
     private fun topicChatFocus(item: RailItem): AtomChatFocus.Topic {
-        val files = outline.files.subList(item.first, (item.last + 1).coerceAtMost(outline.files.size)).map { it.path }
+        val entries = itemEntries(item)
         return AtomChatFocus.Topic(
             id = item.name,
             title = item.title,
             outline = item.tooltip.orEmpty(),
-            files = files,
-            entries = files.associateWith { document?.file(it)?.entries.orEmpty() },
+            files = entries.keys.toList(),
+            entries = entries,
             summary = item.summary,
             noun = card.grouping.noun.replaceFirstChar(Char::titlecase),
         )
@@ -395,6 +417,93 @@ internal class AtomsPanel(
         val files = outline.files.map { it.path }
         return AtomChatFocus.Review(card.scope?.label, files, files.associateWith { document?.file(it)?.entries.orEmpty() })
     }
+
+    /** An atom topic card spans its first unit's block to its last one's, cut short where their sections fold away. */
+    override fun itemSpan(item: RailItem): Pair<Int, Int>? {
+        val span = item.anchor as? AtomTopicSpan ?: return null
+        val top = blockEdge(span.first, top = true) ?: return null
+        val bottom = blockEdge(span.last, top = false) ?: lastSectionBottom() ?: return null
+        return top to maxOf(top, bottom)
+    }
+
+    override fun stretchAnchoredItems(
+        bodies: List<JComponent>,
+        items: List<RailItem>,
+        neededHeight: (RailItem) -> Int,
+        interBodyGap: Int,
+    ) {
+        if (items.none { it.anchor is AtomTopicSpan }) return
+        class BlockSlot(
+            val section: Int,
+            val wall: AtomWallBody,
+            val block: AtomWallBody.Block,
+        )
+        val flat = mutableListOf<BlockSlot>()
+        val indexOf = HashMap<Pair<Int, String>, Int>()
+        bodies.forEachIndexed { section, body ->
+            val wall = body as? AtomWallBody ?: return@forEachIndexed
+            for (block in wall.blocks) {
+                indexOf[section to block.entry.unit.id] = flat.size
+                flat += BlockSlot(section, wall, block)
+            }
+        }
+        if (flat.isEmpty()) return
+        val pad = JBUI.scale(AtomWallBody.PAD)
+        val blockGap = JBUI.scale(AtomWallBody.GAP)
+        val heights = flat.map { it.block.naturalHeight }
+        val gaps =
+            (0 until flat.lastIndex).map { i ->
+                val a = flat[i]
+                val b = flat[i + 1]
+                if (a.section == b.section) {
+                    blockGap
+                } else {
+                    pad + interBodyGap + ((a.section + 1) until b.section).sumOf { bodies[it].preferredSize.height + interBodyGap } + pad
+                }
+            }
+        val needs =
+            items.mapNotNull { item ->
+                val span = item.anchor as? AtomTopicSpan ?: return@mapNotNull null
+                val firstIdx = indexOf[span.first.section to span.first.entry.unit.id] ?: return@mapNotNull null
+                if (span.last.section < bodies.size) {
+                    val lastIdx = indexOf[span.last.section to span.last.entry.unit.id] ?: return@mapNotNull null
+                    CardNeed(firstIdx..lastIdx, neededHeight(item))
+                } else {
+                    val lastBuilt = span.slots.lastOrNull { it.section < bodies.size } ?: return@mapNotNull null
+                    val lastIdx = indexOf[lastBuilt.section to lastBuilt.entry.unit.id] ?: return@mapNotNull null
+                    val trailing =
+                        pad + SECTION_BORDER +
+                            ((lastBuilt.section + 1) until bodies.size).sumOf { bodies[it].preferredSize.height + interBodyGap }
+                    CardNeed(firstIdx..lastIdx, neededHeight(item), trailing)
+                }
+            }
+        if (needs.isEmpty()) return
+        val extra = spanStretch(heights, gaps, needs)
+        val dirty = linkedSetOf<AtomWallBody>()
+        for (i in extra.indices) {
+            if (extra[i] > 0) {
+                flat[i].block.extraHeight = extra[i]
+                dirty += flat[i].wall
+            }
+        }
+        dirty.forEach { it.relayout() }
+    }
+
+    /** The top or bottom of [slot]'s block in document pixels, kept inside its section; null when its section isn't built. */
+    private fun blockEdge(
+        slot: AtomRailSlot,
+        top: Boolean,
+    ): Int? {
+        if (slot.section >= sectionCount) return null
+        val bounds = sectionBounds(slot.section) ?: return null
+        val bodyTop = sectionBodyTop(slot.section) ?: return null
+        val body = overlays.getOrNull(slot.section)?.body ?: sectionView(slot.section) as? AtomWallBody ?: return null
+        val block = body.blocks.firstOrNull { it.entry.unit.id == slot.entry.unit.id } ?: return null
+        val y = bodyTop + if (top) block.top else block.bottom
+        return y.coerceIn(bounds.y, bounds.y + bounds.height)
+    }
+
+    private fun lastSectionBottom(): Int? = sectionBounds(sectionCount - 1)?.let { it.y + it.height }
 
     private fun openPartChat(
         file: ReviewSource,
@@ -570,7 +679,7 @@ internal class AtomsPanel(
                     else -> "atoms.document.pending.change"
                 },
             )
-        val fileSummary = fileSummaries[file.path]?.takeIf { view.fileTab(file.path) == AtomFileTab.SUMMARY }
+        val fileSummary = fileSummaries[file.path]?.takeIf { !atomTopicRail && view.fileTab(file.path) == AtomFileTab.SUMMARY }
         val bodyWidth = docMinWidth - 2 * SECTION_BORDER
         val summaryPane = fileSummary?.let { summaryPane(it.trim(), bodyWidth, file.path, listOf(file.path)) }
         return AtomWallBody(
@@ -583,6 +692,7 @@ internal class AtomsPanel(
             fileSummary,
             chatGutter = if (chatPort != null) AtomWallChatButtons.gutterWidth() else 0,
             summaryPane = summaryPane,
+            topics = if (atomTopicRail) emptyMap() else card.atomTopics,
         ).also { wall ->
             wall.transitions = transitions
             wall.relayout()
@@ -812,16 +922,24 @@ internal class AtomsPanel(
 
     /**
      * Once rows settle: a pinned row that left hands its preview to the next row still shown, and a page whose files left
-     * is rebuilt so its rail matches. Rebuilding last, since it replaces this panel.
+     * is rebuilt so its rail matches; so is an atom-topic rail whose blocks left, since its spans count and join blocks.
+     * Rebuilding last, since it replaces this panel.
      */
     private fun settle() {
         handOverPin()
         val filesLeft = overlays.any { transitions.gone(AtomWallBody.fileKey(it.file.path)) }
-        if (rebuildWhenSettled || filesLeft) {
+        if (rebuildWhenSettled || filesLeft || (atomTopicRail && blocksLeft())) {
             rebuildWhenSettled = false
             actions.refresh()
         }
     }
+
+    /** Whether any block folded away on this page; blocks hidden when it was built have no transition and do not count. */
+    private fun blocksLeft(): Boolean =
+        overlays.any { overlay ->
+            val path = overlay.file.path
+            document?.file(path)?.entries.orEmpty().any { transitions.gone(AtomWallBody.blockKey(path, it.unit.id)) }
+        }
 
     private fun handOverPin() {
         val ref = pinnedPartKey?.let(::findPart)?.data as? AtomRef ?: return
@@ -1044,10 +1162,10 @@ internal class AtomsPanel(
         item: RailItem,
         width: Int,
     ): JComponent {
-        val files = outline.files.subList(item.first, (item.last + 1).coerceAtMost(outline.files.size))
+        val files = itemFiles(item)
         return sources.files(
             item.title,
-            "${item.tooltip} · ${countLabel(files.size)}",
+            listOfNotNull(item.tooltip, item.countText, countLabel(files.size)).joinToString(" · "),
             files,
             width,
             noteBuildScale,
@@ -1094,7 +1212,7 @@ internal class AtomsPanel(
         val openOnWall = actions.contextHost.openOnWall
         when (target) {
             is EntryTarget.OfItem -> {
-                val files = outline.files.subList(target.item.first, (target.item.last + 1).coerceAtMost(outline.files.size))
+                val files = itemFiles(target.item)
                 if (files.isEmpty() || (project == null && openOnWall == null)) return
                 val label = target.item.tooltip?.takeIf { it.isNotBlank() } ?: target.item.title
                 installAtomsEntryMenu(component) {

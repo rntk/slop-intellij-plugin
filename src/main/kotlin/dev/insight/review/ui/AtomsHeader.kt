@@ -30,6 +30,15 @@ internal class AtomsHeader(
     private val status: JLabel
     private val button: PillButton
     private val chatToggle: PillButton?
+    private val generateAtomTopics =
+        PillButton(
+            InsightBundle.message("atoms.topics.generate"),
+            "atoms-generate-unit-topics",
+            InsightBundle.message("atoms.topics.generate.tooltip"),
+        ).apply {
+            font = JBFont.small()
+            addActionListener { actions.toggleAtomTopics() }
+        }
     private var fileGeneration = content.fileGeneration
     private val generateTopics =
         fileGenerationButton("atoms-generate-topics", "atoms.header.generate.topics") { fileGeneration?.topics }
@@ -63,23 +72,20 @@ internal class AtomsHeader(
                 isEnabled = content.running || content.canRun
                 addActionListener { onRun() }
             }
+        val groupings = content.groupings
         val choices =
-            if (content.groupingChoice) {
-                listOf(
-                    PillComboBox(
-                        AtomGrouping.entries.map { it.label },
-                        name = "atoms-grouping",
-                        prefix = InsightBundle.message("atoms.header.by"),
-                        tooltip = InsightBundle.message("atoms.header.grouping.tooltip"),
-                    ).apply {
-                        font = smallFont
-                        selectedIndex = content.grouping.ordinal
-                        addActionListener { actions.chooseGrouping(AtomGrouping.entries[selectedIndex]) }
-                    },
-                )
-            } else {
-                emptyList()
-            }
+            listOf(
+                PillComboBox(
+                    groupings.map { it.label },
+                    name = "atoms-grouping",
+                    prefix = InsightBundle.message("atoms.header.by"),
+                    tooltip = InsightBundle.message("atoms.header.grouping.tooltip"),
+                ).apply {
+                    font = smallFont
+                    selectedIndex = groupings.indexOf(content.grouping).coerceAtLeast(0)
+                    addActionListener { groupings.getOrNull(selectedIndex)?.let(actions.chooseGrouping) }
+                },
+            )
         val whole =
             content.scope?.label?.let {
                 PillButton(
@@ -136,7 +142,7 @@ internal class AtomsHeader(
                         listOf(document.controls()),
                         choices + listOfNotNull(whole, filter),
                         listOfNotNull(chatToggle),
-                        listOf(generateTopics, generateSummaries, button, close),
+                        listOf(generateTopics, generateSummaries, generateAtomTopics, button, close),
                     ),
                     BorderLayout.WEST,
                 )
@@ -144,9 +150,9 @@ internal class AtomsHeader(
                     JPanel(VerticalLayout(zoomScaled(2, 1.0))).apply {
                         isOpaque = false
                         add(status)
-                        if (content.topics.labels.isEmpty()) {
+                        groupingHint(content)?.let { hint ->
                             add(
-                                JLabel(groupingHint(content)).apply {
+                                JLabel(hint).apply {
                                     name = "atoms-grouping-hint"
                                     font = smallFont.deriveFont(java.awt.Font.ITALIC)
                                     foreground = UIUtil.getContextHelpForeground()
@@ -157,6 +163,7 @@ internal class AtomsHeader(
                     BorderLayout.CENTER,
                 )
             }
+        updateStatus(content)
     }
 
     fun updateStatus(content: AtomsContent) {
@@ -165,6 +172,11 @@ internal class AtomsHeader(
         generateTopics.isEnabled = fileGeneration?.topics?.enabled == true
         generateSummaries.isVisible = fileGeneration?.summaries != null
         generateSummaries.isEnabled = fileGeneration?.summaries?.enabled == true
+        generateAtomTopics.isVisible = content.atomTopicsRunning || content.summaries?.units?.isNotEmpty() == true
+        generateAtomTopics.isEnabled = content.atomTopicsRunning || content.canGenerateAtomTopics
+        val topicAction = if (content.atomTopicsRunning) "atoms.topics.stop" else "atoms.topics.generate"
+        generateAtomTopics.text = InsightBundle.message(topicAction)
+        generateAtomTopics.toolTipText = InsightBundle.message("$topicAction.tooltip")
         status.text = statusText(content)
         button.apply {
             text = buttonText(content)
@@ -212,6 +224,7 @@ internal class AtomsHeader(
                 counts,
                 content.progress,
                 content.message,
+                content.atomTopicsStatus,
             ).joinToString(" · ")
         }
 
@@ -231,11 +244,17 @@ internal class AtomsHeader(
                 else -> InsightBundle.message("atoms.header.generate.tooltip")
             }
 
-        private fun groupingHint(content: AtomsContent): String =
-            if (content.groupingChoice) {
-                InsightBundle.message("atoms.header.grouping.hint", content.grouping.label.lowercase(), content.grouping.label)
-            } else {
-                InsightBundle.message("atoms.header.topics.hint")
+        /** Why the rail is empty and how to fill it; null once the chosen outline has labels. */
+        private fun groupingHint(content: AtomsContent): String? =
+            when {
+                content.grouping == AtomGrouping.ATOM_TOPICS ->
+                    InsightBundle
+                        .message("atoms.topics.hint")
+                        .takeIf { content.summaries?.units.orEmpty().none { it.key in content.atomTopics } }
+                content.topics.labels.isNotEmpty() -> null
+                content.groupingChoice ->
+                    InsightBundle.message("atoms.header.grouping.hint", content.grouping.label.lowercase(), content.grouping.label)
+                else -> InsightBundle.message("atoms.header.topics.hint")
             }
     }
 }

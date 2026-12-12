@@ -694,7 +694,8 @@ internal class CodeReviewWorkspace(
             override suspend fun confirmLargeRun(
                 requests: Int,
                 scopeLabel: String,
-            ): Boolean = confirm(requests, "atom summaries")
+                what: String,
+            ): Boolean = confirm(requests, what)
 
             override fun traceFiles(files: List<CodeFile>): List<TraceFile> = files.map { TraceFile(it.path, source = it.text) }
 

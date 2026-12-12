@@ -70,6 +70,8 @@ internal data class SummaryCanvasActions(
 internal data class TopicCanvasActions(
     val generateTopics: () -> Unit = {},
     val fillTopicSummaries: () -> Unit = {},
+    /** Whether a topic summary run of the card is going, so Fill summaries offers to stop it. */
+    val topicSummariesRunning: () -> Boolean = { false },
     val removeTopics: () -> Unit = {},
     /** Captures the save callback at the start of a topic fill or resummarization; null hides those actions. */
     val beginTopicSummarySave: (() -> ScopedSummarySave)? = null,

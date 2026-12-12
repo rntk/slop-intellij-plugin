@@ -1,8 +1,13 @@
 package dev.insight.diff
 
+import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.ui.awt.RelativePoint
+import dev.insight.agent.findSourceFile
+import dev.insight.codereview.CodeFile
+import dev.insight.codereview.DeepTopicsView
+import dev.insight.codereview.configuredCompletion
 import dev.insight.context.CodeContext
 import dev.insight.context.ContextData
 import dev.insight.context.ContextOrigin
@@ -14,6 +19,7 @@ import dev.insight.diff.walk.WalkHunk
 import dev.insight.diff.walk.ui.WalkthroughActions
 import dev.insight.diff.walk.ui.WalkthroughContent
 import dev.insight.diff.walk.ui.WalkthroughPage
+import dev.insight.llm.CompletionFn
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.FileSummaries
 import dev.insight.review.ReviewNoteKey
@@ -25,6 +31,7 @@ import dev.insight.review.WordScope
 import dev.insight.review.ui.CanvasExtension
 import dev.insight.review.ui.ChangeSummariesViewState
 import dev.insight.review.ui.ChangeSummaryActions
+import dev.insight.review.ui.ReviewTileStat
 import dev.insight.review.ui.SnapshotCanvasCards
 import dev.insight.review.ui.SummariesCard
 import dev.insight.review.ui.SummaryDiffView
@@ -45,6 +52,13 @@ internal data class MetricCardActions(
     val openTrendCommit: ((MetricTrendPoint) -> Unit)? = null,
 )
 
+/** Deep Topics lifecycle and completion callbacks supplied by the diff review hosting the canvas. */
+internal data class DiffDeepTopicsActions(
+    val remove: () -> Unit = {},
+    val onChanged: () -> Unit = {},
+    val completion: (suspend () -> CompletionFn?)? = null,
+)
+
 /** Content of the diff review's own canvas pages, alongside the shared canvas state. */
 internal data class DiffCanvasContent(
     val diffs: List<ReviewFile> = emptyList(),
@@ -56,6 +70,18 @@ internal data class DiffCanvasContent(
     val moves: CodeMoves? = null,
     val wall: DiffsWallContent? = null,
     val walkthrough: WalkthroughContent? = null,
+    val deepTopics: DiffDeepTopicsEvidence? = null,
+)
+
+/**
+ * The sources Deep topics classifies for one diff snapshot, converted once per snapshot. [workingTree] is false when any
+ * source is a revision rather than the current checkout: its topics then stay out of the project's live index.
+ */
+internal class DiffDeepTopicsEvidence(
+    val files: List<CodeFile>,
+    /** The reviewed file of each [files] entry by relative path, to navigate the reviewed side rather than the checkout. */
+    val sources: Map<String, ReviewFile>,
+    val workingTree: Boolean,
 )
 
 /** Optional context-aware wall link dependencies passed to [DiffCanvasCards]. */
@@ -70,23 +96,24 @@ internal data class DiffWallLinks(
  * native viewers, and the summaries Diff mode. Set [content] before the canvas rebuilds.
  */
 internal class DiffCanvasCards(
-    open: (String) -> Unit,
+    private val open: (String) -> Unit,
     private val project: Project? = null,
     openDirectoryDiff: ((List<ReviewFile>) -> Unit)? = null,
     openMovesOnWall: (List<ReviewFile>) -> Unit = {},
     metricActions: MetricCardActions = MetricCardActions(),
     /** Opens a wall block's native diff, at the double-clicked line when there is one. */
-    openWallDiff: (ReviewFile, WallLine?) -> Unit = { _, _ -> },
+    private val openWallDiff: (ReviewFile, WallLine?) -> Unit = { _, _ -> },
     /** Shows every file of the change on the wall. */
     showAllChanges: () -> Unit = {},
     /** The chats wall blocks unfold; null leaves blocks without a Chat tab. */
     wallChats: WallChats? = null,
     /** Opens a wall block's file on a canvas session. */
-    openWallOnCanvas: ((path: String, line: Int?) -> Unit)? = null,
+    private val openWallOnCanvas: ((path: String, line: Int?) -> Unit)? = null,
     openOnWall: ((List<ReviewFile>, String) -> Unit)? = null,
-    reviewDestinations: (() -> Map<dev.insight.context.ReviewDestination, () -> Unit>)? = null,
+    private val reviewDestinations: (() -> Map<dev.insight.context.ReviewDestination, () -> Unit>)? = null,
     private val diffSession: (() -> ReviewDiffSession)? = null,
-    contextSummaryActions: ContextSummaryActions? = null,
+    private val contextSummaryActions: ContextSummaryActions? = null,
+    private val deepTopicsActions: DiffDeepTopicsActions = DiffDeepTopicsActions(),
 ) : CanvasExtension {
     private var wallLinks: DiffWallLinks? = null
 
@@ -105,6 +132,7 @@ internal class DiffCanvasCards(
         diffSession: (() -> ReviewDiffSession)?,
         contextSummaryActions: ContextSummaryActions?,
         wallLinks: DiffWallLinks,
+        deepTopicsActions: DiffDeepTopicsActions = DiffDeepTopicsActions(),
     ) : this(
         open,
         project,
@@ -119,6 +147,7 @@ internal class DiffCanvasCards(
         reviewDestinations,
         diffSession,
         contextSummaryActions,
+        deepTopicsActions,
     ) {
         this.wallLinks = wallLinks
     }
@@ -185,6 +214,36 @@ internal class DiffCanvasCards(
         }
     internal val walkthroughPage by walkView
 
+    private val deepTopicsView =
+        lazy {
+            DeepTopicsView(
+                project = project,
+                openAt = { path, absolutePath, line ->
+                    val source = content.deepTopics?.sources?.get(path)
+                    val opened =
+                        project?.let { proj ->
+                            if (source != null && !source.isCurrentCheckout()) {
+                                openReviewedSide(proj, source, line)
+                                true
+                            } else {
+                                findSourceFile(proj, path, absolutePath)?.let { virtualFile ->
+                                    OpenFileDescriptor(proj, virtualFile, (line - 1).coerceAtLeast(0), 0).navigate(true)
+                                    true
+                                }
+                            }
+                        } ?: false
+                    if (!opened) open(path)
+                },
+                completion = { deepTopicsActions.completion?.invoke() ?: configuredCompletion() },
+                onClose = { deepTopicsActions.remove() },
+                onChanged = { deepTopicsActions.onChanged() },
+                openOnCanvas = openWallOnCanvas?.let { openCanvas -> { node -> openCanvas(node.path, node.lines?.first) } },
+                openOnWall = null,
+                reviewDestinations = reviewDestinations ?: { emptyMap() },
+                summaryActions = contextSummaryActions,
+            ).also { Disposer.register(this, it) }
+        }
+
     /** What the Walkthrough canvas shows, for its own chat; null before the page is first shown. */
     internal fun walkthroughCanvasView(): WalkCanvasView? = if (walkView.isInitialized()) walkthroughPage.canvasView() else null
 
@@ -223,6 +282,7 @@ internal class DiffCanvasCards(
     }
 
     override fun update() {
+        if (content.deepTopics == null && deepTopicsView.isInitialized()) deepTopicsView.value.stop()
         metricsCards.update(
             content.wordFiles,
             content.semantic,
@@ -238,6 +298,7 @@ internal class DiffCanvasCards(
 
     override fun leadingCards(): Map<CanvasTabKey, JPanel> =
         listOfNotNull(
+            content.deepTopics?.let { CanvasTabKey.DeepTopics to deepTopicsCard(it) },
             content.wall?.let { CanvasTabKey.Wall to wallCard(it) },
             content.walkthrough?.let { CanvasTabKey.Walkthrough to walkthroughCard(it) },
             content.words?.let { CanvasTabKey.Words to metricsCards.wordsCard(it) },
@@ -253,6 +314,7 @@ internal class DiffCanvasCards(
         snapshots: SnapshotCanvasCards,
     ): JPanel? =
         when (key) {
+            CanvasTabKey.DeepTopics -> content.deepTopics?.let(::deepTopicsCard)
             CanvasTabKey.Words -> content.words?.let(metricsCards::wordsCard)
             CanvasTabKey.Semantic -> content.semantic?.let(metricsCards::semanticCard)
             CanvasTabKey.Moves -> content.moves?.let(metricsCards::movesCard)
@@ -264,6 +326,7 @@ internal class DiffCanvasCards(
 
     override fun title(key: CanvasTabKey): String? =
         when (key) {
+            CanvasTabKey.DeepTopics -> "Deep topics"
             CanvasTabKey.Words -> "Words"
             CanvasTabKey.Semantic -> "Semantic changes"
             CanvasTabKey.Moves -> "Moved code"
@@ -272,6 +335,29 @@ internal class DiffCanvasCards(
             is ReviewNoteKey -> content.diffs.firstOrNull { it.diffKey == key }?.let { "Diff · ${it.path.substringAfterLast('/')}" }
             else -> null
         }
+
+    internal fun deepTopicsStats(): List<ReviewTileStat> = if (deepTopicsView.isInitialized()) deepTopicsView.value.stats() else emptyList()
+
+    private fun deepTopicsCard(evidence: DiffDeepTopicsEvidence): JPanel =
+        deepTopicsView.value.also { it.updateFiles(evidence.files, liveIndex = evidence.workingTree) }.component
+
+    /**
+     * Opens [line] of the side Deep topics read for [file]: the native diff when both sides exist, else a read-only
+     * snapshot, so a revision's symbol is not looked up in a checkout where it may have moved or no longer exist.
+     */
+    private fun openReviewedSide(
+        project: Project,
+        file: ReviewFile,
+        line: Int,
+    ) {
+        val text = file.fullFileText ?: return open(file.path)
+        if (file.status != "deleted" && file.before != null && file.after != null) {
+            val lineText = text.lineSequence().drop((line - 1).coerceAtLeast(0)).firstOrNull().orEmpty()
+            openWallDiff(file, WallLine(WallLine.Kind.SOURCE, " $lineText", new = line))
+        } else {
+            OpenFileDescriptor(project, createFullFileSnapshot(file), (line - 1).coerceAtLeast(0), 0).navigate(true)
+        }
+    }
 
     override fun summaryDiffView(
         card: SummariesCard,

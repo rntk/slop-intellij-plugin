@@ -19,6 +19,7 @@ internal class AtomsCanvasActions(
     /** Starts a run; [fresh] writes every summary again instead of continuing. */
     val generate: (fresh: Boolean) -> Unit = {},
     val stop: () -> Unit = {},
+    val toggleAtomTopics: () -> Unit = {},
     val chooseGrouping: (AtomGrouping) -> Unit = {},
     val openFile: (String) -> Unit = {},
     val showDiffCard: ((String) -> Unit)? = null,

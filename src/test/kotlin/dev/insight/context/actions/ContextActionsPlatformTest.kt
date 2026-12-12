@@ -6,6 +6,8 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.agent.SourceSide
 import dev.insight.codereview.CodeFile
+import dev.insight.codereview.DeepTopicsFile
+import dev.insight.codereview.DeepTopicsTarget
 import dev.insight.context.CodeContext
 import dev.insight.context.ContextAction
 import dev.insight.context.ContextActionRegistry
@@ -402,5 +404,31 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
         assertFalse("explore.atoms" in coveredIds)
         assertTrue("explore.topics" in coveredIds)
         assertTrue("explore.errorHandling" in coveredIds)
+    }
+
+    fun testDeepTopicsOpensDiffFileItselfFromFileDiffScope() {
+        val before = "class Diffed {\n    void run() {\n        int x = 1;\n    }\n}\n"
+        val after = "class Diffed {\n    void run() {\n        int x = 2;\n    }\n}\n"
+        val patch = "@@ -2,3 +2,3 @@\n     void run() {\n-        int x = 1;\n+        int x = 2;\n     }\n"
+        val virtual = myFixture.addFileToProject("src/Diffed.java", after).virtualFile
+        val reviewFile = ReviewFile("src/Diffed.java", virtual.path, null, "modified", patch, "1", before, after)
+
+        val afterPick = reviewDiffPick(project, ContextOrigin.DIFFS_WALL, reviewFile, 2, SourceSide.AFTER, listOf(reviewFile))
+        val afterReq = request(afterPick, ContextScopeKind.FILE_DIFF)
+        val deepTopics = action("explore.deepTopics")
+        assertTrue(deepTopics.isAvailable(afterReq))
+
+        val manager = FileEditorManager.getInstance(project)
+        try {
+            deepTopics.perform(afterReq)
+            val opened = manager.openFiles.filterIsInstance<DeepTopicsFile>().single()
+            assertEquals(DeepTopicsTarget.File("src/Diffed.java", virtual.path, "Diffed.java"), opened.target)
+        } finally {
+            manager.openFiles.filterIsInstance<DeepTopicsFile>().forEach(manager::closeFile)
+        }
+
+        val beforePick = reviewDiffPick(project, ContextOrigin.DIFFS_WALL, reviewFile, 2, SourceSide.BEFORE, listOf(reviewFile))
+        val beforeReq = request(beforePick, ContextScopeKind.FILE_DIFF)
+        assertFalse(deepTopics.isAvailable(beforeReq))
     }
 }

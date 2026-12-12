@@ -1,6 +1,6 @@
 # Diff review flow
 
-Diff Review is a read-only workspace for understanding a selected code comparison. It brings together summaries, topics, change groups, charts, diff views, and conversations so reviewers can move between an overview and the underlying changes.
+Diff Review is a read-only workspace for understanding a selected code comparison. It brings together summaries, topics, deep topics, change groups, charts, diff views, and conversations so reviewers can move between an overview and the underlying changes.
 
 The [Walkthrough](diff-walkthrough.md) connects related changes into a navigable explanation. Other views help reviewers explore the comparison by file, vocabulary, or relationship to surrounding code.
 

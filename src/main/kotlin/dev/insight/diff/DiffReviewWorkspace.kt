@@ -31,6 +31,7 @@ import dev.insight.chat.LlmChatBackend
 import dev.insight.chat.SourcePoints
 import dev.insight.chat.showProjectSource
 import dev.insight.codereview.CONFIRM_REQUESTS
+import dev.insight.codereview.CodeFile
 import dev.insight.context.CodeContext
 import dev.insight.context.ContextData
 import dev.insight.context.ContextKeys
@@ -244,6 +245,15 @@ internal class DiffReviewWorkspace(
             diffSession = ::diffSession,
             contextSummaryActions = contextSummaryActions,
             wallLinks = DiffWallLinks(scope, { state.snapshot.files }, { state.summaries.tree }),
+            deepTopicsActions =
+                DiffDeepTopicsActions(
+                    remove = {
+                        state.hide(CanvasTabKey.DeepTopics)
+                        renderCanvas()
+                    },
+                    onChanged = ::scheduleTileRefresh,
+                    completion = complete?.let { c -> { c } },
+                ),
         )
 
     private fun createSummarizer(
@@ -393,6 +403,11 @@ internal class DiffReviewWorkspace(
                 "Read the change grouped by topic, broad to specific, with each file's summary (/topics)",
             ) { topicStats(state.topics, "topic") },
             ReviewViewOption(
+                CanvasTabKey.DeepTopics,
+                "Deep topics",
+                "Group functions, methods, and types of the changed files by topic using PSI structure",
+            ) { diffCards.deepTopicsStats() },
+            ReviewViewOption(
                 CanvasTabKey.Grouping,
                 "Grouping",
                 "Read the change grouped by shared change cause and affected code (/grouping)",
@@ -454,6 +469,7 @@ internal class DiffReviewWorkspace(
 
     override fun openView(key: CanvasTabKey) {
         when (key) {
+            CanvasTabKey.DeepTopics -> openDeepTopics()
             CanvasTabKey.Words -> openWords()
             CanvasTabKey.Semantic -> openSemantic()
             CanvasTabKey.Moves -> openMoves()
@@ -849,6 +865,12 @@ internal class DiffReviewWorkspace(
         showCanvas { canvas.focusMoves() }
     }
 
+    fun openDeepTopics() {
+        state.show(CanvasTabKey.DeepTopics)
+        renderCanvas()
+        showCanvas { canvas.focusDeepTopics() }
+    }
+
     override fun createAtomsMode(): AtomsMode<ReviewFile> =
         object : AtomsMode<ReviewFile> {
             override val dialect = ReviewDialect.DIFF
@@ -864,7 +886,8 @@ internal class DiffReviewWorkspace(
             override suspend fun confirmLargeRun(
                 requests: Int,
                 scopeLabel: String,
-            ): Boolean = confirm(requests, "atom summaries", scopeLabel)
+                what: String,
+            ): Boolean = confirm(requests, what, scopeLabel)
 
             override fun traceFiles(files: List<ReviewFile>): List<TraceFile> =
                 files.map { TraceFile(it.path, patch = it.patch, before = it.before, after = it.after) }
@@ -1396,6 +1419,7 @@ internal class DiffReviewWorkspace(
                 moves = if (state.isShown(CanvasTabKey.Moves)) state.moves else null,
                 wall = state.wallScope?.let { DiffsWallContent(it, state.wallFiles, snapshot.files) },
                 walkthrough = walkthroughContent(),
+                deepTopics = if (state.isShown(CanvasTabKey.DeepTopics)) state.deepTopicsEvidence else null,
             )
         canvas.showNotes(
             CanvasState(
@@ -1555,6 +1579,12 @@ internal class DiffReviewWorkspace(
     }
 }
 
+/** Converts diff [ReviewFile]s to [CodeFile]s using each file's full source text for Deep topics. */
+internal fun diffDeepTopicsFiles(files: List<ReviewFile>): List<CodeFile> =
+    files.mapNotNull { file ->
+        file.fullFileText?.let { text -> CodeFile(file.path, file.absolutePath, text) }
+    }
+
 /** What a Walkthrough chat turn reads on the EDT before its prompt is formatted off it; [view] only for the canvas's chat. */
 private data class WalkChatCapture(
     val files: List<ReviewFile>,
@@ -1562,3 +1592,13 @@ private data class WalkChatCapture(
     val comparison: String,
     val view: WalkCanvasView?,
 )
+
+/** [diffDeepTopicsFiles] with the reviewed file of each, and whether all of them are the current checkout. */
+internal fun diffDeepTopicsEvidence(files: List<ReviewFile>): DiffDeepTopicsEvidence {
+    val sources = files.filter { it.fullFileText != null }
+    return DiffDeepTopicsEvidence(
+        diffDeepTopicsFiles(sources),
+        sources.associateBy { it.path },
+        workingTree = files.all { it.workingTree },
+    )
+}
