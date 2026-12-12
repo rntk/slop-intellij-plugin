@@ -12,10 +12,6 @@ import com.intellij.testFramework.ExtensionTestUtil
 import com.intellij.testFramework.FileEditorManagerTestCase
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.ui.InplaceButton
-import com.intellij.ui.SimpleColoredComponent
-import com.intellij.ui.tabs.JBTabs
-import com.intellij.ui.tabs.TabInfo
-import com.intellij.ui.tabs.impl.TabLabel
 import com.intellij.util.ui.JBUI
 import com.intellij.vcsUtil.VcsUtil
 import dev.insight.agent.ChatRole
@@ -30,6 +26,7 @@ import dev.insight.llm.LlmMessage
 import dev.insight.llm.LlmRole
 import dev.insight.llm.LlmToolCall
 import dev.insight.review.AtomScope
+import dev.insight.review.CanvasTabKey
 import dev.insight.review.ReviewAtoms
 import dev.insight.review.ReviewCanvasEditorProvider
 import dev.insight.review.ReviewCanvasFile
@@ -46,16 +43,16 @@ import dev.insight.review.atoms.AtomSummaries
 import dev.insight.review.atoms.AtomUnit
 import dev.insight.review.atoms.ReviewAtom
 import dev.insight.review.summarize
+import dev.insight.review.ui.API_LOGS_TOOL
 import dev.insight.review.ui.AtomsRunner
+import dev.insight.review.ui.CANVAS_SESSIONS_TOOL
 import dev.insight.review.ui.DiffSourceEditor
 import dev.insight.review.ui.NoteCanvas
-import dev.insight.review.ui.API_LOGS_TOOL
-import dev.insight.review.ui.CANVAS_SESSIONS_TOOL
 import dev.insight.review.ui.REPORT_VIEWER_TOOL
 import dev.insight.review.ui.ReviewHubScreen
-import dev.insight.review.ui.WorkbenchToolPages
 import dev.insight.review.ui.ReviewSidePages
 import dev.insight.review.ui.SourcePreviewViewers
+import dev.insight.review.ui.WorkbenchToolPages
 import dev.insight.review.ui.chooseView
 import dev.insight.review.ui.shownView
 import dev.insight.review.ui.tileStats
@@ -76,15 +73,13 @@ import javax.swing.JComboBox
 import javax.swing.JLabel
 import javax.swing.JRootPane
 import javax.swing.JTree
-import javax.swing.tree.DefaultMutableTreeNode
-import javax.swing.tree.DefaultTreeModel
 import javax.swing.tree.TreePath
 import kotlin.math.roundToInt
 
 @Suppress("ktlint:standard:function-naming")
 class DiffReviewPlatformTest : FileEditorManagerTestCase() {
     fun testHubOverviewUsesEightyPercentOfHeaderWidth() {
-        val hub = ReviewHubScreen(project, ReviewVocabulary.DIFF, {}) {}
+        val hub = ReviewHubScreen(project, ReviewVocabulary.DIFF, {})
         try {
             hub.showOverview("A summary of the changes. ".repeat(80))
             val header = hub.overview.parent
@@ -107,7 +102,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
 
     fun testHubToolsOpenScopeIndependentPagesInTheEditor() {
         var reportViewerOpened = 0
-        val hub = ReviewHubScreen(project, ReviewVocabulary.DIFF, { reportViewerOpened++ }) {}
+        val hub = ReviewHubScreen(project, ReviewVocabulary.DIFF, { reportViewerOpened++ })
         val manager = FileEditorManager.getInstance(project)
         try {
             assertEquals(
@@ -132,7 +127,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
     }
 
     fun testSummariesAndTopicsUseIndependentNativeEditorTabs() {
-        val tab = DiffReviewTab(project, null, { emptyList() }, {})
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {})
         val manager = FileEditorManager.getInstance(project)
         try {
             tab.update(ReviewSnapshot(listOf(file("native-tabs.kt")), emptyList()))
@@ -159,9 +154,8 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             tab.update(ReviewSnapshot(listOf(file("native-tabs.kt")), emptyList()))
             assertTrue(descendants(summariesEditor.component).any { it.name == "summary-split-panels" })
             assertTrue(descendants(topicsEditor.component).filterIsInstance<JLabel>().any { it.text.startsWith("Change topics ·") })
-            tab.rename("Focused review")
-            assertEquals("Diff Review: Focused review · Summaries", tab.canvasFile.name)
-            assertEquals("Diff Review: Focused review · Topics", topicsFile.name)
+            assertEquals("Diff Review: Summaries", tab.canvasFile.name)
+            assertEquals("Diff Review: Topics", topicsFile.name)
 
             manager.closeFile(topicsFile)
             assertTrue(manager.isFileOpen(tab.canvasFile))
@@ -169,7 +163,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             assertTrue(manager.isFileOpen(topicsFile))
             assertEquals("preserve this filter", tab.canvas.summariesView.fuzzy)
             assertFalse(tab.session.busy)
-            tab.state.hideTopics()
+            tab.state.hide(CanvasTabKey.Topics)
             tab.update(ReviewSnapshot(listOf(file("native-tabs.kt")), emptyList()))
             assertFalse(manager.isFileOpen(topicsFile))
             assertFalse(topicsFile.isValid)
@@ -181,7 +175,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
     }
 
     fun `test the view tiles open each view follow the focused page and reopen a closed page`() {
-        val tab = DiffReviewTab(project, null, { emptyList() }, {})
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {})
         val manager = FileEditorManager.getInstance(project)
         try {
             assertEquals(
@@ -224,13 +218,13 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             chooseView(tab, "Words")
             PlatformTestUtil.waitWithEventsDispatching("Words should be counted", { tab.state.countedWords != null }, 20)
             assertEquals(listOf("+1 added", "−1 deleted"), tileStats(tab, "view-words"))
-            assertTrue(tab.state.wordsVisible)
+            assertTrue(tab.state.isShown(CanvasTabKey.Words))
             assertEquals(dev.insight.review.CanvasTabKey.Words, tab.canvas.selectedKey)
             chooseView(tab, "Metrics")
-            assertTrue(tab.state.semanticVisible)
+            assertTrue(tab.state.isShown(CanvasTabKey.Semantic))
             assertEquals(dev.insight.review.CanvasTabKey.Semantic, tab.canvas.selectedKey)
             chooseView(tab, "Summaries")
-            assertTrue(tab.state.summariesVisible)
+            assertTrue(tab.state.isShown(CanvasTabKey.Summaries))
             assertEquals(dev.insight.review.CanvasTabKey.Summaries, tab.canvas.selectedKey)
 
             chooseView(tab, "Hierarchy")
@@ -279,7 +273,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
     }
 
     fun testOverviewShortcutOpensWordsAndRefreshKeepsItsSelectedView() {
-        val tab = DiffReviewTab(project, null, { emptyList() }, {})
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {})
         val manager = FileEditorManager.getInstance(project)
         try {
             tab.update(ReviewSnapshot(listOf(file("a.kt").copy(patch = "@@ -1 +1 @@\n-oldWord\n+newWord\n")), emptyList()))
@@ -313,19 +307,19 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                 20,
             )
             descendants(tab.canvas).filterIsInstance<InplaceButton>().single { it.toolTipText == "Remove words" }.doClick()
-            assertFalse(tab.state.wordsVisible)
+            assertFalse(tab.state.isShown(CanvasTabKey.Words))
             assertTrue(descendants(tab.canvas).none { it is DiffOverviewChart || it is WordChangeChart })
 
             chooseView(tab, "Words")
-            descendants(tab).filterIsInstance<JButton>().single { it.text == "Clear tabs" }.doClick()
-            assertFalse(tab.state.wordsVisible)
+            descendants(tab).filterIsInstance<JButton>().single { it.text == "Clear canvas" }.doClick()
+            assertFalse(tab.state.isShown(CanvasTabKey.Words))
         } finally {
             Disposer.dispose(tab)
         }
     }
 
     fun testWordsScopesAndConstructsDoNotCountWordsWhenConstructsIsSelected() {
-        val tab = DiffReviewTab(project, null, { emptyList() }, {})
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {})
         try {
             val files =
                 listOf(
@@ -387,7 +381,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
     }
 
     fun testDiffsWallKeepsMovedBlocksUntilItsScopeChanges() {
-        val tab = DiffReviewTab(project, null, { emptyList() }, {})
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {})
         try {
             val files = listOf("src/a.kt", "src/b.kt", "src/c.kt").map { file(it).copy(patch = "@@ -1 +1 @@\n-old\n+new\n") }
             tab.update(ReviewSnapshot(files, emptyList()))
@@ -435,7 +429,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             assertEquals(start, blocks().first().location)
             assertTrue(descendants(tab.canvas).filterIsInstance<JLabel>().any { it.text == "Diffs wall · Subset · 2 files" })
 
-            descendants(tab).filterIsInstance<JButton>().single { it.text == "Clear tabs" }.doClick()
+            descendants(tab).filterIsInstance<JButton>().single { it.text == "Clear canvas" }.doClick()
             assertNull(tab.state.wallScope)
             assertTrue(descendants(tab.canvas).none { it is WallView.BlockView })
         } finally {
@@ -444,7 +438,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
     }
 
     fun testDiffsWallShowsAFileSummaryInPlaceOfItsDiffWhenItHasOne() {
-        val tab = DiffReviewTab(project, null, { emptyList() }, {})
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {})
         try {
             val files = listOf("src/a.kt", "src/b.kt").map { file(it).copy(patch = "@@ -1 +1 @@\n-old\n+new\n") }
             tab.update(ReviewSnapshot(files, emptyList()))
@@ -499,7 +493,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
     }
 
     fun testDiffsWallZoomsStepsThroughBlocksAndCompactsFromTheKeyboard() {
-        val tab = DiffReviewTab(project, null, { emptyList() }, {})
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {})
         try {
             val tall = "@@ -1,300 +1,300 @@\n" + (1..300).joinToString("\n") { "+line $it" } + "\n"
             val files = listOf(file("src/a.kt").copy(patch = tall), file("src/b.kt").copy(patch = "@@ -1 +1 @@\n-old\n+new\n"))
@@ -614,7 +608,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
     }
 
     fun `test chat tools point at exact snapshot sides and flow tools require an explicit flow turn`() {
-        val tab = DiffReviewTab(project, null, { emptyList() }, {})
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {})
         val manager = FileEditorManager.getInstance(project)
         try {
             val source = file("src/deleted-or-historical.kt").copy(before = "old first\nold second", after = "new first\nnew second")
@@ -691,7 +685,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
     }
 
     fun `test canvas fills native editor and survives closing and reopening independently of chat`() {
-        val tab = DiffReviewTab(project, null, { emptyList() }, {})
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {})
         val manager = FileEditorManager.getInstance(project)
         try {
             val file = file("src/a.kt").copy(after = "val a = 1\n")
@@ -742,15 +736,13 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
         }
     }
 
-    fun `test native canvas selection follows review controls and review deletion closes its canvas`() {
+    fun `test native canvas opens from the hub and review deletion closes its canvas`() {
         val panel = DiffReviewPanel(project)
         JRootPane().contentPane.add(panel)
         val manager = FileEditorManager.getInstance(project)
         try {
-            val tabs = withStart(panel).filterIsInstance<JBTabs>().single()
-            val firstInfo = tabs.selectedInfo!!
-            val first = firstInfo.component as DiffReviewTab
-            // The hub opens first, with the tabs and their tiles; the Diff tile opens the Start page, and Continue closes setup for background processing.
+            val first = panel.review
+            // The hub opens first, with the review and its tiles; the Diff tile opens the Start page, and Continue closes setup for background processing.
             assertEquals("Diff Review: Views", panel.hub.file.name)
             assertTrue(manager.isFileOpen(panel.hub.file))
             assertFalse(manager.isFileOpen(panel.start.file))
@@ -767,49 +759,27 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             // Without changed files the view tiles are disabled, so the canvas is opened directly.
             panel.openCanvas(true)
             assertTrue(manager.isFileOpen(first.canvasFile))
-            assertTrue(first.state.summariesVisible)
+            assertTrue(first.state.isShown(CanvasTabKey.Summaries))
             assertEquals(dev.insight.review.ReviewSummariesMode.SPLIT, first.canvas.summariesView.mode)
             assertEquals(ReviewDiffMode.LOCAL, first.state.snapshot.comparison.request.mode)
             assertFalse(first.session.busy)
             assertTrue(first.session.messages.none { it.role == ChatRole.USER })
-            withStart(panel).filterIsInstance<JButton>().single { it.name == "review-hub-new-tab" }.doClick()
-            val second = tabs.selectedInfo!!.component as DiffReviewTab
-            assertFalse("A new tab waits on the hub until one of its views is chosen", manager.isFileOpen(second.canvasFile))
-            second.openCanvas(true)
-            assertTrue(manager.isFileOpen(second.canvasFile))
-            assertNotSame(
-                first.canvas.editorPage(dev.insight.review.CanvasTabKey.Summaries).parent,
-                second.canvas.editorPage(dev.insight.review.CanvasTabKey.Summaries).parent,
-            )
             manager.openFile(first.canvasFile, true)
-            PlatformTestUtil.waitWithEventsDispatching("Canvas selection should select the matching review controls", {
-                tabs.selectedInfo === firstInfo
-            }, 10)
-            assertSame(firstInfo, tabs.selectedInfo)
             assertTrue(withStart(panel).any { it === first })
-            // Laid out offscreen in a root pane, as the tabs' label actions update there; the hub's editor belongs to no window here.
-            manager.closeFile(panel.hub.file)
-            JRootPane().contentPane.add(panel.hub.page)
-            closeButton(tabs, firstInfo).doClick()
-            assertFalse(manager.isFileOpen(first.canvasFile))
-            assertTrue(first.isDisposed)
-            assertTrue(manager.isFileOpen(second.canvasFile))
         } finally {
             Disposer.dispose(panel)
         }
         assertTrue(manager.openFiles.none { it is ReviewCanvasFile })
     }
 
-    fun `test startup waits for editor restoration and open canvas heals detached windows and reopens closed tabs`() {
+    fun `test startup waits for editor restoration and open canvas heals detached windows and reopens a closed canvas`() {
         val manager =
             com.intellij.openapi.fileEditor.ex.FileEditorManagerEx
                 .getInstanceEx(project)
         val panel = DiffReviewPanel(project, startupReady = false)
         JRootPane().contentPane.add(panel)
         try {
-            val tabs = withStart(panel).filterIsInstance<JBTabs>().single()
-            val firstInfo = tabs.selectedInfo!!
-            val first = firstInfo.component as DiffReviewTab
+            val first = panel.review
             assertFalse("Startup must queue opening the hub", manager.isFileOpen(panel.hub.file))
             assertFalse(manager.isFileOpen(first.canvasFile))
             project.service<ProjectOpenedSignal>().markOpened()
@@ -851,26 +821,9 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             openCanvasButton.doClick()
             assertTrue("Opening the canvas must reopen a closed canvas tab", manager.isFileOpen(first.canvasFile))
 
-            // Clicking a tab label only selects the tab; showing the tool window opens the hub rather than a view.
+            // Showing the tool window opens the hub rather than a view.
             manager.closeFile(first.canvasFile)
             assertFalse(manager.isFileOpen(first.canvasFile))
-            val label = tabs.getTabLabel(firstInfo)!!
-            assertTrue((label as javax.swing.JComponent).toolTipText.contains("Double-click to rename"))
-            val click =
-                java.awt.event.MouseEvent(
-                    label,
-                    java.awt.event.MouseEvent.MOUSE_CLICKED,
-                    System.currentTimeMillis(),
-                    0,
-                    5,
-                    5,
-                    1,
-                    false,
-                    java.awt.event.MouseEvent.BUTTON1,
-                )
-            tabs.component.mouseListeners.forEach { it.mouseClicked(click) }
-            label.mouseListeners.forEach { it.mouseClicked(click) }
-            assertFalse("Clicking a review tab only selects it", manager.isFileOpen(first.canvasFile))
             manager.closeFile(panel.hub.file)
             project.messageBus.syncPublisher(com.intellij.openapi.wm.ex.ToolWindowManagerListener.TOPIC).toolWindowShown(shownWindow())
             assertTrue("Showing the Diff Review tool window must reopen a closed hub", manager.isFileOpen(panel.hub.file))
@@ -1066,7 +1019,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                 val diff = createDiffRequest(project, file)
                 assertTrue(diff.contentTitles[0]!!.contains("base-sha"))
                 assertTrue(diff.contentTitles[1]!!.contains(if (mode.usesWorkingTree) "Working tree" else "target-sha"))
-                val tab = DiffReviewTab(project, setOf(file.path), { emptyList() }, {})
+                val tab = DiffReviewWorkspace(project, { emptyList() }, {})
                 try {
                     tab.update(snapshot)
                     val context = tab.captureContext()
@@ -1118,7 +1071,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
     }
 
     fun `test source tool renders snapshot lines and rejects stale out of scope and closed requests`() {
-        val tab = DiffReviewTab(project, setOf("src/a.kt"), { emptyList() }, {})
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {})
         try {
             val snapshot =
                 ReviewSnapshot(
@@ -1152,7 +1105,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
     }
 
     fun `test opening diffs wall during refresh explains why it cannot open`() {
-        val tab = DiffReviewTab(project, null, { emptyList() }, {})
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {})
         val files = listOf(file("src/a.kt"))
         val shown = mutableListOf<com.intellij.notification.Notification>()
         project.messageBus.connect(testRootDisposable).subscribe(
@@ -1175,7 +1128,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
     }
 
     fun `test block diff button adds native diff card to tab canvas and expires on file change`() {
-        val tab = DiffReviewTab(project, null, { emptyList() }, {})
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {})
         try {
             val fileA = file("src/a.kt").copy(before = "val a = 1\n", after = "val a = 2\n")
             val fileB = file("src/b.kt").copy(before = "val b = 1\n", after = "val b = 2\n")
@@ -1229,7 +1182,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
     fun `test grouped notes and selected paths cannot truncate file discovery through the tool runner`() {
         val files = (1..60).map { file("src/" + "long-directory/".repeat(5) + "$it.kt") }
         val selected = files.map { it.path }
-        val tab = DiffReviewTab(project, null, { selected }, {})
+        val tab = DiffReviewWorkspace(project, { selected }, {})
         try {
             tab.update(ReviewSnapshot(files, emptyList()))
             val notes =
@@ -1283,64 +1236,64 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
         }
     }
 
-    fun `test unrelated edits preserve scoped tools while changed revisions invalidate them`() {
-        val scoped = DiffReviewTab(project, setOf("src/a.kt"), { emptyList() }, {})
-        val all = DiffReviewTab(project, null, { emptyList() }, {})
+    fun `test unrelated edits preserve tools while changed revisions invalidate them`() {
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {})
         try {
             val initial = ReviewSnapshot(listOf(file("src/a.kt"), file("src/b.kt")), emptyList())
-            scoped.update(initial)
-            all.update(initial)
-            val context = scoped.captureContext()
-            scoped.invalidate(stop = true, setOf("/project/src/b.kt"))
-            all.invalidate(stop = true, setOf("/project/src/b.kt"))
-            assertFalse(scoped.state.refreshing)
-            assertTrue(all.state.refreshing)
+            tab.update(initial)
+            val context = tab.captureContext()
+            // An edit that touches no path leaves the review usable.
+            tab.invalidate(stop = true, emptySet())
+            assertFalse(tab.state.refreshing)
             runWithEvents {
                 context.read(listOf("src/a.kt"), 0)
-                context.addNotes(listOf(ReviewNote(listOf("src/a.kt"), "Still valid during refresh")))
-                val revision = scoped.state.revision
-                scoped.update(initial.copy(files = initial.files + file("new.kt")))
-                assertEquals(revision, scoped.state.revision)
+                context.addNotes(listOf(ReviewNote(listOf("src/a.kt"), "Still valid")))
+                val revision = tab.state.revision
+                // An edit to a reviewed path blocks stale-data actions until the reload ends.
+                tab.invalidate(stop = true, setOf("/project/src/b.kt"))
+                assertTrue(tab.state.refreshing)
+                rejected { context.read(listOf("src/a.kt"), 0) }
+                tab.update(initial)
+                assertEquals(revision, tab.state.revision)
                 context.read(listOf("src/a.kt"), 0)
                 // A refresh with no paths must still invalidate evidence when its revision changes.
-                scoped.update(initial.copy(files = listOf(file("src/a.kt").copy(patch = "+changed", fingerprint = "2"))))
+                tab.update(initial.copy(files = listOf(file("src/a.kt").copy(patch = "+changed", fingerprint = "2"))))
                 rejected { context.read(listOf("src/a.kt"), 0) }
-                val current = scoped.captureContext()
-                scoped.invalidate(stop = true, setOf("/project/src/a.kt"))
+                val current = tab.captureContext()
+                tab.invalidate(stop = true, setOf("/project/src/a.kt"))
                 rejected { current.read(listOf("src/a.kt"), 0) }
-                scoped.update(ReviewSnapshot(emptyList(), emptyList()))
-                scoped.invalidate(stop = true, setOf("src/a.kt", "/project/src/a.kt"))
-                assertTrue("Re-including a scoped file also invalidates the tab", scoped.state.refreshing)
+                tab.update(ReviewSnapshot(emptyList(), emptyList()))
+                tab.invalidate(stop = true, setOf("src/a.kt", "/project/src/a.kt"))
+                assertTrue("Re-including a file also invalidates the review", tab.state.refreshing)
             }
         } finally {
-            Disposer.dispose(scoped)
-            Disposer.dispose(all)
+            Disposer.dispose(tab)
         }
     }
 
-    fun `test only intersecting tabs stop queued replies`() {
-        val scoped = DiffReviewTab(project, setOf("src/a.kt"), { emptyList() }, {})
+    fun `test only intersecting edits stop queued replies`() {
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {})
         try {
-            scoped.update(ReviewSnapshot(listOf(file("src/a.kt"), file("src/b.kt")), emptyList()))
+            tab.update(ReviewSnapshot(listOf(file("src/a.kt"), file("src/b.kt")), emptyList()))
             // Stay on the EDT so the started run cannot contact a backend during this test.
-            scoped.session.send("Review A")
-            assertTrue(scoped.session.busy)
-            scoped.invalidate(stop = true, setOf("/project/src/b.kt"))
-            assertFalse(scoped.session.messages.any { it.text == "Stopped." })
-            scoped.invalidate(stop = true, setOf("/project/src/a.kt", "/project/src/b.kt"))
-            assertTrue(scoped.session.messages.any { it.text == "Stopped." })
-            scoped.update(scoped.state.snapshot)
-            scoped.invalidate(stop = false)
-            assertTrue(scoped.state.refreshing)
+            tab.session.send("Review A")
+            assertTrue(tab.session.busy)
+            tab.invalidate(stop = true, emptySet())
+            assertFalse(tab.session.messages.any { it.text == "Stopped." })
+            tab.invalidate(stop = true, setOf("/project/src/a.kt", "/project/src/b.kt"))
+            assertTrue(tab.session.messages.any { it.text == "Stopped." })
+            tab.update(tab.state.snapshot)
+            tab.invalidate(stop = false)
+            assertTrue(tab.state.refreshing)
         } finally {
-            Disposer.dispose(scoped)
+            Disposer.dispose(tab)
         }
     }
 
     fun `test a chat turn uses the injected completion`() {
         val requests = java.util.concurrent.CopyOnWriteArrayList<dev.insight.llm.CompletionRequest>()
         val tab =
-            DiffReviewTab(project, null, { emptyList() }, {}, complete = {
+            DiffReviewWorkspace(project, { emptyList() }, {}, complete = {
                 requests += it
                 Completion("Injected reply.")
             })
@@ -1356,7 +1309,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
     }
 
     fun `test scheduled walkthrough waits for the diff and runs after the other selected pipeline`() {
-        val tab = DiffReviewTab(project, null, { emptyList() }, {}, complete = { Completion("Done.") })
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {}, complete = { Completion("Done.") })
         try {
             val pipelines = listOf(ReviewPipeline.WALKTHROUGH, ReviewPipeline.SUMMARIES)
             tab.schedule(pipelines)
@@ -1371,7 +1324,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                 20,
             )
             assertTrue(tab.state.walkthrough?.complete == true)
-            assertFalse("A scheduled walkthrough does not open its view", tab.state.walkthroughVisible)
+            assertFalse("A scheduled walkthrough does not open its view", tab.state.isShown(CanvasTabKey.Walkthrough))
             assertTrue(tab.session.messages.none { it.role == ChatRole.USER })
 
             val walkthrough = tab.state.walkthrough
@@ -1388,7 +1341,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
     fun `test the walkthrough view shows every change pending, then runs and lists what the assistant did not link`() {
         val requests = java.util.concurrent.CopyOnWriteArrayList<dev.insight.llm.CompletionRequest>()
         val tab =
-            DiffReviewTab(project, null, { emptyList() }, {}, complete = {
+            DiffReviewWorkspace(project, { emptyList() }, {}, complete = {
                 requests += it
                 Completion("Done.")
             })
@@ -1420,7 +1373,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                 .synchronizedList(mutableListOf<String>())
 
         fun openTab() =
-            DiffReviewTab(project, null, { emptyList() }, {}, cache = ReviewDiskCache(directory), complete = { request ->
+            DiffReviewWorkspace(project, { emptyList() }, {}, cache = ReviewDiskCache(directory), complete = { request ->
                 val path =
                     request.messages
                         .last()
@@ -1438,7 +1391,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             tab.update(ReviewSnapshot(listOf(a, b), emptyList()))
             chooseView(tab, "Atoms")
             assertEquals(dev.insight.review.CanvasTabKey.Atoms, tab.canvas.selectedKey)
-            assertTrue(tab.state.atomsVisible)
+            assertTrue(tab.state.isShown(CanvasTabKey.Atoms))
             val status = descendants(tab.canvas).filterIsInstance<JLabel>().single { it.name == "atoms-status" }
             assertTrue(status.text, "not summarized yet" in status.text)
             val job = tab.startAtoms()!!
@@ -1510,9 +1463,8 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
         val directory = Files.createTempDirectory("atoms-large-run")
         var completionCalls = 0
         val tab =
-            DiffReviewTab(
+            DiffReviewWorkspace(
                 project,
-                null,
                 { emptyList() },
                 {},
                 cache = ReviewDiskCache(directory),
@@ -1645,43 +1597,27 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
         }
     }
 
-    fun `test untracked inclusion and exclusion leave unrelated tabs usable during panel refresh`() {
+    fun `test untracked inclusion and exclusion reload the review and leave it usable after the panel refresh`() {
         val panel = DiffReviewPanel(project)
         try {
             PlatformTestUtil.waitWithEventsDispatching("Local changes should load", {
                 withStart(panel).filterIsInstance<JLabel>().any { it.text.startsWith("0 files") }
             }, 10)
-            val state =
-                DiffReviewPanel::class.java
-                    .getDeclaredField("state")
-                    .apply { isAccessible = true }
-                    .get(panel) as DiffReviewState
+            val review = panel.review
+            val state = review.state
             state.update(ReviewSnapshot(listOf(file("src/a.kt")), listOf(UntrackedFile("new.kt", "/project/new.kt"))))
             DiffReviewPanel::class.java
                 .getDeclaredMethod("renderFiles")
                 .apply { isAccessible = true }
                 .invoke(panel)
-            val tree = withStart(panel).filterIsInstance<JTree>().single { it !is UntrackedFilesTree && it.name != "Change summaries" }
-            val root = tree.model.root as DefaultMutableTreeNode
-            val node =
-                root
-                    .depthFirstEnumeration()
-                    .toList()
-                    .filterIsInstance<DefaultMutableTreeNode>()
-                    .single { it.userObject is ReviewFile }
-            tree.selectionPath = TreePath(node.path)
-            withStart(panel).filterIsInstance<JButton>().single { it.text == "New tab from selection" }.doClick()
-            val tabs = withStart(panel).filterIsInstance<JBTabs>().single()
-            val scoped = tabs.selectedInfo!!.component as DiffReviewTab
-            assertEquals(setOf("src/a.kt"), scoped.state.scopePaths)
-            PlatformTestUtil.waitWithEventsDispatching("The selected review should load", { !scoped.state.refreshing }, 10)
             val untracked = withStart(panel).filterIsInstance<UntrackedFilesTree>().single()
             val untrackedRoot = untracked.model.root as com.intellij.ui.CheckedTreeNode
             val checkbox = untrackedRoot.firstChild as com.intellij.ui.CheckedTreeNode
             repeat(2) {
                 untracked.setNodeState(checkbox, !checkbox.isChecked)
-                assertFalse(scoped.state.refreshing)
-                scoped.captureContext()
+                assertTrue("The review reloads with the untracked change", state.refreshing)
+                PlatformTestUtil.waitWithEventsDispatching("The review should load", { !state.refreshing }, 10)
+                review.captureContext()
             }
         } finally {
             Disposer.dispose(panel)
@@ -1717,13 +1653,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             }, 10)
             val buttons = withStart(panel).filterIsInstance<JButton>()
             assertFalse(
-                viewsEnabled(
-                    withStart(panel)
-                        .filterIsInstance<JBTabs>()
-                        .single()
-                        .selectedInfo!!
-                        .component as DiffReviewTab,
-                ),
+                viewsEnabled(panel.review),
             )
             assertTrue(buttons.any { it.text == "Send" })
             assertTrue(buttons.any { it.text == "LLM settings" })
@@ -1750,7 +1680,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
         }
     }
 
-    fun `test files sit on the Start page beside review controls with independent drafts notes and chat resets`() {
+    fun `test files sit on the Start page beside the review controls with its draft notes and chat reset`() {
         val panel = DiffReviewPanel(project)
         JRootPane().contentPane.add(panel)
         try {
@@ -1762,16 +1692,13 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             // Laid out offscreen in a root pane, like the side panel used to be; the hub's editor belongs to no window here.
             FileEditorManager.getInstance(project).closeFile(panel.hub.file)
             JRootPane().contentPane.add(hub)
-            // The files are browsed on the Start page and the review tabs on the hub; the side panel holds only the chat.
-            assertFalse(descendants(chatPage).any { it is JTree || it is JBTabs })
+            // The files are browsed on the Start page and the review on the hub; the side panel holds only the chat.
+            assertFalse(descendants(chatPage).any { it is JTree })
             assertTrue(descendants(panel.start.page as Container).any { it is JTree })
             assertFalse(descendants(hub).any { it is JTree })
             assertFalse(descendants(hub).any { it is ChatPanel })
-            val tabs = descendants(hub).filterIsInstance<JBTabs>().single()
-            assertFalse(tabs.presentation.isHideTabs)
-            assertEquals("All changes", tabs.selectedInfo!!.text)
-            assertVisibleHeader(hub, tabs, tabs.selectedInfo!!)
-            val first = tabs.selectedInfo!!.component as DiffReviewTab
+            val first = panel.review
+            assertTrue(descendants(hub).any { it === first })
             assertEquals(
                 listOf(
                     "Summaries",
@@ -1800,41 +1727,6 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             val snapshot = ReviewSnapshot(listOf(file("src/a.kt"), file("src/b.kt")), emptyList())
             first.update(snapshot)
             first.state.addNote(first.state.revision, listOf("src/a.kt"), "First note")
-
-            val newTabBtn = withStart(panel).filterIsInstance<JButton>().single { it.name == "review-hub-new-tab" }
-            hub.setSize(900, 700)
-            hub.validate()
-            hub.doLayout()
-            val firstLabel = tabs.getTabLabel(tabs.selectedInfo!!)!!
-            val firstLabelBounds = javax.swing.SwingUtilities.convertRectangle(firstLabel.parent, firstLabel.bounds, hub)
-            val newTabBounds = javax.swing.SwingUtilities.convertRectangle(newTabBtn.parent, newTabBtn.bounds, hub)
-            assertTrue(
-                "New tab + button should be in PALETTE_LAYER",
-                javax.swing.JLayeredPane.getLayer(newTabBtn) > javax.swing.JLayeredPane.getLayer(tabs.component),
-            )
-            assertTrue(
-                "New tab + button ($newTabBounds) should sit after the tab ($firstLabelBounds)",
-                newTabBounds.x >= firstLabelBounds.x + firstLabelBounds.width,
-            )
-            assertTrue(
-                "New tab + button ($newTabBounds) should be in the tabs row ($firstLabelBounds)",
-                newTabBounds.y >= firstLabelBounds.y && newTabBounds.y < firstLabelBounds.y + firstLabelBounds.height,
-            )
-            newTabBtn.doClick()
-            assertEquals("Review 2", tabs.selectedInfo!!.text)
-            tabs.tabs.forEach { assertVisibleHeader(hub, tabs, it) }
-            val second = tabs.selectedInfo!!.component as DiffReviewTab
-            assertNotSame(first, second)
-            assertNotSame(first.session, second.session)
-            assertTrue(second.state.notes.isEmpty())
-            val secondChat = second.chat
-            assertSame(secondChat, descendants(chatPage).filterIsInstance<ChatPanel>().single())
-            assertEquals("", secondChat.input.text)
-            secondChat.input.text = "Second topic draft"
-            second.update(snapshot)
-            second.state.addNote(second.state.revision, listOf("src/a.kt"), "Different note")
-            PlatformTestUtil.waitForCallback(tabs.select(tabs.tabs.single { it.component === first }, false))
-            assertSame(firstChat, descendants(chatPage).filterIsInstance<ChatPanel>().single())
             assertEquals("First topic draft", firstChat.input.text)
             assertEquals(
                 "First note",
@@ -1843,54 +1735,10 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                     .text,
             )
             descendants(first.chat).filterIsInstance<JButton>().single { it.text == "New chat" }.doClick()
-            descendants(first).filterIsInstance<JButton>().single { it.text == "Clear tabs" }.doClick()
+            descendants(first).filterIsInstance<JButton>().single { it.text == "Clear canvas" }.doClick()
             assertTrue(first.session.messages.isEmpty())
             assertTrue(first.state.notes.isEmpty())
-            assertFalse(second.session.messages.isEmpty())
-            assertEquals(
-                "Different note",
-                second.state.notes
-                    .single()
-                    .text,
-            )
-            PlatformTestUtil.waitForCallback(tabs.select(tabs.tabs.single { it.component === second }, false))
-            assertEquals("Second topic draft", secondChat.input.text)
-
-            // Folder selection creates a fixed scope; subsequent tree selections do not change it.
-            val tree = withStart(panel).filterIsInstance<JTree>().single { it !is UntrackedFilesTree && it.name != "Change summaries" }
-            val root = DefaultMutableTreeNode("Changes")
-            val folder = DefaultMutableTreeNode("src").also(root::add)
-            folder.add(DefaultMutableTreeNode(file("src/a.kt")))
-            folder.add(DefaultMutableTreeNode(file("src/b.kt")))
-            tree.model = DefaultTreeModel(root)
-            tree.selectionPath = TreePath(folder.path)
-            val selectedTabButton = withStart(panel).filterIsInstance<JButton>().single { it.text == "New tab from selection" }
-            assertTrue(selectedTabButton.isEnabled)
-            selectedTabButton.doClick()
-            val scoped = tabs.selectedInfo!!.component as DiffReviewTab
-            assertEquals(setOf("src/a.kt", "src/b.kt"), scoped.state.scopePaths)
-            tree.clearSelection()
-            assertFalse(selectedTabButton.isEnabled)
-            assertEquals(setOf("src/a.kt", "src/b.kt"), scoped.state.scopePaths)
-
-            // Click the actual native close control, including the final tab's control.
-            repeat(3) {
-                val closed = tabs.selectedInfo!!.component as DiffReviewTab
-                closeButton(tabs, tabs.selectedInfo!!).doClick()
-                assertTrue(closed.session.messages.isEmpty())
-                assertTrue(closed.state.notes.isEmpty())
-                assertTrue(
-                    closed.state.snapshot.files
-                        .isEmpty(),
-                )
-                assertEquals(0, closed.componentCount)
-            }
-            assertEquals("", firstChat.input.text)
-            assertEquals("", secondChat.input.text)
-            assertEquals(1, tabs.tabCount)
-            val fresh = tabs.selectedInfo!!.component as DiffReviewTab
-            assertNull(fresh.state.scopePaths)
-            assertTrue(fresh.state.notes.isEmpty())
+            assertEquals("The review stays the panel's one review", first, panel.review)
         } finally {
             Disposer.dispose(panel)
         }
@@ -1903,16 +1751,8 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             PlatformTestUtil.waitWithEventsDispatching("Local changes should load", {
                 withStart(panel).filterIsInstance<JLabel>().any { it.text.startsWith("0 files") }
             }, 10)
-            val tabs = withStart(panel).filterIsInstance<JBTabs>().single()
-            val tab = tabs.selectedInfo!!.component as DiffReviewTab
+            val tab = panel.review
             val snapshot = ReviewSnapshot(listOf(file("src/app/a.kt"), file("src/app/b.kt"), file("docs/guide.md")), emptyList())
-            (
-                DiffReviewPanel::class.java
-                    .getDeclaredField(
-                        "state",
-                    ).apply { isAccessible = true }
-                    .get(panel) as DiffReviewState
-            ).update(snapshot)
             tab.update(snapshot)
             assertTrue(withStart(panel).none { it.name == "summary-split-panels" })
 
@@ -1930,15 +1770,15 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             manager.closeFile(tab.canvasFile)
             open.doClick()
             assertTrue("Summaries must show the canvas editor", manager.isFileOpen(tab.canvasFile))
-            assertTrue(tab.state.summariesVisible)
+            assertTrue(tab.state.isShown(CanvasTabKey.Summaries))
             assertFalse(tab.session.busy)
             assertEquals(1, descendants(tab.canvas).count { it.name == "summary-split-panels" })
             assertTrue(descendants(tab.canvas).filterIsInstance<JButton>().single { it.text == "Regenerate" }.isEnabled)
-            descendants(tab).filterIsInstance<JButton>().single { it.text == "Clear tabs" }.doClick()
-            assertFalse(tab.state.summariesVisible)
+            descendants(tab).filterIsInstance<JButton>().single { it.text == "Clear canvas" }.doClick()
+            assertFalse(tab.state.isShown(CanvasTabKey.Summaries))
             assertTrue(descendants(tab.canvas).none { it.name == "summary-split-panels" })
             open.doClick()
-            assertTrue(tab.state.summariesVisible)
+            assertTrue(tab.state.isShown(CanvasTabKey.Summaries))
             assertTrue(tab.state.summaries.complete)
             assertEquals(1, descendants(tab.canvas).count { it.name == "summary-split-panels" })
             assertFalse("Reopening completed summaries must not start a run", tab.workBusy)
@@ -1954,47 +1794,36 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
         }
     }
 
-    fun `test scoped tools cannot read or annotate other files and closed tabs reject captured tools`() {
+    fun `test tools read and annotate only the reviewed files and closed reviews reject captured tools`() {
         var selection = listOf("src/a.kt", "src/b.kt")
-        val tab = DiffReviewTab(project, setOf("src/a.kt"), { selection }, {})
-        val other = DiffReviewTab(project, null, { selection }, {})
+        val tab = DiffReviewWorkspace(project, { selection }, {})
         try {
             val snapshot = ReviewSnapshot(listOf(file("src/a.kt"), file("src/b.kt")), emptyList())
             tab.update(snapshot)
-            other.update(snapshot)
             val context = tab.captureContext()
-            val otherContext = other.captureContext()
             selection = listOf("src/b.kt")
             runWithEvents {
                 val data = JsonParser.parseString(context.state(0)).asJsonObject
-                assertEquals(1, data["total_files"].asInt)
-                assertEquals(listOf("src/a.kt"), data["selected_paths"].asJsonArray.map { it.asString })
-                assertEquals(listOf("src/a.kt"), data["files"].asJsonArray.map { it.asJsonObject["path"].asString })
-                rejected { context.read(listOf("src/b.kt"), 0) }
-                rejected { context.addNotes(listOf(ReviewNote(listOf("src/a.kt", "src/b.kt"), "Out of scope"))) }
-                context.addNotes(listOf(ReviewNote(listOf("src/a.kt"), "Scoped note")))
-                assertTrue(other.state.notes.isEmpty())
+                assertEquals(2, data["total_files"].asInt)
+                assertEquals(listOf("src/a.kt", "src/b.kt"), data["selected_paths"].asJsonArray.map { it.asString })
+                assertEquals(listOf("src/a.kt", "src/b.kt"), data["files"].asJsonArray.map { it.asJsonObject["path"].asString })
+                rejected { context.read(listOf("src/c.kt"), 0) }
+                rejected { context.addNotes(listOf(ReviewNote(listOf("src/a.kt", "src/c.kt"), "Not reviewed"))) }
+                context.addNotes(listOf(ReviewNote(listOf("src/a.kt"), "Reviewed note")))
+                assertEquals(1, tab.state.notes.size)
                 Disposer.dispose(tab)
                 rejected { context.state(0) }
                 rejected { context.read(listOf("src/a.kt"), 0) }
-                rejected { context.addNotes(listOf(ReviewNote(listOf("src/a.kt"), "Closed tab"))) }
-                otherContext.addNotes(listOf(ReviewNote(listOf("src/b.kt"), "Still open")))
-                assertEquals(
-                    "Still open",
-                    other.state.notes
-                        .single()
-                        .text,
-                )
+                rejected { context.addNotes(listOf(ReviewNote(listOf("src/a.kt"), "Closed review"))) }
             }
         } finally {
             Disposer.dispose(tab)
-            Disposer.dispose(other)
         }
     }
 
     fun `test snapshot inlines small patches omits defaults and reads several files within a budget`() {
         val big = "+" + "x".repeat(9000) + "\n"
-        val tab = DiffReviewTab(project, null, { listOf("src/b.kt") }, {})
+        val tab = DiffReviewWorkspace(project, { listOf("src/b.kt") }, {})
         try {
             tab.update(
                 ReviewSnapshot(
@@ -2041,47 +1870,6 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
         } finally {
             Disposer.dispose(tab)
         }
-    }
-
-    private fun assertVisibleHeader(
-        panel: Container,
-        tabs: JBTabs,
-        info: TabInfo,
-    ) {
-        // Run the same action update as visible native tabs before laying out the offscreen hierarchy, such as the hub's editor.
-        (tabs.getTabLabel(info) as TabLabel).updateTabActions()
-        val root = javax.swing.SwingUtilities.getRootPane(panel) ?: generateSequence<Container>(panel) { it.parent }.last()
-        root.setSize(1200, 900)
-
-        fun layout(container: Container) {
-            container.doLayout()
-            container.components.filterIsInstance<Container>().forEach(::layout)
-        }
-        layout(root)
-        val header = tabs.getTabLabel(info) as Container
-        assertTrue("Tab header must have visible bounds", header.isVisible && header.width > 0 && header.height > 0)
-        val title =
-            descendants(header)
-                .filterIsInstance<SimpleColoredComponent>()
-                .single { it.getCharSequence(false).toString() == info.text }
-        assertTrue("Title must have space to render", title.isVisible && title.width >= title.preferredSize.width && title.height > 0)
-        val close = closeButton(tabs, info)
-        assertTrue("Close control must always be visible", close.isVisible && close.width > 0 && close.height > 0)
-    }
-
-    private fun closeButton(
-        tabs: JBTabs,
-        info: TabInfo,
-    ): InplaceButton {
-        val header = tabs.getTabLabel(info) as TabLabel
-        header.updateTabActions()
-        val buttons = descendants(header).filterIsInstance<InplaceButton>()
-        assertEquals(
-            "Expected a close control in ${header.javaClass.name}: ${descendants(header).map { it.javaClass.simpleName }}",
-            1,
-            buttons.size,
-        )
-        return buttons.single().also { assertEquals("Close Tab", it.toolTipText) }
     }
 
     private fun file(path: String) = ReviewFile(path, "/project/$path", null, "modified", "-old\n+new\n", "1")

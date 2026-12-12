@@ -8,7 +8,7 @@ import dev.insight.review.buildSummaryTree
 import dev.insight.review.buildTopicSummaryTree
 import dev.insight.review.chatFocus
 import dev.insight.review.chatFocusPrompt
-import dev.insight.review.chatFocusTabName
+import dev.insight.review.chatFocusTitle
 import dev.insight.review.current
 import dev.insight.review.summarize
 import dev.insight.review.topicReadingSummaries
@@ -34,7 +34,7 @@ class ChatFocusTest {
             listOf("Summary of root.", "Summary of directory:src.", "Summary of directory:src/app."),
             focus.context.map { it.text },
         )
-        assertEquals("Chat: app", chatFocusTabName(focus))
+        assertEquals("Chat: app", chatFocusTitle(focus))
     }
 
     @Test fun `a file focuses on itself, and entries outside the scope focus on nothing`() {
@@ -126,7 +126,7 @@ class ChatFocusTest {
                 fail("Removed files must not be rendered")
                 null
             }
-        assertTrue(prompt, "The focus no longer has files in this tab's current scope." in prompt)
+        assertTrue(prompt, "The focus no longer has files in the review's current scope." in prompt)
         assertTrue(prompt, "The focused summary entry no longer exists" in prompt)
         assertFalse(prompt, "read with read_code" in prompt)
         assertFalse(prompt, "Summary of" in prompt)

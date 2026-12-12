@@ -41,15 +41,15 @@ import dev.insight.review.ui.AtomRowTransitions
 import dev.insight.review.ui.ContextualLinkedTextNavigator
 import dev.insight.review.ui.LinkedTextNavigator
 import dev.insight.review.ui.LinkedTextPane
-import dev.insight.review.ui.ReviewTab
+import dev.insight.review.ui.ReviewWorkspace
 import dev.insight.review.ui.openReportFile
 import dev.insight.review.ui.openReportFileAsync
 import dev.insight.settings.PreferenceKeys
 import dev.insight.ui.AccessibleCanvas
-import dev.insight.ui.accessibleAs
-import dev.insight.ui.keyboardReachable
 import dev.insight.ui.CardChrome
 import dev.insight.ui.UiMotion
+import dev.insight.ui.accessibleAs
+import dev.insight.ui.keyboardReachable
 import dev.insight.ui.labelListCellRenderer
 import dev.insight.ui.paintFocusRing
 import dev.insight.ui.pixelBorder
@@ -298,7 +298,16 @@ internal class WallView(
             isOpaque = false
             add(label)
             add(zoomLabel)
-            for (control in listOf(modeLink, unviewedLink, markAllViewedLink, summariesLink, loadMoreLink, allLink, contextLink, canvasChatLink)) {
+            for (control in listOf(
+                modeLink,
+                unviewedLink,
+                markAllViewedLink,
+                summariesLink,
+                loadMoreLink,
+                allLink,
+                contextLink,
+                canvasChatLink,
+            )) {
                 add(HeaderDivider(control))
                 add(control)
             }
@@ -332,8 +341,10 @@ internal class WallView(
     private val cardMotion = AtomRowTransitions()
     private val summaryMotion = AtomRowTransitions()
     private val contentTimer = Timer(15) { advanceContentMotion() }
+
     @set:TestOnly
     internal var animateContent: Boolean? = null
+
     @set:TestOnly
     internal var contentTime: () -> Long = { System.nanoTime() / 1_000_000 }
 
@@ -357,6 +368,7 @@ internal class WallView(
 
     /** Card width locked once blocks are arranged so newly added wider cards never overlap existing columns. */
     private var lockedCardWidth: Int? = null
+
     /** Keep the overview's slots during filtering, until another layout operation needs to reflow it. */
     private var filteredCardWidth: Int? = null
 
@@ -573,7 +585,10 @@ internal class WallView(
     /** Shows [content]; a new scope relays the blocks out, the same scope keeps where they were moved. */
     fun show(content: WallContent) = show(content, filterChanged = false)
 
-    private fun show(content: WallContent, filterChanged: Boolean) {
+    private fun show(
+        content: WallContent,
+        filterChanged: Boolean,
+    ) {
         lastContent = content
         val filtering = showOnlyUnviewed && review != null
         val incomingAllPaths = wallListedPaths(content.allPaths, filtering, ::isViewed)
@@ -755,7 +770,10 @@ internal class WallView(
         packedFor = null
     }
 
-    private fun animateSummaries(paths: List<String>, open: Boolean) {
+    private fun animateSummaries(
+        paths: List<String>,
+        open: Boolean,
+    ) {
         if (paths.isEmpty()) return
         releaseFilteredCardLayout()
         if (!canAnimateContent()) {
@@ -822,11 +840,12 @@ internal class WallView(
     /** Keeps the first surviving, visible file at its current screen position while the skim column reflows. */
     private fun relayoutContent(update: () -> Unit) {
         val vp = viewport()
-        val anchor = if (mode == WallMode.SKIM && vp != null) {
-            views.firstOrNull { !cardMotion.moving(it.block.path) && !cardMotion.gone(it.block.path) && !it.visibleRect.isEmpty }
-        } else {
-            null
-        }
+        val anchor =
+            if (mode == WallMode.SKIM && vp != null) {
+                views.firstOrNull { !cardMotion.moving(it.block.path) && !cardMotion.gone(it.block.path) && !it.visibleRect.isEmpty }
+            } else {
+                null
+            }
         val previous = vp?.viewPosition
         val anchorY = anchor?.y
         update()
@@ -968,19 +987,21 @@ internal class WallView(
             }
         val previous = if (reuse) views.associateBy { it.block.path } else emptyMap()
         if (!reuse) surface.removeAll()
-        views = blocks.map { block ->
-            previous[block.path]?.takeIf { it.block == block && it.metrics == metrics }?.apply { blockWidth = width }
-                ?: BlockView(block, width, metrics)
-        }
+        views =
+            blocks.map { block ->
+                previous[block.path]?.takeIf { it.block == block && it.metrics == metrics }?.apply { blockWidth = width }
+                    ?: BlockView(block, width, metrics)
+            }
         val attached = views.toMutableSet<JComponent>()
         val viewPaths = views.map { it.block.path }.toSet()
         linkSitesPanels.keys.retainAll(viewPaths)
         attached += linkSitesPanels.values
         if (chats != null) {
-            chatTabs = views.associate { view ->
-                val path = view.block.path
-                path to (chatTabs[path]?.takeIf { previous[path] === view } ?: ChatTab(view))
-            }
+            chatTabs =
+                views.associate { view ->
+                    val path = view.block.path
+                    path to (chatTabs[path]?.takeIf { previous[path] === view } ?: ChatTab(view))
+                }
             attached += chatTabs.values
             chatOpen.retainAll(chatTabs.keys)
             attached += chatOpen.map(::chatPanel)
@@ -2532,11 +2553,11 @@ internal class WallView(
         onAnimationDone = null
     }
 
-    /** Focuses the surface when the wall is opened from its own review tab, but not away from text the reader is typing. */
+    /** Focuses the surface when the wall is opened from its own review, but not away from text the reader is typing. */
     private fun focusWhenOpened() {
         if (!surface.isShowing) return
         val owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner
-        val tab = SwingUtilities.getAncestorOfClass(ReviewTab::class.java, surface)
+        val tab = SwingUtilities.getAncestorOfClass(ReviewWorkspace::class.java, surface)
         if (owner == null ||
             owner !is JTextComponent &&
             tab != null &&
@@ -2951,7 +2972,10 @@ internal class WallView(
         private fun isSketch(): Boolean = textFont().size2D * zoom.toFloat() < SKETCH_FONT_SIZE
 
         private fun richSummaryAvailable(): Boolean =
-            project != null && textScope != null && summary != null && !isSketch() &&
+            project != null &&
+                textScope != null &&
+                summary != null &&
+                !isSketch() &&
                 (block.path in activeSummaryPaths || (!showsSummary && summaryMotion.moving(block.path) && summaryPane != null))
 
         internal val paintsSummary: Boolean
@@ -3557,7 +3581,10 @@ internal class WallView(
 
         override fun getPreferredSize() = logical.let { Dimension((it.width * zoom).roundToInt(), (it.height * zoom).roundToInt()) }
 
-        override fun contains(x: Int, y: Int): Boolean = !cardMotion.moving(block.path) && super.contains(x, y)
+        override fun contains(
+            x: Int,
+            y: Int,
+        ): Boolean = !cardMotion.moving(block.path) && super.contains(x, y)
 
         override fun paint(g: Graphics) {
             val alpha = cardMotion.alpha(block.path)
@@ -4061,7 +4088,10 @@ internal class WallView(
                     if (chats?.hasConversation(path) == true) " (has earlier chats)" else ""
             }
 
-        override fun contains(x: Int, y: Int): Boolean = !cardMotion.moving(path) && super.contains(x, y)
+        override fun contains(
+            x: Int,
+            y: Int,
+        ): Boolean = !cardMotion.moving(path) && super.contains(x, y)
 
         override fun paintComponent(g: Graphics) {
             val g2 = g.create() as Graphics2D
@@ -4140,7 +4170,10 @@ internal class WallView(
 
         fun headerControlFont(): Font = JBFont.small().let { it.deriveFont(it.size2D * HEADER_CONTROL_FONT_SCALE) }
 
-        fun applyOpacity(g: Graphics2D, opacity: Double) {
+        fun applyOpacity(
+            g: Graphics2D,
+            opacity: Double,
+        ) {
             if (opacity >= 1.0) return
             val inherited = (g.composite as? AlphaComposite)?.alpha ?: 1f
             g.composite = AlphaComposite.SrcOver.derive(inherited * opacity.toFloat())

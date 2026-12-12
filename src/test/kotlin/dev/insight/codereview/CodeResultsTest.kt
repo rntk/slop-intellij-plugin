@@ -142,8 +142,8 @@ class CodeResultsTest {
         val tree = codeSummaryTree(snapshot.files)
         json(codeSummariesJson(fillAll(ReviewSummaries(tree)), 0, null))
         val notes = (1..50).map { ReviewNote(listOf(files[it].path), "n".repeat(2000)) }
-        val overview = codeOverview(snapshot, null, files.map { it.path }, notes, emptyList(), fillAll(ReviewSummaries(tree)))
-        assertTrue(overview.length <= CODE_OVERVIEW_CHARS)
+        val overview = codeOverview(snapshot, files.map { it.path }, notes, emptyList(), fillAll(ReviewSummaries(tree)))
+        assertTrue("len=${overview.length} limit=$CODE_OVERVIEW_CHARS", overview.length <= CODE_OVERVIEW_CHARS)
         JsonParser.parseString(overview)
     }
 
@@ -165,7 +165,6 @@ class CodeResultsTest {
             json(
                 codeOverview(
                     snapshot,
-                    setOf("src/app"),
                     listOf("src/app/A.kt"),
                     listOf(ReviewNote(listOf("src/app/A.kt"), "About A")),
                     emptyList(),
@@ -173,7 +172,6 @@ class CodeResultsTest {
                 ),
             )
         assertEquals("src", overview["scope"].asString)
-        assertEquals("fixed selection of 1 paths", overview["tab"].asString)
         assertEquals(3, overview["totals"].asJsonObject["files"].asInt)
         assertEquals(1, overview["totals"].asJsonObject["files_split_into_parts"].asInt)
         assertEquals(2, overview["skipped"].asJsonObject["binary"].asInt)
@@ -239,7 +237,7 @@ class CodeResultsTest {
                 object : CodeReviewContext {
                     override val snapshot = snap
 
-                    override suspend fun overview() = codeOverview(snap, null, emptyList(), emptyList(), emptyList(), null)
+                    override suspend fun overview() = codeOverview(snap, emptyList(), emptyList(), emptyList(), null)
 
                     override suspend fun listFiles(
                         directory: String,

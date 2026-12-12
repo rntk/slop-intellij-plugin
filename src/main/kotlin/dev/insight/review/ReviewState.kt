@@ -2,8 +2,9 @@ package dev.insight.review
 
 import dev.insight.agent.ToolInputException
 import dev.insight.review.atoms.AtomSummaryCache
+import dev.insight.review.wall.WallScope
 
-/** The words of a review tab's state errors: "diff" or "code" phrasing of the same checks. */
+/** The words of a review state's errors: "diff" or "code" phrasing of the same checks. */
 internal class ReviewStateMessages(
     /** Why a tool waits: "The diff is refreshing. …" */
     val refreshing: String,
@@ -18,20 +19,19 @@ internal class ReviewStateMessages(
 internal enum class ReviewSummaryTarget { ORDINARY, TOPICS, GROUPING }
 
 /**
- * EDT-owned state shared by the review tabs: canvas notes and source blocks, summaries, topics and their summaries, the
+ * EDT-owned state of a review: canvas notes and source blocks, summaries, topics and their summaries, the
  * reviewed marks and generated result cache. Every tool is checked against the same [revision] as its evidence;
  * a subclass owns the snapshot and moves to a new revision with [applyRevision].
  */
-abstract class ReviewTabState<S : ReviewSource> internal constructor(
+abstract class ReviewState<S : ReviewSource> internal constructor(
     mode: String,
-    paths: Set<String>?,
     cache: ReviewDiskCache?,
     private val markStore: ReviewedMarkStore?,
     private val summaryTree: (List<S>) -> ReviewSummaryTree,
     private val topicTree: (ReviewTopics) -> ReviewSummaryTree,
     private val messages: ReviewStateMessages,
 ) {
-    private val disk = ReviewCacheSession(cache, mode, paths)
+    private val disk = ReviewCacheSession(cache, mode)
 
     internal fun isCacheLoaded(context: Any): Boolean = disk.isLoaded(context)
 
@@ -59,9 +59,6 @@ abstract class ReviewTabState<S : ReviewSource> internal constructor(
 
     private fun persist() = disk.save(summaries, topics, topicSummaries, grouping, groupingSummaries)
 
-    /** The fixed files and folders of this tab; null follows the whole snapshot. */
-    abstract val scopePaths: Set<String>?
-
     /** The files of the current snapshot. */
     abstract val snapshotFiles: List<S>
 
@@ -82,32 +79,46 @@ abstract class ReviewTabState<S : ReviewSource> internal constructor(
     /** The summary tree of this revision; summaries of unchanged subtrees survive snapshot changes. */
     var summaries = ReviewSummaries(summaryTree(emptyList()))
         private set
-    private val summaryPages = linkedSetOf<CanvasTabKey.SummaryPage>()
-    internal val visibleSummaryPages: Set<CanvasTabKey.SummaryPage> get() = summaryPages.toSet()
-    val summariesVisible: Boolean get() = CanvasTabKey.Summaries in summaryPages
 
-    /** Whether the Charts page is on the canvas; it reads the summary tree, so it needs no summaries. */
-    var chartsVisible = false
+    /** The view pages on the canvas, in the order they were opened; the Wall shows while [wallScope] is set. */
+    private val shownPages = linkedSetOf<CanvasTabKey>()
+
+    /** Whether the page of [key] is on the canvas. */
+    internal fun isShown(key: CanvasTabKey): Boolean = key in shownPages
+
+    /** Puts the page of [key] on the canvas; a subclass may also reset what the page shows, such as a failed count. */
+    internal open fun show(key: CanvasTabKey) {
+        shownPages += key
+    }
+
+    internal fun hide(key: CanvasTabKey) {
+        shownPages -= key
+    }
+
+    internal val visibleSummaryPages: Set<CanvasTabKey.SummaryPage> get() = shownPages.filterIsInstanceTo(linkedSetOf())
+
+    /** The scope of the wall while it is on the canvas; see [wallFiles]. */
+    var wallScope: WallScope? = null
         private set
 
-    /** Whether the Report viewer page is on the canvas. */
-    var reportViewerVisible = false
-        private set
+    fun showWall(scope: WallScope) {
+        wallScope = scope
+    }
 
-    /** Whether the Constructs page is on the canvas. */
-    var errorHandlingVisible = false
-        private set
+    /** The wall's files in the current snapshot, in the scope's order; files that left the snapshot drop out. */
+    internal val wallFiles: List<S> get() =
+        wallScope?.paths?.let { paths ->
+            val byPath = snapshotFiles.associateBy { it.path }
+            paths.mapNotNull(byPath::get)
+        } ?: snapshotFiles
+
     var topics = ReviewTopics(emptyList())
         private set
     var topicSummaries = ReviewSummaries(topicTree(topics))
         private set
-    var topicsVisible = false
-        private set
     var grouping = ReviewTopics(emptyList())
         private set
     var groupingSummaries = ReviewSummaries(groupingTree(grouping))
-        private set
-    var groupingVisible = false
         private set
 
     /** The Atoms view's summaries, retained across snapshot changes. */
@@ -118,18 +129,6 @@ abstract class ReviewTabState<S : ReviewSource> internal constructor(
 
     /** Disk cache for per-file atom summaries in this review mode; null in tests without disk storage. */
     internal val atomCache: AtomSummaryCache? = cache?.let { AtomSummaryCache(it, mode) }
-
-    /** Whether the experimental Atoms page is on the canvas. */
-    var atomsVisible = false
-        private set
-
-    fun showAtoms() {
-        atomsVisible = true
-    }
-
-    fun hideAtoms() {
-        atomsVisible = false
-    }
 
     /** Whether a scheduled pipeline can be skipped because it is complete or unavailable for this review. */
     internal open fun isDone(pipeline: ReviewPipeline): Boolean =
@@ -242,21 +241,15 @@ abstract class ReviewTabState<S : ReviewSource> internal constructor(
     open fun clearNotes() {
         cards.clear()
         sourceCards.clear()
-        summaryPages.clear()
-        chartsVisible = false
-        reportViewerVisible = false
-        errorHandlingVisible =
-            false
-        topicsVisible = false
-        groupingVisible = false
-        atomsVisible = false
+        shownPages.clear()
+        wallScope = null
     }
 
     /** Starts /summaries: an incomplete tree is continued, a complete one is written again. */
     fun startSummaries(expected: Int): ReviewSummaries {
         check(expected)
         if (summaries.complete) clearSummaries()
-        if (summaryPages.isEmpty()) showSummaries()
+        if (visibleSummaryPages.isEmpty()) show(CanvasTabKey.Summaries)
         return summaries
     }
 
@@ -271,38 +264,6 @@ abstract class ReviewTabState<S : ReviewSource> internal constructor(
         persist()
     }
 
-    internal fun showSummaries(page: CanvasTabKey.SummaryPage = CanvasTabKey.Summaries) {
-        summaryPages.add(page)
-    }
-
-    internal fun hideSummaries(page: CanvasTabKey.SummaryPage) {
-        summaryPages.remove(page)
-    }
-
-    fun showCharts() {
-        chartsVisible = true
-    }
-
-    fun hideCharts() {
-        chartsVisible = false
-    }
-
-    fun showReportViewer() {
-        reportViewerVisible = true
-    }
-
-    fun hideReportViewer() {
-        reportViewerVisible = false
-    }
-
-    fun showErrorHandling() {
-        errorHandlingVisible = true
-    }
-
-    fun hideErrorHandling() {
-        errorHandlingVisible = false
-    }
-
     /** Starts /topics: an incomplete result is continued, a complete one is generated again. */
     fun startTopics(): ReviewTopics {
         if (topics.complete) {
@@ -311,16 +272,8 @@ abstract class ReviewTabState<S : ReviewSource> internal constructor(
             disk.forget(ReviewDiskCache.TOPICS, ReviewDiskCache.FILLED)
             persist()
         }
-        topicsVisible = true
+        show(CanvasTabKey.Topics)
         return topics
-    }
-
-    fun showTopics() {
-        topicsVisible = true
-    }
-
-    fun hideTopics() {
-        topicsVisible = false
     }
 
     fun assignTopic(
@@ -358,16 +311,8 @@ abstract class ReviewTabState<S : ReviewSource> internal constructor(
             disk.forget(ReviewDiskCache.GROUPING, ReviewDiskCache.GROUPING_FILLED)
             persist()
         }
-        groupingVisible = true
+        show(CanvasTabKey.Grouping)
         return grouping
-    }
-
-    fun showGrouping() {
-        groupingVisible = true
-    }
-
-    fun hideGrouping() {
-        groupingVisible = false
     }
 
     fun assignGrouping(

@@ -110,7 +110,7 @@ internal suspend fun loadDirectorySnapshot(
     return CodeReviewLoader(project).load(scope, previous = null)
 }
 
-/** Loads a scoped snapshot in the background and opens Topics, Deep Topics, Atoms, or Constructs in a frozen Code Review tab. */
+/** Loads a scoped snapshot in the background, makes it the code review's scope, and opens Topics, Deep Topics, Atoms, or Constructs. */
 @Service(Service.Level.PROJECT)
 internal class ScopedReviewOpener(
     private val project: Project,
@@ -141,7 +141,7 @@ internal class ScopedReviewOpener(
                 }
                 withCodeReviewPanel(project) { panel ->
                     if (project.isDisposed) return@withCodeReviewPanel
-                    val review = panel.scopedReview(snapshot, title) ?: return@withCodeReviewPanel
+                    val review = panel.scopedReview(snapshot) ?: return@withCodeReviewPanel
                     scope.launch(Dispatchers.EDT) {
                         review.awaitInitialSnapshot()
                         if (!project.isDisposed && !review.isDisposed) {

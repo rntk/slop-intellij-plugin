@@ -21,7 +21,7 @@ import java.beans.PropertyChangeListener
 import javax.swing.JComponent
 import javax.swing.JPanel
 
-/** What the canvas editor needs of the review tab that owns the canvas: a diff review or a code review. */
+/** What the canvas editor needs of the review that owns the canvas: a diff review or a code review. */
 internal interface ReviewCanvasOwner {
     val canvas: JComponent
     val isDisposed: Boolean

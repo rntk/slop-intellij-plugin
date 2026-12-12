@@ -3,18 +3,19 @@ package dev.insight.diff
 import dev.insight.callgraph.LineChange
 import dev.insight.diff.walk.Walkthrough
 import dev.insight.diff.walk.walkHunks
+import dev.insight.review.CanvasTabKey
 import dev.insight.review.PatchSource
 import dev.insight.review.ReviewDiskCache
 import dev.insight.review.ReviewPipeline
 import dev.insight.review.ReviewSourceBlock
 import dev.insight.review.ReviewSourceRange
+import dev.insight.review.ReviewState
 import dev.insight.review.ReviewStateMessages
-import dev.insight.review.ReviewTabState
 import dev.insight.review.ReviewedMarkStore
+import dev.insight.review.SnapshotBound
 import dev.insight.review.buildSummaryTree
 import dev.insight.review.buildTopicSummaryTree
 import dev.insight.review.diffCardKey
-import dev.insight.review.wall.WallScope
 
 internal const val DIFF_CHANGED = "The diff changed. Start a new request to review the current snapshot."
 
@@ -56,12 +57,10 @@ data class ReviewSnapshot(
 
 /** EDT-owned state. Every tool is checked against the same revision as its evidence. */
 class DiffReviewState(
-    paths: Set<String>? = null,
     cache: ReviewDiskCache? = null,
     marks: ReviewedMarkStore? = null,
-) : ReviewTabState<ReviewFile>(
+) : ReviewState<ReviewFile>(
         "diff",
-        paths,
         cache,
         marks,
         { buildSummaryTree(it) },
@@ -73,8 +72,6 @@ class DiffReviewState(
             unknownFile = { "$it is not a file included in this diff." },
         ),
     ) {
-    /** Null follows all changes; a fixed set stays scoped even when its files leave the diff. */
-    override val scopePaths: Set<String>? = paths?.toSet()
     var snapshot = ReviewSnapshot(emptyList(), emptyList())
         private set
     override val snapshotFiles: List<ReviewFile> get() = snapshot.files
@@ -84,66 +81,32 @@ class DiffReviewState(
     private val diffCards = linkedMapOf<String, ReviewFile>()
     val diffs: List<ReviewFile> get() = diffCards.values.toList()
 
-    /** Whether Words is on the canvas; its views share counts from the current snapshot. */
-    var wordsVisible = false
-        private set
+    /** The Words page's views, which share counts from the current snapshot. */
     internal val wordsModel = DiffWordsModel()
 
     /** All-files words when already counted for the current snapshot, else null; it never counts, so a hub tile may read it. */
     internal val countedWords: WordChanges? get() = wordsModel.countedAllWords
 
-    fun showWords() {
-        if (wordsModel.needsConstructs && semantic is SemanticResult.Failed) semanticCounted = null
-        wordsVisible = true
-    }
-
-    fun hideWords() {
-        wordsVisible = false
-    }
-
     internal fun selectWordView(view: DiffWordView): Boolean {
         if (!wordsModel.selectView(view)) return false
-        if (view == DiffWordView.CONSTRUCTS && semantic is SemanticResult.Failed) semanticCounted = null
+        if (view == DiffWordView.CONSTRUCTS) semantic.retryFailed()
         return true
     }
 
     internal fun selectWordScope(scope: dev.insight.review.WordScope): Boolean = wordsModel.selectScope(scope)
 
-    /** Whether the semantic changes card is on the canvas; counting needs PSI, so the tab delivers it with [setSemantic]. */
-    var semanticVisible = false
-        private set
-    private var semanticOf: List<ReviewFile>? = null
-    private var semanticCounted: SemanticResult? = null
+    /** The semantic changes count; it needs PSI, so the workspace delivers it to the slot. */
+    internal val semantic = SemanticSlot { snapshot.files }
 
-    /** The result for the current snapshot; [SemanticResult.Counting] until one is delivered. */
-    internal val semantic: SemanticResult get() = semanticCounted?.takeIf { semanticOf === snapshot.files } ?: SemanticResult.Counting
-    internal val semanticPending: Boolean get() = semantic === SemanticResult.Counting
-
-    /** The semantic changes when counted for the current snapshot, else null; reading it starts no count. */
-    internal val readySemantic: SemanticChanges? get() = (semantic as? SemanticResult.Ready)?.changes
-
-    /** Keeps [result] unless the snapshot changed since [files] were counted. */
-    internal fun setSemantic(
-        files: List<ReviewFile>,
-        result: SemanticResult,
-    ): Boolean {
-        if (files !== snapshot.files) return false
-        semanticCounted = result
-        semanticOf = files
-        return true
-    }
-
-    fun showSemantic() {
-        if (semantic is SemanticResult.Failed) semanticCounted = null
-        semanticVisible = true
-    }
-
-    fun hideSemantic() {
-        semanticVisible = false
+    internal override fun show(key: CanvasTabKey) {
+        if (key == CanvasTabKey.Semantic || (key == CanvasTabKey.Words && wordsModel.needsConstructs)) semantic.retryFailed()
+        super.show(key)
     }
 
     /** Whether the semantic count is wanted by a visible card. */
-    internal val semanticWanted: Boolean get() = semanticVisible || (wordsVisible && wordsModel.needsConstructs)
+    internal val semanticWanted: Boolean get() =
+        isShown(CanvasTabKey.Semantic) ||
+            (isShown(CanvasTabKey.Words) && wordsModel.needsConstructs)
 
     /** Commit-range metric trend state for the Trend view of the Metrics card. */
     internal var metricTrend: MetricTrendResult = MetricTrendResult.Idle
@@ -153,31 +116,13 @@ class DiffReviewState(
         metricTrend = result
     }
 
-    /** Whether the moved-code chart is on the canvas; found from the current snapshot's patches when first needed. */
-    var movesVisible = false
-        private set
-    private var movesOf: List<ReviewFile>? = null
-    private var found: CodeMoves? = null
-    internal val moves: CodeMoves get() =
-        found?.takeIf { movesOf === snapshot.files } ?: codeMoves(snapshot.files).also {
-            found = it
-            movesOf = snapshot.files
-        }
+    /** The moved-code chart's moves, found from the current snapshot's patches when first needed. */
+    private val found = SnapshotBound<CodeMoves> { snapshot.files }
+    internal val moves: CodeMoves get() = found.getOrPut { codeMoves(snapshot.files) }
 
     /** [moves] when already found for the current snapshot, else null; it never searches, so a hub tile may read it. */
-    internal val foundMoves: CodeMoves? get() = found?.takeIf { movesOf === snapshot.files }
+    internal val foundMoves: CodeMoves? get() = found.current
 
-    fun showMoves() {
-        movesVisible = true
-    }
-
-    fun hideMoves() {
-        movesVisible = false
-    }
-
-    /** Whether the Walkthrough page is on the canvas. */
-    var walkthroughVisible = false
-        private set
     private var walked: Walkthrough? = null
     private var walkedRevision = -1
 
@@ -187,17 +132,12 @@ class DiffReviewState(
     internal override fun isDone(pipeline: ReviewPipeline): Boolean =
         if (pipeline == ReviewPipeline.WALKTHROUGH) walkthrough?.complete == true else super.isDone(pipeline)
 
-    private var previewOf: List<ReviewFile>? = null
-    private var preview: Walkthrough? = null
+    private val preview = SnapshotBound<Walkthrough> { snapshot.files }
 
     /** [walkthrough], else every hunk of the snapshot pending, split once per snapshot, so the page can show them before a run. */
     internal val walkthroughOrPending: Walkthrough get() =
         walkthrough
-            ?: preview?.takeIf { previewOf === snapshot.files }
-            ?: Walkthrough.pending(walkHunks(snapshot.files)).also {
-                preview = it
-                previewOf = snapshot.files
-            }
+            ?: preview.getOrPut { Walkthrough.pending(walkHunks(snapshot.files)) }
 
     /** Keeps [result] unless the diff changed since the run captured [revision]. */
     internal fun setWalkthrough(
@@ -242,32 +182,7 @@ class DiffReviewState(
     /** The walkthrough the page shows: the selected scoped one, else [walkthroughOrPending]. */
     internal val shownWalkthrough: Walkthrough get() = walkSelection?.let(scopedWalkthroughs::get) ?: walkthroughOrPending
 
-    fun showWalkthrough() {
-        walkthroughVisible = true
-    }
-
-    fun hideWalkthrough() {
-        walkthroughVisible = false
-    }
-
-    /** The scope of the Diffs wall while it is on the canvas; see [wallFiles]. */
-    var wallScope: WallScope? = null
-        private set
-
-    fun showWall(scope: WallScope) {
-        wallScope = scope
-    }
-
-    /** The wall's files in the current snapshot, in the scope's order; files that left the diff drop out. */
-    internal val wallFiles: List<ReviewFile> get() =
-        wallScope?.paths?.let { paths ->
-            val byPath = snapshot.files.associateBy { it.path }
-            paths.mapNotNull(byPath::get)
-        } ?: snapshot.files
-
-    fun update(globalSnapshot: ReviewSnapshot) {
-        val next =
-            scopePaths?.let { paths -> globalSnapshot.copy(files = globalSnapshot.files.filter { it.path in paths }) } ?: globalSnapshot
+    fun update(next: ReviewSnapshot) {
         val comparisonChanged = next.comparison != snapshot.comparison
         val requestChanged = next.comparison.request != snapshot.comparison.request
         // Moving refs invalidate captured tool metadata; only a new request discards unchanged file evidence.
@@ -298,12 +213,7 @@ class DiffReviewState(
     override fun clearNotes() {
         super.clearNotes()
         diffCards.clear()
-        wordsVisible = false
-        semanticVisible = false
-        movesVisible = false
         wordsModel.reset()
-        walkthroughVisible = false
-        wallScope = null
     }
 }
 

@@ -164,7 +164,7 @@ internal fun withSummaryScopes(
     return ContextPick(pick.origin, enriched, pick.data, defaultIndex)
 }
 
-/** Looks up existing summaries from the owning review first, then from open Code or Diff Review tabs. */
+/** Looks up existing summaries from the owning review first, then from the open Code or Diff Review. */
 internal fun projectSummaryLookup(
     project: Project,
     candidates: List<CodeContext>,

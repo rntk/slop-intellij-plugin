@@ -25,7 +25,7 @@ internal class AtomsCanvasActions(
     /** Widens a scoped page back to the whole review. */
     val showWholeReview: () -> Unit = {},
     val remove: () -> Unit = {},
-    /** The review tab's Atoms chats; null leaves chats out of the page. */
+    /** The review's Atoms chats; null leaves chats out of the page. */
     val chats: AtomChats? = null,
 )
 

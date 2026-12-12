@@ -96,7 +96,7 @@ class DiffsWallChatPlatformTest : BasePlatformTestCase() {
     }
 
     fun testWallHeaderStaysInReachAfterScrolling() {
-        val tab = DiffReviewTab(project, null, { emptyList() }, {}, complete = { Completion("Reply.") })
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {}, complete = { Completion("Reply.") })
         try {
             val files = (1..40).map { file("src/File$it.kt") }
             tab.update(ReviewSnapshot(files, emptyList()))
@@ -154,7 +154,7 @@ class DiffsWallChatPlatformTest : BasePlatformTestCase() {
     }
 
     fun `test long provider labels leave room for the chat controls`() {
-        val tab = DiffReviewTab(project, null, { emptyList() }, {}, complete = { Completion("Reply.") })
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {}, complete = { Completion("Reply.") })
         try {
             tab.update(ReviewSnapshot(listOf(file("src/a.kt")), emptyList()))
             chooseView(tab, "Diffs wall")
@@ -202,7 +202,7 @@ class DiffsWallChatPlatformTest : BasePlatformTestCase() {
     fun `test a block's chat tab unfolds independent chats about its file`() {
         val requests = CopyOnWriteArrayList<CompletionRequest>()
         val tab =
-            DiffReviewTab(project, null, { emptyList() }, {}, complete = {
+            DiffReviewWorkspace(project, { emptyList() }, {}, complete = {
                 requests += it
                 Completion("Reply ${requests.size}.")
             })
@@ -285,7 +285,7 @@ class DiffsWallChatPlatformTest : BasePlatformTestCase() {
     fun `test the wall's own chat has every diff on the wall in its context`() {
         val requests = CopyOnWriteArrayList<CompletionRequest>()
         val tab =
-            DiffReviewTab(project, null, { emptyList() }, {}, complete = {
+            DiffReviewWorkspace(project, { emptyList() }, {}, complete = {
                 requests += it
                 Completion("Reply ${requests.size}.")
             })
@@ -353,7 +353,7 @@ class DiffsWallChatPlatformTest : BasePlatformTestCase() {
 
     fun `test wide code block in wall chat enables horizontal scrolling without clipping`() {
         val wideCode = "val extremelyLongIdentifierThatMustNotBeClippedInWallChatPanel = computeValue(alpha, beta, gamma, delta)"
-        val tab = DiffReviewTab(project, null, { emptyList() }, {}, complete = { Completion("```kotlin\n$wideCode\n```") })
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {}, complete = { Completion("```kotlin\n$wideCode\n```") })
         try {
             tab.update(ReviewSnapshot(listOf(file("src/a.kt")), emptyList()))
             chooseView(tab, "Diffs wall")
@@ -389,7 +389,7 @@ class DiffsWallChatPlatformTest : BasePlatformTestCase() {
     }
 
     fun `test wall chat window can be resized by dragging edge and reset on double click`() {
-        val tab = DiffReviewTab(project, null, { emptyList() }, {}, complete = { Completion("Reply.") })
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {}, complete = { Completion("Reply.") })
         try {
             tab.update(ReviewSnapshot(listOf(file("src/a.kt")), emptyList()))
             chooseView(tab, "Diffs wall")

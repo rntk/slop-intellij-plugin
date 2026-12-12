@@ -19,19 +19,14 @@ internal fun codeFocusPrompt(
 }
 
 /** Describes the captured review scope in a model prompt. */
-internal fun codePromptScope(
-    scope: CodeScope,
-    paths: Set<String>?,
-): String {
+internal fun codePromptScope(scope: CodeScope): String {
     if (scope.filePaths != null) return scope.label?.let { "the files in $it" } ?: "the selected files"
-    val name =
-        if (scope.entry) {
-            "the entry file ${scope.path} and the project files it depends on (imports, calls and references, " +
-                "transitively)"
-        } else {
-            scope.path.ifEmpty { "the project root" }
-        }
-    return paths?.let { "${it.size} selected paths of $name" } ?: name
+    return if (scope.entry) {
+        "the entry file ${scope.path} and the project files it depends on (imports, calls and references, " +
+            "transitively)"
+    } else {
+        scope.path.ifEmpty { "the project root" }
+    }
 }
 
 /** One request per file that a /topics run classifies: the missing files, or every file when the topics are complete. */

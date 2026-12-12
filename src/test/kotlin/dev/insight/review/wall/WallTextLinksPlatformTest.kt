@@ -9,11 +9,11 @@ import com.intellij.ui.components.ActionLink
 import dev.insight.agent.ChatBackend
 import dev.insight.agent.ChatMessage
 import dev.insight.agent.ToolCallEvent
-import dev.insight.codereview.CodeReviewTab
+import dev.insight.codereview.CodeReviewWorkspace
 import dev.insight.codereview.codeFile
 import dev.insight.codereview.codeSnapshot
 import dev.insight.diff.DIFFS_WALL_LABELS
-import dev.insight.diff.DiffReviewTab
+import dev.insight.diff.DiffReviewWorkspace
 import dev.insight.diff.DiffsWallContent
 import dev.insight.diff.DiffsWallView
 import dev.insight.diff.ReviewFile
@@ -159,7 +159,7 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
                 after = bText,
             )
 
-        val tab = DiffReviewTab(project, null, { emptyList() }, {})
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {})
         try {
             tab.update(ReviewSnapshot(listOf(diffA, diffB), emptyList()))
             val tree = tab.state.summaries.tree
@@ -299,7 +299,7 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
                 after = aText,
             )
 
-        val tab = DiffReviewTab(project, null, { emptyList() }, {})
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {})
         try {
             tab.update(ReviewSnapshot(listOf(diffA), emptyList()))
             val aId =
@@ -421,7 +421,7 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
             )
 
         val tab =
-            DiffReviewTab(project, null, { emptyList() }, {}, complete = {
+            DiffReviewWorkspace(project, { emptyList() }, {}, complete = {
                 Completion("See `src/B.kt:L1` for the matching change.")
             })
         try {
@@ -460,7 +460,7 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
         val codeA = codeFile("src/A.kt", aText).let { CodeFileShim.withAbs(it, aVf.path) }
         val codeB = codeFile("src/B.kt", bText).let { CodeFileShim.withAbs(it, bVf.path) }
 
-        val tab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
+        val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
         try {
             tab.update(codeSnapshot(codeA, codeB))
             val tree = tab.state.summaries.tree
@@ -513,7 +513,7 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
         val diffA = ReviewFile("src/A.kt", aVf.path, null, "modified", longDiff, "a", before = "", after = "x")
         val longSummary = (1..80).joinToString("\n\n") { "Paragraph $it mentioning `src/A.kt:L1`." }
 
-        val tab = DiffReviewTab(project, null, { emptyList() }, {})
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {})
         try {
             tab.update(ReviewSnapshot(listOf(diffA), emptyList()))
             val tree = tab.state.summaries.tree
@@ -611,7 +611,7 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
                 after = bAfter,
             )
 
-        val tab = DiffReviewTab(project, null, { emptyList() }, {})
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {})
         try {
             tab.update(ReviewSnapshot(listOf(diffA, diffB), emptyList()))
             val aId =
@@ -680,7 +680,7 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
             )
 
         val tab =
-            DiffReviewTab(project, null, { emptyList() }, {}, complete = {
+            DiffReviewWorkspace(project, { emptyList() }, {}, complete = {
                 Completion("Uses `skimProc()` from helper.")
             })
         try {
@@ -945,7 +945,7 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
                 after = aText,
             )
 
-        val tab = DiffReviewTab(project, null, { emptyList() }, {})
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {})
         try {
             tab.update(ReviewSnapshot(listOf(diffA), emptyList()))
             val tree = tab.state.summaries.tree

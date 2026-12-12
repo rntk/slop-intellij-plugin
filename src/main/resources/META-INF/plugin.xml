@@ -58,7 +58,7 @@
                            key="notification.group.insight.workbench"/>
         <toolWindow id="Insight Chat" anchor="right" icon="/icons/chat.svg"
                     factoryClass="dev.insight.chat.ChatToolWindowFactory"/>
-        <!-- Review tool windows hold only the selected review tab's chat; their stripe buttons open the hub in the editor. -->
+        <!-- Review tool windows hold only the review's chat; their stripe buttons open the hub in the editor. -->
         <toolWindow id="Diff Review" anchor="right" icon="/icons/diff-review.svg" doNotActivateOnStart="true"
                     factoryClass="dev.insight.diff.DiffReviewToolWindowFactory"/>
         <toolWindow id="Code Review" anchor="right" icon="/icons/code-review.svg" doNotActivateOnStart="true"

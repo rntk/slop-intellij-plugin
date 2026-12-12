@@ -4,5 +4,5 @@ Choose **Diff overview** from the **View** selector in the [**Words** tab](diff-
 
 Entry points for further exploration:
 
-- [DiffReviewTab.kt](../src/main/kotlin/dev/insight/diff/DiffReviewTab.kt) — how the overview fits into a review
+- [DiffReviewWorkspace.kt](../src/main/kotlin/dev/insight/diff/DiffReviewWorkspace.kt) — how the overview fits into a review
 - [DiffOverviewChart.kt](../src/main/kotlin/dev/insight/diff/DiffOverviewChart.kt) — overview display and navigation to diffs

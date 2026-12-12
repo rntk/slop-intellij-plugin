@@ -11,7 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * A review tab's Atoms chats, one set of conversations per [AtomChatFocus.key], kept for the tab's life so they outlast the
+ * A review's Atoms chats, one set of conversations per [AtomChatFocus.key], kept for the review's life so they outlast the
  * page's rebuilds, scopes and runs. [backend] answers one turn about a focus; it is called off the EDT. EDT otherwise.
  */
 internal class AtomChats(
@@ -59,7 +59,7 @@ internal class AtomChats(
     override fun dispose() = Unit
 }
 
-/** What the Atoms page needs to open chats: the tab's [chats], and the dock that shows one. */
+/** What the Atoms page needs to open chats: the review's [chats], and the dock that shows one. */
 internal class AtomChatPort(
     val chats: AtomChats,
     /** Shows the chat about a focus in the page's chat pane and moves the keyboard to its input. */

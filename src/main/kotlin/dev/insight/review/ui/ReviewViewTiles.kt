@@ -6,9 +6,9 @@ import dev.insight.review.ReviewTopics
 import java.util.Locale
 
 /**
- * One view of a review tab, shown as a tile of the tab's [ReviewTileGrid]: the canvas page it opens, its [label], what the
+ * One view of a review, shown as a tile of the review's [ReviewTileGrid]: the canvas page it opens, its [label], what the
  * page shows, and the [stats] on its tile. [stats] runs on the EDT and reads only values already in memory; see
- * [ReviewTab.scheduleTileRefresh].
+ * [ReviewWorkspace.scheduleTileRefresh].
  */
 internal class ReviewViewOption(
     val key: CanvasTabKey,
@@ -19,10 +19,10 @@ internal class ReviewViewOption(
     override fun toString() = label
 }
 
-/** The tile that opens the Start page, where the tab's source is chosen. */
+/** The tile that opens the Start page, where the review's source is chosen. */
 internal const val SOURCE_TILE = "source"
 
-/** The tile that shows the tab's chat in the side panel. */
+/** The tile that shows the review's chat in the side panel. */
 internal const val CHAT_TILE = "chat"
 
 /** The stable id of the tile of the view on [key]'s page: "view-summaries", "view-words", … */
@@ -53,7 +53,7 @@ internal fun viewTileId(key: CanvasTabKey): String =
     }
 
 /*
- * The stats on the hub's tiles; see [ReviewTab.scheduleTileRefresh]. They are read on the EDT from values a review already
+ * The stats on the hub's tiles; see [ReviewWorkspace.scheduleTileRefresh]. They are read on the EDT from values a review already
  * holds, so none of these functions loads, parses or counts anything beyond a pass over in-memory collections.
  */
 
@@ -103,5 +103,5 @@ internal fun chatStats(
         if (busy) add(ReviewTileStat("…", "replying"))
     }
 
-/** How long a review tab waits after a change before it updates its tiles' stats, so a burst of changes updates them once. */
+/** How long a review waits after a change before it updates its tiles' stats, so a burst of changes updates them once. */
 internal const val TILE_REFRESH_MS = 200

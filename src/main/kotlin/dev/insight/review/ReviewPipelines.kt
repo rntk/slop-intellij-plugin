@@ -20,7 +20,7 @@ internal enum class ReviewPipeline(
     WALKTHROUGH("Walkthrough", "Trace what caused each change and what it leads to", diffOnly = true),
     ;
 
-    /** The background progress title of a run; [subject] is the tab's evidence vocabulary, "code" or "change". */
+    /** The background progress title of a run; [subject] is the review's evidence vocabulary, "code" or "change". */
     fun progressTitle(subject: String): String =
         when (this) {
             SUMMARIES, TOPIC_SUMMARIES, GROUPING_SUMMARIES -> "Generating $subject summaries"

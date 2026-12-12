@@ -165,7 +165,7 @@ data class ErrorHandlingIgnore(
     }
 }
 
-/** Lifecycle of the background error-handling scan for a review tab. */
+/** Lifecycle of the background error-handling scan for a review. */
 sealed interface ErrorHandlingResult {
     data object Loading : ErrorHandlingResult
 

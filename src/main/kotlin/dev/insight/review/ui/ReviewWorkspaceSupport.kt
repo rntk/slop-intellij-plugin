@@ -11,6 +11,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.ui.SimpleTextAttributes
+import com.intellij.ui.components.ActionLink
 import com.intellij.ui.treeStructure.Tree
 import com.intellij.util.ui.JBUI
 import dev.insight.InsightBundle
@@ -132,7 +133,7 @@ internal class ReviewContextSummaryLauncher(
                         },
                     )
                 } catch (e: CancellationException) {
-                    // Progress-only cancellation completes the card; tab/job cancellation must propagate.
+                    // Progress-only cancellation completes the card; workspace/job cancellation must propagate.
                     currentCoroutineContext().ensureActive()
                     Result.failure(e)
                 } catch (e: Exception) {
@@ -144,28 +145,45 @@ internal class ReviewContextSummaryLauncher(
 }
 
 /**
- * A review tool window's content: the selected review tab's chat, at the full height of the side panel. The tabs and their
- * views live on the hub in the editor area (see [ReviewHubScreen]); a Swing chat has one parent, so it moves here whenever
- * its review tab is selected.
+ * A review tool window's content: the review's chat, at the full height of the side panel. The review's views live on the
+ * hub in the editor area (see [ReviewHubScreen]).
  */
 internal class ReviewSidePages : JPanel(BorderLayout()) {
-    private val chatTitle = JLabel().apply { border = JBUI.Borders.empty(4, 12, 0, 12) }
+    private val chatTitle = JLabel()
+    private var clearFocus: (() -> Unit)? = null
+    private val clearFocusLink =
+        ActionLink("Whole review") { clearFocus?.invoke() }.apply {
+            toolTipText = "Ask about the whole review instead of the focus; the conversation starts again"
+            isVisible = false
+        }
+    private val titleRow =
+        JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+            border = JBUI.Borders.empty(4, 12, 0, 12)
+            add(chatTitle, BorderLayout.CENTER)
+            add(clearFocusLink, BorderLayout.EAST)
+        }
     private val chatHost = JPanel(BorderLayout())
     private var chat: JComponent? = null
     private var input: JComponent? = null
 
     init {
-        add(chatTitle, BorderLayout.NORTH)
+        add(titleRow, BorderLayout.NORTH)
         add(chatHost, BorderLayout.CENTER)
     }
 
-    /** Shows [chat], the conversation of the review tab named [name], focused through [input]; null leaves the page empty. */
+    /**
+     * Shows [chat], the review's conversation titled [title], focused through [input]; null leaves the page empty. With
+     * [onClearFocus], a link widens a focused chat to the whole review.
+     */
     fun showChat(
         chat: JComponent?,
         input: JComponent?,
-        name: String,
+        title: String,
+        onClearFocus: (() -> Unit)? = null,
     ) {
-        chatTitle.text = if (chat == null) "" else "Review tab: $name"
+        chatTitle.text = if (chat == null) "" else title
+        clearFocus = onClearFocus
+        clearFocusLink.isVisible = chat != null && onClearFocus != null
         this.input = input
         if (this.chat === chat) return
         this.chat = chat

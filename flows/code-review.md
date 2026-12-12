@@ -7,7 +7,7 @@ Readers choose the scope as a folder, the project, or an entry file with its dep
 Entry points for further exploration:
 
 - [CodeReviewPanel.kt](../src/main/kotlin/dev/insight/codereview/CodeReviewPanel.kt) — review workspace
-- [CodeReviewTab.kt](../src/main/kotlin/dev/insight/codereview/CodeReviewTab.kt) — per-scope review experience
+- [CodeReviewWorkspace.kt](../src/main/kotlin/dev/insight/codereview/CodeReviewWorkspace.kt) — the code review session
 - [CodeScopeControls.kt](../src/main/kotlin/dev/insight/codereview/CodeScopeControls.kt) — scope and exclusions
-- [review-shell.md](review-shell.md) — Start page, hub, and tabs
+- [review-shell.md](review-shell.md) — Start page, hub, and the single review
 - [charts-tab.md](charts-tab.md) — overview charts and tree exploration

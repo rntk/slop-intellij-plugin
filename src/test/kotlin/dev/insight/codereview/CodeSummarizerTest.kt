@@ -207,7 +207,7 @@ class CodeSummarizerTest {
         val tree = codeSummaryTree(large.files)
         val started = System.nanoTime()
         val system = CodeSummaryEvidence(large).leafSystem(tree, "")
-        val overview = codeOverview(large, null, files.take(500).map { it.path }, emptyList(), emptyList(), ReviewSummaries(tree))
+        val overview = codeOverview(large, files.take(500).map { it.path }, emptyList(), emptyList(), ReviewSummaries(tree))
         assertTrue("Took ${(System.nanoTime() - started) / 1_000_000} ms", System.nanoTime() - started < 5_000_000_000)
         assertTrue(system.length < 5_500)
         assertTrue(system.contains("module0/ (500 files)"))

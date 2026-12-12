@@ -227,7 +227,7 @@ class CodeReviewLoaderTest : BasePlatformTestCase() {
         // web/c.js, and the legacy and test folders without their contents.
         assertEquals(3, snapshot.excludedCount)
         assertTrue(codeStatusText(snapshot).endsWith("· 3 excluded"))
-        assertTrue("excluded_patterns" in codeOverview(snapshot, null, emptyList(), emptyList(), emptyList(), null))
+        assertTrue("excluded_patterns" in codeOverview(snapshot, emptyList(), emptyList(), emptyList(), null))
 
         assertEquals(
             listOf("ex/legacy/deep/older.kt", "ex/legacy/old.kt", "ex/test/t.kt", "ex/web/d.ts"),

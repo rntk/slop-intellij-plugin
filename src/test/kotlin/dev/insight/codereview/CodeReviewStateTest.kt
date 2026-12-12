@@ -2,6 +2,7 @@ package dev.insight.codereview
 
 import dev.insight.agent.SourceSide
 import dev.insight.agent.ToolInputException
+import dev.insight.review.CanvasTabKey
 import dev.insight.review.ReviewNote
 import dev.insight.review.ReviewSourceRange
 import dev.insight.review.ReviewSummaries
@@ -21,10 +22,7 @@ class CodeReviewStateTest {
     private val c = codeFile("docs/c.md", "# Docs\n")
     private val big = codeFile("src/lib/Big.kt", largeSource())
 
-    private fun state(
-        vararg files: CodeFile,
-        paths: Set<String>? = null,
-    ) = CodeReviewState(paths).apply { update(codeSnapshot(*files)) }
+    private fun state(vararg files: CodeFile) = CodeReviewState().apply { update(codeSnapshot(*files)) }
 
     private fun CodeReviewState.fill() = fillAll(summaries) { summarize(revision, it) }
 
@@ -63,7 +61,7 @@ class CodeReviewStateTest {
     }
 
     @Test fun `notes are validated against the scope and kept below the limit`() {
-        val state = state(a, b, paths = setOf("src/app"))
+        val state = state(a, b)
         assertEquals(listOf(a.path, b.path), state.snapshot.files.map { it.path })
         assertRejected("not a file in this review's scope") { state.addNotes(1, listOf(ReviewNote(listOf(c.path), "x"))) }
         assertRejected("Note 2: Use a note of 1–2000") {
@@ -121,22 +119,6 @@ class CodeReviewStateTest {
         assertEquals(3, state.revision)
         assertEquals("file ${a.path}", state.text(a.path))
         assertEquals("file ${b.path}", state.text(b.path))
-    }
-
-    @Test fun `a fixed tab scope follows its folders and keeps summaries of its files`() {
-        val state = state(a, b, c, paths = setOf("src/app/"))
-        assertEquals(
-            setOf(a.path, b.path),
-            state.snapshot.files
-                .map { it.path }
-                .toSet(),
-        )
-        state.fill()
-        val added = codeFile("src/app/new.kt", "fun n() = 3\n")
-        state.update(codeSnapshot(a, b, c, added))
-        assertEquals(listOf(a.path, b.path, added.path), state.snapshot.files.map { it.path })
-        assertEquals("file ${a.path}", state.text(a.path))
-        assertNull(state.text(added.path))
     }
 
     @Test fun `parts of a large file keep their summaries when another part is edited`() {
@@ -213,7 +195,7 @@ class CodeReviewStateTest {
         state.fill()
         assertTrue(state.summaries.complete)
         assertEquals(0, state.startSummaries(1).count)
-        assertTrue(state.summariesVisible)
+        assertTrue(state.isShown(CanvasTabKey.Summaries))
         state.fill()
         state.clearSummaries()
         assertEquals(0, state.summaries.count)

@@ -40,7 +40,7 @@ internal class CodeScopeControls(
             toolTipText = "Review the whole project"
             addActionListener {
                 field.text = ""
-                apply()
+                apply(keepFixedFiles = false)
             }
         }
 
@@ -123,12 +123,18 @@ internal class CodeScopeControls(
         updateButton()
     }
 
-    /** Validates the draft and applies it; the folder or file must be project content and not excluded. */
-    fun apply() {
+    /**
+     * Validates the draft and applies it; the folder or file must be project content and not excluded. While the path still
+     * shows a fixed list of files (adopted from a scoped view) and [keepFixedFiles], the list stays and only the exclusions
+     * apply; editing the path switches to that folder or entry file.
+     */
+    fun apply(keepFixedFiles: Boolean = true) {
+        val fixed = current?.takeIf { keepFixedFiles && it.filePaths != null && pathIs(it) }
         val scope =
             try {
                 val excludes = CodeExclusions.parse(excludeField.text)
-                readSynchronously { codeScope(project, field.text) }.copy(excludes = excludes)
+                fixed?.copy(excludes = excludes)
+                    ?: readSynchronously { codeScope(project, field.text) }.copy(excludes = excludes)
             } catch (e: IllegalArgumentException) {
                 LOG.debug("Invalid code review scope", e)
                 onError(e.message ?: "Choose a project folder or file.")
@@ -162,6 +168,7 @@ internal class CodeScopeControls(
         applyButton.text = if (refresh) "Refresh" else "Load"
         applyButton.toolTipText =
             when {
+                refresh && current?.filePaths != null -> "Reload the same files; edit the path to review a folder or entry file instead"
                 refresh && current?.entry == true -> "Find the dependencies of this file again and reload them"
                 refresh -> "Reload the files of this folder"
                 else -> "Review the code in this folder, or this file and its dependencies, without the excluded files"

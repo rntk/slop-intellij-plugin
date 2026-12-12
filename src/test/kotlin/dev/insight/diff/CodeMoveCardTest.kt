@@ -6,6 +6,7 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.InplaceButton
 import com.intellij.ui.components.ActionLink
 import dev.insight.callgraph.LineChange
+import dev.insight.review.CanvasTabKey
 import dev.insight.review.ui.NoteCanvas
 import java.awt.Container
 import java.awt.event.MouseEvent
@@ -144,10 +145,10 @@ class CodeMoveCardTest : BasePlatformTestCase() {
 
     fun testVisibilityIsClearedWithTheOtherViews() {
         val state = DiffReviewState()
-        state.showMoves()
-        assertTrue(state.movesVisible)
+        state.show(CanvasTabKey.Moves)
+        assertTrue(state.isShown(CanvasTabKey.Moves))
         state.clearNotes()
-        assertFalse(state.movesVisible)
+        assertFalse(state.isShown(CanvasTabKey.Moves))
     }
 
     private fun detail(canvas: Container) = descendants(canvas).filterIsInstance<CodeMoveDetail>().single()

@@ -42,10 +42,9 @@ data class CodeRange(
     val endLine: Int? = null,
 )
 
-/** The tab's bounded view of its scope, sent with every question: totals, skipped files, folders, top summaries, selection and notes. */
+/** The review's bounded view of its scope, sent with every question: totals, skipped files, folders, top summaries, selection and notes. */
 internal fun codeOverview(
     snapshot: CodeSnapshot,
-    scopePaths: Set<String>?,
     selected: List<String>,
     notes: List<ReviewNote>,
     sources: List<ReviewSourceBlock>,
@@ -62,7 +61,6 @@ internal fun codeOverview(
                 .take(30)
                 .map { it.take(200) }
     }
-    result["tab"] = if (scopePaths == null) "whole scope" else "fixed selection of ${scopePaths.size} paths"
     result["totals"] =
         buildMap {
             put("files", snapshot.files.size)
@@ -98,6 +96,9 @@ internal fun codeOverview(
 
     fun fits() = text().length <= budget
     if (sources.isNotEmpty()) result["source_blocks_count"] = sources.size
+    // The counts are fixed fields: set before the outline and summaries fill the budget, so they always fit.
+    if (selected.isNotEmpty()) result["selected_count"] = selected.size
+    if (notes.isNotEmpty()) result["notes_count"] = notes.size
 
     // The folder outline gets what is left after the fixed fields, keeping room for summaries, selection and notes.
     var outlineChars = minOf(4_000, budget - text().length - budget / 3)
@@ -138,7 +139,6 @@ internal fun codeOverview(
     }
 
     if (selected.isNotEmpty()) {
-        result["selected_count"] = selected.size
         val shown = mutableListOf<String>()
         result["selected_paths"] = shown
         for (path in selected.take(100)) {
@@ -152,7 +152,6 @@ internal fun codeOverview(
     }
 
     if (notes.isNotEmpty()) {
-        result["notes_count"] = notes.size
         val excerpts = mutableListOf<Map<String, Any>>()
         result["notes"] = excerpts
         for (note in notes.take(20)) {

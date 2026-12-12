@@ -32,8 +32,8 @@ import dev.insight.review.ReviewedFiles
 import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
 import dev.insight.review.resummaryRequest
-import dev.insight.ui.notifyWorkbench
 import dev.insight.ui.CardChrome
+import dev.insight.ui.notifyWorkbench
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
 import java.awt.BorderLayout

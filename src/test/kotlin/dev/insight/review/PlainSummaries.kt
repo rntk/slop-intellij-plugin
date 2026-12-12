@@ -16,17 +16,17 @@ internal fun ReviewSummaries.summarize(
     reuseSingleChildren: Boolean,
 ): ReviewSummaries = summarize(entries.plain(), reuseSingleChildren)
 
-internal fun ReviewTabState<*>.summarize(
+internal fun ReviewState<*>.summarize(
     expected: Int,
     entries: Map<Int, String>,
 ): ReviewSummaries = summarize(expected, entries.plain())
 
-internal fun ReviewTabState<*>.summarizeTopics(
+internal fun ReviewState<*>.summarizeTopics(
     expected: Int,
     entries: Map<Int, String>,
 ): ReviewSummaries = summarizeTopics(expected, entries.plain())
 
-internal fun ReviewTabState<*>.summarizeGrouping(
+internal fun ReviewState<*>.summarizeGrouping(
     expected: Int,
     entries: Map<Int, String>,
 ): ReviewSummaries = summarizeGrouping(expected, entries.plain())

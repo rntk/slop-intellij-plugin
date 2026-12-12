@@ -12,7 +12,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 @Suppress("ktlint:standard:function-naming")
 class ScheduledPipelinesPlatformTest : FileEditorManagerTestCase() {
     fun `test opening views generates nothing`() {
-        val tab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> }, complete = { error("no model") })
+        val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> }, complete = { error("no model") })
         try {
             tab.update(codeSnapshot(codeFile("open/a.kt", "fun a() = 1\n")))
             tab.openSummaries()
@@ -35,7 +35,7 @@ class ScheduledPipelinesPlatformTest : FileEditorManagerTestCase() {
                 }
             },
         )
-        val tab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> }, complete = { error("no model") })
+        val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> }, complete = { error("no model") })
         try {
             tab.update(codeSnapshot(codeFile("scheduled/a.kt", "fun a() = 1\n"), codeFile("scheduled/b.kt", "fun b() = 2\n")))
             tab.schedule(ReviewPipeline.code)

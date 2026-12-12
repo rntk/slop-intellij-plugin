@@ -55,7 +55,7 @@ internal data class CodeWallLinks(
     val openOnWall: ((List<CodeFile>, String) -> Unit)? = null,
 )
 
-/** Optional metrics card actions supplied by [CodeReviewTab]. */
+/** Optional metrics card actions supplied by [CodeReviewWorkspace]. */
 internal data class CodeMetricCardActions(
     val removeSemantic: () -> Unit = {},
     val loadMetricTrend: (String) -> Unit = {},
@@ -150,7 +150,7 @@ internal class CodeCanvasCards(
             refresh = { refresh(CanvasTabKey.Semantic) },
         ).also { Disposer.register(this, it) }
 
-    // One view for the tab session, so block positions survive canvas rebuilds.
+    // One view for the review session, so block positions survive canvas rebuilds.
     private val wallView =
         lazy {
             CodeWallView(

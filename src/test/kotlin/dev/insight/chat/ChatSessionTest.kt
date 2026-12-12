@@ -18,6 +18,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
@@ -177,6 +178,59 @@ class ChatSessionTest : BasePlatformTestCase() {
             session.send("A closed conversation must stay closed")
             assertTrue(session.messages.isEmpty())
         } finally {
+            scope.cancel()
+        }
+    }
+
+    fun `test a turn cancelled by restart that ends late leaves the next turn running`() {
+        val scope = CoroutineScope(SupervisorJob())
+        val firstStarted = CompletableDeferred<Unit>()
+        val releaseFirst = CompletableDeferred<Unit>()
+        val firstEnded = CompletableDeferred<Unit>()
+        val secondStarted = CompletableDeferred<Unit>()
+        var requests = 0
+        val session =
+            ChatSession(project, scope, backendFactory = {
+                object : ChatBackend {
+                    override suspend fun reply(
+                        messages: List<ChatMessage>,
+                        onToolCall: suspend (ToolCallEvent) -> Unit,
+                    ): String {
+                        if (++requests == 1) {
+                            firstStarted.complete(Unit)
+                            try {
+                                awaitCancellation()
+                            } finally {
+                                // Cancellation completes asynchronously, after the next turn has started.
+                                withContext(NonCancellable) { releaseFirst.await() }
+                                firstEnded.complete(Unit)
+                            }
+                        }
+                        secondStarted.complete(Unit)
+                        awaitCancellation()
+                    }
+                }
+            })
+        try {
+            session.send("First question")
+            PlatformTestUtil.waitWithEventsDispatching("First turn should start", { firstStarted.isCompleted }, 5)
+            session.restart("New focus")
+            session.send("Second question")
+            PlatformTestUtil.waitWithEventsDispatching("Second turn should start", { secondStarted.isCompleted }, 5)
+
+            releaseFirst.complete(Unit)
+            PlatformTestUtil.waitWithEventsDispatching("First turn should end", { firstEnded.isCompleted }, 5)
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+
+            assertTrue("The old turn must not release the new one", session.busy)
+            assertEquals(listOf("New focus", "Second question"), session.messages.map { it.text })
+            session.send("Overlapping question")
+            assertEquals(2, requests)
+
+            session.stop()
+            PlatformTestUtil.waitWithEventsDispatching("Stop should end the active turn", { !session.busy }, 5)
+        } finally {
+            session.discard()
             scope.cancel()
         }
     }

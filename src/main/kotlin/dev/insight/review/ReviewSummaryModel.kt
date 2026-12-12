@@ -369,7 +369,7 @@ internal fun addChunkNodes(
 class ReviewSummaries private constructor(
     val tree: ReviewSummaryTree,
     private val texts: Map<Int, Summary>,
-    /** Text restored from disk, rather than written in this tab. Never persisted. */
+    /** Text restored from disk, rather than written in this review. Never persisted. */
     internal val cachedIds: Set<Int>,
     private val readingAliases: Map<Int, Summary>,
 ) {

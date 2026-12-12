@@ -47,7 +47,12 @@ class CanvasSessionNavigationTest : LightJavaCodeInsightFixtureTestCase() {
             card.focused = true
             assertEquals(insets, card.insets)
             val focused = outlinePixel()
-            assertEquals(JBUI.CurrentTheme.Focus.focusColor().rgb, focused)
+            assertEquals(
+                JBUI.CurrentTheme.Focus
+                    .focusColor()
+                    .rgb,
+                focused,
+            )
             assertTrue("Reveal and focus should have distinct outline colors", revealed != focused)
         }
 

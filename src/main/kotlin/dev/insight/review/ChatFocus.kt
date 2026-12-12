@@ -2,7 +2,7 @@ package dev.insight.review
 
 /**
  * What a focused review chat is about: files, folders or a summary entry chosen with To Chat. Its summaries and evidence
- * are pinned to every turn of a new review tab; snapshot tools reach its whole scope and project tools add current context.
+ * are pinned to every turn of a review; snapshot tools reach its whole scope and project tools add current context.
  */
 internal data class ChatFocus(
     val label: String,
@@ -11,7 +11,7 @@ internal data class ChatFocus(
     val lines: IntRange? = null,
     /** Summaries from the whole scope down to the focus. */
     val context: List<SummaryLevel> = emptyList(),
-    /** The chosen summary version, used only while its evidence is unchanged and the tab has no newer text. */
+    /** The chosen summary version, used only while its evidence is unchanged and the review has no newer text. */
     val summarySource: ReviewSummaries? = null,
     val summaryIdentity: String? = null,
     val unavailableFiles: List<String> = emptyList(),
@@ -108,7 +108,7 @@ internal fun chatFocusPrompt(
         append(" (${focus.files.size} file${if (focus.files.size == 1) "" else "s"}). Answer about the focus first. ")
         append("Read other files with the snapshot tools, or use read_file for current project context outside the scope, ")
         append("when a question reaches beyond the focus, and say when you do.")
-        if (focus.files.isEmpty()) append("\n\nThe focus no longer has files in this tab's current scope.")
+        if (focus.files.isEmpty()) append("\n\nThe focus no longer has files in the review's current scope.")
         if (focus.summaryUnavailable) append("\n\nThe focused summary entry no longer exists; use the surviving focused files.")
         if (focus.context.isNotEmpty()) {
             append("\n\nSummaries from the whole $subject down to the focus, generated from the $subject beneath each; ")
@@ -146,14 +146,14 @@ internal fun chatFocusPrompt(
             if (left.size > MAX_LISTED_FILES) append("\n- … and ${left.size - MAX_LISTED_FILES} more")
         }
         if (unavailable.isNotEmpty()) {
-            append("\n\nUnavailable in this tab's current scope; the snapshot tools cannot read these focused files:\n")
+            append("\n\nUnavailable in the review's current scope; the snapshot tools cannot read these focused files:\n")
             append(unavailable.take(MAX_LISTED_FILES).joinToString("\n") { "- $it" })
             if (unavailable.size > MAX_LISTED_FILES) append("\n- … and ${unavailable.size - MAX_LISTED_FILES} more")
         }
     }.trimEnd()
 
-/** A short tab name for [focus]: its last path segment. */
-internal fun chatFocusTabName(focus: ChatFocus): String =
+/** A short chat title for [focus]: its last path segment. */
+internal fun chatFocusTitle(focus: ChatFocus): String =
     "Chat: " +
         focus.label
             .substringBefore(" · ")

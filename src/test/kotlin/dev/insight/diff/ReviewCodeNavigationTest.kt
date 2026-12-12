@@ -16,7 +16,7 @@ import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.TestActionEvent
 import dev.insight.agent.SourceSide
 import dev.insight.codereview.CodeFile
-import dev.insight.codereview.CodeReviewTab
+import dev.insight.codereview.CodeReviewWorkspace
 import dev.insight.codereview.CodeScope
 import dev.insight.codereview.CodeSnapshot
 import dev.insight.context.CodeContext
@@ -262,7 +262,7 @@ class ReviewCodeNavigationTest : FileEditorManagerTestCase() {
     fun testCodeReviewTabEmbeddedReviewContextProvidesDestinationsAndCodeWall() {
         val text = "fun a() = 1\n"
         val codeFile = CodeFile("src/a.kt", "/repo/src/a.kt", text, "v1")
-        val tab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
+        val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
         try {
             tab.update(CodeSnapshot(CodeScope("src", "/repo/src"), listOf(codeFile)))
             val page = tab.canvas.editorPage(CanvasTabKey.Atoms)

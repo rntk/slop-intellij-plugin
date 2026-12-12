@@ -283,25 +283,27 @@ class WallNavigationSwingTest {
     @Test
     fun testViewedFileCanBeRestoredDuringItsPauseAndSkimKeepsTheNextFileInPlace() {
         val viewed = mutableSetOf<String>()
-        val wall = WallView(
-            DIFFS_WALL_LABELS,
-            { _, _ -> },
-            {},
-            chats = null,
-            highlighter = null,
-            openOnCanvas = null,
-            onContext = null,
-            summarize = null,
-            cardWidthScale = 1.0,
-            links = WallLinkSupport(),
-            review = WallReviewSupport(viewed::contains, { path, value -> if (value) viewed.add(path) else viewed.remove(path) }),
-        )
+        val wall =
+            WallView(
+                DIFFS_WALL_LABELS,
+                { _, _ -> },
+                {},
+                chats = null,
+                highlighter = null,
+                openOnCanvas = null,
+                onContext = null,
+                summarize = null,
+                cardWidthScale = 1.0,
+                links = WallLinkSupport(),
+                review = WallReviewSupport(viewed::contains, { path, value -> if (value) viewed.add(path) else viewed.remove(path) }),
+            )
         try {
             var time = 0L
             wall.contentTime = { time }
-            val files = ('a'..'d').map { name ->
-                WallBlock("$name.kt", "$name.kt", "", List(36) { WallLine(WallLine.Kind.ADDED, "+line $it") }, 0)
-            }
+            val files =
+                ('a'..'d').map { name ->
+                    WallBlock("$name.kt", "$name.kt", "", List(36) { WallLine(WallLine.Kind.ADDED, "+line $it") }, 0)
+                }
             wall.show(WallContent(WallScope(null, "Changes"), files))
             wall.switchMode(WallMode.SKIM)
             val pane = JScrollPane(wall.card).apply { setSize(1000, 420) }
@@ -368,25 +370,26 @@ class WallNavigationSwingTest {
     }
 
     @Test
-    fun testSummaryBandCanReverseMidwayWithoutJumping() = withWall { wall, _, _ ->
-        var time = 0L
-        wall.contentTime = { time }
-        wall.animateContent = true
-        val view = wall.blocks.first()
-        wall.toggleAllSummaries()
-        assertTrue(view.showsSummary)
-        assertEquals(0, view.summaryHeight)
-        time += AtomRowTransitions.EXPAND_MS / 4
-        wall.advanceContentMotion()
-        val partlyOpen = view.summaryHeight
-        assertTrue(partlyOpen > 0)
-        wall.toggleAllSummaries()
-        assertFalse(view.showsSummary)
-        assertEquals(partlyOpen, view.summaryHeight)
-        time += AtomRowTransitions.COLLAPSE_MS
-        wall.advanceContentMotion()
-        assertEquals(0, view.summaryHeight)
-    }
+    fun testSummaryBandCanReverseMidwayWithoutJumping() =
+        withWall { wall, _, _ ->
+            var time = 0L
+            wall.contentTime = { time }
+            wall.animateContent = true
+            val view = wall.blocks.first()
+            wall.toggleAllSummaries()
+            assertTrue(view.showsSummary)
+            assertEquals(0, view.summaryHeight)
+            time += AtomRowTransitions.EXPAND_MS / 4
+            wall.advanceContentMotion()
+            val partlyOpen = view.summaryHeight
+            assertTrue(partlyOpen > 0)
+            wall.toggleAllSummaries()
+            assertFalse(view.showsSummary)
+            assertEquals(partlyOpen, view.summaryHeight)
+            time += AtomRowTransitions.COLLAPSE_MS
+            wall.advanceContentMotion()
+            assertEquals(0, view.summaryHeight)
+        }
 
     @Test
     fun testFocusedSummaryShowsAboveTheRowsAndNavigationKeepsScrollingThem() =

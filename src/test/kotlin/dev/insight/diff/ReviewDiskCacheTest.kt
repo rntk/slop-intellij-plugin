@@ -264,11 +264,9 @@ class ReviewDiskCacheTest {
         assertEquals(0, load(snapshot.copy(files = listOf(file.copy(fingerprint = "hash2")))).summaries.count)
     }
 
-    @Test fun `scope and project caches are isolated`() {
+    @Test fun `project caches are isolated`() {
         val state = code()
         fill({ state.summaries }) { state.summarize(state.revision, it) }
-        val scoped = CodeReviewState(setOf("a.kt"), cache()).apply { update(snapshot()) }
-        assertEquals(0, scoped.summaries.count)
         val other = CodeReviewState(cache = ReviewDiskCache(temp.root.toPath().resolve("other"))).apply { update(snapshot()) }
         assertEquals(0, other.summaries.count)
     }

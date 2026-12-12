@@ -163,7 +163,7 @@ class SummaryNavigationTest : BasePlatformTestCase() {
     fun testDiffReviewOpenFileUsesTheReviewSnapshotAndReusesItsEditor() {
         val live = myFixture.addFileToProject("src/sample.kt", "live content\n").virtualFile
         val reviewed = file("src/sample.kt").copy(absolutePath = live.path, after = "review snapshot\n")
-        val tab = DiffReviewTab(project, null, { emptyList() }, {})
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {})
         val editors = FileEditorManager.getInstance(project)
         try {
             tab.update(ReviewSnapshot(listOf(reviewed), emptyList()))

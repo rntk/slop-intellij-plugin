@@ -138,15 +138,15 @@ class CanvasRefreshOptimizationTest {
                     canRun = true,
                 )
 
-            var topicsVisible = false
-            var summariesVisible = false
+            var topicsShown = false
+            var summariesShown = false
             val canvas =
                 NoteCanvas({}, {}).apply {
                     setSize(1200, 800)
                     isPageVisible = { key ->
                         when (key) {
-                            CanvasTabKey.Topics -> topicsVisible
-                            is CanvasTabKey.SummaryPage -> summariesVisible
+                            CanvasTabKey.Topics -> topicsShown
+                            is CanvasTabKey.SummaryPage -> summariesShown
                             else -> true
                         }
                     }
@@ -168,7 +168,7 @@ class CanvasRefreshOptimizationTest {
                     descendants(canvas).filterIsInstance<ChangeTopicHierarchyPanel>().isEmpty(),
                 )
 
-                topicsVisible = true
+                topicsShown = true
                 canvas.selectPage(CanvasTabKey.Topics)
                 val topicPanels = descendants(canvas).filterIsInstance<ChangeTopicHierarchyPanel>()
                 assertEquals(1, topicPanels.size)
@@ -185,7 +185,7 @@ class CanvasRefreshOptimizationTest {
                         .any { it.name == "First" },
                 )
 
-                summariesVisible = true
+                summariesShown = true
                 canvas.selectPage(CanvasTabKey.Summaries)
                 assertEquals(1, descendants(canvas).count { it.name == "summaries-controls" })
             } finally {

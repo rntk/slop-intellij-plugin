@@ -8,4 +8,4 @@ Entry points for further exploration:
 
 - [Charts tab flow](charts-tab.md), [Diffs wall flow](diffs-wall.md), and [Document flow](document.md) — ways to explore a comparison
 - [DiffReviewPanel.kt](../src/main/kotlin/dev/insight/diff/DiffReviewPanel.kt) — review workspace
-- [DiffReviewTab.kt](../src/main/kotlin/dev/insight/diff/DiffReviewTab.kt) — focused review session
+- [DiffReviewWorkspace.kt](../src/main/kotlin/dev/insight/diff/DiffReviewWorkspace.kt) — the diff review session

@@ -43,12 +43,12 @@ class CodeWallPlatformTest : BasePlatformTestCase() {
             listOf(it) + if (it is Container) descendants(it) else emptyList()
         }
 
-    private fun blocks(tab: CodeReviewTab) = descendants(tab.canvas).filterIsInstance<WallView.BlockView>()
+    private fun blocks(tab: CodeReviewWorkspace) = descendants(tab.canvas).filterIsInstance<WallView.BlockView>()
 
-    private fun links(tab: CodeReviewTab) = descendants(tab.canvas).filterIsInstance<ActionLink>()
+    private fun links(tab: CodeReviewWorkspace) = descendants(tab.canvas).filterIsInstance<ActionLink>()
 
     fun `test the view option shows every file and a subset follows the scope`() {
-        val tab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
+        val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
         try {
             tab.update(codeSnapshot(*files.toTypedArray()))
             assertEquals(
@@ -87,7 +87,7 @@ class CodeWallPlatformTest : BasePlatformTestCase() {
             assertNull(tab.state.wallScope!!.paths)
             assertEquals(listOf("src/a.kt", "src/b.kt"), blocks(tab).map { it.block.path })
 
-            descendants(tab).filterIsInstance<JButton>().single { it.text == "Clear tabs" }.doClick()
+            descendants(tab).filterIsInstance<JButton>().single { it.text == "Clear canvas" }.doClick()
             assertNull(tab.state.wallScope)
             assertTrue(blocks(tab).isEmpty())
         } finally {
@@ -98,7 +98,7 @@ class CodeWallPlatformTest : BasePlatformTestCase() {
     fun `test file chats pin their source and the wall chat pins every file`() {
         val requests = CopyOnWriteArrayList<CompletionRequest>()
         val tab =
-            CodeReviewTab(project, null, { emptyList() }, { _, _ -> }, complete = {
+            CodeReviewWorkspace(project, { emptyList() }, { _, _ -> }, complete = {
                 requests += it
                 Completion("Reply ${requests.size}.")
             })
@@ -155,7 +155,7 @@ class CodeWallPlatformTest : BasePlatformTestCase() {
     }
 
     fun `test a folder entry opens its files on the code wall`() {
-        val tab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
+        val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
         try {
             tab.update(codeSnapshot(*files.toTypedArray(), codeFile("lib/d.kt", "fun d() = 1\n")))
             tab.canvas.setSize(1600, 900)

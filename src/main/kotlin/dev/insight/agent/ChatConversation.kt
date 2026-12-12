@@ -2,7 +2,7 @@ package dev.insight.agent
 
 import com.intellij.openapi.Disposable
 
-/** What a view follows of a conversation and sends to it. The chat's session implements it, so review tabs need no chat UI. */
+/** What a view follows of a conversation and sends to it. The chat's session implements it, so reviews need no chat UI. */
 interface ChatConversation {
     val messages: List<ChatMessage>
 
@@ -11,6 +11,9 @@ interface ChatConversation {
 
     /** UI callers and notifications run on the EDT. */
     fun send(text: String)
+
+    /** Stops any running turn and starts a new conversation that opens with [welcome]. */
+    fun restart(welcome: String)
 
     fun subscribe(listener: () -> Unit): Disposable
 

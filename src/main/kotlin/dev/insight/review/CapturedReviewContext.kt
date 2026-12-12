@@ -20,7 +20,7 @@ internal enum class ReviewContextChange {
 
 /** A turn's canvas operations always check the captured revision on the EDT before reading or writing live state. */
 internal abstract class CapturedReviewContext<S : ReviewSource>(
-    private val state: ReviewTabState<S>,
+    private val state: ReviewState<S>,
     protected val capturedRevision: Int,
     private val isClosed: () -> Boolean,
     private val onChanged: (ReviewContextChange) -> Unit,
@@ -30,7 +30,7 @@ internal abstract class CapturedReviewContext<S : ReviewSource>(
     }
 
     protected fun current() {
-        if (isClosed()) throw ToolInputException("This review tab is closed")
+        if (isClosed()) throw ToolInputException("This review is closed")
         state.check(capturedRevision)
     }
 

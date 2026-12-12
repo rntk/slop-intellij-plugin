@@ -12,8 +12,8 @@ import dev.insight.context.ContextKeys
 import dev.insight.context.ContextOrigin
 import dev.insight.context.ContextPick
 import dev.insight.context.ContextSummaryActions
-import dev.insight.context.changeScope
 import dev.insight.context.capturedSourcePick
+import dev.insight.context.changeScope
 import dev.insight.context.prepareContextPicker
 import dev.insight.context.reviewDiffPick
 import dev.insight.review.ReviewSummaryTree

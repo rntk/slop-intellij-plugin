@@ -13,7 +13,7 @@ import com.intellij.ui.components.JBList
 import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.UIUtil
 import dev.insight.agent.SourceSide
-import dev.insight.codereview.CodeReviewTab
+import dev.insight.codereview.CodeReviewWorkspace
 import dev.insight.codereview.codeFile
 import dev.insight.codereview.codeSnapshot
 import dev.insight.context.ContextActionRegistry
@@ -24,7 +24,7 @@ import dev.insight.context.ContextScopeKind
 import dev.insight.context.ReportSelectionActions
 import dev.insight.context.ReviewDestination
 import dev.insight.context.buildContextPicker
-import dev.insight.diff.DiffReviewTab
+import dev.insight.diff.DiffReviewWorkspace
 import dev.insight.diff.ReviewFile
 import dev.insight.diff.ReviewSnapshot
 import dev.insight.review.CanvasTabKey
@@ -73,14 +73,14 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
         val widgetFile = myFixture.addFileToProject("src/demo/Widget.java", sampleJava).virtualFile
         myFixture.addFileToProject("reports/audit.md", reportMarkdown)
 
-        val tab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
+        val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
         try {
             tab.update(codeSnapshot(codeFile("src/demo/Widget.java", sampleJava)))
             assertTrue("Stats must stay empty before a report is loaded", reportViewerStats(tab).isEmpty())
 
             tab.openReportViewer()
             assertEquals(CanvasTabKey.ReportViewer, tab.canvas.selectedKey)
-            assertTrue(tab.state.reportViewerVisible)
+            assertTrue(tab.state.isShown(CanvasTabKey.ReportViewer))
 
             val builder = tab.canvas.reportViewerBuilder
             PlatformTestUtil.waitWithEventsDispatching("Project report files should be indexed", {
@@ -163,7 +163,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
         myFixture.addFileToProject("src/demo/Widget.java", sampleJava)
 
         // Code Review context pick
-        val codeTab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
+        val codeTab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
         try {
             codeTab.update(codeSnapshot(codeFile("src/demo/Widget.java", sampleJava)))
             val filePick =
@@ -214,7 +214,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
         }
 
         // Diff Review destination & context pick
-        val diffTab = DiffReviewTab(project, null, { emptyList() }, {})
+        val diffTab = DiffReviewWorkspace(project, { emptyList() }, {})
         try {
             val reviewFile =
                 ReviewFile(
@@ -261,7 +261,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
     }
 
     fun `test deleted review file builds diff context pick from before side`() {
-        val diffTab = DiffReviewTab(project, null, { emptyList() }, {})
+        val diffTab = DiffReviewWorkspace(project, { emptyList() }, {})
         try {
             val deletedFile =
                 ReviewFile(
@@ -321,7 +321,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
 
     fun `test paste failure shows status notice in empty state and preserves loaded report`() {
         myFixture.addFileToProject("src/demo/Widget.java", sampleJava)
-        val tab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
+        val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
         try {
             tab.update(codeSnapshot(codeFile("src/demo/Widget.java", sampleJava)))
             tab.openReportViewer()
@@ -372,7 +372,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
         myFixture.addFileToProject("docs/first.md", "See Widget.java:L3\n")
         val secondVf = myFixture.addFileToProject("reports/second.md", "See Widget.java:L6\n").virtualFile
 
-        val tab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
+        val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
         try {
             tab.update(codeSnapshot(codeFile("src/demo/Widget.java", sampleJava)))
             tab.openReportViewer()
@@ -436,7 +436,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
             myFixture.addFileToProject("reports/report-$padded.md", "# Report $padded\n\n$body\n")
         }
 
-        val tab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
+        val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
         val manager = FileEditorManager.getInstance(project)
         try {
             tab.update(codeSnapshot(codeFile("src/demo/Widget.java", sampleJava)))
@@ -555,7 +555,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
         myFixture.addFileToProject("src/demo/Widget.java", sampleJava)
         myFixture.addFileToProject("reports/audit.md", reportMarkdown)
 
-        val tab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
+        val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
         try {
             tab.update(codeSnapshot(codeFile("src/demo/Widget.java", sampleJava)))
             tab.openReportViewer()
@@ -610,7 +610,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
     }
 
     fun `test selected report prose is previewed and can be removed from the current view`() {
-        val tab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
+        val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
         val pickerLifetime = Disposer.newDisposable()
         try {
             tab.update(codeSnapshot(codeFile("src/demo/Widget.java", sampleJava)))
@@ -687,7 +687,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
     fun `test selected text is deleted from the report file in markdown and raw modes`() {
         val original = "# Findings\n\nKeep this excerpt and **this excerpt** here.\n"
         val file = myFixture.addFileToProject("reports/edit.md", original).virtualFile
-        val tab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
+        val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
         try {
             tab.update(codeSnapshot(codeFile("src/demo/Widget.java", sampleJava)))
             tab.openReportViewer()
@@ -749,7 +749,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
     fun `test selected report text offers its linked files as one scope opening them all`() {
         myFixture.addFileToProject("src/demo/Widget.java", sampleJava)
         myFixture.addFileToProject("src/demo/Gadget.java", "package demo;\n\npublic class Gadget {}\n")
-        val tab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
+        val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
         val pickerLifetime = Disposer.newDisposable()
         try {
             tab.update(
@@ -863,7 +863,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
     fun `test single line report link selects line scope by default and diff file wires canvas line without summary tree`() {
         myFixture.addFileToProject("src/demo/Widget.java", sampleJava)
 
-        val codeTab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
+        val codeTab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
         try {
             codeTab.update(codeSnapshot(codeFile("src/demo/Widget.java", sampleJava)))
             val linePick =
@@ -951,4 +951,4 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
 }
 
 /** The Report viewer's stats, which the hub no longer shows on a tab tile, as "value label" texts. */
-private fun reportViewerStats(tab: ReviewTab<*, *>): List<String> = tab.canvas.reportViewerStats().map { "${it.value} ${it.label}" }
+private fun reportViewerStats(tab: ReviewWorkspace<*, *>): List<String> = tab.canvas.reportViewerStats().map { "${it.value} ${it.label}" }

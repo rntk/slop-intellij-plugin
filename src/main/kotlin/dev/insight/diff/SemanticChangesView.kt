@@ -7,6 +7,7 @@ import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.review.SnapshotBound
 import dev.insight.ui.AccessibleCanvas
 import dev.insight.ui.accessibleAs
 import java.awt.Color
@@ -228,5 +229,33 @@ internal class SemanticMetricsTable(
         val ADDED = JBColor(Color(0x1E8449), Color(0x6FCF97))
 
         fun escape(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    }
+}
+
+/**
+ * The semantic metrics of a review's current files, counted with PSI by its workspace and delivered with [set]; shared by
+ * the code and diff review states.
+ */
+internal class SemanticSlot(
+    files: () -> List<*>,
+) {
+    private val counted = SnapshotBound<SemanticResult>(files)
+
+    /** The result for the current snapshot; [SemanticResult.Counting] until one is delivered. */
+    val result: SemanticResult get() = counted.current ?: SemanticResult.Counting
+    val pending: Boolean get() = result === SemanticResult.Counting
+
+    /** The metrics when counted for the current snapshot, else null; reading it starts no count. */
+    val ready: SemanticChanges? get() = (result as? SemanticResult.Ready)?.changes
+
+    /** Keeps [result] unless the snapshot changed since [files] were counted. */
+    fun set(
+        files: List<*>,
+        result: SemanticResult,
+    ): Boolean = counted.set(files, result)
+
+    /** Forgets a failed count, so the card that shows it next counts again. */
+    fun retryFailed() {
+        if (result is SemanticResult.Failed) counted.clear()
     }
 }

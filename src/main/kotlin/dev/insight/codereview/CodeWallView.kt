@@ -46,7 +46,7 @@ internal class CodeWallView(
     chats: WallChats? = null,
     /** The project the files' syntax highlighting is looked up for; highlighting still works without one for most file types. */
     private val project: Project? = null,
-    /** Destinations belonging to the tab that owns this wall. */
+    /** Destinations belonging to the review that owns this wall. */
     private val reviewDestinations: () -> Map<ReviewDestination, () -> Unit> = { emptyMap() },
     private val summaryActions: ContextSummaryActions? = null,
     scope: CoroutineScope? = null,

@@ -46,10 +46,10 @@ import dev.insight.review.ReviewContextChange
 import dev.insight.review.ReviewPipeline
 import dev.insight.review.ReviewPipelineQueue
 import dev.insight.review.ReviewSource
+import dev.insight.review.ReviewState
 import dev.insight.review.ReviewSummariesMode
 import dev.insight.review.ReviewSummarySnapshot
 import dev.insight.review.ReviewSummaryTarget
-import dev.insight.review.ReviewTabState
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ScopedSummaryFill
 import dev.insight.review.SummaryKind
@@ -86,25 +86,23 @@ import javax.swing.SwingUtilities
 import javax.swing.Timer
 
 /**
- * What the Diff Review and Code Review tabs share: one conversation and canvas over a [state], the summaries and topics
+ * What the Diff Review and Code Review workspaces share: one conversation and canvas over a [state], the summaries and topics
  * cards, Explain and To Chat. A subclass creates the [canvas] and [session], lays out its controls and renders the canvas.
  *
- * On the hub (see [ReviewHubScreen]) the tab shows its scope above a [tileGrid]: the source tile, which opens the Start page,
- * one tile per view of [viewOptions], and the tile that opens the chat. The tiles' stats follow the tab through
+ * On the hub (see [ReviewHubScreen]) the workspace shows its scope above a [tileGrid]: the source tile, which opens the Start page,
+ * one tile per view of [viewOptions], and the tile that opens the chat. The tiles' stats follow the workspace through
  * [scheduleTileRefresh].
  */
-internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
+internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
     protected val project: Project,
     val state: T,
-    /** Pinned to every turn of this tab's chat; see [ChatFocus]. */
-    val focus: ChatFocus?,
     private val vocabulary: ReviewVocabulary,
     protected val complete: CompletionFn? = null,
 ) : JPanel(BorderLayout()),
     Disposable,
     ReviewCanvasOwner {
     init {
-        state.showSummaries()
+        state.show(CanvasTabKey.Summaries)
     }
 
     protected val scope = uiCoroutineScope(project)
@@ -114,15 +112,19 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         context: Any,
         apply: () -> Unit,
     ) {
+        cancelInitialSnapshot()
         if (state.isCacheLoaded(context)) {
             apply()
         } else {
-            initialSnapshotJob =
-                scope.launch {
+            val job =
+                scope.launch(start = CoroutineStart.LAZY) {
                     state.preloadCache(context)
+                    if (initialSnapshotJob !== coroutineContext.job) return@launch
                     initialSnapshotJob = null
                     apply()
                 }
+            initialSnapshotJob = job
+            job.start()
         }
     }
 
@@ -139,26 +141,52 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         private set
     override val isDisposed: Boolean get() = disposed
     override val canvasTitle: String = vocabulary.canvasTitle
-    var onCanvasSelected: () -> Unit = {}
 
     /** What the source tile does: open the panel's Start page. */
     var onOpenSource: () -> Unit = {}
 
-    /** What the chat tile does: select this tab and show its chat in the tool window. */
+    /** What the chat tile does: show the chat in the tool window. */
     var onOpenChat: () -> Unit = {}
 
-    override fun canvasSelected() = onCanvasSelected()
+    /** Told when the chat is focused anew, so the side panel can update its title. */
+    var onChatChanged: () -> Unit = {}
+
+    /** Pinned to every turn of the chat; see [ChatFocus]. Set by To Chat, which starts a new conversation. */
+    var focus: ChatFocus? = null
+        private set
+
+    /** The notice that opens a conversation about [focus], or about the whole review when there is none. */
+    protected abstract fun chatWelcome(): String
+
+    /** Focuses the chat on [focus]: the conversation starts again with its summaries and evidence pinned. */
+    fun focusChat(focus: ChatFocus?) {
+        if (disposed) return
+        this.focus = focus
+        session.restart(chatWelcome())
+        chatFocusChanged()
+        onChatChanged()
+    }
+
+    /** The chat was focused anew (EDT), after its conversation restarted. */
+    protected open fun chatFocusChanged() {}
+
+    /** Focuses the chat on [focus] and shows it, for To Chat on a canvas entry. */
+    protected fun toChat(focus: ChatFocus) {
+        focusChat(focus)
+        onOpenChat()
+    }
+
+    override fun canvasSelected() = Unit
 
     abstract override val canvas: NoteCanvas
     abstract val session: ChatConversation
     protected abstract val summaryLauncher: ContextSummaryLauncher
 
-    /** Shown by the panel's Chat page, so it is not part of the tab's controls. */
+    /** Shown by the panel's Chat page, so it is not part of the workspace's controls. */
     abstract val chat: JComponent
 
     /** Focused when the panel's Chat page is selected. */
     abstract val chatInput: JComponent
-    private var reviewName = ""
     private val artifactFiles = mutableMapOf<CanvasTabKey, ReviewCanvasFile>()
     val canvasFile = artifactFile(CanvasTabKey.Summaries)
     protected val explanations = ExplainResults()
@@ -194,7 +222,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         )
     }
 
-    /** The views of this tab, in the order of their tiles; the first is the one selected initially. */
+    /** The views of the review, in the order of their tiles; the first is the one selected initially. */
     protected abstract fun viewOptions(): List<ReviewViewOption>
 
     /** Opens the page of [key]; summaries, topics and grouping are generated only from their page's buttons or a [schedule]. */
@@ -211,7 +239,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         }
     }
 
-    /** Destinations open this tab's whole review; [ScopedReviewDestination]s can also open only the picked files. */
+    /** Destinations open the whole review; [ScopedReviewDestination]s can also open only the picked files. */
     internal open fun reviewDestinations(): Map<ReviewDestination, () -> Unit> {
         if (disposed || state.refreshing || state.snapshotFiles.isEmpty()) return emptyMap()
         val available = views.map { it.key }.toSet()
@@ -254,7 +282,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         add(ReviewDestination.WORDS, CanvasTabKey.Words)
         add(ReviewDestination.METRICS, CanvasTabKey.Semantic)
         add(ReviewDestination.MOVES, CanvasTabKey.Moves)
-        // The Report viewer is a hub tool rather than one of the tab's views, but it still opens on this tab's canvas.
+        // The Report viewer is a hub tool rather than one of the review's views, but it still opens on the review canvas.
         destinations[ReviewDestination.REPORT_VIEWER] = { if (!disposed && !state.refreshing) openReportViewer() }
         return destinations
     }
@@ -285,7 +313,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
     }
 
     /**
-     * The tab's controls on the hub: [scopeLabel] above the tiles, and below them a small button that empties the canvas
+     * The workspace's controls on the hub: [scopeLabel] above the tiles, and below them a small button that empties the canvas
      * with [clear].
      */
     protected fun tileArea(
@@ -310,9 +338,9 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
             add(
                 JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
                     add(
-                        JButton("Clear tabs").apply {
+                        JButton("Clear canvas").apply {
                             font = JBFont.small()
-                            toolTipText = "Remove this tab's notes, cards and views from its canvas; summaries and topics are kept"
+                            toolTipText = "Remove the notes, cards and views from the canvas; summaries and topics are kept"
                             addActionListener { clear() }
                         },
                     )
@@ -321,7 +349,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
             )
         }
 
-    /** View tiles open only while the tab has files and is not refreshing; the reason shows on the disabled tiles. */
+    /** View tiles open only while the review has files and is not refreshing; the reason shows on the disabled tiles. */
     protected fun updateViewTiles() {
         val enabled = !state.refreshing && state.snapshotFiles.isNotEmpty()
         val reason = if (state.refreshing) "Loading the files; the views open once they are loaded" else vocabulary.noFiles
@@ -353,7 +381,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         return summaries.text(root.id)?.takeIf { it.isNotBlank() }
     }
 
-    /** Told the tab's [overviewSummary] whenever the tiles refresh; the hub shows the selected tab's. */
+    /** Told the [overviewSummary] whenever the tiles refresh; the hub shows it. */
     var onOverviewChanged: (String?) -> Unit = {}
 
     /** Sets every tile's stats now; they read values in memory only (EDT). Internal for tests. */
@@ -374,29 +402,24 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         artifactFiles.getOrPut(key) {
             ReviewCanvasFile(
                 object : ReviewCanvasOwner {
-                    override val canvas get() = this@ReviewTab.canvas.editorPage(key)
+                    override val canvas get() = this@ReviewWorkspace.canvas.editorPage(key)
                     override val isDisposed get() = disposed
-                    override val canvasTitle get() = this@ReviewTab.canvasTitle
+                    override val canvasTitle get() = this@ReviewWorkspace.canvasTitle
 
                     override fun canvasSelected() {
-                        this@ReviewTab.canvas.selectPage(key)
-                        this@ReviewTab.showView(key)
-                        this@ReviewTab.canvasSelected()
+                        this@ReviewWorkspace.canvas.selectPage(key)
+                        this@ReviewWorkspace.showView(key)
+                        this@ReviewWorkspace.canvasSelected()
                     }
                 },
             )
         }
 
-    fun rename(name: String) {
-        reviewName = name
-        updateArtifactFiles()
-    }
-
     private fun updateArtifactFiles() {
         val manager = FileEditorManager.getInstance(project)
         artifactFiles.entries.removeIf { (key, file) ->
             if (key in canvas.pageKeys) {
-                val name = listOf(reviewName, canvas.pageTitle(key)).filter { it.isNotEmpty() }.joinToString(" · ")
+                val name = canvas.pageTitle(key)
                 if (file.name != "$canvasTitle: $name") {
                     file.renameReview(name)
                     manager.updateFilePresentation(file)
@@ -422,10 +445,10 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
 
     protected abstract fun renderCanvas()
 
-    /** Empties the state's snapshot when the tab is disposed. */
+    /** Empties the state's snapshot when the workspace is disposed. */
     protected abstract fun clearSnapshot()
 
-    /** The tab's controls, updated when the chat or a background run changes; see [followSession]. */
+    /** The workspace's controls, updated when the chat or a background run changes; see [followSession]. */
     private var updateControls: () -> Unit = {}
 
     /** Follows the chat: [before] runs first on every change, then the controls and cards are updated. */
@@ -454,15 +477,15 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
             updateArtifactFiles()
         }
         canvas.onRemoveCharts = {
-            state.hideCharts()
+            state.hide(CanvasTabKey.Charts)
             renderCanvas()
         }
         canvas.onRemoveReportViewer = {
-            state.hideReportViewer()
+            state.hide(CanvasTabKey.ReportViewer)
             renderCanvas()
         }
         canvas.onRemoveErrorHandling = {
-            state.hideErrorHandling()
+            state.hide(CanvasTabKey.ErrorHandling)
             renderCanvas()
         }
         canvas.onOpenErrorHandlingFile = { path, line ->
@@ -519,7 +542,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         val revision = state.revision
         val targets = failure.targets.joinToString(limit = 3) { it.label }
         val remaining = if (failure.missingCount == 1) "1 summary still missing" else "${failure.missingCount} summaries still missing"
-        logger<ReviewTab<*, *>>().warn("Summarizing $targets failed: ${failure.reason}")
+        logger<ReviewWorkspace<*, *>>().warn("Summarizing $targets failed: ${failure.reason}")
         notifyWorkbench(
             project,
             "Summary generation incomplete",
@@ -580,7 +603,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
      */
     protected abstract suspend fun runPipeline(pipeline: ReviewPipeline): String?
 
-    /** Answers the Explain request for [target], off the EDT, with the tools and context of this tab's chat but not its transcript. */
+    /** Answers the Explain request for [target], off the EDT, with the tools and context of the chat but not its transcript. */
     protected abstract suspend fun explainReply(target: ExplainTarget): String
 
     /** The pipeline or Explain run in progress; the review runs one at a time, apart from its chat. */
@@ -605,7 +628,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    logger<ReviewTab<*, *>>().warn("$title failed", e)
+                    logger<ReviewWorkspace<*, *>>().warn("$title failed", e)
                     if (!disposed) {
                         notifyWorkbench(
                             project,
@@ -649,7 +672,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
     }
 
     /**
-     * Runs [pipeline] now in the background, unless the tab cannot summarize at the moment; an incomplete run reports what is
+     * Runs [pipeline] now in the background, unless the review cannot summarize at the moment; an incomplete run reports what is
      * left in a notification. Unlike [schedule], it runs even when the pipeline is done, which regenerates its result.
      */
     internal fun startPipeline(pipeline: ReviewPipeline): Job? {
@@ -689,7 +712,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         val inScope = state.snapshotFiles.mapTo(hashSetOf()) { it.path }
         val target = explained.copy(files = explained.files.filter(inScope::contains))
         if (target.files.isEmpty()) return null
-        explanations.start(explainHeading(node.location, target.instructions))
+        explanations.start(explainHeading(node.location, target.instructions), state.revision)
         val job =
             startWork("Explaining the $subject") {
                 val text =
@@ -699,7 +722,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
                         withContext(NonCancellable + Dispatchers.EDT) { showExplanation("Stopped.") }
                         throw e
                     } catch (e: Exception) {
-                        logger<ReviewTab<*, *>>().warn("Explain failed", e)
+                        logger<ReviewWorkspace<*, *>>().warn("Explain failed", e)
                         "The explanation failed: ${describeChatFailure(e)}"
                     }
                 withContext(Dispatchers.EDT) { showExplanation(text) }
@@ -719,29 +742,29 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
     fun openSummaries() = openSummaryPage(CanvasTabKey.Summaries)
 
     private fun openSummaryPage(key: CanvasTabKey.SummaryPage) {
-        state.showSummaries(key)
+        state.show(key)
         renderCanvas()
         showCanvas { canvas.focusSummaries(key) }
     }
 
     protected fun closeSummaryPage(key: CanvasTabKey.SummaryPage) {
-        state.hideSummaries(key)
+        state.hide(key)
         renderCanvas()
     }
 
     private fun openSummariesMode(mode: ReviewSummariesMode) {
-        state.showSummaries()
+        state.show(CanvasTabKey.Summaries)
         renderCanvas()
         showCanvas { canvas.showSummariesMode(mode) }
     }
 
     /**
      * Opens the summaries in the Tree view on the route to [path], a relative or absolute file path; false when the file is not in
-     * this tab's scope. Like [openSummaries], it generates nothing.
+     * the review. Like [openSummaries], it generates nothing.
      */
     fun showInSummaryTree(path: String): Boolean {
         if (disposed || state.snapshotFiles.none { it.path == path || it.absolutePath == path }) return false
-        state.showSummaries()
+        state.show(CanvasTabKey.Summaries)
         renderCanvas()
         showCanvas { canvas.showSummariesInTree(path) }
         return true
@@ -749,14 +772,14 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
 
     /** Puts the Charts page on the canvas and shows it; its charts are computed from the files in scope, not generated. */
     fun openCharts() {
-        state.showCharts()
+        state.show(CanvasTabKey.Charts)
         renderCanvas()
         showCanvas { canvas.focusCharts() }
     }
 
     /** Puts the Report viewer page on the canvas and shows it. */
     fun openReportViewer() {
-        state.showReportViewer()
+        state.show(CanvasTabKey.ReportViewer)
         renderCanvas()
         showCanvas { canvas.focusReportViewer() }
     }
@@ -768,7 +791,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
 
     /** Puts the Constructs page on the canvas, scans the files in scope with PSI, and focuses it. */
     fun openErrorHandling() {
-        state.showErrorHandling()
+        state.show(CanvasTabKey.ErrorHandling)
         analyzeErrorHandling()
         renderCanvas()
         showCanvas { canvas.focusErrorHandling() }
@@ -801,7 +824,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
                         ErrorHandlingResult.Failed("Construct scan cancelled.")
                     } catch (e: Throwable) {
                         if (e is com.intellij.openapi.diagnostic.ControlFlowException || e is VirtualMachineError) throw e
-                        logger<ReviewTab<*, *>>().warn("Construct analysis failed", e)
+                        logger<ReviewWorkspace<*, *>>().warn("Construct analysis failed", e)
                         ErrorHandlingResult.Failed(e.message ?: e.javaClass.simpleName)
                     }
                 if (disposed) return@launch
@@ -815,7 +838,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
     }
 
     protected fun errorHandlingCard(): ErrorHandlingCard? {
-        if (!state.errorHandlingVisible) return null
+        if (!state.isShown(CanvasTabKey.ErrorHandling)) return null
         if (!state.refreshing && state.revision != errorHandlingAnalyzedRevision && state.revision != errorHandlingRunningRevision) {
             analyzeErrorHandling()
         }
@@ -836,13 +859,13 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
     }
 
     fun openTopics() {
-        state.showTopics()
+        state.show(CanvasTabKey.Topics)
         renderCanvas()
         showCanvas { canvas.focusTopics() }
     }
 
     fun openGrouping() {
-        state.showGrouping()
+        state.show(CanvasTabKey.Grouping)
         renderCanvas()
         showCanvas { canvas.focusGrouping() }
     }
@@ -874,7 +897,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
      */
     fun openAtoms(scope: AtomScope? = null) {
         state.atomsView.scope = scope
-        state.showAtoms()
+        state.show(CanvasTabKey.Atoms)
         renderCanvas()
         showCanvas { canvas.focusAtoms() }
         atoms.restore()
@@ -912,7 +935,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         runScheduled()
     }
 
-    /** Starts the next scheduled pipeline when the tab is ready; deferred, so it never starts from within a state notification. */
+    /** Starts the next scheduled pipeline when the review is ready; deferred, so it never starts from within a state notification. */
     protected fun runScheduled() {
         if (pipelineCheck || disposed || pipelines.scheduled.isEmpty()) return
         pipelineCheck = true
@@ -933,6 +956,14 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         runningPipeline?.takeIf { workBusy }?.let { pipelines.schedule(listOf(it)) }
         runningPipeline = null
         stopWork()
+    }
+
+    /**
+     * Drops every scheduled pipeline, including one a refresh queued again. Call it after invalidating for a source adopted
+     * from elsewhere (a scoped view, a captured diff): pipelines scheduled for the previous source must not run on it.
+     */
+    internal fun dropScheduledPipelines() {
+        pipelines.clear()
     }
 
     /**
@@ -960,7 +991,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
     }
 
     protected fun chartsCard(snapshot: ReviewSummarySnapshot): ChartsCard? {
-        if (!state.chartsVisible) return null
+        if (!state.isShown(CanvasTabKey.Charts)) return null
         return ChartsCard(
             summarySnapshot = snapshot,
             revision = state.revision,
@@ -972,13 +1003,20 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
     }
 
     protected fun reportViewerCard(): ReportViewerCard? =
-        if (!state.reportViewerVisible) null else ReportViewerCard(state.snapshotFiles, state.summaries.tree, state.revision)
+        if (!state.isShown(CanvasTabKey.ReportViewer)) null else ReportViewerCard(state.snapshotFiles, state.summaries.tree, state.revision)
 
     protected fun topicsCard() =
-        if (state.topicsVisible) TopicsCard(state.topics, state.summaries, canSummarize, state.topicSummaries) else null
+        if (state.isShown(CanvasTabKey.Topics)) TopicsCard(state.topics, state.summaries, canSummarize, state.topicSummaries) else null
 
     protected fun groupingCard() =
-        if (state.groupingVisible) TopicsCard(state.grouping, state.summaries, canSummarize, state.groupingSummaries) else null
+        if (state.isShown(
+                CanvasTabKey.Grouping,
+            )
+        ) {
+            TopicsCard(state.grouping, state.summaries, canSummarize, state.groupingSummaries)
+        } else {
+            null
+        }
 
     /** Snapshot of the current summary state and pending fills for cards and extensions. */
     protected fun summarySnapshot(): ReviewSummarySnapshot {
@@ -1041,7 +1079,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         if (refreshTileStats) scheduleTileRefresh()
     }
 
-    /** The focus of a To Chat on the files and folders [entries] of this tab's scope; null when they reach no file. */
+    /** The focus of a To Chat on the files and folders [entries] of the review; null when they reach no file. */
     fun focusOn(entries: List<String>): ChatFocus? = chatFocus(entries, state.snapshotFiles.map { it.path }, state.summaries)
 
     override fun dispose() {
@@ -1049,7 +1087,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
         errorHandlingJob?.cancel()
         scopedSummaryFill.cancel()
         pipelines.clear()
-        onCanvasSelected = {}
+        onChatChanged = {}
         onOpenSource = {}
         onOpenChat = {}
         onOverviewChanged = {}
@@ -1085,7 +1123,7 @@ internal abstract class ReviewTab<S : ReviewSource, T : ReviewTabState<S>>(
 }
 
 /**
- * Reads PSI with [read] in a background read action, then runs [apply] on the EDT after [current] checks the tab. With
+ * Reads PSI with [read] in a background read action, then runs [apply] on the EDT after [current] checks the review. With
  * [changed], an edit to PSI in between fails the call with that message, as the result may no longer match the source.
  */
 internal suspend fun <V, R> readPsiThen(
@@ -1122,6 +1160,6 @@ internal fun atomScopeOf(context: CodeContext): AtomScope {
     return AtomScope(label, context.files.toSet(), directory)
 }
 
-/** Resolves the tab's [override] completion (tests) or creates the configured model's client on IO. */
+/** Resolves the workspace's [override] completion (tests) or creates the configured model's client on IO. */
 internal suspend fun resolveCompletion(override: CompletionFn?): CompletionFn =
     override ?: withContext(Dispatchers.IO) { ChatSettings.getInstance().createClient()::complete }

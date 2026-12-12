@@ -16,7 +16,7 @@ import dev.insight.review.openReviewCanvas
 import javax.swing.JComponent
 
 /**
- * Pages that do not depend on a review tab's scope, opened in the editor area from the hub's Tools section instead of
+ * Pages that do not depend on a review's scope, opened in the editor area from the hub's Tools section instead of
  * from tool windows of their own: the saved canvas sessions and the API traffic logs. Each page is built on first open
  * and lives as long as the project; closing its editor only detaches it.
  */

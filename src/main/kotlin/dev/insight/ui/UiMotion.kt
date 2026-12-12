@@ -15,8 +15,7 @@ internal object UiMotion {
     @Volatile
     var reducedMotionOverride: Boolean? = null
 
-    fun isReducedMotionEnabled(): Boolean =
-        reducedMotionOverride ?: java.lang.Boolean.getBoolean(REDUCED_MOTION_PROPERTY)
+    fun isReducedMotionEnabled(): Boolean = reducedMotionOverride ?: java.lang.Boolean.getBoolean(REDUCED_MOTION_PROPERTY)
 
     fun easeOutCubic(progress: Double): Double {
         val t = progress.coerceIn(0.0, 1.0)

@@ -1,29 +1,30 @@
 package dev.insight.review.ui
 
 /** The tiles of [tab]'s views, without the source and chat tiles. */
-private fun viewTiles(tab: ReviewTab<*, *>): List<ReviewTile> = tab.tileGrid.tiles.filter { it.id != SOURCE_TILE && it.id != CHAT_TILE }
+private fun viewTiles(tab: ReviewWorkspace<*, *>): List<ReviewTile> =
+    tab.tileGrid.tiles.filter { it.id != SOURCE_TILE && it.id != CHAT_TILE }
 
 /** Clicks [label]'s view tile in [tab]; disabled tiles do nothing. */
 internal fun chooseView(
-    tab: ReviewTab<*, *>,
+    tab: ReviewWorkspace<*, *>,
     label: String,
 ) {
     tab.tileGrid.click(viewTiles(tab).single { it.title == label }.id)
 }
 
 /** The titles of [tab]'s view tiles, in order. */
-internal fun viewLabels(tab: ReviewTab<*, *>): List<String> = viewTiles(tab).map { it.title }
+internal fun viewLabels(tab: ReviewWorkspace<*, *>): List<String> = viewTiles(tab).map { it.title }
 
 /** The title of the selected view tile: the view whose page the editor shows. */
-internal fun shownView(tab: ReviewTab<*, *>): String? =
+internal fun shownView(tab: ReviewWorkspace<*, *>): String? =
     tab.tileGrid.selectedId?.let { id -> viewTiles(tab).singleOrNull { it.id == id }?.title }
 
 /** Whether every view tile of [tab] can be opened. */
-internal fun viewsEnabled(tab: ReviewTab<*, *>): Boolean = viewTiles(tab).all { tab.tileGrid.isTileEnabled(it.id) }
+internal fun viewsEnabled(tab: ReviewWorkspace<*, *>): Boolean = viewTiles(tab).all { tab.tileGrid.isTileEnabled(it.id) }
 
 /** The stats on [tab]'s tile [id] after an immediate refresh, as "value label" texts. */
 internal fun tileStats(
-    tab: ReviewTab<*, *>,
+    tab: ReviewWorkspace<*, *>,
     id: String,
 ): List<String> {
     tab.refreshTiles()

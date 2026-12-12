@@ -400,7 +400,6 @@ internal class ProjectReviewDiskCache(
 internal class ReviewCacheSession(
     private val disk: ReviewDiskCache?,
     private val mode: String,
-    private val paths: Set<String>?,
 ) {
     private var slot = ""
 
@@ -410,7 +409,8 @@ internal class ReviewCacheSession(
     /** Hashed cache keys by their inputs; a run saves the same files and nodes many times. */
     private val keys = HashMap<String, String>()
 
-    private fun slotFor(context: Any) = reviewJson.toJson(listOf(mode, paths?.sorted(), context))
+    // The null stands for the removed per-tab file scope; it keeps the slot format, so earlier saved results are still found.
+    private fun slotFor(context: Any) = reviewJson.toJson(listOf(mode, null, context))
 
     fun isLoaded(context: Any): Boolean = disk == null || disk.isLoaded(slotFor(context))
 

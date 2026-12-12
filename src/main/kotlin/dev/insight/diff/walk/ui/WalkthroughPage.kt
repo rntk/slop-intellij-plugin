@@ -113,7 +113,7 @@ internal class WalkthroughActions(
 /**
  * The Walkthrough page: a header with the run controls, coverage bar and warnings; the steps and their hunks on the left;
  * and on the right a [WalkCanvas] of the hunks the reader opened, with a trail from the step's root to the focused card.
- * One page lives for the review tab, so a run's updates and canvas rebuilds keep its cards, pan and zoom.
+ * One page lives for the review, so a run's updates and canvas rebuilds keep its cards, pan and zoom.
  */
 internal class WalkthroughPage(
     private val project: Project?,

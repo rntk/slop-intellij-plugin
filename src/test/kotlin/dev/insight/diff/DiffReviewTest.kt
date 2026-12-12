@@ -64,7 +64,7 @@ class DiffReviewTest {
         rejected { state.check(current) }
     }
 
-    @Test fun `moving refs preserve unchanged cards across all and scoped tabs while expiring changed and removed evidence`() {
+    @Test fun `moving refs preserve unchanged cards while expiring changed and removed evidence`() {
         for (mode in listOf(ReviewDiffMode.WORKING_TREE, ReviewDiffMode.REVISIONS, ReviewDiffMode.MERGE_BASE)) {
             val comparison = ReviewComparison(ReviewDiffRequest(mode, "/repo", "HEAD", "topic"), "old-base", "old-target")
             val files =
@@ -78,34 +78,32 @@ class DiffReviewTest {
             val unchanged = files[0].copy(beforeLabel = moved.beforeLabel, afterLabel = moved.afterLabel)
             val changed = files[1].copy(before = "committed\n", fingerprint = "changed")
             val next = initial.copy(files = listOf(unchanged, changed), comparison = moved)
-            val states = listOf(DiffReviewState(), DiffReviewState(setOf("a.kt")))
-            for (state in states) {
-                state.update(initial)
-                state.snapshot.files.forEach { file ->
-                    state.addNote(state.revision, listOf(file.path), "Note for ${file.path}")
-                    state.showSource(state.revision, ReviewSourceRange(file.path, 1, 1))
-                    state.showDiff(file.path)
-                }
-                if (state.scopePaths == null) state.addNote(state.revision, listOf("a.kt", "b.kt"), "Group note")
-                val retainedNote = state.notes.first()
-                val retainedSource = state.sources.first()
-                val previous = state.revision
-                state.update(next)
-                assertEquals(listOf(retainedNote), state.notes)
-                assertSame(retainedNote, state.notes.single())
-                assertEquals(listOf(retainedSource), state.sources)
-                assertEquals(listOf(unchanged), state.diffs)
-                assertEquals(moved, state.snapshot.comparison)
-                assertEquals(previous + 1, state.revision)
-                rejected { state.check(previous) }
+            val state = DiffReviewState()
+            state.update(initial)
+            state.snapshot.files.forEach { file ->
+                state.addNote(state.revision, listOf(file.path), "Note for ${file.path}")
+                state.showSource(state.revision, ReviewSourceRange(file.path, 1, 1))
+                state.showDiff(file.path)
             }
+            state.addNote(state.revision, listOf("a.kt", "b.kt"), "Group note")
+            val retainedNote = state.notes.first()
+            val retainedSource = state.sources.first()
+            val previous = state.revision
+            state.update(next)
+            assertEquals(listOf(retainedNote), state.notes)
+            assertSame(retainedNote, state.notes.single())
+            assertEquals(listOf(retainedSource), state.sources)
+            assertEquals(listOf(unchanged), state.diffs)
+            assertEquals(moved, state.snapshot.comparison)
+            assertEquals(previous + 1, state.revision)
+            rejected { state.check(previous) }
         }
     }
 
     @Test fun `diff context identifies the selected repository refs and immutable commit ids`() {
         val comparison = ReviewComparison(ReviewDiffRequest(ReviewDiffMode.MERGE_BASE, "/repo", "main", "feature"), "base-id", "target-id")
         val snapshot = ReviewSnapshot(emptyList(), emptyList(), comparison)
-        val json = JsonParser.parseString(diffStateResult(snapshot, setOf("a"), emptyList(), emptyList(), 0, 0)).asJsonObject
+        val json = JsonParser.parseString(diffStateResult(snapshot, emptyList(), emptyList(), 0, 0)).asJsonObject
         val source = json["comparison"].asJsonObject
         assertEquals("base-id", source["baseRevision"].asString)
         assertEquals("target-id", source["targetRevision"].asString)
@@ -151,11 +149,11 @@ class DiffReviewTest {
         var calls = 0
         do {
             assertTrue("Pagination must make progress", ++calls <= files.size)
-            val response = diffStateResult(snapshot, selected.toSet(), selected, emptyList(), offset, 0)
+            val response = diffStateResult(snapshot, selected, emptyList(), offset, 0)
             assertTrue(response.length <= ToolChatRunner.DEFAULT_MAX_TOOL_RESULT_CHARS)
-            assertEquals(response, diffStateResult(snapshot, selected.toSet(), selected, emptyList(), offset, 0))
+            assertEquals(response, diffStateResult(snapshot, selected, emptyList(), offset, 0))
             val json = JsonParser.parseString(response).asJsonObject
-            assertEquals("fixed file selection", json["scope"].asString)
+            assertEquals("all changes", json["scope"].asString)
             assertEquals(files.size, json["total_files"].asInt)
             assertEquals(selected.size, json["selected_count"].asInt)
             val page = json["files"].asJsonArray.map { it.asJsonObject }
@@ -177,19 +175,19 @@ class DiffReviewTest {
             offset = next ?: files.size
         } while (offset < files.size)
         assertEquals(selected, discovered)
-        val end = JsonParser.parseString(diffStateResult(snapshot, null, selected, emptyList(), files.size, 0)).asJsonObject
+        val end = JsonParser.parseString(diffStateResult(snapshot, selected, emptyList(), files.size, 0)).asJsonObject
         assertTrue(end["files"].asJsonArray.isEmpty)
         assertFalse(end.has("next_offset"))
-        rejected { diffStateResult(snapshot, null, selected, emptyList(), -1, 0) }
-        rejected { diffStateResult(snapshot, null, selected, emptyList(), files.size + 1, 0) }
-        rejected { diffStateResult(ReviewSnapshot(listOf(file("x".repeat(16_000))), emptyList()), null, emptyList(), emptyList(), 0, 0) }
+        rejected { diffStateResult(snapshot, selected, emptyList(), -1, 0) }
+        rejected { diffStateResult(snapshot, selected, emptyList(), files.size + 1, 0) }
+        rejected { diffStateResult(ReviewSnapshot(listOf(file("x".repeat(16_000))), emptyList()), emptyList(), emptyList(), 0, 0) }
     }
 
     @Test fun `inline patches account for JSON escaping and leave deferred patches readable`() {
         val files = listOf(file("escaped").copy(patch = "\u0001".repeat(3000)), file("small"), file("empty").copy(patch = ""))
         val snapshot = ReviewSnapshot(files, emptyList())
         val note = ReviewNote(files.map { it.path }, "Quotes \" and tabs\t")
-        val response = diffStateResult(snapshot, null, emptyList(), listOf(note), 0, 24_000)
+        val response = diffStateResult(snapshot, emptyList(), listOf(note), 0, 24_000)
         assertTrue(response.length <= ToolChatRunner.DEFAULT_MAX_TOOL_RESULT_CHARS)
         val json = JsonParser.parseString(response).asJsonObject
         val excerpt = json["notes"].asJsonArray.single().asJsonObject
@@ -216,7 +214,7 @@ class DiffReviewTest {
         val empty =
             JsonParser
                 .parseString(
-                    diffStateResult(ReviewSnapshot(emptyList(), emptyList()), null, emptyList(), emptyList(), 0, 0),
+                    diffStateResult(ReviewSnapshot(emptyList(), emptyList()), emptyList(), emptyList(), 0, 0),
                 ).asJsonObject
         assertTrue(empty["files"].asJsonArray.isEmpty)
         assertFalse(empty.has("next_offset"))
@@ -406,52 +404,6 @@ class DiffReviewTest {
         state.addNote(revision, listOf("src/a.kt"), "Still current")
     }
 
-    @Test fun `tab scopes filter evidence and reject notes for files outside the scope`() {
-        val paths = mutableSetOf("src/a.kt")
-        val scoped = DiffReviewState(paths)
-        paths += "src/b.kt"
-        scoped.update(state().snapshot)
-        assertEquals(listOf("src/a.kt"), scoped.snapshot.files.map { it.path })
-        scoped.addNote(scoped.revision, listOf("src/a.kt"), "Scoped note")
-        rejected { scoped.addNote(scoped.revision, listOf("src/b.kt"), "Outside scope") }
-        rejected { scoped.addNote(scoped.revision, listOf("src/a.kt", "src/b.kt"), "Outside scope") }
-        assertEquals(1, scoped.notes.size)
-    }
-
-    @Test fun `tabs keep independent notes and only scoped evidence affects their revisions`() {
-        val all = state()
-        val scoped = DiffReviewState(setOf("src/a.kt")).apply { update(all.snapshot) }
-        all.addNote(all.revision, listOf("src/a.kt"), "First topic")
-        scoped.addNote(scoped.revision, listOf("src/a.kt"), "Second topic")
-        val revision = scoped.revision
-        val next = all.snapshot.copy(files = listOf(file("src/a.kt"), file("src/b.kt", "2"), file("new.kt")))
-        all.update(next)
-        scoped.update(next)
-        assertEquals(revision, scoped.revision)
-        assertEquals("Second topic", scoped.notes.single().text)
-        assertEquals("First topic", all.notes.single().text)
-        all.clearNotes()
-        assertEquals(1, scoped.notes.size)
-        scoped.update(next.copy(files = listOf(file("src/a.kt", "2"))))
-        assertEquals(revision + 1, scoped.revision)
-        assertTrue(scoped.notes.isEmpty())
-    }
-
-    @Test fun `a scope stays fixed when its files disappear and reappear`() {
-        val scoped = DiffReviewState(setOf("new.kt"))
-        val global = state().snapshot
-        scoped.update(global.copy(files = global.files + file("new.kt", status = "untracked")))
-        scoped.addNote(scoped.revision, listOf("new.kt"), "A new file")
-        scoped.update(global)
-        assertTrue(scoped.snapshot.files.isEmpty())
-        assertTrue(scoped.notes.isEmpty())
-        assertEquals(setOf("new.kt"), scoped.scopePaths)
-        rejected { scoped.addNote(scoped.revision, listOf("src/a.kt"), "Outside scope") }
-        scoped.update(global.copy(files = global.files + file("new.kt", "2", "untracked")))
-        assertEquals(listOf("new.kt"), scoped.snapshot.files.map { it.path })
-        assertTrue(scoped.notes.isEmpty())
-    }
-
     @Test fun `unified evidence includes additions deletions and renames independent of the graph`() {
         assertEquals(
             "@@ -1,3 +1,3 @@\n start\n-old\n+new\n end\n",
@@ -496,7 +448,7 @@ class DiffReviewTest {
         assertEquals(listOf(null, "second"), state.notes.map { it.symbol })
         state.removeNote(paths)
         assertEquals("second", state.notes.single().symbol)
-        val response = JsonParser.parseString(diffStateResult(state.snapshot, null, emptyList(), state.notes, 0, 0)).asJsonObject
+        val response = JsonParser.parseString(diffStateResult(state.snapshot, emptyList(), state.notes, 0, 0)).asJsonObject
         assertEquals(
             "second",
             response["notes"]

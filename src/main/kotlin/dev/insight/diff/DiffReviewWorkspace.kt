@@ -95,9 +95,9 @@ import dev.insight.review.ui.ChartSearchActions
 import dev.insight.review.ui.NOTES_CHANGED
 import dev.insight.review.ui.NoteCanvas
 import dev.insight.review.ui.ReviewContextSummaryLauncher
-import dev.insight.review.ui.ReviewTab
 import dev.insight.review.ui.ReviewTileStat
 import dev.insight.review.ui.ReviewViewOption
+import dev.insight.review.ui.ReviewWorkspace
 import dev.insight.review.ui.SYMBOLS_CHANGED
 import dev.insight.review.ui.SourceCanvasActions
 import dev.insight.review.ui.SummaryCanvasActions
@@ -132,25 +132,20 @@ import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
 import javax.swing.JLabel
 
-private val LOG = logger<DiffReviewTab>()
+private val LOG = logger<DiffReviewWorkspace>()
 
-/** Owns one conversation and canvas. File selection never changes this tab's scope. [complete] replaces the configured model (tests). */
-internal class DiffReviewTab(
+/** Owns the diff review's conversation and canvas. File selection never changes its scope. [complete] replaces the configured model (tests). */
+internal class DiffReviewWorkspace(
     project: Project,
-    paths: Set<String>?,
     private val selectedPaths: () -> List<String>,
     showDiff: (String) -> Unit,
     complete: CompletionFn? = null,
-    focus: ChatFocus? = null,
-    /** Opens a new tab whose chat is focused on a summary entry. */
-    private val toChat: (ChatFocus) -> Unit = {},
     /** Opens a file of the change on a canvas session, with its related changed files. */
     private val openOnCanvas: ((path: String, line: Int?) -> Unit)? = null,
     cache: ReviewDiskCache? = null,
-) : ReviewTab<ReviewFile, DiffReviewState>(
+) : ReviewWorkspace<ReviewFile, DiffReviewState>(
         project,
-        DiffReviewState(paths, cache, project.service<ReviewedMarkStore>()),
-        focus,
+        DiffReviewState(cache, project.service<ReviewedMarkStore>()),
         ReviewVocabulary.DIFF,
         complete,
     ) {
@@ -179,7 +174,7 @@ internal class DiffReviewTab(
 
     /**
      * The Diffs wall's chats about single files, and under [WALL_CANVAS_CHAT] its own chat about all its diffs, kept for the
-     * tab's life so they outlast the wall's layouts and scopes.
+     * workspace's life so they outlast the wall's layouts and scopes.
      */
     private val wallChats =
         WallChats(project, scope, ::wallChatBackend, welcome = { path ->
@@ -194,7 +189,7 @@ internal class DiffReviewTab(
 
     /**
      * The Walkthrough's chats about one hunk card and the hunks linked to it, by hunk id, and under [WALL_CANVAS_CHAT] its own
-     * chat about every card on its canvas, kept for the tab's life so they outlast the page's runs and rebuilds.
+     * chat about every card on its canvas, kept for the workspace's life so they outlast the page's runs and rebuilds.
      */
     private val walkChats =
         WallChats(project, scope, ::walkChatBackend, welcome = { key ->
@@ -224,11 +219,11 @@ internal class DiffReviewTab(
             metricActions =
                 MetricCardActions(
                     removeWords = {
-                        state.hideWords()
+                        state.hide(CanvasTabKey.Words)
                         renderCanvas()
                     },
                     removeSemantic = {
-                        state.hideSemantic()
+                        state.hide(CanvasTabKey.Semantic)
                         renderCanvas()
                     },
                     chooseWordScope = ::chooseWordScope,
@@ -236,7 +231,7 @@ internal class DiffReviewTab(
                     loadMetricTrend = ::loadMetricTrend,
                     openTrendCommit = ::openTrendCommit,
                     removeMoves = {
-                        state.hideMoves()
+                        state.hide(CanvasTabKey.Moves)
                         renderCanvas()
                     },
                 ),
@@ -304,7 +299,7 @@ internal class DiffReviewTab(
                             val tools = diffReviewTools(captureContext()).filter { it.definition.name in DIFF_CHART_SEARCH_TOOLS }
                             val search = {
                                 ChartPathSearch(
-                                    this@DiffReviewTab.complete ?: ChatSettings.getInstance().deferredCompletion(),
+                                    this@DiffReviewWorkspace.complete ?: ChatSettings.getInstance().deferredCompletion(),
                                     tools,
                                     "changed files of the diff under review",
                                 )
@@ -355,7 +350,7 @@ internal class DiffReviewTab(
                     fillTopicSummaries = { startPipeline(ReviewPipeline.TOPIC_SUMMARIES) },
                     generateTopics = { startPipeline(ReviewPipeline.TOPICS) },
                     removeTopics = {
-                        state.hideTopics()
+                        state.hide(CanvasTabKey.Topics)
                         renderCanvas()
                     },
                     beginTopicSummarySave = { beginTopicSummarySave(ReviewSummaryTarget.TOPICS) },
@@ -365,7 +360,7 @@ internal class DiffReviewTab(
                     fillTopicSummaries = { startPipeline(ReviewPipeline.GROUPING_SUMMARIES) },
                     generateTopics = { startPipeline(ReviewPipeline.GROUPING) },
                     removeTopics = {
-                        state.hideGrouping()
+                        state.hide(CanvasTabKey.Grouping)
                         renderCanvas()
                     },
                     beginTopicSummarySave = { beginTopicSummarySave(ReviewSummaryTarget.GROUPING) },
@@ -432,7 +427,9 @@ internal class DiffReviewTab(
                 "Metrics",
                 "Count code metrics from both sides of every changed file, function complexity, and commit-range trends",
             ) {
-                state.readySemantic?.let { listOf(countStat(it.declarations.size, "function counted", "functions counted")) }.orEmpty()
+                state.semantic.ready
+                    ?.let { listOf(countStat(it.declarations.size, "function counted", "functions counted")) }
+                    .orEmpty()
             },
             ReviewViewOption(
                 CanvasTabKey.Moves,
@@ -472,15 +469,16 @@ internal class DiffReviewTab(
             scope,
             backendFactory = { createBackend() },
             onClear = sourcePoints::clear,
-            welcome =
-                if (focus != null) {
-                    "Ask about ${focus.label}. Its summaries and diff are in this chat's context; other project files are read when a " +
-                        "question needs them."
-                } else {
-                    "Ask about ${if (paths == null) "the current changes" else "the selected files' changes"}. " +
-                        "Summaries, Topics, Grouping, Walkthrough and Explain run from the review's views."
-                },
+            welcome = chatWelcome(),
         )
+
+    override fun chatWelcome(): String =
+        focus?.let {
+            "Ask about ${it.label}. Its summaries and diff are in this chat's context; other project files are read when a " +
+                "question needs them."
+        } ?: "Ask about the current changes. Summaries, Topics, Grouping, Walkthrough and Explain run from the review's views."
+
+    override fun chatFocusChanged() = updateControls()
 
     override val subject = "change"
 
@@ -716,7 +714,7 @@ internal class DiffReviewTab(
 
     init {
         minimumSize = JBUI.size(300, 200)
-        chat.input.emptyText.text = "Ask about this tab's changes…"
+        chat.input.emptyText.text = "Ask about the changes…"
         add(
             tileArea(scopeLabel) {
                 state.clearNotes()
@@ -745,10 +743,11 @@ internal class DiffReviewTab(
         updateControls()
     }
 
-    private fun affectedBy(paths: Set<String>?): Boolean = diffAffectedBy(paths, state.scopePaths, state.snapshot.files)
+    /** Whether a change to [paths] touches the review: any change when they are unknown (null), else any path at all. */
+    private fun affectedBy(paths: Set<String>?): Boolean = paths == null || paths.isNotEmpty()
 
     /**
-     * Only flags the tab stale when [affectedPaths] touch it, so actions using its data are disabled at once; cheap enough
+     * Only flags the review stale when [affectedPaths] touch it, so actions using its data are disabled at once; cheap enough
      * for an event callback. The panel calls [invalidate] soon after, outside the callback, to stop work and redraw.
      */
     fun markStale(affectedPaths: Set<String>): Boolean {
@@ -769,7 +768,7 @@ internal class DiffReviewTab(
         summariesChanged()
     }
 
-    /** Updates even hidden tabs, retaining only notes whose scoped evidence is unchanged. */
+    /** Moves to [snapshot], retaining only notes whose scoped evidence is unchanged. */
     fun update(snapshot: ReviewSnapshot): Int {
         cancelInitialSnapshot()
         val previousRevision = state.revision
@@ -808,7 +807,7 @@ internal class DiffReviewTab(
 
     /** Counted from the snapshot by code, so the chart needs no chat turn. */
     fun openWords() {
-        state.showWords()
+        state.show(CanvasTabKey.Words)
         renderCanvas()
         showCanvas { canvas.focusWords() }
     }
@@ -838,14 +837,14 @@ internal class DiffReviewTab(
 
     /** Counting parses both sides of every file, so it runs in a background read action and fills the card when done. */
     fun openSemantic() {
-        state.showSemantic()
+        state.show(CanvasTabKey.Semantic)
         renderCanvas()
         showCanvas { canvas.focusSemantic() }
     }
 
     /** Matched from the snapshot patches by code, so the chart needs no chat turn. */
     fun openMoves() {
-        state.showMoves()
+        state.show(CanvasTabKey.Moves)
         renderCanvas()
         showCanvas { canvas.focusMoves() }
     }
@@ -971,13 +970,13 @@ internal class DiffReviewTab(
     /** Shows the Walkthrough page: the latest walkthrough, or every hunk pending so the diffs can be browsed before a run. */
     fun openWalkthrough() {
         if (disposed) return
-        state.showWalkthrough()
+        state.show(CanvasTabKey.Walkthrough)
         renderCanvas()
         showCanvas { canvas.focusWalkthrough() }
     }
 
     private fun walkthroughContent(): WalkthroughContent? {
-        if (!state.walkthroughVisible) return null
+        if (!state.isShown(CanvasTabKey.Walkthrough)) return null
         val key = state.walkSelection
         val active = walkJob?.isActive == true
         val here = walkRunKey == key
@@ -1204,7 +1203,7 @@ internal class DiffReviewTab(
     private var wordsTarget: WordCountRequest? = null
 
     private fun countWords() {
-        val target = if (state.wordsVisible) state.wordsModel.pendingWordCount() else null
+        val target = if (state.isShown(CanvasTabKey.Words)) state.wordsModel.pendingWordCount() else null
         if (target == null) {
             wordsJob?.cancel()
             wordsJob = null
@@ -1233,7 +1232,7 @@ internal class DiffReviewTab(
                     }
                 if (wordsTarget?.let { it.files === target.files && it.scope == target.scope } == true) wordsTarget = null
                 val matched = state.wordsModel.setWordCount(target.files, target.scope, counted)
-                if (!disposed && state.wordsVisible && (matched || target.scope.path.isEmpty())) renderCanvas()
+                if (!disposed && state.isShown(CanvasTabKey.Words) && (matched || target.scope.path.isEmpty())) renderCanvas()
             }
     }
 
@@ -1329,7 +1328,7 @@ internal class DiffReviewTab(
 
     private fun countSemantic() {
         val files = state.snapshot.files
-        if (!state.semanticWanted || !state.semanticPending || semanticCounting === files) return
+        if (!state.semanticWanted || !state.semantic.pending || semanticCounting === files) return
         semanticJob?.cancel()
         semanticCounting = files
         semanticJob =
@@ -1345,7 +1344,7 @@ internal class DiffReviewTab(
                         SemanticResult.Failed(e.message ?: e.javaClass.simpleName)
                     }
                 if (semanticCounting === files) semanticCounting = null
-                if (!disposed && state.setSemantic(files, result)) renderCanvas()
+                if (!disposed && state.semantic.set(files, result)) renderCanvas()
             }
     }
 
@@ -1360,7 +1359,6 @@ internal class DiffReviewTab(
         val paths = focus.files.toSet()
         return diffStateResult(
             snapshot.copy(files = snapshot.files.filter { it.path in paths }),
-            state.scopePaths,
             selectedPaths().filter { it in paths },
             state.notes,
             0,
@@ -1371,10 +1369,9 @@ internal class DiffReviewTab(
 
     private fun updateControls() {
         updateViewTiles()
-        val paths = state.scopePaths
         val comparison = state.snapshot.comparison
-        scopeLabel.text = diffScopeLabel(paths, state.snapshot.files.size, comparison.summary, focus?.label)
-        scopeLabel.toolTipText = diffScopeTooltip(comparison.summary, comparison.request.repository, paths)
+        scopeLabel.text = diffScopeLabel(state.snapshot.files.size, comparison.summary, focus?.label)
+        scopeLabel.toolTipText = diffScopeTooltip(comparison.summary, comparison.request.repository)
     }
 
     override fun summariesChanged(
@@ -1391,12 +1388,12 @@ internal class DiffReviewTab(
         diffCards.content =
             DiffCanvasContent(
                 state.diffs,
-                words = if (state.wordsVisible) state.wordsModel.page(state.semantic) else null,
+                words = if (state.isShown(CanvasTabKey.Words)) state.wordsModel.page(state.semantic.result) else null,
                 wordFiles = state.snapshot.files,
-                semantic = if (state.semanticVisible) state.semantic else null,
+                semantic = if (state.isShown(CanvasTabKey.Semantic)) state.semantic.result else null,
                 metricTrend = state.metricTrend,
                 defaultTrendRange = defaultTrendRange(state.snapshot.comparison),
-                moves = if (state.movesVisible) state.moves else null,
+                moves = if (state.isShown(CanvasTabKey.Moves)) state.moves else null,
                 wall = state.wallScope?.let { DiffsWallContent(it, state.wallFiles, snapshot.files) },
                 walkthrough = walkthroughContent(),
             )
@@ -1406,7 +1403,7 @@ internal class DiffReviewTab(
                 state.sources,
                 summariesCard(snapshot),
                 topicsCard(),
-                explanation = explanations.result,
+                explanation = explanations.resultAt(state.revision),
                 grouping = groupingCard(),
                 atoms = atomsCard(),
                 charts = chartsCard(snapshot),
@@ -1428,7 +1425,7 @@ internal class DiffReviewTab(
         val capturedRevision = state.revision
         val snapshot = state.snapshot
         val selected = selectedPaths().filter { path -> snapshot.files.any { it.path == path } }
-        val live = this@DiffReviewTab.state
+        val live = this@DiffReviewWorkspace.state
 
         fun file(path: String) =
             snapshot.files.firstOrNull { it.path == path } ?: throw ToolInputException(
@@ -1466,7 +1463,7 @@ internal class DiffReviewTab(
             ): String =
                 withContext(Dispatchers.EDT) {
                     current()
-                    diffStateResult(snapshot, live.scopePaths, selected, live.notes, offset, patchBudget, live.sources)
+                    diffStateResult(snapshot, selected, live.notes, offset, patchBudget, live.sources)
                 }
 
             override suspend fun read(

@@ -5,14 +5,13 @@ import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.FileEditorManagerTestCase
 import com.intellij.testFramework.PlatformTestUtil
-import com.intellij.testFramework.TestActionEvent
 import com.intellij.ui.components.JBTextField
-import com.intellij.ui.tabs.JBTabs
 import com.intellij.ui.treeStructure.Tree
 import dev.insight.agent.ChatRole
 import dev.insight.context.actions.openContextSummaries
 import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
+import dev.insight.review.CanvasTabKey
 import dev.insight.review.ReviewCanvasEditorProvider
 import dev.insight.review.ReviewCanvasFile
 import dev.insight.review.ReviewNote
@@ -45,7 +44,7 @@ import javax.swing.tree.TreePath
 @Suppress("ktlint:standard:function-naming")
 class CodeReviewPlatformTest : FileEditorManagerTestCase() {
     fun testCapturedCanvasOperationsRejectRefreshingStaleAndClosedTurns() {
-        val tab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
+        val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
         try {
             val snapshot = codeSnapshot(codeFile("src/a.kt", "fun a() = 1\n"))
             tab.update(snapshot)
@@ -78,7 +77,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             }
             runWithEvents {
                 context.startSummaries()
-                assertTrue(tab.state.summariesVisible)
+                assertTrue(tab.state.isShown(CanvasTabKey.Summaries))
                 context.startTopics()
                 context.assignTopic("src/a.kt", "Architecture>Review")
                 assertTrue(tab.state.topics.complete)
@@ -90,7 +89,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
                 rejectsAll(context, "The files changed")
                 val current = tab.captureContext()
                 Disposer.dispose(tab)
-                rejectsAll(current, "This review tab is closed")
+                rejectsAll(current, "This review is closed")
             }
         } finally {
             Disposer.dispose(tab)
@@ -98,7 +97,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
     }
 
     fun testTopicsOpenBesideSummariesInTheEditor() {
-        val tab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
+        val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
         val manager = FileEditorManager.getInstance(project)
         try {
             tab.update(codeSnapshot(codeFile("native-tabs.kt", "fun a() = 1\n")))
@@ -125,7 +124,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
         assertTrue(manager.openFiles.none { it is ReviewCanvasFile })
     }
 
-    fun testStandaloneFileSummaryOpensGeneratedTextInAClosableReview() {
+    fun testStandaloneFileSummaryMovesTheReviewToTheFile() {
         myFixture.addFileToProject("live/other.kt", "fun other() = 1\n")
         val destination = codeFile("standalone/selected.kt", "fun selected() = 2\n")
         val snapshot = CodeSnapshot(CodeScope(destination.path, destination.absolutePath, entry = true), listOf(destination))
@@ -141,14 +140,10 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             val tab = panel.summaryReview(snapshot)!!
             PlatformTestUtil.waitWithEventsDispatching("The standalone review should load", { !tab.state.refreshing }, 10)
             assertSame(tab, panel.summaryReview(snapshot))
-            val tabs = withStart(panel).filterIsInstance<JBTabs>().single()
-            val info = tabs.tabs.single { it.component === tab }
+            assertSame(panel.review, tab)
             openContextSummaries(project, tab, destination.path, SummaryKind.FILE)
             assertTrue(manager.isFileOpen(tab.canvasFile))
 
-            panel.setScope(myFixture.findFileInTempDir("live"))
-            PlatformTestUtil.waitWithEventsDispatching("The live scope should load", { panel.listedFiles() == listOf("live/other.kt") }, 20)
-            assertEquals(listOf(destination), tab.state.snapshot.files)
             gate.complete(Unit)
             val editor = manager.getEditors(tab.canvasFile).single()
             PlatformTestUtil.waitWithEventsDispatching("The selected file's summary should appear in the editor", {
@@ -165,11 +160,13 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
                 },
             )
 
-            val close = info.tabLabelActions!!.getChildren(null).single()
-            close.actionPerformed(TestActionEvent.createTestEvent(close))
-            assertTrue(tab.isDisposed)
-            assertFalse(manager.isFileOpen(tab.canvasFile))
-            assertFalse(tabs.tabs.any { it.component === tab })
+            assertEquals(listOf(destination), tab.state.snapshot.files)
+
+            // Choosing a scope moves the same review on to it.
+            panel.setScope(myFixture.findFileInTempDir("live"))
+            PlatformTestUtil.waitWithEventsDispatching("The live scope should load", { panel.listedFiles() == listOf("live/other.kt") }, 20)
+            assertSame(tab, panel.review)
+            assertFalse(tab.isDisposed)
         } finally {
             gate.cancel()
             Disposer.dispose(panel)
@@ -179,22 +176,15 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
     fun testCanvasWalkViewsAndFileSummaryRunUseOnlyTheWalkFiles() {
         val root = codeFile("walk/Root.java", "class Root {}\n")
         val leaf = codeFile("walk/Leaf.java", "class Leaf {}\n")
-        val outside = myFixture.addFileToProject("outside/Other.java", "class Other {}\n").virtualFile
         val files = listOf(root, leaf)
         val snapshot = CodeSnapshot(CodeScope("walk", "", filePaths = files.map { it.path }.sorted(), label = "Canvas walk"), files)
         val model = SummaryModel()
         val panel = CodeReviewPanel(project, complete = model::complete)
         val manager = FileEditorManager.getInstance(project)
         try {
-            val review = panel.scopedReview(snapshot, "Canvas walk")!!
+            val review = panel.scopedReview(snapshot)!!
             PlatformTestUtil.waitWithEventsDispatching("The walk review should load", { !review.state.refreshing }, 10)
-            assertSame(review, panel.scopedReview(snapshot, "Canvas walk"))
-            panel.setScope(outside.parent)
-            PlatformTestUtil.waitWithEventsDispatching(
-                "The live scope should load",
-                { panel.listedFiles() == listOf("outside/Other.java") },
-                20,
-            )
+            assertSame(review, panel.scopedReview(snapshot))
             assertEquals(files, review.state.snapshot.files)
             review.openDeepTopics()
             assertTrue(manager.openFiles.any { it is ReviewCanvasFile && it.name.endsWith("Deep topics") })
@@ -231,7 +221,6 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
     fun testScopedTopicsViewOpensAndGeneratesOnlyForScopedFiles() {
         val root = codeFile("topics-walk/Alpha.java", "class Alpha {}\n")
         val leaf = codeFile("topics-walk/Beta.java", "class Beta {}\n")
-        val outside = myFixture.addFileToProject("topics-outside/Gamma.java", "class Gamma {}\n").virtualFile
         val files = listOf(root, leaf)
         val snapshot = CodeSnapshot(CodeScope("topics-walk", "", filePaths = files.map { it.path }.sorted(), label = "Topics walk"), files)
         val requestedPaths = java.util.Collections.synchronizedSet(linkedSetOf<String>())
@@ -246,13 +235,8 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
         val panel = CodeReviewPanel(project, complete = complete)
         val manager = FileEditorManager.getInstance(project)
         try {
-            val review = panel.scopedReview(snapshot, "Topics walk")!!
+            val review = panel.scopedReview(snapshot)!!
             PlatformTestUtil.waitWithEventsDispatching("The walk review should load", { !review.state.refreshing }, 10)
-            panel.setScope(outside.parent)
-            PlatformTestUtil.waitWithEventsDispatching("The live scope should load", {
-                panel.listedFiles() ==
-                    listOf("topics-outside/Gamma.java")
-            }, 20)
             assertEquals(files, review.state.snapshot.files)
 
             review.openTopics()
@@ -286,13 +270,11 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
                     listOf(single),
                 )
             requestedPaths.clear()
-            val singleReview = panel.scopedReview(singleSnapshot, "Solo.java")!!
+            val singleReview = panel.scopedReview(singleSnapshot)!!
+            assertSame("The one review moves to the single file", review, singleReview)
             PlatformTestUtil.waitWithEventsDispatching("The single-file review should load", { !singleReview.state.refreshing }, 10)
             singleReview.openTopics()
-            val singleTopicsFile =
-                manager.openFiles.single {
-                    it is ReviewCanvasFile && it !== topicsFile && it.name.endsWith("Topics")
-                }
+            val singleTopicsFile = manager.openFiles.single { it is ReviewCanvasFile && it.name.endsWith("Topics") }
             val singleEditor = manager.getEditors(singleTopicsFile).single()
             val singleButton = descendants(singleEditor.component).filterIsInstance<JButton>().single { it.name == "topics-generate" }
             assertEquals("Classify", singleButton.text)
@@ -310,7 +292,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
     }
 
     fun `test chat points stay in the code scope and omit diff and flow tools`() {
-        val tab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
+        val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
         val manager = FileEditorManager.getInstance(project)
         try {
             val source = codeFile("src/a.kt", "fun a() {\n    println(1)\n}")
@@ -408,7 +390,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
     }
 
     fun `test canvas opens closes and reopens as a code review editor`() {
-        val tab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
+        val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
         val manager = FileEditorManager.getInstance(project)
         try {
             val file = codeFile("src/a.kt", "val a = 1\nval b = 2\n")
@@ -445,7 +427,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
     }
 
     fun testOpeningChartsPrefersKeyboardFocusOnTheCurrentRow() {
-        val tab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
+        val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
         val manager = FileEditorManager.getInstance(project)
         try {
             val file = codeFile("a.kt", "val a = 1\n")
@@ -467,12 +449,12 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
         }
     }
 
-    fun `test the tab offers summaries and topics but no description or flows`() {
-        val tab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
+    fun `test the review offers summaries and topics but no description or flows`() {
+        val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
         try {
             tab.update(codeSnapshot(codeFile("src/a.kt", "val a = 1\n")))
             val buttons = descendants(tab).filterIsInstance<JButton>().map { it.text }
-            assertTrue(buttons.contains("Clear tabs"))
+            assertTrue(buttons.contains("Clear canvas"))
             assertFalse(buttons.any { it == "Open review" || it == "Description" || it == "Flows" || it == "Summaries" || it == "Topics" })
             assertEquals(
                 listOf(
@@ -515,7 +497,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             assertEquals(listOf("1 file"), tileStats(tab, "source"))
             assertEquals(listOf("1 file"), tileStats(tab, "view-wall"))
             assertTrue("Words are counted only by the Words page", tileStats(tab, "view-words").isEmpty())
-            assertTrue(tab.state.summariesVisible)
+            assertTrue(tab.state.isShown(CanvasTabKey.Summaries))
             assertEquals(dev.insight.review.ReviewSummariesMode.SPLIT, tab.canvas.summariesView.mode)
             chooseView(tab, "Hierarchy")
             assertEquals(dev.insight.review.CanvasTabKey.Hierarchy, tab.canvas.selectedKey)
@@ -531,7 +513,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
     }
 
     fun `test words open a cloud counted in the background`() {
-        val tab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
+        val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
         try {
             tab.update(codeSnapshot(codeFile("src/a.kt", "fun alpha() = alpha\n")))
             tab.openWords()
@@ -549,8 +531,8 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             PlatformTestUtil.waitWithEventsDispatching("The words should be counted", { cloudWords() != null }, 20)
             assertEquals("2 distinct words", tileStats(tab, "view-words").first())
             assertEquals(setOf("fun", "alpha"), cloudWords())
-            descendants(tab).filterIsInstance<JButton>().single { it.text == "Clear tabs" }.doClick()
-            assertFalse(tab.state.wordsVisible)
+            descendants(tab).filterIsInstance<JButton>().single { it.text == "Clear canvas" }.doClick()
+            assertFalse(tab.state.isShown(CanvasTabKey.Words))
             assertFalse(dev.insight.review.CanvasTabKey.Words in tab.canvas.pageKeys)
         } finally {
             Disposer.dispose(tab)
@@ -558,7 +540,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
     }
 
     fun `test metrics count current state in the background and support trend mode`() {
-        val tab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
+        val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
         try {
             tab.update(codeSnapshot(codeFile("src/a.kt", "fun alpha(x: Int): Int = if (x > 0) x else 0\n")))
             tab.openSemantic()
@@ -579,8 +561,8 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
                 .selectView(descendants(tab.canvas), "semantic-mode", "TREND")
             assertTrue(descendants(tab.canvas).filterIsInstance<JLabel>().any { it.name == "trend-idle" })
 
-            descendants(tab).filterIsInstance<JButton>().single { it.text == "Clear tabs" }.doClick()
-            assertFalse(tab.state.semanticVisible)
+            descendants(tab).filterIsInstance<JButton>().single { it.text == "Clear canvas" }.doClick()
+            assertFalse(tab.state.isShown(CanvasTabKey.Semantic))
             assertFalse(dev.insight.review.CanvasTabKey.Semantic in tab.canvas.pageKeys)
         } finally {
             Disposer.dispose(tab)
@@ -590,7 +572,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
     fun `test an initial construct count failure is shown in the header and body`() {
         val cards = CodeCanvasCards(open = {})
         try {
-            val scope = WordScope("", true, 1, CodeReviewTab.ALL_FILES)
+            val scope = WordScope("", true, 1, CodeReviewWorkspace.ALL_FILES)
             cards.words =
                 CodeWordsPage(
                     scope = scope,
@@ -608,7 +590,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
         }
     }
 
-    fun `test panel loads a folder scope lists its files and opens a tab from a selected folder`() {
+    fun `test panel loads a folder scope lists its files and keeps a selected folder across a reload`() {
         myFixture.addFileToProject("review/a.kt", "fun a() = 1\n")
         myFixture.addFileToProject("review/sub/b.kt", "fun b() = 2\n")
         myFixture.addFileToProject("review/min.txt", "var a=1;".repeat(1_000))
@@ -623,10 +605,8 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             }, 20)
             assertEquals(listOf("review/a.kt", "review/sub/b.kt"), panel.listedFiles())
             assertEquals("2 files · 1 skipped", panel.status.text)
-            val tabs = withStart(panel).filterIsInstance<JBTabs>().single()
-            val first = tabs.selectedInfo!!.component as CodeReviewTab
-            assertEquals("Whole scope", tabs.selectedInfo!!.text)
-            assertEquals("Code Review: Whole scope · Summaries", first.canvasFile.name)
+            val first = panel.review
+            assertEquals("Code Review: Summaries", first.canvasFile.name)
             // The hub opens first; the Scope tile opens the Start page, where the scope is chosen, and Continue closes setup for background processing.
             assertEquals("Code Review: Views", panel.hub.file.name)
             assertTrue(manager.isFileOpen(panel.hub.file))
@@ -657,30 +637,20 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
                     .single { it.userObject.toString() == "sub" }
             tree.selectionPath = TreePath(sub.path)
             assertEquals(listOf("review/sub/b.kt"), panel.selectedPaths())
-            val newSelection = withStart(panel).filterIsInstance<JButton>().single { it.text == "New tab from selection" }
             val previous = panel.snapshot
             panel.setScope(myFixture.findFileInTempDir("review"))
-            assertFalse(newSelection.isEnabled)
             // Replace a pending refresh to exercise cancellation of the older job.
             panel.setScope(myFixture.findFileInTempDir("review"))
-            assertFalse(newSelection.isEnabled)
-            PlatformTestUtil.waitWithEventsDispatching("Refresh should restore selection controls", {
-                panel.snapshot !== previous && newSelection.isEnabled
+            PlatformTestUtil.waitWithEventsDispatching("Refresh should restore the selection", {
+                panel.snapshot !== previous && panel.selectedPaths() == listOf("review/sub/b.kt")
             }, 20)
-            assertEquals(listOf("review/sub/b.kt"), panel.selectedPaths())
-            newSelection.doClick()
-            val selection = tabs.selectedInfo!!.component as CodeReviewTab
-            assertNotSame(first, selection)
-            assertEquals(setOf("review/sub"), selection.state.scopePaths)
-            PlatformTestUtil.waitWithEventsDispatching("The selected review should load", { !selection.state.refreshing }, 10)
+            assertSame("The review stays the same across reloads", first, panel.review)
+            PlatformTestUtil.waitWithEventsDispatching("The review should load", { !first.state.refreshing }, 10)
             assertEquals(
-                listOf("review/sub/b.kt"),
-                selection.state.snapshot.files
+                listOf("review/a.kt", "review/sub/b.kt"),
+                first.state.snapshot.files
                     .map { it.path },
             )
-            assertFalse("A new tab waits on the hub until one of its views is chosen", manager.isFileOpen(selection.canvasFile))
-            chooseView(selection, "Summaries")
-            assertTrue(manager.isFileOpen(selection.canvasFile))
         } finally {
             Disposer.dispose(panel)
         }
@@ -712,12 +682,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             tree.selectionPath = TreePath(main.path)
             assertTrue(view.isEnabled)
             view.doClick()
-            val tab =
-                withStart(panel)
-                    .filterIsInstance<JBTabs>()
-                    .single()
-                    .selectedInfo!!
-                    .component as CodeReviewTab
+            val tab = panel.review
             PlatformTestUtil.waitWithEventsDispatching("File view should follow the calls", {
                 descendants(tab.canvas).any { it is dev.insight.review.ui.FileStructurePanel }
             }, 20)
@@ -788,7 +753,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
         val started = AtomicInteger()
         val model = SummaryModel()
         val tab =
-            CodeReviewTab(project, null, { emptyList() }, { _, _ -> }, complete = { request ->
+            CodeReviewWorkspace(project, { emptyList() }, { _, _ -> }, complete = { request ->
                 started.incrementAndGet()
                 gate.await()
                 model.complete(request)
@@ -828,7 +793,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
         val gate = CompletableDeferred<Completion>()
         val started = AtomicInteger()
         val tab =
-            CodeReviewTab(project, null, { emptyList() }, { _, _ -> }, complete = {
+            CodeReviewWorkspace(project, { emptyList() }, { _, _ -> }, complete = {
                 started.incrementAndGet()
                 gate.await()
             })
@@ -855,7 +820,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
                 codeFile("app/b.kt", "fun read() = 2\n"),
                 codeFile("docs/c.kt", "fun help() = 3\n"),
             )
-        val whole = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
+        val whole = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
         val focus =
             try {
                 whole.update(codeSnapshot(*files.toTypedArray()))
@@ -864,18 +829,17 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
                 Disposer.dispose(whole)
             }
         val tab =
-            CodeReviewTab(
+            CodeReviewWorkspace(
                 project,
-                null,
                 { emptyList() },
                 { _, _ -> },
-                focus = focus,
                 complete = {
                     synchronized(requests) { requests += it }
                     Completion("Parses.")
                 },
             )
         try {
+            tab.focusChat(focus)
             tab.update(codeSnapshot(*files.toTypedArray()))
             tab.session.send("What does it do?")
             PlatformTestUtil.waitWithEventsDispatching("The reply should finish", { !tab.session.busy }, 10)
@@ -904,7 +868,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
 
     fun `test explain opens its result in the canvas even when the review chat is hidden`() {
         val gate = CompletableDeferred<Completion>()
-        val tab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> }, complete = { gate.await() })
+        val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> }, complete = { gate.await() })
         val manager = FileEditorManager.getInstance(project)
         try {
             tab.update(codeSnapshot(codeFile("src/a.kt", "fun a() = 1\n")))
@@ -938,7 +902,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
 
     fun `test resummarize with context uses only related source and preserves the ordinary summaries`() {
         val model = SummaryModel()
-        val tab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> }, complete = model::complete)
+        val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> }, complete = model::complete)
         try {
             tab.update(
                 codeSnapshot(

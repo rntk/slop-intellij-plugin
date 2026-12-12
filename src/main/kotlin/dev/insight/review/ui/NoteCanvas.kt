@@ -4,7 +4,6 @@ import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
-import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBFont
@@ -62,7 +61,7 @@ internal class NoteCanvas(
     private val extension: CanvasExtension? = null,
 ) : JPanel(BorderLayout()),
     Disposable {
-    /** What the Atoms page asks of its review; set by the tab before the page is shown. */
+    /** What the Atoms page asks of its review; set by the workspace before the page is shown. */
     internal var atomsActions: AtomsCanvasActions = AtomsCanvasActions()
     private val openFileAt: (String, Int?) -> Unit = sourceActions.openFileAt ?: { path, _ -> open(path) }
     private val showFileLines: (String, IntRange) -> Unit =

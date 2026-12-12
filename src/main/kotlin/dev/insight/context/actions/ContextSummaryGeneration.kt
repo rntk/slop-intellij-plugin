@@ -32,13 +32,13 @@ import dev.insight.core.runCatchingReported
 import dev.insight.diff.ReviewFile
 import dev.insight.diff.diffSummaryReview
 import dev.insight.review.SummaryKind
-import dev.insight.review.ui.ReviewTab
+import dev.insight.review.ui.ReviewWorkspace
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Provides a scoped review when the picker does not belong to a review tab. */
+/** Provides a scoped review when the picker does not belong to a review. */
 internal object ContextSummaryGeneration {
     fun canGenerate(request: ContextRequest): Boolean {
         if (request.context.path == null ||
@@ -84,7 +84,7 @@ internal object ContextSummaryGeneration {
     }
 
     /**
-     * The file's path relative to the roots [CodeReviewLoader] uses, so review tabs match it; null when it is outside them.
+     * The file's path relative to the roots [CodeReviewLoader] uses, so reviews match it; null when it is outside them.
      * [ContextRequest.context]'s path is only relative to the project's base directory.
      */
     private fun reviewPath(
@@ -137,7 +137,7 @@ internal class ContextSummaryPreparation(
 /** Opens the ordinary Summaries editor and reveals the requested file before filling its missing summary. */
 internal fun openContextSummaries(
     project: Project,
-    tab: ReviewTab<*, *>?,
+    tab: ReviewWorkspace<*, *>?,
     path: String,
     kind: SummaryKind,
 ) {

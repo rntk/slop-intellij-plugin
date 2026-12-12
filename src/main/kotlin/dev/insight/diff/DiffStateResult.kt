@@ -9,7 +9,6 @@ import dev.insight.review.reviewJson
 /** Reserve file metadata and pagination before adding optional context, budgeting escaped JSON. */
 internal fun diffStateResult(
     snapshot: ReviewSnapshot,
-    scopePaths: Set<String>?,
     selected: List<String>,
     notes: List<ReviewNote>,
     offset: Int,
@@ -32,7 +31,7 @@ internal fun diffStateResult(
     fun result(): String =
         reviewJson.toJson(
             buildMap<String, Any> {
-                put("scope", if (scopePaths == null) "all changes" else "fixed file selection")
+                put("scope", "all changes")
                 put("comparison", snapshot.comparison)
                 put("total_files", snapshot.files.size)
                 if (sources.isNotEmpty()) put("source_blocks_count", sources.size)

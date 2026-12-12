@@ -4,5 +4,5 @@ The Words view in Diff Review lets readers switch between word-level changes, [*
 
 Entry points for further exploration:
 
-- [DiffReviewTab.kt](../src/main/kotlin/dev/insight/diff/DiffReviewTab.kt) — opens the Words view in a review
+- [DiffReviewWorkspace.kt](../src/main/kotlin/dev/insight/diff/DiffReviewWorkspace.kt) — opens the Words view in a review
 - [WordChangeChart.kt](../src/main/kotlin/dev/insight/diff/WordChangeChart.kt) — counts and presents changed words

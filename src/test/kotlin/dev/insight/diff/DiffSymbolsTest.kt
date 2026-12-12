@@ -272,7 +272,7 @@ class DiffSymbolsTest : BasePlatformTestCase() {
 
     fun testTabAppliesValidatedBatchesAtomicallyAndNormalizesSymbolAliases() {
         val snapshot = snapshot()
-        val tab = DiffReviewTab(project, setOf("Sample.java"), { emptyList() }, {})
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {})
         try {
             tab.update(snapshot)
             val context = tab.captureContext()

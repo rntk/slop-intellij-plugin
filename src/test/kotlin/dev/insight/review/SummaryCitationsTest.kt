@@ -56,7 +56,7 @@ class SummaryCitationsTest {
             )
         val directory = temp.root.toPath().resolve("cache")
 
-        fun session() = ReviewCacheSession(ReviewDiskCache(directory), "code", null).apply { load("scope") }
+        fun session() = ReviewCacheSession(ReviewDiskCache(directory), "code").apply { load("scope") }
         session().save(written, ReviewTopics(files), ReviewSummaries(original))
 
         for (shift in listOf(-1, 1)) {

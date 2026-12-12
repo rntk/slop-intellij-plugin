@@ -24,13 +24,12 @@ internal suspend fun countCodeMetrics(
 }
 
 /**
- * Computes repository-relative Git pathspecs for the reviewed [snapshot] and optional [scopePaths].
+ * Computes repository-relative Git pathspecs for the reviewed [snapshot].
  * Returns an empty list when the entire [repository] is in scope.
  */
 internal fun trendPathSpecs(
     repository: String,
     snapshot: CodeSnapshot,
-    scopePaths: Set<String>?,
 ): List<String> {
     val normalizedRepo = normalizePath(repository)
     if (normalizedRepo.isEmpty()) return emptyList()
@@ -40,22 +39,6 @@ internal fun trendPathSpecs(
         if (norm == normalizedRepo) return ""
         val prefix = if (normalizedRepo == "/") "/" else "$normalizedRepo/"
         return if (norm.startsWith(prefix)) norm.removePrefix(prefix) else null
-    }
-
-    val explicitPaths = scopePaths?.map { it.trim('/') }?.filter { it.isNotEmpty() }
-    if (scopePaths != null && "" !in scopePaths) {
-        val resolved =
-            explicitPaths
-                .orEmpty()
-                .mapNotNull { path ->
-                    absolutePathForScopeEntry(path, snapshot)?.let(::repoRelative)
-                }.filter { it.isNotEmpty() }
-                .distinct()
-        if (resolved.isNotEmpty()) return resolved
-        return snapshot.files
-            .mapNotNull { repoRelative(it.absolutePath) }
-            .filter { it.isNotEmpty() }
-            .distinct()
     }
 
     if (snapshot.scope.filePaths != null) {
@@ -70,38 +53,6 @@ internal fun trendPathSpecs(
             .takeIf { it.isNotEmpty() }
             ?.let(::repoRelative)
     return if (scopeRel.isNullOrEmpty()) emptyList() else listOf(scopeRel)
-}
-
-private fun absolutePathForScopeEntry(
-    path: String,
-    snapshot: CodeSnapshot,
-): String? {
-    snapshot.files.firstOrNull { it.path == path }?.let { return it.absolutePath }
-    snapshot.files.firstOrNull { it.path.startsWith("$path/") }?.let { file ->
-        val suffix = file.path.removePrefix(path)
-        if (file.absolutePath.endsWith(suffix)) {
-            return file.absolutePath.removeSuffix(suffix)
-        }
-    }
-    val scopeAbs = normalizePath(snapshot.scope.absolutePath)
-    if (scopeAbs.isEmpty()) return null
-    val scopeRel = snapshot.scope.path.trim('/')
-    if (scopeRel.isEmpty()) {
-        return if (scopeAbs == "/") "/$path" else "$scopeAbs/$path"
-    }
-    if (path == scopeRel) return scopeAbs
-    if (snapshot.scope.entry) return null
-    val projectRoot =
-        if (scopeAbs.endsWith("/$scopeRel")) {
-            scopeAbs.removeSuffix("/$scopeRel")
-        } else {
-            null
-        }
-    if (projectRoot != null) {
-        return if (projectRoot.isEmpty()) "/$path" else "$projectRoot/$path"
-    }
-    val subRel = path.removePrefix("$scopeRel/").takeIf { path.startsWith("$scopeRel/") } ?: path
-    return "$scopeAbs/$subRel"
 }
 
 private fun normalizePath(path: String): String {

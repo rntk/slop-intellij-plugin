@@ -117,9 +117,13 @@ internal class ReviewTileGrid(
         val cy = source.y + source.height / 2
         val candidates =
             enabled.filter { card ->
-                if (card === source) false
-                else if (down) card.y > source.y + source.height / 2
-                else card.y + card.height / 2 < source.y
+                if (card === source) {
+                    false
+                } else if (down) {
+                    card.y > source.y + source.height / 2
+                } else {
+                    card.y + card.height / 2 < source.y
+                }
             }
         return candidates.minByOrNull { card ->
             val dy = abs((card.y + card.height / 2) - cy)

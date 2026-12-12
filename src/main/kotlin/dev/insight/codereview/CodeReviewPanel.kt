@@ -56,11 +56,11 @@ import dev.insight.review.ReviewDiskCache
 import dev.insight.review.ReviewPipeline
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.SummaryKind
+import dev.insight.review.ui.ReviewHost
 import dev.insight.review.ui.ReviewHubScreen
 import dev.insight.review.ui.ReviewSidePages
 import dev.insight.review.ui.ReviewStartScreen
 import dev.insight.review.ui.ReviewStartText
-import dev.insight.review.ui.ReviewTabsController
 import dev.insight.review.ui.openFilesOnActivate
 import dev.insight.review.ui.selectedFilePaths
 import dev.insight.review.ui.showReviewFileLoading
@@ -74,7 +74,6 @@ import kotlinx.coroutines.launch
 import java.awt.BorderLayout
 import java.awt.FlowLayout
 import java.util.Locale
-import javax.swing.Box
 import javax.swing.DefaultListModel
 import javax.swing.JButton
 import javax.swing.JLabel
@@ -212,7 +211,7 @@ internal fun openOnCodeWall(
     withCodeReviewPanel(project) { it.openOnCodeWall(file) }
 }
 
-/** Shows [file] in the current Code Review tab's summaries, in the Tree view; shared by the action and the context picker. */
+/** Shows [file] in the code review's summaries, in the Tree view; shared by the action and the context picker. */
 internal fun showInSummaryTree(
     project: Project,
     file: VirtualFile,
@@ -220,49 +219,41 @@ internal fun showInSummaryTree(
     withCodeReviewPanel(project) { it.showInSummaryTree(file) }
 }
 
-/** Opens a review for the captured source without updating the Start page's source. */
+/** The code review, moved to the captured [snapshot] unless it already reviews the same files. */
 internal suspend fun codeSummaryReview(
     project: Project,
     snapshot: CodeSnapshot,
-): CodeReviewTab? =
+): CodeReviewWorkspace? = codeReviewPanel(project, create = true)?.summaryReview(snapshot)?.also { it.awaitInitialSnapshot() }
+
+/** The Code Review panel; with [create] false, null while its tool window has not been opened. */
+private fun codeReviewPanel(
+    project: Project,
+    create: Boolean,
+): CodeReviewPanel? =
     ToolWindowManager
         .getInstance(project)
         .getToolWindow(CODE_REVIEW_TOOL_WINDOW)
-        ?.contentManager
+        ?.let { if (create) it.contentManager else it.contentManagerIfCreated }
         ?.contents
-        ?.firstNotNullOfOrNull { (it.component as? CodeReviewPanel)?.summaryReview(snapshot) }
-        ?.also { it.awaitInitialSnapshot() }
+        ?.firstNotNullOfOrNull { it.component as? CodeReviewPanel }
 
-/** Existing file summary in an open Code Review tab, without creating the tool window if closed. */
+/** Existing file summary in the open code review, without creating the tool window if closed. */
 internal fun findCodeFileSummary(
     project: Project,
     path: String,
     absolutePath: String?,
     sourceText: String?,
-): String? =
-    ToolWindowManager
-        .getInstance(project)
-        .getToolWindow(CODE_REVIEW_TOOL_WINDOW)
-        ?.contentManagerIfCreated
-        ?.contents
-        ?.firstNotNullOfOrNull { (it.component as? CodeReviewPanel)?.findFileSummary(path, absolutePath, sourceText) }
+): String? = codeReviewPanel(project, create = false)?.findFileSummary(path, absolutePath, sourceText)
 
-/** Existing directory summary in an open Code Review tab, without creating the tool window if closed. */
+/** Existing directory summary in the open code review, without creating the tool window if closed. */
 internal fun findCodeDirectorySummary(
     project: Project,
     path: String,
     absolutePath: String?,
-): String? =
-    ToolWindowManager
-        .getInstance(project)
-        .getToolWindow(CODE_REVIEW_TOOL_WINDOW)
-        ?.contentManagerIfCreated
-        ?.contents
-        ?.firstNotNullOfOrNull { (it.component as? CodeReviewPanel)?.findDirectorySummary(path, absolutePath) }
+): String? = codeReviewPanel(project, create = false)?.findDirectorySummary(path, absolutePath)
 
 /**
- * The Code Review control panel: the scope folder, its files and skipped files, and review tabs, each with a chat and a
- * canvas. Files are reloaded 1.5 s after a file under the scope changes on disk (saved edits included); unchanged files are
+ * The Code Review control panel: the scope folder, its files and skipped files, and the review, with its chat and canvas. Files are reloaded 1.5 s after a file under the scope changes on disk (saved edits included); unchanged files are
  * reused. Independent from graph analysis.
  */
 internal class CodeReviewPanel(
@@ -324,11 +315,6 @@ internal class CodeReviewPanel(
         }) { scope ->
             setScope(scope)
         }
-    private val newSelectedTab =
-        JButton("New tab from selection").apply {
-            toolTipText = "Start a fresh chat and canvas scoped to the selected files or folders"
-            addActionListener { selectedEntries().toSet().takeIf { it.isNotEmpty() }?.let { tabs.add(it) } }
-        }
     private val viewFile =
         JButton("View").apply {
             toolTipText = "Open the selected file in File view, with neighboring topics and summaries on hover"
@@ -348,8 +334,6 @@ internal class CodeReviewPanel(
                             add(status, BorderLayout.CENTER)
                             add(
                                 JPanel(FlowLayout(FlowLayout.RIGHT, 0, 0)).apply {
-                                    add(newSelectedTab)
-                                    add(Box.createHorizontalStrut(JBUI.scale(8)))
                                     add(viewFile)
                                 },
                                 BorderLayout.EAST,
@@ -362,20 +346,10 @@ internal class CodeReviewPanel(
             )
         }
 
-    /**
-     * The hub in the editor area, with the review tabs and the tiles of their views; the tool window's stripe button opens it.
-     */
-    internal val hub =
-        ReviewHubScreen(
-            project,
-            ReviewVocabulary.CODE,
-            openReportViewer = {
-                if (tabs.selected == null) tabs.add()
-                tabs.selected?.openReportViewer()
-            },
-        ) { tabs.add() }
+    /** The hub in the editor area, with the tiles of the review's views; the tool window's stripe button opens it. */
+    internal val hub = ReviewHubScreen(project, ReviewVocabulary.CODE, openReportViewer = { review.openReportViewer() })
 
-    /** The Start page in the editor area, where the scope is chosen and its files browsed; each tab's Scope tile opens it. */
+    /** The Start page in the editor area, where the scope is chosen and its files browsed; the Scope tile opens it. */
     internal val start: ReviewStartScreen =
         ReviewStartScreen(
             project,
@@ -394,53 +368,22 @@ internal class CodeReviewPanel(
             filesPanel,
             ReviewPipeline.code,
         ) { pipelines ->
-            tabs.selectedLive?.schedule(pipelines)
+            review.schedule(pipelines)
         }
-    private val refreshTimer = Timer(REFRESH_DELAY_MS) { refresh(stopTabs = false) }.apply { isRepeats = false }
+    private val refreshTimer = Timer(REFRESH_DELAY_MS) { refresh(stopRuns = false) }.apply { isRepeats = false }
 
-    /** The tool window's content: the selected review tab's chat. */
+    /** The tool window's content: the review's chat. */
     private val pages = ReviewSidePages()
-    private val tabs: ReviewTabsController<CodeReviewTab> =
-        ReviewTabsController(
-            project,
-            this,
-            CODE_REVIEW_TOOL_WINDOW,
-            "Whole scope",
-            "Insight.CodeReviewTabs",
-            pages,
-            startupReady,
-            ::selectedPaths,
-            hub = hub,
-            start = start,
-            create = { paths, focus, toChat ->
-                CodeReviewTab(
-                    project,
-                    paths,
-                    ::selectedPaths,
-                    ::openFile,
-                    complete = complete,
-                    focus = focus,
-                    toChat = toChat,
-                    cache = reviewCache,
-                )
-            },
-        ) { tab ->
-            val initial = snapshot
-            if (initial == null) {
-                tab.invalidate(stop = false)
-            } else {
-                tab.initializeSnapshot(initial.reviewCacheContext) {
-                    tab.update(initial)
-                    if (refreshJob?.isActive == true) tab.invalidate(stop = false)
-                }
-            }
-        }
+
+    /** The panel's one review: its chat, canvas and views follow the Start page's scope. */
+    internal val review = CodeReviewWorkspace(project, ::selectedPaths, ::openFile, complete = complete, cache = reviewCache)
+    private val host = ReviewHost(project, this, CODE_REVIEW_TOOL_WINDOW, pages, startupReady, ::selectedPaths, hub, start, review)
 
     init {
         add(pages, BorderLayout.CENTER)
         Disposer.register(this, hub)
         Disposer.register(this, start)
-        tabs.add()
+        review.invalidate(stop = false)
         tree.isRootVisible = false
         tree.showsRootHandles = true
         showFileLoading(false)
@@ -481,7 +424,7 @@ internal class CodeReviewPanel(
                 }
             }
         tree.addTreeSelectionListener {
-            tabs.selected?.highlight(selectedPaths().toSet())
+            host.highlightSelection()
             updateControls()
         }
         tree.openFilesOnActivate("openFile") {
@@ -513,48 +456,24 @@ internal class CodeReviewPanel(
                             } else {
                                 emptyList()
                             }
-                        val data = ContextData()
-
-                        fun includesSelection(tab: CodeReviewTab) =
-                            if (file !=
-                                null
-                            ) {
-                                tab.state.snapshot.byPath[path]
-                                    ?.fingerprint == file.fingerprint
-                            } else {
-                                folderFiles.all {
-                                    tab.state.snapshot.byPath[it.path]
-                                        ?.fingerprint == it.fingerprint
-                                }
-                            }
-                        val tab = tabs.selected?.takeIf(::includesSelection) ?: tabs.all.firstOrNull(::includesSelection)
-                        if (tab != null) {
-                            data.put(ContextKeys.REVIEW_DESTINATIONS, tab.reviewDestinations())
-                            data.put(ContextKeys.SUMMARY_GENERATION, tab.contextSummaryActions)
-                            if (file != null) {
-                                data.put(ContextKeys.OPEN_ON_CODE_WALL) { context ->
-                                    if (!tab.openCodeWallFile(context.path ?: file.path)) {
-                                        status.text =
-                                            if (tab.state.refreshing) {
-                                                "The code is refreshing. Retry after refresh completes."
-                                            } else {
-                                                "${file.path} is not in this tab's scope. Choose the Whole scope tab or a tab that includes it."
-                                            }
-                                        status.toolTipText = status.text
-                                    }
-                                }
-                            }
-                        }
                         if (file == null && folderFiles.isEmpty()) return
-                        if (file == null &&
-                            tab != null
-                        ) {
-                            data.put(ContextKeys.OPEN_ON_CODE_WALL) { context -> tab.openCodeWall(folderFiles, context.label) }
+                        val data = ContextData()
+                        val reviewed = review.state.snapshot.byPath
+                        val current =
+                            (if (file != null) listOf(file) else folderFiles).all { reviewed[it.path]?.fingerprint == it.fingerprint }
+                        if (current) {
+                            data.put(ContextKeys.REVIEW_DESTINATIONS, review.reviewDestinations())
+                            data.put(ContextKeys.SUMMARY_GENERATION, review.contextSummaryActions)
+                            data.put(ContextKeys.OPEN_ON_CODE_WALL) { context ->
+                                if (file == null) {
+                                    review.openCodeWall(folderFiles, context.label)
+                                } else if (!review.openCodeWallFile(context.path ?: file.path)) {
+                                    report(notLoaded(file.path))
+                                }
+                            }
                         }
                         prepareContextPicker(project, tree, RelativePoint.getCenterOf(tree)) {
-                            if (file !=
-                                null
-                            ) {
+                            if (file != null) {
                                 capturedSourcePick(project, ContextOrigin.OTHER, file.path, file.absolutePath, file.text, null, data)
                             } else {
                                 ContextPick(ContextOrigin.OTHER, listOf(directoryScope(path, folderFiles)), data)
@@ -562,14 +481,11 @@ internal class CodeReviewPanel(
                         }
                     }
                 },
-                tabs.toChatAction(
-                    "Chat about the selection in a new tab, with its summaries and source in context",
+                host.toChatAction(
+                    "Focus the review's chat on the selection, with its summaries and source in context",
                     enabled = { refreshJob?.isActive != true },
                     entries = ::selectedEntries,
-                ) {
-                    status.text = "The selection is not in this tab's scope. Choose the Whole scope tab or a tab that includes it."
-                    status.toolTipText = status.text
-                },
+                ) { report(notLoaded("The selection")) },
                 object : DumbAwareAction(
                     InsightBundle.message("action.inline.open.file.view"),
                     InsightBundle.message("action.inline.open.file.view.description"),
@@ -665,15 +581,44 @@ internal class CodeReviewPanel(
         }
     }
 
-    /** Applies [scope] and loads it; applying the current scope again reloads it. Running reviews stop. */
+    /** Applies [scope] and loads it; applying the current scope again reloads it. Running work stops. */
     fun setScope(scope: CodeScope) {
         if (disposed) return
+        applyScope(scope)
+        refresh(stopRuns = true)
+    }
+
+    private fun applyScope(scope: CodeScope) {
         pendingWall = null
         this.scope = scope
         scopeRoot = scope.absolutePath.trimEnd('/')
         watchedFiles = if (scope.entry) setOf(scope.absolutePath) else null
         scopeControls.show(scope)
-        refresh(stopTabs = true)
+    }
+
+    /**
+     * Makes [loaded], read elsewhere, the review's source unless it already reviews the same files: its scope becomes the
+     * panel's, and later edits reload it like any scope.
+     */
+    private fun adopt(loaded: CodeSnapshot): CodeReviewWorkspace {
+        if (reviews(loaded)) return review
+        refreshTimer.stop()
+        refreshJob?.cancel()
+        applyScope(loaded.scope)
+        review.invalidate(stop = true)
+        // The new files were not asked to run what the Start page scheduled for the previous scope.
+        review.dropScheduledPipelines()
+        review.initializeSnapshot(loaded.reviewCacheContext) { apply(loaded) }
+        return review
+    }
+
+    /** Whether the review shows exactly the files of [loaded], in the same scope, and is not reloading. */
+    private fun reviews(loaded: CodeSnapshot): Boolean {
+        val current = review.state.snapshot
+        return !review.state.refreshing &&
+            sameScopeFiles(current.scope, loaded.scope) &&
+            current.files == loaded.files &&
+            current.skipped == loaded.skipped
     }
 
     private fun affects(
@@ -682,7 +627,7 @@ internal class CodeReviewPanel(
     ): Boolean {
         val path = event.path
         if (ProjectDataPaths.isInternal(path)) return false
-        watchedFiles?.let { watched -> return affectsDependencies(watched, event) }
+        watchedFiles?.let { watched -> return if (scope?.filePaths != null) path in watched else affectsDependencies(watched, event) }
         if (!isReviewablePath(root, path)) return false
         scope?.let { scope ->
             // Changes in excluded files and folders need no reload.
@@ -720,15 +665,15 @@ internal class CodeReviewPanel(
     }
 
     /**
-     * Loads the scope in the background, reusing unchanged files of the current snapshot. [stopTabs] stops the tabs' replies
-     * and runs (a new scope or an explicit refresh); a reload after edits leaves runs going, and their tabs apply it afterwards.
+     * Loads the scope in the background, reusing unchanged files of the current snapshot. [stopRuns] stops the review's replies
+     * and runs (a new scope or an explicit refresh); a reload after edits leaves runs going, and the review applies it afterwards.
      */
-    private fun refresh(stopTabs: Boolean) {
+    private fun refresh(stopRuns: Boolean) {
         if (disposed) return
         refreshTimer.stop()
         val scope = scope ?: return
         refreshJob?.cancel()
-        if (stopTabs) tabs.live.forEach { it.invalidate(stop = true) }
+        if (stopRuns) review.invalidate(stop = true)
         status.text = "Loading ${scope.displayName}…"
         status.toolTipText = scope.absolutePath
         val previous = snapshot
@@ -740,13 +685,11 @@ internal class CodeReviewPanel(
                         val loaded =
                             withBackgroundProgress(project, "Loading code review: ${scope.displayName}") {
                                 withPhaseProgress("Loading code review…", "files") { onProgress ->
-                                    CodeReviewLoader(project).load(scope, previous, progress = onProgress)
+                                    load(scope, previous, onProgress)
                                 }
                             }
-                        tabs.preloadLiveCache(loaded.reviewCacheContext)
-                        snapshot = loaded
-                        if (loaded.scope.entry) watchedFiles = loaded.files.mapTo(hashSetOf(loaded.scope.absolutePath)) { it.absolutePath }
-                        val removed = tabs.live.sumOf { it.update(loaded) }
+                        review.state.preloadCache(loaded.reviewCacheContext)
+                        apply(loaded)
                         pendingWall?.let { target ->
                             pendingWall = null
                             val files =
@@ -754,14 +697,8 @@ internal class CodeReviewPanel(
                                     it.absolutePath == target.path ||
                                         (target.isDirectory && it.absolutePath.startsWith(target.path.trimEnd('/') + "/"))
                                 }
-                            tabs.selectedLive?.openCodeWall(files, target.name)
+                            review.openCodeWall(files, target.name)
                         }
-                        renderFiles(loaded)
-                        updateSkipped(loaded)
-                        status.text = codeStatusText(loaded) + if (removed > 0) " · $removed outdated notes removed" else ""
-                        status.toolTipText = "${loaded.scope.absolutePath}\n${status.text}" +
-                            (if (loaded.ignoredCount > 0) "\n${loaded.ignoredCount} ignored files and folders were not read." else "") +
-                            if (loaded.scope.excludes.isNotEmpty()) "\nExcluded: ${CodeExclusions.format(loaded.scope.excludes)}" else ""
                     }.onFailure {
                         status.text = "Could not load ${scope.displayName}: ${describeFailure(it)}"
                         status.toolTipText = status.text
@@ -782,12 +719,45 @@ internal class CodeReviewPanel(
         updateControls()
     }
 
+    /** Reads [scope]: a folder or an entry file and its dependencies, or a fixed list of files. */
+    private suspend fun load(
+        scope: CodeScope,
+        previous: CodeSnapshot?,
+        progress: (String, Int, Int) -> Unit,
+    ): CodeSnapshot =
+        scope.filePaths?.let { paths ->
+            val known = previous?.files.orEmpty().associate { it.path to it.absolutePath }
+            // The scope keeps every path, so removing a pattern brings its files back.
+            val (excluded, kept) = paths.partition { scope.exclusions.excludes(it) }
+            loadFilesSnapshot(project, kept, scope.label, known).copy(scope = scope, excludedCount = excluded.size)
+        } ?: CodeReviewLoader(project).load(scope, previous, progress = progress)
+
+    /** Shows [loaded] on the Start page and moves the review to it (EDT). */
+    private fun apply(loaded: CodeSnapshot) {
+        snapshot = loaded
+        if (loaded.scope.entry || loaded.scope.filePaths != null) {
+            watchedFiles =
+                loaded.files.mapTo(hashSetOf()) { it.absolutePath }.apply { if (loaded.scope.entry) add(loaded.scope.absolutePath) }
+        }
+        val removed = review.update(loaded)
+        renderFiles(loaded)
+        updateSkipped(loaded)
+        status.text = codeStatusText(loaded) + if (removed > 0) " · $removed outdated notes removed" else ""
+        status.toolTipText = "${loaded.scope.absolutePath}\n${status.text}" +
+            (if (loaded.ignoredCount > 0) "\n${loaded.ignoredCount} ignored files and folders were not read." else "") +
+            if (loaded.scope.excludes.isNotEmpty()) "\nExcluded: ${CodeExclusions.format(loaded.scope.excludes)}" else ""
+    }
+
+    private fun report(message: String) {
+        status.text = message
+        status.toolTipText = message
+    }
+
     private fun showFileLoading(loading: Boolean) {
         tree.showReviewFileLoading(loading, InsightBundle.message("review.files.empty.scope"), scopeControls::apply)
     }
 
     private fun updateControls() {
-        newSelectedTab.isEnabled = snapshot != null && refreshJob?.isActive != true && selectedEntries().isNotEmpty()
         viewFile.isEnabled = canViewSelectedFile()
     }
 
@@ -795,40 +765,38 @@ internal class CodeReviewPanel(
     private fun canViewSelectedFile(): Boolean =
         snapshot != null && refreshJob?.isActive != true && tree.selectionCount == 1 && selectedFile() != null
 
-    /** Opens the selected file in the current tab's File view; a file outside a tab's fixed selection is reported. */
+    /** Opens the selected file in the review's File view; a file that is not loaded yet is reported. */
     private fun viewSelectedFile() {
         val file = selectedFile()?.takeIf { canViewSelectedFile() } ?: return
-        val tab = tabs.selectedLive ?: return
-        if (!tab.openFileView(file.path)) {
-            status.text = "${file.path} is not in this tab's scope. Choose the Whole scope tab or a tab that includes it."
-            status.toolTipText = status.text
-        }
+        if (!review.openFileView(file.path)) report(notLoaded(file.path))
     }
 
     fun openOnCodeWall(file: VirtualFile) {
         if (setScope(file)) {
             pendingWall = file
-            tabs.selectedLive?.openCanvas(true)
+            review.openCanvas(true)
         }
     }
 
     fun openCanvas(focus: Boolean = false) {
-        tabs.openCanvas(focus)
+        host.openCanvas(focus)
     }
 
-    /** Opens the hub, with the review tabs and their views. */
+    /** Opens the hub, with the review's views. */
     fun openReview(focus: Boolean = false) {
-        tabs.openDefault(focus)
+        host.openDefault(focus)
     }
 
-    /** Opens the current tab's summaries in the Tree view on [file]; a file outside the tab's scope is reported. */
+    /** Opens the review's summaries in the Tree view on [file]; a file outside the review is reported. */
     fun showInSummaryTree(file: VirtualFile) {
-        if (tabs.selected?.showInSummaryTree(file.path) == true) return
-        status.text = "${file.name} is not in this tab's scope. Choose the Whole scope tab or a tab that includes it."
-        status.toolTipText = status.text
+        if (!review.showInSummaryTree(file.path)) report(notLoaded(file.name))
     }
 
-    internal fun summaryReview(snapshot: CodeSnapshot): CodeReviewTab? {
+    /**
+     * The review for a summary of [snapshot]'s scope folder, file or project root: the current one when it holds the same
+     * files below that node, else the review moved to [snapshot].
+     */
+    internal fun summaryReview(snapshot: CodeSnapshot): CodeReviewWorkspace? {
         if (disposed) return null
         val target = snapshot.scope.path
         val kind =
@@ -837,30 +805,18 @@ internal class CodeReviewPanel(
                 target.isEmpty() -> SummaryKind.ROOT
                 else -> SummaryKind.DIRECTORY
             }
-        val matching =
-            (listOfNotNull(tabs.selected) + tabs.all).firstOrNull { tab ->
-                !tab.state.refreshing &&
-                    tab.state.summaries.tree
-                        .scopeNode(target, kind) != null &&
-                    tab.state.snapshot.files.filter { file ->
-                        if (snapshot.scope.entry) file.path == target else target.isEmpty() || file.path.startsWith("$target/")
-                    } == snapshot.files
-            }
-        return matching ?: addFrozenReview(snapshot, snapshot.scope.absolutePath.substringAfterLast('/'), setOf(target))
+        val state = review.state
+        val covers =
+            !state.refreshing &&
+                state.summaries.tree.scopeNode(target, kind) != null &&
+                state.snapshot.files.filter { file ->
+                    if (snapshot.scope.entry) file.path == target else target.isEmpty() || file.path.startsWith("$target/")
+                } == snapshot.files
+        return if (covers) review else adopt(snapshot)
     }
 
-    internal fun scopedReview(
-        snapshot: CodeSnapshot,
-        title: String,
-    ): CodeReviewTab? {
-        if (disposed) return null
-        return tabs.all.firstOrNull { tab ->
-            !tab.state.refreshing &&
-                sameScopeFiles(tab.state.snapshot.scope, snapshot.scope) &&
-                tab.state.snapshot.files == snapshot.files &&
-                tab.state.snapshot.skipped == snapshot.skipped
-        } ?: addFrozenReview(snapshot, title, paths = null)
-    }
+    /** The review moved to [snapshot], read for a view picked outside the panel, unless it already reviews those files. */
+    internal fun scopedReview(snapshot: CodeSnapshot): CodeReviewWorkspace? = if (disposed) null else adopt(snapshot)
 
     private fun sameScopeFiles(
         a: CodeScope,
@@ -872,72 +828,46 @@ internal class CodeReviewPanel(
             a.excludes == b.excludes &&
             a.filePaths == b.filePaths
 
-    private fun addFrozenReview(
-        snapshot: CodeSnapshot,
-        title: String,
-        paths: Set<String>?,
-    ): CodeReviewTab =
-        tabs.addFrozen(title, create = { focus, toChat ->
-            CodeReviewTab(
-                project,
-                paths,
-                { emptyList() },
-                { path, line -> openFile(path, line, snapshot) },
-                complete = complete,
-                focus = focus,
-                toChat = toChat,
-                cache = reviewCache,
-            )
-        }) { tab -> tab.initializeSnapshot(snapshot.reviewCacheContext) { tab.update(snapshot) } }
-
+    /** The review's summary of a file, when its reviewed text matches [sourceText] (any text when null). */
     internal fun findFileSummary(
         path: String,
         absolutePath: String?,
         sourceText: String?,
     ): String? {
-        if (disposed) return null
-        val normalizedSource = sourceText?.let { StringUtil.convertLineSeparators(it) }
-        return (listOfNotNull(tabs.selected) + tabs.all).firstNotNullOfOrNull { tab ->
-            if (tab.state.refreshing) return@firstNotNullOfOrNull null
-            val match =
-                tab.state.snapshot.files.firstOrNull { file ->
-                    if (absolutePath != null) file.absolutePath == absolutePath else file.path == path
-                } ?: return@firstNotNullOfOrNull null
-            if (normalizedSource != null && StringUtil.convertLineSeparators(match.text) != normalizedSource) {
-                return@firstNotNullOfOrNull null
-            }
-            tab.state.summaries
-                .textFor(match.path, SummaryKind.FILE)
-                ?.takeIf { it.isNotBlank() }
-        }
+        val state = review.state
+        if (disposed || state.refreshing) return null
+        val match =
+            state.snapshot.files.firstOrNull { file ->
+                if (absolutePath != null) file.absolutePath == absolutePath else file.path == path
+            } ?: return null
+        if (sourceText != null && StringUtil.convertLineSeparators(match.text) != StringUtil.convertLineSeparators(sourceText)) return null
+        return state.summaries.textFor(match.path, SummaryKind.FILE)?.takeIf { it.isNotBlank() }
     }
 
+    /** The review's summary of a folder of its scope; the scope folder itself falls back to the root summary. */
     internal fun findDirectorySummary(
         path: String,
         absolutePath: String?,
     ): String? {
-        if (disposed) return null
-        return (listOfNotNull(tabs.selected) + tabs.all).firstNotNullOfOrNull { tab ->
-            val state = tab.state
-            val scope = state.snapshot.scope
-            if (state.refreshing || scope.entry) return@firstNotNullOfOrNull null
-            val rootAbs = scope.absolutePath.trimEnd('/')
-            val dirAbs = absolutePath?.trimEnd('/')
-            val relPath =
-                when {
-                    dirAbs == null -> path.takeIf { it.isNotEmpty() }
-                    dirAbs == rootAbs -> scope.path
-                    dirAbs.startsWith("$rootAbs/") ->
-                        listOf(scope.path, dirAbs.removePrefix("$rootAbs/")).filter { it.isNotEmpty() }.joinToString("/")
-                    else -> null
-                } ?: return@firstNotNullOfOrNull null
-            if (!state.inScope(relPath)) return@firstNotNullOfOrNull null
-            val summaries = state.summaries
-            val summary =
-                summaries.textFor(relPath, SummaryKind.DIRECTORY)
-                    ?: if (dirAbs == rootAbs) summaries.textFor("", SummaryKind.ROOT) else null
-            summary?.takeIf { it.isNotBlank() }
-        }
+        val state = review.state
+        val scope = state.snapshot.scope
+        if (disposed || state.refreshing || scope.entry) return null
+        val rootAbs = scope.absolutePath.trimEnd('/')
+        val dirAbs = absolutePath?.trimEnd('/')
+        val relPath =
+            when {
+                dirAbs == null -> path.takeIf { it.isNotEmpty() }
+                dirAbs == rootAbs -> scope.path
+                dirAbs.startsWith(
+                    "$rootAbs/",
+                ) -> listOf(scope.path, dirAbs.removePrefix("$rootAbs/")).filter { it.isNotEmpty() }.joinToString("/")
+                else -> null
+            } ?: return null
+        val summaries = state.summaries
+        val summary =
+            summaries.textFor(relPath, SummaryKind.DIRECTORY)
+                ?: if (dirAbs == rootAbs) summaries.textFor("", SummaryKind.ROOT) else null
+        return summary?.takeIf { it.isNotBlank() }
     }
 
     private fun selectedFile(): CodeFile? = (tree.lastSelectedPathComponent as? DefaultMutableTreeNode)?.userObject as? CodeFile
@@ -1100,3 +1030,7 @@ internal fun codeStatusText(snapshot: CodeSnapshot): String {
     }
     return text
 }
+
+/** Why [what] cannot be shown: the review has not loaded it yet, or it is outside the scope. */
+internal fun notLoaded(what: String): String =
+    "$what is not among the review's loaded files. Check the scope, or retry after loading completes."

@@ -4,7 +4,7 @@ import com.intellij.icons.AllIcons
 import javax.swing.Icon
 
 /**
- * The words of the review tabs, so the same cards serve a diff and a whole code base. [DIFF] holds the exact strings of
+ * The words of the reviews, so the same cards serve a diff and a whole code base. [DIFF] holds the exact strings of
  * Diff Review; [CODE] speaks of source files and lines instead of changes.
  */
 internal data class ReviewVocabulary(
@@ -44,13 +44,11 @@ internal data class ReviewVocabulary(
     /** The hub tile that opens the Start page, where the source is chosen: "Diff" | "Scope", and what it does. */
     val sourceTitle: String,
     val sourceHint: String,
-    /** The hub tile that opens the tab's chat in the side panel. */
+    /** The hub tile that opens the review's chat in the side panel. */
     val chatHint: String,
     /** The hub page's heading and hint; see [dev.insight.review.ui.ReviewHubScreen]. */
     val hubHeading: String,
     val hubHint: String,
-    /** The tooltip of the hub's New tab button. */
-    val newTabTooltip: String,
     /** What the radar counts: "changed lines" | "lines of code". */
     val radarLines: String = "changed lines",
     val groupingTitle: String = "Change grouping",
@@ -62,7 +60,7 @@ internal data class ReviewVocabulary(
         val DIFF =
             ReviewVocabulary(
                 canvasTitle = "Diff Review",
-                canvasHeading = "Diff review tabs",
+                canvasHeading = "Diff review",
                 canvasHints =
                     listOf(
                         "Select files on the left to inspect changes.",
@@ -99,18 +97,16 @@ internal data class ReviewVocabulary(
                 openOnWallTooltip = "Show the raw diffs of this entry's files together on the diffs wall",
                 sourceTitle = "Diff",
                 sourceHint = "Choose the diff to review and browse its changed files",
-                chatHint = "Ask about this tab's changes; /summaries, /topics, /grouping and /explain run here too",
+                chatHint = "Ask about the changes in the side panel; To Chat on a file or summary focuses the chat on it",
                 hubHeading = "Diff review views",
                 hubHint =
-                    "Each review tab has its own chat and views of the chosen diff. Pick a view to open it in the editor; " +
-                        "the side panel shows only the selected tab's chat.",
-                newTabTooltip = "Start a fresh chat and canvas for all files in the selected diff",
+                    "Pick a view of the chosen diff to open it in the editor; the side panel holds the review's chat.",
             )
 
         val CODE =
             ReviewVocabulary(
                 canvasTitle = "Code Review",
-                canvasHeading = "Code review tabs",
+                canvasHeading = "Code review",
                 canvasHints =
                     listOf(
                         "Ask about the code in scope; answers cite files and lines.",
@@ -145,12 +141,10 @@ internal data class ReviewVocabulary(
                 openOnWallTooltip = "Show the source of this entry's files together on the code wall",
                 sourceTitle = "Scope",
                 sourceHint = "Choose the folder or entry file to review and browse its files",
-                chatHint = "Ask about this tab's code; /summaries, /topics and /explain run here too",
+                chatHint = "Ask about the code in the side panel; To Chat on a file or summary focuses the chat on it",
                 hubHeading = "Code review views",
                 hubHint =
-                    "Each review tab has its own chat and views of the chosen scope. Pick a view to open it in the editor; " +
-                        "the side panel shows only the selected tab's chat.",
-                newTabTooltip = "Start a fresh chat and canvas for the whole scope",
+                    "Pick a view of the chosen scope to open it in the editor; the side panel holds the review's chat.",
             )
     }
 }

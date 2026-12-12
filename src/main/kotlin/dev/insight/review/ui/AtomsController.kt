@@ -16,8 +16,9 @@ import dev.insight.decisions.configuredDecisions
 import dev.insight.llm.CompletionFn
 import dev.insight.review.AtomGrouping
 import dev.insight.review.AtomScope
+import dev.insight.review.CanvasTabKey
 import dev.insight.review.ReviewSource
-import dev.insight.review.ReviewTabState
+import dev.insight.review.ReviewState
 import dev.insight.review.atoms.AtomChatFocus
 import dev.insight.review.atoms.ReviewAtom
 import dev.insight.review.atoms.ReviewDialect
@@ -29,7 +30,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Mode-specific behavior supplied by a review tab to its [AtomsController]. */
+/** Mode-specific behavior supplied by a review to its [AtomsController]. */
 internal interface AtomsMode<S : ReviewSource> {
     val dialect: ReviewDialect
     val groupingChoice: Boolean get() = false
@@ -37,7 +38,7 @@ internal interface AtomsMode<S : ReviewSource> {
 
     suspend fun extract(files: List<S>): List<ReviewAtom>
 
-    /** Called on the EDT so the tab can capture its current context snapshot. */
+    /** Called on the EDT so the workspace can capture its current context snapshot. */
     fun chatTools(): List<ChatTool>
 
     /** Called on the EDT. */
@@ -60,11 +61,11 @@ internal interface AtomsMode<S : ReviewSource> {
     val showDiffCard: ((String) -> Unit)? get() = null
 }
 
-/** Owns the Atoms page's run lifecycle, cache restoration, chat backend, and canvas actions for one review tab. */
+/** Owns the Atoms page's run lifecycle, cache restoration, chat backend, and canvas actions for one review. */
 internal class AtomsController<S : ReviewSource>(
     private val project: Project,
     private val scope: CoroutineScope,
-    private val state: ReviewTabState<S>,
+    private val state: ReviewState<S>,
     private val mode: AtomsMode<S>,
     private val completionOverride: CompletionFn?,
     private val isDisposed: () -> Boolean,
@@ -90,14 +91,14 @@ internal class AtomsController<S : ReviewSource>(
             showDiffCard = mode.showDiffCard,
             showWholeReview = openWholeReview,
             remove = {
-                state.hideAtoms()
+                state.hide(CanvasTabKey.Atoms)
                 renderCanvas()
             },
             chats = chats,
         )
 
     fun content(): AtomsContent? {
-        if (!state.atomsVisible) return null
+        if (!state.isShown(CanvasTabKey.Atoms)) return null
         val files = state.atomsView.filesIn(state.snapshotFiles)
         val useGrouping = mode.groupingChoice && state.atomsView.grouping == AtomGrouping.GROUPING
         return AtomsContent(
@@ -127,7 +128,7 @@ internal class AtomsController<S : ReviewSource>(
 
     fun restore() {
         restoreJob?.cancel()
-        if (!state.atomsVisible || isDisposed()) return
+        if (!state.isShown(CanvasTabKey.Atoms) || isDisposed()) return
         val cache = state.atomCache ?: return
         val revision = state.revision
         val files = state.atomsView.filesIn(state.snapshotFiles)

@@ -16,7 +16,7 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.CheckedTreeNode
 import dev.insight.agent.SourceSide
 import dev.insight.agent.projectContextTools
-import dev.insight.codereview.CodeReviewTab
+import dev.insight.codereview.CodeReviewWorkspace
 import dev.insight.codereview.codeFile
 import dev.insight.codereview.codeSnapshot
 import dev.insight.context.ContextData
@@ -27,7 +27,7 @@ import dev.insight.decisions.DecisionRequest
 import dev.insight.decisions.DecisionResponse
 import dev.insight.decisions.DecisionUsage
 import dev.insight.diff.DiffFileEditor
-import dev.insight.diff.DiffReviewTab
+import dev.insight.diff.DiffReviewWorkspace
 import dev.insight.diff.ReviewFile
 import dev.insight.diff.ReviewSnapshot
 import dev.insight.llm.Completion
@@ -357,9 +357,9 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
         }
     }
 
-    fun `test Constructs tile is present and opens card in CodeReviewTab and DiffReviewTab`() {
+    fun `test Constructs tile is present and opens card in CodeReviewWorkspace and DiffReviewWorkspace`() {
         val ktSource = "fun boom() { throw IllegalStateException(\"x\") }\n"
-        val codeTab = CodeReviewTab(project, null, { emptyList() }, { _, _ -> })
+        val codeTab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
         try {
             ApplicationManager.getApplication().invokeAndWait {
                 codeTab.update(codeSnapshot(codeFile("src/Boom.kt", ktSource)))
@@ -368,17 +368,17 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
 
                 chooseView(codeTab, "Constructs")
                 assertEquals(CanvasTabKey.ErrorHandling, codeTab.canvas.selectedKey)
-                assertTrue(codeTab.state.errorHandlingVisible)
+                assertTrue(codeTab.state.isShown(CanvasTabKey.ErrorHandling))
                 assertEquals("Constructs", shownView(codeTab))
             }
-            PlatformTestUtil.waitWithEventsDispatching("CodeReviewTab error handling scan should finish", {
+            PlatformTestUtil.waitWithEventsDispatching("CodeReviewWorkspace error handling scan should finish", {
                 tileStats(codeTab, "view-error-handling") == listOf("1 occurrence", "1 file")
             }, 10)
         } finally {
             ApplicationManager.getApplication().invokeAndWait { Disposer.dispose(codeTab) }
         }
 
-        val diffTab = DiffReviewTab(project, null, { emptyList() }, {})
+        val diffTab = DiffReviewWorkspace(project, { emptyList() }, {})
         try {
             ApplicationManager.getApplication().invokeAndWait {
                 val rf = ReviewFile("src/Boom.kt", "/p/src/Boom.kt", null, "added", "@@ -0,0 +1 @@\n+$ktSource", "fp", "", ktSource)
@@ -388,10 +388,10 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
 
                 chooseView(diffTab, "Constructs")
                 assertEquals(CanvasTabKey.ErrorHandling, diffTab.canvas.selectedKey)
-                assertTrue(diffTab.state.errorHandlingVisible)
+                assertTrue(diffTab.state.isShown(CanvasTabKey.ErrorHandling))
                 assertEquals("Constructs", shownView(diffTab))
             }
-            PlatformTestUtil.waitWithEventsDispatching("DiffReviewTab error handling scan should finish", {
+            PlatformTestUtil.waitWithEventsDispatching("DiffReviewWorkspace error handling scan should finish", {
                 tileStats(diffTab, "view-error-handling") == listOf("1 occurrence", "1 file")
             }, 10)
         } finally {

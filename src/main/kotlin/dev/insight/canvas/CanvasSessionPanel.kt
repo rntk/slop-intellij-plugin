@@ -60,6 +60,7 @@ import dev.insight.ui.ApplicationUiCoroutineScope
 import dev.insight.ui.CanvasZoomAnchor
 import dev.insight.ui.ComponentMouseEvents
 import dev.insight.ui.FloatingPanel
+import dev.insight.ui.UiMotion
 import dev.insight.ui.childSupervisorScope
 import dev.insight.ui.keyboardReachable
 import dev.insight.ui.labelListCellRenderer
@@ -68,7 +69,6 @@ import dev.insight.ui.openSourceChain
 import dev.insight.ui.popupAction
 import dev.insight.ui.showActionPopup
 import dev.insight.ui.showCardSearch
-import dev.insight.ui.UiMotion
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
 import kotlinx.coroutines.CancellationException
@@ -119,7 +119,6 @@ import javax.swing.SwingUtilities
 import javax.swing.Timer
 import javax.swing.text.JTextComponent
 import kotlin.math.abs
-import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**

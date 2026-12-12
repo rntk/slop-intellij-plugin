@@ -226,7 +226,7 @@ class ChangeSummaryTest {
             ReviewComparison(ReviewDiffRequest(ReviewDiffMode.REVISIONS, "/repo", "main", "topic"), "a".repeat(40), "b".repeat(40))
         state.update(state.snapshot.copy(comparison = comparison))
         assertEquals(0, state.summaries.count)
-        // Clear tabs leaves summaries alone; they are not canvas cards.
+        // Clear canvas leaves summaries alone; they are not canvas cards.
         state.summarize(
             state.revision,
             mapOf(

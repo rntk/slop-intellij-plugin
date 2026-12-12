@@ -129,7 +129,7 @@ internal class DiffCanvasCards(
     private var toggleReviewed: ((List<String>, Boolean) -> Unit)? = null
     private val diffEditors = mutableMapOf<ReviewNoteKey, DiffFileEditor>()
 
-    // One view for the tab session, so block positions survive canvas rebuilds.
+    // One view for the review session, so block positions survive canvas rebuilds.
     private val wallView =
         lazy {
             DiffsWallView(
@@ -161,10 +161,10 @@ internal class DiffCanvasCards(
         }
     private val wall by wallView
 
-    /** What the Walkthrough page asks of the review; set by the tab before the page is shown. */
+    /** What the Walkthrough page asks of the review; set by the workspace before the page is shown. */
     internal var walkthroughActions = WalkthroughActions()
 
-    // One page for the tab session, so its canvas keeps cards, pan and zoom across canvas rebuilds and run updates.
+    // One page for the review session, so its canvas keeps cards, pan and zoom across canvas rebuilds and run updates.
     private val walkView =
         lazy {
             WalkthroughPage(

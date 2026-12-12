@@ -319,10 +319,10 @@ class WalkthroughPageTest : BasePlatformTestCase() {
         state.update(ReviewSnapshot(files.dropLast(1), emptyList()))
         assertNull("A changed diff hides the old walkthrough", state.walkthrough)
         assertFalse(state.setWalkthrough(revision, WalkedFixture.finished))
-        state.showWalkthrough()
-        assertTrue(state.walkthroughVisible)
+        state.show(CanvasTabKey.Walkthrough)
+        assertTrue(state.isShown(CanvasTabKey.Walkthrough))
         state.clearNotes()
-        assertFalse(state.walkthroughVisible)
+        assertFalse(state.isShown(CanvasTabKey.Walkthrough))
     }
 
     fun testCardsAndTheCanvasOpenTheirOwnChatsBesideTheCanvas() {

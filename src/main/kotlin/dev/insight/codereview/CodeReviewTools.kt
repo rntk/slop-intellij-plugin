@@ -20,7 +20,7 @@ import dev.insight.review.addNotesTool
 import dev.insight.review.pathListSchema
 import dev.insight.review.sourceLinesArg
 
-/** One reply's view of a code review tab. The captured revision is checked by the context, never echoed by the model. */
+/** One reply's view of a code review. The captured revision is checked by the context, never echoed by the model. */
 interface CodeReviewContext : ReviewContext {
     suspend fun pointToCode(point: SourcePoint): String = throw ToolInputException("Source locations are unavailable")
 
@@ -61,7 +61,7 @@ interface CodeReviewContext : ReviewContext {
 
 internal const val READ_CODE_TOOL = "read_code"
 
-/** The chat tools of a code review tab: read-only inspection of the scope, plus notes and source blocks on the canvas. */
+/** The chat tools of a code review: read-only inspection of the scope, plus notes and source blocks on the canvas. */
 fun codeReviewTools(context: CodeReviewContext): List<ChatTool> {
     fun pathList(max: Int) = pathListSchema(max, "Project-relative file paths in scope, as listed by list_code_files.")
     val directory = "directory" to JsonSchemas.string(description = "Project-relative folder in scope. Omit for the whole scope.")

@@ -58,6 +58,9 @@ open class ChatSession(
         )
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
     private var turn: Job? = null
+
+    /** Bumped by restart and discard, so a cancelled turn that finishes late can't touch the conversation that replaced it. */
+    private var generation = 0
     private var discarded = false
     final override var busy: Boolean = false
         private set
@@ -98,6 +101,9 @@ open class ChatSession(
         val author = turnModel?.label
         val request = author?.let { attributeReplies(messages, it) } ?: messages
         val selection = turnModel?.id?.let(::ChatModelSelection) ?: EmptyCoroutineContext
+        val turnGeneration = generation
+
+        fun current() = turnGeneration == generation
         turn =
             scope.launch(Dispatchers.EDT) {
                 try {
@@ -106,6 +112,7 @@ open class ChatSession(
                             val backend = withContext(Dispatchers.IO) { backendFactory.create() }
                             backend.reply(request) { event ->
                                 withContext(Dispatchers.EDT) {
+                                    if (!current()) return@withContext
                                     fileTrace.tool(event)
                                     history += ChatMessage(ChatRole.TOOL, describe(event), toolCall = event)
                                     notifyViews()
@@ -116,23 +123,22 @@ open class ChatSession(
                         replyProgressTitle(text.trim())?.let { title ->
                             withBackgroundProgress(project, title) { requestReply() }
                         } ?: requestReply()
-                    history += ChatMessage(ChatRole.ASSISTANT, reply, model = author)
+                    if (current()) history += ChatMessage(ChatRole.ASSISTANT, reply, model = author)
                 } catch (e: CancellationException) {
                     // The IDE cancels the progress scope; Stop/discard cancel this entire turn instead.
-                    if (coroutineContext.isActive) history += ChatMessage(ChatRole.NOTICE, "Stopped.")
+                    if (coroutineContext.isActive && current()) history += ChatMessage(ChatRole.NOTICE, "Stopped.")
                     throw e
                 } catch (e: Exception) {
                     LOG.warn("Chat reply failed", e)
-                    history += ChatMessage(ChatRole.NOTICE, "The response failed: ${describeChatFailure(e)}")
+                    if (current()) history += ChatMessage(ChatRole.NOTICE, "The response failed: ${describeChatFailure(e)}")
                 } finally {
                     fileTrace.finish()
-                    if (discarded) {
-                        history.clear()
-                        fileTraces.clear()
+                    // After restart or discard, busy and turn belong to the next conversation (or were already released).
+                    if (current()) {
+                        busy = false
+                        turn = null
+                        notifyViews()
                     }
-                    busy = false
-                    turn = null
-                    notifyViews()
                 }
             }
     }
@@ -154,9 +160,24 @@ open class ChatSession(
         notifyViews()
     }
 
+    final override fun restart(welcome: String) {
+        if (discarded) return
+        generation++
+        turn?.cancel()
+        turn = null
+        busy = false
+        backendFactory.clear()
+        onClear()
+        history.clear()
+        history += ChatMessage(ChatRole.NOTICE, welcome)
+        fileTraces.clear()
+        notifyViews()
+    }
+
     /** Permanently releases an owned conversation, including a turn cancelled before it starts. */
     final override fun discard() {
         discarded = true
+        generation++
         backendFactory.dispose()
         turn?.cancel()
         turn = null

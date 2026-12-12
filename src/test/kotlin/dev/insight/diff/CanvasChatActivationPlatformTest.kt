@@ -5,13 +5,14 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.openapi.wm.ex.ToolWindowManagerListener
 import com.intellij.testFramework.FileEditorManagerTestCase
+import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.replaceService
 import com.intellij.toolWindow.ToolWindowHeadlessManagerImpl
-import com.intellij.ui.tabs.JBTabs
 import dev.insight.codereview.CodeReviewPanel
 import dev.insight.review.ChatFocus
-import dev.insight.review.ui.ReviewTab
-import dev.insight.review.ui.ReviewTabsController
+import dev.insight.review.chatFocusTitle
+import dev.insight.review.ui.ReviewHost
+import dev.insight.review.ui.ReviewWorkspace
 import java.awt.Container
 import javax.swing.JPanel
 import javax.swing.JRootPane
@@ -68,7 +69,7 @@ class CanvasChatActivationPlatformTest : FileEditorManagerTestCase() {
         )
         val manager = FileEditorManager.getInstance(project)
 
-        fun canvas(tab: JPanel) = (tab as ReviewTab<*, *>).canvasFile
+        fun canvas(review: ReviewWorkspace<*, *>) = review.canvasFile
         try {
             val (hub, start) =
                 when (panel) {
@@ -76,47 +77,42 @@ class CanvasChatActivationPlatformTest : FileEditorManagerTestCase() {
                     is CodeReviewPanel -> panel.hub to panel.start
                     else -> error("Unexpected review panel")
                 }
-            val tabs = descendants(hub.page).filterIsInstance<JBTabs>().single()
-            val originalTab = tabs.selectedInfo!!.component as ReviewTab<*, *>
-            val original = canvas(originalTab)
+            val review = (panel as? DiffReviewPanel)?.review ?: (panel as CodeReviewPanel).review
+            val original = canvas(review)
             assertTrue("The hub opens first", manager.isFileOpen(hub.file))
             assertFalse("The views open from their tiles", manager.isFileOpen(original))
             start.continueButton.doClick()
             assertTrue(manager.isFileOpen(hub.file))
-            val controller =
+            val host =
                 panel.javaClass
-                    .getDeclaredField("tabs")
+                    .getDeclaredField("host")
                     .apply { isAccessible = true }
-                    .get(panel) as ReviewTabsController<*>
-            controller.openCanvas(true)
+                    .get(panel) as ReviewHost<*>
+            PlatformTestUtil.waitWithEventsDispatching("The review should load", { !review.state.refreshing }, 10)
+            host.openCanvas(true)
             assertTrue(manager.isFileOpen(original))
-            controller.openChat(ChatFocus("a.kt", listOf("a.kt")), null)
-            val chat = canvas(tabs.selectedInfo!!.component as JPanel)
-            assertNotSame(original, chat)
-            assertFalse("Selecting the focused chat must preserve the original canvas", manager.isFileOpen(chat))
+            host.openChat(ChatFocus("a.kt", listOf("a.kt")))
+            assertEquals("Chat: a.kt", review.focus?.let { chatFocusTitle(it) })
             if (deferred) {
                 assertNotNull("Tool window activation must be pending", activation)
                 activation!!.run()
                 activation = null
             }
-            assertTrue(manager.isFileOpen(original))
-            assertFalse("Showing the window for To Chat must preserve the original canvas", manager.isFileOpen(chat))
+            assertTrue("Showing the window for To Chat must preserve the canvas", manager.isFileOpen(original))
             assertEquals("Showing the window for To Chat keeps it open", 0, hidden)
             manager.closeFile(hub.file)
             project.messageBus.syncPublisher(ToolWindowManagerListener.TOPIC).toolWindowShown(window)
             assertTrue("A later ordinary window show must open the hub", manager.isFileOpen(hub.file))
-            assertFalse(manager.isFileOpen(chat))
             assertEquals("An ordinary window show hides the side panel again", 1, hidden)
 
-            // The Open chat tile selects its tab and shows its chat in the window, which stays open.
-            originalTab.tileGrid.click("chat")
-            assertSame(originalTab, tabs.selectedInfo!!.component)
+            // The Open chat tile shows the chat in the window, which stays open.
+            review.tileGrid.click("chat")
             if (deferred) {
                 assertNotNull("Tool window activation must be pending", activation)
                 activation!!.run()
             }
             assertEquals("Opening the chat keeps the window open", 1, hidden)
-            assertTrue(descendants(panel).any { it === originalTab.chat })
+            assertTrue(descendants(panel).any { it === review.chat })
         } finally {
             Disposer.dispose(panel as com.intellij.openapi.Disposable)
             Disposer.dispose(disposable)

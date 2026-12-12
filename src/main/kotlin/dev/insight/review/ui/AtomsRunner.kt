@@ -28,9 +28,9 @@ import kotlinx.coroutines.withContext
 private val LOG = logger<AtomsRunner>()
 
 /**
- * Runs the Atoms view's summaries for a review tab: extraction, the model's merges and summaries, off the EDT under a
+ * Runs the Atoms view's summaries for a review: extraction, the model's merges and summaries, off the EDT under a
  * cancellable background progress. Its state is EDT-owned; [changed] runs on the EDT after every change of [running],
- * [progress] or [message] and after every saved batch. Results land only while the run is still the tab's own and the
+ * [progress] or [message] and after every saved batch. Results land only while the run is still the review's own and the
  * run's `current` check (same revision, tab open) holds.
  */
 internal class AtomsRunner(

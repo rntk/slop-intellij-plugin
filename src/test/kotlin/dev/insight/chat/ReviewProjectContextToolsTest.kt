@@ -17,11 +17,11 @@ import dev.insight.agent.ToolCallEvent
 import dev.insight.agent.ToolInputException
 import dev.insight.agent.TraceKey
 import dev.insight.agent.projectContextPrompt
-import dev.insight.codereview.CodeReviewTab
+import dev.insight.codereview.CodeReviewWorkspace
 import dev.insight.codereview.codeFile
 import dev.insight.codereview.codeReviewPrompt
 import dev.insight.codereview.codeSnapshot
-import dev.insight.diff.DiffReviewTab
+import dev.insight.diff.DiffReviewWorkspace
 import dev.insight.diff.ReviewFile
 import dev.insight.diff.ReviewSnapshot
 import dev.insight.diff.diffReviewPrompt
@@ -57,8 +57,9 @@ class ReviewProjectContextToolsTest : BasePlatformTestCase() {
                 before = "old",
                 after = "snapshotBehavior",
             )
-        val tab = DiffReviewTab(project, setOf(file.path), { emptyList() }, {}, focus = ChatFocus(file.path, listOf(file.path)))
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {})
         try {
+            tab.focusChat(ChatFocus(file.path, listOf(file.path)))
             tab.update(ReviewSnapshot(listOf(file), emptyList()))
             val tools = tab.chatTools(tab.captureContext())
             runWithEvents {
@@ -87,14 +88,13 @@ class ReviewProjectContextToolsTest : BasePlatformTestCase() {
     fun `test focused code chat can read project files outside its selected scope`() {
         val file = codeFile("app/Main.kt", "fun main() = snapshotBehavior()")
         val tab =
-            CodeReviewTab(
+            CodeReviewWorkspace(
                 project,
-                setOf(file.path),
                 { emptyList() },
                 { _, _ -> },
-                focus = ChatFocus(file.path, listOf(file.path)),
             )
         try {
+            tab.focusChat(ChatFocus(file.path, listOf(file.path)))
             tab.update(codeSnapshot(file))
             val tools = tab.chatTools(tab.captureContext())
             runWithEvents {
@@ -119,7 +119,7 @@ class ReviewProjectContextToolsTest : BasePlatformTestCase() {
     }
 
     fun `test review chat records project reads searches and previews at accepted completion boundaries`() {
-        val tab = DiffReviewTab(project, null, { emptyList() }, {})
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {})
         val trace = FileTrace("Compare with project context")
         try {
             tab.update(ReviewSnapshot(emptyList(), emptyList()))

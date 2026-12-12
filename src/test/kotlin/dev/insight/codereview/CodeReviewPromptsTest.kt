@@ -7,13 +7,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CodeReviewPromptsTest {
-    @Test fun `scope describes roots entries and selected paths`() {
-        assertEquals("the project root", codePromptScope(CodeScope("", "/project"), null))
-        assertEquals("src", codePromptScope(CodeScope("src", "/project/src"), null))
-        assertEquals("2 selected paths of src", codePromptScope(CodeScope("src", "/project/src"), setOf("src/a.kt", "src/b.kt")))
+    @Test fun `scope describes roots and entries`() {
+        assertEquals("the project root", codePromptScope(CodeScope("", "/project")))
+        assertEquals("src", codePromptScope(CodeScope("src", "/project/src")))
         assertEquals(
             "the entry file src/main.kt and the project files it depends on (imports, calls and references, transitively)",
-            codePromptScope(CodeScope("src/main.kt", "/project/src/main.kt", entry = true), null),
+            codePromptScope(CodeScope("src/main.kt", "/project/src/main.kt", entry = true)),
         )
     }
 
@@ -27,7 +26,7 @@ class CodeReviewPromptsTest {
         assertFalse(prompt.contains("unrelated"))
         assertTrue(
             codeFocusPrompt(snapshot, ChatFocus("missing", listOf("missing.kt")))
-                .contains("Unavailable in this tab's current scope"),
+                .contains("Unavailable in the review's current scope"),
         )
     }
 

@@ -99,7 +99,7 @@ internal class ChangeSummaryActions(
     val review: SummaryReviewPresentation? = null,
     val resummarize: ((SummaryNode, Boolean) -> Unit)? = null,
     val resummaryEnabled: Boolean = true,
-    /** Open a new review tab whose chat is focused on an entry; null hides To Chat. */
+    /** Open a review whose chat is focused on an entry; null hides To Chat. */
     val toChat: ((SummaryNode) -> Unit)? = null,
     /** Run the IDE's inspections over an entry's files and list the problems; null hides Inspect code. */
     val inspect: ((SummaryNode) -> Unit)? = null,

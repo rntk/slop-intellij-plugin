@@ -7,6 +7,7 @@ import dev.insight.llm.FinishReason
 import dev.insight.llm.LlmApiException
 import dev.insight.llm.LlmRole
 import dev.insight.llm.LlmTruncatedException
+import dev.insight.review.CanvasTabKey
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopicGenerator
 import dev.insight.review.ReviewTopics
@@ -275,7 +276,7 @@ class ChangeTopicsTest {
         state.assignTopic(revision, "a", "Storage>User>Wallet")
         state.assignTopic(revision, "b", "Security>User>Auth")
         state.clearNotes()
-        assertFalse(state.topicsVisible)
+        assertFalse(state.isShown(CanvasTabKey.Topics))
         assertTrue(state.topics.complete)
         state.update(ReviewSnapshot(listOf(file("a", "2"), file("b")), emptyList()))
         assertEquals(setOf("b"), state.topics.labels.keys)

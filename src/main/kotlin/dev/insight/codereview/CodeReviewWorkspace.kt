@@ -89,9 +89,9 @@ import dev.insight.review.ui.FileViewCard
 import dev.insight.review.ui.NOTES_CHANGED
 import dev.insight.review.ui.NoteCanvas
 import dev.insight.review.ui.ReviewContextSummaryLauncher
-import dev.insight.review.ui.ReviewTab
 import dev.insight.review.ui.ReviewTileStat
 import dev.insight.review.ui.ReviewViewOption
+import dev.insight.review.ui.ReviewWorkspace
 import dev.insight.review.ui.SYMBOLS_CHANGED
 import dev.insight.review.ui.SourceCanvasActions
 import dev.insight.review.ui.SummaryCanvasActions
@@ -126,28 +126,23 @@ import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
 import javax.swing.JLabel
 
-private val LOG = logger<CodeReviewTab>()
+private val LOG = logger<CodeReviewWorkspace>()
 
 /**
- * Owns one conversation and canvas about the code in scope. File selection never changes this tab's scope. While a
+ * Owns one conversation and canvas about the code in scope. File selection never changes its scope. While a
  * Summaries, Topics or topic summaries run is in progress, snapshot updates are held and applied when it ends, so an edit
  * elsewhere does not stop a long run; chat turns stop on a new revision like Diff Review.
  * [complete] replaces the configured model (tests).
  */
-internal class CodeReviewTab(
+internal class CodeReviewWorkspace(
     project: Project,
-    paths: Set<String>?,
     private val selectedPaths: () -> List<String>,
     private val openFile: (path: String, line: Int?) -> Unit,
     complete: CompletionFn? = null,
-    focus: ChatFocus? = null,
-    /** Opens a new tab whose chat is focused on a summary entry. */
-    private val toChat: (ChatFocus) -> Unit = {},
     cache: ReviewDiskCache? = null,
-) : ReviewTab<CodeFile, CodeReviewState>(
+) : ReviewWorkspace<CodeFile, CodeReviewState>(
         project,
-        CodeReviewState(paths, cache, project.service<ReviewedMarkStore>()),
-        focus,
+        CodeReviewState(cache, project.service<ReviewedMarkStore>()),
         ReviewVocabulary.CODE,
         complete,
     ) {
@@ -176,7 +171,7 @@ internal class CodeReviewTab(
     }
 
     /**
-     * The Code wall's chats about single files, and under [WALL_CANVAS_CHAT] its own chat about all its files, kept for the tab's
+     * The Code wall's chats about single files, and under [WALL_CANVAS_CHAT] its own chat about all its files, kept for the workspace's
      * life so they outlast the wall's layouts and scopes.
      */
     private val wallChats =
@@ -193,7 +188,7 @@ internal class CodeReviewTab(
         CodeCanvasCards(
             open = { path -> openFile(path, null) },
             removeWords = {
-                state.hideWords()
+                state.hide(CanvasTabKey.Words)
                 renderCanvas()
             },
             chooseWordScope = ::chooseWordScope,
@@ -206,7 +201,7 @@ internal class CodeReviewTab(
             contextSummaryActions = contextSummaryActions,
             wallLinks = CodeWallLinks(scope, { state.snapshot.files }, { state.summaries.tree }, ::openCodeWall),
             removeDeepTopics = {
-                state.hideDeepTopics()
+                state.hide(CanvasTabKey.DeepTopics)
                 renderCanvas()
             },
             onDeepTopicsChanged = ::scheduleTileRefresh,
@@ -215,7 +210,7 @@ internal class CodeReviewTab(
             metricActions =
                 CodeMetricCardActions(
                     removeSemantic = {
-                        state.hideSemantic()
+                        state.hide(CanvasTabKey.Semantic)
                         renderCanvas()
                     },
                     loadMetricTrend = ::loadMetricTrend,
@@ -311,7 +306,7 @@ internal class CodeReviewTab(
                     generateTopics = { startPipeline(ReviewPipeline.TOPICS) },
                     fillTopicSummaries = { startPipeline(ReviewPipeline.TOPIC_SUMMARIES) },
                     removeTopics = {
-                        state.hideTopics()
+                        state.hide(CanvasTabKey.Topics)
                         renderCanvas()
                     },
                     beginTopicSummarySave = { beginTopicSummarySave(ReviewSummaryTarget.TOPICS) },
@@ -392,7 +387,7 @@ internal class CodeReviewTab(
                 "Metrics",
                 "Count code metrics and function complexity for the current scope, and plot commit-range trends",
             ) {
-                state.readySemantic
+                state.semantic.ready
                     ?.let { changes ->
                         listOf(
                             countStat(
@@ -427,15 +422,16 @@ internal class CodeReviewTab(
             scope,
             backendFactory = { createBackend() },
             onClear = sourcePoints::clear,
-            welcome =
-                if (focus != null) {
-                    "Ask about ${focus.label}. Its summaries and source are in this chat's context; other project files are read when a " +
-                        "question needs them."
-                } else {
-                    "Ask about ${if (paths == null) "the code in scope" else "the selected files and folders"}. " +
-                        "Summaries, Topics and Explain run from the review's views."
-                },
+            welcome = chatWelcome(),
         )
+
+    override fun chatWelcome(): String =
+        focus?.let {
+            "Ask about ${it.label}. Its summaries and source are in this chat's context; other project files are read when a " +
+                "question needs them."
+        } ?: "Ask about the code in scope. Summaries, Topics and Explain run from the review's views."
+
+    override fun chatFocusChanged() = updateControls()
 
     override val subject = "code"
 
@@ -515,7 +511,7 @@ internal class CodeReviewTab(
                     withContext(Dispatchers.EDT) {
                         Triple(
                             captureContext(),
-                            codePromptScope(state.snapshot.scope, state.scopePaths),
+                            codePromptScope(state.snapshot.scope),
                             focus?.current(state.snapshot.byPath.keys, state.summaries, state.topicSummaries),
                         )
                     }
@@ -554,7 +550,7 @@ internal class CodeReviewTab(
                 ): String {
                     val captured =
                         withContext(Dispatchers.EDT) {
-                            val scopeName = codePromptScope(state.snapshot.scope, state.scopePaths)
+                            val scopeName = codePromptScope(state.snapshot.scope)
                             val existing = state.snapshot.byPath[path]
                             Triple(captureContext(), existing to state.summaries.fileTexts[path], scopeName)
                         }
@@ -595,7 +591,7 @@ internal class CodeReviewTab(
             ): String {
                 val (context, files, scopeName) =
                     withContext(Dispatchers.EDT) {
-                        Triple(captureContext(), state.wallFiles, codePromptScope(state.snapshot.scope, state.scopePaths))
+                        Triple(captureContext(), state.wallFiles, codePromptScope(state.snapshot.scope))
                     }
                 if (files.isEmpty()) return "The wall shows no files, so there is no source to discuss."
                 val complete = resolveCompletion(complete)
@@ -648,7 +644,7 @@ internal class CodeReviewTab(
         summariesChanged()
     }
 
-    /** Updates even hidden tabs, retaining only notes whose evidence is unchanged. Returns the number of notes removed. */
+    /** Moves to [snapshot], retaining only notes whose evidence is unchanged. Returns the number of notes removed. */
     fun update(snapshot: CodeSnapshot): Int {
         cancelInitialSnapshot()
         if (holding) {
@@ -669,8 +665,8 @@ internal class CodeReviewTab(
             wallChats.stop()
             sourcePoints.clear()
         }
-        if (state.wordsVisible) countWords()
-        if (state.semanticVisible) countSemantic()
+        if (state.isShown(CanvasTabKey.Words)) countWords()
+        if (state.isShown(CanvasTabKey.Semantic)) countSemantic()
         // The viewed file closes when it leaves the scope; an edit to it, or to code it reaches, is followed again.
         if (fileViewPath != null && fileViewPath !in state.snapshot.byPath) {
             closeFileView()
@@ -693,7 +689,7 @@ internal class CodeReviewTab(
 
             override fun chatTools(): List<ChatTool> = codeWallChatTools(captureContext()) + projectContextTools(project)
 
-            override fun scopeName(): String = codePromptScope(state.snapshot.scope, state.scopePaths)
+            override fun scopeName(): String = codePromptScope(state.snapshot.scope)
 
             override suspend fun confirmLargeRun(
                 requests: Int,
@@ -733,14 +729,14 @@ internal class CodeReviewTab(
 
     /** Shows the Deep topics page on the canvas and focuses it. */
     fun openDeepTopics() {
-        state.showDeepTopics()
+        state.show(CanvasTabKey.DeepTopics)
         renderCanvas()
         showCanvas { canvas.focusDeepTopics() }
     }
 
     /** Counted from the snapshot by code, so the cloud needs no chat turn. */
     fun openWords() {
-        state.showWords()
+        state.show(CanvasTabKey.Words)
         countWords()
         renderCanvas()
         showCanvas { canvas.focusWords() }
@@ -748,7 +744,7 @@ internal class CodeReviewTab(
 
     /** Counted from the current snapshot by code, so the metrics card needs no chat turn. */
     fun openSemantic() {
-        state.showSemantic()
+        state.show(CanvasTabKey.Semantic)
         countSemantic()
         renderCanvas()
         showCanvas { canvas.focusSemantic() }
@@ -756,7 +752,7 @@ internal class CodeReviewTab(
 
     private fun countSemantic() {
         val files = state.snapshot.files
-        if (!state.semanticVisible || !state.semanticPending || semanticCounting === files) return
+        if (!state.isShown(CanvasTabKey.Semantic) || !state.semantic.pending || semanticCounting === files) return
         semanticJob?.cancel()
         semanticCounting = files
         semanticJob =
@@ -772,7 +768,7 @@ internal class CodeReviewTab(
                         SemanticResult.Failed(e.message ?: e.javaClass.simpleName)
                     }
                 if (semanticCounting === files) semanticCounting = null
-                if (!disposed && state.setSemantic(files, result)) renderCanvas()
+                if (!disposed && state.semantic.set(files, result)) renderCanvas()
             }
     }
 
@@ -781,7 +777,6 @@ internal class CodeReviewTab(
         trendJob?.cancel()
         val runId = ++trendRunId
         val capturedSnapshot = state.snapshot
-        val capturedScopePaths = state.scopePaths
         state.setMetricTrend(MetricTrendResult.Loading(trimmed))
         renderCanvas()
         trendJob =
@@ -791,7 +786,7 @@ internal class CodeReviewTab(
                         val repo =
                             resolveTrendRepository()
                                 ?: throw VcsException("No Git repository found in this project.")
-                        val pathSpecs = trendPathSpecs(repo, capturedSnapshot, capturedScopePaths)
+                        val pathSpecs = trendPathSpecs(repo, capturedSnapshot)
                         val trend =
                             loadMetricTrend(project, repo, trimmed, DEFAULT_MAX_TREND_COMMITS, pathSpecs) { done, total ->
                                 withContext(Dispatchers.EDT) {
@@ -906,7 +901,7 @@ internal class CodeReviewTab(
                 } finally {
                     wordsModel.abandon(request)
                 }
-                if (state.wordsVisible) renderCanvas()
+                if (state.isShown(CanvasTabKey.Words)) renderCanvas()
             }
     }
 
@@ -988,7 +983,7 @@ internal class CodeReviewTab(
         showCanvas { canvas.focusWall() }
     }
 
-    /** Opens a file only if it belongs to this tab's current snapshot. */
+    /** Opens a file only if it belongs to the current snapshot. */
     fun openCodeWallFile(path: String): Boolean {
         if (disposed || state.refreshing) return false
         val file = state.snapshot.byPath[path] ?: return false
@@ -1014,7 +1009,7 @@ internal class CodeReviewTab(
 
     /**
      * Shows [path] in File view: each block beside its neighboring topics, with summaries on hover. False when
-     * the file is not in this tab's scope.
+     * the file is not in the snapshot.
      */
     fun openFileView(path: String): Boolean {
         if (disposed || path !in state.snapshot.byPath) return false
@@ -1061,7 +1056,7 @@ internal class CodeReviewTab(
                             },
                         )
                     } catch (e: CancellationException) {
-                        // Propagate tab/job cancellation; progress-only cancellation must clear the file card's pending state.
+                        // Propagate workspace/job cancellation; progress-only cancellation must clear the file card's pending state.
                         currentCoroutineContext().ensureActive()
                         Result.failure(e)
                     } catch (e: Exception) {
@@ -1093,7 +1088,6 @@ internal class CodeReviewTab(
         val paths = focus.files.toSet()
         return codeOverview(
             snapshot.copy(files = snapshot.files.filter { it.path in paths }),
-            state.scopePaths,
             selectedPaths().filter { it in paths },
             state.notes.filter { note -> note.paths.any { it in paths } },
             state.sources.filter { it.range.path in paths },
@@ -1104,9 +1098,8 @@ internal class CodeReviewTab(
     private fun updateControls() {
         updateViewTiles()
         val snapshot = state.snapshot
-        val paths = state.scopePaths
         val files = "${snapshot.files.size} ${if (snapshot.files.size == 1) "file" else "files"}"
-        scopeLabel.text = if (paths == null) "Scope: ${snapshot.scope.displayName} · $files" else "Scope: ${paths.size} selected · $files"
+        scopeLabel.text = "Scope: ${snapshot.scope.displayName} · $files"
         focus?.let { scopeLabel.text += " · Focus: ${it.label}" }
         if (pendingSnapshot != null) scopeLabel.text += " · update waits for the run"
         scopeLabel.toolTipText =
@@ -1114,22 +1107,17 @@ internal class CodeReviewTab(
                 append(snapshot.scope.absolutePath.ifEmpty { snapshot.scope.displayName })
                 append("\n$files · ${snapshot.totalLines} lines")
                 if (snapshot.chunkedFiles > 0) append(" · ${snapshot.chunkedFiles} large files in ${snapshot.partCount} parts")
-                append("\n")
-                append(
-                    paths?.sorted()?.let { list ->
-                        list.take(50).joinToString("\n") { it.ifEmpty { "." } } + if (list.size > 50) "\n… ${list.size - 50} more" else ""
-                    } ?: "Follows every file in the scope.",
-                )
-                if (pendingSnapshot != null) append("\nFiles changed during the run; the tab updates when it ends.")
+                if (pendingSnapshot != null) append("\nFiles changed during the run; the review updates when it ends.")
             }
     }
 
     override fun renderCanvas() {
         val snapshot = summarySnapshot()
-        codeCards.words = if (state.wordsVisible) CodeWordsPage(wordsModel.count, wordsModel.scope, wordsModel.scopes, wordView) else null
+        codeCards.words =
+            if (state.isShown(CanvasTabKey.Words)) CodeWordsPage(wordsModel.count, wordsModel.scope, wordsModel.scopes, wordView) else null
         codeCards.wall = state.wallScope?.let { CodeWallContent(it, state.wallFiles, snapshot.files) }
-        codeCards.deepTopicsFiles = if (state.deepTopicsVisible) state.snapshot.files else null
-        codeCards.semantic = if (state.semanticVisible) state.semantic else null
+        codeCards.deepTopicsFiles = if (state.isShown(CanvasTabKey.DeepTopics)) state.snapshot.files else null
+        codeCards.semantic = if (state.isShown(CanvasTabKey.Semantic)) state.semantic.result else null
         codeCards.metricTrend = state.metricTrend
         canvas.showNotes(
             CanvasState(
@@ -1138,7 +1126,7 @@ internal class CodeReviewTab(
                 summaries = summariesCard(snapshot),
                 topics = topicsCard(),
                 fileView = fileViewCard(),
-                explanation = explanations.result,
+                explanation = explanations.resultAt(state.revision),
                 atoms = atomsCard(),
                 charts = chartsCard(snapshot),
                 reportViewer = reportViewerCard(),
@@ -1157,7 +1145,7 @@ internal class CodeReviewTab(
         val capturedRevision = state.revision
         val captured = state.snapshot
         val selected = selectedPaths().filter { it in captured.byPath }
-        val live = this@CodeReviewTab.state
+        val live = this@CodeReviewWorkspace.state
 
         fun file(path: String) =
             captured.byPath[path] ?: throw ToolInputException(
@@ -1196,7 +1184,7 @@ internal class CodeReviewTab(
             override suspend fun overview(): String =
                 withContext(Dispatchers.EDT) {
                     current()
-                    codeOverview(captured, live.scopePaths, selected, live.notes, live.sources, live.summaries)
+                    codeOverview(captured, selected, live.notes, live.sources, live.summaries)
                 }
 
             override suspend fun listFiles(

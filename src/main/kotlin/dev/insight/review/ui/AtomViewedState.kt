@@ -5,7 +5,7 @@ import dev.insight.review.ReviewedFiles
 import dev.insight.review.SummarySegment
 import dev.insight.review.atoms.AtomEntry
 
-/** Partial marks live with the Atoms page for the lifetime of the review tab. */
+/** Partial marks live with the Atoms page for the lifetime of the review. */
 internal class AtomViewedState {
     private data class FileState(
         val fingerprint: String,
