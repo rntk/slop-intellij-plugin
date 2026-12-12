@@ -10,6 +10,7 @@ import dev.insight.diff.DIFFS_WALL_LABELS
 import dev.insight.diff.ReviewFile
 import dev.insight.diff.wallBlock
 import dev.insight.review.FileSummaries
+import dev.insight.review.ui.AtomRowTransitions
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -277,6 +278,114 @@ class WallNavigationSwingTest {
                 rotation,
             ),
         )
+    }
+
+    @Test
+    fun testViewedFileCanBeRestoredDuringItsPauseAndSkimKeepsTheNextFileInPlace() {
+        val viewed = mutableSetOf<String>()
+        val wall = WallView(
+            DIFFS_WALL_LABELS,
+            { _, _ -> },
+            {},
+            chats = null,
+            highlighter = null,
+            openOnCanvas = null,
+            onContext = null,
+            summarize = null,
+            cardWidthScale = 1.0,
+            links = WallLinkSupport(),
+            review = WallReviewSupport(viewed::contains, { path, value -> if (value) viewed.add(path) else viewed.remove(path) }),
+        )
+        try {
+            var time = 0L
+            wall.contentTime = { time }
+            val files = ('a'..'d').map { name ->
+                WallBlock("$name.kt", "$name.kt", "", List(36) { WallLine(WallLine.Kind.ADDED, "+line $it") }, 0)
+            }
+            wall.show(WallContent(WallScope(null, "Changes"), files))
+            wall.switchMode(WallMode.SKIM)
+            val pane = JScrollPane(wall.card).apply { setSize(1000, 420) }
+            relayout(pane)
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+            wall.animateContent = true
+            wall.setShowOnlyUnviewed(true)
+            val (first, second) = wall.blocks
+            val expandedHeight = first.height
+            viewed += first.block.path
+            wall.syncReviewed()
+            time += AtomRowTransitions.HOLD_MS - 1
+            wall.advanceContentMotion()
+            assertEquals(expandedHeight, first.height)
+            viewed -= first.block.path
+            wall.syncReviewed()
+            time += AtomRowTransitions.HOLD_MS
+            wall.advanceContentMotion()
+            assertSame(first, wall.blocks.first())
+
+            pane.viewport.viewPosition = Point(0, second.y)
+            val secondOnScreen = second.y - pane.viewport.viewPosition.y
+            viewed += first.block.path
+            wall.syncReviewed()
+            time += AtomRowTransitions.HOLD_MS
+            wall.advanceContentMotion()
+            time += AtomRowTransitions.COLLAPSE_MS / 2
+            wall.advanceContentMotion()
+            assertTrue(first.height in 1 until expandedHeight)
+            assertEquals(secondOnScreen, second.y - pane.viewport.viewPosition.y)
+            time += AtomRowTransitions.COLLAPSE_MS
+            wall.advanceContentMotion()
+            assertSame(second, wall.blocks.first())
+            assertEquals(secondOnScreen, second.y - pane.viewport.viewPosition.y)
+            viewed -= first.block.path
+            wall.syncReviewed()
+            time += AtomRowTransitions.EXPAND_MS
+            wall.advanceContentMotion()
+            assertEquals(files.map { it.path }, wall.blocks.map { it.block.path })
+            assertEquals(secondOnScreen, second.y - pane.viewport.viewPosition.y)
+
+            wall.switchMode(WallMode.CARDS)
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+            relayout(pane)
+            val (firstCard, secondCard) = wall.blocks
+            val firstSlot = firstCard.bounds
+            val secondSlot = secondCard.bounds
+            viewed += firstCard.block.path
+            wall.setShowOnlyUnviewed(false)
+            wall.setShowOnlyUnviewed(true)
+            time += AtomRowTransitions.COLLAPSE_MS
+            wall.advanceContentMotion()
+            assertSame(secondCard, wall.blocks.first())
+            assertEquals(secondSlot, secondCard.bounds)
+            wall.setShowOnlyUnviewed(false)
+            relayout(pane)
+            time += AtomRowTransitions.EXPAND_MS
+            wall.advanceContentMotion()
+            assertEquals(firstSlot, wall.blocks.first().bounds)
+            assertEquals(secondSlot, secondCard.bounds)
+        } finally {
+            Disposer.dispose(wall)
+        }
+    }
+
+    @Test
+    fun testSummaryBandCanReverseMidwayWithoutJumping() = withWall { wall, _, _ ->
+        var time = 0L
+        wall.contentTime = { time }
+        wall.animateContent = true
+        val view = wall.blocks.first()
+        wall.toggleAllSummaries()
+        assertTrue(view.showsSummary)
+        assertEquals(0, view.summaryHeight)
+        time += AtomRowTransitions.EXPAND_MS / 4
+        wall.advanceContentMotion()
+        val partlyOpen = view.summaryHeight
+        assertTrue(partlyOpen > 0)
+        wall.toggleAllSummaries()
+        assertFalse(view.showsSummary)
+        assertEquals(partlyOpen, view.summaryHeight)
+        time += AtomRowTransitions.COLLAPSE_MS
+        wall.advanceContentMotion()
+        assertEquals(0, view.summaryHeight)
     }
 
     @Test

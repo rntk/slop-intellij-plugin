@@ -3,7 +3,7 @@ package dev.insight.review.ui
 import kotlin.math.pow
 
 /**
- * How rows of the Atoms wall (sentences, blocks and whole files, by key) leave and enter the page. A row marked to leave first
+ * How rows or cards, by key, leave and enter the page. A row marked to leave first
  * waits: it stays in place, dimmed by its host, so the reader sees the mark land and can take it back. The wait restarts with
  * every mark, so ticking down a list moves nothing until the reader pauses. Then the rows fold away together, and the rows
  * below slide up. Entering rows unfold from nothing.
@@ -23,7 +23,9 @@ internal class AtomRowTransitions(
         var started: Long,
         var shown: Double,
         var alpha: Double,
-    )
+    ) {
+        var fromAlpha = alpha
+    }
 
     private val rows = HashMap<String, Row>()
     private var holdStarted = 0L
@@ -91,6 +93,14 @@ internal class AtomRowTransitions(
     /** Forgets every row, showing all of them at once. */
     fun clear() = rows.clear()
 
+    fun forget(key: String) {
+        rows.remove(key)
+    }
+
+    fun retain(keys: Set<String>) {
+        rows.keys.retainAll(keys)
+    }
+
     /** Ends every wait and move at once, as when nothing animates: leaving rows are gone, entering rows shown. */
     fun finish() {
         rows.values.removeAll { it.phase == Phase.EXPANDING }
@@ -111,7 +121,7 @@ internal class AtomRowTransitions(
                 Phase.COLLAPSING -> {
                     val t = progress(row, now, collapseMs)
                     row.shown = row.from * (1 - easeInOut(t))
-                    row.alpha = (row.from * (1 - t / FADE_SHARE)).coerceIn(0.0, 1.0)
+                    row.alpha = (row.fromAlpha * (1 - t / FADE_SHARE)).coerceIn(0.0, 1.0)
                     if (t >= 1.0) {
                         row.phase = Phase.GONE
                         row.shown = 0.0
@@ -122,7 +132,8 @@ internal class AtomRowTransitions(
                     val t = progress(row, now, expandMs)
                     row.shown = row.from + (1 - row.from) * easeOut(t)
                     // Text appears once there is room for it.
-                    row.alpha = ((t - FADE_DELAY) / (1 - FADE_DELAY)).coerceIn(0.0, 1.0)
+                    val fade = ((t - FADE_DELAY) / (1 - FADE_DELAY)).coerceIn(0.0, 1.0)
+                    row.alpha = row.fromAlpha + (1 - row.fromAlpha) * fade
                     if (t >= 1.0) done += key
                 }
                 Phase.PENDING, Phase.GONE -> Unit
@@ -138,6 +149,7 @@ internal class AtomRowTransitions(
     ) {
         phase = next
         from = shown
+        fromAlpha = alpha
         started = now
     }
 
