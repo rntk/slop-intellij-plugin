@@ -1926,10 +1926,6 @@ internal class CanvasSessionPanel(
         autosave?.flush()
     }
 
-    internal fun finishDiscard(next: CanvasSession?) {
-        if (!disposed) onSwitch(next ?: CanvasSession.new(file.rootPath, file.source.name, directory = directory))
-    }
-
     internal fun cancelDiscard() {
         if (disposed) return
         persist = true

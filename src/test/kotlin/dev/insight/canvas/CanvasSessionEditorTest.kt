@@ -156,7 +156,8 @@ class CanvasSessionEditorTest : FileEditorManagerTestCase() {
             val result = runInCanvasBackground { storage.deleteItems(listOf(item)) }
             assertEquals(1, result.deletedCount)
             assertTrue(result.failures.isEmpty())
-            assertFalse(session.id == activeCanvasSessionPanel(project, file)!!.model.session.id)
+            assertFalse(fileEditors.isFileOpen(file))
+            assertNull(activeCanvasSessionPanel(project, file))
             assertNull(runInCanvasBackground { store.load(session.id) })
             assertNull("Discarded panel must skip its usual close-time save", panel.lastFlushJob)
         } finally {
@@ -175,12 +176,48 @@ class CanvasSessionEditorTest : FileEditorManagerTestCase() {
         try {
             runInCanvasBackground { withContext(Dispatchers.EDT) { openCanvasSessionTab(project, file) } }
             assertTrue(runInCanvasBackground { deleteCanvasSession(project, sessionId) }.gone)
-            val panel = activeCanvasSessionPanel(project, file)!!
-            assertFalse(sessionId == panel.model.session.id)
+            assertFalse(fileEditors.isFileOpen(file))
+            assertNull(activeCanvasSessionPanel(project, file))
             assertNull(runInCanvasBackground { store.load(sessionId) })
         } finally {
             fileEditors.openFiles.filterIsInstance<CanvasSessionFile>().forEach(fileEditors::closeFile)
             runInCanvasBackground { store.delete(sessionId) }
+        }
+    }
+
+    fun testDeletingSessionClosesOnlyTabsShowingThatSession() {
+        val first = myFixture.addFileToProject("First.java", "class First {}").virtualFile
+        val second = myFixture.addFileToProject("Second.java", "class Second {}").virtualFile
+        val store = CanvasSessionStore.forProject(project)!!
+        val fileEditors = FileEditorManager.getInstance(project)
+        val firstA = CanvasSession.new(relativePath(project, first.path), title = "First A")
+        val firstB = firstA.copy(id = newCanvasId(), title = "First B")
+        val secondSession = CanvasSession.new(relativePath(project, second.path), title = "Second")
+        assertTrue(runInCanvasBackground { store.save(firstA) })
+        assertTrue(runInCanvasBackground { store.save(firstB) })
+        assertTrue(runInCanvasBackground { store.save(secondSession) })
+        try {
+            assertTrue(runInCanvasBackground { withContext(Dispatchers.EDT) { showSavedCanvasSession(project, first, firstA) } })
+            assertTrue(runInCanvasBackground { withContext(Dispatchers.EDT) { showSavedCanvasSession(project, second, secondSession) } })
+            val firstTab = fileEditors.openFiles.filterIsInstance<CanvasSessionFile>().single { it.source == first }
+            val secondTab = fileEditors.openFiles.filterIsInstance<CanvasSessionFile>().single { it.source == second }
+
+            assertTrue(runInCanvasBackground { deleteCanvasSession(project, firstB.id) }.gone)
+            assertNull(runInCanvasBackground { store.load(firstB.id) })
+            assertTrue(fileEditors.isFileOpen(firstTab))
+            assertTrue(fileEditors.isFileOpen(secondTab))
+
+            assertTrue(runInCanvasBackground { deleteCanvasSession(project, firstA.id) }.gone)
+            assertNull(runInCanvasBackground { store.load(firstA.id) })
+            assertFalse(fileEditors.isFileOpen(firstTab))
+            assertTrue(fileEditors.isFileOpen(secondTab))
+        } finally {
+            fileEditors.openFiles.filterIsInstance<CanvasSessionFile>().forEach(fileEditors::closeFile)
+            runInCanvasBackground {
+                store.delete(firstA.id)
+                store.delete(firstB.id)
+                store.delete(secondSession.id)
+            }
         }
     }
 }

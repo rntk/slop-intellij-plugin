@@ -267,7 +267,7 @@ internal enum class CanvasDeleteResult {
             }
 }
 
-/** Discards the saved session and switches any editors showing it to another session. */
+/** Discards the saved session and closes any editor tabs currently showing it. */
 internal suspend fun deleteCanvasSession(
     project: Project,
     id: String,
@@ -275,42 +275,41 @@ internal suspend fun deleteCanvasSession(
     withContext(Dispatchers.EDT) {
         if (project.isDisposed) return@withContext CanvasDeleteResult.UNAVAILABLE
         val store = CanvasSessionStore.forProject(project) ?: return@withContext CanvasDeleteResult.UNAVAILABLE
-        val panels =
-            FileEditorManager
-                .getInstance(project)
+        val manager = FileEditorManager.getInstance(project)
+        val editors =
+            manager
                 .allEditors
                 .filterIsInstance<CanvasSessionEditor>()
-                .map { it.activePanel }
-                .filter { it.model.session.id == id }
+                .filter { it.activePanel.model.session.id == id }
+        val panels = editors.map { it.activePanel }
         if (panels.any { it.discarding }) return@withContext CanvasDeleteResult.BUSY
-        val rootPath =
-            panels
-                .firstOrNull()
-                ?.model
-                ?.session
-                ?.rootPath
         withContext(NonCancellable) {
             panels.forEach(CanvasSessionPanel::beginDiscard)
-            val (result, next) =
+            val result =
                 try {
                     withContext(Dispatchers.IO) {
                         panels.forEach(CanvasSessionPanel::flushForDiscard)
-                        val result =
-                            when (store.delete(id)) {
-                                CanvasSessionStore.DeleteResult.DELETED -> CanvasDeleteResult.DELETED
-                                CanvasSessionStore.DeleteResult.NOT_FOUND -> CanvasDeleteResult.NOT_FOUND
-                                CanvasSessionStore.DeleteResult.FAILED -> CanvasDeleteResult.FAILED
-                            }
-                        result to
-                            rootPath?.takeIf { result.gone }?.let { path ->
-                                store.list(path).firstNotNullOfOrNull { store.load(it.id) }
-                            }
+                        when (store.delete(id)) {
+                            CanvasSessionStore.DeleteResult.DELETED -> CanvasDeleteResult.DELETED
+                            CanvasSessionStore.DeleteResult.NOT_FOUND -> CanvasDeleteResult.NOT_FOUND
+                            CanvasSessionStore.DeleteResult.FAILED -> CanvasDeleteResult.FAILED
+                        }
                     }
                 } catch (e: Throwable) {
                     panels.forEach(CanvasSessionPanel::cancelDiscard)
                     throw e
                 }
-            if (result.gone) panels.forEach { it.finishDiscard(next) } else panels.forEach(CanvasSessionPanel::cancelDiscard)
+            if (result.gone) {
+                if (!project.isDisposed) {
+                    editors
+                        .filter { !it.isDisposed && it.activePanel.model.session.id == id }
+                        .map(CanvasSessionEditor::getFile)
+                        .distinct()
+                        .forEach(manager::closeFile)
+                }
+            } else {
+                panels.forEach(CanvasSessionPanel::cancelDiscard)
+            }
             result
         }
     }
@@ -369,6 +368,7 @@ private class CanvasSessionEditor(
     private var disposed = false
 
     internal val activePanel: CanvasSessionPanel get() = panel
+    internal val isDisposed: Boolean get() = disposed
 
     fun selectSession(session: CanvasSession) {
         if (panel.model.session.id != session.id) switchTo(session)
