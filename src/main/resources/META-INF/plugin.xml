@@ -56,9 +56,7 @@
                            key="notification.group.insight.review.summaries"/>
         <notificationGroup id="Insight Workbench" displayType="BALLOON" isLogByDefault="true"
                            key="notification.group.insight.workbench"/>
-        <!-- Review tool windows hold only the review's chat; their stripe buttons open the hub in the editor. -->
-        <toolWindow id="Diff Review" anchor="right" icon="/icons/diff-review.svg" doNotActivateOnStart="true"
-                    factoryClass="dev.insight.diff.DiffReviewToolWindowFactory"/>
+        <!-- The review tool window holds only the chats of the diff and code reviews; its stripe button opens the Start page in the editor. -->
         <toolWindow id="Code Review" anchor="right" icon="/icons/code-review.svg" doNotActivateOnStart="true"
                     factoryClass="dev.insight.codereview.CodeReviewToolWindowFactory"/>
         <applicationConfigurable parentId="tools" id="dev.insight.workbench.chat"

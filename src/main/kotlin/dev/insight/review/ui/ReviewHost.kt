@@ -26,14 +26,15 @@ import java.awt.event.MouseEvent
 import javax.swing.AbstractAction
 import javax.swing.JComponent
 import javax.swing.KeyStroke
+import javax.swing.SwingUtilities
 import javax.swing.text.JTextComponent
 import javax.swing.tree.DefaultMutableTreeNode
 
 /**
- * Hosts a panel's one [review] and the navigation between the hub, the Start page and the tool window. The review's tiles
+ * Hosts a panel's one [review] and the navigation between the Start page, the hub and the tool window. The review's tiles
  * live on the [hub] in the editor area; the tool window ([pages]) holds only the review's chat and stays hidden until the
- * chat is asked for. Showing the tool window any other way, such as with its stripe button, opens the hub instead and hides
- * the window again.
+ * chat is asked for. Showing the tool window any other way, such as with its stripe button, opens the shared Start page instead
+ * ([ReviewLauncher]) and hides the window again. The tool window holds the chats of both reviews, one content each.
  */
 internal class ReviewHost<T : ReviewWorkspace<*, *>>(
     private val project: Project,
@@ -51,8 +52,8 @@ internal class ReviewHost<T : ReviewWorkspace<*, *>>(
     private var disposed = false
     private var readyToOpenHub = startupReady
 
-    /** Pending chat activations, which preserve the open editor view. */
-    private var chatActivations = 0
+    /** The shared Start page; it also counts the pending chat activations, which preserve the open editor view. */
+    private val launcher = ReviewLauncher.getInstance(project)
 
     init {
         Disposer.register(parent, this)
@@ -67,20 +68,20 @@ internal class ReviewHost<T : ReviewWorkspace<*, *>>(
             ToolWindowManagerListener.TOPIC,
             object : ToolWindowManagerListener {
                 override fun toolWindowShown(toolWindow: ToolWindow) {
-                    if (toolWindow.id != toolWindowId || disposed || chatActivations > 0) return
-                    // Not a request for the chat: the stripe button or the Tools action leads to the hub, and the panel stays hidden.
-                    if (readyToOpenHub) openDefault(true)
+                    if (toolWindow.id != toolWindowId || disposed || launcher.chatActivations > 0) return
+                    // Not a request for the chat: the stripe button leads to the Start page, and the panel stays hidden.
+                    if (readyToOpenHub) launcher.open(true)
                     toolWindow.hide()
                 }
             },
         )
         if (readyToOpenHub) {
-            openDefault()
+            launcher.open(false)
         } else {
             project.service<ProjectOpenedSignal>().runAfterOpened(this) {
                 ApplicationManager.getApplication().invokeLater({
                     readyToOpenHub = true
-                    openDefault()
+                    launcher.open(false)
                 }, ModalityState.nonModal()) { disposed || project.isDisposed }
             }
         }
@@ -113,15 +114,20 @@ internal class ReviewHost<T : ReviewWorkspace<*, *>>(
         if (disposed) return
         showReviewChat()
         ToolWindowManager.getInstance(project).getToolWindow(toolWindowId)?.let { window ->
+            // The window holds the chats of both reviews; select this review's.
+            window.contentManagerIfCreated
+                ?.contents
+                ?.firstOrNull { SwingUtilities.isDescendingFrom(pages, it.component) }
+                ?.let { window.contentManager.setSelectedContent(it) }
             // Activation may show the window asynchronously; the shown-window listener leaves it open meanwhile.
-            chatActivations++
+            launcher.chatActivations++
             try {
                 window.activate {
-                    chatActivations--
+                    launcher.chatActivations--
                     pages.selectChat()
                 }
             } catch (e: Exception) {
-                chatActivations--
+                launcher.chatActivations--
                 throw e
             }
         }

@@ -51,12 +51,14 @@ import dev.insight.core.describeFailure
 import dev.insight.core.readSynchronously
 import dev.insight.core.runCatchingReported
 import dev.insight.core.withPhaseProgress
+import dev.insight.diff.DiffReviewPanel
 import dev.insight.llm.CompletionFn
 import dev.insight.review.ReviewDiskCache
 import dev.insight.review.ReviewPipeline
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.SummaryKind
 import dev.insight.review.ui.ReviewHost
+import dev.insight.review.ui.REVIEW_TOOL_WINDOW
 import dev.insight.review.ui.ReviewHubScreen
 import dev.insight.review.ui.ReviewSidePages
 import dev.insight.review.ui.ReviewStartScreen
@@ -88,8 +90,12 @@ import javax.swing.tree.TreePath
 
 private val LOG = logger<CodeReviewPanel>()
 
-internal const val CODE_REVIEW_TOOL_WINDOW = "Code Review"
+internal const val CODE_REVIEW_TOOL_WINDOW = REVIEW_TOOL_WINDOW
 
+/**
+ * The one review tool window: the chats of the diff review and the code review, one content each. Its stripe button opens the
+ * shared Start page, where either review is chosen.
+ */
 class CodeReviewToolWindowFactory :
     ToolWindowFactory,
     DumbAware {
@@ -97,18 +103,19 @@ class CodeReviewToolWindowFactory :
         project: Project,
         toolWindow: ToolWindow,
     ) {
-        val panel = CodeReviewPanel(project)
-        toolWindow.contentManager.addContent(
-            ContentFactory.getInstance().createContent(panel, "", false).apply {
-                setDisposer(panel)
-            },
-        )
+        for ((title, panel) in listOf("Diff" to DiffReviewPanel(project), "Code" to CodeReviewPanel(project))) {
+            toolWindow.contentManager.addContent(
+                ContentFactory.getInstance().createContent(panel, title, false).apply {
+                    setDisposer(panel as Disposable)
+                },
+            )
+        }
     }
 }
 
 /**
  * Passes the Code Review panel to [action], creating it without showing the tool window: the review opens in the editor area,
- * and the side panel shows only once a chat is opened. Should the window have no panel yet, it is activated, which opens the hub.
+ * and the side panel shows only once a chat is opened. Should the window have no panel yet, it is activated, which opens the Start page.
  */
 internal fun withCodeReviewPanel(
     project: Project,
@@ -367,8 +374,10 @@ internal class CodeReviewPanel(
             scopeControls,
             filesPanel,
             ReviewPipeline.code,
+            openReportViewer = { review.openReportViewer() },
         ) { pipelines ->
             review.schedule(pipelines)
+            host.openDefault(true)
         }
     private val refreshTimer = Timer(REFRESH_DELAY_MS) { refresh(stopRuns = false) }.apply { isRepeats = false }
 

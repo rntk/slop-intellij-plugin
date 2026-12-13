@@ -11,7 +11,6 @@ import com.intellij.openapi.editor.event.DocumentEvent
 import com.intellij.openapi.editor.event.DocumentListener
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
-import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.startup.StartupManager
@@ -22,8 +21,6 @@ import com.intellij.openapi.vcs.changes.ChangeListManager
 import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.openapi.vfs.newvfs.BulkFileListener
 import com.intellij.openapi.vfs.newvfs.events.VFileEvent
-import com.intellij.openapi.wm.ToolWindow
-import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.ui.ColoredTreeCellRenderer
@@ -32,7 +29,6 @@ import com.intellij.ui.PopupHandler
 import com.intellij.ui.TreeSpeedSearch
 import com.intellij.ui.awt.RelativePoint
 import com.intellij.ui.components.JBScrollPane
-import com.intellij.ui.content.ContentFactory
 import com.intellij.ui.treeStructure.Tree
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
@@ -55,6 +51,7 @@ import dev.insight.review.ReviewPipeline
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.SummaryKind
 import dev.insight.review.ui.ReviewHost
+import dev.insight.review.ui.REVIEW_TOOL_WINDOW
 import dev.insight.review.ui.ReviewHubScreen
 import dev.insight.review.ui.ReviewSidePages
 import dev.insight.review.ui.ReviewStartScreen
@@ -84,23 +81,7 @@ import javax.swing.tree.TreePath
 
 private val LOG = logger<DiffReviewPanel>()
 
-internal const val DIFF_REVIEW_TOOL_WINDOW = "Diff Review"
-
-class DiffReviewToolWindowFactory :
-    ToolWindowFactory,
-    DumbAware {
-    override fun createToolWindowContent(
-        project: Project,
-        toolWindow: ToolWindow,
-    ) {
-        val panel = DiffReviewPanel(project)
-        toolWindow.contentManager.addContent(
-            ContentFactory.getInstance().createContent(panel, "", false).apply {
-                setDisposer(panel)
-            },
-        )
-    }
-}
+internal const val DIFF_REVIEW_TOOL_WINDOW = REVIEW_TOOL_WINDOW
 
 /** Opens the hub in the editor area. The tool window stays hidden until a chat is opened. */
 class OpenDiffReviewAction : DumbAwareAction() {
@@ -266,8 +247,10 @@ internal class DiffReviewPanel(
             sourceControls,
             filesPanel,
             ReviewPipeline.diff,
+            openReportViewer = { review.openReportViewer() },
         ) { pipelines ->
             review.schedule(pipelines)
+            host.openDefault(true)
         }
     private val refreshTimer = Timer(700) { refresh() }.apply { isRepeats = false }
 

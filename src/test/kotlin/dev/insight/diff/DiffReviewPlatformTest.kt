@@ -778,20 +778,22 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
         val manager = FileEditorManager.getInstance(project)
         try {
             val first = panel.review
-            // The hub opens first, with the review and its tiles; the Diff tile opens the Start page, and Continue closes setup for background processing.
+            // The Start page opens first, with the diff beside the code scope; Start opens the hub with the review and its tiles,
+            // and the Diff tile opens the Start page again.
+            assertEquals("Review: Start", panel.start.file.name)
+            assertTrue(manager.isFileOpen(panel.start.file))
+            assertFalse(manager.isFileOpen(panel.hub.file))
+            assertFalse(manager.isFileOpen(first.canvasFile))
+            assertTrue(descendants(panel.start.page as Container).filterIsInstance<JComboBox<*>>().any { it.name == "diffMode" })
+            panel.start.continueButton.doClick()
+            assertFalse("Start closes the Start page", manager.isFileOpen(panel.start.file))
             assertEquals("Diff Review: Views", panel.hub.file.name)
-            assertTrue(manager.isFileOpen(panel.hub.file))
-            assertFalse(manager.isFileOpen(panel.start.file))
+            assertTrue("Start opens the hub", manager.isFileOpen(panel.hub.file))
             assertFalse(manager.isFileOpen(first.canvasFile))
             first.tileGrid.click("source")
-            assertEquals("Diff Review: Start", panel.start.file.name)
             assertTrue(manager.isFileOpen(panel.start.file))
-            assertTrue(descendants(panel.start.page as Container).filterIsInstance<JComboBox<*>>().any { it.name == "diffMode" })
+            manager.closeFile(panel.start.file)
             manager.closeFile(panel.hub.file)
-            panel.start.continueButton.doClick()
-            assertFalse("Continue closes setup", manager.isFileOpen(panel.start.file))
-            assertFalse("Continue leaves the hub closed", manager.isFileOpen(panel.hub.file))
-            assertFalse(manager.isFileOpen(first.canvasFile))
             // Without changed files the view tiles are disabled, so the canvas is opened directly.
             panel.openCanvas(true)
             assertTrue(manager.isFileOpen(first.canvasFile))
@@ -816,18 +818,18 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
         JRootPane().contentPane.add(panel)
         try {
             val first = panel.review
-            assertFalse("Startup must queue opening the hub", manager.isFileOpen(panel.hub.file))
+            assertFalse("Startup must queue opening the Start page", manager.isFileOpen(panel.start.file))
             assertFalse(manager.isFileOpen(first.canvasFile))
             project.service<ProjectOpenedSignal>().markOpened()
-            PlatformTestUtil.waitWithEventsDispatching("The hub must open after startup", {
-                manager.isFileOpen(panel.hub.file)
+            PlatformTestUtil.waitWithEventsDispatching("The Start page must open after startup", {
+                manager.isFileOpen(panel.start.file)
             }, 10)
             assertFalse("The views open from their tiles", manager.isFileOpen(first.canvasFile))
             var hidden = 0
 
             fun shownWindow() =
                 object : com.intellij.toolWindow.ToolWindowHeadlessManagerImpl.MockToolWindow(project) {
-                    override fun getId() = "Diff Review"
+                    override fun getId() = "Code Review"
 
                     override fun hide(runnable: Runnable?) {
                         hidden++
@@ -837,13 +839,14 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                         hidden++
                     }
                 }.also { Disposer.register(testRootDisposable, it.disposable) }
-            manager.closeFile(panel.hub.file)
+            manager.closeFile(panel.start.file)
             project.messageBus.syncPublisher(com.intellij.openapi.wm.ex.ToolWindowManagerListener.TOPIC).toolWindowShown(shownWindow())
-            assertTrue("Showing the tool window opens the hub", manager.isFileOpen(panel.hub.file))
+            assertTrue("Showing the tool window opens the Start page", manager.isFileOpen(panel.start.file))
             assertEquals("The side panel stays hidden until a chat is opened", 1, hidden)
             assertFalse(manager.isFileOpen(first.canvasFile))
             panel.start.continueButton.doClick()
-            assertFalse("Continue opens the hub, not a view", manager.isFileOpen(first.canvasFile))
+            assertTrue("Start opens the hub", manager.isFileOpen(panel.hub.file))
+            assertFalse("Start opens the hub, not a view", manager.isFileOpen(first.canvasFile))
 
             // The canvas opens, and reopens once closed; without changed files the view tiles are disabled, so it opens directly.
             val openCanvasButton =
@@ -857,12 +860,12 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             openCanvasButton.doClick()
             assertTrue("Opening the canvas must reopen a closed canvas tab", manager.isFileOpen(first.canvasFile))
 
-            // Showing the tool window opens the hub rather than a view.
+            // Showing the tool window opens the Start page rather than a view.
             manager.closeFile(first.canvasFile)
             assertFalse(manager.isFileOpen(first.canvasFile))
-            manager.closeFile(panel.hub.file)
+            manager.closeFile(panel.start.file)
             project.messageBus.syncPublisher(com.intellij.openapi.wm.ex.ToolWindowManagerListener.TOPIC).toolWindowShown(shownWindow())
-            assertTrue("Showing the Diff Review tool window must reopen a closed hub", manager.isFileOpen(panel.hub.file))
+            assertTrue("Showing the review tool window must reopen a closed Start page", manager.isFileOpen(panel.start.file))
             assertFalse(manager.isFileOpen(first.canvasFile))
             assertEquals(2, hidden)
             openCanvasButton.doClick()

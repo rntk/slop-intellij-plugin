@@ -18,9 +18,9 @@ import javax.swing.JPanel
 import javax.swing.JRootPane
 
 class CanvasChatActivationPlatformTest : FileEditorManagerTestCase() {
-    fun testDiffChatPreservesCanvasWhenWindowShowsImmediately() = checkActivation(DiffReviewPanel(project), "Diff Review", false)
+    fun testDiffChatPreservesCanvasWhenWindowShowsImmediately() = checkActivation(DiffReviewPanel(project), "Code Review", false)
 
-    fun testDiffChatPreservesCanvasWhenWindowShowsLater() = checkActivation(DiffReviewPanel(project), "Diff Review", true)
+    fun testDiffChatPreservesCanvasWhenWindowShowsLater() = checkActivation(DiffReviewPanel(project), "Code Review", true)
 
     fun testCodeChatPreservesCanvasWhenWindowShowsImmediately() = checkActivation(CodeReviewPanel(project), "Code Review", false)
 
@@ -79,10 +79,12 @@ class CanvasChatActivationPlatformTest : FileEditorManagerTestCase() {
                 }
             val review = (panel as? DiffReviewPanel)?.review ?: (panel as CodeReviewPanel).review
             val original = canvas(review)
-            assertTrue("The hub opens first", manager.isFileOpen(hub.file))
+            assertTrue("The Start page opens first", manager.isFileOpen(start.file))
+            assertFalse(manager.isFileOpen(hub.file))
             assertFalse("The views open from their tiles", manager.isFileOpen(original))
             start.continueButton.doClick()
-            assertTrue(manager.isFileOpen(hub.file))
+            assertTrue("Start opens the hub", manager.isFileOpen(hub.file))
+            assertFalse("Start closes the Start page", manager.isFileOpen(start.file))
             val host =
                 panel.javaClass
                     .getDeclaredField("host")
@@ -100,9 +102,9 @@ class CanvasChatActivationPlatformTest : FileEditorManagerTestCase() {
             }
             assertTrue("Showing the window for To Chat must preserve the canvas", manager.isFileOpen(original))
             assertEquals("Showing the window for To Chat keeps it open", 0, hidden)
-            manager.closeFile(hub.file)
+            manager.closeFile(start.file)
             project.messageBus.syncPublisher(ToolWindowManagerListener.TOPIC).toolWindowShown(window)
-            assertTrue("A later ordinary window show must open the hub", manager.isFileOpen(hub.file))
+            assertTrue("A later ordinary window show must open the Start page", manager.isFileOpen(start.file))
             assertEquals("An ordinary window show hides the side panel again", 1, hidden)
 
             // The Open chat tile shows the chat in the window, which stays open.

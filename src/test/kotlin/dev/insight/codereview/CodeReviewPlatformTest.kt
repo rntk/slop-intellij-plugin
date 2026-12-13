@@ -607,18 +607,19 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             assertEquals("2 files · 1 skipped", panel.status.text)
             val first = panel.review
             assertEquals("Code Review: Summaries", first.canvasFile.name)
-            // The hub opens first; the Scope tile opens the Start page, where the scope is chosen, and Continue closes setup for background processing.
+            // The Start page opens first, where the scope is chosen; Start opens the hub, and the Scope tile opens the Start page again.
+            assertEquals("Review: Start", panel.start.file.name)
+            assertTrue(manager.isFileOpen(panel.start.file))
+            assertFalse(manager.isFileOpen(panel.hub.file))
+            panel.start.continueButton.doClick()
+            assertFalse(manager.isFileOpen(panel.start.file))
             assertEquals("Code Review: Views", panel.hub.file.name)
             assertTrue(manager.isFileOpen(panel.hub.file))
             assertFalse(manager.isFileOpen(first.canvasFile))
             first.tileGrid.click("source")
-            assertEquals("Code Review: Start", panel.start.file.name)
             assertTrue(manager.isFileOpen(panel.start.file))
+            manager.closeFile(panel.start.file)
             manager.closeFile(panel.hub.file)
-            panel.start.continueButton.doClick()
-            assertFalse(manager.isFileOpen(panel.start.file))
-            assertFalse(manager.isFileOpen(panel.hub.file))
-            assertFalse(manager.isFileOpen(first.canvasFile))
             chooseView(first, "Summaries")
             assertTrue(manager.isFileOpen(first.canvasFile))
             assertEquals(

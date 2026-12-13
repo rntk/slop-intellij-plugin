@@ -15,8 +15,9 @@ class ReviewStartScreenTest : BasePlatformTestCase() {
     fun testDiffStartButtonSitsBelowVisiblePipelineCheckboxes() {
         val screen = createScreen(ReviewVocabulary.DIFF, ReviewPipeline.diff)
         try {
-            val page = screen.page
-            page.setSize(JBUI.scale(760), JBUI.scale(600))
+            // The column shows on the shared Start page, beside the code column; lay out the whole page at about twice its width.
+            val page = ReviewLauncher.getInstance(project).page
+            page.setSize(JBUI.scale(1560), JBUI.scale(900))
 
             fun layout(container: Container) {
                 container.doLayout()

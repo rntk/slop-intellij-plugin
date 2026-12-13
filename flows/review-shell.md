@@ -1,17 +1,18 @@
 # Review shell flow
 
-Code Review and Diff Review share one shell around their views. A Start page lets readers choose what to review, browse its files, and pick which analyses to generate. A hub then shows the review's scope and tiles that open its views, such as [Summaries](summaries-views.md), [Charts](charts-tab.md), or [Document](document.md).
+Code Review and Diff Review share one shell around their views, reached from a single tool window icon. Its Start page shows both flows side by side: the diff to review on the left, the code scope on the right, each with its files and the analyses to generate. Starting either opens that review's hub, which shows the review's scope and tiles that open its views, such as [Summaries](summaries-views.md), [Charts](charts-tab.md), or [Document](document.md).
 
 Each panel holds a single review of the chosen source. Narrower questions are answered inside it rather than by separate reviews: views take their own sub-scope (a wall, an Atoms scope, a picked file), To Chat focuses the review's chat on a file or summary, and reviewed marks track progress. Reviews opened from elsewhere, such as a folder's Topics or a file's summary, move the review to that source.
 
-The review's state follows its source snapshot by revision: results of unchanged files are kept and saved per source, and the views read the same state. Analyses such as summaries, topics, and walkthroughs run as background pipelines started from the views, not as chat commands. Views are hosted on a shared canvas that also holds notes and single-file views; the chat lives in the side tool window.
+The review's state follows its source snapshot by revision: results of unchanged files are kept and saved per source, and the views read the same state. Analyses such as summaries, topics, and walkthroughs run as background pipelines started from the views, not as chat commands. Views are hosted on a shared canvas that also holds notes and single-file views; the chats of both reviews live in the side tool window.
 
-Below the tiles, the hub's Tools section opens pages that do not depend on the review's source: the [Report viewer](report-viewer.md), saved [Canvas sessions](canvas-session.md), and [API logs](api-logs.md). The Report viewer opens on the review canvas so its links can reach the review's files.
+The Start page and each hub have a Tools section that opens pages that do not depend on the review's source: the [Report viewer](report-viewer.md), saved [Canvas sessions](canvas-session.md), and [API logs](api-logs.md). The Report viewer opens on the review canvas so its links can reach the review's files.
 
 Entry points for further exploration:
 
-- [ReviewStartScreen.kt](../src/main/kotlin/dev/insight/review/ui/ReviewStartScreen.kt) — Start page
-- [ReviewHubScreen.kt](../src/main/kotlin/dev/insight/review/ui/ReviewHubScreen.kt) — hub, view tiles, and Tools section
+- [ReviewLauncher.kt](../src/main/kotlin/dev/insight/review/ui/ReviewLauncher.kt) — Start page with both flows and the Tools section
+- [ReviewStartScreen.kt](../src/main/kotlin/dev/insight/review/ui/ReviewStartScreen.kt) — one flow's column of the Start page
+- [ReviewHubScreen.kt](../src/main/kotlin/dev/insight/review/ui/ReviewHubScreen.kt) — hub and view tiles
 - [ReviewHost.kt](../src/main/kotlin/dev/insight/review/ui/ReviewHost.kt) — navigation between hub, Start page, and chat
 - [ReviewWorkspace.kt](../src/main/kotlin/dev/insight/review/ui/ReviewWorkspace.kt) — the review's chat, canvas, and views
 - [ReviewState.kt](../src/main/kotlin/dev/insight/review/ReviewState.kt) — review state, revisions, and persistence

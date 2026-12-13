@@ -5,7 +5,6 @@ import com.intellij.ide.ui.UISettings
 import com.intellij.ide.ui.laf.darcula.ui.DarculaButtonUI
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.Disposable
-import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.project.Project
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBCheckBox
@@ -15,11 +14,8 @@ import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
-import dev.insight.review.ReviewCanvasFile
-import dev.insight.review.ReviewCanvasOwner
 import dev.insight.review.ReviewPipeline
 import dev.insight.review.ReviewVocabulary
-import dev.insight.review.openReviewCanvas
 import dev.insight.settings.PreferenceKeys
 import java.awt.BasicStroke
 import java.awt.BorderLayout
@@ -49,10 +45,11 @@ internal class ReviewStartText(
 )
 
 /**
- * A review panel's Start page in the editor area, where the code or diff to review is chosen and its files are browsed before
- * the summaries and the other views. One per panel, shared by its reviews. The page reads as three numbered steps:
- * [controls] choose the source, [files] list what it holds and fill the rest of the page, and the last step, pinned to the
- * bottom, picks the [pipelines] to generate and [proceed]s to run them on the review in the background, then closes this page.
+ * A review panel's column of the shared Start page ([ReviewLauncher]), where the code or diff to review is chosen and its
+ * files are browsed before the summaries and the other views. One per panel, shared by its reviews. The column reads as three
+ * numbered steps: [controls] choose the source, [files] list what it holds and fill the rest of the column, and the last step,
+ * pinned to the bottom, picks the [pipelines] to generate and [proceed]s to run them on the review in the background and open
+ * its hub, then closes the Start page.
  */
 internal class ReviewStartScreen(
     private val project: Project,
@@ -62,9 +59,13 @@ internal class ReviewStartScreen(
     files: JComponent,
     /** The pipelines that can be scheduled from this page, in their run order. */
     pipelines: List<ReviewPipeline> = emptyList(),
+    /** Opens the Report viewer on the review canvas, from the Start page's Tools. */
+    openReportViewer: () -> Unit = {},
     private val proceed: (Set<ReviewPipeline>) -> Unit,
 ) : Disposable {
     private var disposed = false
+    private val launcher = ReviewLauncher.getInstance(project)
+    private val side = if (vocabulary === ReviewVocabulary.DIFF) ReviewLauncher.Side.DIFF else ReviewLauncher.Side.CODE
     private val preferences = PropertiesComponent.getInstance(project)
     private val pipelinesKey = PreferenceKeys.startPipelines(vocabulary.canvasTitle)
 
@@ -107,7 +108,7 @@ internal class ReviewStartScreen(
             putClientProperty(DarculaButtonUI.DEFAULT_STYLE_KEY, true)
             addActionListener {
                 proceed(selectedPipelines)
-                FileEditorManager.getInstance(project).closeFile(file)
+                launcher.close()
             }
         }
 
@@ -218,7 +219,7 @@ internal class ReviewStartScreen(
     /** The page shown in the editor; internal for tests. */
     internal val page: JComponent =
         JPanel(BorderLayout()).apply {
-            border = JBUI.Borders.empty(16, 28)
+            border = JBUI.Borders.empty(4, 8)
             val header =
                 JPanel(VerticalLayout(JBUI.scale(SECTION_GAP))).apply {
                     isOpaque = false
@@ -226,59 +227,45 @@ internal class ReviewStartScreen(
                         JPanel(VerticalLayout(JBUI.scale(4))).apply {
                             isOpaque = false
                             border = JBUI.Borders.emptyBottom(2)
-                            add(JLabel(wording.heading).apply { font = JBFont.label().asBold().biggerOn(4f) })
+                            add(JLabel(wording.heading).apply { font = JBFont.label().asBold().biggerOn(2f) })
                             add(wrappedText(wording.hint, small = false))
                         },
                     )
                     add(StartSection(1, wording.source, wrappedText(wording.sourceHint, small = true), controls))
                 }
-            // As wide as the page allows, up to MAX_WIDTH, and as tall: the fields neither stretch across a wide editor nor overflow
-            // a narrow one; the files take the remaining height, and the start step stays in view at the bottom.
+            // The files take the remaining height, and the start step stays in view at the bottom.
             add(
-                object : JPanel(BorderLayout(0, JBUI.scale(SECTION_GAP))) {
-                    override fun getPreferredSize(): Dimension =
-                        super.getPreferredSize().let { size ->
-                            val room =
-                                parent?.let { it.width - it.insets.left - it.insets.right }?.takeIf { it > 0 } ?: JBUI.scale(MAX_WIDTH)
-                            Dimension(room.coerceAtMost(JBUI.scale(MAX_WIDTH)), size.height)
-                        }
-                }.apply {
+                JPanel(BorderLayout(0, JBUI.scale(SECTION_GAP))).apply {
                     isOpaque = false
                     add(header, BorderLayout.NORTH)
                     add(StartSection(2, wording.files, wrappedText(wording.filesHint, small = true), files), BorderLayout.CENTER)
                     add(startSection(), BorderLayout.SOUTH)
                 },
-                BorderLayout.WEST,
+                BorderLayout.CENTER,
             )
         }
 
-    val file =
-        ReviewCanvasFile(
-            object : ReviewCanvasOwner {
-                override val canvas: JComponent get() = page
-                override val isDisposed: Boolean get() = disposed
-                override val canvasTitle: String = vocabulary.canvasTitle
+    init {
+        launcher.attach(side, this, openReportViewer)
+    }
 
-                override fun canvasSelected() = Unit
-            },
-        ).apply { renameReview("Start") }
+    /** The shared Start page this column shows on. */
+    val file get() = launcher.file
 
     /** Shows the Start page; [focus] moves the keyboard focus to it. */
     fun open(focus: Boolean = true) {
-        if (!disposed) openReviewCanvas(project, file, focus)
+        if (!disposed) launcher.open(focus)
     }
 
     override fun dispose() {
         disposed = true
-        FileEditorManager.getInstance(project).closeFile(file)
-        file.setValid(false)
+        launcher.detach(side, this)
     }
 
     private companion object {
-        const val MAX_WIDTH = 960
         const val MIN_BUTTON_WIDTH = 200
         const val SECTION_GAP = 12
-        const val MAX_PIPELINE_COLUMNS = 4
+        const val MAX_PIPELINE_COLUMNS = 3
         const val COLUMN_GAP = 12
 
         /** About a checkbox's box and gap, so an indented label starts under its parent's label. */
