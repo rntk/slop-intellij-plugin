@@ -3,6 +3,7 @@ package dev.insight.settings
 import com.intellij.credentialStore.CredentialAttributes
 import com.intellij.credentialStore.generateServiceName
 import com.intellij.ide.passwordSafe.PasswordSafe
+import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.BaseState
 import com.intellij.openapi.components.RoamingType
@@ -11,6 +12,7 @@ import com.intellij.openapi.components.SimplePersistentStateComponent
 import com.intellij.openapi.components.State
 import com.intellij.openapi.components.Storage
 import com.intellij.openapi.components.service
+import com.intellij.openapi.util.Disposer
 import com.intellij.util.concurrency.annotations.RequiresBackgroundThread
 import com.intellij.util.xmlb.annotations.Tag
 import com.intellij.util.xmlb.annotations.XCollection
@@ -32,6 +34,7 @@ import kotlinx.coroutines.withContext
 import java.time.Duration
 import java.util.Optional
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Shared by chat and background analyses. Settings hold any number of named [ModelState]s, several of one provider included,
@@ -240,20 +243,37 @@ class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State())
 
     @Volatile
     private var apiTrafficRecordingEnabled = false
+    private val apiTrafficRecordingListeners = CopyOnWriteArrayList<(Boolean) -> Unit>()
 
     /** Settings changes are visible to requests made by clients that already exist. */
     internal var recordApiTraffic: Boolean
         get() = apiTrafficRecordingEnabled
         set(value) {
+            val changed = apiTrafficRecordingEnabled != value || state.recordApiTraffic != value
             state.recordApiTraffic = value
             apiTrafficRecordingEnabled = value
+            if (changed) notifyApiTrafficRecordingChanged(value)
         }
+
+    internal fun onRecordApiTrafficChanged(
+        parentDisposable: Disposable,
+        listener: (Boolean) -> Unit,
+    ) {
+        apiTrafficRecordingListeners.add(listener)
+        Disposer.register(parentDisposable) { apiTrafficRecordingListeners.remove(listener) }
+    }
+
+    private fun notifyApiTrafficRecordingChanged(enabled: Boolean) {
+        for (listener in apiTrafficRecordingListeners) listener(enabled)
+    }
 
     override fun loadState(state: State) {
         state.migrate()
         super.loadState(state)
+        val changed = apiTrafficRecordingEnabled != state.recordApiTraffic
         apiTrafficRecordingEnabled = state.recordApiTraffic
         updateRequestLimits()
+        if (changed) notifyApiTrafficRecordingChanged(apiTrafficRecordingEnabled)
     }
 
     override fun noStateLoaded() {

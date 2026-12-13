@@ -8,6 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.awt.Component
 import java.awt.Container
+import javax.swing.JCheckBox
 import javax.swing.JLabel
 
 class ReviewTileGridTest {
@@ -111,5 +112,34 @@ class ReviewTileGridTest {
         val g = grid()
         assertTrue(g.scrollableTracksViewportWidth)
         assertFalse(g.scrollableTracksViewportHeight)
+    }
+
+    @Test
+    fun footerRendersAtBottomWithoutTriggeringTileOpen() {
+        val checkbox = JCheckBox("Record API logs")
+        val tile = ReviewTile("t1", "API logs", "Inspect raw traffic", footer = checkbox) { opened += "t1" }
+        val g = ReviewTileGrid(listOf(tile))
+        g.setSize(twoColumnWidth(), 1000)
+        g.doLayout()
+
+        val card = g.tileComponents.getValue("t1")
+        card.doLayout()
+        assertTrue(checkbox.parent === card)
+        assertTrue(checkbox.width > 0 && checkbox.height > 0)
+        assertTrue(checkbox.x + checkbox.width <= card.width)
+        assertTrue(checkbox.y + checkbox.height <= card.height)
+        assertTrue(card.height >= g.preferredSize.height)
+
+        checkbox.doClick()
+        assertTrue(checkbox.isSelected)
+        assertTrue(opened.isEmpty())
+
+        g.setTileEnabled("t1", false, "Disabled")
+        assertFalse(checkbox.isEnabled)
+        g.setTileEnabled("t1", true)
+        assertTrue(checkbox.isEnabled)
+
+        g.click("t1")
+        assertEquals(listOf("t1"), opened)
     }
 }

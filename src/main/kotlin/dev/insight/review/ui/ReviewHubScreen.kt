@@ -3,24 +3,29 @@ package dev.insight.review.ui
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.project.Project
+import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.InsightBundle
 import dev.insight.review.ReviewCanvasFile
 import dev.insight.review.ReviewCanvasOwner
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.openReviewCanvas
+import dev.insight.settings.ChatSettings
 import dev.insight.ui.CardChrome
 import dev.insight.ui.UiMotion
 import java.awt.BorderLayout
+import java.awt.Cursor
 import java.awt.Dimension
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.ScrollPaneConstants
+import javax.swing.SwingUtilities
 import javax.swing.Timer
 import kotlin.math.roundToInt
 
@@ -37,9 +42,30 @@ internal class ReviewHubScreen(
     openReportViewer: () -> Unit,
 ) : Disposable {
     private var disposed = false
+    private val settings = ChatSettings.getInstance()
 
     /** Holds the review's scope line and tiles; see [showReview]. */
     private val reviewHost = JPanel(BorderLayout())
+
+    internal val apiLogsRecordCheckBox =
+        JBCheckBox(InsightBundle.message("review.hub.apilog.record"), settings.recordApiTraffic).apply {
+            name = "review-hub-api-logs-record"
+            isOpaque = false
+            cursor = Cursor.getPredefinedCursor(Cursor.DEFAULT_CURSOR)
+            toolTipText = InsightBundle.message("settings.apilog.record.comment")
+            addActionListener { settings.recordApiTraffic = isSelected }
+        }
+
+    init {
+        settings.onRecordApiTrafficChanged(this) { enabled ->
+            val sync = {
+                if (!disposed && apiLogsRecordCheckBox.isSelected != enabled) {
+                    apiLogsRecordCheckBox.isSelected = enabled
+                }
+            }
+            if (SwingUtilities.isEventDispatchThread()) sync() else SwingUtilities.invokeLater(sync)
+        }
+    }
 
     private val overviewText =
         JBTextArea().apply {
@@ -125,7 +151,7 @@ internal class ReviewHubScreen(
                     REPORT_VIEWER_TOOL,
                     "Report viewer",
                     "Read Markdown or text files and agent reports with smart clickable project paths, line links, and context picker support",
-                    openReportViewer,
+                    open = openReportViewer,
                 ),
                 ReviewTile(
                     CANVAS_SESSIONS_TOOL,
@@ -136,6 +162,7 @@ internal class ReviewHubScreen(
                     API_LOGS_TOOL,
                     "API logs",
                     "Inspect the raw request and response traffic of the LLM and Decisions APIs",
+                    footer = apiLogsRecordCheckBox,
                 ) { WorkbenchToolPages.getInstance(project).openApiLogs() },
             ),
         )

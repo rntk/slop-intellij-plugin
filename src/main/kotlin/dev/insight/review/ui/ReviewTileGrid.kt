@@ -45,11 +45,12 @@ internal data class ReviewTileStat(
     val label: String,
 )
 
-/** One tile: a stable [id], its [title], a one- or two-sentence [hint], and what a click does. */
+/** One tile: a stable [id], its [title], a one- or two-sentence [hint], an optional [footer] control, and what a click does. */
 internal class ReviewTile(
     val id: String,
     val title: String,
     val hint: String,
+    val footer: JComponent? = null,
     val open: () -> Unit,
 )
 
@@ -317,6 +318,7 @@ private class TileCard(
 
     private val titleArea = textArea(tile.title, scaledFont(JBFont.label().asBold().biggerOn(2f), 1.1f), strong = true)
     private val hintArea = textArea(tile.hint, scaledFont(JBFont.small(), 1.2f), strong = false)
+    private val footer: JComponent? = tile.footer
     private val statusArea =
         textArea("", JBFont.small(), strong = false).apply {
             name = "review-tile-status"
@@ -338,6 +340,7 @@ private class TileCard(
         toolTipText = tile.hint
         add(titleArea)
         add(hintArea)
+        if (footer != null) add(footer)
         add(statusArea)
         add(statsPanel)
         updateAccessibleDescription()
@@ -417,6 +420,7 @@ private class TileCard(
         statusArea.text = disabledReason.orEmpty()
         statusArea.foreground = UIUtil.getInactiveTextColor()
         statusArea.isVisible = !enabled && disabledReason != null
+        footer?.isEnabled = enabled
         isFocusable = enabled
         cursor = Cursor.getPredefinedCursor(if (enabled) Cursor.HAND_CURSOR else Cursor.DEFAULT_CURSOR)
         toolTipText = if (enabled) tile.hint else reason ?: tile.hint
@@ -516,6 +520,7 @@ private class TileCard(
         var h = pad + wrappedHeight(titleArea, inner) + JBUI.scale(4) + wrappedHeight(hintArea, inner)
         if (statsPanel.isVisible) h += JBUI.scale(12) + statsPanel.preferredSize.height
         if (statusArea.isVisible) h += JBUI.scale(8) + wrappedHeight(statusArea, inner)
+        if (footer != null && footer.isVisible) h += JBUI.scale(10) + footer.preferredSize.height
         h += pad
         return max(JBUI.scale(ReviewTileGrid.MIN_TILE_HEIGHT), h)
     }
@@ -540,6 +545,14 @@ private class TileCard(
         val hintH = wrappedHeight(hintArea, inner)
         hintArea.setBounds(pad, hintY, inner, hintH)
         var bottomY = height - pad
+        if (footer != null && footer.isVisible) {
+            val footerPref = footer.preferredSize
+            val footerH = footerPref.height
+            val footerW = min(inner, footerPref.width)
+            bottomY -= footerH
+            footer.setBounds(pad, max(hintY + hintH + JBUI.scale(6), bottomY), footerW, footerH)
+            bottomY -= JBUI.scale(6)
+        }
         if (statusArea.isVisible) {
             val statusH = wrappedHeight(statusArea, inner)
             bottomY -= statusH

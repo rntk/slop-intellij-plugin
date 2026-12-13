@@ -61,6 +61,7 @@ import dev.insight.review.ui.tileStats
 import dev.insight.review.ui.viewLabels
 import dev.insight.review.ui.viewsEnabled
 import dev.insight.review.wall.WallView
+import dev.insight.settings.ChatSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -125,6 +126,38 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
         } finally {
             manager.openFiles.filterIsInstance<ReviewCanvasFile>().forEach(manager::closeFile)
             Disposer.dispose(hub)
+        }
+    }
+
+    fun testHubApiLogsCheckboxTogglesAndSyncsRecordingSetting() {
+        val settings = ChatSettings.getInstance()
+        val previous = settings.recordApiTraffic
+        settings.recordApiTraffic = false
+        val hub1 = ReviewHubScreen(project, ReviewVocabulary.DIFF, {})
+        val hub2 = ReviewHubScreen(project, ReviewVocabulary.CODE, {})
+        val manager = FileEditorManager.getInstance(project)
+        try {
+            assertFalse(hub1.apiLogsRecordCheckBox.isSelected)
+            assertFalse(hub2.apiLogsRecordCheckBox.isSelected)
+
+            hub1.apiLogsRecordCheckBox.doClick()
+            assertTrue(settings.recordApiTraffic)
+            assertTrue(hub1.apiLogsRecordCheckBox.isSelected)
+            assertTrue(hub2.apiLogsRecordCheckBox.isSelected)
+            assertFalse(manager.openFiles.any { it is ReviewCanvasFile && it.name == WorkbenchToolPages.API_LOGS_TITLE })
+
+            settings.recordApiTraffic = false
+            assertFalse(hub1.apiLogsRecordCheckBox.isSelected)
+            assertFalse(hub2.apiLogsRecordCheckBox.isSelected)
+
+            Disposer.dispose(hub1)
+            settings.recordApiTraffic = true
+            assertTrue(hub2.apiLogsRecordCheckBox.isSelected)
+        } finally {
+            settings.recordApiTraffic = previous
+            manager.openFiles.filterIsInstance<ReviewCanvasFile>().forEach(manager::closeFile)
+            Disposer.dispose(hub1)
+            Disposer.dispose(hub2)
         }
     }
 
