@@ -866,40 +866,6 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
         }
     }
 
-    fun `test explain opens its result in the canvas even when the review chat is hidden`() {
-        val gate = CompletableDeferred<Completion>()
-        val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> }, complete = { gate.await() })
-        val manager = FileEditorManager.getInstance(project)
-        try {
-            tab.update(codeSnapshot(codeFile("src/a.kt", "fun a() = 1\n")))
-            assertFalse(manager.isFileOpen(tab.canvasFile))
-            val node =
-                tab.state.summaries.tree.nodes
-                    .single { it.kind == SummaryKind.FILE && it.path == "src/a.kt" }
-            assertNotNull(tab.startExplain(node, ""))
-            assertTrue(manager.openFiles.filterIsInstance<ReviewCanvasFile>().any { it.name.endsWith("Explaining…") })
-            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
-            assertEquals("Explaining…", tab.canvas.tabs.getTitleAt(tab.canvas.tabs.selectedIndex))
-
-            gate.complete(Completion("The function returns a constant."))
-            PlatformTestUtil.waitWithEventsDispatching("The explanation should finish", { !tab.workBusy }, 10)
-            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
-            assertEquals("Explanation", tab.canvas.tabs.getTitleAt(tab.canvas.tabs.selectedIndex))
-            assertTrue(
-                descendants(tab.canvas)
-                    .filterIsInstance<javax.swing.text.JTextComponent>()
-                    .any { it.text == "The function returns a constant." },
-            )
-            // Ordinary canvas refreshes must retain the answer.
-            tab.update(codeSnapshot(codeFile("src/a.kt", "fun a() = 1\n")))
-            assertTrue((0 until tab.canvas.tabs.tabCount).any { tab.canvas.tabs.getTitleAt(it) == "Explanation" })
-            assertTrue("Explain runs outside the chat", tab.session.messages.none { it.role == ChatRole.USER })
-        } finally {
-            gate.cancel()
-            Disposer.dispose(tab)
-        }
-    }
-
     fun `test resummarize with context uses only related source and preserves the ordinary summaries`() {
         val model = SummaryModel()
         val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> }, complete = model::complete)

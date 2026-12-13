@@ -16,7 +16,6 @@ import dev.insight.InsightBundle
 import dev.insight.agent.ChatBackend
 import dev.insight.agent.ChatMessage
 import dev.insight.agent.ChatProfile
-import dev.insight.agent.ChatRole
 import dev.insight.agent.ChatTool
 import dev.insight.agent.SourcePoint
 import dev.insight.agent.SourceSide
@@ -68,7 +67,6 @@ import dev.insight.review.CanvasTabKey
 import dev.insight.review.CapturedReviewContext
 import dev.insight.review.ChartPathSearch
 import dev.insight.review.ChatFocus
-import dev.insight.review.ExplainTarget
 import dev.insight.review.GROUPING_SUMMARIES_MISSING
 import dev.insight.review.ReviewCodeLocation
 import dev.insight.review.ReviewCodeNavigation
@@ -87,7 +85,6 @@ import dev.insight.review.atoms.ReviewDialect
 import dev.insight.review.atoms.diffAtoms
 import dev.insight.review.chatFocus
 import dev.insight.review.current
-import dev.insight.review.explainRequest
 import dev.insight.review.incompleteSummariesReport
 import dev.insight.review.incompleteTopicsReport
 import dev.insight.review.ui.AtomsMode
@@ -352,7 +349,6 @@ internal class DiffReviewWorkspace(
                     openDirectoryDiff = { files -> openDirectoryDiff(files.filterIsInstance<ReviewFile>()) },
                     openOnWall = { files, title -> openDiffsWall(files.filterIsInstance<ReviewFile>(), title) },
                     openOnCanvas = openOnCanvas?.let { open -> { node -> open(node.path, node.lines?.first) } },
-                    explainNode = { node -> explain(node) },
                     chatNode = { node, summaries -> toChat(chatFocus(node, summaries)) },
                 ),
             topicActions =
@@ -492,7 +488,7 @@ internal class DiffReviewWorkspace(
         focus?.let {
             "Ask about ${it.label}. Its summaries and diff are in this chat's context; other project files are read when a " +
                 "question needs them."
-        } ?: "Ask about the current changes. Summaries, Topics, Grouping, Walkthrough and Explain run from the review's views."
+        } ?: "Ask about the current changes. Summaries, Topics, Grouping and Walkthrough run from the review's views."
 
     override fun chatFocusChanged() = updateControls()
 
@@ -564,9 +560,6 @@ internal class DiffReviewWorkspace(
             else -> error("Diff reviews do not run ${pipeline.label} here")
         }
     }
-
-    override suspend fun explainReply(target: ExplainTarget): String =
-        createBackend().reply(listOf(ChatMessage(ChatRole.USER, explainRequest(target, diff = true)))) {}
 
     private fun createBackend(): ChatBackend =
         object : ChatBackend {
@@ -1427,7 +1420,6 @@ internal class DiffReviewWorkspace(
                 state.sources,
                 summariesCard(snapshot),
                 topicsCard(),
-                explanation = explanations.resultAt(state.revision),
                 grouping = groupingCard(),
                 atoms = atomsCard(),
                 charts = chartsCard(snapshot),

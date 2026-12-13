@@ -11,7 +11,6 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.context.ContextData
 import dev.insight.review.CanvasTabKey
-import dev.insight.review.ExplainResult
 import dev.insight.review.ReviewCodeLocation
 import dev.insight.review.ReviewCodeNavigation
 import dev.insight.review.ReviewNote
@@ -22,7 +21,6 @@ import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ReviewedFiles
 import dev.insight.review.SummaryNode
 import dev.insight.review.diffCardKey
-import dev.insight.review.explanationCard
 import dev.insight.review.fillSummaryRequest
 import dev.insight.review.resummaryRequest
 import dev.insight.review.seedTopicSummaries
@@ -314,7 +312,6 @@ internal class NoteCanvas(
             ),
             project,
         )
-    private val explanation: ExplainResult? get() = state.explanation
 
     /** Marks restyle the live cards; rebuilding them would reset both viewports and make the reading position jump. */
     private fun toggleReviewed(
@@ -416,7 +413,6 @@ internal class NoteCanvas(
             }
         val built =
             listOfNotNull(
-                explanation?.let { CanvasTabKey.Explanation to explanationCard(it) },
                 topics?.let { deferredOrBuild(CanvasTabKey.Topics) { topicsCard(it) } },
                 grouping?.let { deferredOrBuild(CanvasTabKey.Grouping) { groupingCard(it) } },
                 atoms?.let { CanvasTabKey.Atoms to atomsPage.card(it) },
@@ -558,10 +554,6 @@ internal class NoteCanvas(
         focusCard(CanvasTabKey.Walkthrough)
     }
 
-    internal fun focusExplanation() {
-        focusCard(CanvasTabKey.Explanation)
-    }
-
     /** Selects the source tab. */
     internal fun focusSource(range: ReviewSourceRange) {
         focusCard(ReviewSourceBlock(range, "").key)
@@ -617,7 +609,6 @@ internal class NoteCanvas(
             CanvasTabKey.Words, CanvasTabKey.Semantic, CanvasTabKey.Moves -> key.toString()
             CanvasTabKey.Wall -> vocabulary.wallName
             CanvasTabKey.Walkthrough -> "Walkthrough"
-            CanvasTabKey.Explanation -> if (explanation?.running == true) "Explaining…" else "Explanation"
             CanvasTabKey.SymbolFlow -> "Symbol flow"
             is ReviewNoteKey -> {
                 val path = key.paths.firstOrNull()?.substringAfterLast('/') ?: "Note"
@@ -1061,7 +1052,6 @@ internal class NoteCanvas(
                 CanvasTabKey.ReportViewer -> reportViewer?.let(reportViewerCardBuilder::card)
                 CanvasTabKey.FileView -> fileView?.let(::fileViewCard)
                 CanvasTabKey.SymbolFlow -> snapshotCards.flowCard(changeFlow(notes))
-                CanvasTabKey.Explanation -> null
                 is ReviewNoteKey ->
                     notes.firstOrNull { it.key == key }?.let(snapshotCards::noteCard)
                         ?: sources.firstOrNull { it.key == key }?.let(snapshotCards::sourceCard)

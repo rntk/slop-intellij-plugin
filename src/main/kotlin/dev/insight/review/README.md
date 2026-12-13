@@ -1,7 +1,7 @@
 # Shared review core
 
 This package owns evidence-independent review state: sources, notes, symbol lookup,
-summary trees and generation, topics, persistence, explanation targets, chat focus,
+summary trees and generation, topics, persistence, chat focus,
 and the editor wrapper that hosts a review canvas.
 
 Captured review contexts share revision checks and canvas mutations here. Workspaces supply

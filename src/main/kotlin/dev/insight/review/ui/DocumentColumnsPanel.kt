@@ -313,12 +313,6 @@ internal abstract class DocumentColumnsPanel(
 
     protected open fun directoryDiffAction(item: RailItem): (() -> Unit)? = null
 
-    protected open fun explainFileAction(file: ReviewSource): (() -> Unit)? = null
-
-    protected open fun explainItemAction(item: RailItem): (() -> Unit)? = null
-
-    protected open val explainEnabled: Boolean get() = true
-
     protected abstract fun isSelected(item: RailItem): Boolean
 
     protected abstract fun select(item: RailItem)
@@ -1649,7 +1643,6 @@ internal abstract class DocumentColumnsPanel(
         val links =
             listOfNotNull(
                 directoryDiffAction(item)?.let { Hit("View diff", Rectangle2D.Double(), "View the diff of these files", it) },
-                explainItemAction(item)?.let { Hit("Explain", Rectangle2D.Double(), explainTooltip(), it.takeIf { explainEnabled }) },
                 itemChatAction(item)?.let { (tooltip, action) -> Hit("Chat", Rectangle2D.Double(), tooltip, action) },
             )
         if (links.isNotEmpty() && !item.placeholder && !overview) lines += CardLine("", small, help, links = links)
@@ -1705,9 +1698,6 @@ internal abstract class DocumentColumnsPanel(
         }
         g.clip = clip
     }
-
-    private fun explainTooltip() =
-        if (explainEnabled) "Ask the chat what this does, how it works and why (/explain)" else "Available when the chat is idle"
 
     /** [text] broken at spaces into lines no wider than [width]; a word longer than that keeps its own line. */
     private fun wrap(
@@ -1818,7 +1808,6 @@ internal abstract class DocumentColumnsPanel(
             hits += Hit(showLabel, Rectangle2D.Double(x, area.y, icon.iconWidth.toDouble(), area.height), showLabel, show)
             right = x - inset
         }
-        explainFileAction(file)?.let { action("Explain", explainTooltip(), explainEnabled, it) }
         wholeFileAction(file)?.let { action("Open file", "Open the whole file", true, it) }
         resultBadge("file:${file.path}")?.let { (badge, tooltip) ->
             val textWidth = smallMetrics.stringWidth(badge)

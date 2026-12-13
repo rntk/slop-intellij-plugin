@@ -5,7 +5,6 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.util.ui.UIUtil
 import dev.insight.agent.SourceSide
 import dev.insight.review.CanvasTabKey
-import dev.insight.review.ExplainResult
 import dev.insight.review.ReviewNote
 import dev.insight.review.ReviewSourceBlock
 import dev.insight.review.ReviewSourceRange
@@ -120,14 +119,13 @@ class NoteCanvasTest : BasePlatformTestCase() {
         val model = DiffWordsModel().apply { updateFiles(files) }
         val words = wordChanges(files)
         model.setWordCount(files, model.scope, words)
-        val explanation = ExplainResult("Explain", "An explanation.", running = false)
         val cards = DiffCanvasCards({})
         val canvas = NoteCanvas({}, {}, extension = cards).apply { setSize(1200, 800) }
         try {
             canvas.showNotes(
                 cards,
                 DiffCanvasContent(words = model.page(null), wordFiles = files, semantic = SemanticResult.Counting),
-                CanvasState(notes = listOf(note), explanation = explanation),
+                CanvasState(notes = listOf(note)),
             )
             canvas.focusWords()
             val chart = descendants(canvas).filterIsInstance<WordChangeChart>().single()
@@ -136,7 +134,6 @@ class NoteCanvasTest : BasePlatformTestCase() {
                 assertSame(chart, descendants(canvas).filterIsInstance<WordChangeChart>().single())
                 assertEquals("Words", canvas.tabs.getTitleAt(canvas.tabs.selectedIndex))
                 assertTrue(descendants(canvas).any { it.name == "semantic-counting" })
-                assertTrue(descendants(canvas).filterIsInstance<javax.swing.text.JTextComponent>().any { it.text == explanation.text })
                 assertTrue((0 until canvas.tabs.tabCount).any { canvas.tabs.getTitleAt(it) == "Note · a.kt" })
             }
             // Exercise mount, in-place update and removal for every partial-update entry point.
@@ -166,7 +163,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
             canvas.showNotes(
                 cards,
                 DiffCanvasContent(words = model.page(null), wordFiles = files, semantic = SemanticResult.Counting),
-                CanvasState(notes = listOf(note), explanation = explanation),
+                CanvasState(notes = listOf(note)),
             )
             assertEquals(scoped, descendants(canvas).filterIsInstance<WordChangeChart>().single().changes)
             canvas.updateSummaries(summaryCard)

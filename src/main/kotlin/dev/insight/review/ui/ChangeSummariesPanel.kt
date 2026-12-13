@@ -9,7 +9,6 @@ import com.intellij.util.ui.UIUtil
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
-import dev.insight.review.explainLink
 import dev.insight.ui.pixelBorder
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
@@ -342,9 +341,6 @@ internal class ChangeSummariesPanel(
                 }
                 actions.directoryAction(node)?.let { open ->
                     add(ActionLink("View diff") { open() }.apply { font = font(JBFont.small()) })
-                }
-                actions.explainAction(node)?.let { explain ->
-                    add(explainLink(explain, card.canRun, font(JBFont.small())))
                 }
             }
         return JPanel(BorderLayout(scaled(8), 0)).apply {

@@ -125,7 +125,6 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
                 openWholeFile = { calls += "file" to it.path },
                 openDirectory = { calls += "directory" to it.identity },
                 openOnWall = { calls += "wall" to it.identity },
-                explain = { calls += "explain" to it.identity },
                 toChat = { calls += "chat" to it.identity },
                 resummarize = { node, recursive -> calls += "resummarize:$recursive" to node.identity },
                 review = review,
@@ -156,8 +155,6 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
             assertEquals("diff" to file, calls.last())
             item(heading, "Open file").doClick()
             assertEquals("file" to "src/Alpha.kt", calls.last())
-            item(heading, "Explain").doClick()
-            assertEquals("explain" to file, calls.last())
             item(heading, "Resummarize").doClick()
             assertEquals("resummarize:false" to file, calls.last())
             assertFalse(menu(row).components.filterIsInstance<JMenuItem>().any { it.text in listOf("Fold", "Resummarize all") })

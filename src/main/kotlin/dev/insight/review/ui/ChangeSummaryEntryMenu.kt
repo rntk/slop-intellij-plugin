@@ -65,7 +65,6 @@ internal fun summaryEntryMenu(
         }
         actions.wholeFileAction(node)?.let { item(InsightBundle.message("summary.entry.open.file"), action = it) }
         actions.directoryAction(node)?.let { item(InsightBundle.message("summary.entry.open.diff"), action = it) }
-        actions.explainAction(node)?.let { item(InsightBundle.message("summary.entry.explain"), card.canRun, it) }
         if (actions.contextProject ==
             null
         ) {

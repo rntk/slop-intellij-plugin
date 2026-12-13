@@ -400,7 +400,6 @@ internal class SummariesCanvasCards(
                 searchSelection = summariesTrace::searchSelection,
                 searchTab = { context: SummaryContext -> openSearchTab(tab, context) },
                 follow = summariesTrace::searchContext,
-                explain = summaryActions.explainNode,
                 toChat = summaryActions.chatNode?.let { chat -> { node -> chat(node, content.summaries) } },
                 inspect =
                     project?.let { project ->

@@ -6,6 +6,7 @@ import dev.insight.review.SummaryLevel
 import dev.insight.review.asGrouping
 import dev.insight.review.buildSummaryTree
 import dev.insight.review.buildTopicSummaryTree
+import dev.insight.review.chainTo
 import dev.insight.review.chatFocus
 import dev.insight.review.chatFocusPrompt
 import dev.insight.review.chatFocusTitle
@@ -57,6 +58,28 @@ class ChatFocusTest {
         val focus = chatFocus(node, summaries)
         assertEquals("src/app/Store.kt", focus.label)
         assertEquals("Summary of file:src/app/Store.kt.", focus.context.last().text)
+    }
+
+    @Test fun `the context chains the summaries from the root down to the entry`() {
+        val node = tree.nodes.single { it.location == "src/app/Store.kt" }
+        assertEquals(listOf("All changes", "src/", "src/app/", "src/app/Store.kt"), summaries.chainTo(node).map { it.label })
+        assertEquals(
+            listOf("Summary of root.", "Summary of directory:src.", "Summary of directory:src/app.", "Summary of file:src/app/Store.kt."),
+            summaries.chainTo(node).map { it.text },
+        )
+        // Missing levels are skipped, and a level that repeats the one below adds nothing.
+        val folder = tree.nodes.single { it.location == "src/app/" }
+        val partial =
+            ReviewSummaries(tree).summarize(
+                tree.nodes
+                    .filter { it.id != tree.root.id }
+                    .associate { it.id to if (it.id == folder.id) "Same." else "Summary of ${it.identity}." },
+                reuseSingleChildren = false,
+            )
+        assertEquals(listOf("src/", "src/app/", "src/app/Store.kt"), partial.chainTo(node).map { it.label })
+        val repeated = summaries.summarize(mapOf(node.id to "Same.", folder.id to "Same."), reuseSingleChildren = false)
+        assertEquals(listOf("All changes", "src/", "src/app/Store.kt"), repeated.chainTo(node).map { it.label })
+        assertEquals(emptyList<SummaryLevel>(), ReviewSummaries(tree).chainTo(node))
     }
 
     @Test fun `the prompt pins summaries and evidence, and lists what does not fit`() {

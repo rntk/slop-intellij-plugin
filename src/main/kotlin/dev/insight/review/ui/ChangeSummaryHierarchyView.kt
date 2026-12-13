@@ -118,8 +118,6 @@ internal class ChangeSummaryHierarchyPanel(
                 summarize = actions.fillLink(node, font(JBFont.small())),
                 select = { actions.select(node.identity) },
                 review = actions.review?.control(node, summaryFont()),
-                explain = actions.explainAction(node),
-                explainEnabled = card.canRun,
             )
         previewNode(component, node)
         actions.installEntryMenu(component, node)
@@ -198,8 +196,6 @@ internal class ChangeSummaryHierarchyPanel(
                 levelLabel = "Level ${column + 1}",
                 openWholeFile = actions.wholeFileAction(node),
                 summarize = actions.fillLink(node, font(JBFont.small())),
-                explain = actions.explainAction(node),
-                explainEnabled = card.canRun,
                 review = actions.review?.control(node, summaryFont()),
             )
         val note =
@@ -348,12 +344,6 @@ internal class ChangeSummaryDocumentPanel(
     override fun wholeFileAction(file: ReviewSource): (() -> Unit)? = nodesByPath[file.path]?.let(actions::wholeFileAction)
 
     override fun directoryDiffAction(item: RailItem): (() -> Unit)? = nodesByIdentity[item.key]?.let(actions::directoryAction)
-
-    override fun explainFileAction(file: ReviewSource): (() -> Unit)? = nodesByPath[file.path]?.let(actions::explainAction)
-
-    override fun explainItemAction(item: RailItem): (() -> Unit)? = nodesByIdentity[item.key]?.let(actions::explainAction)
-
-    override val explainEnabled: Boolean get() = card.canRun
 
     override fun summaryBody(
         identity: String,

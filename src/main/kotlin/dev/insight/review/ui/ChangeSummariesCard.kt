@@ -94,8 +94,6 @@ internal class ChangeSummaryActions(
     val showNode: ((SummaryNode) -> Unit)? = showDiffCard?.let { show -> { node -> show(node.path) } },
     val openWholeFile: ((PatchSource) -> Unit)? = null,
     val openDirectory: ((SummaryNode) -> Unit)? = null,
-    /** Ask the review chat to explain a summary entry (/explain); null hides Explain. */
-    val explain: ((SummaryNode) -> Unit)? = null,
     val review: SummaryReviewPresentation? = null,
     val resummarize: ((SummaryNode, Boolean) -> Unit)? = null,
     val resummaryEnabled: Boolean = true,
@@ -277,9 +275,6 @@ internal class ChangeSummaryActions(
     /** Open the several files of a root, directory, group or topic on the wall; a single file or part has its own view. */
     fun wallAction(node: SummaryNode): (() -> Unit)? =
         if (node.file == null && node.files.isNotEmpty()) openOnWall?.let { open -> { open(node) } } else null
-
-    fun explainAction(node: SummaryNode): (() -> Unit)? =
-        if (node.files.isEmpty() || node.isTopicBranch) null else explain?.let { explain -> { explain(node) } }
 
     fun inspectAction(node: SummaryNode): (() -> Unit)? = if (node.files.isEmpty()) null else inspect?.let { inspect -> { inspect(node) } }
 

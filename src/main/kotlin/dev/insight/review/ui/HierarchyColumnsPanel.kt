@@ -14,7 +14,6 @@ import com.intellij.util.ui.UIUtil
 import dev.insight.canvas.onLeftClick
 import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewVocabulary
-import dev.insight.review.explainLink
 import dev.insight.ui.pixelBorder
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
@@ -217,8 +216,6 @@ internal abstract class HierarchyColumnsPanel(
         caption: String? = null,
         openDiff: (() -> Unit)? = null,
         levelLabel: String? = null,
-        explain: (() -> Unit)? = null,
-        explainEnabled: Boolean = true,
         review: JComponent? = null,
         summarize: ActionLink? = null,
         select: (() -> Unit)? = null,
@@ -286,7 +283,6 @@ internal abstract class HierarchyColumnsPanel(
                             }
                             openDiff?.let { open -> add(ActionLink("View diff") { open() }.apply { font = font(JBFont.small()) }) }
                             summarize?.let(::add)
-                            explain?.let { add(explainLink(it, explainEnabled, font(JBFont.small()))) }
                             review?.let(::add)
                             badge?.let { add(badge(it, inner)) }
                         },
@@ -376,8 +372,6 @@ internal abstract class HierarchyColumnsPanel(
         details: List<String>? = null,
         levelLabel: String? = null,
         openWholeFile: (() -> Unit)? = null,
-        explain: (() -> Unit)? = null,
-        explainEnabled: Boolean = true,
         review: JComponent? = null,
         summarize: ActionLink? = null,
     ): JComponent =
@@ -432,7 +426,6 @@ internal abstract class HierarchyColumnsPanel(
                     }
                     openWholeFile?.let { open -> add(ActionLink("Open file") { open() }.apply { font = font(JBFont.small()) }) }
                     summarize?.let(::add)
-                    explain?.let { add(explainLink(it, explainEnabled, font(JBFont.small()))) }
                     review?.let(::add)
                     badge?.let { add(badge(it, cardWidth - scaled(RAIL_ACCENT + 2 * CARD_PAD + TOGGLE + 2 * INNER_GAP + DIFF_BUTTON) - 4)) }
                 }

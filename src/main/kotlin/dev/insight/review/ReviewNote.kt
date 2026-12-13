@@ -11,8 +11,6 @@ data class ReviewNote(
 
 /** One tab of a review canvas: a fixed view, a summary search, or a note, source or diff by its [ReviewNoteKey]. */
 internal sealed interface CanvasTabKey {
-    data object Explanation : CanvasTabKey
-
     data object Topics : CanvasTabKey
 
     data object DeepTopics : CanvasTabKey

@@ -19,7 +19,6 @@ import dev.insight.InsightBundle
 import dev.insight.agent.ChatBackend
 import dev.insight.agent.ChatMessage
 import dev.insight.agent.ChatProfile
-import dev.insight.agent.ChatRole
 import dev.insight.agent.ChatTool
 import dev.insight.agent.ToolCallEvent
 import dev.insight.agent.ToolInputException
@@ -53,7 +52,6 @@ import dev.insight.review.CanvasTabKey
 import dev.insight.review.CapturedReviewContext
 import dev.insight.review.ChartPathSearch
 import dev.insight.review.ChatFocus
-import dev.insight.review.ExplainTarget
 import dev.insight.review.ReviewCodeLocation
 import dev.insight.review.ReviewDiskCache
 import dev.insight.review.ReviewNote
@@ -76,7 +74,6 @@ import dev.insight.review.atoms.codeAtoms
 import dev.insight.review.chatFocus
 import dev.insight.review.current
 import dev.insight.review.estimateSummaryRequests
-import dev.insight.review.explainRequest
 import dev.insight.review.incompleteSummariesReport
 import dev.insight.review.incompleteTopicsReport
 import dev.insight.review.seedTopicSummaries
@@ -297,7 +294,6 @@ internal class CodeReviewWorkspace(
                     openLines = { node, lines ->
                         findSourceFile(project, node.path, node.file?.absolutePath)?.let { openHighlightedLines(project, it, lines.after) }
                     },
-                    explainNode = { node -> explain(node) },
                     chatNode = { node, summaries -> toChat(chatFocus(node, summaries)) },
                     openOnWall = { files, title -> openCodeWall(files.filterIsInstance<CodeFile>(), title) },
                 ),
@@ -429,7 +425,7 @@ internal class CodeReviewWorkspace(
         focus?.let {
             "Ask about ${it.label}. Its summaries and source are in this chat's context; other project files are read when a " +
                 "question needs them."
-        } ?: "Ask about the code in scope. Summaries, Topics and Explain run from the review's views."
+        } ?: "Ask about the code in scope. Summaries and Topics run from the review's views."
 
     override fun chatFocusChanged() = updateControls()
 
@@ -497,9 +493,6 @@ internal class CodeReviewWorkspace(
             else -> error("Code reviews do not run ${pipeline.label}")
         }
     }
-
-    override suspend fun explainReply(target: ExplainTarget): String =
-        createBackend().reply(listOf(ChatMessage(ChatRole.USER, explainRequest(target, diff = false)))) {}
 
     private fun createBackend(): ChatBackend =
         object : ChatBackend {
@@ -1127,7 +1120,6 @@ internal class CodeReviewWorkspace(
                 summaries = summariesCard(snapshot),
                 topics = topicsCard(),
                 fileView = fileViewCard(),
-                explanation = explanations.resultAt(state.revision),
                 atoms = atomsCard(),
                 charts = chartsCard(snapshot),
                 reportViewer = reportViewerCard(),

@@ -36,9 +36,6 @@ import dev.insight.review.AtomScope
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ChatFocus
 import dev.insight.review.ContextSummaryLauncher
-import dev.insight.review.ExplainDialog
-import dev.insight.review.ExplainResults
-import dev.insight.review.ExplainTarget
 import dev.insight.review.ReviewCanvasFile
 import dev.insight.review.ReviewCanvasOwner
 import dev.insight.review.ReviewCodeLocation
@@ -53,14 +50,10 @@ import dev.insight.review.ReviewSummaryTarget
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ScopedSummaryFill
 import dev.insight.review.SummaryKind
-import dev.insight.review.SummaryNode
 import dev.insight.review.chatFocus
 import dev.insight.review.errors.ErrorHandlingAnalyzer
 import dev.insight.review.errors.ErrorHandlingResult
-import dev.insight.review.explainHeading
-import dev.insight.review.explainTarget
 import dev.insight.review.openReviewCanvas
-import dev.insight.review.textOf
 import dev.insight.settings.ChatSettings
 import dev.insight.ui.REVIEW_SUMMARIES_NOTIFICATION_GROUP
 import dev.insight.ui.notifyWorkbench
@@ -87,7 +80,7 @@ import javax.swing.Timer
 
 /**
  * What the Diff Review and Code Review workspaces share: one conversation and canvas over a [state], the summaries and topics
- * cards, Explain and To Chat. A subclass creates the [canvas] and [session], lays out its controls and renders the canvas.
+ * cards and To Chat. A subclass creates the [canvas] and [session], lays out its controls and renders the canvas.
  *
  * On the hub (see [ReviewHubScreen]) the workspace shows its scope above a [tileGrid]: the source tile, which opens the Start page,
  * one tile per view of [viewOptions], and the tile that opens the chat. The tiles' stats follow the workspace through
@@ -189,7 +182,6 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
     abstract val chatInput: JComponent
     private val artifactFiles = mutableMapOf<CanvasTabKey, ReviewCanvasFile>()
     val canvasFile = artifactFile(CanvasTabKey.Summaries)
-    protected val explanations = ExplainResults()
     internal val contextSummaryActions =
         ContextSummaryActions(
             ::canFillSummary,
@@ -603,10 +595,7 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
      */
     protected abstract suspend fun runPipeline(pipeline: ReviewPipeline): String?
 
-    /** Answers the Explain request for [target], off the EDT, with the tools and context of the chat but not its transcript. */
-    protected abstract suspend fun explainReply(target: ExplainTarget): String
-
-    /** The pipeline or Explain run in progress; the review runs one at a time, apart from its chat. */
+    /** The pipeline in progress; the review runs one at a time, apart from its chat. */
     private var work: Job? = null
 
     internal val workBusy: Boolean get() = work?.isActive == true
@@ -666,7 +655,7 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
     /** A background run ended (EDT), before the cards update. */
     protected open fun workFinished() {}
 
-    /** Cancels the pipeline or Explain run in progress. */
+    /** Cancels the pipeline in progress. */
     protected fun stopWork() {
         work?.cancel()
     }
@@ -693,49 +682,6 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
                 }
             }
         }.also { if (it == null) runningPipeline = null }
-    }
-
-    /** Asks what to focus on, then explains a summary entry in the background; the result shows on the Explanation page. */
-    protected fun explain(node: SummaryNode) {
-        if (!canSummarize) return
-        val dialog = ExplainDialog(project, node.location, state.summaries.textOf(node))
-        if (dialog.showAndGet()) startExplain(node, dialog.instructions)
-    }
-
-    /** Explains the summary entry [node] with the user's [instructions] in the background; null when it cannot start now. */
-    internal fun startExplain(
-        node: SummaryNode,
-        instructions: String,
-    ): Job? {
-        if (!canSummarize) return null
-        val explained = explainTarget(node, state.summaries, instructions)
-        val inScope = state.snapshotFiles.mapTo(hashSetOf()) { it.path }
-        val target = explained.copy(files = explained.files.filter(inScope::contains))
-        if (target.files.isEmpty()) return null
-        explanations.start(explainHeading(node.location, target.instructions), state.revision)
-        val job =
-            startWork("Explaining the $subject") {
-                val text =
-                    try {
-                        explainReply(target)
-                    } catch (e: CancellationException) {
-                        withContext(NonCancellable + Dispatchers.EDT) { showExplanation("Stopped.") }
-                        throw e
-                    } catch (e: Exception) {
-                        logger<ReviewWorkspace<*, *>>().warn("Explain failed", e)
-                        "The explanation failed: ${describeChatFailure(e)}"
-                    }
-                withContext(Dispatchers.EDT) { showExplanation(text) }
-            }
-        renderCanvas()
-        showCanvas { canvas.focusExplanation() }
-        return job
-    }
-
-    private fun showExplanation(text: String?) {
-        if (disposed) return
-        explanations.finish(text)
-        renderCanvas()
     }
 
     /** Puts the summaries card on the canvas and shows it; the summaries are generated from the card or a [schedule]. */

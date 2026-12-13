@@ -1,6 +1,5 @@
 package dev.insight.review.ui
 
-import dev.insight.review.ExplainResult
 import dev.insight.review.ReviewNote
 import dev.insight.review.ReviewSourceBlock
 
@@ -14,7 +13,6 @@ internal data class CanvasState(
     val summaries: SummariesCard? = null,
     val topics: TopicsCard? = null,
     val fileView: FileViewCard? = null,
-    val explanation: ExplainResult? = null,
     val grouping: TopicsCard? = null,
     val atoms: AtomsContent? = null,
     val charts: ChartsCard? = null,

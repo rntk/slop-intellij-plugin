@@ -1,5 +1,33 @@
 package dev.insight.review
 
+/** One summary on the way from the root to a focused entry: where it sits and what it says. */
+internal data class SummaryLevel(
+    val label: String,
+    val text: String,
+)
+
+/**
+ * The summaries from the root down to [node], found by identity, so the model sees the purpose of the whole before the part.
+ * Levels without a summary are left out, and so is a level that repeats the one below (a single child's summary reused).
+ */
+internal fun ReviewSummaries.chainTo(node: SummaryNode): List<SummaryLevel> {
+    val entry = tree.byIdentity(node.identity) ?: return emptyList()
+    val levels =
+        generateSequence(entry) { it.parent?.let(tree::get) }
+            .toList()
+            .asReversed()
+            .mapNotNull { level -> text(level.id)?.let { SummaryLevel(levelLabel(level), it) } }
+    return levels.filterIndexed { i, level -> i == levels.lastIndex || level.text != levels[i + 1].text }
+}
+
+private fun levelLabel(node: SummaryNode): String =
+    when {
+        node.kind == SummaryKind.ROOT -> node.label
+        node.isTopicBranch && node.kind == SummaryKind.GROUP -> "${node.path} · ${node.label}"
+        node.isTopicBranch -> node.path
+        else -> node.location
+    }
+
 /**
  * What a focused review chat is about: files, folders or a summary entry chosen with To Chat. Its summaries and evidence
  * are pinned to every turn of a review; snapshot tools reach its whole scope and project tools add current context.
@@ -163,3 +191,5 @@ internal fun chatFocusTitle(focus: ChatFocus): String =
 
 /** Pinned source or diff beyond this many characters is listed for the tools instead. */
 internal const val FOCUS_CHARS = 40_000
+
+internal const val MAX_LISTED_FILES = 40
