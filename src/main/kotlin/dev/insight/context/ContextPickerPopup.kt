@@ -35,7 +35,6 @@ import kotlinx.coroutines.cancel
 import java.awt.BorderLayout
 import java.awt.CardLayout
 import java.awt.Component
-import java.awt.Dimension
 import java.awt.event.ActionEvent
 import java.awt.event.KeyEvent
 import java.awt.event.MouseAdapter
@@ -140,7 +139,19 @@ internal class ContextPicker(
     private val onNavigate: () -> Unit = {},
     private val run: (ContextAction, ContextRequest) -> Unit,
 ) {
-    private val scopeModel = DefaultListModel<CodeContext>().apply { candidates.forEach(::addElement) }
+    private val scopeModel =
+        DefaultListModel<PickerRow>().apply {
+            addAll(
+                scopeRows(candidates) {
+                    when (it) {
+                        ScopeGroup.LOCAL -> InsightBundle.message("context.picker.group.local")
+                        ScopeGroup.CHANGES -> InsightBundle.message("context.picker.group.changes")
+                        ScopeGroup.FILES -> InsightBundle.message("context.picker.group.files")
+                        ScopeGroup.SUMMARIES -> InsightBundle.message("context.picker.group.summaries")
+                    }
+                },
+            )
+        }
     private val actionModel = DefaultListModel<PickerRow>()
 
     /** The actions available for the selected scope, before [filter] narrows them. */
@@ -154,41 +165,20 @@ internal class ContextPicker(
             textEditor.focusTraversalKeysEnabled = false
         }
 
-    val scopes: JBList<CodeContext> =
-        object : JBList<CodeContext>(scopeModel) {
-            override fun processKeyEvent(e: KeyEvent) = typeToFilter(e) { super.processKeyEvent(it) }
-        }.apply {
-            name = "insight-context-scopes"
-            selectionMode = ListSelectionModel.SINGLE_SELECTION
-            focusTraversalKeysEnabled = false
-            cellRenderer =
-                object : ColoredListCellRenderer<CodeContext>() {
-                    override fun customizeCellRenderer(
-                        list: JList<out CodeContext>,
-                        value: CodeContext,
-                        index: Int,
-                        selected: Boolean,
-                        focused: Boolean,
-                    ) {
-                        append(value.label)
-                        val detail =
-                            scopeDetail(
-                                value,
-                                { InsightBundle.message("context.picker.detail.lines", it) },
-                                { InsightBundle.message("context.picker.detail.files", it) },
-                            )
-                        if (detail.isNotEmpty()) append("  $detail", SimpleTextAttributes.GRAYED_ATTRIBUTES)
-                    }
-                }
-        }
+    val scopes = pickerList(scopeModel, "insight-context-scopes", InsightBundle.message("context.picker.scopes"))
+    val actions = pickerList(actionModel, "insight-context-actions", InsightBundle.message("context.picker.actions"))
 
-    val actions: JBList<PickerRow> =
-        object : JBList<PickerRow>(actionModel) {
+    private fun pickerList(
+        rows: DefaultListModel<PickerRow>,
+        componentName: String,
+        accessibleLabel: String,
+    ): JBList<PickerRow> =
+        object : JBList<PickerRow>(rows) {
             override fun processKeyEvent(e: KeyEvent) = typeToFilter(e) { super.processKeyEvent(it) }
         }.apply {
-            name = "insight-context-actions"
+            name = componentName
+            accessibleContext.accessibleName = accessibleLabel
             focusTraversalKeysEnabled = false
-            // Group headers and the empty note are labels; only actions can be selected.
             selectionModel =
                 object : DefaultListSelectionModel() {
                     init {
@@ -199,9 +189,7 @@ internal class ContextPicker(
                         index0: Int,
                         index1: Int,
                     ) {
-                        if (index1 in 0 until actionModel.size() &&
-                            actionModel.getElementAt(index1) is PickerRow.Item
-                        ) {
+                        if (index1 in 0 until rows.size() && rows[index1].selectable) {
                             super.setSelectionInterval(index0, index1)
                         }
                     }
@@ -224,12 +212,24 @@ internal class ContextPicker(
                                         UIUtil.getContextHelpForeground(),
                                     ),
                                 )
-                                ipad = JBUI.insets(if (index == 0) 0 else 4, 4, 0, 0)
+                                ipad = JBUI.insets(if (index == 0) 3 else 7, 6, 2, 0)
+                            }
+                            is PickerRow.Scope -> {
+                                val context = candidates[value.candidateIndex]
+                                append(context.label)
+                                val detail =
+                                    scopeDetail(
+                                        context,
+                                        { InsightBundle.message("context.picker.detail.lines", it) },
+                                        { InsightBundle.message("context.picker.detail.files", it) },
+                                    )
+                                if (detail.isNotEmpty()) append("  $detail", SimpleTextAttributes.GRAYED_ATTRIBUTES)
+                                ipad = JBUI.insets(2, 14, 2, 6)
                             }
                             is PickerRow.Item -> {
                                 icon = value.action.icon
                                 append(value.action.title)
-                                ipad = JBUI.insetsLeft(12)
+                                ipad = JBUI.insets(2, 14, 2, 6)
                             }
                             PickerRow.Empty -> {
                                 append(InsightBundle.message("context.picker.no.actions"), SimpleTextAttributes.GRAYED_ATTRIBUTES)
@@ -293,7 +293,7 @@ internal class ContextPicker(
     private val previewCards = CardLayout()
     private val previewPane =
         JPanel(previewCards).apply {
-            preferredSize = Dimension(JBUI.scale(480), JBUI.scale(210))
+            preferredSize = JBUI.size(540, 270)
             border = BorderFactory.createLineBorder(JBColor.border())
             add(preview.component, PREVIEW_CODE)
             add(summaryScrollPane, PREVIEW_SUMMARY)
@@ -302,22 +302,22 @@ internal class ContextPicker(
         private set
 
     val component: JPanel =
-        JPanel(BorderLayout(0, JBUI.scale(6))).apply {
+        JPanel(BorderLayout(0, JBUI.scale(8))).apply {
             name = "insight-context-picker"
-            border = JBUI.Borders.empty(6)
+            border = JBUI.Borders.empty(8)
             val scopePane =
                 JBScrollPane(scopes).apply {
-                    preferredSize = Dimension(JBUI.scale(230), JBUI.scale(210))
+                    preferredSize = JBUI.size(284, 270)
                     border = BorderFactory.createLineBorder(JBColor.border())
                 }
             val top =
-                JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
+                JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
                     add(scopePane, BorderLayout.WEST)
                     add(previewPane, BorderLayout.CENTER)
                 }
             val actionPane =
                 JBScrollPane(actions).apply {
-                    preferredSize = Dimension(JBUI.scale(716), JBUI.scale(120))
+                    preferredSize = JBUI.size(0, 156)
                     border = BorderFactory.createLineBorder(JBColor.border())
                 }
             val bottom =
@@ -330,7 +330,7 @@ internal class ContextPicker(
             toolTipText = InsightBundle.message("context.picker.hint")
         }
 
-    val selectedContext: CodeContext? get() = scopes.selectedValue
+    val selectedContext: CodeContext? get() = (scopes.selectedValue as? PickerRow.Scope)?.let { candidates[it.candidateIndex] }
     val selectedAction: ContextAction? get() = (actions.selectedValue as? PickerRow.Item)?.action
 
     /** The actions listed for the selected scope, in menu order. */
@@ -364,7 +364,7 @@ internal class ContextPicker(
             },
         )
         if (candidates.isNotEmpty()) {
-            scopes.selectedIndex = defaultIndex.coerceIn(0, candidates.lastIndex)
+            selectScope(defaultIndex.coerceIn(0, candidates.lastIndex))
         } else {
             showSelectedScope()
         }
@@ -372,7 +372,8 @@ internal class ContextPicker(
 
     /** Selects the scope at [index] and lists its actions. */
     fun selectScope(index: Int) {
-        scopes.selectedIndex = index
+        val row = scopeModel.indexOf(PickerRow.Scope(index))
+        if (row >= 0) scopes.selectRow(row)
     }
 
     /** Performs the selected action for the selected scope through the popup's [run]; false when there is none. */
@@ -421,8 +422,7 @@ internal class ContextPicker(
             }
         val target = (if (keepSelection) indexOf(previous) else null) ?: indexOf(matches.best?.id)
         if (target != null) {
-            actions.selectedIndex = target
-            actions.ensureIndexIsVisible(target)
+            actions.selectRow(target)
         } else {
             selectFirstAction()
         }
@@ -436,8 +436,7 @@ internal class ContextPicker(
 
     private fun selectFirstAction() {
         val first = (0 until actionModel.size()).firstOrNull { actionModel.getElementAt(it) is PickerRow.Item } ?: return
-        actions.selectedIndex = first
-        actions.ensureIndexIsVisible(0)
+        actions.selectRow(first)
     }
 
     private fun summaryNavigator(context: CodeContext): ContextualLinkedTextNavigator =
@@ -507,16 +506,26 @@ internal class ContextPicker(
         preview.component.repaint()
     }
 
-    private fun moveAction(delta: Int) {
-        var index = actions.selectedIndex
-        do index += delta while (index in 0 until actionModel.size() && actionModel.getElementAt(index) !is PickerRow.Item)
-        if (index !in 0 until actionModel.size()) return
-        actions.selectedIndex = index
-        // The header above the first action scrolls into view with it.
-        actions.ensureIndexIsVisible(if ((0 until index).none { actionModel.getElementAt(it) is PickerRow.Item }) 0 else index)
+    private fun JBList<PickerRow>.selectRow(index: Int) {
+        selectedIndex = index
+        if (index > 0 && model.getElementAt(index - 1) is PickerRow.Header) ensureIndexIsVisible(index - 1)
+        ensureIndexIsVisible(index)
+    }
+
+    private fun JBList<PickerRow>.moveSelection(delta: Int) {
+        var index = selectedIndex
+        do index += delta while (index in 0 until model.size && !model.getElementAt(index).selectable)
+        if (index in 0 until model.size) selectRow(index)
     }
 
     private fun installKeys() {
+        for (list in listOf(scopes, actions)) {
+            list.bindKey("UP") { list.moveSelection(-1) }
+            list.bindKey("DOWN") { list.moveSelection(1) }
+            list.bindKey("HOME") {
+                (0 until list.model.size).firstOrNull { list.model.getElementAt(it).selectable }?.let { list.selectRow(it) }
+            }
+        }
         scopes.bindKey("TAB") { focusActions() }
         scopes.bindKey("RIGHT") { focusActions() }
         scopes.bindKey("ENTER") { runSelected() }
@@ -524,11 +533,9 @@ internal class ContextPicker(
         actions.bindKey("shift TAB") { focusScopes() }
         actions.bindKey("TAB") { focusScopes() }
         actions.bindKey("ENTER") { runSelected() }
-        actions.bindKey("UP") { moveAction(-1) }
-        actions.bindKey("DOWN") { moveAction(1) }
         filter.textEditor.apply {
-            bindKey("UP") { moveAction(-1) }
-            bindKey("DOWN") { moveAction(1) }
+            bindKey("UP") { this@ContextPicker.actions.moveSelection(-1) }
+            bindKey("DOWN") { this@ContextPicker.actions.moveSelection(1) }
             bindKey("ENTER") { runSelected() }
             bindKey("TAB") { focusScopes() }
             bindKey("shift TAB") { focusScopes() }

@@ -28,6 +28,31 @@ class ContextPickerModelTest {
     ) = CodeContext(kind, "label", path, null, lines, SourceSide.CURRENT, text, patch, files = files)
 
     @Test
+    fun scopeGroupsSeparatePatchesFromFileSetsAndKeepSummaryOrder() {
+        val files = context(ContextScopeKind.CHANGE, null, "")
+        val summary = context(ContextScopeKind.SUMMARY, null, "")
+        assertEquals(
+            listOf(
+                PickerRow.Header("CHANGES"),
+                PickerRow.Scope(2),
+                PickerRow.Header("FILES"),
+                PickerRow.Scope(0),
+                PickerRow.Header("SUMMARIES"),
+                PickerRow.Scope(1),
+                PickerRow.Scope(3),
+            ),
+            scopeRows(listOf(files, summary, files.copy(isPatch = true), summary)) { it.name },
+        )
+        assertEquals(listOf(PickerRow.Scope(0)), scopeRows(listOf(files)) { it.name })
+    }
+
+    @Test
+    fun detailDoesNotRepeatTheLabel() {
+        val line = context(ContextScopeKind.LINE, 42..42, "").copy(label = "Line 42")
+        assertEquals("", scopeDetail(line, Int::toString, Int::toString))
+    }
+
+    @Test
     fun noActionsLeavesTheMutedNote() {
         assertEquals(listOf(PickerRow.Empty), actionRows(emptyList()))
     }

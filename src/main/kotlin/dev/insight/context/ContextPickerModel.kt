@@ -2,13 +2,14 @@ package dev.insight.context
 
 import com.intellij.psi.codeStyle.NameUtil
 
-/**
- * One row of the picker's action list: a group header, an action under it, the note shown when nothing applies, or the note
- * shown when the filter hides every action.
- */
+/** Shared section headings and content rows for the two picker lists. */
 internal sealed interface PickerRow {
     data class Header(
         val group: String,
+    ) : PickerRow
+
+    data class Scope(
+        val candidateIndex: Int,
     ) : PickerRow
 
     data class Item(
@@ -18,6 +19,34 @@ internal sealed interface PickerRow {
     data object Empty : PickerRow
 
     data object NoMatch : PickerRow
+}
+
+internal val PickerRow.selectable: Boolean get() = this is PickerRow.Item || this is PickerRow.Scope
+
+internal enum class ScopeGroup { LOCAL, CHANGES, FILES, SUMMARIES }
+
+private fun CodeContext.group(): ScopeGroup =
+    when (kind) {
+        ContextScopeKind.SELECTION, ContextScopeKind.LINE, ContextScopeKind.SYMBOL -> ScopeGroup.LOCAL
+        ContextScopeKind.HUNK, ContextScopeKind.FILE_DIFF -> ScopeGroup.CHANGES
+        ContextScopeKind.CHANGE -> if (isPatch) ScopeGroup.CHANGES else ScopeGroup.FILES
+        ContextScopeKind.FILE, ContextScopeKind.DIRECTORY -> ScopeGroup.FILES
+        ContextScopeKind.SUMMARY -> ScopeGroup.SUMMARIES
+    }
+
+/** Keep host indices for defaults and requests. Only the displayed rows are grouped. */
+internal fun scopeRows(
+    candidates: List<CodeContext>,
+    title: (ScopeGroup) -> String,
+): List<PickerRow> {
+    val groups = candidates.indices.groupBy { candidates[it].group() }
+    return buildList {
+        for (group in ScopeGroup.entries) {
+            val indices = groups[group] ?: continue
+            if (groups.size > 1) add(PickerRow.Header(title(group)))
+            indices.forEach { add(PickerRow.Scope(it)) }
+        }
+    }
 }
 
 /** The action list rows of [arranged] sections: each group's header, then its actions; a single [PickerRow.Empty] for none. */
@@ -86,21 +115,23 @@ internal fun scopeDetail(
     fileCount: (Int) -> String,
 ): String {
     val range = context.lines
-    return when {
-        range != null && range.first == range.last -> "${range.first}"
-        range != null -> "${range.first}-${range.last}"
-        context.kind == ContextScopeKind.CHANGE -> fileCount(context.files.size)
-        context.kind == ContextScopeKind.DIRECTORY -> if (context.files.isEmpty()) "" else fileCount(context.files.size)
-        context.kind == ContextScopeKind.SUMMARY ->
-            if (context.path == null &&
-                context.files.size > 1
-            ) {
-                fileCount(context.files.size)
-            } else {
-                ""
-            }
-        else -> lineCount(textLineCount(context.text))
-    }
+    val detail =
+        when {
+            range != null && range.first == range.last -> "${range.first}"
+            range != null -> "${range.first}-${range.last}"
+            context.kind == ContextScopeKind.CHANGE -> fileCount(context.files.size)
+            context.kind == ContextScopeKind.DIRECTORY -> if (context.files.isEmpty()) "" else fileCount(context.files.size)
+            context.kind == ContextScopeKind.SUMMARY ->
+                if (context.path == null &&
+                    context.files.size > 1
+                ) {
+                    fileCount(context.files.size)
+                } else {
+                    ""
+                }
+            else -> lineCount(textLineCount(context.text))
+        }
+    return if (context.label == detail || context.label.endsWith(" $detail") || context.label.endsWith("($detail)")) "" else detail
 }
 
 /** A file name for [context]'s preview, which picks its syntax highlighting: a diff for patches, else the file's own name. */

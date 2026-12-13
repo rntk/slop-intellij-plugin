@@ -87,10 +87,35 @@ class ContextPickerPopupTest : BasePlatformTestCase() {
             names.toString(),
             names.containsAll(listOf("insight-context-scopes", "insight-context-actions", "insight-context-preview")),
         )
-        assertEquals(candidates, (0 until picker.scopes.model.size).map { picker.scopes.model.getElementAt(it) })
+        val rows = (0 until picker.scopes.model.size).map { picker.scopes.model.getElementAt(it) }
+        assertEquals(listOf("At cursor", "Files and folders"), rows.filterIsInstance<PickerRow.Header>().map { it.group })
+        assertEquals(candidates.indices.toList(), rows.filterIsInstance<PickerRow.Scope>().map { it.candidateIndex })
         assertEquals(ContextScopeKind.SYMBOL, picker.selectedContext!!.kind)
         assertEquals(candidates[1].text, picker.preview.document.text)
         assertTrue(picker.preview.isViewer)
+    }
+
+    fun testScopeHeadersAreSkippedAndOriginalIndicesStillIdentifyCandidates() {
+        val summary = candidates.last().copy(kind = ContextScopeKind.SUMMARY, text = "Summary")
+        val mixed = listOf(candidates.first(), summary, candidates.last())
+        val picker =
+            buildContextPicker(project, mixed, 1, ContextOrigin.EDITOR, ContextData(), null, testRootDisposable) { a, r ->
+                ran += a to r
+            }
+        assertSame(summary, picker.selectedContext)
+        assertTrue(picker.isShowingSummaryPreview)
+        picker.scopes.selectedIndex = 0
+        assertSame(summary, picker.selectedContext)
+        press(picker.scopes, "UP")
+        assertSame(mixed.last(), picker.selectedContext)
+        assertFalse(picker.isShowingSummaryPreview)
+        press(picker.scopes, "DOWN")
+        assertSame(summary, picker.selectedContext)
+        press(picker.scopes, "ENTER")
+        assertSame(summary, ran.single().second.context)
+        assertEquals(mixed, ran.single().second.candidates)
+        press(picker.scopes, "HOME")
+        assertSame(mixed.first(), picker.selectedContext)
     }
 
     fun testScopeChangeRefiltersActionsAndPreview() {
