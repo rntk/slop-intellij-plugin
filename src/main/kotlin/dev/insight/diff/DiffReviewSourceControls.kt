@@ -3,6 +3,7 @@ package dev.insight.diff
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import java.awt.BorderLayout
 import java.awt.Dimension
 import java.awt.FlowLayout
 import java.awt.GridBagConstraints
@@ -69,7 +70,7 @@ internal class DiffReviewSourceControls(
                     gridx = 0
                     gridy = index
                     anchor = GridBagConstraints.WEST
-                    insets = JBUI.insets(0, 0, 6, 8)
+                    insets = JBUI.insets(0, 0, 4, 8)
                 },
             )
             field.preferredSize = Dimension(field.preferredSize.width, fieldHeight)
@@ -81,36 +82,32 @@ internal class DiffReviewSourceControls(
                     gridy = index
                     weightx = 1.0
                     fill = GridBagConstraints.HORIZONTAL
-                    insets = JBUI.insetsBottom(6)
+                    insets = JBUI.insetsBottom(4)
                 },
             )
         }
         help.minimumSize = Dimension(0, help.getFontMetrics(help.font).height)
-        // The help and the buttons line up with the fields; the buttons keep their natural width.
+        // The buttons line up with the fields at their natural width, with the help beside them so the step takes one row less.
         add(
-            help,
+            JPanel(BorderLayout(JBUI.scale(12), 0)).apply {
+                add(
+                    JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
+                        add(applyButton)
+                        add(Box.createHorizontalStrut(JBUI.scale(8)))
+                        add(
+                            JButton("Refresh").apply {
+                                toolTipText = "Find repositories and branches again and reload the diff"
+                                addActionListener { onRefresh() }
+                            },
+                        )
+                    },
+                    BorderLayout.WEST,
+                )
+                add(help, BorderLayout.CENTER)
+            },
             GridBagConstraints().apply {
                 gridx = 1
                 gridy = 4
-                weightx = 1.0
-                fill = GridBagConstraints.HORIZONTAL
-                insets = JBUI.insets(0, 0, 10, 0)
-            },
-        )
-        add(
-            JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
-                add(applyButton)
-                add(Box.createHorizontalStrut(JBUI.scale(8)))
-                add(
-                    JButton("Refresh").apply {
-                        toolTipText = "Find repositories and branches again and reload the diff"
-                        addActionListener { onRefresh() }
-                    },
-                )
-            },
-            GridBagConstraints().apply {
-                gridx = 1
-                gridy = 5
                 weightx = 1.0
                 fill = GridBagConstraints.HORIZONTAL
             },

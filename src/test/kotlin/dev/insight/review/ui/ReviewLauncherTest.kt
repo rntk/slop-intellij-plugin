@@ -20,7 +20,7 @@ class ReviewLauncherTest : BasePlatformTestCase() {
             val splitter = descendants(launcher.page).filterIsInstance<com.intellij.ui.JBSplitter>().single()
             assertSame(diff.page, splitter.firstComponent)
             assertSame(code.page, splitter.secondComponent)
-            assertEquals(listOf("Report viewer", "Canvas sessions", "API logs"), launcher.toolsGrid.tiles.map { it.title })
+            assertEquals(listOf("Report viewer", "Canvas sessions", "API logs"), launcher.toolTiles.map { it.title })
 
             code.open()
             assertTrue(manager.isFileOpen(launcher.file))

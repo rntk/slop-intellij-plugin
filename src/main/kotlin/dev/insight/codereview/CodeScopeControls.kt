@@ -69,7 +69,7 @@ internal class CodeScopeControls(
                 },
             )
         }
-        // Labels in one column so both fields start at the same x; the buttons line up with the fields at their natural width.
+        // Labels in one column so both fields start at the same x.
         val rows = listOf(JLabel("Folder or file") to field, JLabel("Exclude") to excludeField)
         add(
             JPanel(GridBagLayout()).apply {
@@ -81,7 +81,7 @@ internal class CodeScopeControls(
                             gridx = 0
                             gridy = index
                             anchor = GridBagConstraints.WEST
-                            insets = JBUI.insets(0, 0, 6, 8)
+                            insets = JBUI.insets(0, 0, 4, 8)
                         },
                     )
                     add(
@@ -89,12 +89,15 @@ internal class CodeScopeControls(
                         GridBagConstraints().apply {
                             gridx = 1
                             gridy = index
+                            // The exclusions run under the buttons too.
+                            gridwidth = if (index == 0) 1 else 2
                             weightx = 1.0
                             fill = GridBagConstraints.HORIZONTAL
-                            insets = JBUI.insetsBottom(6)
+                            insets = JBUI.insetsBottom(4)
                         },
                     )
                 }
+                // The buttons follow the folder field, so the step takes no row of its own for them.
                 add(
                     JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
                         add(applyButton)
@@ -102,11 +105,9 @@ internal class CodeScopeControls(
                         add(rootButton)
                     },
                     GridBagConstraints().apply {
-                        gridx = 1
-                        gridy = rows.size
-                        weightx = 1.0
-                        fill = GridBagConstraints.HORIZONTAL
-                        insets = JBUI.insetsTop(4)
+                        gridx = 2
+                        gridy = 0
+                        insets = JBUI.insets(0, 8, 4, 0)
                     },
                 )
             },

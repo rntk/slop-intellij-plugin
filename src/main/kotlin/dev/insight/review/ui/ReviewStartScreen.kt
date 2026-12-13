@@ -6,8 +6,10 @@ import com.intellij.ide.ui.laf.darcula.ui.DarculaButtonUI
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.project.Project
+import com.intellij.ui.ContextHelpLabel
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBCheckBox
+import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.components.panels.HorizontalLayout
 import com.intellij.ui.components.panels.VerticalLayout
@@ -23,6 +25,7 @@ import java.awt.Color
 import java.awt.Dimension
 import java.awt.Graphics
 import java.awt.Graphics2D
+import java.awt.Rectangle
 import java.awt.RenderingHints
 import java.awt.geom.RoundRectangle2D
 import javax.swing.JButton
@@ -30,6 +33,8 @@ import javax.swing.JCheckBox
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
+import javax.swing.JViewport
+import javax.swing.Scrollable
 import javax.swing.SwingConstants
 import kotlin.math.max
 import kotlin.math.min
@@ -206,44 +211,38 @@ internal class ReviewStartScreen(
                     BorderLayout.SOUTH,
                 )
             }
-        return StartSection(
-            3,
-            if (options == null) "Start the review" else "Generate and start",
-            hint = null,
-            content = content,
-        ).apply {
-            border = JBUI.Borders.empty(6, 14, 6, 14)
-        }
+        return StartSection(3, if (options == null) "Start the review" else "Generate and start", hint = null, content = content)
     }
 
     /** The page shown in the editor; internal for tests. */
     internal val page: JComponent =
-        JPanel(BorderLayout()).apply {
-            border = JBUI.Borders.empty(4, 8)
-            val header =
-                JPanel(VerticalLayout(JBUI.scale(SECTION_GAP))).apply {
-                    isOpaque = false
-                    add(
-                        JPanel(VerticalLayout(JBUI.scale(4))).apply {
-                            isOpaque = false
-                            border = JBUI.Borders.emptyBottom(2)
-                            add(JLabel(wording.heading).apply { font = JBFont.label().asBold().biggerOn(2f) })
-                            add(wrappedText(wording.hint, small = false))
-                        },
-                    )
-                    add(StartSection(1, wording.source, wrappedText(wording.sourceHint, small = true), controls))
-                }
-            // The files take the remaining height, and the start step stays in view at the bottom.
-            add(
-                JPanel(BorderLayout(0, JBUI.scale(SECTION_GAP))).apply {
-                    isOpaque = false
-                    add(header, BorderLayout.NORTH)
-                    add(StartSection(2, wording.files, wrappedText(wording.filesHint, small = true), files), BorderLayout.CENTER)
-                    add(startSection(), BorderLayout.SOUTH)
-                },
-                BorderLayout.CENTER,
-            )
-        }
+        ColumnScrollPane(
+            JPanel(BorderLayout()).apply {
+                border = JBUI.Borders.empty(0, 2)
+                // The hints sit behind help icons, so the steps around the files take as few lines as possible.
+                val header =
+                    JPanel(VerticalLayout(JBUI.scale(SECTION_GAP))).apply {
+                        isOpaque = false
+                        add(titleRow(JLabel(wording.heading).apply { font = JBFont.label().asBold().biggerOn(1f) }, hint = wording.hint))
+                        add(StartSection(1, wording.source, wording.sourceHint, controls))
+                    }
+                // The files take all the remaining height, and never less than a readable list; the start step stays below.
+                val filesSection =
+                    object : StartSection(2, wording.files, wording.filesHint, files) {
+                        override fun getPreferredSize(): Dimension =
+                            super.getPreferredSize().let { Dimension(it.width, max(it.height, JBUI.scale(MIN_FILES_HEIGHT))) }
+                    }
+                add(
+                    JPanel(BorderLayout(0, JBUI.scale(SECTION_GAP))).apply {
+                        isOpaque = false
+                        add(header, BorderLayout.NORTH)
+                        add(filesSection, BorderLayout.CENTER)
+                        add(startSection(), BorderLayout.SOUTH)
+                    },
+                    BorderLayout.CENTER,
+                )
+            },
+        )
 
     init {
         launcher.attach(side, this, openReportViewer)
@@ -264,9 +263,15 @@ internal class ReviewStartScreen(
 
     private companion object {
         const val MIN_BUTTON_WIDTH = 200
-        const val SECTION_GAP = 12
+        const val SECTION_GAP = 4
         const val MAX_PIPELINE_COLUMNS = 3
         const val COLUMN_GAP = 12
+
+        /**
+         * The least height of the files step: its title and a few rows of each list. Only a window too short for that scrolls the
+         * column; otherwise the lists take all the height the other steps leave and scroll on their own.
+         */
+        const val MIN_FILES_HEIGHT = 180
 
         /** About a checkbox's box and gap, so an indented label starts under its parent's label. */
         const val CHILD_INDENT = 22
@@ -288,40 +293,31 @@ private fun wrappedText(
     foreground = UIUtil.getContextHelpForeground()
 }
 
+/** One line of [title] components, followed by the [hint] behind a help icon. */
+private fun titleRow(
+    vararg title: JComponent,
+    hint: String?,
+): JComponent =
+    JPanel(HorizontalLayout(JBUI.scale(6), SwingConstants.CENTER)).apply {
+        isOpaque = false
+        title.forEach(::add)
+        hint?.takeIf { it.isNotBlank() }?.let { add(ContextHelpLabel.create(it)) }
+    }
+
 /**
- * A numbered step of the Start page: a rounded card in the hub tiles' colors, with the step's badge, title and hint above
- * its [content]. The plain panels inside are made transparent so the card shows through.
+ * A numbered step of the Start page: a rounded card in the hub tiles' colors, with one line of the step's badge, title and
+ * hint behind a help icon above its [content]. The plain panels inside are made transparent so the card shows through.
  */
-private class StartSection(
+private open class StartSection(
     step: Int,
     title: String,
-    hint: JComponent?,
+    hint: String?,
     content: JComponent,
-) : JPanel(BorderLayout(0, JBUI.scale(8))) {
+) : JPanel(BorderLayout(0, JBUI.scale(4))) {
     init {
         isOpaque = false
-        border = JBUI.Borders.empty(10, 14, 12, 14)
-        add(
-            JPanel(BorderLayout(JBUI.scale(10), 0)).apply {
-                isOpaque = false
-                add(
-                    JPanel(BorderLayout()).apply {
-                        isOpaque = false
-                        add(StepBadge(step), BorderLayout.NORTH)
-                    },
-                    BorderLayout.WEST,
-                )
-                add(
-                    JPanel(VerticalLayout(JBUI.scale(2))).apply {
-                        isOpaque = false
-                        add(JLabel(title).apply { font = JBFont.label().asBold().biggerOn(1f) })
-                        hint?.let(::add)
-                    },
-                    BorderLayout.CENTER,
-                )
-            },
-            BorderLayout.NORTH,
-        )
+        border = JBUI.Borders.empty(4, 8, 6, 8)
+        add(titleRow(StepBadge(step), JLabel(title).apply { font = JBFont.label().asBold() }, hint = hint), BorderLayout.NORTH)
         add(content.also(::clearPanelBackgrounds), BorderLayout.CENTER)
     }
 
@@ -352,6 +348,47 @@ private class StartSection(
     }
 }
 
+/**
+ * A column's content in a scroll pane that follows the viewport's height while it is taller than the content, so the files fill
+ * the column, and scrolls once the window is shorter than the content needs. It never scrolls sideways.
+ */
+private class ColumnScrollPane(
+    content: JPanel,
+) : JBScrollPane(
+        object : JPanel(BorderLayout()), Scrollable {
+            init {
+                isOpaque = false
+                add(content, BorderLayout.CENTER)
+            }
+
+            override fun getPreferredScrollableViewportSize(): Dimension = preferredSize
+
+            override fun getScrollableUnitIncrement(
+                visibleRect: Rectangle,
+                orientation: Int,
+                direction: Int,
+            ) = JBUI.scale(16)
+
+            override fun getScrollableBlockIncrement(
+                visibleRect: Rectangle,
+                orientation: Int,
+                direction: Int,
+            ) = if (orientation == SwingConstants.VERTICAL) visibleRect.height else visibleRect.width
+
+            override fun getScrollableTracksViewportWidth() = true
+
+            override fun getScrollableTracksViewportHeight() = (parent as? JViewport)?.let { it.height >= preferredSize.height } ?: false
+        },
+        VERTICAL_SCROLLBAR_AS_NEEDED,
+        HORIZONTAL_SCROLLBAR_NEVER,
+    ) {
+    init {
+        border = JBUI.Borders.empty()
+        viewport.isOpaque = false
+        isOpaque = false
+    }
+}
+
 /** A step number in a small filled circle, in the color of the page's primary button. */
 private class StepBadge(
     private val step: Int,
@@ -360,7 +397,7 @@ private class StepBadge(
         font = JBFont.small().asBold()
     }
 
-    override fun getPreferredSize(): Dimension = getFontMetrics(font).height.let { Dimension(it + JBUI.scale(6), it + JBUI.scale(6)) }
+    override fun getPreferredSize(): Dimension = getFontMetrics(font).height.let { Dimension(it + JBUI.scale(4), it + JBUI.scale(4)) }
 
     override fun getMinimumSize(): Dimension = preferredSize
 

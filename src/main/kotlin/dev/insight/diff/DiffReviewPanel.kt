@@ -172,9 +172,9 @@ internal class DiffReviewPanel(
             refresh()
         }
     private val untrackedBlock =
-        JPanel(BorderLayout(0, JBUI.scale(4))).apply {
-            minimumSize = JBUI.size(200, 120)
-            border = JBUI.Borders.emptyLeft(8)
+        JPanel(BorderLayout(0, JBUI.scale(2))).apply {
+            minimumSize = JBUI.size(200, 160)
+            border = JBUI.Borders.emptyLeft(4)
             add(
                 JLabel("Untracked · include in review").apply {
                     font = JBFont.label().asBold()
@@ -203,11 +203,11 @@ internal class DiffReviewPanel(
      * page below the diff.
      */
     private val filesPanel =
-        JPanel(BorderLayout(0, JBUI.scale(8))).apply {
-            minimumSize = JBUI.size(280, 120)
+        JPanel(BorderLayout(0, JBUI.scale(2))).apply {
+            minimumSize = JBUI.size(280, 160)
             val files =
-                JPanel(BorderLayout(0, JBUI.scale(4))).apply {
-                    minimumSize = JBUI.size(280, 120)
+                JPanel(BorderLayout(0, JBUI.scale(2))).apply {
+                    minimumSize = JBUI.size(280, 160)
                     add(JLabel("Tracked changes").apply { font = JBFont.label().asBold() }, BorderLayout.NORTH)
                     add(JBScrollPane(tree), BorderLayout.CENTER)
                 }

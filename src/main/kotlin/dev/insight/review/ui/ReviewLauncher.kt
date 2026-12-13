@@ -47,24 +47,27 @@ internal class ReviewLauncher(
     private val splitter =
         JBSplitter(false, "insight.review.launcher.split", 0.5f).apply {
             setHonorComponentsMinimumSize(false)
-            dividerWidth = JBUI.scale(16)
+            dividerWidth = JBUI.scale(8)
         }
 
     private val tools =
-        ReviewToolsSection(project, this) {
-            (reportViewers[Side.CODE] ?: reportViewers[Side.DIFF])?.invoke()
-        }
+        ReviewToolsSection(
+            project,
+            this,
+            openReportViewer = { (reportViewers[Side.CODE] ?: reportViewers[Side.DIFF])?.invoke() },
+            compact = true,
+        )
 
     /** The page shown in the editor; internal for tests. */
     internal val page: JComponent =
-        JPanel(BorderLayout(0, JBUI.scale(8))).apply {
-            border = JBUI.Borders.empty(16, 20)
+        JPanel(BorderLayout(0, JBUI.scale(4))).apply {
+            border = JBUI.Borders.empty(4, 6)
             add(splitter, BorderLayout.CENTER)
             add(tools.component, BorderLayout.SOUTH)
         }
 
-    /** The Tools tiles of this page; internal for tests. */
-    internal val toolsGrid get() = tools.grid
+    /** The tools of this page; internal for tests. */
+    internal val toolTiles get() = tools.tiles
 
     val file =
         ReviewCanvasFile(

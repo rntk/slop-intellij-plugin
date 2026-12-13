@@ -293,7 +293,7 @@ internal class CodeReviewPanel(
     private val skippedList = JBList(skippedModel).apply { emptyText.text = "No skipped files" }
     private val skippedScroll =
         JBScrollPane(skippedList).apply {
-            preferredSize = JBUI.size(200, 120)
+            preferredSize = JBUI.size(200, 90)
             isVisible = false
         }
     private val skippedToggle =
@@ -330,11 +330,11 @@ internal class CodeReviewPanel(
 
     /** The files in scope and the skipped files, above the status line and the selection's actions, below the scope on the Start page. */
     private val filesPanel =
-        JPanel(BorderLayout(0, JBUI.scale(8))).apply {
-            minimumSize = JBUI.size(280, 120)
+        JPanel(BorderLayout(0, JBUI.scale(2))).apply {
+            minimumSize = JBUI.size(280, 160)
             add(JBScrollPane(tree), BorderLayout.CENTER)
             add(
-                JPanel(BorderLayout(0, JBUI.scale(8))).apply {
+                JPanel(BorderLayout(0, JBUI.scale(2))).apply {
                     add(skippedBlock, BorderLayout.CENTER)
                     add(
                         JPanel(BorderLayout(JBUI.scale(12), 0)).apply {
