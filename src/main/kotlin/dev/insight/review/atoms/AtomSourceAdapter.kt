@@ -42,6 +42,33 @@ internal fun outlineAtomDeclarations(outline: SourceOutline): List<AtomDeclarati
     return result
 }
 
+/** First lines of container declarations in [outline] that decomposed into child members. */
+internal fun outlineContainerHeaderLines(outline: SourceOutline): Set<Int> {
+    val result = HashSet<Int>()
+
+    fun visit(decl: OutlineDeclaration) {
+        if (decl.kind in OUTLINE_CONTAINER_KINDS && decl.children.isNotEmpty()) {
+            result += decl.lines.first
+            for (child in decl.children) visit(child)
+        }
+    }
+    for (decl in outline.declarations) visit(decl)
+    return result
+}
+
+/** Builds an [AtomSourceFile] from [outline], carrying leaf declarations and decomposed container header lines. */
+internal fun outlineAtomSourceFile(
+    path: String,
+    text: String,
+    outline: SourceOutline?,
+): AtomSourceFile =
+    AtomSourceFile(
+        path = path,
+        text = text,
+        declarations = outline?.let(::outlineAtomDeclarations),
+        containerHeaderLines = outline?.let(::outlineContainerHeaderLines).orEmpty(),
+    )
+
 /**
  * Reads [files]' leaf declarations from PSI with [codeStructure], parsing each file in its own short read action on
  * [kotlinx.coroutines.Dispatchers.Default]; call it from any coroutine, not under a read action. Containers decompose
@@ -67,7 +94,7 @@ suspend fun atomSourceFiles(
                         null
                     }
                 }
-            AtomSourceFile(file.path, file.text, outline?.let(::outlineAtomDeclarations))
+            outlineAtomSourceFile(file.path, file.text, outline)
         }
     }
 

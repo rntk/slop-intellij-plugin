@@ -3,13 +3,15 @@ package dev.insight.review.atoms
 import dev.insight.diff.ReviewFile
 import dev.insight.diff.walk.WalkHunk
 import dev.insight.diff.walk.walkHunks
+import dev.insight.review.findSourceGaps
+import dev.insight.review.isTrivialSourceLine
 
 /** Limits of atom extraction. */
 data class AtomExtractOptions(
     /** Atoms longer than this are split into consecutive parts, so one summary never covers a whole large file. */
     val maxAtomLines: Int = 200,
     /** Lines outside declarations become an atom only with at least this many significant lines. */
-    val minRestLines: Int = 3,
+    val minRestLines: Int = 1,
 )
 
 /** A declaration of one source file, PSI-free. */
@@ -29,6 +31,7 @@ data class AtomSourceFile(
     val path: String,
     val text: String,
     val declarations: List<AtomDeclaration>?,
+    val containerHeaderLines: Set<Int> = emptySet(),
 )
 
 /**
@@ -162,7 +165,7 @@ private fun sourceFileAtoms(
                 rows = rows,
                 text = text,
                 weight = lines.subList(rows.first - 1, rows.last).count { it.isNotBlank() },
-                trivial = lines.subList(rows.first - 1, rows.last).all { trivialLine(it) },
+                trivial = lines.subList(rows.first - 1, rows.last).all { isTrivialSourceLine(it, file.path) },
             )
         }
     }
@@ -180,20 +183,22 @@ private fun sourceFileAtoms(
         if (kept.lastOrNull()?.let { declaration.lines.first <= it.lines.last } == true) continue
         kept += declaration
     }
+    val gapRanges =
+        findSourceGaps(
+            lines,
+            kept.map { it.lines },
+            ignoredLines = file.containerHeaderLines,
+            minSignificantLines = options.minRestLines,
+            maxLines = options.maxAtomLines,
+            sourcePath = file.path,
+        )
     val result = mutableListOf<ReviewAtom>()
-
-    fun rest(range: IntRange) {
-        if (range.isEmpty()) return
-        val significant = range.count { !trivialLine(lines[it - 1]) }
-        if (significant < options.minRestLines) return
-        // Trim imports, braces and blank lines at the edges so the rows are what a reader would select.
-        val first = range.first { !trivialLine(lines[it - 1]) }
-        val last = range.last { !trivialLine(lines[it - 1]) }
-        result += atom("${file.path}#rest:$first", AtomKind.REST, "$name lines $first-$last", first..last)
-    }
-    var next = 1
+    var gapIndex = 0
     for (declaration in kept) {
-        rest(next until declaration.lines.first)
+        while (gapIndex < gapRanges.size && gapRanges[gapIndex].first < declaration.lines.first) {
+            val gap = gapRanges[gapIndex++]
+            result += atom("${file.path}#rest:${gap.first}", AtomKind.REST, "$name lines ${gap.first}-${gap.last}", gap)
+        }
         result +=
             atom(
                 "${file.path}#${declaration.qualifiedName}:${declaration.lines.first}",
@@ -201,16 +206,13 @@ private fun sourceFileAtoms(
                 declaration.qualifiedName,
                 declaration.lines,
             )
-        next = declaration.lines.last + 1
     }
-    rest(next..lines.size)
+    while (gapIndex < gapRanges.size) {
+        val gap = gapRanges[gapIndex++]
+        result += atom("${file.path}#rest:${gap.first}", AtomKind.REST, "$name lines ${gap.first}-${gap.last}", gap)
+    }
     return result
 }
 
-private val TRIVIAL_PREFIXES = listOf("import ", "package ", "using ", "#include", "from ", "require(", "//", "/*", "*", "#!", "@file:")
-
 /** A line with no behaviour of its own: blank, punctuation only, an import or package line, or a comment. */
-internal fun trivialLine(line: String): Boolean {
-    val text = line.trim()
-    return text.isEmpty() || text.all { it in "{}()[];,." } || TRIVIAL_PREFIXES.any { text.startsWith(it) }
-}
+internal fun trivialLine(line: String): Boolean = isTrivialSourceLine(line)

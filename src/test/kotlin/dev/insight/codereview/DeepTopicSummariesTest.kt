@@ -22,7 +22,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DeepTopicSummariesTest {
-    private val text = (1..12).joinToString("\n") { "line $it" } + "\n"
+    private val text = (1..12).joinToString("\n") { if (it in setOf(4, 8, 12)) "" else "line $it" } + "\n"
 
     private fun decl(
         name: String,
@@ -139,6 +139,38 @@ class DeepTopicSummariesTest {
         assertEquals("Storage.", moved.text(movedStorage.id))
         assertNull(moved.text(moved.tree.root.id))
     }
+
+    @Test
+    fun `unknown gap units summarize with unknown gap symbol_kind and exact lines`() =
+        runBlockingWithTimeout {
+            val gapText = "val config = 1\nfun load() {\n    read()\n}\n"
+            val outline = SourceOutline(listOf(decl("load", 2..4)))
+            val gapUnits = extractDeepTopicUnitsFromOutline("src/Cfg.kt", "/p/src/Cfg.kt", gapText, outline)
+            val gap = gapUnits.single { it.isGap }
+            val loadUnit = gapUnits.single { !it.isGap }
+            val topics =
+                ReviewTopics(gapUnits)
+                    .assign(gap.path, "Configuration > Constants")
+                    .assign(loadUnit.path, "Configuration > Loading")
+            val reasons = deepTopicReasons(gapUnits, mapOf(loadUnit.path to "Loads config."))
+            var saved = deepTopicSummaryStart(deepTopicSummariesFor(topics, null), reasons)
+            val model = TopicSummaryModel()
+
+            val run =
+                summarizeDeepTopics(model::complete, saved, DeepTopicSummaryEvidence("src"), save = { entries ->
+                    saved.summarize(entries).also { saved = it }
+                })
+
+            assertNull(run.error)
+            assertTrue(run.summaries.complete)
+            val leafItems = model.requests.flatMap(model::nodes).filter { it.has("code") }
+            val item = leafItems.single()
+            assertEquals(UNKNOWN_GAP_UNIT, item["symbol_kind"].asString)
+            assertEquals("Cfg.kt (unknown gap)", item["symbol"].asString)
+            assertEquals(1, item["start_line"].asInt)
+            assertEquals(1, item["end_line"].asInt)
+            assertEquals("1|val config = 1", item["code"].asString)
+        }
 }
 
 /** Answers every node with its id; symbols cite their first line and topics every claim of their children. */

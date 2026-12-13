@@ -91,7 +91,7 @@ internal class DeepTopicSummaryEvidence(
         val code = unit.text.orEmpty().removeSuffix("\n")
         item.addProperty("path", unit.filePath)
         item.addProperty("symbol", unit.qualifiedName)
-        item.addProperty("symbol_kind", unit.symbolKind?.unit ?: if (unit.imports.isNotEmpty()) "imports" else "file")
+        item.addProperty("symbol_kind", if (unit.imports.isNotEmpty()) "imports" else unit.kindLabel)
         languageOf(unit.filePath)?.let { item.addProperty("language", it) }
         if (code.isNotEmpty()) {
             item.addProperty("start_line", unit.lines.first)

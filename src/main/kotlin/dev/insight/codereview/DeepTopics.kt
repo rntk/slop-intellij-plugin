@@ -25,14 +25,22 @@ import dev.insight.review.Summary
 import dev.insight.review.SummarySegment
 import dev.insight.review.TopicEvidence
 import dev.insight.review.buildSummaryTree
+import dev.insight.review.findSourceGaps
 import dev.insight.review.reviewFingerprint
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import java.util.TreeMap
 
 private val LOG = logger<DeepTopicSource>()
+
+/** Virtual kind identifier for uncovered code snippets outside parsed declarations. */
+internal const val UNKNOWN_GAP_KIND = "UNKNOWN_GAP"
+
+/** Reader- and model-facing kind label for an uncovered code gap. */
+internal const val UNKNOWN_GAP_UNIT = "unknown gap"
 
 /**
  * One PSI declaration (or file-level fallback) presented as a [ReviewSource], so the shared topic pipeline and topic
@@ -53,15 +61,22 @@ class DeepTopicSource internal constructor(
     val sourceFile: ReviewSource? = null,
     /** The imports of an import block, whose topic is derived from them rather than classified. */
     internal val imports: List<DeepTopicImport> = emptyList(),
+    val isGap: Boolean = false,
 ) : ReviewSource {
+    /** Kind identifier stored in [DeepTopicsIndex] and hashed into [indexHash] and [fingerprint]. */
+    internal val indexKind: String? get() = if (isGap) UNKNOWN_GAP_KIND else symbolKind?.name
+
+    /** Human- and prompt-facing kind label: PSI unit, `"unknown gap"`, or `"file"`. */
+    internal val kindLabel: String get() = if (isGap) UNKNOWN_GAP_UNIT else symbolKind?.unit ?: "file"
+
     internal val indexHash by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        reviewFingerprint("deep-topic", qualifiedName, symbolKind?.name.orEmpty(), text.orEmpty())
+        reviewFingerprint("deep-topic", qualifiedName, indexKind.orEmpty(), text.orEmpty())
     }
 
     override val facts: List<String>
         get() =
             listOfNotNull(
-                symbolKind?.unit,
+                if (isGap) UNKNOWN_GAP_UNIT else symbolKind?.unit,
                 if (lines.first == lines.last) "line ${lines.first}" else "lines ${lines.first}-${lines.last}",
             )
 }
@@ -89,6 +104,7 @@ internal fun extractDeepTopicUnitsFromOutline(
     sourceFile: ReviewSource? = null,
     targetLines: IntRange? = null,
     targetName: String? = null,
+    importRanges: List<IntRange> = outline?.importRanges.orEmpty(),
 ): List<DeepTopicSource> {
     val allLines = text.split('\n').let { if (it.size > 1 && it.last().isEmpty()) it.dropLast(1) else it }
     val totalLines = allLines.size.coerceAtLeast(1)
@@ -114,9 +130,16 @@ internal fun extractDeepTopicUnitsFromOutline(
         rawRange: IntRange,
         symbols: RadarSymbols?,
         isFileFallback: Boolean = false,
+        isGap: Boolean = false,
     ): DeepTopicSource {
         val (clampedRange, snippet) = sliceLines(rawRange)
-        val baseKey = if (isFileFallback) filePath else "$filePath#$qualifiedName:${clampedRange.first}"
+        val baseKey =
+            when {
+                isFileFallback -> filePath
+                isGap -> "$filePath#gap:${clampedRange.first}"
+                else -> "$filePath#$qualifiedName:${clampedRange.first}"
+            }
+        val kindKey = (if (isGap) UNKNOWN_GAP_KIND else kind?.name).orEmpty()
         return DeepTopicSource(
             path = uniqueKey(baseKey),
             filePath = filePath,
@@ -127,13 +150,18 @@ internal fun extractDeepTopicUnitsFromOutline(
             fileText = text,
             text = snippet,
             symbolCounts = symbols,
-            fingerprint = reviewFingerprint(filePath, qualifiedName, kind?.name.orEmpty(), snippet),
+            fingerprint = reviewFingerprint(filePath, qualifiedName, kindKey, snippet),
             firstLine = clampedRange.first,
             sourceFile = sourceFile,
+            isGap = isGap,
         )
     }
 
     val result = mutableListOf<DeepTopicSource>()
+    val containerHeaderLines = HashSet<Int>()
+    // Adjacent file-level code must not change a container's gaps when the whole file is indexed.
+    val gapOwners = TreeMap<Int, String>()
+    val fileName = filePath.substringAfterLast('/')
 
     fun emitDeclaration(
         decl: OutlineDeclaration,
@@ -146,10 +174,14 @@ internal fun extractDeepTopicUnitsFromOutline(
                 result += buildUnit(qName, decl.kind, decl.lines, decl.symbols)
             }
             decl.kind in OUTLINE_CONTAINER_KINDS -> {
+                gapOwners[decl.lines.first] = qName
                 val before = result.size
                 val nextOwners = owners + decl.name
                 for (child in decl.children) emitDeclaration(child, nextOwners, explicitTarget = false)
-                if (result.size == before) {
+                gapOwners[decl.lines.last + 1] = owners.joinToString(".").ifEmpty { fileName }
+                if (result.size > before) {
+                    containerHeaderLines += decl.lines.first
+                } else {
                     result += buildUnit(qName, decl.kind, decl.lines, decl.symbols)
                 }
             }
@@ -159,11 +191,31 @@ internal fun extractDeepTopicUnitsFromOutline(
         }
     }
 
+    fun appendGaps(bounds: IntRange) {
+        val gaps =
+            findSourceGaps(
+                allLines,
+                result.map { it.lines } + importRanges,
+                bounds = bounds,
+                ignoredLines = containerHeaderLines,
+                splitBefore = gapOwners.keys,
+                sourcePath = filePath,
+            )
+        for (gapRange in gaps) {
+            val gapOwner = gapOwners.floorEntry(gapRange.first)?.value ?: fileName
+            result += buildUnit("$gapOwner ($UNKNOWN_GAP_UNIT)", null, gapRange, null, isGap = true)
+        }
+    }
+
     if (targetLines != null) {
         val match = findTargetDeclaration(outline?.declarations.orEmpty(), targetLines, targetName)
         if (match != null) {
             val (owners, decl) = match
             emitDeclaration(decl, owners, explicitTarget = true)
+            if (decl.kind in OUTLINE_CONTAINER_KINDS && result.isNotEmpty()) {
+                appendGaps(decl.lines)
+                result.sortWith(compareBy({ it.lines.first }, { it.lines.last }))
+            }
         } else {
             val fallbackName = targetName?.takeIf { it.isNotBlank() } ?: filePath.substringAfterLast('/')
             result += buildUnit(fallbackName, null, targetLines, null)
@@ -173,7 +225,10 @@ internal fun extractDeepTopicUnitsFromOutline(
 
     val declarations = outline?.declarations.orEmpty()
     for (decl in declarations) emitDeclaration(decl, emptyList())
-    if (result.isEmpty() && text.isNotBlank()) {
+    if (result.isNotEmpty()) {
+        appendGaps(1..totalLines)
+        result.sortWith(compareBy({ it.lines.first }, { it.lines.last }))
+    } else if (text.isNotBlank()) {
         result += buildUnit(filePath.substringAfterLast('/'), null, 1..totalLines, null, isFileFallback = true)
     }
     return result
@@ -242,7 +297,16 @@ internal fun deepTopicExtraction(
     targetName: String?,
     imports: List<DeepTopicImport> = emptyList(),
 ): DeepTopicExtraction {
-    val all = extractDeepTopicUnitsFromOutline(file.path, file.absolutePath, file.text, outline, sourceFile = file)
+    val importRanges = outline?.importRanges.orEmpty().ifEmpty { imports.map { it.statement } }
+    val all =
+        extractDeepTopicUnitsFromOutline(
+            file.path,
+            file.absolutePath,
+            file.text,
+            outline,
+            sourceFile = file,
+            importRanges = importRanges,
+        )
     val units =
         if (targetLines == null) {
             all
@@ -255,6 +319,7 @@ internal fun deepTopicExtraction(
                 sourceFile = file,
                 targetLines = targetLines,
                 targetName = targetName,
+                importRanges = importRanges,
             )
         }
     val outlinedFiles = if (outline != null) setOf(file.absolutePath) else emptySet()
@@ -365,7 +430,7 @@ internal fun deepTopicEvidence(
         linkedMapOf<String, Any?>(
             "path" to unit.filePath,
             "symbol" to unit.qualifiedName,
-            "kind" to (unit.symbolKind?.unit ?: "file"),
+            "kind" to unit.kindLabel,
             "lines" to "${unit.lines.first}-${unit.lines.last}",
             "code" to numbered.toString(),
         )

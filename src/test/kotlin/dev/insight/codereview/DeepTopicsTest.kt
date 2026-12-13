@@ -6,6 +6,7 @@ import dev.insight.agent.ChatTool
 import dev.insight.llm.Completion
 import dev.insight.llm.LlmTool
 import dev.insight.llm.LlmToolCall
+import dev.insight.review.DEFAULT_GAP_MAX_LINES
 import dev.insight.review.OutlineDeclaration
 import dev.insight.review.RadarSymbolKind
 import dev.insight.review.RadarSymbols
@@ -13,6 +14,7 @@ import dev.insight.review.ReviewTopics
 import dev.insight.review.SourceOutline
 import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -64,6 +66,7 @@ class DeepTopicsTest {
             )
 
         val units = extractDeepTopicUnitsFromOutline("src/UserService.kt", "/p/src/UserService.kt", sampleText, outline)
+        val declarations = units.filterNot { it.isGap }
         assertEquals(
             listOf(
                 "src/UserService.kt#UserService.findUser:15",
@@ -72,12 +75,13 @@ class DeepTopicsTest {
                 "src/UserService.kt#UserDto:55",
                 "src/UserService.kt#topHelper:65",
             ),
-            units.map { it.path },
+            declarations.map { it.path },
         )
-        assertEquals(listOf("function", "lines 15-25"), units[0].facts)
-        assertEquals((15..25).joinToString("\n") { "line $it" }, units[0].text)
-        assertEquals(15, units[0].firstLine)
-        assertEquals("src/UserService.kt", units[0].filePath)
+        assertEquals(listOf("function", "lines 15-25"), declarations[0].facts)
+        assertEquals((15..25).joinToString("\n") { "line $it" }, declarations[0].text)
+        assertEquals(15, declarations[0].firstLine)
+        assertEquals("src/UserService.kt", declarations[0].filePath)
+        assertTrue("uncovered lines outside declarations become gap units", units.any { it.isGap })
     }
 
     @Test
@@ -110,7 +114,7 @@ class DeepTopicsTest {
             )
         assertEquals(
             listOf("UserService.findUser", "UserService.saveUser"),
-            classUnits.map { it.qualifiedName },
+            classUnits.filterNot { it.isGap }.map { it.qualifiedName },
         )
 
         val leafUnits =
@@ -157,14 +161,142 @@ class DeepTopicsTest {
                     decl(RadarSymbolKind.FUNCTION, "init", 10..12),
                 ),
             )
-        val duplicates = extractDeepTopicUnitsFromOutline("src/A.kt", "/p/src/A.kt", sampleText, duplicateOutline)
+        val duplicates =
+            extractDeepTopicUnitsFromOutline("src/A.kt", "/p/src/A.kt", sampleText, duplicateOutline)
+                .filterNot { it.isGap }
         assertEquals(listOf("src/A.kt#init:10", "src/A.kt#init:10 #2"), duplicates.map { it.path })
+    }
+
+    @Test
+    fun `uncovered non-trivial code becomes unknown gap units while bare headers, trivial lines, and imports are skipped`() {
+        val text =
+            listOf(
+                "package dev.example",
+                "import a.B",
+                "import c.(",
+                "    D,",
+                ")",
+                "val topConst = 42",
+                "fun topHelper() {}",
+                "class Service {",
+                "    private val state = mutableListOf<String>()",
+                "    fun run() {",
+                "        state.add(\"ok\")",
+                "    }",
+                "}",
+                "val trailing = true",
+            ).joinToString("\n")
+        val outline =
+            SourceOutline(
+                listOf(
+                    decl(RadarSymbolKind.FUNCTION, "topHelper", 7..7),
+                    decl(
+                        RadarSymbolKind.CLASS,
+                        "Service",
+                        8..13,
+                        children = listOf(decl(RadarSymbolKind.FUNCTION, "run", 10..12)),
+                    ),
+                ),
+            )
+        val units =
+            extractDeepTopicUnitsFromOutline(
+                "src/Service.kt",
+                "/p/src/Service.kt",
+                text,
+                outline,
+                importRanges = listOf(2..2, 3..5),
+            )
+        assertEquals(
+            listOf(
+                "src/Service.kt#gap:6",
+                "src/Service.kt#topHelper:7",
+                "src/Service.kt#gap:8",
+                "src/Service.kt#Service.run:10",
+                "src/Service.kt#gap:14",
+            ),
+            units.map { it.path },
+        )
+        val gap = units[0]
+        assertTrue(gap.isGap)
+        assertNull(gap.symbolKind)
+        assertEquals(UNKNOWN_GAP_KIND, gap.indexKind)
+        assertEquals(UNKNOWN_GAP_UNIT, gap.kindLabel)
+        assertEquals("Service.kt (unknown gap)", gap.qualifiedName)
+        assertEquals(6..6, gap.lines)
+        assertEquals("val topConst = 42", gap.text)
+        assertEquals(listOf("unknown gap", "line 6"), gap.facts)
+        assertEquals(listOf("unknown gap", "lines 8-9"), units[2].facts)
+        assertFalse(units[3].isGap)
+
+        val evidence = deepTopicEvidence(gap, offerTools = false)
+        assertEquals(UNKNOWN_GAP_UNIT, evidence.fields["kind"])
+        assertEquals("Service.kt (unknown gap)", evidence.fields["symbol"])
+        assertEquals("6-6", evidence.fields["lines"])
+
+        // When a container has only its header and closing brace outside its members, no gap is emitted.
+        val cleanText =
+            listOf(
+                "package dev.example",
+                "",
+                "class Clean {",
+                "    fun run() {}",
+                "}",
+            ).joinToString("\n")
+        val cleanOutline =
+            SourceOutline(
+                listOf(
+                    decl(
+                        RadarSymbolKind.CLASS,
+                        "Clean",
+                        3..5,
+                        children = listOf(decl(RadarSymbolKind.FUNCTION, "run", 4..4)),
+                    ),
+                ),
+            )
+        val cleanUnits = extractDeepTopicUnitsFromOutline("src/Clean.kt", "/p/src/Clean.kt", cleanText, cleanOutline)
+        assertEquals(listOf("src/Clean.kt#Clean.run:4"), cleanUnits.map { it.path })
+
+        // Targeted container extraction also fills gaps inside the targeted container.
+        val targeted =
+            extractDeepTopicUnitsFromOutline(
+                "src/Service.kt",
+                "/p/src/Service.kt",
+                text,
+                outline,
+                targetLines = 8..13,
+                targetName = "Service",
+            )
+        assertEquals(listOf(8..9, 10..12), targeted.map { it.lines })
+        assertTrue(targeted[0].isGap)
+        assertEquals("Service (unknown gap)", targeted[0].qualifiedName)
+        assertEquals(units[2].fingerprint, targeted[0].fingerprint)
+    }
+
+    @Test
+    fun `Python comments between functions do not create gap units`() {
+        val text = "def first(): pass\n  # explanation\ndef second(): pass"
+        val outline =
+            SourceOutline(
+                listOf(decl(RadarSymbolKind.FUNCTION, "first", 1..1), decl(RadarSymbolKind.FUNCTION, "second", 3..3)),
+            )
+        val units = extractDeepTopicUnitsFromOutline("app.py", "/p/app.py", text, outline)
+        assertEquals(listOf("first", "second"), units.map { it.qualifiedName })
+    }
+
+    @Test
+    fun `large unparsed gaps split into consecutive chunks`() {
+        val total = DEFAULT_GAP_MAX_LINES + 5
+        val text = (listOf("fun anchor() {}") + (2..total).map { "val extra$it = $it" }).joinToString("\n")
+        val outline = SourceOutline(listOf(decl(RadarSymbolKind.FUNCTION, "anchor", 1..1)))
+        val units = extractDeepTopicUnitsFromOutline("src/Large.kt", "/p/src/Large.kt", text, outline)
+        assertEquals(listOf(1..1, 2..(DEFAULT_GAP_MAX_LINES + 1), (DEFAULT_GAP_MAX_LINES + 2)..total), units.map { it.lines })
+        assertEquals(listOf(false, true, true), units.map { it.isGap })
     }
 
     @Test
     fun `evidence formats numbered code with file head and marks truncation`() {
         val outline = SourceOutline(listOf(decl(RadarSymbolKind.FUNCTION, "process", 40..45)))
-        val unit = extractDeepTopicUnitsFromOutline("src/A.kt", "/p/src/A.kt", sampleText, outline).single()
+        val unit = extractDeepTopicUnitsFromOutline("src/A.kt", "/p/src/A.kt", sampleText, outline).single { !it.isGap }
 
         val evidence = deepTopicEvidence(unit, offerTools = true)
         assertTrue(evidence.cut)
@@ -202,7 +334,7 @@ class DeepTopicsTest {
                 "/p/src/D.kt",
                 text,
                 SourceOutline(listOf(decl(RadarSymbolKind.FUNCTION, "f", 35..36))),
-            ).single()
+            ).single { !it.isGap }
         val evidence = deepTopicEvidence(unit, offerTools = false)
         val head = evidence.fields["file_head"] as String
         assertTrue(head.length <= DEEP_TOPIC_HEAD_MAX_CHARS)
@@ -212,10 +344,11 @@ class DeepTopicsTest {
     }
 
     @Test
-    fun `generator classifies symbols with tools and retains unchanged labels`() =
+    fun `generator classifies symbols and gap units with tools and retains unchanged labels`() =
         runBlockingWithTimeout {
             val outline = SourceOutline(listOf(decl(RadarSymbolKind.FUNCTION, "loadConfig", 10..15)))
-            val units = extractDeepTopicUnitsFromOutline("src/Cfg.kt", "/p/src/Cfg.kt", sampleText, outline)
+            val paddedText = (1..80).joinToString("\n") { if (it in 10..15) "line $it" else "" }
+            val units = extractDeepTopicUnitsFromOutline("src/Cfg.kt", "/p/src/Cfg.kt", paddedText, outline)
             var topics = ReviewTopics(units)
             val reasons = HashMap<String, String>()
             val reads = mutableListOf<String>()
@@ -266,9 +399,32 @@ class DeepTopicsTest {
 
             val retained =
                 deepTopicsFor(
-                    extractDeepTopicUnitsFromOutline("src/Cfg.kt", "/p/src/Cfg.kt", sampleText, outline),
+                    extractDeepTopicUnitsFromOutline("src/Cfg.kt", "/p/src/Cfg.kt", paddedText, outline),
                     run.topics,
                 )
             assertEquals(run.topics.labels, retained.labels)
+        }
+
+    @Test
+    fun `generator classifies unknown gap units end to end`() =
+        runBlockingWithTimeout {
+            val text = "val fallbackConfig = mapOf(\"a\" to 1)\nfun loadConfig() {}"
+            val outline = SourceOutline(listOf(decl(RadarSymbolKind.FUNCTION, "loadConfig", 2..2)))
+            val units = extractDeepTopicUnitsFromOutline("src/Cfg.kt", "/p/src/Cfg.kt", text, outline)
+            val gap = units.single { it.isGap }
+            var topics = ReviewTopics(units)
+            val kindsSeen = mutableListOf<String>()
+            val run =
+                deepTopicGenerator({ request ->
+                    val user = request.messages.last().content
+                    if ("unknown gap" in user) kindsSeen += UNKNOWN_GAP_UNIT
+                    Completion("""{"topic":"Configuration > Defaults","reason":"Defines fallback config."}""")
+                }, emptyList()).run(
+                    topics,
+                    focus = "",
+                    save = { path, topic -> topics.assign(path, topic).also { topics = it } },
+                )
+            assertEquals(listOf(UNKNOWN_GAP_UNIT), kindsSeen)
+            assertEquals("Configuration > Defaults", run.topics.labels[gap.path])
         }
 }

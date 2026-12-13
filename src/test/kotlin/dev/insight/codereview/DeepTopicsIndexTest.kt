@@ -180,4 +180,82 @@ class DeepTopicsIndexTest {
         assertEquals(2, deepTopicEntriesFromJson(damaged)!!.entries.size)
         assertNull(deepTopicEntriesFromJson(com.google.gson.JsonPrimitive("bad")))
     }
+
+    @Test
+    fun `targeted gaps survive saving a member and reopening the whole file with adjacent uncovered code`() {
+        val file =
+            CodeFile(
+                "src/Auth.kt",
+                absolute,
+                "val before = 1\nclass Auth {\n  val flag = true\n  fun login() {}\n  val limit = 2\n}\nval after = 3",
+            )
+        val auth =
+            OutlineDeclaration(
+                RadarSymbolKind.CLASS,
+                "Auth",
+                2..6,
+                bytes = 80,
+                symbols = RadarSymbols(mapOf(RadarSymbolKind.CLASS to 1)),
+                children = listOf(fn("login", 4..4)),
+            )
+        val extraction = deepTopicExtraction(file, SourceOutline(listOf(auth)), auth.lines, auth.name)
+        val all = extraction.fileUnits.getValue(absolute)
+        assertEquals(listOf(1..1, 2..3, 4..4, 5..5, 7..7), all.map { it.lines })
+        val disk = Disk()
+        val core = disk.core()
+        val gaps = extraction.units.filter { it.isGap }
+        assertEquals(listOf(2..3, 5..5), gaps.map { it.lines })
+        for (gap in gaps) core.put(gap, "Auth > Settings", null, all, pruneMissing = true)
+        core.put(extraction.units.single { !it.isGap }, "Auth > Login", null, all, pruneMissing = true)
+
+        val restored = disk.core().restore(all)
+        for (gap in gaps) assertEquals("Auth > Settings", restored[gap.path]?.topic)
+    }
+
+    @Test
+    fun `identical gaps in different classes keep separate topics`() {
+        val text = "class A {\nfun run() {}\nval flag = true\n}\nclass B {\nfun run() {}\nval flag = true\n}"
+        fun container(name: String, start: Int) =
+            OutlineDeclaration(
+                RadarSymbolKind.CLASS,
+                name,
+                start..start + 3,
+                bytes = 40,
+                symbols = RadarSymbols(),
+                children = listOf(fn("run", start + 1..start + 1)),
+            )
+        val all = units(text, container("A", 1), container("B", 5))
+        val (first, second) = all.filter { it.isGap }
+        val core = Disk().core()
+        core.put(first, "Flags > First", null, all, pruneMissing = true)
+        core.put(second, "Flags > Second", null, all, pruneMissing = true)
+        assertEquals("Flags > First", core.restore(listOf(first))[first.path]?.topic)
+        assertEquals("Flags > Second", core.restore(listOf(second))[second.path]?.topic)
+    }
+
+    @Test
+    fun `unknown gap units persist, stay fresh across line shifts, mark stale on edits, and prune when resolved`() {
+        val core = Disk().core()
+        val withGap = units("val topFlag = true\nfun login() {\n  check()\n}", fn("login", 2..4))
+        val gap = withGap.single { it.isGap }
+        core.put(gap, "Auth > Flags", "Defines top-level flag.", withGap, pruneMissing = true)
+
+        val savedEntry = core.entries(absolute)!!.entries.single()
+        assertEquals(UNKNOWN_GAP_KIND, savedEntry.kind)
+
+        val shifted = units("\n\nval topFlag = true\nfun login() {\n  check()\n}", fn("login", 4..6))
+        val shiftedGap = shifted.single { it.isGap }
+        val restored = core.restore(shifted)
+        assertEquals("Auth > Flags", restored[shiftedGap.path]?.topic)
+        assertEquals("Defines top-level flag.", restored[shiftedGap.path]?.reason)
+
+        val edited = units("val topFlag = false\nfun login() {\n  check()\n}", fn("login", 2..4))
+        assertTrue(core.restore(edited).isEmpty())
+        val staleMatch = matchDeepTopics(edited, core.entries(absolute)!!.entries).single { it.unit.isGap }
+        assertTrue(staleMatch.stale)
+
+        val resolved = units("fun login() {\n  check()\n}", fn("login", 1..3))
+        core.put(resolved.single(), "Auth > Login", null, resolved, pruneMissing = true)
+        assertEquals(listOf("FUNCTION"), core.entries(absolute)!!.entries.map { it.kind })
+    }
 }

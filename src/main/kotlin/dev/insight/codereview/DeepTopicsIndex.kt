@@ -89,7 +89,7 @@ internal fun matchDeepTopics(
             .mapValues { it.value.toMutableList() }
     return units.mapNotNull { unit ->
         fresh[unit]?.let { return@mapNotNull DeepTopicMatch(unit, it, stale = false) }
-        val candidates = remaining[unit.qualifiedName to unit.symbolKind?.name] ?: return@mapNotNull null
+        val candidates = remaining[unit.qualifiedName to unit.indexKind] ?: return@mapNotNull null
         val index = candidates.indices.minByOrNull { abs(candidates[it].line - unit.firstLine) } ?: return@mapNotNull null
         DeepTopicMatch(unit, candidates.removeAt(index), stale = true)
     }
@@ -158,7 +158,7 @@ internal class DeepTopicsIndexCore(
             retained.filterNot { it === matched } +
                 DeepTopicEntry(
                     unit.qualifiedName,
-                    unit.symbolKind?.name,
+                    unit.indexKind,
                     deepTopicHash(unit),
                     topic,
                     reason ?: previousReason,
@@ -230,7 +230,7 @@ internal class DeepTopicsIndexCore(
 
     private companion object {
         const val MAX_MISSES = 512
-        val OUTLINED_KINDS = (DEEP_TOPIC_CALLABLE_KINDS + OUTLINE_CONTAINER_KINDS).mapTo(HashSet()) { it.name }
+        val OUTLINED_KINDS = ((DEEP_TOPIC_CALLABLE_KINDS + OUTLINE_CONTAINER_KINDS).map { it.name } + UNKNOWN_GAP_KIND).toHashSet()
     }
 }
 

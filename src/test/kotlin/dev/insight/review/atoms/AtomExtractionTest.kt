@@ -164,6 +164,19 @@ class AtomExtractionTest {
         assertEquals(2, atoms.map { it.id }.toSet().size)
     }
 
+    @Test fun `Python rest atoms trim comment edges and skip comment-only chunks`() {
+        val source =
+            AtomSourceFile(
+                "src/module.py",
+                listOf("first()", "# trailing", "# separator", "# separator", "# leading", "second()", "def work(): pass")
+                    .joinToString("\n"),
+                listOf(AtomDeclaration("work", "function", 7..7)),
+            )
+        val atoms = sourceAtoms(listOf(source), AtomExtractOptions(maxAtomLines = 2, minRestLines = 2))
+        assertEquals(listOf(1..1, 6..6, 7..7), atoms.map { it.rows })
+        assertEquals(listOf(AtomKind.REST, AtomKind.REST, AtomKind.DECLARATION), atoms.map { it.kind })
+    }
+
     @Test fun `retention reuses summaries by content and shifts rows`() {
         val old =
             AtomUnit.of(
@@ -305,10 +318,72 @@ class AtomExtractionTest {
                 "",
                 "class Marker",
             ).joinToString("\n")
-        val atoms = sourceAtoms(listOf(AtomSourceFile("src/Service.kt", text, declarations)))
+        val atoms = sourceAtoms(listOf(outlineAtomSourceFile("src/Service.kt", text, outline)))
         assertEquals(
             listOf("MAX_RETRIES", "UserId", "Service.timeout", "Service.TAG", "Service.run", "Marker"),
             atoms.map { it.label },
         )
+    }
+
+    @Test fun `small 1 and 2 line unparsed gaps become rest atoms while bare container headers do not`() {
+        val text =
+            listOf(
+                "val oneLineTop = 1",
+                "fun top() {}",
+                "class Box {",
+                "    init { setup() }",
+                "    fun work() {",
+                "        step()",
+                "    }",
+                "}",
+                "val a = 1",
+                "val b = 2",
+            ).joinToString("\n")
+        val outline =
+            SourceOutline(
+                listOf(
+                    OutlineDeclaration(RadarSymbolKind.FUNCTION, "top", 2..2, 0, RadarSymbols()),
+                    OutlineDeclaration(
+                        RadarSymbolKind.CLASS,
+                        "Box",
+                        3..8,
+                        0,
+                        RadarSymbols(),
+                        listOf(
+                            OutlineDeclaration(RadarSymbolKind.FUNCTION, "work", 5..7, 0, RadarSymbols()),
+                        ),
+                    ),
+                ),
+            )
+        val atoms = sourceAtoms(listOf(outlineAtomSourceFile("src/Box.kt", text, outline)))
+        assertEquals(
+            listOf(AtomKind.REST, AtomKind.DECLARATION, AtomKind.REST, AtomKind.DECLARATION, AtomKind.REST),
+            atoms.map { it.kind },
+        )
+        assertEquals(listOf(1..1, 2..2, 3..4, 5..7, 9..10), atoms.map { it.rows })
+        assertEquals("Box.work", atoms[3].label)
+
+        val clean =
+            listOf(
+                "class Clean {",
+                "    fun work() {}",
+                "}",
+            ).joinToString("\n")
+        val cleanOutline =
+            SourceOutline(
+                listOf(
+                    OutlineDeclaration(
+                        RadarSymbolKind.CLASS,
+                        "Clean",
+                        1..3,
+                        0,
+                        RadarSymbols(),
+                        listOf(OutlineDeclaration(RadarSymbolKind.FUNCTION, "work", 2..2, 0, RadarSymbols())),
+                    ),
+                ),
+            )
+        val cleanAtoms = sourceAtoms(listOf(outlineAtomSourceFile("src/Clean.kt", clean, cleanOutline)))
+        assertEquals(listOf(AtomKind.DECLARATION), cleanAtoms.map { it.kind })
+        assertEquals(listOf(2..2), cleanAtoms.map { it.rows })
     }
 }

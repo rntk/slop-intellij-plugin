@@ -59,6 +59,7 @@ internal fun codeStructure(
     val lines = LineIndex(text)
     val root = Frame(null, null, inFunction = false, keepsMembers = false)
     val stack = ArrayDeque(listOf(root))
+    val importRanges = mutableListOf<IntRange>()
     psi.accept(
         object : PsiRecursiveElementWalkingVisitor() {
             override fun visitElement(element: PsiElement) {
@@ -69,6 +70,10 @@ internal fun codeStructure(
                     return // Documentation tags and nested PSI are part of the same comment block.
                 }
                 if (support.relationKind(element) == RelationKind.IMPORT) {
+                    if (outline) {
+                        val range = element.textRange
+                        importRanges += lines.line(range.startOffset)..lines.line(maxOf(range.startOffset, range.endOffset - 1))
+                    }
                     // A grouped import (Go's import block) counts its specs; imports hold no declarations to visit.
                     val nested = PsiTreeUtil.collectElements(element) { it !== element && support.relationKind(it) == RelationKind.IMPORT }
                     top.add(RadarSymbolKind.IMPORT, maxOf(1, nested.size))
@@ -103,7 +108,7 @@ internal fun codeStructure(
             }
         },
     )
-    return SourceStructure(root.symbols(), SourceOutline(root.children.toList()))
+    return SourceStructure(root.symbols(), SourceOutline(root.children.toList(), importRanges.toList()))
 }
 
 private fun baseKind(

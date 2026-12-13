@@ -22,10 +22,14 @@ data class OutlineDeclaration(
     val symbolKind: SymbolKind? = null,
 )
 
-/** The declarations of a parsed file: types, callables, and the properties and variables outside function bodies. */
+/** A parsed file's declaration tree and import statement ranges. */
 data class SourceOutline(
     val declarations: List<OutlineDeclaration>,
+    /** 1-based lines of complete import statements, including grouped import delimiters. */
+    val importRanges: List<IntRange>,
 ) {
+    constructor(declarations: List<OutlineDeclaration>) : this(declarations, emptyList())
+
     companion object {
         val EMPTY = SourceOutline(emptyList())
     }

@@ -8,7 +8,7 @@ Preserve canonical code/domain names.
 Reuse an existing_topics path exactly when it describes the same responsibility; do not force unrelated symbols together.
 Also return a reason: one or two concise sentences explaining what the symbol does and why it belongs under that topic.
 Return only JSON: {"topic":"Storage>User>Wallet","reason":"..."}.
-Evidence: path is the file, symbol is the qualified declaration name, kind is the PSI declaration kind, lines is the
+Evidence: path is the file, symbol is the qualified declaration name, kind is the PSI declaration kind (or "unknown gap" for uncovered code snippets outside parsed declarations, or "file" for a whole-file fallback), lines is the
 1-based line range, code shows the numbered lines of the symbol (if code_cut_at_line is set, the body was truncated at
 that line), file_head shows the start of the file (imports, enclosing declarations) when the symbol is further down, and
 file_lines is the total line count of the file. Base the topic on the code; do not imagine an implementation.
