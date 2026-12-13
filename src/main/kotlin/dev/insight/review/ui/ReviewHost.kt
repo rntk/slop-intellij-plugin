@@ -16,6 +16,7 @@ import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.openapi.wm.ex.ToolWindowManagerListener
 import com.intellij.ui.treeStructure.Tree
 import dev.insight.InsightBundle
+import dev.insight.context.actions.appendToChatInput
 import dev.insight.core.ProjectOpenedSignal
 import dev.insight.review.ChatFocus
 import dev.insight.review.chatFocusTitle
@@ -25,6 +26,7 @@ import java.awt.event.MouseEvent
 import javax.swing.AbstractAction
 import javax.swing.JComponent
 import javax.swing.KeyStroke
+import javax.swing.text.JTextComponent
 import javax.swing.tree.DefaultMutableTreeNode
 
 /**
@@ -124,6 +126,16 @@ internal class ReviewHost<T : ReviewWorkspace<*, *>>(
             }
         }
         pages.selectChat()
+    }
+
+    /** Appends [markdown] to the review's chat input, shows the chat, and focuses the input. */
+    fun askInChat(markdown: String) {
+        if (disposed) return
+        (review.chatInput as? JTextComponent)?.let { input ->
+            input.text = appendToChatInput(input.text, markdown)
+            input.caretPosition = input.document.length
+        }
+        showChat()
     }
 
     private fun showReviewChat() {

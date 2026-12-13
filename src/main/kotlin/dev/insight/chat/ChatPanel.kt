@@ -3,14 +3,10 @@ package dev.insight.chat
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.components.service
 import com.intellij.openapi.options.ShowSettingsUtil
-import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.wm.ToolWindow
-import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTabbedPane
 import com.intellij.ui.components.JBTextArea
-import com.intellij.ui.content.ContentFactory
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.agent.ChatRole
@@ -28,21 +24,6 @@ import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.KeyStroke
 import javax.swing.SwingUtilities
-
-class ChatToolWindowFactory :
-    ToolWindowFactory,
-    DumbAware {
-    override fun createToolWindowContent(
-        project: Project,
-        toolWindow: ToolWindow,
-    ) {
-        val panel = ChatPanel(project)
-        val content = ContentFactory.getInstance().createContent(panel, "", false)
-        content.setDisposer(panel)
-        content.preferredFocusableComponent = panel.input
-        toolWindow.contentManager.addContent(content)
-    }
-}
 
 class ChatPanel(
     private val project: Project,

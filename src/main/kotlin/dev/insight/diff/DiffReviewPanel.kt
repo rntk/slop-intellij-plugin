@@ -84,6 +84,8 @@ import javax.swing.tree.TreePath
 
 private val LOG = logger<DiffReviewPanel>()
 
+internal const val DIFF_REVIEW_TOOL_WINDOW = "Diff Review"
+
 class DiffReviewToolWindowFactory :
     ToolWindowFactory,
     DumbAware {
@@ -109,7 +111,7 @@ class OpenDiffReviewAction : DumbAwareAction() {
     }
 
     override fun actionPerformed(e: AnActionEvent) {
-        val window = e.project?.let { ToolWindowManager.getInstance(it).getToolWindow("Diff Review") } ?: return
+        val window = e.project?.let { ToolWindowManager.getInstance(it).getToolWindow(DIFF_REVIEW_TOOL_WINDOW) } ?: return
         // Reading the contents creates the panel; showing the window instead would open the hub through its listener.
         window.contentManager.contents
             .firstNotNullOfOrNull { it.component as? DiffReviewPanel }
@@ -130,7 +132,7 @@ private fun diffReviewPanel(
 ): DiffReviewPanel? =
     ToolWindowManager
         .getInstance(project)
-        .getToolWindow("Diff Review")
+        .getToolWindow(DIFF_REVIEW_TOOL_WINDOW)
         ?.let { if (create) it.contentManager else it.contentManagerIfCreated }
         ?.contents
         ?.firstNotNullOfOrNull { it.component as? DiffReviewPanel }
@@ -275,7 +277,7 @@ internal class DiffReviewPanel(
     /** The panel's one review: its chat, canvas and views follow the Start page's comparison. */
     internal val review =
         DiffReviewWorkspace(project, ::selectedPaths, ::showDiff, openOnCanvas = ::openPathOnCanvas, cache = reviewCache)
-    private val host = ReviewHost(project, this, "Diff Review", pages, startupReady, ::selectedPaths, hub, start, review)
+    private val host = ReviewHost(project, this, DIFF_REVIEW_TOOL_WINDOW, pages, startupReady, ::selectedPaths, hub, start, review)
 
     init {
         add(pages, BorderLayout.CENTER)
@@ -592,6 +594,9 @@ internal class DiffReviewPanel(
     fun openReview(focus: Boolean = false) {
         host.openDefault(focus)
     }
+
+    /** Appends [markdown] to the review's chat input, shows the chat, and focuses the input. */
+    fun askInChat(markdown: String) = host.askInChat(markdown)
 
     /**
      * The review for a summary of [file]: the current one when it holds the same change, else the review pinned to [file]

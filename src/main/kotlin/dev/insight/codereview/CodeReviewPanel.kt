@@ -787,6 +787,9 @@ internal class CodeReviewPanel(
         host.openDefault(focus)
     }
 
+    /** Appends [markdown] to the review's chat input, shows the chat, and focuses the input. */
+    fun askInChat(markdown: String) = host.askInChat(markdown)
+
     /** Opens the review's summaries in the Tree view on [file]; a file outside the review is reported. */
     fun showInSummaryTree(file: VirtualFile) {
         if (!review.showInSummaryTree(file.path)) report(notLoaded(file.name))

@@ -3,18 +3,19 @@ package dev.insight.context.actions
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.wm.ToolWindowManager
 import dev.insight.InsightBundle
-import dev.insight.chat.ChatPanel
+import dev.insight.codereview.CODE_REVIEW_TOOL_WINDOW
+import dev.insight.codereview.CodeReviewPanel
 import dev.insight.context.ContextAction
 import dev.insight.context.ContextKeys
+import dev.insight.context.ContextOrigin
 import dev.insight.context.ContextRequest
 import dev.insight.context.ContextScopeKind
 import dev.insight.context.toMarkdown
+import dev.insight.diff.DIFF_REVIEW_TOOL_WINDOW
+import dev.insight.diff.DiffReviewPanel
 import java.awt.datatransfer.StringSelection
 
-/** The Insight Chat tool window's id. */
-private const val CHAT_TOOL_WINDOW = "Insight Chat"
-
-/** Adds the context as Markdown to the Insight Chat input and focuses it; the user sends it. */
+/** Adds the context as Markdown to the review shell's chat input and focuses it; the user sends it. */
 internal class AskInChatAction : ContextAction {
     override val id = "ask.chat"
     override val title get() = InsightBundle.message("context.action.chat")
@@ -24,17 +25,31 @@ internal class AskInChatAction : ContextAction {
     override fun isAvailable(request: ContextRequest) = !request.isReportSelectionText()
 
     override fun perform(request: ContextRequest) {
+        val useDiffReview =
+            request.origin == ContextOrigin.DIFFS_WALL ||
+                request.origin == ContextOrigin.IDE_DIFF ||
+                ContextKeys.REVIEW_FILE in request.data ||
+                ContextKeys.REVIEW_SNAPSHOT in request.data
+        val toolWindowId = if (useDiffReview) DIFF_REVIEW_TOOL_WINDOW else CODE_REVIEW_TOOL_WINDOW
         val window =
-            ToolWindowManager.getInstance(request.project).getToolWindow(CHAT_TOOL_WINDOW)
+            ToolWindowManager.getInstance(request.project).getToolWindow(toolWindowId)
                 ?: return report(request.project, InsightBundle.message("context.action.chat.unavailable"))
         val markdown = request.context.toMarkdown()
-        window.activate {
-            val panel =
-                window.contentManager.contents.firstNotNullOfOrNull { it.component as? ChatPanel }
-                    ?: return@activate report(request.project, InsightBundle.message("context.action.chat.unavailable"))
-            panel.input.text = appendToChatInput(panel.input.text, markdown)
-            panel.input.caretPosition = panel.input.document.length
-            panel.input.requestFocusInWindow()
+
+        fun dispatch(): Boolean {
+            if (useDiffReview) {
+                val panel = window.contentManager.contents.firstNotNullOfOrNull { it.component as? DiffReviewPanel } ?: return false
+                panel.askInChat(markdown)
+                return true
+            }
+            val panel = window.contentManager.contents.firstNotNullOfOrNull { it.component as? CodeReviewPanel } ?: return false
+            panel.askInChat(markdown)
+            return true
+        }
+        if (!dispatch()) {
+            window.activate {
+                if (!dispatch()) report(request.project, InsightBundle.message("context.action.chat.unavailable"))
+            }
         }
     }
 }
