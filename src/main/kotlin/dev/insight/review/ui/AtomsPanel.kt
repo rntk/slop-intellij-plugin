@@ -69,6 +69,7 @@ internal class AtomsPanel(
 ) : DocumentColumnsPanel(vocabulary, project, memory),
     Accessible {
     val document: AtomDocument? = card.summaries?.let(::AtomDocument)
+
     /** Whether the rail shows atom topics beside each unit's block rather than file topics beside whole files. */
     private val atomTopicRail = card.grouping == AtomGrouping.ATOM_TOPICS
     private val fileMarks = card.files.associate { it.path to view.viewed.forFile(it, reviewed) }
@@ -433,6 +434,7 @@ internal class AtomsPanel(
         interBodyGap: Int,
     ) {
         if (items.none { it.anchor is AtomTopicSpan }) return
+
         class BlockSlot(
             val section: Int,
             val wall: AtomWallBody,
@@ -938,7 +940,11 @@ internal class AtomsPanel(
     private fun blocksLeft(): Boolean =
         overlays.any { overlay ->
             val path = overlay.file.path
-            document?.file(path)?.entries.orEmpty().any { transitions.gone(AtomWallBody.blockKey(path, it.unit.id)) }
+            document
+                ?.file(path)
+                ?.entries
+                .orEmpty()
+                .any { transitions.gone(AtomWallBody.blockKey(path, it.unit.id)) }
         }
 
     private fun handOverPin() {

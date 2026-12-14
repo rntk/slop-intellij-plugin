@@ -10,7 +10,14 @@ import com.intellij.ui.components.JBTextArea
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.agent.ChatRole
+import dev.insight.context.installContextKeys
+import dev.insight.review.ui.ContextualLinkedTextNavigator
+import dev.insight.review.ui.LinkedTextNavigator
 import dev.insight.review.ui.LinkedTextPane
+import dev.insight.review.ui.SummaryTextLinkContext
+import dev.insight.review.ui.installSummaryTextLinks
+import dev.insight.review.ui.summaryTextLinks
+import dev.insight.review.ui.summaryTextNavigator
 import dev.insight.settings.ChatSettingsConfigurable
 import dev.insight.ui.heading
 import dev.insight.ui.uiCoroutineScope
@@ -21,7 +28,9 @@ import java.awt.event.ActionEvent
 import javax.swing.AbstractAction
 import javax.swing.JButton
 import javax.swing.JLabel
+import javax.swing.JMenuItem
 import javax.swing.JPanel
+import javax.swing.JPopupMenu
 import javax.swing.KeyStroke
 import javax.swing.SwingUtilities
 
@@ -40,6 +49,13 @@ class ChatPanel(
     private val scroll =
         JBScrollPane(transcript).apply {
             horizontalScrollBarPolicy = JBScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED
+        }
+
+    /** Where links in the assistant's replies lead; null opens them in the editor. */
+    internal var linkNavigator: LinkedTextNavigator? = null
+        set(value) {
+            field = value
+            render()
         }
     private val fileTrace = if (showFileTrace) FileTracePanel(project) else null
     val input =
@@ -191,12 +207,13 @@ class ChatPanel(
             val body =
                 if (message.role == ChatRole.ASSISTANT) {
                     LinkedTextPane(project, scope).apply {
+                        navigator = linkNavigator
                         border = JBUI.Borders.empty(2, 0)
                         onRendered = { onMessageRendered() }
                         markdown = message.text
                     }
                 } else {
-                    plainTextArea(message.text)
+                    plainTextArea(message.text).also(::linkUserText)
                 }
             transcript.add(
                 ChatMessageCard(
@@ -236,6 +253,26 @@ class ChatPanel(
                 if (!disposed) scroll.verticalScrollBar.value = scroll.verticalScrollBar.maximum
             }
         }
+    }
+
+    /** Links the paths and line references of a typed message and gives its selection a Context menu, as replies have. */
+    private fun linkUserText(area: JBTextArea) {
+        val navigator =
+            linkNavigator as? ContextualLinkedTextNavigator
+                ?: summaryTextNavigator(project, null, emptyList(), emptyList(), isDiffReview = false) { _, _, _ -> null }
+        installSummaryTextLinks(area, area.text, project, SummaryTextLinkContext(navigator))
+        val hook = summaryTextLinks(area) ?: return
+
+        fun menu(): JPopupMenu? = JPopupMenu().takeIf { hook.addItems(it, null) }
+        installContextKeys(
+            area,
+            focusedBounds = { area.modelToView2D(area.caretPosition)?.bounds },
+            showMenu = { at -> menu()?.show(at.component, at.point.x, at.point.y) },
+            // The menu lists the selection's Context picker, else the link at the caret's, first.
+            showPicker = {
+                (menu()?.getComponent(0) as? JMenuItem)?.takeIf { it.name?.endsWith(":Context") == true }?.doClick()
+            },
+        )
     }
 
     private fun plainTextArea(value: String) =

@@ -38,6 +38,8 @@ internal class CodeMoveDetail(
     /** Opens the diffs of the given paths in their own tabs. */
     open: (List<String>) -> Unit,
     openOnWall: (List<ReviewFile>) -> Unit,
+    /** The review's session, so the embedded diffs' Context picker offers its wall, canvas, walkthrough and Git actions. */
+    private val session: (() -> ReviewDiffSession?)? = null,
 ) : JPanel(BorderLayout()),
     Disposable {
     private val viewers = JPanel(GridLayout(if (target == null) 1 else 2, 1, 0, JBUI.scale(8))).apply { isOpaque = false }
@@ -125,7 +127,7 @@ internal class CodeMoveDetail(
         lines: IntRange?,
     ): JPanel {
         val editor =
-            DiffFileEditor(file, project, lines?.let { Pair.create(side, it.first - 1) }).apply {
+            DiffFileEditor(file, project, lines?.let { Pair.create(side, it.first - 1) }, session).apply {
                 name = "move-diff:${file.path}"
             }
         editors += editor

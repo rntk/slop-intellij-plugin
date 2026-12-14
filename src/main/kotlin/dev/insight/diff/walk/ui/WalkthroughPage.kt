@@ -18,6 +18,7 @@ import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.InsightBundle
+import dev.insight.context.installContextKeys
 import dev.insight.diff.ReviewFile
 import dev.insight.diff.walk.HunkStatus
 import dev.insight.diff.walk.WalkCanvasView
@@ -41,6 +42,7 @@ import java.awt.Dimension
 import java.awt.FlowLayout
 import java.awt.Graphics
 import java.awt.Graphics2D
+import java.awt.Point
 import java.awt.RenderingHints
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
@@ -51,7 +53,9 @@ import javax.swing.JComponent
 import javax.swing.JEditorPane
 import javax.swing.JLabel
 import javax.swing.JList
+import javax.swing.JMenuItem
 import javax.swing.JPanel
+import javax.swing.JPopupMenu
 import javax.swing.ListSelectionModel
 import javax.swing.SwingUtilities
 import kotlin.math.roundToInt
@@ -99,6 +103,8 @@ internal class WalkthroughActions(
     /** Opens the native diff of a file, at a double-clicked row when there is one. */
     val openDiff: (ReviewFile, WallLine?) -> Unit = { _, _ -> },
     val showContext: ((ReviewFile, WalkHunk, WallLine?, RelativePoint) -> Unit)? = null,
+    /** Shows Context for an arrow ending at [target] hunk in the first file, with the [source] hunk's file as a further candidate. */
+    val showEdgeContext: ((ReviewFile, WalkHunk, WallLine?, ReviewFile, RelativePoint) -> Unit)? = null,
     /**
      * The page's chats: by hunk id about one card and the hunks linked to it, and under [WALL_CANVAS_CHAT] about every card on
      * the canvas; null leaves the page without chats.
@@ -139,6 +145,18 @@ internal class WalkthroughPage(
                 showContext =
                     actions.showContext?.let { show ->
                         { hunk, line, point -> files[hunk.path]?.let { show(it, hunk, line, point) } }
+                    },
+                showEdgeContext =
+                    actions.showEdgeContext?.let { show ->
+                        { target, source, point ->
+                            val targetFile = files[target.path]
+                            val sourceFile = files[source.path]
+                            if (targetFile != null &&
+                                sourceFile != null
+                            ) {
+                                show(targetFile, target, canvas.firstChangedRow(target), sourceFile, point)
+                            }
+                        }
                     },
                 toggleChat = actions.chats?.let { { hunkId -> toggleChat(hunkId) } },
                 chatMark = { hunkId ->
@@ -259,9 +277,80 @@ internal class WalkthroughPage(
                             locationToIndex(e.point).takeIf { it >= 0 && getCellBounds(it, it)?.contains(e.point) == true } ?: return
                         activate(listModel[index])
                     }
+
+                    override fun mousePressed(e: MouseEvent) = popup(e)
+
+                    override fun mouseReleased(e: MouseEvent) = popup(e)
+
+                    private fun popup(e: MouseEvent) {
+                        if (!e.isPopupTrigger) return
+                        val index =
+                            locationToIndex(e.point).takeIf { it >= 0 && getCellBounds(it, it)?.contains(e.point) == true } ?: return
+                        selectedIndex = index
+                        showContextMenu(this@apply, e.point, hunkOfRow(listModel[index]))
+                        e.consume()
+                    }
                 },
             )
         }
+
+    init {
+        installContextKeys(
+            list,
+            focusedBounds = { list.selectedIndex.takeIf { it >= 0 }?.let { list.getCellBounds(it, it) } },
+            showMenu = { at -> contextOfSelectedRow(at, viaMenu = true) },
+            showPicker = { at -> contextOfSelectedRow(at, viaMenu = false) },
+        )
+    }
+
+    /** The hunk a list row stands for: a hunk's own, or the root hunk of a step's group; none for the pending group. */
+    private fun hunkOfRow(row: WalkListRow): WalkHunk? =
+        when (row) {
+            is WalkListRow.Hunk -> row.hunk
+            is WalkListRow.Group -> row.step?.let { content.walkthrough.hunk(it.rootHunk) }
+        }
+
+    /** The hunk a trail crumb stands for: the card's, or the root hunk of the step a note card introduces. */
+    private fun crumbHunk(card: WalkCard): WalkHunk? =
+        when (card.kind) {
+            WalkCard.Kind.HUNK -> content.walkthrough.hunk(card.ref)
+            WalkCard.Kind.NOTE -> content.walkthrough.step(card.ref)?.let { content.walkthrough.hunk(it.rootHunk) }
+        }
+
+    private fun contextOfSelectedRow(
+        at: RelativePoint,
+        viaMenu: Boolean,
+    ) {
+        val hunk = list.selectedValue?.let(::hunkOfRow) ?: return
+        if (viaMenu) showContextMenu(at.component, at.point, hunk) else showContextPicker(hunk, at)
+    }
+
+    private fun showContextPicker(
+        hunk: WalkHunk,
+        at: RelativePoint,
+    ) {
+        val show = actions.showContext ?: return
+        val file = files[hunk.path] ?: return
+        show(file, hunk, canvas.firstChangedRow(hunk), at)
+    }
+
+    /** A popup of [hunk]'s Context… at [at] in [owner], for lists and crumbs that have no menu of their own. */
+    private fun showContextMenu(
+        owner: java.awt.Component,
+        at: Point,
+        hunk: WalkHunk?,
+    ) {
+        if (hunk == null || actions.showContext == null || files[hunk.path] == null) return
+        val menu = JPopupMenu()
+        menu.add(
+            JMenuItem(InsightBundle.message("action.Insight.PickContext.text")).apply {
+                name = "walkthrough-action:Context"
+                addActionListener { showContextPicker(hunk, RelativePoint(owner, at)) }
+            },
+        )
+        menu.show(owner, at.x, at.y)
+    }
+
     private val explanation: JEditorPane =
         (
             if (project != null && scope != null) {
@@ -735,7 +824,19 @@ internal class WalkthroughPage(
                     toolTipText = content.walkthrough.hunk(card.ref)?.let { "${walkHunkTitle(it)} · ${walkHunkPlace(it)}" }
                     addMouseListener(
                         object : MouseAdapter() {
-                            override fun mouseClicked(e: MouseEvent) = canvas.reveal(card.id)
+                            override fun mouseClicked(e: MouseEvent) {
+                                if (SwingUtilities.isLeftMouseButton(e)) canvas.reveal(card.id)
+                            }
+
+                            override fun mousePressed(e: MouseEvent) = popup(e)
+
+                            override fun mouseReleased(e: MouseEvent) = popup(e)
+
+                            private fun popup(e: MouseEvent) {
+                                if (!e.isPopupTrigger) return
+                                showContextMenu(e.component as JComponent, e.point, crumbHunk(card))
+                                e.consume()
+                            }
                         },
                     )
                 },

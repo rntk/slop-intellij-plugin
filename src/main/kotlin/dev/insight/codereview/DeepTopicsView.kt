@@ -364,7 +364,8 @@ internal class DeepTopicsView(
                     clearJob?.join()
                     val (saved, imported) =
                         withContext(Dispatchers.IO) {
-                            core?.restore(extraction.units).orEmpty() to core?.takeIf { live }?.let { importedEntries(it, extraction) }.orEmpty()
+                            core?.restore(extraction.units).orEmpty() to
+                                core?.takeIf { live }?.let { importedEntries(it, extraction) }.orEmpty()
                         }
                     withContext(Dispatchers.EDT) {
                         if (currentExtract == extractRun) {

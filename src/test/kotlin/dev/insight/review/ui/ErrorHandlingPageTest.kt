@@ -131,7 +131,7 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                         ?.filterIsInstance<JMenuItem>()
                         ?.map { it.text }
                 assertEquals(listOf("Context…", "Chat about file", "Ignore file \"Alpha.java\""), actions(fileRow))
-                assertEquals(listOf("Ignore folder \"src/demo\""), actions(folderRow))
+                assertEquals(listOf("Context…", "Ignore folder \"src/demo\""), actions(folderRow))
                 assertEquals(
                     listOf(
                         "Context…",
@@ -933,7 +933,13 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
 
                 assertTrue(page.chatButton.isEnabled)
                 assertNull(page.shownChatKey())
-                assertNull(page.chatMenu()!!.components.filterIsInstance<JMenuItem>().find { it.name == "error-handling-chat-close" })
+                assertNull(
+                    page
+                        .chatMenu()!!
+                        .components
+                        .filterIsInstance<JMenuItem>()
+                        .find { it.name == "error-handling-chat-close" },
+                )
 
                 // Open occurrence chat via the Chat menu; choosing it again keeps it open.
                 clickChat("error-handling-chat-occurrence")
@@ -1361,7 +1367,9 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
         val second = ErrorHandlingRange(3, 3, ErrorHandlingKind.RETURN, "return", "")
         val report = ErrorHandlingReport(listOf(FileErrorHandling(path, "/p/$path", listOf(first, second))), 1, 0)
         val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
-        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val calls =
+            java.util.concurrent.atomic
+                .AtomicInteger()
         val page =
             ErrorHandlingPage(
                 project = null,
@@ -1459,7 +1467,6 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                 val (entries, context) = page.currentExport()
                 assertEquals(listOf(0.9), entries.map { it.score })
                 assertEquals("Is it ignored?", context.question)
-
 
                 // Clearing the rank filter lists both occurrences again, without scores or a question in the export.
                 page.clearRank()
@@ -1607,7 +1614,10 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                     { request: DecisionRequest ->
                         val answers =
                             request.questions.mapValues { (_, q) ->
-                                val construct = q.instructions.asJsonObject.getAsJsonObject("site")["construct"].asString
+                                val construct =
+                                    q.instructions.asJsonObject
+                                        .getAsJsonObject("site")["construct"]
+                                        .asString
                                 DecisionAnswer.Noul(if (construct.endsWith(": return")) 0.9 else 0.1)
                             }
                         DecisionResponse("test", answers, DecisionUsage(1, 1))

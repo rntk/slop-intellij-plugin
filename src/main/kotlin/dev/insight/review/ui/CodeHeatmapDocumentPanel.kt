@@ -2,15 +2,27 @@ package dev.insight.review.ui
 
 import com.intellij.icons.AllIcons
 import com.intellij.ide.ui.UISettings
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.fileTypes.FileTypeManager
+import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.ui.JBColor
+import com.intellij.ui.awt.RelativePoint
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.InsightBundle
 import dev.insight.agent.SourceSide
 import dev.insight.codereview.HeatBlock
 import dev.insight.codereview.HeatFile
+import dev.insight.context.ContextOrigin
+import dev.insight.context.ContextPick
+import dev.insight.context.ContextScopeKind
+import dev.insight.context.capturedSourcePick
+import dev.insight.context.installContextKeys
+import dev.insight.context.prepareContextPicker
 import dev.insight.review.ReviewCodeLocation
 import dev.insight.review.ReviewCodeNavigation
 import java.awt.BasicStroke
@@ -22,6 +34,7 @@ import java.awt.Graphics2D
 import java.awt.Point
 import java.awt.Rectangle
 import java.awt.RenderingHints
+import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.geom.Line2D
 import java.awt.geom.Point2D
@@ -91,7 +104,138 @@ internal class CodeHeatmapDocumentPanel(
 
     init {
         name = "code-heatmap-document"
-        ReviewCodeNavigation.install(this, project) { point -> locationAt(point) }
+        installContext()
+    }
+
+    /** What a context menu or the Context picker is opened for: a file's header, or a block taken as a unit. */
+    private sealed interface Target {
+        class File(
+            val file: HeatFile,
+        ) : Target
+
+        class Block(
+            val block: HeatBlock,
+        ) : Target
+    }
+
+    private fun targetAt(screen: Point): Target? {
+        headerAt(screen)?.let { return Target.File(it) }
+        return blockAt(camera.toDocument(screen))?.let { Target.Block(it) }
+    }
+
+    /** The block the keyboard acts on: the selected one, else the hovered one, else the first visible file's header. */
+    private fun focusedTarget(): Target? {
+        val selected = files.asSequence().flatMap { it.blocks }.firstOrNull { it.key == heat.current }
+        (selected ?: hovered)?.let { return Target.Block(it) }
+        return headerAreas.firstOrNull()?.let { Target.File(it.second) }
+    }
+
+    private fun targetBounds(target: Target): Rectangle? {
+        val area =
+            when (target) {
+                is Target.File -> headerAreas.firstOrNull { it.second === target.file }?.first
+                is Target.Block -> blockBounds(target.block)?.let { camera.toScreen(it) }
+            } ?: return null
+        return area.bounds.intersection(Rectangle(0, 0, width, height)).takeIf { !it.isEmpty }
+    }
+
+    /**
+     * Right-click on a file header, a block's code or the relevance rail, and the menu keys and Context shortcut on the selected
+     * block, open Context… for the file or for the block as a unit; code also offers the IDE's navigation actions.
+     */
+    private fun installContext() {
+        project ?: return
+        addMouseListener(
+            object : MouseAdapter() {
+                override fun mousePressed(e: MouseEvent) = popup(e)
+
+                override fun mouseReleased(e: MouseEvent) = popup(e)
+
+                private fun popup(e: MouseEvent) {
+                    if (!e.isPopupTrigger) return
+                    requestFocusInWindow()
+                    targetAt(e.point)?.let { showMenu(it, RelativePoint(e), locationAt(e.point)) }
+                    e.consume()
+                }
+            },
+        )
+        installContextKeys(
+            this,
+            focusedBounds = { focusedTarget()?.let(::targetBounds) },
+            showMenu = { at -> focusedTarget()?.let { showMenu(it, at, null) } },
+            showPicker = { at -> focusedTarget()?.let { showPicker(it, at) } },
+        )
+    }
+
+    private fun showMenu(
+        target: Target,
+        at: RelativePoint,
+        location: ReviewCodeLocation?,
+    ) {
+        val project = project ?: return
+        val group = DefaultActionGroup()
+        group.add(
+            object : DumbAwareAction(InsightBundle.message("action.Insight.PickContext.text")) {
+                override fun actionPerformed(e: AnActionEvent) = showPicker(target, at)
+            },
+        )
+        val first =
+            when (target) {
+                is Target.File -> target.file.blocks.firstOrNull()
+                is Target.Block -> target.block
+            }
+        if (first != null) {
+            val name = (target as? Target.File)?.file?.filePath?.substringAfterLast('/')
+            group.add(
+                object : DumbAwareAction(name?.let { "Open $it" } ?: "Open block in editor") {
+                    override fun actionPerformed(e: AnActionEvent) = openBlock(first)
+                },
+            )
+        }
+        if (location != null) {
+            group.addSeparator()
+            group.addAll(ReviewCodeNavigation.actions(project) { location })
+        }
+        ActionManager
+            .getInstance()
+            .createActionPopupMenu("InsightHeatmap", group)
+            .component
+            .show(at.component, at.originalPoint.x, at.originalPoint.y)
+    }
+
+    /** Opens the picker for a whole file, or for a block's lines as a selection labelled by its name and kind. */
+    private fun showPicker(
+        target: Target,
+        at: RelativePoint,
+    ) {
+        val project = project ?: return
+        when (target) {
+            is Target.File -> {
+                val file = target.file
+                val data = ReviewCodeNavigation.reviewContext(this, ReviewCodeLocation(file.filePath, file.text, 1, 0, file.absolutePath))
+                prepareContextPicker(project, this, at) {
+                    capturedSourcePick(project, ContextOrigin.OTHER, file.filePath, file.absolutePath, file.text, null, data)
+                }
+            }
+            is Target.Block -> {
+                val block = target.block
+                val text = files.firstOrNull { it.absolutePath == block.absolutePath }?.text ?: return
+                val location = ReviewCodeLocation(block.filePath, text, block.lines.first, 0, block.absolutePath)
+                val data = ReviewCodeNavigation.reviewContext(this, location)
+                val label = heatBlockPickLabel(block.name, block.kind?.unit, block.lines)
+                prepareContextPicker(project, this, at) {
+                    val pick = ReviewCodeNavigation.buildContextPick(project, location, data, block.lines)
+                    ContextPick(
+                        pick.origin,
+                        pick.candidates.map {
+                            if (it.kind == ContextScopeKind.SELECTION && it.lines == block.lines) it.copy(label = label) else it
+                        },
+                        pick.data,
+                        pick.defaultIndex,
+                    )
+                }
+            }
+        }
     }
 
     /** Shows [files], keeping the camera where it is. Views are reused for unchanged files, so highlighting carries over. */

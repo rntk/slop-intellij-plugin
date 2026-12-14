@@ -150,6 +150,7 @@ internal class NoteCanvas(
                 refresh = { refreshCard(CanvasTabKey.Topics) },
             ),
             project,
+            reviewDestinations = { reviewDestinations() },
         )
     private val groupingCardBuilder =
         TopicsCanvasCard(
@@ -174,6 +175,7 @@ internal class NoteCanvas(
                 plural = "groups",
                 closeText = "Remove change grouping",
             ),
+            reviewDestinations = { reviewDestinations() },
         )
     internal var onTopicSummariesFinished: () -> Unit = {}
     private val summarySession: CanvasSummarySession =

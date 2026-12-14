@@ -47,6 +47,7 @@ import javax.swing.Scrollable
 import javax.swing.SwingUtilities
 import javax.swing.Timer
 import javax.swing.ViewportLayout
+import javax.swing.text.JTextComponent
 import kotlin.math.roundToInt
 
 /**
@@ -371,7 +372,9 @@ internal class ChangeSummarySplitPanel(
                     if (state.tagsCloud) wordWeights[node.id] else emptyMap(),
                     breakLongWords = state.softWrap,
                 ).also { area ->
-                    if (!state.traced(node)) area.componentPopupMenu = menu(node)
+                    // Links come before the entry menu, which a linked summary shows within its link menu.
+                    actions.installTextLinks(area, node, area.text)
+                    if (!state.traced(node)) installSummaryEntryMenu(area) { menu(node) }
                     actions.review?.decorate(area, node)
                     if (state.traced(node)) {
                         installWordTracing(
@@ -409,7 +412,8 @@ internal class ChangeSummarySplitPanel(
                 )
                 componentPopupMenu = menu(node)
                 cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-                text.inheritsPopupMenu = true
+                // A linked or traced summary shows the row's items within its own menu.
+                text.inheritsPopupMenu = text !is JTextComponent || summaryTextLinks(text) == null
                 onClick(
                     listOf(text).filter { it !is ActionLink && (!showSummary || summary == null || !state.traced(node)) },
                     ::summaryClick,

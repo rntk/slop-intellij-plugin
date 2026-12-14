@@ -5,8 +5,11 @@ import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.context.installContextKeys
 import dev.insight.ui.AccessibleCanvas
 import dev.insight.ui.accessibleAs
+import dev.insight.ui.itemAnnouncement
+import dev.insight.ui.itemNavigation
 import java.awt.BasicStroke
 import java.awt.Color
 import java.awt.Cursor
@@ -30,6 +33,8 @@ internal class WordChangeChart(
     internal val changes: WordChanges,
     private val chartWidth: Int,
     private val chartHeight: Int,
+    /** Asks the host for the Context menu or picker of a word: right-click, the menu key, or the picker shortcut on the focused word. */
+    private val onContext: ContextRequest<WordChange>? = null,
     private val open: (WordChange) -> Unit,
 ) : AccessibleCanvas() {
     private data class Placed(
@@ -41,17 +46,19 @@ internal class WordChangeChart(
 
     private var placed: List<Placed>? = null
 
+    /** Index into the placed words of the one the keyboard is on, or -1. */
+    private var current = -1
+    private val overview =
+        "${changes.words.size} most frequent changed words, ${changes.removedWords} removed and ${changes.addedWords} added occurrences; removed words on the left, added on the right"
+
     init {
         preferredSize = Dimension(chartWidth, chartHeight)
-        accessibleAs(
-            "Word changes chart",
-            "${changes.words.size} most frequent changed words, ${changes.removedWords} removed and ${changes.addedWords} added occurrences; removed words on the left, added on the right",
-        )
+        accessibleAs("Word changes chart", overview)
         toolTipText = ""
         addMouseListener(
             object : MouseAdapter() {
                 override fun mouseClicked(e: MouseEvent) {
-                    at(e)?.let { open(it.change) }
+                    if (e.button == MouseEvent.BUTTON1) at(e)?.let { open(it.change) }
                 }
             },
         )
@@ -62,11 +69,35 @@ internal class WordChangeChart(
                 }
             },
         )
+        itemNavigation({ placement().size }, { current }, ::moveTo) { index -> placement().getOrNull(index)?.let { open(it.change) } }
+        if (onContext != null) {
+            onContextClick({ point -> placement().firstOrNull { it.bounds.contains(point) }?.change }, onContext)
+            installContextKeys(
+                this,
+                { placement().getOrNull(current)?.bounds },
+                { at -> placement().getOrNull(current)?.let { onContext(it.change, at, false) } },
+                { at -> placement().getOrNull(current)?.let { onContext(it.change, at, true) } },
+            )
+        }
     }
 
     internal fun placedWords(): Map<String, Rectangle> = placement().associate { it.change.word to it.bounds }
 
     private fun at(e: MouseEvent) = placement().firstOrNull { it.bounds.contains(e.point) }
+
+    private fun moveTo(index: Int) {
+        current = index
+        val word = placement().getOrNull(index)?.change
+        accessibleContext?.accessibleDescription =
+            itemAnnouncement(
+                overview,
+                word?.let { "${it.word}, ${it.removed} removed, ${it.added} added" },
+                index,
+                placement().size,
+            )
+        placement().getOrNull(index)?.let { scrollRectToVisible(it.bounds) }
+        repaint()
+    }
 
     override fun getToolTipText(event: MouseEvent): String? =
         at(event)?.change?.let { change ->
@@ -163,6 +194,21 @@ internal class WordChangeChart(
                         else -> color(changes.side(word.change))
                     }
                 g2.drawString(word.change.word, word.bounds.x, word.baseline)
+            }
+            if (hasFocus()) {
+                placement().getOrNull(current)?.let { word ->
+                    val pad = JBUI.scale(2)
+                    g2.color = JBUI.CurrentTheme.Focus.focusColor()
+                    g2.stroke = BasicStroke(JBUI.scale(2).toFloat())
+                    g2.drawRoundRect(
+                        word.bounds.x - pad,
+                        word.bounds.y - pad,
+                        word.bounds.width + 2 * pad,
+                        word.bounds.height + 2 * pad,
+                        JBUI.scale(6),
+                        JBUI.scale(6),
+                    )
+                }
             }
         } finally {
             g2.dispose()

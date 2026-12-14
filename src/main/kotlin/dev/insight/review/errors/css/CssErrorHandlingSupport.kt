@@ -1,6 +1,7 @@
 package dev.insight.review.errors.css
 
 import com.intellij.openapi.progress.ProgressManager
+import com.intellij.openapi.util.TextRange
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiRecursiveElementWalkingVisitor
@@ -14,7 +15,6 @@ import com.intellij.psi.css.CssKeyframesRule
 import com.intellij.psi.css.CssSelector
 import com.intellij.psi.css.StylesheetFile
 import com.intellij.psi.util.PsiTreeUtil
-import com.intellij.openapi.util.TextRange
 import dev.insight.review.errors.ErrorHandlingKind
 import dev.insight.review.errors.ErrorHandlingLanguageSupport
 import dev.insight.review.errors.ErrorHandlingRange
@@ -137,11 +137,21 @@ class CssErrorHandlingSupport : ErrorHandlingLanguageSupport {
     private fun header(rule: PsiElement): TextRange {
         val brace = rule.text.indexOf('{')
         val start = rule.textRange.startOffset
-        return if (brace > 0) TextRange(start, start + rule.text.substring(0, brace).trimEnd().length) else rule.textRange
+        return if (brace > 0) {
+            TextRange(
+                start,
+                start +
+                    rule.text
+                        .substring(0, brace)
+                        .trimEnd()
+                        .length,
+            )
+        } else {
+            rule.textRange
+        }
     }
 
-    private fun vendorPrefix(name: String): String? =
-        VENDOR_PREFIXES.firstOrNull { name.startsWith(it) && name.length > it.length }
+    private fun vendorPrefix(name: String): String? = VENDOR_PREFIXES.firstOrNull { name.startsWith(it) && name.length > it.length }
 
     private companion object {
         val CONDITIONAL_AT_RULES = setOf("media", "container", "supports", "document", "-moz-document")

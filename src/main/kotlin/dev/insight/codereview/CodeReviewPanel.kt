@@ -57,15 +57,19 @@ import dev.insight.review.ReviewDiskCache
 import dev.insight.review.ReviewPipeline
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.SummaryKind
-import dev.insight.review.ui.ReviewHost
 import dev.insight.review.ui.REVIEW_TOOL_WINDOW
+import dev.insight.review.ui.ReviewHost
 import dev.insight.review.ui.ReviewHubScreen
 import dev.insight.review.ui.ReviewSidePages
 import dev.insight.review.ui.ReviewStartScreen
 import dev.insight.review.ui.ReviewStartText
 import dev.insight.review.ui.openFilesOnActivate
+import dev.insight.review.ui.putReviewSources
 import dev.insight.review.ui.selectedFilePaths
+import dev.insight.review.ui.selectedSourcesScope
+import dev.insight.review.ui.selectionAnchor
 import dev.insight.review.ui.showReviewFileLoading
+import dev.insight.review.ui.sourcesOfEntries
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -404,6 +408,52 @@ internal class CodeReviewPanel(
             }
         }
         ListSpeedSearch.installOn(skippedList)
+        PopupHandler.installPopupMenu(
+            skippedList,
+            DefaultActionGroup(
+                object : DumbAwareAction(InsightBundle.message("action.Insight.PickContext.text")) {
+                    override fun getActionUpdateThread() = ActionUpdateThread.EDT
+
+                    private fun selected() = snapshot?.skipped?.let { skippedFileAtRow(it, skippedRows(), skippedList.selectedIndex) }
+
+                    override fun update(e: AnActionEvent) {
+                        e.presentation.isEnabledAndVisible = selected() != null
+                    }
+
+                    override fun actionPerformed(e: AnActionEvent) {
+                        val file = selected() ?: return
+                        val anchor =
+                            skippedList.getCellBounds(skippedList.selectedIndex, skippedList.selectedIndex)?.let {
+                                RelativePoint(skippedList, java.awt.Point(it.x + minOf(it.width, JBUI.scale(24)), it.y + it.height))
+                            } ?: RelativePoint.getCenterOf(skippedList)
+                        prepareContextPicker(project, skippedList, anchor) {
+                            skippedFilePick(
+                                project,
+                                file,
+                                ContextData().also { data ->
+                                    data.put(ContextKeys.REVIEW_DESTINATIONS, review.reviewDestinations())
+                                },
+                            )
+                        }
+                    }
+                },
+            ),
+            "Insight.CodeReviewSkipped",
+        )
+        // A right-click picks the row under the pointer first, as the tree does.
+        skippedList.addMouseListener(
+            object : java.awt.event.MouseAdapter() {
+                override fun mousePressed(e: java.awt.event.MouseEvent) = select(e)
+
+                override fun mouseReleased(e: java.awt.event.MouseEvent) = select(e)
+
+                private fun select(e: java.awt.event.MouseEvent) {
+                    if (!e.isPopupTrigger) return
+                    val index = skippedList.locationToIndex(e.point)
+                    if (index >= 0 && skippedList.getCellBounds(index, index)?.contains(e.point) == true) skippedList.selectedIndex = index
+                }
+            },
+        )
         tree.cellRenderer =
             object : ColoredTreeCellRenderer() {
                 override fun customizeCellRenderer(
@@ -449,13 +499,16 @@ internal class CodeReviewPanel(
                     override fun getActionUpdateThread() = ActionUpdateThread.EDT
 
                     override fun update(e: AnActionEvent) {
-                        e.presentation.isEnabledAndVisible =
-                            tree.selectionCount == 1 &&
-                            selectedEntries().isNotEmpty()
+                        e.presentation.isEnabledAndVisible = selectedEntries().isNotEmpty()
                     }
 
                     override fun actionPerformed(e: AnActionEvent) {
-                        val path = selectedEntries().singleOrNull() ?: return
+                        val entries = selectedEntries()
+                        if (tree.selectionCount > 1 || entries.size > 1) {
+                            showSelectionContext(entries)
+                            return
+                        }
+                        val path = entries.singleOrNull() ?: return
                         val file = selectedFile()
                         val folderFiles =
                             if (file ==
@@ -481,7 +534,7 @@ internal class CodeReviewPanel(
                                 }
                             }
                         }
-                        prepareContextPicker(project, tree, RelativePoint.getCenterOf(tree)) {
+                        prepareContextPicker(project, tree, tree.selectionAnchor()) {
                             if (file != null) {
                                 capturedSourcePick(project, ContextOrigin.OTHER, file.path, file.absolutePath, file.text, null, data)
                             } else {
@@ -882,6 +935,23 @@ internal class CodeReviewPanel(
         return summary?.takeIf { it.isNotBlank() }
     }
 
+    /** Opens Context for several selected files and folders as one multi-file scope, folders expanded to the snapshot's files. */
+    private fun showSelectionContext(entries: List<String>) {
+        val files = sourcesOfEntries(snapshot?.files.orEmpty(), entries)
+        if (files.isEmpty()) return
+        val data = ContextData()
+        putReviewSources(data, files)
+        val reviewed = review.state.snapshot.byPath
+        if (files.all { reviewed[it.path]?.fingerprint == it.fingerprint }) {
+            data.put(ContextKeys.REVIEW_DESTINATIONS, review.reviewDestinations())
+            data.put(ContextKeys.SUMMARY_GENERATION, review.contextSummaryActions)
+            data.put(ContextKeys.OPEN_ON_CODE_WALL) { context -> review.openCodeWall(files, context.label) }
+        }
+        prepareContextPicker(project, tree, tree.selectionAnchor()) {
+            ContextPick(ContextOrigin.OTHER, listOf(selectedSourcesScope(files, entries.size)), data)
+        }
+    }
+
     private fun selectedFile(): CodeFile? = (tree.lastSelectedPathComponent as? DefaultMutableTreeNode)?.userObject as? CodeFile
 
     /** Every file beneath the selected nodes. */
@@ -987,6 +1057,8 @@ internal class CodeReviewPanel(
         skippedBlock.isVisible = total > 0
         updateSkippedToggle()
     }
+
+    private fun skippedRows(): List<String> = (0 until skippedModel.size()).map(skippedModel::get)
 
     private fun updateSkippedToggle() {
         val total = skippedCount(snapshot)

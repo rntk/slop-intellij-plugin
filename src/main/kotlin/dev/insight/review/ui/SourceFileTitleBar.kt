@@ -20,6 +20,7 @@ import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import javax.swing.JLabel
 import javax.swing.JPanel
+import javax.swing.JPopupMenu
 import javax.swing.SwingUtilities
 
 internal val sourcePreviewHeaderColor = JBColor(Color(0xF3F5F8), Color(0x2B2D30))
@@ -31,6 +32,8 @@ internal class SourceFileTitleBar(
     facts: List<JLabel>,
     scale: Double = 1.0,
     open: ((String) -> Unit)?,
+    /** Builds the menu a right click on the title opens, such as the file's Context picker; null leaves the title without one. */
+    titleMenu: (() -> JPopupMenu?)? = null,
 ) : JPanel(FlowLayout(FlowLayout.LEFT, zoomScaled(6, scale), 0)) {
     init {
         isOpaque = true
@@ -48,6 +51,7 @@ internal class SourceFileTitleBar(
             },
         )
         facts.forEach(::add)
+        installTitleMenu(titleMenu)
     }
 }
 

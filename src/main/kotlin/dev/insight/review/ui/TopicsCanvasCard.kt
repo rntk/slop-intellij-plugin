@@ -15,6 +15,8 @@ import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.codereview.DeepTopicSource
+import dev.insight.context.prepareContextPicker
+import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummarySnapshot
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ReviewedFiles
@@ -35,6 +37,7 @@ import javax.swing.JPopupMenu
 import javax.swing.JViewport
 import javax.swing.SwingUtilities
 import javax.swing.event.DocumentEvent
+import javax.swing.text.JTextComponent
 
 internal data class TopicsCanvasActions(
     val openFile: (String) -> Unit,
@@ -71,6 +74,8 @@ internal class TopicsCanvasCard(
     private val project: Project? = null,
     private val labels: TopicsCardLabels = TopicsCardLabels(vocabulary.topicsTitle, vocabulary.topicsTooltip),
     private val stickHeadersToBodyViewport: Boolean = false,
+    /** Where the Context picker can carry a pick in the hosting review, such as the review's other views. */
+    private val reviewDestinations: () -> Map<dev.insight.context.ReviewDestination, () -> Unit> = { emptyMap() },
 ) : Disposable {
     val view = ChangeTopicsViewState(vocabulary.foldLargeTopics, reviewed)
     private var scrollPosition = Point()
@@ -194,6 +199,23 @@ internal class TopicsCanvasCard(
         hierarchyPreview?.let(com.intellij.openapi.util.Disposer::dispose)
         hierarchyPreview = null
         disposeTree()
+        view.pickNode =
+            project?.let { project ->
+                { node, owner, at ->
+                    prepareContextPicker(project, owner, at) {
+                        summaryContextPick(
+                            project,
+                            node,
+                            content.reading.tree.nodes
+                                .mapNotNull { it.file },
+                            summaryActions.openOnCanvas,
+                            summaryActions.openOnWall,
+                            reviewDestinations(),
+                            summaryActions.contextSummaryActions,
+                        )
+                    }
+                }
+            }
         val topics = content.topics
         // The header, levels and width follow every file, so typing in the search fields does not move them.
         val outline = view.fullOutline(content)
@@ -449,6 +471,8 @@ internal class TopicsCanvasCard(
                         showNode = canvasActions.showNode,
                         review = review.presentation(content.reading, canvasActions.toggleReviewed),
                         entryMenu = entryMenu,
+                        contextHost = sourceContextHost(),
+                        textLinks = textLinks(content.reading),
                     )
                 // Deep topics classify declarations, so their document shows each file whole with cards beside the declarations.
                 if (hierarchy) {
@@ -652,8 +676,14 @@ internal class TopicsCanvasCard(
                 }
                 else ->
                     chart?.let {
-                        HierarchyPreviewPanel(it, bodyScroll, project, hierarchyPreviewPaths, { paths -> hierarchyPreviewPaths = paths })
-                            .also { preview -> hierarchyPreview = preview }
+                        HierarchyPreviewPanel(
+                            it,
+                            bodyScroll,
+                            project,
+                            hierarchyPreviewPaths,
+                            { paths -> hierarchyPreviewPaths = paths },
+                            contextHost = sourceContextHost(),
+                        ).also { preview -> hierarchyPreview = preview }
                     } ?: bodyScroll
             }
         card.add(readingArea, BorderLayout.CENTER)
@@ -699,19 +729,7 @@ internal class TopicsCanvasCard(
         val paths = shown.files.mapTo(hashSetOf()) { it.path }
         val root = topicLinkTree(reading) { node -> node.files.any { it in paths } }
         treeView.tagsCloud = view.tagsCloud
-        val actions =
-            ChangeSummaryActions(
-                toggle = {},
-                select = {},
-                openFile = canvasActions.openFile,
-                showDiffCard = sourceActions.showDiffCard,
-                trace = trace::trace,
-                openNode = canvasActions.openNode,
-                showNode = canvasActions.showNode,
-                review = review.presentation(reading, canvasActions.toggleReviewed),
-                refresh = { canvasActions.refresh() },
-                summaryTree = reading.tree,
-            )
+        val actions = readingActions(reading)
         return ChangeSummaryTreePanel(
             SummariesCard(ReviewSummarySnapshot(reading, canGenerate = content.canRun), content.canRun),
             treeView,
@@ -723,6 +741,54 @@ internal class TopicsCanvasCard(
             entryMenu = entryMenu?.let { menu -> { node -> menu(node.identity) } },
         ).also { treePanel = it }
     }
+
+    /** The actions of the topic tree, which also carry the review's Context picker into the prose of every other view of [reading]. */
+    private fun readingActions(reading: ReviewSummaries) =
+        ChangeSummaryActions(
+            toggle = {},
+            select = {},
+            openFile = canvasActions.openFile,
+            showDiffCard = sourceActions.showDiffCard,
+            trace = trace::trace,
+            openNode = canvasActions.openNode,
+            showNode = canvasActions.showNode,
+            review = review.presentation(reading, canvasActions.toggleReviewed),
+            refresh = { canvasActions.refresh() },
+            summaryTree = reading.tree,
+            contextProject = project,
+            contextSources =
+                reading.tree.nodes
+                    .mapNotNull { it.file }
+                    .distinctBy { it.path },
+            reviewDestinations = reviewDestinations,
+            openOnCanvas = summaryActions.openOnCanvas,
+            openOnWall =
+                summaryActions.openOnWall?.let { open ->
+                    val files =
+                        reading.tree.nodes
+                            .mapNotNull { it.file }
+                            .associateBy { it.path }
+                    val navigate: (SummaryNode) -> Unit = { node -> open(node.files.mapNotNull(files::get), wallTitle(node)) }
+                    navigate
+                },
+            contextSummaryActions = summaryActions.contextSummaryActions,
+        )
+
+    /** Links the paths and symbols in the prose of [reading]'s entries, so each link offers Context… too. */
+    private fun textLinks(reading: ReviewSummaries): (JTextComponent, String, String) -> Unit {
+        val links = readingActions(reading)
+        val nodes = reading.tree.nodes.associateBy { it.identity }
+        return { area, identity, text -> nodes[identity]?.let { links.installTextLinks(area, it, text) } }
+    }
+
+    /** The review's callbacks that a Context picker opened on a file title carries into other views. */
+    private fun sourceContextHost() =
+        AtomsContextHost(
+            openOnCanvas = summaryActions.openOnCanvas,
+            openOnWall = summaryActions.openOnWall,
+            reviewDestinations = reviewDestinations,
+            summaryActions = summaryActions.contextSummaryActions,
+        )
 
     private fun disposeTree() {
         treePanel?.let(com.intellij.openapi.util.Disposer::dispose)

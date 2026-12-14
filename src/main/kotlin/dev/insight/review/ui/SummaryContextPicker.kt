@@ -1,7 +1,9 @@
 package dev.insight.review.ui
 
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.Key
 import com.intellij.ui.awt.RelativePoint
+import dev.insight.InsightBundle
 import dev.insight.agent.SourceSide
 import dev.insight.codereview.DeepTopicSource
 import dev.insight.context.CodeContext
@@ -45,15 +47,43 @@ internal fun addReviewContextItem(
     prepare: () -> ContextPick?,
 ) {
     menu.add(
-        JMenuItem("Context…").apply {
+        JMenuItem(InsightBundle.message("action.Insight.PickContext.text")).apply {
             name = "summary-action:Context"
+            val pick = { owner: JComponent, anchor: RelativePoint -> prepareContextPicker(project, owner, anchor, prepare) }
+            putClientProperty(CONTEXT_PICK, pick)
             addActionListener {
                 // Entry items can be moved into a lazy popup or merged into a summary's text menu.
                 val owner = (parent as? JPopupMenu)?.invoker as? JComponent ?: return@addActionListener
-                prepareContextPicker(project, owner, at ?: RelativePoint.getSouthWestOf(owner), prepare)
+                pick(owner, at ?: getClientProperty(CONTEXT_AT) as? RelativePoint ?: RelativePoint.getSouthWestOf(owner))
             }
         },
     )
+}
+
+private val CONTEXT_PICK = Key.create<(JComponent, RelativePoint) -> Unit>("insight.context.pick")
+private val CONTEXT_AT = Key.create<RelativePoint>("insight.context.at")
+
+/**
+ * Makes the Context items of [menu] open their picker at [at], where the pointer was, instead of at the corner of the view
+ * showing the menu. For menus built by hosts that do not know the pointer.
+ */
+internal fun JPopupMenu.anchorContextItems(at: RelativePoint?) {
+    if (at == null) return
+    for (item in components) if (item is JMenuItem && item.getClientProperty(CONTEXT_PICK) != null) item.putClientProperty(CONTEXT_AT, at)
+}
+
+/** Opens the Context picker of this menu's Context item over [owner] at [at], as choosing it would; false when it has none. */
+internal fun JPopupMenu.pickContext(
+    owner: JComponent,
+    at: RelativePoint,
+): Boolean {
+    for (item in components) {
+        @Suppress("UNCHECKED_CAST")
+        val pick = (item as? JMenuItem)?.getClientProperty(CONTEXT_PICK) as? ((JComponent, RelativePoint) -> Unit) ?: continue
+        pick(owner, at)
+        return true
+    }
+    return false
 }
 
 /** Summary headings keep their evidence snapshots when moving into the shared context hub. */
@@ -71,27 +101,66 @@ internal fun addSummaryContextItem(
     occurrence: ErrorHandlingRange? = null,
 ) {
     if (project == null) return
-    val paths = node.files.toHashSet()
-    val files = sources.filter { it.path in paths }.distinctBy { it.path }
-    if (files.isEmpty()) return
+    if (summaryContextFiles(node, sources).isEmpty()) return
     addReviewContextItem(menu, project, at) {
-        val data = ContextData()
-        if (reviewDestinations.isNotEmpty()) data.put(ContextKeys.REVIEW_DESTINATIONS, reviewDestinations)
-        summaryActions?.let { data.put(ContextKeys.SUMMARY_GENERATION, it) }
-        if (files.size > 1) putReviewSources(data, files)
-        putReviewWallOpeners(data, files, openOnWall)
-        openOnCanvas?.takeIf { files.size == 1 }?.let { open ->
-            data.put(ContextKeys.OPEN_ON_CANVAS) { context -> open(node.copy(lines = context.lines ?: node.lines)) }
-        }
-        val scopes =
-            if (occurrence != null && files.size == 1) {
-                errorOccurrencePickerScopes(project, files.single(), occurrence, data)
-            } else {
-                summaryPickerScopes(project, node, files, data, declaration)
-            }
-        ContextPick(ContextOrigin.OTHER, scopes, data)
+        summaryContextPick(project, node, sources, openOnCanvas, openOnWall, reviewDestinations, summaryActions, declaration, occurrence)
     }
 }
+
+private fun summaryContextFiles(
+    node: SummaryNode,
+    sources: List<ReviewSource>,
+): List<ReviewSource> {
+    val paths = node.files.toHashSet()
+    return sources.filter { it.path in paths }.distinctBy { it.path }
+}
+
+/** Builds the Context picker's scopes and extras for [node]'s summary, from the evidence snapshots in [sources]; null when it has none. */
+internal fun summaryContextPick(
+    project: Project,
+    node: SummaryNode,
+    sources: List<ReviewSource>,
+    openOnCanvas: ((SummaryNode) -> Unit)? = null,
+    openOnWall: ((List<ReviewSource>, String) -> Unit)? = null,
+    reviewDestinations: Map<ReviewDestination, () -> Unit> = emptyMap(),
+    summaryActions: ContextSummaryActions? = null,
+    declaration: OutlineDeclaration? = null,
+    occurrence: ErrorHandlingRange? = null,
+): ContextPick? {
+    val files = summaryContextFiles(node, sources)
+    if (files.isEmpty()) return null
+    val data = ContextData()
+    if (reviewDestinations.isNotEmpty()) data.put(ContextKeys.REVIEW_DESTINATIONS, reviewDestinations)
+    summaryActions?.let { data.put(ContextKeys.SUMMARY_GENERATION, it) }
+    if (files.size > 1) putReviewSources(data, files)
+    putReviewWallOpeners(data, files, openOnWall)
+    openOnCanvas?.takeIf { files.size == 1 }?.let { open ->
+        data.put(ContextKeys.OPEN_ON_CANVAS) { context -> open(node.copy(lines = context.lines ?: node.lines)) }
+    }
+    val scopes =
+        if (occurrence != null && files.size == 1) {
+            errorOccurrencePickerScopes(project, files.single(), occurrence, data)
+        } else {
+            summaryPickerScopes(project, node, files, data, declaration)
+        }
+    return ContextPick(ContextOrigin.OTHER, scopes, data)
+}
+
+/**
+ * A Context… item whose picker opens over [owner] at [at]. For menus whose items sit in a submenu or are read after the menu
+ * closed, where the item's own popup no longer names a component that is still showing.
+ */
+internal fun contextMenuItem(
+    text: String,
+    project: Project,
+    owner: JComponent,
+    at: RelativePoint,
+    prepare: () -> ContextPick?,
+): JMenuItem =
+    JMenuItem(text).apply {
+        name = "summary-action:Context"
+        addActionListener { prepareContextPicker(project, owner, at, prepare) }
+    }
 
 /** Adds a Context picker item for an Error Topics entry (a topic group or single error-handling site). */
 internal fun addErrorTopicContextItem(

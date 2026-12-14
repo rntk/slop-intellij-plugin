@@ -3,6 +3,8 @@ package dev.insight.review.ui
 import com.intellij.openapi.util.Key
 import com.intellij.ui.ClientProperty
 import com.intellij.ui.JBColor
+import com.intellij.ui.awt.RelativePoint
+import dev.insight.InsightBundle
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummaryTree
 import dev.insight.review.SummaryKind
@@ -71,6 +73,12 @@ internal abstract class SummaryTraceState(
 
     /** Set by the owning session: opens, selects and scrolls to the file or folder [String] that a context cites. */
     var goTo: (SummaryContext, SummaryKind, String) -> Unit = { _, _, _ -> }
+
+    /**
+     * Opens the Context picker for a file or folder summary that a word's context cites, over the component at the point; set by
+     * the host that knows the review's sources, null leaves Context… out of the word menu's To file and To directory entries.
+     */
+    var pickNode: ((SummaryNode, JComponent, RelativePoint) -> Unit)? = null
 
     /**
      * Echoes the segments of [identity]'s summary that hold [words]: every segment they cite below, at any depth, and every
@@ -407,8 +415,16 @@ internal fun installWordTracing(
         )
     }
 
+    /** Where a keyboard-opened menu anchors: the caret, or the start of the text. */
+    fun caretPoint(): Point =
+        runCatching { area.modelToView2D(area.caretPosition)?.bounds?.let { Point(it.x, it.y + it.height) } }.getOrNull()
+            ?: Point(0, area.height)
+
     /** To file and To directory: one item for a single cited file or folder, else a submenu naming each. */
-    fun JPopupMenu.addGoTo(context: SummaryContext) {
+    fun JPopupMenu.addGoTo(
+        context: SummaryContext,
+        point: Point?,
+    ) {
         val links = state.links() ?: return
         val node = links.node(identity)?.takeIf { links.summaries.text(it.id) == summary } ?: return
         for ((kind, key, noun) in listOf(Triple(SummaryKind.FILE, "file", "file"), Triple(SummaryKind.DIRECTORY, "directory", "folder"))) {
@@ -422,9 +438,27 @@ internal fun installWordTracing(
                 toolTipText = "Open, highlight and scroll to the $noun ${target.path} that “${context.query}” cites"
                 addActionListener { state.goTo(context, kind, target.identity) }
             }
+            val pick = state.pickNode
+            val at = RelativePoint(area, point ?: caretPoint())
+
+            fun contextItem(
+                text: String,
+                target: SummaryNode,
+            ) = JMenuItem(text).apply {
+                toolTipText = "Pick the $noun ${target.path} that “${context.query}” cites as context for chat, Git or another view"
+                addActionListener { pick?.invoke(target, area, at) }
+            }
+            val contextLabel = InsightBundle.message("action.Insight.PickContext.text")
             when (targets.size) {
                 0 -> continue
-                1 -> add(item(label, targets.single()).apply { name = "to-$key" })
+                1 -> {
+                    add(item(label, targets.single()).apply { name = "to-$key" })
+                    if (pick != null) {
+                        val single = targets.single()
+                        val shown = single.path.ifEmpty { single.label }.substringAfterLast('/')
+                        add(contextItem("$contextLabel · $shown", single).apply { name = "context-$key" })
+                    }
+                }
                 else ->
                     add(
                         JMenu(label).apply {
@@ -440,6 +474,17 @@ internal fun installWordTracing(
                             }
                         },
                     )
+            }
+            if (targets.size > 1 && pick != null) {
+                add(
+                    JMenu("$contextLabel · ${noun}s").apply {
+                        name = "context-$key"
+                        toolTipText = "Pick one of the ${targets.size} ${noun}s “${context.query}” cites as context"
+                        targets.take(GO_TO_LIMIT).forEachIndexed { index, target ->
+                            add(contextItem(target.path.ifEmpty { target.label }, target).apply { name = "context-$key:$index" })
+                        }
+                    },
+                )
             }
         }
     }
@@ -499,7 +544,7 @@ internal fun installWordTracing(
         }
         val tabContext = if (start != end) selected else next ?: linked
         if (linked != null || start != end || next != null) menu.addSearchTab(tabContext)
-        (if (start != end) selected else linked)?.let { menu.addGoTo(it) }
+        (if (start != end) selected else linked)?.let { menu.addGoTo(it, point) }
         return menu.takeIf { it.componentCount > 0 }
     }
     val tooltip = area.toolTipText

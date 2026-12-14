@@ -67,7 +67,10 @@ internal fun findSourceGaps(
     val boundaries = splitBefore.sorted()
     var boundaryIndex = 0
 
-    fun addUncovered(first: Int, last: Int) {
+    fun addUncovered(
+        first: Int,
+        last: Int,
+    ) {
         var start = first
         while (boundaryIndex < boundaries.size && boundaries[boundaryIndex] <= last) {
             val boundary = boundaries[boundaryIndex++]
@@ -91,6 +94,7 @@ internal fun findSourceGaps(
     val result = mutableListOf<IntRange>()
     for (range in uncovered) {
         val trivial = BooleanArray(range.last - range.first + 1) { isTrivialSourceLine(lines[range.first - 1 + it], python) }
+
         fun isTrivial(row: Int): Boolean = trivial[row - range.first]
 
         fun isSignificant(row: Int): Boolean = !isTrivial(row) && row !in ignoredLines

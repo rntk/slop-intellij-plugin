@@ -71,3 +71,18 @@ internal fun canvasSourceDiff(
 /** `Diff · +added −removed`, as the Diff tab's title. */
 internal fun canvasDiffTitle(rows: List<CanvasDiffRow>): String =
     "Diff · +${rows.count { it.kind == CanvasDiffRow.Kind.ADDED }} −${rows.count { it.kind == CanvasDiffRow.Kind.REMOVED }}"
+
+/**
+ * The 1-based new-side file line that the diff row at 0-based [index] stands for: its own line, or for a removed or gap row
+ * the next row's, else the previous row's. Null when no row has a new-side line.
+ */
+internal fun canvasDiffRowLine(
+    rows: List<CanvasDiffRow>,
+    index: Int,
+): Int? {
+    if (rows.isEmpty()) return null
+    val at = index.coerceIn(rows.indices)
+    return rows[at].new
+        ?: (at + 1 until rows.size).firstNotNullOfOrNull { rows[it].new }
+        ?: (at - 1 downTo 0).firstNotNullOfOrNull { rows[it].new }
+}

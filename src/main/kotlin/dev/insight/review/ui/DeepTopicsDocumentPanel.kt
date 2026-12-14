@@ -5,6 +5,7 @@ import com.intellij.ide.ui.UISettings
 import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.openapi.project.Project
 import com.intellij.ui.JBColor
+import com.intellij.ui.awt.RelativePoint
 import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
@@ -15,8 +16,12 @@ import dev.insight.codereview.DeepTopicDocumentFile
 import dev.insight.codereview.DeepTopicSource
 import dev.insight.codereview.DeepTopicSpan
 import dev.insight.codereview.deepTopicDocument
+import dev.insight.context.ContextData
+import dev.insight.context.ContextPick
+import dev.insight.context.installContextKeys
 import dev.insight.review.ReviewCodeLocation
 import dev.insight.review.ReviewCodeNavigation
+import dev.insight.review.ReviewSource
 import dev.insight.review.TopicOutline
 import dev.insight.ui.pixelBorder
 import java.awt.Color
@@ -33,6 +38,7 @@ import java.awt.geom.Rectangle2D
 import javax.swing.CellRendererPane
 import javax.swing.JComponent
 import javax.swing.JPanel
+import javax.swing.JPopupMenu
 import javax.swing.border.MatteBorder
 import kotlin.math.roundToInt
 
@@ -58,6 +64,15 @@ internal class DeepTopicsDocumentPanel(
     private val depth = maxOf(state.railDepth(outline), if (outline.pending != null) 1 else 0)
     internal val document: DeepTopicDocument = deepTopicDocument(outline.files, card.topics.labels, depth)
     private val labels = card.topics.labels
+    private val host get() = actions.contextHost
+
+    /** The whole file of each path, for the Context picker: the review's own source, else the one a declaration came from. */
+    private val sourcesByPath: Map<String, ReviewSource> =
+        buildMap {
+            card.summaries.tree.nodes
+                .forEach { node -> node.file?.let { putIfAbsent(it.path, it) } }
+            document.files.forEach { file -> file.atoms.firstNotNullOfOrNull { it.sourceFile }?.let { putIfAbsent(file.filePath, it) } }
+        }
     private val reasons = card.summaries.fileTexts
     private val topicTexts =
         card.reading.let { reading ->
@@ -151,7 +166,11 @@ internal class DeepTopicsDocumentPanel(
                     CameraColumns.Column(pad.toDouble(), uniform),
                 ),
             )
-        ReviewCodeNavigation.install(this, project) { point -> locationAt(point) }
+        // Code shows the navigation menu with its declaration selected; headers and rail cards show their own entry menus.
+        ReviewCodeNavigation.useContext(
+            this,
+        ) { location -> sourcesByPath[location.path]?.let { hostContextData(host, it) } ?: ContextData() }
+        ReviewCodeNavigation.install(this, project, { point -> locationAt(point) }, keys = false) { location -> atomLines(location) }
         addMouseListener(
             object : MouseAdapter() {
                 override fun mousePressed(e: MouseEvent) = menu(e)
@@ -160,13 +179,18 @@ internal class DeepTopicsDocumentPanel(
 
                 private fun menu(e: MouseEvent) {
                     if (!e.isPopupTrigger) return
-                    val span = spanAt(e.point)?.takeIf { it.identity != null } ?: return
-                    val popup = actions.entryMenu?.invoke(ChangeTopicsViewState.TOPIC + span.identity) ?: return
-                    if (popup.componentCount == 0) return
+                    val target = targetAt(e.point) ?: return
+                    val popup = menuFor(target, RelativePoint(this@DeepTopicsDocumentPanel, e.point)) ?: return
                     popup.show(this@DeepTopicsDocumentPanel, e.x, e.y)
                     e.consume()
                 }
             },
+        )
+        installContextKeys(
+            this,
+            focusedBounds = { focused()?.second },
+            showMenu = { at -> focused()?.first?.let { target -> showMenu(target, at) } },
+            showPicker = { at -> focused()?.first?.let { target -> showPicker(target, at) } },
         )
         applyActive()
     }
@@ -272,10 +296,138 @@ internal class DeepTopicsDocumentPanel(
         return ReviewCodeLocation(item.file.filePath, item.file.text, row, column, item.file.absolutePath, SourceSide.CURRENT, null)
     }
 
+    /** What a context menu or the Context picker acts on: a file header, a rail card, or code. */
+    private sealed interface Target {
+        class Header(
+            val file: DeepTopicDocumentFile,
+        ) : Target
+
+        class Span(
+            val span: DeepTopicSpan,
+        ) : Target
+
+        class Code(
+            val location: ReviewCodeLocation,
+        ) : Target
+    }
+
+    /** The last place the pointer was over the document, which the keyboard acts on until a card is selected. */
+    private var pointer: Point? = null
+
+    private fun targetAt(screen: Point): Target? =
+        headerAt(screen)?.let { Target.Header(it) }
+            ?: spanAt(screen)?.let { Target.Span(it) }
+            ?: locationAt(screen)?.let { Target.Code(it) }
+
+    /** The lines of the declaration holding [location], so a pick from its code selects exactly that declaration. */
+    private fun atomLines(location: ReviewCodeLocation): IntRange? =
+        laid
+            .firstOrNull { it.file.filePath == location.path }
+            ?.file
+            ?.atomAt(location.line)
+            ?.lines
+
+    /** What the keyboard acts on with its screen bounds: what the pointer last rested on, else the selected card, else the first header. */
+    private fun focused(): Pair<Target, Rectangle>? {
+        pointer?.let { point ->
+            val target = targetAt(point) ?: return@let
+            val bounds =
+                when (target) {
+                    is Target.Header -> headerAreas.firstOrNull { it.second === target.file }?.first?.bounds
+                    is Target.Span -> cardOnScreen(target.span).bounds
+                    is Target.Code -> Rectangle(point.x, point.y, 0, 0)
+                }
+            return target to (bounds ?: Rectangle(point.x, point.y, 0, 0))
+        }
+        document.spans.firstOrNull { isSelected(it) }?.let { return Target.Span(it) to cardOnScreen(it).bounds }
+        return headerAreas.firstOrNull()?.let { (area, file) -> Target.Header(file) to area.bounds }
+    }
+
+    /** The menu of [target], whose Context picker opens at [at]; none for code, which shows the navigation menu. */
+    private fun menuFor(
+        target: Target,
+        at: RelativePoint,
+    ): JPopupMenu? {
+        val menu =
+            when (target) {
+                is Target.Header ->
+                    project?.let { JPopupMenu().also { menu -> addReviewContextItem(menu, it, at) { filePick(target.file) } } }
+                is Target.Span -> {
+                    val identity = target.span.identity
+                    if (identity != null) {
+                        actions.entryMenu?.invoke(ChangeTopicsViewState.TOPIC + identity)?.also { it.anchorContextItems(at) }
+                    } else {
+                        project?.let { JPopupMenu().also { menu -> addReviewContextItem(menu, it, at) { pendingPick(target.span) } } }
+                    }
+                }
+                is Target.Code -> null
+            }
+        return menu?.takeIf { it.componentCount > 0 }
+    }
+
+    private fun showMenu(
+        target: Target,
+        at: RelativePoint,
+    ) {
+        val point = at.getPoint(this)
+        if (target is Target.Code) {
+            project?.let { ReviewCodeNavigation.showMenu(it, target.location, this, point, atomLines(target.location)) }
+        } else {
+            menuFor(target, at)?.show(this, point.x, point.y)
+        }
+    }
+
+    private fun showPicker(
+        target: Target,
+        at: RelativePoint,
+    ) {
+        if (target is Target.Code) {
+            project?.let { ReviewCodeNavigation.pick(it, target.location, this, at.getPoint(this), atomLines(target.location)) }
+        } else {
+            menuFor(target, at)?.pickContext(this, at)
+        }
+    }
+
+    /** The picker's scopes for a whole file of the document. */
+    private fun filePick(file: DeepTopicDocumentFile): ContextPick? =
+        project?.let {
+            deepTopicContextPick(
+                it,
+                file.filePath,
+                file.atoms,
+                sourcesByPath,
+                host.openOnCanvas,
+                host.openOnWall,
+                host.reviewDestinations(),
+                host.summaryActions,
+            )
+        }
+
+    /** The picker's scopes for the declarations of a card still awaiting a topic: one declaration, or the lines the run covers. */
+    private fun pendingPick(span: DeepTopicSpan): ContextPick? {
+        val project = project ?: return null
+        val file = document.files[span.file]
+        return if (span.atoms.size == 1) {
+            deepTopicContextPick(
+                project,
+                "Awaiting topic",
+                span.atoms,
+                sourcesByPath,
+                host.openOnCanvas,
+                host.openOnWall,
+                host.reviewDestinations(),
+                host.summaryActions,
+            )
+        } else {
+            sourcesByPath[file.filePath]?.let { sourceRangeContextPick(project, it, span.lines, host) }
+        }
+    }
+
     override fun hover(
         document: Point2D.Double?,
         screen: Point?,
     ) {
+        if (screen != null) pointer = screen
         val span = screen?.let(::spanAt)
         val atom = if (span == null) screen?.let(::atomAt) else null
         val link = screen != null && links.any { it.first.contains(screen) }
@@ -549,7 +701,9 @@ internal class DeepTopicsDocumentPanel(
         val classified = item.file.atoms.count { it.path in labels }
         val details =
             listOfNotNull(
-                item.file.filePath.substringBeforeLast('/', "").takeIf { it.isNotEmpty() },
+                item.file.filePath
+                    .substringBeforeLast('/', "")
+                    .takeIf { it.isNotEmpty() },
                 "${count(item.file.atoms.size, "symbol")} · $classified classified",
             ).joinToString(" · ")
         g.font = small

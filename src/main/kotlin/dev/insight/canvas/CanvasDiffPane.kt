@@ -10,12 +10,20 @@ import com.intellij.openapi.editor.highlighter.EditorHighlighterFactory
 import com.intellij.openapi.editor.markup.HighlighterLayer
 import com.intellij.openapi.editor.markup.TextAttributes
 import com.intellij.openapi.fileTypes.FileTypeManager
+import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.Project
 import com.intellij.ui.JBColor
+import com.intellij.ui.awt.RelativePoint
+import dev.insight.InsightBundle
+import dev.insight.context.installContextKeys
 import java.awt.BorderLayout
 import java.awt.Dimension
+import java.awt.Rectangle
+import java.awt.datatransfer.StringSelection
 import java.awt.event.MouseWheelEvent
+import javax.swing.JMenuItem
 import javax.swing.JPanel
+import javax.swing.JPopupMenu
 
 /**
  * A native read-only viewer of a file's changed hunks, [rows], highlighted like [path]'s file type. Added and removed lines
@@ -25,6 +33,8 @@ internal class CanvasDiffPane(
     project: Project,
     path: String,
     val rows: List<CanvasDiffRow>,
+    /** Offers the Context picker at [at] for the 1-based new-side file line, null when the diff has none. */
+    private val openContext: (line: Int?, at: RelativePoint) -> Unit = { _, _ -> },
     wheel: (MouseWheelEvent) -> Unit,
 ) : JPanel(BorderLayout()),
     Disposable {
@@ -77,7 +87,45 @@ internal class CanvasDiffPane(
                 TextAttributes().apply { backgroundColor = background },
             )
         }
+        editor.installPopupHandler { event ->
+            val row = event.logicalPosition.line
+            showContextMenu(row, RelativePoint(event.mouseEvent))
+            true
+        }
+        installContextKeys(
+            editor.contentComponent,
+            focusedBounds = { caretBounds() },
+            showMenu = { at -> showContextMenu(editor.caretModel.logicalPosition.line, at) },
+            showPicker = { at -> openContext(canvasDiffRowLine(rows, editor.caretModel.logicalPosition.line), at) },
+        )
         add(editor.component, BorderLayout.CENTER)
+    }
+
+    private fun caretBounds(): Rectangle? =
+        editor.visualPositionToXY(editor.caretModel.visualPosition).let { Rectangle(it.x, it.y, 0, editor.lineHeight) }
+
+    private fun showContextMenu(
+        row: Int,
+        at: RelativePoint,
+    ) {
+        val line = canvasDiffRowLine(rows, row)
+        val selected = editor.selectionModel.selectedText
+        val menu = JPopupMenu()
+        menu.add(
+            JMenuItem(InsightBundle.message("canvas.context.open")).apply {
+                name = "canvas-diff-action:Context"
+                isEnabled = line != null
+                addActionListener { openContext(line, at) }
+            },
+        )
+        menu.add(
+            JMenuItem("Copy").apply {
+                name = "canvas-diff-action:Copy"
+                isEnabled = selected != null
+                addActionListener { selected?.let { CopyPasteManager.getInstance().setContents(StringSelection(it)) } }
+            },
+        )
+        menu.show(at.component, at.point.x, at.point.y)
     }
 
     fun applyZoom(zoom: Double) {

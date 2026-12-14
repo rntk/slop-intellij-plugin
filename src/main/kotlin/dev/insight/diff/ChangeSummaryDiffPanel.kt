@@ -5,11 +5,17 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.IconButton
 import com.intellij.openapi.util.Disposer
 import com.intellij.ui.InplaceButton
+import com.intellij.ui.awt.RelativePoint
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.context.ContextData
+import dev.insight.context.ContextKeys
+import dev.insight.context.ContextOrigin
+import dev.insight.context.prepareContextPicker
+import dev.insight.context.reviewDiffPick
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
@@ -17,11 +23,11 @@ import dev.insight.review.ui.ChangeSummariesViewState
 import dev.insight.review.ui.ChangeSummaryActions
 import dev.insight.review.ui.SummariesCard
 import dev.insight.review.ui.SummaryDiffView
-import dev.insight.review.ui.summaryEntryMenu
-import dev.insight.review.ui.summaryNodeIcon
 import dev.insight.review.ui.SummaryLead
 import dev.insight.review.ui.SummarySection
 import dev.insight.review.ui.forSummaryText
+import dev.insight.review.ui.summaryEntryMenu
+import dev.insight.review.ui.summaryNodeIcon
 import dev.insight.review.ui.summaryNodeTitle
 import dev.insight.review.wall.WallLine
 import dev.insight.review.wall.wallPinsSummary
@@ -136,6 +142,7 @@ internal class ChangeSummaryDiffPanel(
                 override fun componentResized(e: ComponentEvent) = rewrap()
             },
         )
+
         fun collect(node: SummaryNode) {
             if (!state.shows(node, card.summaries) || node.kind == SummaryKind.CHUNK) return
             visible[node.id] = node
@@ -231,7 +238,12 @@ internal class ChangeSummaryDiffPanel(
     private fun blockView(node: SummaryNode): SummaryDiffBlockView {
         val file = node.file as ReviewFile
         return blocks.getOrPut(file.path) {
-            SummaryDiffBlockView(file, zoom, highlights::attach) { clickedFile, line ->
+            SummaryDiffBlockView(file, zoom, highlights::attach, onContext = {
+                line,
+                at,
+                ->
+                showBlockContext(node, file, line, at)
+            }) { clickedFile, line ->
                 openDiff?.invoke(clickedFile, line) ?: actions.openNode(node)
             }.apply {
                 name = "summary-diff-viewer:${file.path}"
@@ -244,6 +256,28 @@ internal class ChangeSummaryDiffPanel(
                     },
                 )
             }
+        }
+    }
+
+    /** Opens the Context picker for [file]'s block at [line], carrying the summaries view's destinations, summaries and openers. */
+    private fun showBlockContext(
+        node: SummaryNode,
+        file: ReviewFile,
+        line: WallLine?,
+        at: RelativePoint,
+    ) {
+        val project = actions.contextProject ?: project ?: return
+        val data = ContextData()
+        actions.reviewDestinations().takeIf { it.isNotEmpty() }?.let { data.put(ContextKeys.REVIEW_DESTINATIONS, it) }
+        actions.contextSummaryActions?.let { data.put(ContextKeys.SUMMARY_GENERATION, it) }
+        actions.openOnCanvas?.let { open ->
+            data.put(ContextKeys.OPEN_ON_CANVAS) { context -> open(node.copy(lines = context.lines ?: node.lines)) }
+        }
+        actions.openOnWall?.let { open -> data.put(ContextKeys.OPEN_ON_DIFFS_WALL) { _ -> open(node) } }
+        val (side, number) = wallLineSide(line)
+        val reviewFiles = actions.contextSources.filterIsInstance<ReviewFile>().ifEmpty { listOf(file) }
+        prepareContextPicker(project, at.component, at) {
+            reviewDiffPick(project, ContextOrigin.OTHER, file, number, side, reviewFiles, data)
         }
     }
 
@@ -435,7 +469,12 @@ internal class ChangeSummaryDiffPanel(
             name = "summary-diff-panels"
             border = null
             preferredSize = Dimension(width, height)
-            bindKey(this, JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT, KeyStroke.getKeyStroke(KeyEvent.VK_F6, 0), "summary-diff-switch-pane") {
+            bindKey(
+                this,
+                JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT,
+                KeyStroke.getKeyStroke(KeyEvent.VK_F6, 0),
+                "summary-diff-switch-pane",
+            ) {
                 val owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner
                 if (owner != null && SwingUtilities.isDescendingFrom(owner, treeRows)) {
                     focusDiffPane()
@@ -525,7 +564,10 @@ internal class ChangeSummaryDiffPanel(
         }
     }
 
-    private fun summaryText(node: SummaryNode): String? = card.summaries.reading.text(node.id)?.takeIf { it.isNotBlank() }
+    private fun summaryText(node: SummaryNode): String? =
+        card.summaries.reading
+            .text(node.id)
+            ?.takeIf { it.isNotBlank() }
 
     private val missingSummary get() = if (card.running) "Summarizing…" else "No summary yet"
 
@@ -551,8 +593,7 @@ internal class ChangeSummaryDiffPanel(
                     if (sticky) "summary-diff-sticky" else "summary-diff",
                     ::syncProses,
                     forceClamped = forceClampSummary,
-                )
-                    .also { (if (sticky) stickyProses else blockProses).add(it) }
+                ).also { (if (sticky) stickyProses else blockProses).add(it) }
             } else {
                 actions.fillLink(node, JBFont.small().zoomed(zoom))
                     ?: JLabel(missingSummary).apply {
@@ -560,18 +601,19 @@ internal class ChangeSummaryDiffPanel(
                         foreground = UIUtil.getContextHelpForeground()
                     }
             }
-        return SummarySection(BorderLayout(), scaled(8), 0).apply {
-            name = (if (sticky) "summary-diff-sticky-summary:" else "summary-diff-summary:") + node.identity
-            border = JBUI.Borders.empty(6, 10)
-            add(body, BorderLayout.WEST)
-            installMenu(this, node)
-        }.let { band ->
-            JPanel(BorderLayout()).apply {
-                isOpaque = false
-                border = JBUI.Borders.empty(2, 8, 4, 8)
-                add(band, BorderLayout.WEST)
+        return SummarySection(BorderLayout(), scaled(8), 0)
+            .apply {
+                name = (if (sticky) "summary-diff-sticky-summary:" else "summary-diff-summary:") + node.identity
+                border = JBUI.Borders.empty(6, 10)
+                add(body, BorderLayout.WEST)
+                installMenu(this, node)
+            }.let { band ->
+                JPanel(BorderLayout()).apply {
+                    isOpaque = false
+                    border = JBUI.Borders.empty(2, 8, 4, 8)
+                    add(band, BorderLayout.WEST)
+                }
             }
-        }
     }
 
     /**
@@ -773,18 +815,19 @@ internal class ChangeSummaryDiffPanel(
                 actions.fillLink(node, JBFont.small().zoomed(zoom)) ?: return null
             }
         val bar = scaled(3)
-        return SummaryLead(BorderLayout(), bar, scaled(8), 0).apply {
-            name = "summary-diff-directory-summary:${node.identity}"
-            border = JBUI.Borders.empty(6, 3 + 8, 6, 8)
-            add(body, BorderLayout.CENTER)
-            installMenu(this, node)
-        }.let { lead ->
-            JPanel(BorderLayout()).apply {
-                isOpaque = false
-                border = JBUI.Borders.empty(0, 8, 8, 8)
-                add(lead, BorderLayout.CENTER)
+        return SummaryLead(BorderLayout(), bar, scaled(8), 0)
+            .apply {
+                name = "summary-diff-directory-summary:${node.identity}"
+                border = JBUI.Borders.empty(6, 3 + 8, 6, 8)
+                add(body, BorderLayout.CENTER)
+                installMenu(this, node)
+            }.let { lead ->
+                JPanel(BorderLayout()).apply {
+                    isOpaque = false
+                    border = JBUI.Borders.empty(0, 8, 8, 8)
+                    add(lead, BorderLayout.CENTER)
+                }
             }
-        }
     }
 
     private fun blockWrapWidth(): Int {
@@ -822,16 +865,22 @@ internal class ChangeSummaryDiffPanel(
                 override fun focusLost(e: FocusEvent) = updateSelectionBackgrounds(false)
             },
         )
+
         fun moveBy(delta: Int) {
             if (displayedNodes.isEmpty()) return
             val current = displayedNodes.indexOfFirst { it.identity == state.selected }.let { if (it < 0) 0 else it }
             val next = (current + delta).coerceIn(0, displayedNodes.lastIndex)
             selectAndScrollTree(displayedNodes[next])
         }
+
         fun pageRows(): Int {
             val scroll = SwingUtilities.getAncestorOfClass(JScrollPane::class.java, treeRows) as? JScrollPane
             val viewportHeight = scroll?.viewport?.height ?: 0
-            val rowHeight = rowComponents.values.firstOrNull()?.height?.takeIf { it > 0 } ?: scaled(26)
+            val rowHeight =
+                rowComponents.values
+                    .firstOrNull()
+                    ?.height
+                    ?.takeIf { it > 0 } ?: scaled(26)
             return (viewportHeight / rowHeight).coerceAtLeast(1)
         }
         for (code in listOf(KeyEvent.VK_UP, KeyEvent.VK_KP_UP)) {

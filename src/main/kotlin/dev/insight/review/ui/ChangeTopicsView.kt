@@ -6,6 +6,7 @@ import com.intellij.openapi.editor.colors.EditorColorsManager
 import com.intellij.openapi.editor.colors.EditorFontType
 import com.intellij.openapi.project.Project
 import com.intellij.ui.JBColor
+import com.intellij.ui.awt.RelativePoint
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.agent.SourceSide
@@ -37,6 +38,7 @@ import java.awt.Graphics
 import java.awt.Graphics2D
 import javax.swing.JComponent
 import javax.swing.JPopupMenu
+import javax.swing.text.JTextComponent
 import kotlin.math.roundToInt
 
 /** What the canvas shows for a tab's topics: the labels so far, the summaries beside each file, and whether a turn can run. */
@@ -271,13 +273,25 @@ internal class ChangeTopicActions(
     val review: SummaryReviewPresentation? = null,
     /** Summary actions for the entry with this reading identity, such as filling or regenerating its summaries; null hides them. */
     val entryMenu: ((String) -> JPopupMenu)? = null,
+    /** The review's callbacks a Context picker opened on a file or declaration carries into other views. */
+    val contextHost: AtomsContextHost = AtomsContextHost(),
+    /** Links the paths, line references and symbols of the summary [String] of the entry with the reading identity [String] in the text; null leaves them plain. */
+    val textLinks: ((JTextComponent, String, String) -> Unit)? = null,
 ) {
+    /** Links what the summary [text] of [identity] refers to; call before [installEntryMenu] so the link menu holds the entry's items. */
+    fun installTextLinks(
+        area: JTextComponent,
+        identity: String,
+        text: String,
+    ) = textLinks?.invoke(area, identity, text)
+
     fun installEntryMenu(
         component: JComponent,
         identity: String,
+        at: RelativePoint? = null,
     ) {
         val menu = entryMenu ?: return
-        installSummaryEntryMenu(component) { menu(identity) }
+        installSummaryEntryMenu(component) { menu(identity).also { it.anchorContextItems(at) } }
     }
 }
 
@@ -325,6 +339,13 @@ internal class ChangeTopicsPanel(
     override fun installEntryMenu(
         component: JComponent,
         target: EntryTarget,
+    ) = installEntryMenu(component, target, null)
+
+    /** As above; a menu opened from a pointer event opens its Context picker at [at], not at a corner of the canvas. */
+    override fun installEntryMenu(
+        component: JComponent,
+        target: EntryTarget,
+        at: RelativePoint?,
     ) {
         val identity =
             when (target) {
@@ -332,7 +353,7 @@ internal class ChangeTopicsPanel(
                 is EntryTarget.OfFile -> "file:${target.file.path}"
                 is EntryTarget.OfPart -> "file:${target.part.file.path}"
             } ?: return
-        actions.installEntryMenu(component, identity)
+        actions.installEntryMenu(component, identity, at)
     }
 
     /** A topic's reading identity names its card. */
@@ -360,7 +381,8 @@ internal class ChangeTopicsPanel(
             }
         ).also { area ->
             val readingIdentity = nodesByKey[identity]?.let(ChangeTopicsViewState::identity) ?: identity
-            if (summary != null) installWordTracing(area as javax.swing.text.JTextComponent, readingIdentity, summary, state, actions.trace)
+            if (summary != null) actions.installTextLinks(area as JTextComponent, readingIdentity, summary)
+            if (summary != null) installWordTracing(area as JTextComponent, readingIdentity, summary, state, actions.trace)
         }.let { area ->
             val readingIdentity = nodesByKey[identity]?.let(ChangeTopicsViewState::identity) ?: identity
             actions.review?.body(readingIdentity, area) ?: area

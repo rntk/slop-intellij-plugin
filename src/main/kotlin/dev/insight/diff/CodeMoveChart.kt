@@ -7,6 +7,7 @@ import com.intellij.ui.scale.JBUIScale
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.context.installContextKeys
 import dev.insight.ui.AccessibleCanvas
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.itemAnnouncement
@@ -19,6 +20,7 @@ import java.awt.Font
 import java.awt.FontMetrics
 import java.awt.Graphics
 import java.awt.Graphics2D
+import java.awt.Point
 import java.awt.Rectangle
 import java.awt.RenderingHints
 import java.awt.event.MouseAdapter
@@ -26,6 +28,17 @@ import java.awt.event.MouseEvent
 import java.awt.geom.Line2D
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+/** What a Context request on the moves chart is about: one file, or a move of code from a file to another. */
+internal sealed interface MoveContext {
+    data class File(
+        val path: String,
+    ) : MoveContext
+
+    data class Move(
+        val selection: MoveSelection,
+    ) : MoveContext
+}
 
 /**
  * Files that lost code on the left, the files that received it on the right; a line's width is the number of moved
@@ -42,6 +55,8 @@ internal class CodeMoveChart(
     private val select: (MoveSelection) -> Unit,
     /** Shows one source file on its own. */
     private val focusSource: (String) -> Unit,
+    /** Asks the host for the Context menu or picker of a file or a move, from a right-click or the keyboard. */
+    private val onContext: ContextRequest<MoveContext>? = null,
 ) : AccessibleCanvas() {
     internal data class Node(
         val label: String,
@@ -106,6 +121,15 @@ internal class CodeMoveChart(
                 }
             },
         )
+        if (onContext != null) {
+            onContextClick({ point -> (nodeAt(point)?.let(::contextOf) ?: linkAt(point)?.let { contextOf(it.selection) }) }, onContext)
+            installContextKeys(
+                this,
+                { items.getOrNull(current)?.let(::boundsOf) },
+                { at -> contextOfItem(items.getOrNull(current))?.let { onContext(it, at, false) } },
+                { at -> contextOfItem(items.getOrNull(current))?.let { onContext(it, at, true) } },
+            )
+        }
         addMouseMotionListener(
             object : MouseAdapter() {
                 override fun mouseMoved(e: MouseEvent) {
@@ -160,6 +184,31 @@ internal class CodeMoveChart(
     }
 
     private fun activate(link: Link) = select(link.selection)
+
+    /** What the Context picker covers for [node]: its file, or for a destination fanned out of the focused file, that move. */
+    private fun contextOf(node: Node): MoveContext =
+        when {
+            node.left -> MoveContext.File(node.source ?: node.selection!!.source)
+            source == null -> MoveContext.File(node.selection!!.target!!)
+            else -> contextOf(node.selection!!)
+        }
+
+    private fun contextOf(selection: MoveSelection): MoveContext =
+        if (selection.target == null) MoveContext.File(selection.source) else MoveContext.Move(selection)
+
+    private fun contextOfItem(item: Any?): MoveContext? =
+        when (item) {
+            is Node -> contextOf(item)
+            is Link -> contextOf(item.selection)
+            else -> null
+        }
+
+    private fun boundsOf(item: Any): Rectangle? =
+        when (item) {
+            is Node -> item.bounds
+            is Link -> Rectangle(leftX, minOf(item.from.y, item.to.y), rightX - leftX, abs(item.to.y - item.from.y) + 1)
+            else -> null
+        }
 
     private fun moveTo(index: Int) {
         current = index
@@ -351,9 +400,13 @@ internal class CodeMoveChart(
         max: Int,
     ): Float = JBUIScale.scale(1.5f) + JBUIScale.scale(10f) * lines / maxOf(1, max)
 
-    private fun nodeAt(event: MouseEvent) = nodes.firstOrNull { it.bounds.contains(event.point) }
+    private fun nodeAt(event: MouseEvent) = nodeAt(event.point)
 
-    private fun linkAt(event: MouseEvent) =
+    private fun nodeAt(point: Point) = nodes.firstOrNull { it.bounds.contains(point) }
+
+    private fun linkAt(event: MouseEvent) = linkAt(event.point)
+
+    private fun linkAt(point: Point) =
         links
             .filter {
                 Line2D.ptSegDist(
@@ -361,8 +414,8 @@ internal class CodeMoveChart(
                     it.from.y.toDouble(),
                     rightX.toDouble(),
                     it.to.y.toDouble(),
-                    event.x.toDouble(),
-                    event.y.toDouble(),
+                    point.x.toDouble(),
+                    point.y.toDouble(),
                 ) <=
                     maxOf(JBUI.scale(4).toDouble(), it.stroke / 2.0)
             }.maxByOrNull { it.stroke }

@@ -5,9 +5,13 @@ import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.context.installContextKeys
 import dev.insight.ui.AccessibleCanvas
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.editorCodeFont
+import dev.insight.ui.itemAnnouncement
+import dev.insight.ui.itemNavigation
+import java.awt.BasicStroke
 import java.awt.Color
 import java.awt.Cursor
 import java.awt.Dimension
@@ -24,6 +28,11 @@ internal class DiffOverviewChart(
     internal val changes: WordChanges,
     private val chartWidth: Int,
     private val chartHeight: Int,
+    /**
+     * Asks the host for the Context menu or picker of a word list entry, or of the scope's whole change (null) when it is the
+     * line-count chart.
+     */
+    private val onContext: ContextRequest<WordChange?>? = null,
     private val open: (WordChange) -> Unit,
 ) : AccessibleCanvas() {
     internal data class Placed(
@@ -36,6 +45,12 @@ internal class DiffOverviewChart(
     private val wordFont = editorCodeFont(size = JBUI.scale(10).toFloat(), fallbackSize = JBUI.scale(10))
     private val lineChart = DiffLineChart(changes.lines)
     private val placed by lazy { place(false) + place(true) }
+
+    /** The word entries, then the line-count chart (null), in the order the keyboard visits them. */
+    private val items: List<WordChange?> by lazy { placed.map { it.change } + listOf(null) }
+    private var current = -1
+    private val overview =
+        "${changes.lines.deleted} deleted and ${changes.lines.added} added lines; most frequent changed words around them"
     internal val lineChartBounds: Rectangle
         get() {
             val width = minOf(JBUI.scale(280), chartWidth / 3)
@@ -44,10 +59,7 @@ internal class DiffOverviewChart(
         }
 
     init {
-        accessibleAs(
-            "Diff overview chart",
-            "${changes.lines.deleted} deleted and ${changes.lines.added} added lines; most frequent changed words around them",
-        )
+        accessibleAs("Diff overview chart", overview)
         preferredSize = Dimension(chartWidth, chartHeight)
         toolTipText = ""
         addMouseListener(
@@ -64,11 +76,52 @@ internal class DiffOverviewChart(
                 }
             },
         )
+        itemNavigation({ items.size }, { current }, ::moveTo) { index -> placed.getOrNull(index)?.let { open(it.change) } }
+        if (onContext != null) {
+            onContextClick({ point -> contextItemAt(point) }, { item, at, picker -> onContext(item.change, at, picker) })
+            installContextKeys(
+                this,
+                { boundsOf(current) },
+                { at -> if (current in items.indices) onContext(items[current], at, false) },
+                { at -> if (current in items.indices) onContext(items[current], at, true) },
+            )
+        }
     }
 
     internal fun placedWords(): List<Placed> = placed
 
     private fun at(event: MouseEvent) = placed.firstOrNull { it.bounds.contains(event.point) }
+
+    /** The word entry under [point], or the line-count chart (as an entry without a word) when the point is over it. */
+    private fun contextItemAt(point: java.awt.Point): ContextTarget? =
+        placed.firstOrNull { it.bounds.contains(point) }?.let { ContextTarget(it.change) }
+            ?: ContextTarget(null).takeIf { lineChartBounds.contains(point) }
+
+    private class ContextTarget(
+        val change: WordChange?,
+    )
+
+    private fun boundsOf(index: Int): Rectangle? = if (index == placed.size) lineChartBounds else placed.getOrNull(index)?.bounds
+
+    private fun moveTo(index: Int) {
+        current = index
+        val word = items.getOrNull(index)
+        accessibleContext?.accessibleDescription =
+            itemAnnouncement(
+                overview,
+                if (index !in
+                    items.indices
+                ) {
+                    null
+                } else {
+                    word?.let { "${it.word}, ${it.removed} removed, ${it.added} added" } ?: "line counts"
+                },
+                index,
+                items.size,
+            )
+        boundsOf(index)?.let { scrollRectToVisible(it) }
+        repaint()
+    }
 
     override fun getToolTipText(event: MouseEvent): String? =
         at(event)?.let {
@@ -145,6 +198,21 @@ internal class DiffOverviewChart(
             placed.forEach {
                 g2.color = if (it.added) ADDED else REMOVED
                 g2.drawString(it.text, it.bounds.x, it.bounds.y + ascent)
+            }
+            if (hasFocus()) {
+                boundsOf(current)?.let { bounds ->
+                    val pad = JBUI.scale(2)
+                    g2.color = JBUI.CurrentTheme.Focus.focusColor()
+                    g2.stroke = BasicStroke(JBUI.scale(2).toFloat())
+                    g2.drawRoundRect(
+                        bounds.x - pad,
+                        bounds.y - pad,
+                        bounds.width + 2 * pad,
+                        bounds.height + 2 * pad,
+                        JBUI.scale(6),
+                        JBUI.scale(6),
+                    )
+                }
             }
             g2.font = JBFont.small()
             g2.color = UIUtil.getContextHelpForeground()

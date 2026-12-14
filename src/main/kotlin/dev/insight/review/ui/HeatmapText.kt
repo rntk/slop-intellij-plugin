@@ -57,3 +57,13 @@ internal fun heatBarLabelX(
     val x = if (inside) axisStart + pad else barEnd + pad
     return if (!inside && x + textWidth > axisEnd + pad) null else x to inside
 }
+
+/** The Context picker's label for a heatmap block taken as a unit: its kind and name, then its lines, "Function render · lines 10-30". */
+internal fun heatBlockPickLabel(
+    name: String,
+    kindUnit: String?,
+    lines: IntRange,
+): String {
+    val title = if (kindUnit == null) name else "${kindUnit.replaceFirstChar { it.titlecase() }} $name"
+    return "$title · lines ${lines.first}-${lines.last}"
+}

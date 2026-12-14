@@ -9,6 +9,9 @@ import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.context.installContextKeys
+import dev.insight.context.prepareContextPicker
+import dev.insight.review.ReportTargetKind
 import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopics
@@ -21,6 +24,7 @@ import javax.swing.Icon
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
+import javax.swing.JPopupMenu
 import javax.swing.border.MatteBorder
 
 /**
@@ -231,6 +235,36 @@ internal class FileStructurePanel(
         }
     }
 
+    /** Context… for a neighboring file's link: by right click, the menu key or the Context picker's shortcut. */
+    private fun installNeighborContext(
+        link: ActionLink,
+        path: String,
+    ) {
+        val project = project ?: return
+        val pick = {
+            captureReportLinkContextPick(
+                project,
+                ReportTargetKind.FILE,
+                path,
+                null,
+                emptyList(),
+                null,
+                emptyMap(),
+                null,
+                null,
+                null,
+            )()
+        }
+        link.installTitleMenu {
+            JPopupMenu().also { addReviewContextItem(it, project, prepare = pick) }
+        }
+        installContextKeys(
+            link,
+            showMenu = { at -> link.componentPopupMenu?.show(at.component, at.point.x, at.point.y) },
+            showPicker = { at -> prepareContextPicker(project, link, at, pick) },
+        )
+    }
+
     private fun topicSummary(
         topic: String,
         paths: List<String>,
@@ -270,6 +304,7 @@ internal class FileStructurePanel(
                                 font = cardFont(JBFont.small())
                                 toolTipText = path
                                 minimumSize = Dimension(0, preferredSize.height)
+                                installNeighborContext(this, path)
                             },
                             BorderLayout.CENTER,
                         )
@@ -287,6 +322,21 @@ internal class FileStructurePanel(
             }
             toolTipText = if (labeled) "$topic · LLM interpretation of the neighboring files" else null
         }
+
+    /** Context… for the block a header, margin note or rail card belongs to, selecting its lines in the file. */
+    override fun installEntryMenu(
+        component: JComponent,
+        target: EntryTarget,
+    ) {
+        val project = project
+        val lines =
+            when (target) {
+                is EntryTarget.OfFile -> (target.file as? BlockSource)?.block?.lines
+                is EntryTarget.OfPart -> (target.part.file as? BlockSource)?.block?.lines
+                is EntryTarget.OfItem -> structure.blocks.getOrNull(target.item.first)?.lines
+            }
+        component.installTitleMenu(sourceContextMenu(project, card.file, lines))
+    }
 
     override fun openFile(file: ReviewSource) = actions.openFile(card.file.path, (file as? BlockSource)?.block?.lines?.first)
 

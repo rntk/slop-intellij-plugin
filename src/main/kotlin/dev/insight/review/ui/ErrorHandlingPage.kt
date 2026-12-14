@@ -63,6 +63,7 @@ import dev.insight.agent.projectContextTools
 import dev.insight.codereview.CodeExclusions
 import dev.insight.context.ContextSummaryActions
 import dev.insight.context.ReviewDestination
+import dev.insight.context.installContextKeys
 import dev.insight.core.describeFailure
 import dev.insight.core.runCatchingReported
 import dev.insight.decisions.DecisionFn
@@ -406,6 +407,12 @@ internal class ErrorHandlingPage(
                 selectionChangedByPress = true
                 activateNode(lastSelectedPathComponent as? DefaultMutableTreeNode)
             }
+            installContextKeys(
+                this,
+                focusedBounds = { selectionPath?.let { getRowForPath(it) }?.takeIf { it >= 0 }?.let { getRowBounds(it) } },
+                showMenu = { at -> keyboardTreeMenu(at)?.show(this, at.originalPoint.x, at.originalPoint.y) },
+                showPicker = { at -> keyboardTreeMenu(at)?.runContextItem(this, at.originalPoint.x, at.originalPoint.y) },
+            )
             addMouseListener(
                 object : MouseAdapter() {
                     override fun mousePressed(e: MouseEvent) {
@@ -699,7 +706,15 @@ internal class ErrorHandlingPage(
         )
 
     // Answers tab: asks the LLM separately about each filtered site and lets readers continue per-item chats.
-    internal val chatsTab = ErrorChatsTab(project, onOpenInEditor, ::revealSite, completion, chatTools)
+    internal val chatsTab =
+        ErrorChatsTab(
+            project,
+            onOpenInEditor,
+            ::revealSite,
+            completion,
+            chatTools,
+            ErrorContextHost(openOnCanvas, openOnWall, reviewDestinations, summaryActions),
+        )
 
     internal val mainTabs = JBTabbedPane().apply { name = "error-handling-main-tabs" }
 
@@ -1395,6 +1410,9 @@ internal class ErrorHandlingPage(
         }
     }
 
+    /** The menu of the selected tree row, for the menu keys and the Context shortcut. */
+    private fun keyboardTreeMenu(at: RelativePoint): JPopupMenu? = tree.selectionPath?.let { treeContextMenu(it, at) }
+
     private fun showTreeContextMenu(e: MouseEvent) {
         val path = tree.getPathForLocation(e.x, e.y) ?: return
         tree.selectionPath = path
@@ -1429,6 +1447,19 @@ internal class ErrorHandlingPage(
         when (val obj = node.userObject) {
             is ErrorDirectoryNode -> {
                 if (obj.fullPath.isEmpty()) return null
+                val files = errorDirectoryFiles(obj).mapNotNull { error -> content?.files?.firstOrNull { it.path == error.path } }
+                addSummaryContextItem(
+                    menu,
+                    project,
+                    directoryContextNode(obj.fullPath, obj.label, files.map { it.path }),
+                    files,
+                    openOnCanvas = openOnCanvas,
+                    openOnWall = openOnWall,
+                    reviewDestinations = reviewDestinations(),
+                    summaryActions = summaryActions,
+                    at = at,
+                )
+                if (menu.componentCount > 0) menu.addSeparator()
                 menu.add(
                     JMenuItem("Ignore folder \"${obj.label}\"").apply {
                         addActionListener { appendIgnorePattern(CodeExclusions.exact(obj.fullPath, directory = true)) }

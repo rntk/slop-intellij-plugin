@@ -11,11 +11,14 @@ import com.intellij.openapi.ui.MessageDialogBuilder
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.SearchTextField
+import com.intellij.ui.awt.RelativePoint
 import com.intellij.ui.components.JBList
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBUI
 import dev.insight.InsightBundle
 import dev.insight.callgraph.CallGraphService
+import dev.insight.context.installContextKeys
+import dev.insight.context.prepareContextPicker
 import dev.insight.core.ProjectPaths
 import dev.insight.ui.childSupervisorScope
 import dev.insight.ui.labelListCellRenderer
@@ -32,7 +35,9 @@ import java.awt.event.MouseEvent
 import javax.swing.DefaultListModel
 import javax.swing.JButton
 import javax.swing.JLabel
+import javax.swing.JMenuItem
 import javax.swing.JPanel
+import javax.swing.JPopupMenu
 import javax.swing.ListSelectionModel
 import javax.swing.Timer
 import javax.swing.event.DocumentEvent
@@ -128,6 +133,28 @@ internal class CanvasSessionsPanel(
                 }
             },
         )
+        list.addMouseListener(
+            object : MouseAdapter() {
+                override fun mousePressed(e: MouseEvent) = popup(e)
+
+                override fun mouseReleased(e: MouseEvent) = popup(e)
+
+                private fun popup(e: MouseEvent) {
+                    if (!e.isPopupTrigger) return
+                    val index = list.locationToIndex(e.point)
+                    if (index < 0 || list.getCellBounds(index, index)?.contains(e.point) != true) return
+                    list.selectedIndex = index
+                    e.consume()
+                    showSessionMenu(RelativePoint(e))
+                }
+            },
+        )
+        installContextKeys(
+            list,
+            focusedBounds = { list.selectedIndex.takeIf { it >= 0 }?.let { list.getCellBounds(it, it) } },
+            showMenu = ::showSessionMenu,
+            showPicker = ::showRootContext,
+        )
         list.inputMap.put(javax.swing.KeyStroke.getKeyStroke("ENTER"), "openSession")
         list.actionMap.put(
             "openSession",
@@ -174,6 +201,29 @@ internal class CanvasSessionsPanel(
         selectionIndexAfterFilter(filtered.map { it.id }, selected).let { if (it >= 0) list.selectedIndex = it }
         list.emptyText.text = sessionsEmptyText(entries.isNotEmpty())
         status.text = sessionsStatusText(filtered.size, entries.size)
+    }
+
+    /** Offers the selected session's Context picker, Open and Delete. */
+    private fun showSessionMenu(at: RelativePoint) {
+        if (list.selectedValue == null) return
+        JPopupMenu()
+            .apply {
+                add(
+                    JMenuItem(InsightBundle.message("canvas.context.open")).apply {
+                        name = "canvas-session-action:Context"
+                        addActionListener { showRootContext(at) }
+                    },
+                )
+                addSeparator()
+                add(JMenuItem("Open session").apply { addActionListener { openSelected() } })
+                add(JMenuItem("Delete").apply { addActionListener { deleteSelected() } })
+            }.show(at.component, at.point.x, at.point.y)
+    }
+
+    /** Offers the Context picker for the selected session's root file or directory. */
+    private fun showRootContext(at: RelativePoint) {
+        val root = list.selectedValue?.rootPath ?: return
+        prepareContextPicker(project, list, at) { sessionRootContextPick(project, root) }
     }
 
     private fun deleteSelected() {

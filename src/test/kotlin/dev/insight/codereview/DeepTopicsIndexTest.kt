@@ -215,15 +215,18 @@ class DeepTopicsIndexTest {
     @Test
     fun `identical gaps in different classes keep separate topics`() {
         val text = "class A {\nfun run() {}\nval flag = true\n}\nclass B {\nfun run() {}\nval flag = true\n}"
-        fun container(name: String, start: Int) =
-            OutlineDeclaration(
-                RadarSymbolKind.CLASS,
-                name,
-                start..start + 3,
-                bytes = 40,
-                symbols = RadarSymbols(),
-                children = listOf(fn("run", start + 1..start + 1)),
-            )
+
+        fun container(
+            name: String,
+            start: Int,
+        ) = OutlineDeclaration(
+            RadarSymbolKind.CLASS,
+            name,
+            start..start + 3,
+            bytes = 40,
+            symbols = RadarSymbols(),
+            children = listOf(fn("run", start + 1..start + 1)),
+        )
         val all = units(text, container("A", 1), container("B", 5))
         val (first, second) = all.filter { it.isGap }
         val core = Disk().core()

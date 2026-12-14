@@ -1,6 +1,8 @@
 package dev.insight.callgraph
 
 import com.intellij.codeInsight.hint.HintManager
+import com.intellij.openapi.actionSystem.ActionGroup
+import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
@@ -47,8 +49,14 @@ import com.intellij.psi.SmartPointerManager
 import com.intellij.psi.SmartPsiElementPointer
 import com.intellij.testFramework.LightVirtualFile
 import com.intellij.ui.JBColor
+import com.intellij.ui.awt.RelativePoint
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBUI
+import dev.insight.InsightBundle
+import dev.insight.context.ContextOrigin
+import dev.insight.context.captureEditorPick
+import dev.insight.context.installContextKeys
+import dev.insight.context.prepareContextPicker
 import dev.insight.context.showElementContext
 import dev.insight.core.openInEditor
 import dev.insight.core.readSynchronously
@@ -70,10 +78,12 @@ import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.Dimension
 import java.awt.FlowLayout
+import java.awt.Point
 import java.awt.Rectangle
 import java.awt.event.ComponentAdapter
 import java.awt.event.ComponentEvent
 import java.awt.event.InputEvent
+import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.beans.PropertyChangeListener
 import javax.swing.BoxLayout
@@ -515,6 +525,8 @@ internal class SourceCallChainPanel(
     private fun symbolMenu(
         target: Int?,
         near: Int,
+        anchor: RelativePoint? = null,
+        source: ViewerSource? = null,
     ): JPopupMenu =
         JPopupMenu().apply {
             fun item(
@@ -527,19 +539,47 @@ internal class SourceCallChainPanel(
                     addActionListener { action() }
                 },
             )
+
+            // The editor's own actions stay reachable at the end of the menu, as in the other embedded viewers.
+            fun editorActions() {
+                val viewer = source ?: return
+                val group =
+                    ActionManager.getInstance().getAction(viewer.editor.contextMenuGroupId ?: "EditorPopupMenu") as? ActionGroup ?: return
+                addSeparator()
+                item("Editor actions…") {
+                    val at = anchor ?: RelativePoint.getCenterOf(viewer.editor.contentComponent)
+                    ActionManager
+                        .getInstance()
+                        .createActionPopupMenu("InsightSourceCallChain", group)
+                        .apply { setTargetComponent(viewer.editor.contentComponent) }
+                        .component
+                        .show(at.component, at.originalPoint.x, at.originalPoint.y)
+                }
+            }
+            val element =
+                target?.let {
+                    file.result.pointers
+                        .getOrNull(it)
+                        ?.element
+                }
+            if (source != null) {
+                item(InsightBundle.message("action.Insight.PickContext.text")) { showEditorContext(source, anchor) }
+            }
             if (target == null) {
                 item("No application graph function here", enabled = false) {}
+                editorActions()
                 return@apply
             }
-            if (file.result.pointers.getOrNull(target) != null) {
-                item("Context…") {
-                    showElementContext(
-                        project,
-                        file.result.pointers
-                            .getOrNull(target)
-                            ?.element,
-                        this@SourceCallChainPanel,
-                    )
+            if (element != null) {
+                val label =
+                    if (source == null) {
+                        InsightBundle.message("action.Insight.PickContext.text")
+                    } else {
+                        "Context for ${graph.nodes[target].name}…"
+                    }
+                item(label) {
+                    val at = anchor ?: RelativePoint.getCenterOf(this@SourceCallChainPanel)
+                    showElementContext(project, element, this@SourceCallChainPanel, at)
                 }
             }
             val name = graph.nodes[target].name
@@ -557,7 +597,85 @@ internal class SourceCallChainPanel(
             item("Open $name side by side in new tab") { openTab(target, CallDirection.BOTH) }
             item("Open callers of $name in new tab", hasCallers) { openTab(target, CallDirection.CALLERS) }
             item("Open functions $name calls in new tab", hasCallees) { openTab(target, CallDirection.CALLEES) }
+            editorActions()
         }
+
+    /** The read-only source viewer a menu or picker was opened from. */
+    private class ViewerSource(
+        val editor: EditorEx,
+        val file: VirtualFile,
+    )
+
+    /** Opens the Context picker for the viewer's caret or selection, which also lists the function around it. */
+    private fun showEditorContext(
+        source: ViewerSource,
+        anchor: RelativePoint?,
+    ) {
+        val at = anchor ?: RelativePoint.getCenterOf(source.editor.contentComponent)
+        val build = captureEditorPick(project, ContextOrigin.EDITOR, source.editor, source.file)
+        prepareContextPicker(project, source.editor.contentComponent, at) { build() }
+    }
+
+    /** Opens the symbol menu of the function around [viewer]'s caret, anchored at [at] or at the caret. */
+    private fun showViewerMenu(
+        source: ViewerSource,
+        id: Int,
+        at: RelativePoint,
+    ) {
+        val viewer = source.editor
+        withSymbolAt(viewer.document, viewer.caretModel.offset) { target ->
+            val component = viewer.contentComponent
+            if (component.isShowing) {
+                val point = at.getPoint(component)
+                symbolMenu(target, id, at, source).show(component, point.x, point.y)
+            }
+        }
+    }
+
+    /** The caret's cell in the viewer's content component, to anchor keyboard-opened popups. */
+    private fun caretBounds(viewer: EditorEx): Rectangle {
+        val point = viewer.visualPositionToXY(viewer.caretModel.visualPosition)
+        return Rectangle(point.x, point.y, 1, viewer.lineHeight)
+    }
+
+    /**
+     * Right-click and the menu keys on a header or link [component] open the symbol menu of function [target], which starts with
+     * Context…; the Context shortcut opens the picker for it directly. [near] is the column new columns are added next to.
+     */
+    private fun installNodeMenu(
+        component: JComponent,
+        target: () -> Int,
+        near: Int,
+    ) {
+        component.addMouseListener(
+            object : MouseAdapter() {
+                override fun mousePressed(e: MouseEvent) = popup(e)
+
+                override fun mouseReleased(e: MouseEvent) = popup(e)
+
+                private fun popup(e: MouseEvent) {
+                    if (!e.isPopupTrigger) return
+                    symbolMenu(target(), near, RelativePoint(e)).show(component, e.x, e.y)
+                    e.consume()
+                }
+            },
+        )
+        if (!component.isFocusable) return
+        installContextKeys(
+            component,
+            showMenu = { at -> symbolMenu(target(), near, at).show(at.component, at.originalPoint.x, at.originalPoint.y) },
+            showPicker = { at ->
+                showElementContext(
+                    project,
+                    file.result.pointers
+                        .getOrNull(target())
+                        ?.element,
+                    this@SourceCallChainPanel,
+                    at,
+                )
+            },
+        )
+    }
 
     fun dispose() {
         disposed = true
@@ -580,6 +698,7 @@ internal class SourceCallChainPanel(
             JButton("Close").apply {
                 toolTipText = "Remove this column"
                 addActionListener { close(id) }
+                installNodeMenu(this, { id }, id)
             }
         private val links = JPanel().apply { layout = BoxLayout(this, BoxLayout.Y_AXIS) }
         private val body = JPanel(BorderLayout()).apply { add(JLabel("Source loads when this column is visible.")) }
@@ -590,10 +709,19 @@ internal class SourceCallChainPanel(
             maximumSize = Dimension(columnWidth, Int.MAX_VALUE)
             add(
                 JPanel(BorderLayout(0, JBUI.scale(4))).apply {
+                    installNodeMenu(this, { id }, id)
+                    installNodeMenu(title, { id }, id)
                     add(title, BorderLayout.NORTH)
-                    add(JLabel(node.location).apply { toolTipText = node.filePath }, BorderLayout.CENTER)
+                    add(
+                        JLabel(node.location).apply {
+                            toolTipText = node.filePath
+                            installNodeMenu(this, { id }, id)
+                        },
+                        BorderLayout.CENTER,
+                    )
                     add(
                         JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
+                            installNodeMenu(this, { id }, id)
                             add(
                                 JButton("Open source").apply {
                                     addActionListener {
@@ -601,12 +729,14 @@ internal class SourceCallChainPanel(
                                             OpenFileDescriptor(project, virtualFile, offset).navigate(true)
                                         }
                                     }
+                                    installNodeMenu(this, { id }, id)
                                 },
                             )
                             add(
                                 JButton("New tab").apply {
                                     toolTipText = "Open ${node.name} side by side in a new tab"
                                     addActionListener { openTab(id, CallDirection.BOTH) }
+                                    installNodeMenu(this, { id }, id)
                                 },
                             )
                             add(closeButton)
@@ -654,6 +784,7 @@ internal class SourceCallChainPanel(
                     horizontalAlignment = SwingConstants.LEFT
                     toolTipText = other.location
                     addActionListener { reveal(target) }
+                    installNodeMenu(this, { target }, id)
                 },
             )
         }
@@ -748,7 +879,7 @@ internal class SourceCallChainPanel(
                     TextAttributes().apply { backgroundColor = JBColor(Color(235, 240, 255), Color(47, 57, 77)) },
                     HighlighterTargetArea.LINES_IN_RANGE,
                 )
-                installSymbolActions(viewer)
+                installSymbolActions(viewer, source.first)
                 body.add(viewer.component, BorderLayout.CENTER)
                 viewer.caretModel.moveToOffset(start)
                 ApplicationManager.getApplication().invokeLater({
@@ -773,18 +904,35 @@ internal class SourceCallChainPanel(
         }
 
         /** Right-click offers the symbol's callers and calls, here or in a new tab; Ctrl/Cmd+click shows it next to this column. */
-        private fun installSymbolActions(viewer: EditorEx) {
+        private fun installSymbolActions(
+            viewer: EditorEx,
+            file: VirtualFile,
+        ) {
+            val viewerSource = ViewerSource(viewer, file)
             viewer.installPopupHandler { event ->
                 val mouse = event.mouseEvent
                 val component = mouse.component
                 val x = mouse.x
                 val y = mouse.y
-                withSymbolAt(
-                    viewer.document,
-                    event.offset,
-                ) { target -> if (component.isShowing) symbolMenu(target, id).show(component, x, y) }
+                val clicked = event.offset
+                // Right-clicking outside the selection moves the caret there, so Context… describes what was clicked.
+                val selection = viewer.selectionModel
+                if (!selection.hasSelection() || clicked !in selection.selectionStart..selection.selectionEnd) {
+                    viewer.caretModel.moveToOffset(clicked.coerceIn(0, viewer.document.textLength))
+                    selection.removeSelection()
+                }
+                val at = RelativePoint(component, Point(x, y))
+                withSymbolAt(viewer.document, clicked) { target ->
+                    if (component.isShowing) symbolMenu(target, id, at, viewerSource).show(component, x, y)
+                }
                 true
             }
+            installContextKeys(
+                viewer.contentComponent,
+                focusedBounds = { caretBounds(viewer) },
+                showMenu = { at -> showViewerMenu(viewerSource, id, at) },
+                showPicker = { at -> showEditorContext(viewerSource, at) },
+            )
             viewer.addEditorMouseListener(
                 object : EditorMouseListener {
                     override fun mouseClicked(event: EditorMouseEvent) {

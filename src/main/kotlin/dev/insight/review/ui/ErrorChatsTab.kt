@@ -25,6 +25,7 @@ import com.intellij.platform.util.progress.reportRawProgress
 import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.JBColor
 import com.intellij.ui.JBSplitter
+import com.intellij.ui.awt.RelativePoint
 import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
@@ -49,6 +50,7 @@ import dev.insight.chat.WidthPropagatingStackLayout
 import dev.insight.chat.containWheel
 import dev.insight.chat.createCopyMessageButton
 import dev.insight.chat.scrollBarCanScroll
+import dev.insight.context.installContextKeys
 import dev.insight.diff.ReviewFile
 import dev.insight.links.SymbolCandidate
 import dev.insight.links.SymbolMention
@@ -104,6 +106,7 @@ import java.awt.Graphics
 import java.awt.Graphics2D
 import java.awt.GridBagConstraints
 import java.awt.GridBagLayout
+import java.awt.Rectangle
 import java.awt.RenderingHints
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
@@ -112,7 +115,9 @@ import java.awt.event.MouseWheelListener
 import javax.swing.Icon
 import javax.swing.JButton
 import javax.swing.JComponent
+import javax.swing.JMenuItem
 import javax.swing.JPanel
+import javax.swing.JPopupMenu
 import javax.swing.JProgressBar
 import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
@@ -129,6 +134,7 @@ internal class ErrorChatsTab(
     private val revealSite: (path: String, range: ErrorHandlingRange) -> Unit,
     private val completion: suspend () -> CompletionFn? = { ChatSettings.getInstance().deferredCompletion() },
     private val chatTools: () -> List<ChatTool> = { project?.let(::projectContextTools).orEmpty() },
+    private val contextHost: ErrorContextHost? = null,
 ) : Disposable {
     internal enum class StateFilter(
         val label: String,
@@ -940,7 +946,9 @@ internal class ErrorChatsTab(
         }
         if (question == null) {
             listHost.add(
-                emptyState("Type a question above and click Get answers to ask the LLM about each of the ${currentCases.size} occurrences individually."),
+                emptyState(
+                    "Type a question above and click Get answers to ask the LLM about each of the ${currentCases.size} occurrences individually.",
+                ),
                 BorderLayout.CENTER,
             )
             refreshListHost()
@@ -961,7 +969,7 @@ internal class ErrorChatsTab(
             val byFile = visible.groupBy { it.file.path }
             for ((path, fileCases) in byFile) {
                 val answeredInFile = fileCases.count { it.id in cached }
-                val header = FileGroupHeader(path, answeredInFile, fileCases.size)
+                val header = FileGroupHeader(path, answeredInFile, fileCases.size) { at -> contextMenu(path, null, at) }
                 groupHeaders[path] = header
                 listPanel.add(header)
                 for (case in fileCases) {
@@ -1095,11 +1103,36 @@ internal class ErrorChatsTab(
         if (scope.isInitialized()) scope.value.cancel()
     }
 
+    /** Context… for the occurrence [occurrence] of [path], or for the whole file; empty when the file is not in the scope. */
+    private fun contextMenu(
+        path: String,
+        occurrence: ErrorHandlingRange?,
+        at: RelativePoint,
+    ): JPopupMenu {
+        val menu = JPopupMenu()
+        val source = sources.firstOrNull { it.path == path } ?: return menu
+        addSummaryContextItem(
+            menu,
+            project,
+            fileContextNode(source, occurrence?.let { it.startLine..it.endLine }),
+            listOf(source),
+            openOnCanvas = contextHost?.openOnCanvas,
+            openOnWall = contextHost?.openOnWall,
+            reviewDestinations = contextHost?.reviewDestinations?.invoke().orEmpty(),
+            summaryActions = contextHost?.summaryActions,
+            at = at,
+            occurrence = occurrence,
+        )
+        return menu
+    }
+
     /** Clean file section header shown when cards are grouped by file. */
     private class FileGroupHeader(
         path: String,
         answered: Int,
         total: Int,
+        /** The right-click menu of the file, shown at the given point. */
+        menu: (RelativePoint) -> JPopupMenu? = { null },
     ) : JPanel(BorderLayout(JBUI.scale(6), 0)) {
         private val countLabel =
             JBLabel().apply {
@@ -1132,6 +1165,7 @@ internal class ErrorChatsTab(
             updateAnswered(answered, total)
             add(left, BorderLayout.CENTER)
             add(countLabel, BorderLayout.EAST)
+            for (target in listOf(this, left, countLabel)) installContextPopup(target, menu)
         }
 
         fun updateAnswered(
@@ -1229,6 +1263,7 @@ internal class ErrorChatsTab(
             isOpaque = false
             add(buildHeader())
             add(bodyPanel)
+            installCardContext()
             refreshState()
         }
 
@@ -1286,6 +1321,7 @@ internal class ErrorChatsTab(
                         JBLabel(titleText).apply {
                             font = JBFont.label().asBold()
                             toolTipText = "${case.file.path}:${formatErrorLineSpan(case.range)}"
+                            installContextPopup(this, ::cardMenu)
                         },
                     )
                     add(PillLabel("${case.range.kind.label} · ${case.range.label}", KIND_PILL_BG, KIND_PILL_FG))
@@ -1387,8 +1423,38 @@ internal class ErrorChatsTab(
             return header
         }
 
+        /** The card's menu: Context… for its occurrence, then the actions of its header buttons. */
+        private fun cardMenu(at: RelativePoint): JPopupMenu {
+            val menu = contextMenu(case.file.path, case.range, at)
+            if (project != null) {
+                menu.add(
+                    JMenuItem(
+                        "Follow-up chat",
+                        AllIcons.Toolwindows.ToolWindowMessages,
+                    ).apply { addActionListener { openThread(case.id) } },
+                )
+            }
+            menu.add(
+                JMenuItem(
+                    "Show in Browse tab",
+                    AllIcons.Actions.Preview,
+                ).apply { addActionListener { revealSite(case.file.path, case.range) } },
+            )
+            return menu
+        }
+
+        private fun installCardContext() {
+            installContextKeys(
+                this,
+                focusedBounds = { Rectangle(0, 0, width, minOf(height, JBUI.scale(40))) },
+                showMenu = { at -> cardMenu(at).show(at.component, at.originalPoint.x, at.originalPoint.y) },
+                showPicker = { at -> cardMenu(at).runContextItem(at.component as JComponent, at.originalPoint.x, at.originalPoint.y) },
+            )
+        }
+
         private fun installThreadClickTarget(component: JComponent) {
             if (project == null) return
+            installContextPopup(component, ::cardMenu)
             component.cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
             component.addMouseListener(
                 object : MouseAdapter() {

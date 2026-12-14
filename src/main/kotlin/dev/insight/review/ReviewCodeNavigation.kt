@@ -32,18 +32,22 @@ import dev.insight.context.ContextOrigin
 import dev.insight.context.ContextPick
 import dev.insight.context.ContextScopeKind
 import dev.insight.context.capturedSourcePick
+import dev.insight.context.installContextKeys
 import dev.insight.context.prepareContextPicker
 import dev.insight.context.reviewDiffPick
 import dev.insight.core.openInTextEditor
 import dev.insight.diff.REVIEW_CONTEXT_FILES
 import dev.insight.diff.ReviewFile
 import java.awt.Component
+import java.awt.KeyboardFocusManager
 import java.awt.Point
+import java.awt.Rectangle
 import java.awt.event.InputEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.util.concurrent.Callable
 import javax.swing.JComponent
+import javax.swing.SwingUtilities
 
 private class VerifiedText(
     val document: Document,
@@ -187,6 +191,44 @@ internal object ReviewCodeNavigation {
         return ContextPick(source.origin, scopes, source.data)
     }
 
+    /** Opens the Context picker for [target] over [owner] at [point] (in [owner]'s coordinates); nothing without a target. */
+    internal fun pick(
+        project: Project,
+        target: ReviewCodeLocation?,
+        owner: JComponent,
+        point: Point,
+        selection: IntRange? = null,
+    ) {
+        val location = target ?: return
+        val data = reviewContext(owner, location)
+        prepareContextPicker(project, owner, RelativePoint(owner, point)) {
+            buildContextPick(project, location, data, selection)
+        }
+    }
+
+    /**
+     * Shows the navigation menu of [target] over [component] at [point] (in [component]'s coordinates): Context…, then Go to
+     * declaration and Find usages, then [more] items.
+     */
+    internal fun showMenu(
+        project: Project,
+        target: ReviewCodeLocation,
+        component: JComponent,
+        point: Point,
+        selection: IntRange? = null,
+        more: DefaultActionGroup.() -> Unit = {},
+    ) {
+        val group = DefaultActionGroup(pickerAction(project, target, component, point, selection))
+        group.addSeparator()
+        group.addAll(actions(project) { target })
+        group.more()
+        ActionManager
+            .getInstance()
+            .createActionPopupMenu("InsightReviewNavigation", group)
+            .component
+            .show(component, point.x, point.y)
+    }
+
     private fun pickerAction(
         project: Project,
         target: ReviewCodeLocation?,
@@ -195,13 +237,7 @@ internal object ReviewCodeNavigation {
         selection: IntRange? = null,
     ): AnAction =
         object : DumbAwareAction(InsightBundle.message("action.Insight.PickContext.text")) {
-            override fun actionPerformed(e: AnActionEvent) {
-                val location = target ?: return
-                val data = reviewContext(owner, location)
-                prepareContextPicker(project, owner, RelativePoint(owner, point)) {
-                    buildContextPick(project, location, data, selection)
-                }
-            }
+            override fun actionPerformed(e: AnActionEvent) = pick(project, target, owner, point, selection)
 
             override fun update(e: AnActionEvent) {
                 e.presentation.isEnabled = target != null
@@ -274,32 +310,76 @@ internal object ReviewCodeNavigation {
         }
     }
 
+    /**
+     * Menu and Context picker for the code under the pointer in [component]. With [keys], the menu key and Shift+F10 show the
+     * same menu, and the Context picker's shortcut opens its picker, at the pointer's last position in [component] while it
+     * has focus; clicking it then takes focus unless an ancestor already holds it. Hosts that hold focus themselves and map
+     * keys to locations of their own pass `keys = false`, and call [showMenu] and [pick].
+     */
     fun install(
         component: JComponent,
         project: Project?,
         location: (Point) -> ReviewCodeLocation?,
+    ) = install(component, project, location, keys = true)
+
+    fun install(
+        component: JComponent,
+        project: Project?,
+        location: (Point) -> ReviewCodeLocation?,
+        keys: Boolean,
+        /** The lines of [ReviewCodeLocation] to offer as the selection, such as the declaration the pointer is in; none by default. */
+        selection: (ReviewCodeLocation) -> IntRange? = { null },
     ) {
         if (project == null) return
+        var pointer: Point? = null
         component.addMouseListener(
             object : MouseAdapter() {
-                override fun mousePressed(e: MouseEvent) = popup(e)
+                override fun mousePressed(e: MouseEvent) {
+                    pointer = e.point
+                    if (!e.isPopupTrigger && keys && SwingUtilities.isLeftMouseButton(e)) focus()
+                    popup(e)
+                }
 
                 override fun mouseReleased(e: MouseEvent) = popup(e)
+
+                override fun mouseEntered(e: MouseEvent) {
+                    pointer = e.point
+                }
+
+                private fun focus() {
+                    if (!component.isFocusable || component.isFocusOwner) return
+                    val owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner
+                    // A host canvas that holds focus keeps its own keys.
+                    if (owner != null && SwingUtilities.isDescendingFrom(component, owner)) return
+                    component.requestFocusInWindow()
+                }
 
                 private fun popup(e: MouseEvent) {
                     if (!e.isPopupTrigger) return
                     val target = location(e.point) ?: return
-                    val group = DefaultActionGroup(pickerAction(project, target, component, e.point))
-                    group.addSeparator()
-                    group.addAll(actions(project) { target })
-                    ActionManager
-                        .getInstance()
-                        .createActionPopupMenu("InsightReviewNavigation", group)
-                        .component
-                        .show(component, e.x, e.y)
+                    showMenu(project, target, component, e.point, selection(target))
                     e.consume()
                 }
             },
+        )
+        if (!keys) return
+        component.addMouseMotionListener(
+            object : MouseAdapter() {
+                override fun mouseMoved(e: MouseEvent) {
+                    pointer = e.point
+                }
+            },
+        )
+
+        fun targetAt(at: RelativePoint): Pair<ReviewCodeLocation, Point>? {
+            val point = pointer ?: at.getPoint(component)
+            return location(point)?.let { it to point }
+        }
+        installContextKeys(
+            component,
+            focusedBounds = { pointer?.let { Rectangle(it.x, it.y, 0, 0) } },
+            showMenu = { at -> targetAt(at)?.let { (target, point) -> showMenu(project, target, component, point, selection(target)) } },
+            showPicker = { at -> targetAt(at)?.let { (target, point) -> pick(project, target, component, point, selection(target)) } },
         )
     }
 
@@ -311,6 +391,57 @@ internal object ReviewCodeNavigation {
     ) {
         if (project == null || editor.getUserData(installed) == true) return
         editor.putUserData(installed, true)
+
+        fun lineOf(offset: Int) = editor.document.getLineNumber(offset)
+
+        fun selectionLines(): IntRange? =
+            editor.selectionModel.takeIf { it.hasSelection() }?.let { selected ->
+                val first = lineOf(selected.selectionStart)
+                val end = lineOf(selected.selectionEnd)
+                val last =
+                    if (selected.selectionEnd > selected.selectionStart &&
+                        editor.document.getLineStartOffset(end) == selected.selectionEnd
+                    ) {
+                        maxOf(first, end - 1)
+                    } else {
+                        end
+                    }
+                val startLocation = location(first, 0)
+                val endLocation = location(last, 0)
+                if (startLocation != null && endLocation != null && startLocation.path == endLocation.path) {
+                    startLocation.line..endLocation.line
+                } else {
+                    null
+                }
+            }
+
+        fun locationAtOffset(offset: Int): ReviewCodeLocation? {
+            val line = lineOf(offset)
+            return if (line in
+                0 until editor.document.lineCount
+            ) {
+                location(line, offset - editor.document.getLineStartOffset(line))
+            } else {
+                null
+            }
+        }
+
+        fun showEditorMenu(
+            target: ReviewCodeLocation?,
+            point: Point,
+        ) {
+            val group = DefaultActionGroup()
+            group.add(pickerAction(project, target, editor.contentComponent, point, selectionLines()))
+            group.addSeparator()
+            group.addAll(actions(project) { target })
+            group.addSeparator()
+            (ActionManager.getInstance().getAction(editor.contextMenuGroupId ?: "EditorPopupMenu") as? ActionGroup)?.let(group::add)
+            ActionManager
+                .getInstance()
+                .createActionPopupMenu("InsightReviewNavigation", group)
+                .component
+                .show(editor.contentComponent, point.x, point.y)
+        }
         editor.installPopupHandler { event ->
             val point = editor.xyToLogicalPosition(event.mouseEvent.point)
             val offset = editor.logicalPositionToOffset(point)
@@ -320,39 +451,26 @@ internal object ReviewCodeNavigation {
                 } else {
                     null
                 }
-            val group = DefaultActionGroup()
-            val selection =
-                editor.selectionModel.takeIf { it.hasSelection() }?.let { selected ->
-                    val first = editor.document.getLineNumber(selected.selectionStart)
-                    val end = editor.document.getLineNumber(selected.selectionEnd)
-                    val last =
-                        if (selected.selectionEnd > selected.selectionStart &&
-                            editor.document.getLineStartOffset(end) == selected.selectionEnd
-                        ) {
-                            maxOf(first, end - 1)
-                        } else {
-                            end
-                        }
-                    val startLocation = location(first, 0)
-                    val endLocation = location(last, 0)
-                    if (startLocation != null && endLocation != null && startLocation.path == endLocation.path) {
-                        startLocation.line..endLocation.line
-                    } else {
-                        null
-                    }
-                }
-            group.add(pickerAction(project, target, editor.contentComponent, event.mouseEvent.point, selection))
-            group.addSeparator()
-            group.addAll(actions(project) { target })
-            group.addSeparator()
-            (ActionManager.getInstance().getAction(editor.contextMenuGroupId ?: "EditorPopupMenu") as? ActionGroup)?.let(group::add)
-            ActionManager
-                .getInstance()
-                .createActionPopupMenu("InsightReviewNavigation", group)
-                .component
-                .show(editor.contentComponent, event.mouseEvent.x, event.mouseEvent.y)
+            showEditorMenu(target, event.mouseEvent.point)
             true
         }
+
+        // The caret stands for the pointer when the keyboard asks: the menu key and Alt+Shift+K work on a viewer with no file.
+        fun caretPoint(): Point = editor.visualPositionToXY(editor.caretModel.visualPosition)
+        installContextKeys(
+            editor.contentComponent,
+            focusedBounds = { caretPoint().let { Rectangle(it.x, it.y, 0, editor.lineHeight) } },
+            showMenu = { at -> showEditorMenu(locationAtOffset(editor.caretModel.offset), at.getPoint(editor.contentComponent)) },
+            showPicker = { at ->
+                pick(
+                    project,
+                    locationAtOffset(editor.caretModel.offset),
+                    editor.contentComponent,
+                    at.getPoint(editor.contentComponent),
+                    selectionLines(),
+                )
+            },
+        )
     }
 
     /** Character under a painted glyph, accounting for the four spaces used to display each tab. */

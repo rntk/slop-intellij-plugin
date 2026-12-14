@@ -15,9 +15,11 @@ import com.intellij.openapi.editor.colors.EditorFontType
 import com.intellij.openapi.project.Project
 import com.intellij.ui.ColorUtil
 import com.intellij.ui.JBColor
+import com.intellij.ui.awt.RelativePoint
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.context.installContextKeys
 import dev.insight.core.runCatchingReported
 import dev.insight.review.wall.WallBlock
 import dev.insight.review.wall.WallLine
@@ -48,6 +50,7 @@ import java.awt.FontMetrics
 import java.awt.Graphics
 import java.awt.Graphics2D
 import java.awt.KeyboardFocusManager
+import java.awt.Point
 import java.awt.Rectangle
 import java.awt.RenderingHints
 import java.awt.event.ActionEvent
@@ -59,7 +62,6 @@ import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.lang.ref.WeakReference
 import javax.swing.AbstractAction
-import javax.swing.JComponent
 import javax.swing.KeyStroke
 import javax.swing.SwingUtilities
 import kotlin.math.ceil
@@ -73,6 +75,8 @@ internal class SummaryDiffBlockView(
     val file: ReviewFile,
     private val zoom: Double,
     private val requestHighlight: ((SummaryDiffBlockView) -> Unit)? = null,
+    /** Opens the Context picker for a row of the block (null for the whole file) at a point of this view; null offers none. */
+    private val onContext: ((WallLine?, RelativePoint) -> Unit)? = null,
     private val onDoubleClickLine: ((ReviewFile, WallLine?) -> Unit)? = null,
 ) : AccessibleCanvas() {
     internal var block: WallBlock = wallSkimBlock(wallBlock(file))
@@ -123,7 +127,10 @@ internal class SummaryDiffBlockView(
             object : MouseAdapter() {
                 override fun mousePressed(e: MouseEvent) {
                     if (SwingUtilities.isLeftMouseButton(e)) requestFocusInWindow()
+                    showContextAt(e)
                 }
+
+                override fun mouseReleased(e: MouseEvent) = showContextAt(e)
 
                 override fun mouseClicked(e: MouseEvent) {
                     if (!SwingUtilities.isLeftMouseButton(e)) return
@@ -145,6 +152,16 @@ internal class SummaryDiffBlockView(
             }
         addMouseListener(mouse)
         addMouseMotionListener(mouse)
+        if (onContext != null) {
+            // The block has no row cursor, so keys open the file's context at the top of what is in view.
+            val anchor = {
+                RelativePoint(
+                    this,
+                    visibleRect.let { Point(it.x + minOf(it.width, 24), it.y + minOf(it.height, JBUI.scale(24))) },
+                )
+            }
+            installContextKeys(this, showMenu = { onContext(null, anchor()) }, showPicker = { onContext(null, anchor()) })
+        }
     }
 
     private fun resolveScheme(): EditorColorsScheme? =
@@ -192,6 +209,14 @@ internal class SummaryDiffBlockView(
     }
 
     /** Returns the [WallLine] at pixel [y], or null when [y] falls outside the diff rows (padding or footer). */
+    private fun showContextAt(e: MouseEvent) {
+        val show = onContext ?: return
+        if (!e.isPopupTrigger || e.isConsumed) return
+        requestFocusInWindow()
+        show(lineAt(e.y)?.takeIf { it.old != null || it.new != null }, RelativePoint(e))
+        e.consume()
+    }
+
     internal fun lineAt(y: Int): WallLine? {
         val m = measure()
         if (y < m.pad) return null

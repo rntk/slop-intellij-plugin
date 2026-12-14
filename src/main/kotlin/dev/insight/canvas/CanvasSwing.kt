@@ -1,8 +1,11 @@
 package dev.insight.canvas
 
+import com.intellij.ui.awt.RelativePoint
 import com.intellij.ui.components.JBTextArea
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.InsightBundle
+import dev.insight.context.installContextKeys
 import dev.insight.review.ui.LinkedTextPane
 import dev.insight.ui.showFocusRing
 import java.awt.Component
@@ -17,6 +20,8 @@ import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import javax.swing.AbstractAction
 import javax.swing.JComponent
+import javax.swing.JMenuItem
+import javax.swing.JPopupMenu
 import javax.swing.JTextArea
 import javax.swing.KeyStroke
 import javax.swing.SwingUtilities
@@ -154,4 +159,37 @@ internal fun <T : JComponent> T.onLeftClick(action: (MouseEvent) -> Unit): T =
             put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), key)
             put(KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, 0), key)
         }
+    }
+
+/**
+ * Gives this link a context menu whose Context… opens [openContext] at the pointer, and the Context picker's shortcut and the
+ * menu key the same from the keyboard, so the item a reader follows is also the one they can carry elsewhere.
+ */
+internal fun <T : JComponent> T.contextOnRightClick(openContext: (RelativePoint) -> Unit): T =
+    apply {
+        fun menu(at: RelativePoint) {
+            JPopupMenu()
+                .apply {
+                    add(
+                        JMenuItem(InsightBundle.message("canvas.context.open")).apply {
+                            name = "canvas-link-action:Context"
+                            addActionListener { openContext(at) }
+                        },
+                    )
+                }.show(at.component, at.point.x, at.point.y)
+        }
+        addMouseListener(
+            object : MouseAdapter() {
+                override fun mousePressed(e: MouseEvent) = popup(e)
+
+                override fun mouseReleased(e: MouseEvent) = popup(e)
+
+                private fun popup(e: MouseEvent) {
+                    if (!e.isPopupTrigger) return
+                    e.consume()
+                    menu(RelativePoint(e))
+                }
+            },
+        )
+        installContextKeys(this, showMenu = ::menu, showPicker = openContext)
     }

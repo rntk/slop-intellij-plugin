@@ -397,7 +397,11 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
             fireKey(viewer, JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT, KeyStroke.getKeyStroke(KeyEvent.VK_PAGE_UP, 0))
             assertTrue(scroll.verticalScrollBar.value <= afterPageDown)
 
-            fireKey(viewer, JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT, KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, InputEvent.SHIFT_DOWN_MASK))
+            fireKey(
+                viewer,
+                JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT,
+                KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, InputEvent.SHIFT_DOWN_MASK),
+            )
             assertEquals(0, scroll.verticalScrollBar.value)
 
             fireKey(viewer, JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT, KeyStroke.getKeyStroke(KeyEvent.VK_RIGHT, 0))
@@ -415,11 +419,19 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
             fireKey(viewer, JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT, KeyStroke.getKeyStroke(KeyEvent.VK_HOME, 0))
             assertEquals(0, scroll.verticalScrollBar.value)
 
-            fireKey(viewer, JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT, KeyStroke.getKeyStroke(KeyEvent.VK_END, InputEvent.CTRL_DOWN_MASK))
+            fireKey(
+                viewer,
+                JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT,
+                KeyStroke.getKeyStroke(KeyEvent.VK_END, InputEvent.CTRL_DOWN_MASK),
+            )
             assertEquals(maxV, scroll.verticalScrollBar.value)
             assertEquals(0, scroll.horizontalScrollBar.value)
 
-            fireKey(viewer, JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT, KeyStroke.getKeyStroke(KeyEvent.VK_HOME, InputEvent.CTRL_DOWN_MASK))
+            fireKey(
+                viewer,
+                JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT,
+                KeyStroke.getKeyStroke(KeyEvent.VK_HOME, InputEvent.CTRL_DOWN_MASK),
+            )
             assertEquals(0, scroll.verticalScrollBar.value)
             assertEquals(0, scroll.horizontalScrollBar.value)
         } finally {
@@ -701,7 +713,12 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
             assertEquals("A.kt · 1 of 3", position.text)
 
             click(split, "summary-diff-tree:file:src/C.kt")
-            assertTrue(descendants(split).none { it.name == "summary-diff-position" || it.name?.startsWith("summary-diff-directory-summary") == true })
+            assertTrue(
+                descendants(split).none {
+                    it.name == "summary-diff-position" ||
+                        it.name?.startsWith("summary-diff-directory-summary") == true
+                },
+            )
         } finally {
             Disposer.dispose(panel)
         }
@@ -901,6 +918,7 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
         height: Int,
     ) {
         root.setSize(width, height)
+
         fun visit(c: Component) {
             if (c is Container) {
                 c.doLayout()

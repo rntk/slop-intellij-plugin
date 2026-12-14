@@ -1,7 +1,9 @@
 package dev.insight.review.ui
 
+import com.intellij.ui.awt.RelativePoint
 import com.intellij.ui.components.ActionLink
 import dev.insight.context.ContextSummaryActions
+import dev.insight.context.prepareContextPicker
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.PatchSource
 import dev.insight.review.ReviewSource
@@ -177,9 +179,42 @@ internal class ChangeSummaryActions(
         )
     }
 
+    /** The callbacks a Context picker opened on a file's title (rather than on a summary) carries into the review's other views. */
+    fun contextHost(): AtomsContextHost =
+        AtomsContextHost(
+            openOnCanvas = openOnCanvas,
+            openOnWall =
+                openOnWall?.let { open ->
+                    { files, _ -> files.firstOrNull()?.let { first -> open(fileContextNode(first).copy(files = files.map { it.path })) } }
+                },
+            reviewDestinations = reviewDestinations,
+            summaryActions = contextSummaryActions,
+        )
+
+    /** Opens the Context picker of [node] over [owner] at [at], as the Context… of its entry menu does. */
+    fun pickNode(
+        node: SummaryNode,
+        owner: JComponent,
+        at: RelativePoint,
+    ) {
+        val project = contextProject ?: return
+        prepareContextPicker(project, owner, at) {
+            summaryContextPick(
+                project,
+                node,
+                contextSources,
+                openOnCanvas,
+                openOnWall?.let { open -> { files, _ -> open(node.copy(files = files.map { it.path })) } },
+                reviewDestinations(),
+                contextSummaryActions,
+            )
+        }
+    }
+
     fun addEntryItems(
         menu: JPopupMenu,
         node: SummaryNode,
+        at: RelativePoint? = null,
     ) {
         addSummaryContextItem(
             menu,
@@ -190,6 +225,7 @@ internal class ChangeSummaryActions(
             openOnWall?.let { open -> { files, _ -> open(node.copy(files = files.map { it.path })) } },
             reviewDestinations(),
             summaryActions = contextSummaryActions,
+            at = at,
         )
         fillEntry(node)?.let { fill ->
             menu.add(
@@ -235,9 +271,10 @@ internal class ChangeSummaryActions(
     fun installEntryMenu(
         component: JComponent,
         node: SummaryNode,
+        at: RelativePoint? = null,
     ) {
         if (resummarize == null && toChat == null && wallAction(node) == null && contextProject == null && fillEntry(node) == null) return
-        installSummaryEntryMenu(component) { JPopupMenu().also { addEntryItems(it, node) } }
+        installSummaryEntryMenu(component) { JPopupMenu().also { addEntryItems(it, node, at) } }
     }
 
     fun fillLink(

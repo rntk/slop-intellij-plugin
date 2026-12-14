@@ -50,4 +50,17 @@ class CanvasDiffTest {
         assertEquals(emptyList<CanvasDiffRow>(), canvasDiffRows("[Diff content unavailable: binary.]"))
         assertEquals("Diff · +1 −2", canvasDiffTitle(canvasDiffRows(patch)))
     }
+
+    @Test fun `a row's context line is its new-side line, else the next one, else the previous`() {
+        val rows = canvasDiffRows(patch)
+        assertEquals(1, canvasDiffRowLine(rows, 0))
+        // The removed "b" stands for the line that replaced it.
+        assertEquals(2, canvasDiffRowLine(rows, 1))
+        // The gap between hunks stands for the next hunk's first line.
+        assertEquals(10, canvasDiffRowLine(rows, 4))
+        // A removal at the end has only the line before it.
+        assertEquals(5, canvasDiffRowLine(listOf(CanvasDiffRow(CONTEXT, "x", 5, 5), CanvasDiffRow(REMOVED, "y", old = 6)), 1))
+        assertEquals(null, canvasDiffRowLine(listOf(CanvasDiffRow(REMOVED, "y", old = 6)), 0))
+        assertEquals(null, canvasDiffRowLine(emptyList(), 0))
+    }
 }

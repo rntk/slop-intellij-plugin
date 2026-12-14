@@ -35,9 +35,11 @@ import com.intellij.util.ui.UIUtil
 import dev.insight.InsightBundle
 import dev.insight.canvas.relativePath
 import dev.insight.chat.openReportSelectionChat
+import dev.insight.context.ContextPick
 import dev.insight.context.ContextSummaryActions
 import dev.insight.context.ReportSelectionActions
 import dev.insight.context.ReviewDestination
+import dev.insight.context.installContextKeys
 import dev.insight.context.prepareContextPicker
 import dev.insight.core.readSynchronously
 import dev.insight.diff.ReviewDiffSession
@@ -101,6 +103,7 @@ import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JEditorPane
 import javax.swing.JLabel
+import javax.swing.JList
 import javax.swing.JMenuItem
 import javax.swing.JPanel
 import javax.swing.JPopupMenu
@@ -528,6 +531,78 @@ internal class ReportViewerCanvasCard(
         }
     }
 
+    /** The review-aware Context picker for the project file at relative [path], as a link to it would offer. */
+    private fun filePick(path: String): () -> ContextPick? {
+        val content = latestContent
+        return captureReportLinkContextPick(
+            project = project ?: return { null },
+            kind = ReportTargetKind.FILE,
+            path = path,
+            lines = null,
+            reviewFiles = content?.reviewFiles.orEmpty(),
+            summaryTree = content?.summaryTree,
+            reviewDestinations = reviewDestinations(),
+            summaryActions = summaryActions,
+            openOnWall = openOnWall,
+            openOnCanvas = openOnCanvas,
+            absolutePath = snapshot?.index?.absolutePathFor(path),
+        )
+    }
+
+    /**
+     * Gives the file rows of [list] a Context menu on right click and the menu key, and the Context picker on its shortcut, for
+     * the project file [pathOf] names. [owner] shows the picker, [beforeShow] runs first, as when the list is in a popup that closes.
+     */
+    private fun installFileRowContext(
+        list: JList<*>,
+        owner: JComponent,
+        pathOf: (Any?) -> String?,
+        beforeShow: () -> Unit = {},
+    ) {
+        val proj = project ?: return
+
+        fun pick(at: RelativePoint) {
+            val path = pathOf(list.selectedValue) ?: return
+            beforeShow()
+            prepareContextPicker(proj, owner, RelativePoint(at.screenPoint), filePick(path))
+        }
+
+        fun menu(at: RelativePoint) {
+            if (pathOf(list.selectedValue) == null) return
+            JPopupMenu()
+                .apply {
+                    add(
+                        JMenuItem(InsightBundle.message("action.Insight.PickContext.text")).apply {
+                            name = "report-file-action:Context"
+                            addActionListener { pick(at) }
+                        },
+                    )
+                }.show(at.component, at.point.x, at.point.y)
+        }
+        list.addMouseListener(
+            object : MouseAdapter() {
+                override fun mousePressed(e: MouseEvent) = popup(e)
+
+                override fun mouseReleased(e: MouseEvent) = popup(e)
+
+                private fun popup(e: MouseEvent) {
+                    if (!e.isPopupTrigger) return
+                    val index = list.locationToIndex(e.point)
+                    if (index < 0 || list.getCellBounds(index, index)?.contains(e.point) != true) return
+                    list.selectedIndex = index
+                    e.consume()
+                    menu(RelativePoint(e))
+                }
+            },
+        )
+        installContextKeys(
+            list,
+            focusedBounds = { list.selectedIndex.takeIf { it >= 0 }?.let { list.getCellBounds(it, it) } },
+            showMenu = ::menu,
+            showPicker = ::pick,
+        )
+    }
+
     private fun buildReferencedFilesButton(refs: List<ReferencedFile>): JButton {
         val btn =
             JButton("Files (${refs.size})").apply {
@@ -559,7 +634,15 @@ internal class ReportViewerCanvasCard(
                 .setItemChosenCallback { chosen ->
                     openReportFile(proj, chosen.ref.path, null, absolutePath = snapshot?.index?.absolutePathFor(chosen.ref.path))
                 }.createPopup()
-                .showUnderneathOf(btn)
+                .also { popup ->
+                    val rows = UIUtil.findComponentOfType(popup.content, JList::class.java) ?: return@also
+                    installFileRowContext(
+                        rows,
+                        btn,
+                        pathOf = { (it as? RefEntry)?.ref?.path },
+                        beforeShow = { popup.cancel() },
+                    )
+                }.showUnderneathOf(btn)
         }
         return btn
     }
@@ -605,6 +688,7 @@ internal class ReportViewerCanvasCard(
                 )
             }
 
+        installFileRowContext(list, list, pathOf = { it as? String })
         list.addMouseListener(
             object : MouseAdapter() {
                 override fun mouseClicked(e: MouseEvent) {

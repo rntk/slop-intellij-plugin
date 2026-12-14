@@ -79,6 +79,7 @@ internal class ChangeSummaryTreePanel(
         val key: String,
         val editor: JComponent,
         title: String,
+        titleMenu: (() -> JPopupMenu?)? = null,
     ) : JPanel(BorderLayout()) {
         init {
             add(editor, BorderLayout.CENTER)
@@ -92,6 +93,7 @@ internal class ChangeSummaryTreePanel(
                     border = JBUI.Borders.empty(2, 6)
                     toolTipText = "Drag to move the editor; double-click to return it beside its file"
                     cursor = Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR)
+                    installTitleMenu(titleMenu)
                     val move =
                         object : MouseAdapter() {
                             private var pressed: Point? = null
@@ -821,7 +823,9 @@ internal class ChangeSummaryTreePanel(
                                         project,
                                     )
                                 }
-                            EditorFrame(node.key, content, file.path)
+                            EditorFrame(node.key, content, file.path) {
+                                entryMenu?.invoke(node.owner) ?: JPopupMenu().also { actions.addEntryItems(it, node.owner) }
+                            }
                         }
                     unused.remove(node.key)
                     add(editor)
@@ -1108,7 +1112,8 @@ internal class ChangeSummaryTreePanel(
             unused.remove(key)
             // Only the position follows the zoom: like the native editors, the text stays readable when zoomed out.
             val width = JBUI.scale(bounds.width)
-            val fits = block.fill(full, card, width, 1.0, actions, vocabulary, if (state.tagsCloud) wordWeights else null)
+            val fits =
+                block.fill(full, card, width, 1.0, actions, vocabulary, if (state.tagsCloud) wordWeights else null, entryMenu)
             // Later blocks sit on top: Swing paints lower indices last.
             add(block, 0)
             block.bounds =

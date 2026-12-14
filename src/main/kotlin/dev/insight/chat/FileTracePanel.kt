@@ -2,25 +2,35 @@ package dev.insight.chat
 
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
+import com.intellij.ui.awt.RelativePoint
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.labels.LinkLabel
 import com.intellij.ui.table.JBTable
 import com.intellij.util.ui.JBUI
+import dev.insight.InsightBundle
 import dev.insight.agent.FileTrace
 import dev.insight.agent.TraceDocument
 import dev.insight.agent.TraceKey
+import dev.insight.agent.TraceLineRange
 import dev.insight.agent.mergeRanges
 import dev.insight.agent.traceCoverage
 import dev.insight.agent.traceLineRanges
 import dev.insight.agent.traceLines
+import dev.insight.context.installContextKeys
+import dev.insight.context.prepareContextPicker
 import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.GridLayout
+import java.awt.Point
+import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import javax.swing.AbstractCellEditor
+import javax.swing.JComponent
 import javax.swing.JLabel
+import javax.swing.JMenuItem
 import javax.swing.JPanel
+import javax.swing.JPopupMenu
 import javax.swing.JTable
 import javax.swing.ListSelectionModel
 import javax.swing.table.DefaultTableModel
@@ -29,7 +39,7 @@ import javax.swing.table.TableCellRenderer
 
 /** A compact, deterministic view of the source supplied during each chat turn. */
 internal class FileTracePanel(
-    project: Project,
+    private val project: Project,
     private val openRange: (TraceDocument, IntRange) -> Unit = FileTraceNavigator(project)::open,
 ) : JPanel(BorderLayout(0, JBUI.scale(6))) {
     private data class Row(
@@ -105,6 +115,13 @@ internal class FileTracePanel(
             cellEditor = links
         }
         table.rowSorter.addRowSorterListener { updateRowHeights() }
+        table.addMouseListener(contextMenuListener { event -> table.rowAtPoint(event.point) to rangeAt(event) })
+        installContextKeys(
+            table,
+            focusedBounds = { table.selectedRow.takeIf { it >= 0 }?.let { table.getCellRect(it, 0, false) } },
+            showMenu = { at -> table.selectedRow.takeIf { it >= 0 }?.let { showContextMenu(it, null, table, at.point) } },
+            showPicker = { at -> table.selectedRow.takeIf { it >= 0 }?.let { showContext(it, null, table, at.point) } },
+        )
         turns.addActionListener { if (!updating) renderFiles() }
         render(emptyList())
     }
@@ -174,6 +191,65 @@ internal class FileTracePanel(
         if (accepted.any { it.unparsed > 0 }) status.text += " · Some content unmeasured"
     }
 
+    /** The row and, over the Lines read column, the line range under [event]. */
+    private fun rangeAt(event: MouseEvent): TraceLineRange? {
+        val view = table.rowAtPoint(event.point).takeIf { it >= 0 } ?: return null
+        if (table.columnAtPoint(event.point).let { if (it < 0) -1 else table.convertColumnIndexToModel(it) } != 3) return null
+        val lines = rows[table.convertRowIndexToModel(view)].lines
+        val cell = table.getCellRect(view, 3, false)
+        if (lines.isEmpty() || cell.height <= 0) return null
+        return lines[((event.y - cell.y) * lines.size / cell.height).coerceIn(0, lines.lastIndex)]
+    }
+
+    private fun contextMenuListener(target: (MouseEvent) -> Pair<Int, TraceLineRange?>) =
+        object : MouseAdapter() {
+            override fun mousePressed(e: MouseEvent) = popup(e)
+
+            override fun mouseReleased(e: MouseEvent) = popup(e)
+
+            private fun popup(e: MouseEvent) {
+                if (!e.isPopupTrigger) return
+                val (view, range) = target(e)
+                if (view < 0) return
+                e.consume()
+                showContextMenu(view, range, e.component, e.point)
+            }
+        }
+
+    /** Offers Context… for the file of table row [view], around [range] when the pointer is on one. */
+    private fun showContextMenu(
+        view: Int,
+        range: TraceLineRange?,
+        owner: Component,
+        point: Point,
+    ) {
+        val document = rows[table.convertRowIndexToModel(view)].document
+        if (!traceDocumentHasContext(document)) return
+        JPopupMenu()
+            .apply {
+                add(
+                    JMenuItem(InsightBundle.message("action.Insight.PickContext.text")).apply {
+                        name = "file-trace-action:Context"
+                        addActionListener { showContext(view, range, owner, point) }
+                    },
+                )
+            }.show(owner, point.x, point.y)
+    }
+
+    private fun showContext(
+        view: Int,
+        range: TraceLineRange?,
+        owner: Component,
+        point: Point,
+    ) {
+        val row = rows[table.convertRowIndexToModel(view)]
+        if (!traceDocumentHasContext(row.document)) return
+        val lines = (range ?: row.lines.firstOrNull())?.lines
+        prepareContextPicker(project, owner as? JComponent ?: table, RelativePoint(owner, point)) {
+            traceContextPick(project, row.document, lines)
+        }
+    }
+
     private fun updateRowHeights() {
         if (updating) return
         for (view in 0 until table.rowCount) {
@@ -237,6 +313,9 @@ internal class FileTracePanel(
                             cancelCellEditing()
                             openRange(row.document, clicked.lines)
                         }, range).apply {
+                            addMouseListener(
+                                contextMenuListener { _ -> table.convertRowIndexToView(rows.indexOf(row)) to range },
+                            )
                             toolTipText = "Open ${row.document.key.path}:${range.label} (${row.document.key.kind.lowercase()})"
                             isFocusable = true
                         },

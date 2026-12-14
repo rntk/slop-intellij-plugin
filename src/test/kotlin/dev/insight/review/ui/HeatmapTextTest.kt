@@ -27,6 +27,11 @@ class HeatmapTextTest {
         assertEquals("foo · lines 3-9 · not scored", heatBlockDescription("foo", 3..9, null, null))
     }
 
+    @Test fun `block pick label names the kind and the lines`() {
+        assertEquals("Function render · lines 10-30", heatBlockPickLabel("render", "function", 10..30))
+        assertEquals("top-level code · lines 1-4", heatBlockPickLabel("top-level code", null, 1..4))
+    }
+
     @Test fun `label stride thins the ruler as space shrinks`() {
         assertEquals(1, heatLabelStride(5, 400.0, 30))
         assertEquals(2, heatLabelStride(5, 100.0, 30))

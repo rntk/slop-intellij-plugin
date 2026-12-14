@@ -181,6 +181,7 @@ internal class ChangeTopicHierarchyPanel(
                         mark,
                         weights(identity),
                     )
+                summary?.let { actions.installTextLinks(note, identity, it) }
                 readingIds[identity]?.let { actions.review?.decorate(note, reading.tree[it]) }
                 summary?.let { installWordTracing(note, identity, it, state, actions.trace) }
                 preview(note, (node.first..node.last).map { outline.files[it] })
@@ -233,6 +234,7 @@ internal class ChangeTopicHierarchyPanel(
                 review = readingIds[identity]?.let { actions.review?.control(reading.tree[it], summaryFont()) },
             )
         val note = note("summary:${file.path}", summary ?: "No summary yet", summary != null, column + 1, y, mark, weights(identity))
+        if (summary != null) actions.installTextLinks(note, identity, summary)
         readingIds[identity]?.let { actions.review?.decorate(note, reading.tree[it]) }
         if (summary != null) installWordTracing(note, identity, summary, state, actions.trace)
         preview(leaf, listOf(file))

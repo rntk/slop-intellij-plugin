@@ -55,6 +55,7 @@ import dev.insight.graph.CallGraphNode
 import dev.insight.links.SymbolCandidate
 import dev.insight.links.SymbolMention
 import dev.insight.review.ui.LinkedTextNavigator
+import dev.insight.review.ui.LinkedTextPane
 import dev.insight.review.ui.WorkbenchToolPages
 import dev.insight.ui.ApplicationUiCoroutineScope
 import dev.insight.ui.CanvasZoomAnchor
@@ -954,6 +955,14 @@ internal class CanvasSessionPanel(
         val line = card?.takeIf { !it.wholeFile && !it.isDirectoryRoot }?.let { it.firstLine + 1 }
         showCanvasContext(cardId, anchor, RelativePoint.getCenterOf(anchor), line = line)
     }
+
+    override fun openFileContext(
+        cardId: String,
+        owner: JComponent,
+        at: RelativePoint,
+        file: VirtualFile?,
+        line: Int?,
+    ) = showCanvasContext(cardId, owner, at, file, line?.plus(1))
 
     private fun showCanvasContext(
         cardId: String,
@@ -2131,6 +2140,17 @@ internal class CanvasSessionPanel(
         viewport.viewPosition = Point(left.toInt(), top.toInt())
     }
 
+    /** Whether [component] shows its own context menu at [contentPoint], so the card menu stays out: text fields, and linked text over a link or selection. */
+    private fun ownsContextMenu(
+        component: Component,
+        contentPoint: Point,
+    ): Boolean =
+        when (component) {
+            is LinkedTextPane -> component.hasContextMenu(SwingUtilities.convertPoint(content, contentPoint, component))
+            is JTextComponent -> true
+            else -> false
+        }
+
     private fun drag(e: MouseEvent) {
         if (e.id == MouseEvent.MOUSE_PRESSED) stopGlides()
         if (!SwingUtilities.isDescendingFrom(e.component, content)) return
@@ -2143,7 +2163,8 @@ internal class CanvasSessionPanel(
             val popupAncestors = generateSequence(underPointer) { it.parent }.toList()
             val popupCard = popupAncestors.filterIsInstance<CanvasCardView>().firstOrNull()
             val actions = popupCard?.menuActions()
-            if (actions != null && popupAncestors.none { it is CanvasSourcePane || it is CanvasDiffPane || it is JTextComponent }) {
+            val keepsOwnMenu = popupAncestors.any { it is CanvasSourcePane || it is CanvasDiffPane || ownsContextMenu(it, point) }
+            if (actions != null && !keepsOwnMenu) {
                 endDrag()
                 setCardFocus(true, popupCard.id)
                 if (popupCard.id != CANVAS_ROOT) select(popupCard.id)

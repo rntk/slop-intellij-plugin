@@ -414,7 +414,8 @@ internal class ChangeSummariesPanel(
             val click =
                 object : MouseAdapter() {
                     override fun mouseClicked(e: MouseEvent) {
-                        if (SwingUtilities.isLeftMouseButton(e) && e.clickCount == 1) activate()
+                        // A followed link consumes its click, so it never also selects the entry.
+                        if (!e.isConsumed && SwingUtilities.isLeftMouseButton(e) && e.clickCount == 1) activate()
                     }
                 }
             val targets =
@@ -452,6 +453,7 @@ internal class ChangeSummariesPanel(
                 if (state.tagsCloud) wordWeights[owner.id] else emptyMap(),
             ).also { area ->
                 actions.review?.decorate(area, owner)
+                actions.installTextLinks(area, owner, summary)
                 if (state.traced(owner)) {
                     installWordTracing(
                         area,

@@ -586,6 +586,7 @@ internal class ChartsCanvasCard(
                     previewWidthChanged = { view.treePreviewWidth = it },
                     initialSummaryPosition = view.treeSummaryPosition,
                     summaryPositionChanged = { view.treeSummaryPosition = it },
+                    contextHost = chartsContextHost(),
                 ).apply {
                     preferredSize = Dimension(width, scaled(BOARD_HEIGHT))
                     connectionSelection = treeLinks.connectionSelection
@@ -671,6 +672,12 @@ internal class ChartsCanvasCard(
                                     zoom,
                                     view.radarLog,
                                     open,
+                                    contextMenu =
+                                        project?.let {
+                                            { picked ->
+                                                contextMenu(content.tree, picked, chart.files(picked.path))
+                                            }
+                                        },
                                 )
                             }
                         }
@@ -707,6 +714,7 @@ internal class ChartsCanvasCard(
                         detail = detail,
                         dividerLocation = view.linesDivider,
                         rememberDivider = { if (currentCard === card) view.linesDivider = it },
+                        contextHost = chartsContextHost(),
                     ).also {
                         if (activePreview?.kind == LineChartPreviewKind.SOURCE && declaration != null) {
                             it.showLines(declaration.first, declaration.second.lines, declaration.second.name)
@@ -1281,6 +1289,9 @@ internal class ChartsCanvasCard(
             verticalScrollBar.unitIncrement = scaled(16)
         }
     }
+
+    /** The review's callbacks a picker opened from a preview title or a tree-link snippet carries into other views. */
+    private fun chartsContextHost() = AtomsContextHost(openOnCanvas, openOnWall, reviewDestinations, summaryActions)
 
     private fun contextMenu(
         tree: ReviewSummaryTree,

@@ -205,7 +205,19 @@ internal class DiffCanvasCards(
                     selectRun = { walkthroughActions.selectRun(it) },
                     removeRun = { walkthroughActions.removeRun(it) },
                     openDiff = { file, line -> walkthroughActions.openDiff(file, line) },
-                    showContext = project?.let { ::showWalkthroughContext },
+                    showContext = project?.let { { file, hunk, line, point -> showWalkthroughContext(file, hunk, line, point) } },
+                    showEdgeContext =
+                        project?.let {
+                            {
+                                target,
+                                hunk,
+                                line,
+                                source,
+                                point,
+                                ->
+                                showWalkthroughContext(target, hunk, line, point, source)
+                            }
+                        },
                     chats = walkthroughActions.chats,
                     summarize = contextSummaryActions?.let { actions -> { path -> actions.generate(path, SummaryKind.FILE) } },
                     canSummarize = contextSummaryActions?.let { actions -> { path -> actions.available(path, SummaryKind.FILE) } },
@@ -263,6 +275,7 @@ internal class DiffCanvasCards(
                 refresh = { refresh(it) },
             ),
             project,
+            diffSession,
         )
 
     override fun attach(refresh: (CanvasTabKey) -> Unit) {
@@ -352,7 +365,12 @@ internal class DiffCanvasCards(
     ) {
         val text = file.fullFileText ?: return open(file.path)
         if (file.status != "deleted" && file.before != null && file.after != null) {
-            val lineText = text.lineSequence().drop((line - 1).coerceAtLeast(0)).firstOrNull().orEmpty()
+            val lineText =
+                text
+                    .lineSequence()
+                    .drop((line - 1).coerceAtLeast(0))
+                    .firstOrNull()
+                    .orEmpty()
             openWallDiff(file, WallLine(WallLine.Kind.SOURCE, " $lineText", new = line))
         } else {
             OpenFileDescriptor(project, createFullFileSnapshot(file), (line - 1).coerceAtLeast(0), 0).navigate(true)
@@ -382,6 +400,7 @@ internal class DiffCanvasCards(
         hunk: WalkHunk,
         line: WallLine?,
         point: RelativePoint,
+        related: ReviewFile? = null,
     ) {
         val project = project ?: return
         val data = ContextData()
@@ -389,7 +408,13 @@ internal class DiffCanvasCards(
         val session = diffSession?.invoke()
         val (side, number) = wallLineSide(line)
         session?.addPickerActions(data, file, number)
-        val files = session?.files ?: content.walkthrough?.files
+        val files =
+            if (related == null || related.path == file.path) {
+                session?.files ?: content.walkthrough?.files
+            } else {
+                // An arrow offers the change scope over its two ends.
+                listOf(file, related)
+            }
         prepareContextPicker(project, point.component, point) {
             reviewDiffPick(project, ContextOrigin.OTHER, file, number, side, files, data)
         }

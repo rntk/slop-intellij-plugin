@@ -22,7 +22,11 @@ import com.intellij.util.messages.MessageBusConnection
 import com.intellij.util.ui.HTMLEditorKitBuilder
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.InsightBundle
+import dev.insight.chat.openReportSelectionChat
 import dev.insight.context.ContextPick
+import dev.insight.context.ReportSelectionActions
+import dev.insight.context.installContextKeys
 import dev.insight.context.prepareContextPicker
 import dev.insight.links.ProjectSymbols
 import dev.insight.links.SymbolCandidate
@@ -55,6 +59,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.awt.Point
+import java.awt.Rectangle
 import java.awt.datatransfer.StringSelection
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
@@ -66,6 +71,7 @@ import javax.swing.JMenuItem
 import javax.swing.JPopupMenu
 import javax.swing.event.HyperlinkEvent
 import javax.swing.text.DefaultCaret
+import javax.swing.text.html.HTMLDocument
 
 private val LOG = logger<LinkedTextLinks>()
 
@@ -511,12 +517,103 @@ internal open class LinkedTextPane(
 
                 private fun popup(e: MouseEvent) {
                     if (!e.isPopupTrigger) return
-                    val link = linkAt(e.point) ?: return
+                    val link = linkAt(e.point)
+                    if (link != null && !hasSelectedText()) {
+                        e.consume()
+                        showContext(link, e.point)
+                        return
+                    }
+                    // Off a link, only a selection has a menu; elsewhere the host's own menu applies.
+                    val menu = contextMenu(e.point) ?: return
                     e.consume()
-                    showContext(link, e.point)
+                    menu.show(this@LinkedTextPane, e.x, e.y)
                 }
             },
         )
+        installContextKeys(
+            this,
+            focusedBounds = { caretBounds() },
+            showMenu = { at -> contextMenu(null)?.show(at.component, at.point.x, at.point.y) },
+            showPicker = { at -> showContextAtCaret(at.point) },
+        )
+    }
+
+    private fun hasSelectedText(): Boolean = selectionStart != selectionEnd && !selectedText.isNullOrEmpty()
+
+    private fun caretBounds(): Rectangle? = runCatching { modelToView2D(caretPosition.coerceIn(0, document.length))?.bounds }.getOrNull()
+
+    private fun linkAtCaret(): ReportLink? = reportLinkAtOffset(document, caretPosition, shown?.rendered?.links.orEmpty())
+
+    /**
+     * Whether a context menu applies at [point] (the caret when null): a selection, or a link. Off both, hosts show their own
+     * menu, such as a canvas card's.
+     */
+    internal fun hasContextMenu(point: Point?): Boolean = hasSelectedText() || (if (point != null) linkAt(point) else linkAtCaret()) != null
+
+    /**
+     * The menu for the selection and the link at [point] (at the caret when null): the selection's Context picker, the link's
+     * items, then Copy. Null when there is neither.
+     */
+    internal fun contextMenu(point: Point?): JPopupMenu? {
+        val selected = hasSelectedText()
+        val link = if (point != null) linkAt(point) else linkAtCaret()
+        if (!selected && link == null) return null
+        val at = point ?: caretBounds()?.let { Point(it.x, it.y + it.height) } ?: Point(width / 2, height / 2)
+        val menu = JPopupMenu()
+        if (selected) {
+            menu.add(
+                JMenuItem(InsightBundle.message("action.Insight.PickContext.text")).apply {
+                    name = "linked-text-action:SelectionContext"
+                    toolTipText = "Preview the selected text, chat about it, or open every file it links to"
+                    addActionListener { showSelectionContext(at) }
+                },
+            )
+        }
+        if (link != null) {
+            if (menu.componentCount > 0) menu.addSeparator()
+            follower.addMenuItems(menu, link, at, hasSelection = selected)
+        }
+        if (selected) {
+            if (menu.componentCount > 0) menu.addSeparator()
+            menu.add(
+                JMenuItem("Copy").apply {
+                    name = "linked-text-action:Copy"
+                    addActionListener { copy() }
+                },
+            )
+        }
+        return menu
+    }
+
+    /** Offers the Context picker for the selected text, with the files it links to. */
+    internal fun showSelectionContext(point: Point) {
+        val start = selectionStart
+        val end = selectionEnd
+        val selected = selectedText?.takeIf { start != end } ?: return
+        val inSelection = reportLinksIn(document, start, end, shown?.rendered?.links.orEmpty())
+        val index = shown?.index
+        val selection = ReportTextSelection(start, end, selected)
+        prepareContextPicker(project, this, RelativePoint(this, point)) {
+            reportSelectionContextPick(
+                selection,
+                ReportSelectionActions(openChat = { excerpt ->
+                    if (!project.isDisposed) openReportSelectionChat(project, excerpt, dev.insight.ui.projectDisposable(project))
+                }),
+                emptyMap(),
+                inSelection,
+                absolutePath = { index?.absolutePathFor(it) },
+                label = "Selected text",
+            )
+        }
+    }
+
+    /** Offers the Context picker for the selection, else the link at the caret. */
+    private fun showContextAtCaret(point: Point) {
+        if (hasSelectedText()) {
+            showSelectionContext(point)
+        } else {
+            linkAtCaret()?.let { showContext(it, point) }
+        }
     }
 
     override fun addNotify() {
@@ -613,9 +710,21 @@ internal open class LinkedTextPane(
         point: Point,
     ) = follower.showContext(link, point)
 
+    /** The link whose text is under [point]; the nearest character is not enough, so empty space after a link is no link. */
     private fun linkAt(point: Point): ReportLink? {
         val offset = viewToModel2D(point).takeIf { it >= 0 } ?: return null
-        return reportLinkAtOffset(document, offset, shown?.rendered?.links.orEmpty())
+        val links = shown?.rendered?.links.orEmpty()
+        val link = reportLinkAtOffset(document, offset, links) ?: return null
+        val anchor = (document as? HTMLDocument)?.getCharacterElement(offset.coerceIn(0, maxOf(0, document.length - 1))) ?: return null
+        val start = modelToView2D(anchor.startOffset) ?: return null
+        val end = modelToView2D(anchor.endOffset.coerceAtMost(document.length)) ?: return null
+        val inside =
+            if (start.y == end.y) {
+                point.x >= start.x && point.x <= end.x && point.y >= start.y && point.y <= start.maxY
+            } else {
+                point.y >= start.y && point.y <= end.maxY
+            }
+        return link.takeIf { inside }
     }
 }
 

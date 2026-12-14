@@ -85,6 +85,7 @@ import dev.insight.review.ui.FileStructure
 import dev.insight.review.ui.FileViewCard
 import dev.insight.review.ui.NOTES_CHANGED
 import dev.insight.review.ui.NoteCanvas
+import dev.insight.review.ui.ReviewChatScope
 import dev.insight.review.ui.ReviewContextSummaryLauncher
 import dev.insight.review.ui.ReviewTileStat
 import dev.insight.review.ui.ReviewViewOption
@@ -96,10 +97,12 @@ import dev.insight.review.ui.SymbolSummaryActions
 import dev.insight.review.ui.TopicCanvasActions
 import dev.insight.review.ui.countStat
 import dev.insight.review.ui.findReportSourceFileSuspending
+import dev.insight.review.ui.installScopeLabelContext
 import dev.insight.review.ui.openHighlightedLines
 import dev.insight.review.ui.readPsiThen
 import dev.insight.review.ui.readVirtualFileTextSuspending
 import dev.insight.review.ui.resolveCompletion
+import dev.insight.review.ui.reviewChatNavigator
 import dev.insight.review.ui.summaryStats
 import dev.insight.review.ui.topicStats
 import dev.insight.review.wall.MAX_ADDED_FILE_BYTES
@@ -598,12 +601,25 @@ internal class CodeReviewWorkspace(
             }
         }
 
+    /** What links in the chat resolve against: the scope's files, summaries and views, read as the review refreshes. */
+    private fun reviewChatScope() =
+        ReviewChatScope(
+            files = { state.snapshotFiles },
+            summaryTree = { state.summaries.tree },
+            destinations = { reviewDestinations() },
+            summaryActions = contextSummaryActions,
+            openOnWall = { files, title -> openCodeWall(files.filterIsInstance<CodeFile>(), title) },
+            isDiffReview = false,
+        )
+
     override val chat = ChatPanel(project, session, title = "Code Chat", showFileTrace = true)
     override val chatInput get() = chat.input
 
     init {
         minimumSize = JBUI.size(300, 200)
         chat.input.emptyText.text = "Ask about the code in scope…"
+        chat.linkNavigator = reviewChatNavigator(project, reviewChatScope())
+        installScopeLabelContext(scopeLabel, project, reviewChatScope())
         add(
             tileArea(scopeLabel) {
                 state.clearNotes()

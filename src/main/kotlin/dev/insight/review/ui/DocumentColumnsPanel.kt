@@ -13,6 +13,7 @@ import com.intellij.util.ui.UIUtil
 import dev.insight.agent.SourceSide
 import dev.insight.codereview.DeepTopicSource
 import dev.insight.codereview.DeepTopicsZoom
+import dev.insight.context.installContextKeys
 import dev.insight.diff.ReviewFile
 import dev.insight.review.PatchSource
 import dev.insight.review.ReviewCodeLocation
@@ -250,7 +251,14 @@ internal abstract class DocumentColumnsPanel(
 
     init {
         name = "document-columns"
-        ReviewCodeNavigation.install(this, project) { point -> locationAt(point) }
+        // Code shows its navigation menu; the rail cards, headings and notes show entry menus. The keys serve both, so install them here.
+        ReviewCodeNavigation.install(this, project, { point -> locationAt(point) }, keys = false)
+        installContextKeys(
+            this,
+            focusedBounds = { keyTarget()?.bounds },
+            showMenu = { at -> keyTarget()?.let { showKeyMenu(it, at) } },
+            showPicker = { at -> keyTarget()?.let { pickKeyTarget(it, at) } },
+        )
         addMouseListener(
             object : MouseAdapter() {
                 override fun mouseEntered(e: MouseEvent) {
@@ -1046,6 +1054,89 @@ internal abstract class DocumentColumnsPanel(
         return stub.componentPopupMenu
     }
 
+    /** The rail card, part of a file or file under [point] whose entry menu a click there shows; null over nothing. */
+    private fun entryTargetAt(point: Point): EntryTarget? {
+        val item = itemAt(point)?.takeUnless { it.placeholder }
+        if (item != null) return EntryTarget.OfItem(item)
+        val section = sectionAt(point) ?: return null
+        val part = bodyPoint(point)?.takeIf { it.first === section }?.let { (laid, at) -> partAt(laid.file, laid.body, at) }
+        return if (part != null) EntryTarget.OfPart(part) else EntryTarget.OfFile(section.file)
+    }
+
+    /** What the keyboard's menu and Context picker act on: [code] under the pointer, else the [entry] card, part or file; at [bounds] on screen. */
+    private class KeyTarget(
+        val code: ReviewCodeLocation?,
+        val entry: EntryTarget?,
+        val bounds: Rectangle,
+    )
+
+    /** Where the pointer last was over the document; the keyboard acts there until it leaves, then on the active card. */
+    private var pointer: Point? = null
+
+    private fun keyTarget(): KeyTarget? {
+        val view = Rectangle(0, 0, width, height)
+        pointer?.takeIf { view.contains(it) }?.let { point ->
+            val here = Rectangle(point.x, point.y, 0, 0)
+            if (project != null) locationAt(point)?.let { return KeyTarget(it, null, here) }
+            entryTargetAt(point)?.let { entry -> return KeyTarget(null, entry, entryBounds(entry) ?: here) }
+        }
+        val item =
+            activeItem?.takeUnless { it.placeholder }
+                ?: items.firstOrNull { !it.placeholder && cardOnScreen(it).intersects(view) }
+        val entry =
+            item?.let { EntryTarget.OfItem(it) }
+                ?: sections.firstOrNull { toScreen(it.bounds).intersects(view) }?.let { EntryTarget.OfFile(it.file) }
+                ?: return null
+        return entryBounds(entry)?.let { KeyTarget(null, entry, it) }
+    }
+
+    /** The on-screen bounds of the card or file [entry] stands for, clipped to the view. */
+    private fun entryBounds(entry: EntryTarget): Rectangle? {
+        val bounds =
+            when (entry) {
+                is EntryTarget.OfItem -> cardOnScreen(entry.item)
+                is EntryTarget.OfFile -> sections.firstOrNull { it.file === entry.file }?.let { toScreen(it.bounds) }
+                is EntryTarget.OfPart -> sections.firstOrNull { it.file.path == entry.part.file.path }?.let { toScreen(it.bounds) }
+            } ?: return null
+        return bounds.bounds.intersection(Rectangle(0, 0, width, height)).takeIf { !it.isEmpty }
+    }
+
+    private fun showKeyMenu(
+        target: KeyTarget,
+        at: RelativePoint,
+    ) {
+        val point = at.getPoint(this)
+        val code = target.code
+        if (code != null) {
+            project?.let { ReviewCodeNavigation.showMenu(it, code, this, point) }
+            return
+        }
+        val popup = entryPopup(target.entry ?: return, at) ?: return
+        popup.show(this, point.x, point.y)
+    }
+
+    private fun pickKeyTarget(
+        target: KeyTarget,
+        at: RelativePoint,
+    ) {
+        val code = target.code
+        if (code != null) {
+            project?.let { ReviewCodeNavigation.pick(it, code, this, at.getPoint(this)) }
+            return
+        }
+        entryPopup(target.entry ?: return, at)?.pickContext(this, at)
+    }
+
+    /** The entry menu of [target] with its Context picker anchored at [at], as a right click there would show it. */
+    private fun entryPopup(
+        target: EntryTarget,
+        at: RelativePoint,
+    ): javax.swing.JPopupMenu? {
+        val stub = JPanel()
+        installEntryMenu(stub, target, at)
+        return stub.componentPopupMenu?.takeIf { it.componentCount > 0 }
+    }
+
     private fun menuOpen(): Boolean = MenuSelectionManager.defaultManager().selectedPath.isNotEmpty()
 
     private fun menu(e: MouseEvent) {
@@ -1056,15 +1147,7 @@ internal abstract class DocumentColumnsPanel(
         }
         // Code shows its own navigation menu.
         if (project != null && locationAt(e.point) != null) return
-        val item = itemAt(e.point)?.takeUnless { it.placeholder }
-        val target =
-            if (item != null) {
-                EntryTarget.OfItem(item)
-            } else {
-                val section = sectionAt(e.point) ?: return
-                val part = bodyPoint(e.point)?.takeIf { it.first === section }?.let { (laid, point) -> partAt(laid.file, laid.body, point) }
-                if (part != null) EntryTarget.OfPart(part) else EntryTarget.OfFile(section.file)
-            }
+        val target = entryTargetAt(e.point) ?: return
         val stub = JPanel()
         installEntryMenu(stub, target, RelativePoint(this, e.point))
         val popup = stub.componentPopupMenu ?: return
@@ -1076,6 +1159,7 @@ internal abstract class DocumentColumnsPanel(
         document: Point2D.Double?,
         screen: Point?,
     ) {
+        if (screen != null) pointer = screen
         if (document == null || screen == null) {
             if (menuOpen()) return
             // Moving onto the margin note leaves the canvas but keeps what it shows.

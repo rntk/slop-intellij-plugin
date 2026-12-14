@@ -224,6 +224,27 @@ class WalkthroughPageTest : BasePlatformTestCase() {
         }
     }
 
+    fun testContextOnAStepNoteCardUsesTheStepsRootHunk() {
+        val contexts = mutableListOf<String>()
+        val canvas = WalkCanvas(null, WalkCanvasActions(showContext = { hunk, _, _ -> contexts += hunk.id }))
+        try {
+            canvas.setSize(1200, 900)
+            canvas.show(WalkedFixture.finished, files)
+            paint(canvas)
+            canvas.openStep("S1")
+            val note = walkNoteId("S1")
+            canvas.reveal(note, glide = false)
+            paint(canvas)
+            val rect = canvas.board.card(note)!!.rect
+            val x = ((rect.x - canvas.cameraX) * canvas.zoom).toInt() + 4
+            val y = ((rect.y - canvas.cameraY) * canvas.zoom).toInt() + 4
+            canvas.dispatchEvent(MouseEvent(canvas, MouseEvent.MOUSE_RELEASED, 0, 0, x, y, 1, true, MouseEvent.BUTTON3))
+            assertEquals(listOf(WalkedFixture.finished.step("S1")!!.rootHunk), contexts)
+        } finally {
+            Disposer.dispose(canvas)
+        }
+    }
+
     fun testSelectingHunkRowsShowsLinksBetweenOpenCards() {
         val page = WalkthroughPage(null, null, WalkthroughActions())
         try {

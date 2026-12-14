@@ -7,6 +7,7 @@ import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.context.installContextKeys
 import dev.insight.graph.SymbolKind
 import dev.insight.ui.AccessibleCanvas
 import dev.insight.ui.accessibleAs
@@ -42,6 +43,8 @@ internal class SemanticComplexityChart(
     internal val metric: Metric,
     chartWidth: Int,
     chartHeight: Int,
+    /** Asks the host for the Context menu or picker of a function: right-click, the menu key, or the picker shortcut on the focused point. */
+    private val onContext: ContextRequest<DeclarationMetrics>? = null,
     private val open: (DeclarationMetrics) -> Unit,
 ) : AccessibleCanvas() {
     /** [before] is 0 for an added function and [after] 0 for a removed one; [center] is the point's pixel, after jitter. */
@@ -119,7 +122,18 @@ internal class SemanticComplexityChart(
                 keyboardOrder.getOrNull(index)?.let(::activate)
             }
         }
+        if (onContext != null) {
+            onContextClick({ point -> at(point)?.declaration }, onContext)
+            installContextKeys(
+                this,
+                { keyboardOrder.getOrNull(current)?.let(::bounds) },
+                { at -> keyboardOrder.getOrNull(current)?.let { onContext(it.declaration, at, false) } },
+                { at -> keyboardOrder.getOrNull(current)?.let { onContext(it.declaration, at, true) } },
+            )
+        }
     }
+
+    private fun bounds(p: Placed) = Rectangle(p.center.x - p.radius, p.center.y - p.radius, 2 * p.radius, 2 * p.radius)
 
     /** What a click on [point] does, for the mouse and for Enter and Space alike. */
     private fun activate(point: Placed) = open(point.declaration)

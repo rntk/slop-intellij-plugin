@@ -35,6 +35,7 @@ import javax.swing.BoxLayout
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
+import javax.swing.JPopupMenu
 import javax.swing.KeyStroke
 import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
@@ -63,6 +64,8 @@ internal class TreeSourcePreviewPanel(
     private val close: () -> Unit,
     private val resize: (dx: Int, done: Boolean) -> Unit,
     private val escape: () -> Unit = {},
+    /** The menu of the row a title stands for (its Context picker among its actions); null leaves titles without one. */
+    private val titleMenu: ((path: String, directory: Boolean) -> JPopupMenu?)? = null,
 ) : JPanel(BorderLayout()),
     Disposable {
     private val viewers = mutableListOf<JComponent>()
@@ -248,6 +251,7 @@ internal class TreeSourcePreviewPanel(
                         },
                     )
                 }
+            text.installTitleMenu(titleMenu?.let { menu -> { menu(target.path, target.directory) } })
             add(text, BorderLayout.CENTER)
             add(actions, BorderLayout.EAST)
         }
@@ -271,7 +275,13 @@ internal class TreeSourcePreviewPanel(
                 .removePrefix("/")
                 .ifEmpty { source.path.substringAfterLast('/') }
         val facts = if (source is PatchSource) sourceFileCountFacts(source) else emptyList()
-        return SourceFileTitleBar(source.path, title, facts, open = open)
+        return SourceFileTitleBar(
+            source.path,
+            title,
+            facts,
+            open = open,
+            titleMenu = titleMenu?.let { menu -> { menu(source.path, false) } },
+        )
     }
 
     private fun dim(text: String) =
@@ -374,6 +384,8 @@ internal class TreeSourcePreviewController(
     /** Returns keyboard focus to the board, on Escape inside a window. */
     private val escape: () -> Unit,
     private val changed: () -> Unit,
+    /** The menu of the row a window title stands for; see [TreeSourcePreviewPanel]. */
+    private val titleMenu: ((path: String, directory: Boolean) -> JPopupMenu?)? = null,
 ) : Disposable {
     var following: Boolean = following
         private set
@@ -550,6 +562,7 @@ internal class TreeSourcePreviewController(
             close = { dismiss() },
             resize = { dx, done -> resizeBy(dx, done) },
             escape = escape,
+            titleMenu = titleMenu,
         )
     }
 

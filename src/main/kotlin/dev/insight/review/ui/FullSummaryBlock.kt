@@ -25,8 +25,10 @@ import javax.swing.BorderFactory
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
+import javax.swing.JPopupMenu
 import javax.swing.SwingUtilities
 import javax.swing.text.DefaultHighlighter
+import javax.swing.text.JTextComponent
 
 /**
  * A movable outline of the summaries from the root down to one Tree occurrence, read beside source and diff blocks. The
@@ -163,6 +165,8 @@ internal class FullSummaryBlock(
         actions: ChangeSummaryActions,
         vocabulary: ReviewVocabulary,
         weights: SummaryWordWeights? = null,
+        /** Each entry's context menu, as the tree shows it; by default the entry items of [actions]. */
+        entryMenu: ((SummaryNode) -> JPopupMenu)? = null,
     ): Int {
         fun scaled(n: Int) = zoomScaled(n, zoom)
         val tree = card.summaries.tree
@@ -246,7 +250,11 @@ internal class FullSummaryBlock(
                         },
                     )
                     text?.let(::add)
-                    actions.installEntryMenu(this, node)
+                    // Links come first so the entry menu joins the link menu of a summary's words.
+                    (text as? JTextComponent)?.let { area ->
+                        summary?.takeIf { area.text == it.text }?.let { actions.installTextLinks(area, node, it.text) }
+                    }
+                    if (entryMenu != null) installSummaryEntryMenu(this) { entryMenu(node) } else actions.installEntryMenu(this, node)
                 },
             )
         }

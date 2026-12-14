@@ -14,6 +14,7 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.canvas.CanvasMotion
 import dev.insight.canvas.CanvasPlacement
+import dev.insight.context.installContextKeys
 import dev.insight.diff.ReviewFile
 import dev.insight.diff.diffsWallHighlighter
 import dev.insight.diff.walk.HunkStatus
@@ -82,6 +83,8 @@ internal class WalkCanvasActions(
     val boardChanged: () -> Unit = {},
     val zoomChanged: (Double) -> Unit = {},
     val showContext: ((WalkHunk, WallLine?, RelativePoint) -> Unit)? = null,
+    /** Shows Context for an arrow: its [target] hunk's change, with the [source] hunk's file as a further candidate. */
+    val showEdgeContext: ((target: WalkHunk, source: WalkHunk, RelativePoint) -> Unit)? = null,
     /** Opens or folds the chat about a hunk card; null paints no chat chip. */
     val toggleChat: ((hunkId: String) -> Unit)? = null,
     /** How a hunk card's chat chip shows its chats. */
@@ -799,6 +802,7 @@ internal class WalkCanvas(
         bind("walk-next", "TAB") { step(forward = true) }
         bind("walk-previous", "shift TAB") { step(forward = false) }
         bind("walk-open-linked", "ENTER") { board.focused?.takeIf { board.card(it)?.kind == WalkCard.Kind.HUNK }?.let(::openAllLinked) }
+        installContextKeys(this, ::focusedCardBounds, ::showFocusedContext, ::showFocusedContext)
         bind("walk-summary", "typed s") { board.focused?.takeIf { board.card(it)?.kind == WalkCard.Kind.HUNK }?.let(::toggleSummary) }
         val step = { JBUI.scale(48) / zoom }
 
@@ -905,6 +909,21 @@ internal class WalkCanvas(
             return true
         }
         val show = actions.showContext ?: return false
+        if (hit is Hit.Edge) {
+            val target = hunkOfCard(hit.edge.to)
+            val source = hunkOfCard(hit.edge.from)
+            val edgeShow = actions.showEdgeContext
+            when {
+                target == null && source == null -> return false
+                target == null || source == null || target.id == source.id || edgeShow == null -> {
+                    val only = target ?: source ?: return false
+                    show(only, firstChangedRow(only), RelativePoint(e))
+                }
+                else -> edgeShow(target, source, RelativePoint(e))
+            }
+            e.consume()
+            return true
+        }
         val id =
             when (hit) {
                 is Hit.Card -> hit.card
@@ -916,9 +935,10 @@ internal class WalkCanvas(
                 is Hit.Chip -> hit.card
                 is Hit.More -> hit.card
                 is Hit.OpenAll -> hit.card
+                is Hit.StepMore -> walkNoteId(hit.step)
                 else -> return false
             }
-        val hunk = walkthrough.hunk(id) ?: return false
+        val hunk = hunkOfCard(id) ?: return false
         focus(id)
         val line = (hit as? Hit.Row)?.line?.takeIf { it.old != null || it.new != null } ?: firstChangedRow(hunk)
         show(hunk, line, RelativePoint(e))
@@ -926,7 +946,38 @@ internal class WalkCanvas(
         return true
     }
 
-    private fun firstChangedRow(hunk: WalkHunk): WallLine? =
+    /** The hunk a card stands for: a hunk card's own, or the root hunk of the step a note card introduces. */
+    private fun hunkOfCard(id: String): WalkHunk? =
+        walkthrough.hunk(id)
+            ?: board
+                .card(id)
+                ?.takeIf { it.kind == WalkCard.Kind.NOTE }
+                ?.let { walkthrough.step(it.ref)?.rootHunk }
+                ?.let(walkthrough::hunk)
+
+    /** Where the focused card is on screen, kept within the view, for anchoring keyboard-opened popups. */
+    private fun focusedCardBounds(): Rectangle? {
+        val card = board.focused?.let(board::card) ?: return null
+        val rect = card.rect
+        val onScreen =
+            Rectangle(
+                ((rect.x - cameraX) * zoom).roundToInt(),
+                ((rect.y - cameraY) * zoom).roundToInt(),
+                (rect.width * zoom).roundToInt(),
+                (rect.height * zoom).roundToInt(),
+            ).intersection(Rectangle(0, 0, width, height))
+        return onScreen.takeIf { !it.isEmpty }
+    }
+
+    /** Opens Context for the focused card, as right-clicking it would; [at] anchors the popup. */
+    private fun showFocusedContext(at: RelativePoint) {
+        val show = actions.showContext ?: return
+        val id = board.focused ?: return
+        val hunk = hunkOfCard(id) ?: return
+        show(hunk, firstChangedRow(hunk), at)
+    }
+
+    internal fun firstChangedRow(hunk: WalkHunk): WallLine? =
         rows[hunk.id]?.second?.lines?.firstOrNull { it.kind == WallLine.Kind.ADDED || it.kind == WallLine.Kind.REMOVED }
 
     private fun clicked(e: MouseEvent) {

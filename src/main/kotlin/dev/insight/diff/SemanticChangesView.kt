@@ -7,9 +7,13 @@ import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.context.installContextKeys
 import dev.insight.review.SnapshotBound
 import dev.insight.ui.AccessibleCanvas
 import dev.insight.ui.accessibleAs
+import dev.insight.ui.itemAnnouncement
+import dev.insight.ui.itemNavigation
+import java.awt.BasicStroke
 import java.awt.Color
 import java.awt.Cursor
 import java.awt.Dimension
@@ -63,6 +67,8 @@ internal fun signed(value: Int): String =
 internal class SemanticMetricsTable(
     internal val changes: SemanticChanges,
     private val tableWidth: Int,
+    /** Asks the host for the Context menu or picker of the files changing a metric: right-click, the menu key, or the picker shortcut. */
+    private val onContext: ContextRequest<Metric>? = null,
     private val open: (Metric) -> Unit,
 ) : AccessibleCanvas() {
     /** A group header when [metric] is null. */
@@ -88,9 +94,14 @@ internal class SemanticMetricsTable(
         }
     private val largest = rows.filter { it.metric != null }.groupBy { it.group }.mapValues { (_, rows) -> rows.maxOf { abs(it.delta) } }
     private var hovered = -1
+    private val overview = "${rows.count { it.metric != null }} metrics before and after the change, grouped by kind"
+
+    /** Indexes into [rows] of the metric rows, in the order the keyboard visits them, and the position of the one it is on. */
+    private val metricRows = rows.indices.filter { rows[it].metric != null }
+    private var current = -1
 
     init {
-        accessibleAs("Semantic metrics table", "${rows.count { it.metric != null }} metrics before and after the change, grouped by kind")
+        accessibleAs("Semantic metrics table", overview)
         preferredSize = Dimension(tableWidth, rowHeight * (rows.size + 1))
         toolTipText = ""
         addMouseListener(
@@ -117,11 +128,34 @@ internal class SemanticMetricsTable(
                 }
             },
         )
+        if (metricRows.isNotEmpty()) {
+            itemNavigation({ metricRows.size }, { current }, ::moveTo) { position -> rows[metricRows[position]].metric?.let(open) }
+        }
+        if (onContext != null) {
+            onContextClick({ point -> metricAt(point.y)?.metric }, onContext)
+            installContextKeys(
+                this,
+                { metricRows.getOrNull(current)?.let(::rowBounds) },
+                { at -> currentMetric()?.let { onContext(it, at, false) } },
+                { at -> currentMetric()?.let { onContext(it, at, true) } },
+            )
+        }
     }
 
     internal fun rows(): List<Row> = rows
 
     internal fun rowBounds(index: Int) = Rectangle(0, rowHeight * (index + 1), tableWidth, rowHeight)
+
+    private fun currentMetric() = metricRows.getOrNull(current)?.let { rows[it].metric }
+
+    private fun moveTo(position: Int) {
+        current = position
+        val row = metricRows.getOrNull(position)
+        accessibleContext?.accessibleDescription =
+            itemAnnouncement(overview, row?.let { rows[it].metric?.label }, position, metricRows.size)
+        row?.let { scrollRectToVisible(rowBounds(it)) }
+        repaint()
+    }
 
     private fun index(y: Int) = if (y < rowHeight) -1 else ((y - rowHeight) / rowHeight).takeIf { it < rows.size } ?: -1
 
@@ -196,6 +230,11 @@ internal class SemanticMetricsTable(
                 if (i == hovered) {
                     g2.color = ColorUtil.withAlpha(Gray._128, 40 / 255.0)
                     g2.fillRect(0, y, width, rowHeight)
+                }
+                if (hasFocus() && metricRows.getOrNull(current) == i) {
+                    g2.color = JBUI.CurrentTheme.Focus.focusColor()
+                    g2.stroke = BasicStroke(JBUI.scale(2).toFloat())
+                    g2.drawRect(1, y, width - 2, rowHeight - 1)
                 }
                 g2.color = UIUtil.getLabelForeground()
                 val name = metric.label + if (metric.approximate) " ≈" else ""

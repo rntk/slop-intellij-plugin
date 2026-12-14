@@ -15,6 +15,9 @@ import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.context.ContextPick
+import dev.insight.context.installContextKeys
+import dev.insight.context.prepareContextPicker
 import dev.insight.diff.COMPLEXITY_METRICS
 import dev.insight.diff.DeclarationMetrics
 import dev.insight.diff.Metric
@@ -27,12 +30,14 @@ import dev.insight.diff.SemanticResult
 import dev.insight.graph.SymbolKind
 import dev.insight.review.ui.PillButton
 import dev.insight.review.ui.PillComboBox
+import dev.insight.review.ui.addReviewContextItem
 import dev.insight.review.ui.viewSelector
 import dev.insight.ui.AccessibleCanvas
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.itemAnnouncement
 import dev.insight.ui.itemNavigation
 import dev.insight.ui.labelListCellRenderer
+import dev.insight.ui.syntheticClick
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
 import java.awt.BorderLayout
@@ -49,6 +54,7 @@ import java.awt.event.MouseEvent
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
+import javax.swing.JPopupMenu
 import javax.swing.SwingConstants
 import javax.swing.event.DocumentEvent
 import javax.swing.event.DocumentListener
@@ -62,6 +68,10 @@ import kotlin.math.roundToInt
 internal class CodeMetricsTable(
     internal val changes: SemanticChanges,
     private val tableWidth: Int,
+    /** The context menu of a metric's row, shown at the given point; null leaves the row without one. */
+    private val menu: (Metric, RelativePoint) -> JPopupMenu? = { _, _ -> null },
+    /** Opens the Context picker for a metric's row at the given point. */
+    private val pick: ((Metric, RelativePoint) -> Unit)? = null,
     private val open: (Metric, MouseEvent) -> Unit,
 ) : AccessibleCanvas() {
     /** A group header when [metric] is null. */
@@ -95,6 +105,7 @@ internal class CodeMetricsTable(
             .groupBy { it.group }
             .mapValues { (_, groupRows) -> groupRows.maxOf { it.value } }
     private var hovered = -1
+    private var current = -1
 
     init {
         accessibleAs("Code metrics table", "${rows.count { it.metric != null }} current-state metrics grouped by kind")
@@ -124,11 +135,34 @@ internal class CodeMetricsTable(
                 }
             },
         )
+        val metricRows = rows.indices.filter { rows[it].metric != null }
+        if (metricRows.isNotEmpty()) {
+            itemNavigation(
+                { metricRows.size },
+                { metricRows.indexOf(current) },
+                { position -> moveTo(metricRows[position]) },
+                { position -> open(rows[metricRows[position]].metric!!, syntheticClick(rowBounds(metricRows[position]))) },
+            )
+        }
+        installRowContext(this, ::index, { current }, ::moveTo, ::rowBounds, { rows.getOrNull(it)?.metric != null }) { row, at, picker ->
+            val metric = rows[row].metric!!
+            if (picker) pick?.invoke(metric, at) else menu(metric, at)?.show(at.component, at.originalPoint.x, at.originalPoint.y)
+        }
     }
 
     internal fun rows(): List<Row> = rows
 
     internal fun rowBounds(index: Int): Rectangle = Rectangle(0, rowHeight * (index + 1), tableWidth, rowHeight)
+
+    private fun moveTo(index: Int) {
+        current = index
+        val row = rows.getOrNull(index)
+        accessibleContext?.accessibleDescription =
+            row?.metric?.let { "${it.label} ${row.value}, ${row.fileCount} files" }
+                ?: "${rows.count { it.metric != null }} current-state metrics grouped by kind"
+        if (row != null) scrollRectToVisible(rowBounds(index))
+        repaint()
+    }
 
     private fun index(y: Int): Int = if (y < rowHeight) -1 else ((y - rowHeight) / rowHeight).takeIf { it < rows.size } ?: -1
 
@@ -210,6 +244,12 @@ internal class CodeMetricsTable(
                     g2.color = ColorUtil.withAlpha(Gray._128, 40 / 255.0)
                     g2.fillRect(0, y, width, rowHeight)
                 }
+                if (hasFocus() && i == current) {
+                    g2.color = ColorUtil.withAlpha(JBUI.CurrentTheme.Focus.focusColor(), 30 / 255.0)
+                    g2.fillRect(0, y, width, rowHeight)
+                    g2.color = JBUI.CurrentTheme.Focus.focusColor()
+                    g2.drawRect(0, y, width - 1, rowHeight - 1)
+                }
                 g2.color = UIUtil.getLabelForeground()
                 leftText(metric.label, pad * 2, y, label)
                 rightText(row.value.toString(), valueRight, y, label)
@@ -234,6 +274,48 @@ internal class CodeMetricsTable(
 }
 
 /**
+ * Right-click on a row of a hand-painted list [component], and the menu key, Shift+F10 and the Context shortcut on its current row,
+ * call [show] with the row, where to anchor, and whether the picker (rather than the row's menu) was asked for. [indexAt] maps a
+ * y coordinate to a row and [bounds] gives a row's bounds; only rows accepted by [enabled] react.
+ */
+private fun installRowContext(
+    component: JComponent,
+    indexAt: (Int) -> Int,
+    current: () -> Int,
+    moveTo: (Int) -> Unit,
+    bounds: (Int) -> Rectangle,
+    enabled: (Int) -> Boolean,
+    show: (row: Int, at: RelativePoint, picker: Boolean) -> Unit,
+) {
+    component.addMouseListener(
+        object : MouseAdapter() {
+            override fun mousePressed(e: MouseEvent) = popup(e)
+
+            override fun mouseReleased(e: MouseEvent) = popup(e)
+
+            private fun popup(e: MouseEvent) {
+                if (!e.isPopupTrigger) return
+                val row = indexAt(e.y)
+                if (row >= 0 && enabled(row)) {
+                    component.requestFocusInWindow()
+                    moveTo(row)
+                    show(row, RelativePoint(e), false)
+                }
+                e.consume()
+            }
+        },
+    )
+
+    fun focused() = current().takeIf { it >= 0 && enabled(it) }
+    installContextKeys(
+        component,
+        focusedBounds = { focused()?.let(bounds) },
+        showMenu = { at -> focused()?.let { show(it, at, false) } },
+        showPicker = { at -> focused()?.let { show(it, at, true) } },
+    )
+}
+
+/**
  * Functions in the current scope ranked descending by [metric]. Clicking or pressing Enter/Space on a row opens the
  * function in the editor.
  */
@@ -241,6 +323,10 @@ internal class CodeComplexityChart(
     internal val changes: SemanticChanges,
     internal val metric: Metric,
     private val chartWidth: Int,
+    /** The context menu of a function's row, shown at the given point; null leaves the row without one. */
+    private val menu: (DeclarationMetrics, RelativePoint) -> JPopupMenu? = { _, _ -> null },
+    /** Opens the Context picker for a function's row at the given point. */
+    private val pick: ((DeclarationMetrics, RelativePoint) -> Unit)? = null,
     private val open: (DeclarationMetrics) -> Unit,
 ) : AccessibleCanvas() {
     private val functions: List<DeclarationMetrics> =
@@ -293,6 +379,10 @@ internal class CodeComplexityChart(
         )
         if (functions.isNotEmpty()) {
             itemNavigation({ functions.size }, { current }, ::moveTo, ::activate)
+            installRowContext(this, ::index, { current }, ::moveTo, ::rowBounds, { it in functions.indices }) { row, at, picker ->
+                val decl = functions[row]
+                if (picker) pick?.invoke(decl, at) else menu(decl, at)?.show(at.component, at.originalPoint.x, at.originalPoint.y)
+            }
         }
     }
 
@@ -645,7 +735,12 @@ internal class CodeMetricsCard(
                             is SemanticResult.Ready ->
                                 when (semanticMode) {
                                     SemanticMode.METRICS ->
-                                        CodeMetricsTable(result.changes, chartWidth) { metric, event ->
+                                        CodeMetricsTable(
+                                            result.changes,
+                                            chartWidth,
+                                            menu = { metric, at -> contextMenu(at, metricPick(result.changes, metric)) },
+                                            pick = { metric, at -> showPick(at, metricPick(result.changes, metric)) },
+                                        ) { metric, event ->
                                             openMetricFiles(result.changes, metric, event)
                                         }.let { table ->
                                             if (table.rows().isEmpty()) {
@@ -661,6 +756,8 @@ internal class CodeMetricsCard(
                                                     result.changes,
                                                     semanticMetric,
                                                     chartWidth,
+                                                    menu = { decl, at -> contextMenu(at, declarationPick(decl)) },
+                                                    pick = { decl, at -> showPick(at, declarationPick(decl)) },
                                                 ) { decl -> openFile(decl.path, decl.line) }.also { complexityChart = it }
                                         ).let { chart ->
                                             if (chart.hasFunctions()) {
@@ -721,18 +818,50 @@ internal class CodeMetricsCard(
                 }
         }
 
+    /** Captures on the EDT the files with [metric]; the result builds their Context pick in the background. */
+    private fun metricPick(
+        changes: SemanticChanges,
+        metric: Metric,
+    ): (() -> ContextPick?)? {
+        val host = actions.context ?: return null
+        val files = filesByPath(host.sources(), metricFiles(changes, metric).map { it.first })
+        if (files.isEmpty()) return null
+        val destinations = host.reviewDestinations()
+        return { codeFilesContextPick(host, "Files by ${metric.label}", files, null, destinations) }
+    }
+
+    /** Captures on the EDT the file of [decl]; the result builds the pick for the declaration at its line. */
+    private fun declarationPick(decl: DeclarationMetrics): (() -> ContextPick?)? {
+        val host = actions.context ?: return null
+        val files = filesByPath(host.sources(), listOf(decl.path))
+        if (files.isEmpty()) return null
+        val destinations = host.reviewDestinations()
+        return { codeFilesContextPick(host, decl.qualifiedName, files, decl.line, destinations) }
+    }
+
+    private fun contextMenu(
+        at: RelativePoint,
+        prepare: (() -> ContextPick?)?,
+    ): JPopupMenu? {
+        val host = actions.context ?: return null
+        if (prepare == null) return null
+        return JPopupMenu().also { addReviewContextItem(it, host.project, at, prepare) }
+    }
+
+    private fun showPick(
+        at: RelativePoint,
+        prepare: (() -> ContextPick?)?,
+    ) {
+        val host = actions.context ?: return
+        if (prepare != null) prepareContextPicker(host.project, at.component, at, prepare)
+    }
+
     private fun openMetricFiles(
         changes: SemanticChanges,
         metric: Metric,
         click: MouseEvent,
     ) {
-        val matching =
-            changes.files
-                .filter { it.skipped == null }
-                .mapNotNull { file ->
-                    val value = file.after?.get(metric)?.takeIf { it > 0 } ?: return@mapNotNull null
-                    file.path to value
-                }.sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first })
+        val matching = metricFiles(changes, metric)
         if (matching.isEmpty()) return
         if (matching.size == 1) {
             openFile(matching.single().first, null)

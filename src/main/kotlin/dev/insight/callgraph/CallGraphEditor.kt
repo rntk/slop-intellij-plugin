@@ -23,10 +23,14 @@ import com.intellij.psi.SmartPointerManager
 import com.intellij.psi.SmartPsiElementPointer
 import com.intellij.testFramework.LightVirtualFile
 import com.intellij.ui.JBColor
+import com.intellij.ui.awt.RelativePoint
 import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
+import dev.insight.InsightBundle
+import dev.insight.context.installContextKeys
+import dev.insight.context.showElementContext
 import dev.insight.core.describeFailure
 import dev.insight.core.openInEditor
 import dev.insight.core.runCatchingReported
@@ -38,11 +42,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.awt.BorderLayout
 import java.awt.FlowLayout
+import java.awt.Point
 import java.beans.PropertyChangeListener
 import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JLabel
+import javax.swing.JMenuItem
 import javax.swing.JPanel
+import javax.swing.JPopupMenu
 
 class CallGraphFile(
     val root: SmartPsiElementPointer<PsiElement>,
@@ -143,7 +150,7 @@ private class CallGraphPanel(
     private val title = heading("Call graph", JBFont.h0())
     private val status = JLabel(" ")
     private var result: CallGraphResult? = null
-    private val canvas = CallGraphCanvas(onSelect = ::selectionChanged, onOpen = ::navigate)
+    private val canvas = CallGraphCanvas(onSelect = ::selectionChanged, onOpen = ::navigate, popup = ::nodeMenu)
     private var job: Job? = null
 
     init {
@@ -173,6 +180,15 @@ private class CallGraphPanel(
                     "dashed nodes are library code. Drag or use arrows to pan; scroll to zoom.",
             ),
             BorderLayout.SOUTH,
+        )
+        installContextKeys(
+            canvas,
+            focusedBounds = { canvas.selected?.let(canvas::nodeBounds) },
+            showMenu = { at ->
+                val point = at.getPoint(canvas)
+                canvas.selected?.let(::nodeMenu)?.show(canvas, point.x, point.y)
+            },
+            showPicker = { at -> canvas.selected?.let { showNodeContext(it, at) } },
         )
         listOf(direction, depth).forEach { it.addActionListener { rebuild() } }
         libraries.addActionListener { rebuild() }
@@ -214,6 +230,30 @@ private class CallGraphPanel(
         val inProject = id?.let { result?.graph?.nodes?.getOrNull(it) }?.inProject
         focus.isEnabled = canFocusOnNode(id, inProject)
     }
+
+    private fun nodeElement(id: Int): PsiElement? = result?.pointers?.getOrNull(id)?.element
+
+    private fun showNodeContext(
+        id: Int,
+        at: RelativePoint,
+    ) = showElementContext(project, nodeElement(id), canvas, at)
+
+    /** The right-click menu of node [id]: Context… first, then opening its source. */
+    private fun nodeMenu(id: Int): JPopupMenu =
+        JPopupMenu().apply {
+            add(
+                JMenuItem(InsightBundle.message("action.Insight.PickContext.text")).apply {
+                    name = "call-graph-action:Context"
+                    isEnabled = nodeElement(id) != null
+                    addActionListener {
+                        val box = canvas.nodeBounds(id)
+                        val at = box?.let { RelativePoint(canvas, Point(it.x + minOf(it.width, 24), it.y + it.height)) }
+                        showNodeContext(id, at ?: RelativePoint.getCenterOf(canvas))
+                    }
+                },
+            )
+            add(JMenuItem("Open source").apply { addActionListener { navigate(id) } })
+        }
 
     private fun navigate(id: Int) {
         (

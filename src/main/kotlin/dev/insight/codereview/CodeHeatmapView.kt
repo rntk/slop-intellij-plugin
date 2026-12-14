@@ -24,10 +24,10 @@ import dev.insight.review.errors.normalizeRankQuestion
 import dev.insight.review.ui.CameraKeys
 import dev.insight.review.ui.CodeHeatmapDocumentPanel
 import dev.insight.review.ui.HeatScores
-import dev.insight.review.ui.ThresholdSliderPanel
 import dev.insight.review.ui.PillButton
 import dev.insight.review.ui.PillCheckBox
 import dev.insight.review.ui.SourceSyntaxHighlights
+import dev.insight.review.ui.ThresholdSliderPanel
 import dev.insight.review.ui.pillToolbarRow
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CancellationException

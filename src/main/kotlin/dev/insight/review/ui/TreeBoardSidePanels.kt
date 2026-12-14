@@ -32,6 +32,7 @@ import java.awt.geom.RoundRectangle2D
 import javax.swing.JButton
 import javax.swing.JLabel
 import javax.swing.JPanel
+import javax.swing.JPopupMenu
 import javax.swing.JTextArea
 import javax.swing.ScrollPaneConstants
 import javax.swing.Scrollable
@@ -65,6 +66,8 @@ internal class TreeBoardSummaryPanel(
     private val onClose: () -> Unit = {},
     private val onMove: (Int, Int) -> Unit = { _, _ -> },
     private val onResetPosition: () -> Unit = {},
+    /** The context menu of what the card shows, opened from its title and any text that is not a link; null leaves it without. */
+    private val entryMenu: (() -> JPopupMenu?)? = null,
 ) : JPanel(BorderLayout()) {
     private var currentDisplay: TreeSummaryDisplay? = null
     private var currentScale = 1.0
@@ -258,7 +261,10 @@ internal class TreeBoardSummaryPanel(
         contentHost.removeAll()
         if (display != null) {
             kindLabel.text = display.kindLabel
-            contentHost.add(bodyCard(display, nextScale))
+            val card = bodyCard(display, nextScale)
+            // After the links, so a linked summary joins the entry's items to its link menu.
+            if (entryMenu != null) installSummaryEntryMenu(card) { entryMenu() ?: JPopupMenu() }
+            contentHost.add(card)
         } else {
             kindLabel.text = "Summary"
         }

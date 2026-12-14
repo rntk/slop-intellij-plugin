@@ -250,7 +250,12 @@ internal class AtomsHeader(
                 content.grouping == AtomGrouping.ATOM_TOPICS ->
                     InsightBundle
                         .message("atoms.topics.hint")
-                        .takeIf { content.summaries?.units.orEmpty().none { it.key in content.atomTopics } }
+                        .takeIf {
+                            content.summaries
+                                ?.units
+                                .orEmpty()
+                                .none { it.key in content.atomTopics }
+                        }
                 content.topics.labels.isNotEmpty() -> null
                 content.groupingChoice ->
                     InsightBundle.message("atoms.header.grouping.hint", content.grouping.label.lowercase(), content.grouping.label)

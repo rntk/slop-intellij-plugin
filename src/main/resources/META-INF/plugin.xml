@@ -163,6 +163,15 @@
         <action id="Insight.PickContext" class="dev.insight.context.PickContextAction" icon="/icons/insight.svg">
             <add-to-group group-id="Insight.ContextMenu" anchor="first"/>
             <add-to-group group-id="Diff.EditorPopupMenu" anchor="first"/>
+            <!-- Selected changes, symbols and files in other IDE views. -->
+            <add-to-group group-id="ChangesViewPopupMenu" anchor="last"/>
+            <add-to-group group-id="Vcs.Log.ChangesBrowser.Popup" anchor="last"/>
+            <add-to-group group-id="NavbarPopupMenu" anchor="last"/>
+            <add-to-group group-id="Bookmarks.ToolWindow.PopupMenu" anchor="last"/>
+            <add-to-group group-id="UsageView.Popup" anchor="last"/>
+            <add-to-group group-id="CallHierarchyPopupMenu" anchor="last"/>
+            <add-to-group group-id="MethodHierarchyPopupMenu" anchor="last"/>
+            <add-to-group group-id="TypeHierarchyPopupMenu" anchor="last"/>
             <keyboard-shortcut keymap="$default" first-keystroke="alt shift K"/>
             <keyboard-shortcut keymap="Mac OS X" first-keystroke="alt shift K" remove="true"/>
             <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="alt shift K" remove="true"/>

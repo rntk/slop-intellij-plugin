@@ -341,6 +341,17 @@ class CallGraphCanvas(
             }
     }
 
+    /** The bounds of node [id] in this component's coordinates, for anchoring keyboard-opened popups. */
+    fun nodeBounds(id: Int): Rectangle? =
+        layout?.boxes?.get(id)?.let {
+            Rectangle(
+                (it.x * zoom).roundToInt(),
+                (it.y * zoom).roundToInt(),
+                (it.width * zoom).roundToInt(),
+                (it.height * zoom).roundToInt(),
+            )
+        }
+
     private fun nodeAt(point: Point) =
         layout
             ?.boxes

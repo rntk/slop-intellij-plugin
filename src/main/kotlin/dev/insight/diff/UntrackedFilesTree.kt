@@ -45,6 +45,18 @@ internal class UntrackedFilesTree(
         }
     }
 
+    /** The untracked files the selection covers: selected files, and the files beneath selected folders; each once, in tree order. */
+    fun selectedFiles(): List<UntrackedFile> =
+        selectionPaths
+            .orEmpty()
+            .flatMap { path ->
+                (path.lastPathComponent as? CheckedTreeNode)
+                    ?.depthFirstEnumeration()
+                    ?.toList()
+                    .orEmpty()
+                    .mapNotNull { (it as? CheckedTreeNode)?.userObject as? UntrackedFile }
+            }.distinctBy { it.absolutePath }
+
     override fun onNodeStateChanged(node: CheckedTreeNode) {
         val file = node.userObject as? UntrackedFile ?: return
         onInclude(file, node.isChecked)

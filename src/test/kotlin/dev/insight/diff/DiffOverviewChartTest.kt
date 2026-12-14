@@ -23,7 +23,7 @@ class DiffOverviewChartTest {
             WordChanges(words, words.sumOf { it.removed }, words.sumOf { it.added }),
             1000,
             600,
-            {},
+            open = {},
         ).apply { setSize(preferredSize) }
 
     @Test

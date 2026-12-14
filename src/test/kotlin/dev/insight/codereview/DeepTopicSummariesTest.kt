@@ -107,7 +107,9 @@ class DeepTopicSummariesTest {
                 })
 
             assertNull(run.error)
-            val leaf = run.summaries.tree.nodes.single { it.kind == SummaryKind.FILE && it.path == import.path }
+            val leaf =
+                run.summaries.tree.nodes
+                    .single { it.kind == SummaryKind.FILE && it.path == import.path }
             assertEquals(IMPORTS_PLACEHOLDER, run.summaries.text(leaf.id))
             assertTrue(model.requests.flatMap(model::nodes).none { it["symbol"]?.asString == "imports" })
         }

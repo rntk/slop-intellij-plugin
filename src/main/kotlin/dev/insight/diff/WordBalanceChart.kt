@@ -4,9 +4,12 @@ import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.context.installContextKeys
 import dev.insight.ui.AccessibleCanvas
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.contrastTextOn
+import dev.insight.ui.keyboardReachable
+import java.awt.BasicStroke
 import java.awt.Color
 import java.awt.Dimension
 import java.awt.Graphics
@@ -17,12 +20,23 @@ import kotlin.math.roundToInt
 internal class WordBalanceChart(
     internal val balance: WordBalance,
     private val chartWidth: Int,
+    /** Asks the host for the Context menu or picker of the words' scope (the chart stands for the whole scope). */
+    private val onContext: ContextRequest<Unit>? = null,
 ) : AccessibleCanvas() {
     init {
         accessibleAs("Word balance chart", "Net removed ${balance.removed}, matched ${balance.matched}, net added ${balance.added} words")
         preferredSize = Dimension(chartWidth, JBUI.scale(HEIGHT))
         toolTipText = "<html>Words removed and added equally often count as matched, as when code only moves.<br>" +
             "Net removed: ${balance.removed} · Matched: ${balance.matched} (on each side) · Net added: ${balance.added}</html>"
+        if (onContext != null) {
+            keyboardReachable()
+            onContextClick({ Unit }, onContext)
+            installContextKeys(
+                this,
+                showMenu = { at -> onContext(Unit, at, false) },
+                showPicker = { at -> onContext(Unit, at, true) },
+            )
+        }
     }
 
     override fun paintComponent(g: Graphics) {
@@ -64,6 +78,11 @@ internal class WordBalanceChart(
             segment(balance.removed, REMOVED, "−${balance.removed}")
             segment(balance.matched, MATCHED, "${balance.matched}")
             segment(balance.added, ADDED, "+${balance.added}")
+            if (hasFocus()) {
+                g2.color = JBUI.CurrentTheme.Focus.focusColor()
+                g2.stroke = BasicStroke(JBUI.scale(2).toFloat())
+                g2.drawRect(margin, top, barWidth, barHeight)
+            }
         } finally {
             g2.dispose()
         }

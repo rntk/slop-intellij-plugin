@@ -4,7 +4,9 @@ import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.ui.JBColor
+import com.intellij.ui.awt.RelativePoint
 import com.intellij.ui.components.ActionLink
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
@@ -67,6 +69,15 @@ internal interface CanvasCardHost {
     fun openCardContext(
         cardId: String,
         anchor: JComponent,
+    )
+
+    /** Offers the Context picker for [file] (the card's own source when null) at 0-based document [line] of [cardId]. */
+    fun openFileContext(
+        cardId: String,
+        owner: JComponent,
+        at: RelativePoint,
+        file: VirtualFile? = null,
+        line: Int? = null,
     )
 
     fun attachFile(cardId: String)
@@ -619,7 +630,16 @@ internal class CanvasCardView(
     private fun showDiff(card: CanvasCard) {
         diffPane?.let(Disposer::dispose)
         val rows = canvasSourceDiff(host.diffs, source, card.wholeFile)
-        diffPane = rows.takeIf { it.isNotEmpty() }?.let { CanvasDiffPane(host.project, card.filePath, it, host.sourceListener::wheel) }
+        diffPane =
+            rows.takeIf { it.isNotEmpty() }?.let {
+                CanvasDiffPane(
+                    host.project,
+                    card.filePath,
+                    it,
+                    openContext = { line, at -> host.openFileContext(id, this, at, line = line?.minus(1)) },
+                    wheel = host.sourceListener::wheel,
+                )
+            }
         diffPane?.applyZoom(host.zoom)
         sourceSection.setDiff(diffPane, canvasDiffTitle(rows))
     }
@@ -859,11 +879,14 @@ internal class CanvasCardView(
         usages.sites.forEach { site ->
             usageSitesBody.add(
                 host.zoomFont(
-                    ActionLink(canvasUsageSiteLabel(site)) { host.revealLine(id, site.line) }.apply {
-                        name = "canvas-usage-site"
-                        toolTipText = "Scroll this card to line ${site.line + 1}"
-                        border = JBUI.Borders.empty(1, 10, 1, 0)
-                    },
+                    ActionLink(canvasUsageSiteLabel(site)) { host.revealLine(id, site.line) }
+                        .apply {
+                            name = "canvas-usage-site"
+                            toolTipText = "Scroll this card to line ${site.line + 1}"
+                            border = JBUI.Borders.empty(1, 10, 1, 0)
+                        }.contextOnRightClick { at ->
+                            host.openFileContext(id, this@CanvasCardView, at, line = site.line)
+                        },
                 ),
             )
         }
@@ -922,6 +945,14 @@ internal class CanvasCardView(
                                 host.openUsageFile(id, file, found.targetName)
                             }.apply {
                                 toolTipText = "Open ${file.path} with its usage sites listed on the card"
+                            }.contextOnRightClick { at ->
+                                host.openFileContext(
+                                    id,
+                                    this@CanvasCardView,
+                                    at,
+                                    host.controller.findFile(file.filePath),
+                                    file.usages.firstOrNull()?.line,
+                                )
                             },
                         ),
                     )

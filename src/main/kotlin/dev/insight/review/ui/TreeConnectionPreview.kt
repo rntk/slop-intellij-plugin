@@ -55,6 +55,7 @@ import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
+import javax.swing.JPopupMenu
 import javax.swing.KeyStroke
 import javax.swing.ScrollPaneConstants
 import javax.swing.SwingUtilities
@@ -99,6 +100,8 @@ internal class TreeConnectionPreviewPanel(
     private val onTogglePin: () -> Unit = {},
     onResize: (dx: Int, done: Boolean) -> Unit = { _, _ -> },
     private val onEscape: () -> Unit = {},
+    /** The menu of a snippet column: its file, the snippet's line and the lines it shows; null leaves columns without one. */
+    private val snippetMenu: ((path: String, snippet: CodeSnippet?, line: Int?) -> JPopupMenu?)? = null,
 ) : JPanel(BorderLayout()) {
     /** Called when briefs appear or change, which can change the window's height. */
     internal var onBriefsShown: () -> Unit = {}
@@ -497,6 +500,7 @@ internal class TreeConnectionPreviewPanel(
                     }
                 }
             add(body, BorderLayout.CENTER)
+            installTitleMenu(snippetMenu?.let { menu -> { menu(fullPath, snippet, line) } })
         }
 
     private fun summaryText(
@@ -777,6 +781,8 @@ internal class TreeConnectionPreviewController(
     /** Returns keyboard focus to the board, on Escape inside the window. */
     private val escape: () -> Unit = {},
     private val changed: () -> Unit = {},
+    /** The menu of a snippet column in the window; see [TreeConnectionPreviewPanel]. */
+    private val snippetMenu: ((path: String, snippet: CodeSnippet?, line: Int?) -> JPopupMenu?)? = null,
 ) : Disposable {
     private var hovered: TreeConnectionTarget? = null
     var pinned: TreeConnectionTarget? = null
@@ -934,6 +940,7 @@ internal class TreeConnectionPreviewController(
                     dismiss()
                     escape()
                 },
+                snippetMenu = snippetMenu,
             )
         panel.onBriefsShown = { if (activePanel === panel) position() }
         return panel

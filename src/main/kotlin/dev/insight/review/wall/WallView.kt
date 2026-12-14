@@ -30,6 +30,7 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import com.intellij.util.ui.WrapLayout
 import dev.insight.InsightBundle
+import dev.insight.context.installContextKeys
 import dev.insight.links.SymbolCandidate
 import dev.insight.links.SymbolCandidateFile
 import dev.insight.links.SymbolHints
@@ -2814,6 +2815,30 @@ internal class WallView(
                     override fun getActionUpdateThread() = ActionUpdateThread.EDT
                 }.registerCustomShortcutSet(CustomShortcutSet(*key.strokes.map { KeyboardShortcut(it, null) }.toTypedArray()), this)
             }
+            if (onContext != null) {
+                // The active block is the focused item: the menu key and the picker's shortcut open its Context, as its header does.
+                val open = { at: RelativePoint -> if (!typing()) showActiveContext(at) }
+                installContextKeys(
+                    this,
+                    focusedBounds = {
+                        views
+                            .firstOrNull { it.block.path == activePath }
+                            ?.bounds
+                            ?.intersection(
+                                visibleRect,
+                            )?.takeIf { !it.isEmpty }
+                    },
+                    showMenu = open,
+                    showPicker = open,
+                )
+            }
+        }
+
+        /** Opens the host's Context for the active block as a whole, anchored at [at]. */
+        private fun showActiveContext(at: RelativePoint) {
+            val host = onContext ?: return
+            val view = views.firstOrNull { it.block.path == activePath } ?: return
+            host(view.block, null, at)
         }
 
         private fun repaintActive() {

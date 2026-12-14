@@ -71,7 +71,8 @@ internal class RadarChartPanel private constructor(
         zoom: Double,
         logarithmic: Boolean,
         openFile: (String) -> Unit,
-    ) : this(scoped.chart, availableWidth, zoom, logarithmic, openFile, null, null, {}, scoped)
+        axisMenu: ((RadarAxis) -> JPopupMenu?)? = null,
+    ) : this(scoped.chart, availableWidth, zoom, logarithmic, openFile, null, axisMenu, {}, scoped)
 
     private val axes = chart.axes
     var selectedSeries: RadarSeries? = selectedSeries?.takeIf { it in chart.series }

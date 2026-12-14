@@ -8,10 +8,14 @@ import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.util.Disposer
 import com.intellij.ui.InplaceButton
 import com.intellij.ui.JBColor
+import com.intellij.ui.awt.RelativePoint
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.agent.SourceSide
+import dev.insight.context.ContextPick
+import dev.insight.context.installContextKeys
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.WordScope
 import dev.insight.review.ui.PillButton
@@ -53,8 +57,13 @@ internal data class MetricsCanvasActions(
 internal class MetricsCanvasCards(
     private val actions: MetricsCanvasActions,
     private val project: Project? = null,
+    /** The review's session, so Context pickers offer its wall, canvas, walkthrough and Git actions; null outside a review. */
+    private val diffSession: (() -> ReviewDiffSession?)? = null,
 ) {
     private var wordFiles = emptyList<ReviewFile>()
+
+    /** The scope the words page counts, which the overview's line counts and the word balance stand for in the Context picker. */
+    private var wordScope = WordScope("", true, 0)
     private var semantic: SemanticResult? = null
 
     /** Placing the words is slow, so the chart is kept across rebuilds while its counts are the same. */
@@ -104,6 +113,7 @@ internal class MetricsCanvasCards(
         val chartWidth = width - scaled(2 * PADDING + 4)
         val words = page.words
         val constructWords = page.constructWords
+        wordScope = page.scope
         val header =
             JPanel(BorderLayout()).apply {
                 isOpaque = false
@@ -185,11 +195,18 @@ internal class MetricsCanvasCards(
                                     words,
                                     chartWidth,
                                     scaled(WORDS_HEIGHT),
-                                    ::openWordDiff,
+                                    onContext = contextRequest(::overviewContext),
+                                    open = ::openWordDiff,
                                 ).also { diffOverviewChart = it }
                         else ->
                             wordChart?.takeIf { it.changes === words }
-                                ?: WordChangeChart(words, chartWidth, scaled(WORDS_HEIGHT), ::openWordDiff).also { wordChart = it }
+                                ?: WordChangeChart(
+                                    words,
+                                    chartWidth,
+                                    scaled(WORDS_HEIGHT),
+                                    onContext = contextRequest(::wordContext),
+                                    open = ::openWordDiff,
+                                ).also { wordChart = it }
                     },
                     BorderLayout.CENTER,
                 )
@@ -198,7 +215,7 @@ internal class MetricsCanvasCards(
                         JPanel(BorderLayout()).apply {
                             isOpaque = false
                             border = JBUI.Borders.emptyTop(8)
-                            add(WordBalanceChart(words.balance, chartWidth), BorderLayout.CENTER)
+                            add(WordBalanceChart(words.balance, chartWidth, contextRequest(::scopeRequest)), BorderLayout.CENTER)
                         },
                         BorderLayout.SOUTH,
                     )
@@ -231,7 +248,13 @@ internal class MetricsCanvasCards(
                     note("No construct was added or removed.")
                 } else {
                     constructChart?.takeIf { it.changes === constructWords }
-                        ?: WordChangeChart(constructWords, width, scaled(WORDS_HEIGHT), ::openWordDiff).also { constructChart = it }
+                        ?: WordChangeChart(
+                            constructWords,
+                            width,
+                            scaled(WORDS_HEIGHT),
+                            onContext = contextRequest(::wordContext),
+                            open = ::openWordDiff,
+                        ).also { constructChart = it }
                 }
         }
 
@@ -433,7 +456,12 @@ internal class MetricsCanvasCards(
                             is SemanticResult.Ready ->
                                 when (semanticMode) {
                                     SemanticMode.METRICS ->
-                                        SemanticMetricsTable(result.changes, chartWidth, ::openMetricDiff).let { table ->
+                                        SemanticMetricsTable(
+                                            result.changes,
+                                            chartWidth,
+                                            onContext = contextRequest(::metricContext),
+                                            open = ::openMetricDiff,
+                                        ).let { table ->
                                             if (table.rows().isEmpty()) {
                                                 note("No metric differs.")
                                             } else {
@@ -448,7 +476,8 @@ internal class MetricsCanvasCards(
                                                     semanticMetric,
                                                     chartWidth,
                                                     scaled(WORDS_HEIGHT),
-                                                    ::openDeclarationDiff,
+                                                    onContext = contextRequest(::declarationContext),
+                                                    open = ::openDeclarationDiff,
                                                 ).also { semanticChart = it }
                                         ).let { if (it.hasFunctions()) it else note("No functions in the changed files.") }
                                     SemanticMode.TREND -> error("Handled above")
@@ -585,7 +614,15 @@ internal class MetricsCanvasCards(
                     slot.revalidate()
                     slot.repaint()
                 }
-                chart = CodeMoveChart(moves, moveFocus, chartWidth, ::show, ::chooseMoveFocus)
+                chart =
+                    CodeMoveChart(
+                        moves,
+                        moveFocus,
+                        chartWidth,
+                        ::show,
+                        ::chooseMoveFocus,
+                        contextRequest { context, at, picker -> moveContext(moves, context, at, picker) },
+                    )
                 add(scrollBody(chart, chartWidth, height), BorderLayout.WEST)
                 add(slot, BorderLayout.CENTER)
                 show(validSelection(moves))
@@ -624,8 +661,16 @@ internal class MetricsCanvasCards(
                 ?: return JLabel("${selection.source} is not in this diff.").apply { foreground = UIUtil.getContextHelpForeground() }
         val target = selection.target?.let { path -> wordFiles.firstOrNull { it.path == path } }
         val blocks = if (target == null) emptyList() else moves.blocks.filter { it.from == source.path && it.to == target.path }
-        return CodeMoveDetail(project, selection, source, target, blocks, { paths -> openPaths(paths.toSet()) }, actions.openOnWall)
-            .also { moveDetail = moves to it }
+        return CodeMoveDetail(
+            project,
+            selection,
+            source,
+            target,
+            blocks,
+            { paths -> openPaths(paths.toSet()) },
+            actions.openOnWall,
+            diffSession,
+        ).also { moveDetail = moves to it }
     }
 
     private fun releaseMoveDetail() {
@@ -663,6 +708,103 @@ internal class MetricsCanvasCards(
         }
     }
 
+    /** [handler] as a chart's Context request, or null without a project to open the picker in. */
+    private fun <T> contextRequest(handler: ContextRequest<T>): ContextRequest<T>? = handler.takeIf { project != null }
+
+    /**
+     * Builds a pick off the EDT and shows it as a menu with "Context…" (or the picker itself when [picker]) at [at]. The review's
+     * session is read now, on the EDT, as the Walkthrough and wall pages do.
+     */
+    private fun requestContext(
+        at: RelativePoint,
+        picker: Boolean,
+        build: (Project, ReviewDiffSession?) -> ContextPick?,
+    ) {
+        val project = project ?: return
+        val session = diffSession?.invoke()
+        showContextRequest(project, at, picker) {
+            build(project, session)?.also { pick -> diffSession?.let { pick.data.put(REVIEW_CONTEXT_SESSION, it) } }
+        }
+    }
+
+    private fun wordContext(
+        word: WordChange,
+        at: RelativePoint,
+        picker: Boolean,
+    ) {
+        val files = wordFiles.filter { it.path in word.paths }
+        requestContext(at, picker) { project, session -> wordContextPick(project, word, files, session) }
+    }
+
+    /** A word list entry of the overview is its word; the line-count chart (no word) is the scope's whole change. */
+    private fun overviewContext(
+        word: WordChange?,
+        at: RelativePoint,
+        picker: Boolean,
+    ) {
+        if (word != null) wordContext(word, at, picker) else scopeContext(wordScope, at, picker)
+    }
+
+    private fun scopeRequest(
+        unit: Unit,
+        at: RelativePoint,
+        picker: Boolean,
+    ) = scopeContext(wordScope, at, picker)
+
+    private fun scopeContext(
+        scope: WordScope,
+        at: RelativePoint,
+        picker: Boolean,
+    ) {
+        val files = wordFiles.filter { scope.contains(it.path) }
+        requestContext(at, picker) { project, session -> scopeContextPick(project, scope, files, session) }
+    }
+
+    private fun metricContext(
+        metric: Metric,
+        at: RelativePoint,
+        picker: Boolean,
+    ) {
+        val changes = (semantic as? SemanticResult.Ready)?.changes ?: return
+        val paths = changes.filesChanging(metric).map { it.path }.toSet()
+        val files = wordFiles.filter { it.path in paths }
+        requestContext(at, picker) { project, session -> metricFilesPick(project, files, session, "Files changing ${metric.label}") }
+    }
+
+    /** The function at its line: after the change, or before it for a removed function. */
+    private fun declarationContext(
+        declaration: DeclarationMetrics,
+        at: RelativePoint,
+        picker: Boolean,
+    ) {
+        val file = wordFiles.firstOrNull { it.path == declaration.path } ?: return
+        val side = if (declaration.after == null) SourceSide.BEFORE else SourceSide.AFTER
+        requestContext(at, picker) { project, session ->
+            metricFilesPick(project, listOf(file), session) { FileLocation(side, declaration.line) }
+        }
+    }
+
+    private fun moveContext(
+        moves: CodeMoves,
+        context: MoveContext,
+        at: RelativePoint,
+        picker: Boolean,
+    ) {
+        when (context) {
+            is MoveContext.File -> {
+                val file = wordFiles.firstOrNull { it.path == context.path } ?: return
+                requestContext(at, picker) { project, session -> metricFilesPick(project, listOf(file), session) }
+            }
+            is MoveContext.Move -> {
+                val selection = context.selection
+                val source = wordFiles.firstOrNull { it.path == selection.source } ?: return
+                val target = selection.target?.let { path -> wordFiles.firstOrNull { it.path == path } }
+                val block = target?.let { largestBlock(moves.blocks.filter { it.from == source.path && it.to == target.path }) }
+                requestContext(at, picker) { project, session -> movePick(project, source, target, block, session) }
+            }
+        }
+    }
+
     private fun escapeHtml(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
     /** Limits the chart to one changed file or directory, chosen from a list that typing filters. */
@@ -678,6 +820,14 @@ internal class MetricsCanvasCards(
         ).apply {
             font = scaledFont(JBFont.small())
             horizontalTextPosition = SwingConstants.LEADING
+            if (project != null) {
+                onContextClick({ Unit }, { _, at, picker -> scopeContext(scope, at, picker) })
+                installContextKeys(
+                    this,
+                    showMenu = { at -> scopeContext(scope, at, false) },
+                    showPicker = { at -> scopeContext(scope, at, true) },
+                )
+            }
             addActionListener {
                 JBPopupFactory
                     .getInstance()

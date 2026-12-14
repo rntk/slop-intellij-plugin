@@ -334,7 +334,8 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
         val text = (1..5000).joinToString("\n") { "report line $it" }
         val pick =
             dev.insight.review.ui.reportSelectionContextPick(
-                dev.insight.review.ui.ReportTextSelection(0, text.length, text),
+                dev.insight.review.ui
+                    .ReportTextSelection(0, text.length, text),
                 dev.insight.context.ReportSelectionActions({}),
                 emptyMap(),
             )

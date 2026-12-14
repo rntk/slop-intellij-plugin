@@ -383,6 +383,7 @@ internal class SummariesCanvasCards(
                         JPanel(WrapLayout(FlowLayout.LEFT, scaled(4), scaled(2))).apply {
                             isOpaque = false
                             var first = true
+
                             fun addCluster(items: List<JComponent>) {
                                 if (items.isEmpty()) return
                                 if (!first) add(ToolbarDivider())
@@ -486,6 +487,8 @@ internal class SummariesCanvasCards(
                 review = tab.review.presentation(content.summaries, actions.toggleReviewed),
                 summaryTree = tree,
             )
+        // A word's To file and To directory targets offer the Context picker too.
+        if (project != null) summariesView.pickNode = panelActions::pickNode
         val inner = width - scaled(2 * PADDING + 4) - scaled(16)
         val split = if (splitMode) ChangeSummarySplitPanel(content, summariesView, zoom, panelActions, vocabulary, project) else null
         val diff =
@@ -523,7 +526,7 @@ internal class SummariesCanvasCards(
                             )
                         }
                         if (tab.search) add(searchRow(tab))
-                        if (explorer) add(summaryExplorerNavigation(tab, tree))
+                        if (explorer) add(summaryExplorerNavigation(tab, tree, panelActions))
                         if (split != null) {
                             add(
                                 JLabel(
@@ -681,8 +684,14 @@ internal class SummariesCanvasCards(
         val hierarchyPanel = if (tab.showHierarchyDiffs) findHierarchyPanel(body) else null
         val hierarchyReading =
             hierarchyPanel?.let {
-                HierarchyPreviewPanel(it, bodyScroll, project, tab.hierarchyPreviewPaths, { paths -> tab.hierarchyPreviewPaths = paths })
-                    .also { preview -> tab.diffPanel = preview }
+                HierarchyPreviewPanel(
+                    it,
+                    bodyScroll,
+                    project,
+                    tab.hierarchyPreviewPaths,
+                    { paths -> tab.hierarchyPreviewPaths = paths },
+                    contextHost = panelActions.contextHost(),
+                ).also { preview -> tab.diffPanel = preview }
             }
         val readingArea =
             hierarchyReading ?: if (split != null) {
@@ -838,6 +847,7 @@ internal class SummariesCanvasCards(
     private fun summaryExplorerNavigation(
         tab: SummariesTab,
         tree: ReviewSummaryTree,
+        entryActions: ChangeSummaryActions,
     ): JComponent =
         JPanel(BorderLayout(scaled(8), 0)).apply {
             name = "summary-explorer-navigation"
@@ -879,6 +889,8 @@ internal class SummariesCanvasCards(
                                 font = scaledFont(JBFont.small())
                                 isEnabled = !current
                                 toolTipText = identity?.let { id -> path.firstOrNull { it.identity == id }?.location }
+                                // A crumb names a folder or topic: right-click it for the entry's Context picker and actions.
+                                (identity?.let(tree::byIdentity) ?: tree.root).let { node -> entryActions.installEntryMenu(this, node) }
                             },
                         )
                     }

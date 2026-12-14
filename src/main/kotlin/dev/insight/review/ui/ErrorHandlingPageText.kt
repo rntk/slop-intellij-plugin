@@ -67,8 +67,7 @@ internal fun errorSummaryTooltip(unsupportedFiles: Int): String? =
 internal fun errorListCountText(
     shownOccurrences: Int,
     ranked: Boolean,
-): String =
-    "$shownOccurrences ${plural(shownOccurrences, "occurrence", "occurrences")}" + if (ranked) " · ranked" else ""
+): String = "$shownOccurrences ${plural(shownOccurrences, "occurrence", "occurrences")}" + if (ranked) " · ranked" else ""
 
 /** Text of the filter-bar button that edits the ignore patterns, e.g. `Paths: 3 ignored`. */
 internal fun pathsButtonText(ignorePatterns: Int): String = if (ignorePatterns == 0) "Paths: all" else "Paths: $ignorePatterns ignored"

@@ -60,6 +60,8 @@ internal data class CodeMetricCardActions(
     val removeSemantic: () -> Unit = {},
     val loadMetricTrend: (String) -> Unit = {},
     val openTrendCommit: ((MetricTrendPoint) -> Unit)? = null,
+    /** Opens the Context picker for the files and functions the metrics cover; null leaves the card without it. */
+    val context: CodeContextHost? = null,
 )
 
 /**
@@ -146,7 +148,9 @@ internal class CodeCanvasCards(
     private val metricsCard =
         CodeMetricsCard(
             openFile = { path, line -> if (line == null) open(path) else openWallFile(path, line) },
-            actions = metricActions,
+            actions =
+                project?.let { metricActions.copy(context = codeContextHost(it, reviewDestinations, contextSummaryActions)) }
+                    ?: metricActions,
             refresh = { refresh(CanvasTabKey.Semantic) },
         ).also { Disposer.register(this, it) }
 
@@ -182,6 +186,18 @@ internal class CodeCanvasCards(
                 summaryActions = contextSummaryActions,
             ).also { Disposer.register(this, it) }
         }
+
+    private fun codeContextHost(
+        project: Project,
+        reviewDestinations: () -> Map<ReviewDestination, () -> Unit>,
+        summaryActions: ContextSummaryActions?,
+    ) = CodeContextHost(
+        project,
+        sources = { wallLinks?.allWallFiles?.invoke() ?: wall?.files.orEmpty() },
+        reviewDestinations = reviewDestinations,
+        summaryActions = summaryActions,
+        openOnWall = { files, title -> wallLinks?.openOnWall?.invoke(files, title) },
+    )
 
     /** Placing the words is slow, so the cloud is kept across rebuilds while its counts are the same. */
     private var cloud: CodeWordCloud? = null

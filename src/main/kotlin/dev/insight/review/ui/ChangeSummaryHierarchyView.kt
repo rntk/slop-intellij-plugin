@@ -2,6 +2,7 @@ package dev.insight.review.ui
 
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.fileTypes.FileTypeManager
+import com.intellij.ui.awt.RelativePoint
 import com.intellij.util.ui.JBFont
 import dev.insight.review.PatchSource
 import dev.insight.review.ReviewSource
@@ -313,6 +314,13 @@ internal class ChangeSummaryDocumentPanel(
     override fun installEntryMenu(
         component: JComponent,
         target: EntryTarget,
+    ) = installEntryMenu(component, target, null)
+
+    /** As above; a menu opened from a pointer event opens its Context picker at [at], not at a corner of the canvas. */
+    override fun installEntryMenu(
+        component: JComponent,
+        target: EntryTarget,
+        at: RelativePoint?,
     ) {
         val node =
             when (target) {
@@ -320,7 +328,7 @@ internal class ChangeSummaryDocumentPanel(
                 is EntryTarget.OfFile -> nodesByPath[target.file.path]
                 is EntryTarget.OfPart -> nodesByPath[target.part.file.path]
             } ?: return
-        actions.installEntryMenu(component, node)
+        actions.installEntryMenu(component, node, at)
     }
 
     override fun summaryFont() = super.summaryFont().forSummaryText()

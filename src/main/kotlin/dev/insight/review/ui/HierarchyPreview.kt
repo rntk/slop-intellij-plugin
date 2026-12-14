@@ -35,6 +35,8 @@ internal class HierarchyPreviewPanel(
     /** A divider position to restore, and where to report the reader's later moves. */
     dividerLocation: Int? = null,
     rememberDivider: (Int) -> Unit = {},
+    /** The review's callbacks a title's Context picker carries into other views; without them it still offers the file's own scopes. */
+    private val contextHost: AtomsContextHost? = null,
 ) : JPanel(BorderLayout()),
     Disposable {
     private val blocks =
@@ -54,7 +56,8 @@ internal class HierarchyPreviewPanel(
         initialPaths: List<String> = emptyList(),
         remember: (List<String>) -> Unit = {},
         createViewer: ((ReviewSource) -> JComponent)? = null,
-    ) : this(left, project, remember = remember, createViewer = createViewer) {
+        contextHost: AtomsContextHost? = null,
+    ) : this(left, project, remember = remember, createViewer = createViewer, contextHost = contextHost) {
         for ((component, files) in chart.previewScopes) {
             val listener =
                 object : MouseAdapter() {
@@ -150,6 +153,7 @@ internal class HierarchyPreviewPanel(
                         JLabel(file.path).apply {
                             border = JBUI.Borders.empty(6)
                             toolTipText = file.path
+                            installTitleMenu(sourceContextMenu(project, file, host = contextHost))
                         },
                         BorderLayout.NORTH,
                     )
@@ -202,6 +206,7 @@ internal class HierarchyPreviewPanel(
                     JLabel("$title · ${file.path}:$first–$last").apply {
                         border = JBUI.Borders.empty(6)
                         toolTipText = file.path
+                        installTitleMenu(sourceContextMenu(project, file, first..last, contextHost))
                     },
                     BorderLayout.NORTH,
                 )

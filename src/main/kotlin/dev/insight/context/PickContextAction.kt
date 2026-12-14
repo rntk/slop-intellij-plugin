@@ -13,8 +13,12 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.openapi.roots.ProjectRootManager
 import com.intellij.openapi.ui.popup.JBPopupFactory
+import com.intellij.openapi.vcs.VcsDataKeys
+import com.intellij.openapi.vcs.changes.Change
 import com.intellij.openapi.vfs.VfsUtilCore
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiFile
+import com.intellij.testFramework.LightVirtualFile
 import com.intellij.ui.awt.RelativePoint
 import dev.insight.agent.SourceSide
 import dev.insight.core.ProjectPaths
@@ -38,13 +42,15 @@ internal class PickContextAction : DumbAwareAction() {
 
     override fun update(e: AnActionEvent) {
         val editor = e.getData(CommonDataKeys.EDITOR) ?: e.getData(DiffDataKeys.CURRENT_EDITOR)
-        val file = e.getData(CommonDataKeys.VIRTUAL_FILE)
         val project = e.project
+        val file = e.getData(CommonDataKeys.VIRTUAL_FILE) ?: if (editor == null) elementFile(e) else null
         e.presentation.isEnabledAndVisible = project != null &&
             when {
-                file?.isDirectory == true ->
-                    ProjectFileIndex.getInstance(project).isInContent(file) ||
-                        ProjectRootManager.getInstance(project).contentRoots.any { VfsUtilCore.isAncestor(file, it, false) }
+                // A review canvas or other plugin page shown in an editor tab has no code of its own.
+                file is LightVirtualFile && editor == null -> false
+                editor == null && selectedChanges(e).isNotEmpty() -> true
+                editor == null && selectedFiles(e).size > 1 -> selectedFiles(e).any { isProjectEntry(project, it) }
+                file?.isDirectory == true -> isProjectEntry(project, file)
                 editor != null -> file != null || e.getData(DiffDataKeys.DIFF_REQUEST) != null
                 else -> file != null && !file.fileType.isBinary
             }
@@ -55,7 +61,15 @@ internal class PickContextAction : DumbAwareAction() {
         val diffRequest = e.getData(DiffDataKeys.DIFF_REQUEST)
         val diff = reviewDiffCaret(e)
         val editor = diff?.editor ?: e.getData(CommonDataKeys.EDITOR) ?: e.getData(DiffDataKeys.CURRENT_EDITOR)
-        val selectedFile = e.getData(CommonDataKeys.VIRTUAL_FILE)
+        val selectedFile = e.getData(CommonDataKeys.VIRTUAL_FILE) ?: if (editor == null) elementFile(e) else null
+        if (editor == null) {
+            val owner = e.getData(PlatformDataKeys.CONTEXT_COMPONENT) ?: e.inputEvent?.component ?: return
+            val at = RelativePoint(owner, Point(owner.width / 2, owner.height / 2))
+            val changes = selectedChanges(e)
+            if (changes.isNotEmpty()) return showChangesPicker(project, changes, owner, at)
+            val files = selectedFiles(e)
+            if (files.size > 1) return prepareContextPicker(project, owner, at) { multiFilePick(project, files) }
+        }
         if (editor == null || selectedFile?.isDirectory == true && diffRequest == null) {
             val file = selectedFile ?: return
             val owner = e.getData(PlatformDataKeys.CONTEXT_COMPONENT) ?: e.inputEvent?.component ?: return
@@ -65,19 +79,7 @@ internal class PickContextAction : DumbAwareAction() {
                 val path = ProjectPaths.relative(project, file.path)
                 if (file.isDirectory) {
                     val data = ContextData().put(ContextKeys.VIRTUAL_FILE, file)
-                    val preview = file.children.joinToString("\n", limit = 250) { it.name + if (it.isDirectory) "/" else "" }
-                    val scope =
-                        CodeContext(
-                            ContextScopeKind.DIRECTORY,
-                            "Directory ${path.ifEmpty { "." }}",
-                            path,
-                            file.path,
-                            null,
-                            SourceSide.CURRENT,
-                            capContext(preview),
-                            files = emptyList(),
-                        )
-                    ContextPick(ContextOrigin.OTHER, listOf(scope), data)
+                    ContextPick(ContextOrigin.OTHER, listOf(projectDirectoryScope(project, file)), data)
                 } else {
                     val document = FileDocumentManager.getInstance().getDocument(file) ?: return@prepareContextPicker null
                     val line =
@@ -109,6 +111,33 @@ internal class PickContextAction : DumbAwareAction() {
         prepareContextPicker(project, editor.contentComponent, JBPopupFactory.getInstance().guessBestPopupLocation(editor), prepare)
     }
 }
+
+/** The file of the symbol a view without a file selection points at, such as a call or type hierarchy, or Find Usages. */
+private fun elementFile(e: AnActionEvent): VirtualFile? {
+    val element = e.getData(CommonDataKeys.PSI_ELEMENT) ?: return null
+    return if (element.isValid) element.navigationElement?.containingFile?.virtualFile else null
+}
+
+/** The VCS changes selected in a changes browser, such as the Commit tool window or a commit's files in the Git log. */
+private fun selectedChanges(e: AnActionEvent): List<Change> =
+    (e.getData(VcsDataKeys.SELECTED_CHANGES) ?: e.getData(VcsDataKeys.CHANGES))?.toList().orEmpty()
+
+/** The files and folders selected together, such as in the Project view; a single entry for an ordinary selection. */
+private fun selectedFiles(e: AnActionEvent): List<VirtualFile> =
+    e
+        .getData(CommonDataKeys.VIRTUAL_FILE_ARRAY)
+        ?.filter { it.isValid && it !is LightVirtualFile }
+        ?.distinct()
+        .orEmpty()
+
+/** Whether [file] is project content, or a folder holding a content root. */
+private fun isProjectEntry(
+    project: Project,
+    file: VirtualFile,
+): Boolean =
+    ProjectFileIndex.getInstance(project).isInContent(file) ||
+        file.isDirectory &&
+        ProjectRootManager.getInstance(project).contentRoots.any { VfsUtilCore.isAncestor(file, it, false) }
 
 /** Captures the selection in source coordinates before building the picker off the EDT. */
 internal fun captureReviewDiffPick(

@@ -3,12 +3,14 @@ package dev.insight.review.ui
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.review.RadarAxis
 import dev.insight.review.ReviewLineChart
 import dev.insight.review.scopedRadar
 import java.awt.BorderLayout
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
+import javax.swing.JPopupMenu
 import javax.swing.SwingUtilities
 
 internal fun scopedChartPreview(
@@ -19,6 +21,8 @@ internal fun scopedChartPreview(
     zoom: Double,
     logarithmic: Boolean,
     open: (String) -> Unit,
+    /** The context menu of an entry of the chart, as in the unscoped chart; null leaves the preview without one. */
+    contextMenu: ((ReviewLineChart.Entry) -> JPopupMenu)? = null,
 ): JComponent {
     val title =
         when (kind) {
@@ -41,14 +45,21 @@ internal fun scopedChartPreview(
             BorderLayout.NORTH,
         )
         if (kind == LineChartPreviewKind.CIRCLES) {
-            add(scopedCirclePreview(chart, entry, width, open), BorderLayout.CENTER)
+            add(scopedCirclePreview(chart, entry, width, open, contextMenu), BorderLayout.CENTER)
         } else {
             val radar = scopedRadar(chart, entry)
             add(
                 if (radar.chart.axes.isEmpty()) {
                     JLabel("Nothing to measure here")
                 } else {
-                    RadarChartPanel(radar, width, zoom, logarithmic, open)
+                    RadarChartPanel(
+                        radar,
+                        width,
+                        zoom,
+                        logarithmic,
+                        open,
+                        axisMenu = contextMenu?.let { menu -> { axis -> scopedAxisEntry(chart, axis)?.let(menu) } },
+                    )
                 },
                 BorderLayout.CENTER,
             )
@@ -61,6 +72,7 @@ private fun scopedCirclePreview(
     scope: ReviewLineChart.Entry,
     width: Int,
     open: (String) -> Unit,
+    contextMenu: ((ReviewLineChart.Entry) -> JPopupMenu)?,
 ): JComponent =
     JPanel(BorderLayout()).apply {
         isOpaque = false
@@ -79,6 +91,7 @@ private fun scopedCirclePreview(
                     navigate = { show(it, true) },
                     open = open,
                     scope = scope,
+                    contextMenu = contextMenu,
                 )
             add(panel, BorderLayout.CENTER)
             revalidate()
@@ -87,3 +100,13 @@ private fun scopedCirclePreview(
         }
         show(scope.path, false)
     }
+
+/** The chart entry a spoke of a scoped radar stands for; null for the merged "Other" spoke. */
+internal fun scopedAxisEntry(
+    chart: ReviewLineChart,
+    axis: RadarAxis,
+): ReviewLineChart.Entry? =
+    axis.identity
+        .takeIf { it.startsWith("path:") }
+        ?.removePrefix("path:")
+        ?.let(chart::entry)

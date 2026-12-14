@@ -7,14 +7,15 @@ import com.intellij.ui.awt.RelativePoint
 import dev.insight.canvas.relativePath
 import javax.swing.JComponent
 
-/** Opens a picker at a source element, using the live document when it is available. */
+/** Opens a picker at a source element, using the live document when it is available; anchored at [at]. */
 internal fun showElementContext(
     project: Project,
     element: PsiElement?,
     owner: JComponent,
+    at: RelativePoint = RelativePoint.getCenterOf(owner),
 ) {
     if (element == null) return
-    prepareContextPicker(project, owner, RelativePoint.getCenterOf(owner)) {
+    prepareContextPicker(project, owner, at) {
         if (!element.isValid) return@prepareContextPicker null
         val source = element.navigationElement
         val file = source.containingFile?.virtualFile ?: return@prepareContextPicker null

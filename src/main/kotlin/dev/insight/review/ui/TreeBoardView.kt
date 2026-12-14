@@ -13,6 +13,7 @@ import com.intellij.ui.awt.RelativePoint
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.context.installContextKeys
 import dev.insight.review.LineChartMetric
 import dev.insight.review.LineLinkMatch
 import dev.insight.review.PreviewPlacement
@@ -207,6 +208,8 @@ internal class TreeBoardPanel(
     private val showOnlyUnviewedChanged: (Boolean) -> Unit = {},
     initialSummaryPosition: Point? = null,
     private val summaryPositionChanged: (Point?) -> Unit = {},
+    /** The review's callbacks a Context picker opened on a link snippet carries into other views; null offers the file's own scopes only. */
+    private val contextHost: AtomsContextHost? = null,
 ) : JPanel(BorderLayout()) {
     private val metric = chart.metric
     private val numberColor: Color get() = metric.diffSeries?.let(RadarChartPanel::color) ?: UIUtil.getLabelForeground()
@@ -272,6 +275,7 @@ internal class TreeBoardPanel(
                 onClose = { dismissSummary() },
                 onMove = { x, y -> moveSummaryTo(x, y) },
                 onResetPosition = { resetSummaryPosition() },
+                entryMenu = if (contextMenu != null || railContextMenu != null) ({ summaryCardMenu() }) else null,
             )
         } else {
             null
@@ -584,6 +588,12 @@ internal class TreeBoardPanel(
                 positionHuds()
                 canvas.repaint()
             },
+            snippetMenu = { path, snippet, line ->
+                chart.source(path)?.let { source ->
+                    val lines = snippet?.let { it.firstLine until it.firstLine + it.lines.size }
+                    sourceContextMenu(project, source, lines, contextHost, snippet?.highlightLine ?: line)?.invoke()
+                }
+            },
         )
 
     /** The floating source or diff window on the canvas, docked to its right edge. */
@@ -615,6 +625,8 @@ internal class TreeBoardPanel(
                 positionHuds()
                 canvas.repaint()
             },
+            // A window's title is its row: right-click it for the row's menu, Context… first.
+            titleMenu = { path, _ -> chart.entry(path)?.let { entry -> contextMenu?.invoke(entry) }?.takeIf { it.componentCount > 0 } },
         ).also { controller ->
             sourcePreviewToggle.addActionListener { controller.setFollowing(sourcePreviewToggle.isSelected) }
         }
@@ -1233,6 +1245,18 @@ internal class TreeBoardPanel(
         panel.repaint()
     }
 
+    /** The menu of what the floating summary card shows: its row's menu, or its Topic or Group card's, Context… first. */
+    private fun summaryCardMenu(): JPopupMenu? =
+        when (val anchor = summaryAnchor) {
+            null -> null
+            is SummaryAnchor.Row -> board.nodes.getOrNull(anchor.index)?.let { node -> contextMenu?.invoke(node.entry) }
+            is SummaryAnchor.Card ->
+                railModel?.cardByKey(anchor.key)?.let { card ->
+                    val panel = summaryPanel ?: return null
+                    railContextMenu?.invoke(card, RelativePoint(panel, Point(0, panel.height)))
+                }
+        }?.takeIf { it.componentCount > 0 }
+
     private fun summaryAnchorScreenY(): Pair<Double, Double>? =
         when (val anchor = summaryAnchor) {
             null -> null
@@ -1683,6 +1707,18 @@ internal class TreeBoardPanel(
         bind(KeyEvent.VK_P, "charts-tree-preview") {
             board.nodes.getOrNull(cursorIndex)?.let { togglePreview(it.entry.path) }
         }
+        // The menu key and Alt+Shift+K act on the row under the cursor, else the selected Topic or Group card.
+        installContextKeys(
+            this,
+            focusedBounds = { focusedMenuTarget()?.bounds?.let { SwingUtilities.convertRectangle(canvas, it, this) } },
+            showMenu = { at ->
+                focusedMenuTarget()?.menu?.invoke(at)?.let { menu ->
+                    val point = at.getPoint(this)
+                    menu.show(this, point.x, point.y)
+                }
+            },
+            showPicker = { at -> focusedMenuTarget()?.menu?.invoke(at)?.pickContext(canvas, at) },
+        )
         bind(KeyEvent.VK_ESCAPE, "charts-tree-clear-selection") {
             // An open link window or a pinned preview closes first; the next Escape clears the selection.
             when {
@@ -1691,6 +1727,25 @@ internal class TreeBoardPanel(
                 else -> clearSelection()
             }
         }
+    }
+
+    /** What the keyboard's menu acts on: its screen bounds on the canvas, and the menu, whose Context… opens at the point it is given. */
+    private class MenuTarget(
+        val bounds: Rectangle?,
+        val menu: (RelativePoint) -> JPopupMenu?,
+    )
+
+    private fun focusedMenuTarget(): MenuTarget? {
+        board.nodes.getOrNull(cursorIndex)?.let { node ->
+            return MenuTarget(canvas.rowScreenBounds(node)) { canvas.rowMenu(node) }
+        }
+        val card = if (isRailVisible) railModel?.cardByKey(selectedRailKey) else null
+        if (card != null) {
+            return MenuTarget(rail?.anchorBounds(card.key, canvas.height)) { at ->
+                railContextMenu?.invoke(card, at)?.takeIf { it.componentCount > 0 }
+            }
+        }
+        return null
     }
 
     private fun baseMonospaceFont(): Font {
@@ -2092,16 +2147,7 @@ internal class TreeBoardPanel(
                         }
                         val node = nodeAt(e.x, e.y) ?: return activateConnection(e)
                         moveCursor(node.index, reveal = false)
-                        val menu = contextMenu?.invoke(node.entry) ?: JPopupMenu()
-                        if (canMarkViewed(node)) {
-                            if (menu.componentCount > 0) menu.addSeparator()
-                            menu.add(
-                                JMenuItem(viewedActionLabel(node)).apply {
-                                    addActionListener { toggleViewed(node) }
-                                },
-                            )
-                        }
-                        if (menu.componentCount == 0) return false
+                        val menu = rowMenu(node) ?: return false
                         menu.show(this@TreeBoardCanvas, e.x, e.y)
                         return true
                     }
@@ -2252,6 +2298,20 @@ internal class TreeBoardPanel(
             val width = (viewedButtonWidth * viewport.zoom).roundToInt()
             val row = rowScreenBounds(node)
             return Rectangle(row.x + row.width - buttonScreenWidth(node), row.y, width, row.height)
+        }
+
+        /** The menu of a row, as a right click or the menu key shows it: its Context… first, then marking it viewed. */
+        fun rowMenu(node: TreeBoardNode): JPopupMenu? {
+            val menu = contextMenu?.invoke(node.entry) ?: JPopupMenu()
+            if (canMarkViewed(node)) {
+                if (menu.componentCount > 0) menu.addSeparator()
+                menu.add(
+                    JMenuItem(viewedActionLabel(node)).apply {
+                        addActionListener { toggleViewed(node) }
+                    },
+                )
+            }
+            return menu.takeIf { it.componentCount > 0 }
         }
 
         private fun viewedActionLabel(node: TreeBoardNode): String {

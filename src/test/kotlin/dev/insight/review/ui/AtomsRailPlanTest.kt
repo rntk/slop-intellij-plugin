@@ -41,7 +41,8 @@ class AtomsRailPlanTest {
 
     @Test
     fun `atom topic cards span consecutive atoms per level and break at files without atoms`() {
-        val a = ReviewFile("a.kt", "/repo/a.kt", null, "modified", "@@ -1,1 +1,1 @@ fun one\n-x\n+y\n@@ -20,1 +20,1 @@ fun two\n-x\n+y\n", "a")
+        val a =
+            ReviewFile("a.kt", "/repo/a.kt", null, "modified", "@@ -1,1 +1,1 @@ fun one\n-x\n+y\n@@ -20,1 +20,1 @@ fun two\n-x\n+y\n", "a")
         val b = ReviewFile("b.kt", "/repo/b.kt", null, "modified", "@@ -5,1 +5,1 @@ fun three\n-x\n+y\n", "b")
         val empty = ReviewFile("c.kt", "/repo/c.kt", null, "modified", "", "c")
         val d = ReviewFile("d.kt", "/repo/d.kt", null, "modified", "@@ -5,1 +5,1 @@ fun four\n-x\n+y\n", "d")
@@ -62,6 +63,7 @@ class AtomsRailPlanTest {
         val rail = atomTopicRail(files, { entries[it].orEmpty() }, labels)
 
         assertEquals(3, rail.depth)
+
         fun units(item: DocumentColumnsPanel.RailItem) = (item.anchor as AtomTopicSpan).slots.map { it.entry.unit }
         assertEquals(
             listOf(
@@ -77,13 +79,24 @@ class AtomsRailPlanTest {
             rail.items.map { Triple(it.level, it.title, units(it)) },
         )
         assertEquals(listOf(0..1, 0..0, 0..0, 0..0, 1..1, 3..3, 3..3), rail.items.map { it.first..it.last })
-        assertEquals(rail.items.size, rail.items.map { it.key }.toSet().size)
+        assertEquals(
+            rail.items.size,
+            rail.items
+                .map { it.key }
+                .toSet()
+                .size,
+        )
 
         val pending = atomTopicRail(files, { entries[it].orEmpty() }, mapOf(one.key to "Core > Syntax"))
 
         assertEquals(2, pending.depth)
         assertEquals(
-            listOf(Triple(0, false, listOf(one)), Triple(1, false, listOf(one)), Triple(1, true, listOf(two, three)), Triple(1, true, listOf(four))),
+            listOf(
+                Triple(0, false, listOf(one)),
+                Triple(1, false, listOf(one)),
+                Triple(1, true, listOf(two, three)),
+                Triple(1, true, listOf(four)),
+            ),
             pending.items.map { Triple(it.level, it.placeholder, units(it)) },
         )
         assertTrue(atomTopicRail(files, { entries[it].orEmpty() }, emptyMap()).items.isEmpty())
@@ -98,7 +111,13 @@ class AtomsRailPlanTest {
         val entries = units.groupBy({ it.path }, { AtomEntry(it, null) })
         val topics = ReviewTopics(files, mapOf(a.path to "Z > Last", b.path to "A > First > Deep"))
         val card =
-            AtomsContent(files, null, topics, grouping = AtomGrouping.ATOM_TOPICS, atomTopics = units.associate { it.key to "Core > Shared" })
+            AtomsContent(
+                files,
+                null,
+                topics,
+                grouping = AtomGrouping.ATOM_TOPICS,
+                atomTopics = units.associate { it.key to "Core > Shared" },
+            )
 
         val plan = atomsRailPlan(card, showOnlyUnviewed = false, marks = emptyMap(), atomEntries = { entries[it].orEmpty() })
 
