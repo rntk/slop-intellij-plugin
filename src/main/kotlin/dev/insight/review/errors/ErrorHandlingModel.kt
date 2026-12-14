@@ -11,6 +11,7 @@ enum class ConstructCategory(
     RESOURCES("Resources"),
     CONCURRENCY("Concurrency"),
     COMMENTS("Comments"),
+    STYLING("Styling"),
     ;
 
     val kinds: List<ErrorHandlingKind> get() = ErrorHandlingKind.entries.filter { it.category == this }
@@ -30,6 +31,7 @@ enum class ErrorHandlingKind(
     ERROR_CHECK("Error check", ConstructCategory.ERROR_HANDLING),
     RESULT_OPTION("Result / Option", ConstructCategory.ERROR_HANDLING),
     ASSERTION("Assertion / Guard", ConstructCategory.ERROR_HANDLING),
+    FALLBACK("Fallback", ConstructCategory.ERROR_HANDLING),
 
     CONDITION("Condition", ConstructCategory.CONTROL_FLOW),
     SWITCH("Switch / Match", ConstructCategory.CONTROL_FLOW),
@@ -44,6 +46,13 @@ enum class ErrorHandlingKind(
 
     COMMENT("Comment", ConstructCategory.COMMENTS),
     DOC_COMMENT("Doc comment", ConstructCategory.COMMENTS),
+
+    IMPORTANT("!important", ConstructCategory.STYLING),
+    STACKING("Stacking / z-index", ConstructCategory.STYLING),
+    CUSTOM_PROPERTY("Custom property", ConstructCategory.STYLING),
+    ID_SELECTOR("ID selector", ConstructCategory.STYLING),
+    VENDOR_PREFIX("Vendor prefix", ConstructCategory.STYLING),
+    ANIMATION("Animation / Transition", ConstructCategory.STYLING),
     ;
 
     companion object {

@@ -200,6 +200,7 @@ internal fun iconForKind(kind: ErrorHandlingKind) =
         ErrorHandlingKind.ERROR_CHECK -> AllIcons.Actions.Checked
         ErrorHandlingKind.RESULT_OPTION -> AllIcons.Nodes.Type
         ErrorHandlingKind.ASSERTION -> AllIcons.General.InspectionsOK
+        ErrorHandlingKind.FALLBACK -> AllIcons.Actions.Undo
         ErrorHandlingKind.CONDITION -> AllIcons.Vcs.Branch
         ErrorHandlingKind.SWITCH -> AllIcons.Nodes.Enum
         ErrorHandlingKind.LOOP -> AllIcons.Actions.Refresh
@@ -210,4 +211,10 @@ internal fun iconForKind(kind: ErrorHandlingKind) =
         ErrorHandlingKind.SPAWN_LOCK -> AllIcons.Nodes.Locked
         ErrorHandlingKind.COMMENT -> AllIcons.General.Note
         ErrorHandlingKind.DOC_COMMENT -> AllIcons.Toolwindows.Documentation
+        ErrorHandlingKind.IMPORTANT -> AllIcons.General.ExclMark
+        ErrorHandlingKind.STACKING -> AllIcons.Actions.GroupBy
+        ErrorHandlingKind.CUSTOM_PROPERTY -> AllIcons.Nodes.Variable
+        ErrorHandlingKind.ID_SELECTOR -> AllIcons.Nodes.Tag
+        ErrorHandlingKind.VENDOR_PREFIX -> AllIcons.Nodes.Plugin
+        ErrorHandlingKind.ANIMATION -> AllIcons.Actions.Execute
     }

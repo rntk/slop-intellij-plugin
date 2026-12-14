@@ -301,7 +301,7 @@ private fun titleRow(
     JPanel(HorizontalLayout(JBUI.scale(6), SwingConstants.CENTER)).apply {
         isOpaque = false
         title.forEach(::add)
-        hint?.takeIf { it.isNotBlank() }?.let { add(ContextHelpLabel.create(it)) }
+        hint?.takeIf { it.isNotBlank() }?.let { add(ContextHelpLabel.create(it).apply { text = "" }) }
     }
 
 /**

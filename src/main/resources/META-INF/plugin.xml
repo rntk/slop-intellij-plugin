@@ -31,6 +31,8 @@
     <depends optional="true" config-file="dev.insight.workbench-call-graph-rust.xml">com.jetbrains.rust</depends>
     <!-- The JavaScript plugin covers both JavaScript and TypeScript. -->
     <depends optional="true" config-file="dev.insight.workbench-call-graph-javascript.xml">JavaScript</depends>
+    <!-- Stylesheets have no calls; CSS adds rule sets, custom properties, @keyframes, @import and references. -->
+    <depends optional="true" config-file="dev.insight.workbench-call-graph-css.xml">com.intellij.css</depends>
     <!-- Comparing with a named revision (the Changes "vs" field) uses Git; local changes vs HEAD work with any VCS. -->
     <depends optional="true" config-file="dev.insight.workbench-diff-git.xml">Git4Idea</depends>
     <resource-bundle>messages.InsightBundle</resource-bundle>
