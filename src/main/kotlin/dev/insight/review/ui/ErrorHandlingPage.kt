@@ -115,6 +115,7 @@ import dev.insight.ui.notifyWorkbench
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
@@ -573,8 +574,11 @@ internal class ErrorHandlingPage(
     private var rankingNotice: String? = null
     private var rankingRun = 0
 
-    /** Occurrences scored one at a time for the asked question: those in flight, and failures with their reason. */
-    private val scoringItems = HashSet<Pair<String, ErrorHandlingRange>>()
+    /**
+     * Occurrences scored one at a time for the asked question: the requests in flight, and failures with their reason. Both
+     * belong to [askedQuestion] only; [stopScoring] drops them when the question changes or is cleared.
+     */
+    private val scoringJobs = HashMap<Pair<String, ErrorHandlingRange>, Job>()
     private val scoringFailures = HashMap<Pair<String, ErrorHandlingRange>, String>()
 
     /** Counts for the asked question within the current kind and diff filter. */
@@ -940,7 +944,7 @@ internal class ErrorHandlingPage(
         rankingProgress = null
         askedQuestion = null
         rankingFailures.clear()
-        scoringFailures.clear()
+        stopScoring()
         rankingNotice = null
         rebuildTreeAndSelection()
     }
@@ -977,7 +981,7 @@ internal class ErrorHandlingPage(
         rankingJob?.cancel()
         askedQuestion = normalized
         rankingFailures.clear()
-        scoringFailures.clear()
+        stopScoring()
         rankingNotice = null
         val cardContent = content
         val report = baseFilteredReport()
@@ -1056,6 +1060,13 @@ internal class ErrorHandlingPage(
         updateRankingStatus()
     }
 
+    /** Cancels the single-occurrence scoring requests and forgets their failures, which belong to the previous question. */
+    private fun stopScoring() {
+        scoringJobs.values.forEach { it.cancel() }
+        scoringJobs.clear()
+        scoringFailures.clear()
+    }
+
     /** Recomputes the status line, the Rank/Stop button, and the rank toggle from the ranking state. */
     private fun updateRankingStatus() {
         val running = rankingJob?.isActive == true
@@ -1084,7 +1095,7 @@ internal class ErrorHandlingPage(
             rankingJob?.cancel()
             askedQuestion = normalized
             rankingFailures.clear()
-            scoringFailures.clear()
+            stopScoring()
             rankingNotice = null
         }
         if (questionField.text != normalized) questionField.text = normalized
@@ -1092,29 +1103,33 @@ internal class ErrorHandlingPage(
         val text = sourceText(content?.files?.firstOrNull { it.path == file.path }, range.side)
         val case = buildRankCase(file, range, text)
         val batchWillRank = rankingJob?.isActive == true
-        if (case.id in rankingCache.scores(normalized) || batchWillRank || key in scoringItems) {
+        if (case.id in rankingCache.scores(normalized) || batchWillRank || key in scoringJobs) {
             rebuildTreeAndSelection()
             return
         }
-        scoringItems += key
-        rebuildTreeAndSelection()
-        rankingScope.value.launch {
-            try {
-                val decide = decisions()
-                if (decide == null) {
-                    scoringFailures[key] = "The Decisions API is not configured. Set it up in Insight Chat settings."
-                    return@launch
+        val job =
+            rankingScope.value.launch(start = CoroutineStart.LAZY) {
+                try {
+                    val decide = decisions()
+                    if (decide == null) {
+                        scoringFailures[key] = "The Decisions API is not configured. Set it up in Insight Chat settings."
+                        return@launch
+                    }
+                    ErrorHandlingRanker(decide).rank(normalized, listOf(case)) { result ->
+                        // A request whose question was replaced or cleared is cancelled; drop a result that arrives late.
+                        currentCoroutineContext().ensureActive()
+                        rankingCache.record(normalized, result.scores)
+                        result.failures[case.id]?.let { scoringFailures[key] = it }
+                    }
+                } finally {
+                    if (scoringJobs[key] === coroutineContext[Job]) scoringJobs -= key
+                    // Skip the refresh when cancelled: a new question or clear rebuilds itself, and disposal needs none.
+                    if (isActive) rebuildTreeAndSelection()
                 }
-                ErrorHandlingRanker(decide).rank(normalized, listOf(case)) { result ->
-                    rankingCache.record(normalized, result.scores)
-                    result.failures[case.id]?.let { scoringFailures[key] = it }
-                }
-            } finally {
-                scoringItems -= key
-                // Skip the refresh when the page was disposed and cancelled this scope.
-                if (isActive) rebuildTreeAndSelection()
             }
-        }
+        scoringJobs[key] = job
+        rebuildTreeAndSelection()
+        job.start()
     }
 
     /** Asks [question] about only [item] in the Answers tab, which it opens on the answer's card. */
@@ -1502,7 +1517,7 @@ internal class ErrorHandlingPage(
         thresholdPanel.setScores(scores.values)
         val threshold = threshold()
         // Occurrences being scored one at a time, or whose score failed, stay listed so their state shows.
-        val pending = scoringItems + scoringFailures.keys
+        val pending = scoringJobs.keys + scoringFailures.keys
         val filtered = if (question == null) base else filterReportByScore(base, scores, threshold, keep = pending::contains)
         askStats = question?.let { ErrorAskStats(scores.size, filtered.totalRanges, base.totalRanges - scores.size) }
         filteredReport = filtered
@@ -2164,7 +2179,7 @@ internal class ErrorHandlingPage(
                     val scoreFailure = scoringFailures[key]
                     when {
                         obj.score != null -> append("${(obj.score * 100).toInt()}%  ", SCORE_ATTRIBUTES)
-                        key in scoringItems -> append("scoring…  ", SimpleTextAttributes.GRAYED_ITALIC_ATTRIBUTES)
+                        key in scoringJobs -> append("scoring…  ", SimpleTextAttributes.GRAYED_ITALIC_ATTRIBUTES)
                         scoreFailure != null -> {
                             append("score failed  ", SimpleTextAttributes.ERROR_ATTRIBUTES)
                             toolTipText = scoreFailure

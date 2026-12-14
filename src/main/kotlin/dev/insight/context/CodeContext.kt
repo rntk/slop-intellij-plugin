@@ -204,6 +204,9 @@ class ContextData {
 object ContextKeys {
     internal val SUMMARY_GENERATION = ContextKey<ContextSummaryActions>("summaryGeneration")
     internal val REPORT_SELECTION = ContextKey<ReportSelectionActions>("reportSelection")
+
+    /** The full text of a selected report excerpt, whose pathless SELECTION scope holds only a capped preview. */
+    internal val REPORT_SELECTION_TEXT = ContextKey<String>("reportSelectionText")
     val REVIEW_FILE = ContextKey<ReviewFile>("reviewFile")
 
     /** The files a multi-file scope of linked targets covers, matched by [CodeContext.files]; actions open them all at once. */

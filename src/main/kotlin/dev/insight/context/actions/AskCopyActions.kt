@@ -1,6 +1,5 @@
 package dev.insight.context.actions
 
-import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.wm.ToolWindowManager
 import dev.insight.InsightBundle
 import dev.insight.codereview.CODE_REVIEW_TOOL_WINDOW
@@ -13,7 +12,6 @@ import dev.insight.context.ContextScopeKind
 import dev.insight.context.toMarkdown
 import dev.insight.diff.DIFF_REVIEW_TOOL_WINDOW
 import dev.insight.diff.DiffReviewPanel
-import java.awt.datatransfer.StringSelection
 
 /** Adds the context as Markdown to the review shell's chat input and focuses it; the user sends it. */
 internal class AskInChatAction : ContextAction {
@@ -76,20 +74,6 @@ internal class DeleteReportSelectionAction : ContextAction {
 
     override fun perform(request: ContextRequest) {
         request.data[ContextKeys.REPORT_SELECTION]?.delete?.invoke()
-    }
-}
-
-/** The context as Markdown on the clipboard. */
-internal class CopyAsMarkdownAction : ContextAction {
-    override val id = "copy.markdown"
-    override val title get() = InsightBundle.message("context.action.copy")
-    override val group = "Copy"
-    override val order = 10
-
-    override fun isAvailable(request: ContextRequest) = true
-
-    override fun perform(request: ContextRequest) {
-        CopyPasteManager.getInstance().setContents(StringSelection(request.context.toMarkdown()))
     }
 }
 

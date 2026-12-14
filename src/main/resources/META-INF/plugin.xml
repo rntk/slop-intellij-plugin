@@ -141,6 +141,9 @@
         <contextAction implementation="dev.insight.context.actions.OpenLinkedFilesInEditorsAction"/>
         <contextAction implementation="dev.insight.context.actions.OpenLinkedFilesOnCanvasAction"/>
         <contextAction implementation="dev.insight.context.actions.CopyAsMarkdownAction"/>
+        <contextAction implementation="dev.insight.context.actions.CopyWithSummariesAction"/>
+        <contextAction implementation="dev.insight.context.actions.CopyReferencesAction"/>
+        <contextAction implementation="dev.insight.context.actions.SaveAsMarkdownAction"/>
     </extensions>
     <actions>
         <group id="Insight.ReviewDiffNavigation" class="dev.insight.diff.ReviewDiffNavigationGroup"

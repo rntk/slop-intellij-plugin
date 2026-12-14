@@ -6,6 +6,8 @@ The available scopes and actions depend on where the picker was opened, letting 
 
 When several kinds of context are available, the picker groups them under **At cursor**, **Changes**, **Files and folders**, and **Summaries**. It omits empty sections and hides the heading when only one section remains. The host still chooses the initial context, and actions receive the original candidate order.
 
+The Copy actions turn the picked context into text for a chat or code agent. They can copy it as Markdown with its full content (not the cut preview), copy it together with the summaries the picker found for it, copy only its `path:lines` references, or save it as a Markdown file. Multi-file scopes are exported one file per block.
+
 Use Up and Down to move between contexts and see the selected code, diff, or linked summary. Tab moves between contexts and actions. Typing filters actions, Enter runs the selected action, and Escape closes the picker.
 
 Entry points for further exploration:

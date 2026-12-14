@@ -1004,6 +1004,8 @@ internal class CanvasSessionPanel(
                                 null,
                                 SourceSide.CURRENT,
                                 "",
+                                // Unlisted: exports and references walk the directory instead of naming it as a file.
+                                files = emptyList(),
                             )
                         ContextPick(ContextOrigin.OTHER, listOf(dirScope), ContextData().put(ContextKeys.VIRTUAL_FILE, resolvedFile))
                     }

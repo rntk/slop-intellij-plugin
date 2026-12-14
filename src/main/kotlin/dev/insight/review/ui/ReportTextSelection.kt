@@ -125,7 +125,10 @@ internal fun reportSelectionContextPick(
             SourceSide.CURRENT,
             capContext(selection.text),
         )
-    val data = ContextData().put(ContextKeys.REPORT_SELECTION, actions)
+    val data =
+        ContextData()
+            .put(ContextKeys.REPORT_SELECTION, actions)
+            .put(ContextKeys.REPORT_SELECTION_TEXT, selection.text)
     if (destinations.isNotEmpty()) data.put(ContextKeys.REVIEW_DESTINATIONS, destinations)
     val linked = selectionLinks(links, absolutePath) ?: return ContextPick(ContextOrigin.OTHER, listOf(text), data)
     data.put(ContextKeys.LINKED_FILES, linked.files)

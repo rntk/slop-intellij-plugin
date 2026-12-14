@@ -22,6 +22,7 @@ import dev.insight.context.ReviewDestination
 import dev.insight.context.ScopedReviewDestination
 import dev.insight.context.captureEditorPick
 import dev.insight.context.directoryScope
+import dev.insight.context.location
 import dev.insight.context.reviewDiffPick
 import dev.insight.context.toMarkdown
 import dev.insight.diff.ReviewFile
@@ -86,6 +87,9 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
                     "open.linkedEditors",
                     "explore.linkedCanvas",
                     "copy.markdown",
+                    "copy.markdownWithSummaries",
+                    "copy.references",
+                    "copy.saveMarkdown",
                     "git.stage",
                     "git.commit",
                 ),
@@ -140,6 +144,8 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
                 "explore.summarizeFile",
                 "ask.chat",
                 "copy.markdown",
+                "copy.references",
+                "copy.saveMarkdown",
             ),
             ids.toSet(),
         )
@@ -249,6 +255,125 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
         val copied = CopyPasteManager.getInstance().getContents<String>(DataFlavor.stringFlavor)
         assertEquals(request.context.toMarkdown(), copied)
         assertTrue(copied!!.contains("void render(int x)"))
+    }
+
+    private fun clipboard() = CopyPasteManager.getInstance().getContents<String>(DataFlavor.stringFlavor)
+
+    private fun copyAndWait(
+        id: String,
+        request: ContextRequest,
+    ): String? {
+        CopyPasteManager.getInstance().setContents(java.awt.datatransfer.StringSelection(""))
+        action(id).perform(request)
+        com.intellij.openapi.application.impl.NonBlockingReadActionImpl
+            .waitForAsyncTaskCompletion()
+        com.intellij.testFramework.PlatformTestUtil
+            .dispatchAllEventsInIdeEventQueue()
+        return clipboard()
+    }
+
+    fun testCopyReferencesNamesThePathAndLines() {
+        val request = request(pick(), ContextScopeKind.SYMBOL, "render")
+        action("copy.references").perform(request)
+        assertEquals(request.context.location(), clipboard())
+    }
+
+    fun testCopyOfADirectoryReadsItsFiles() {
+        val a = myFixture.addFileToProject("lib/A.java", "class A {}")
+        myFixture.addFileToProject("lib/sub/B.java", "class B {}")
+        val directory =
+            CodeContext(
+                ContextScopeKind.DIRECTORY,
+                "Directory lib",
+                "lib",
+                null,
+                null,
+                SourceSide.CURRENT,
+                "A.java\nsub/",
+                files = emptyList(),
+            )
+        val data = ContextData().put(ContextKeys.VIRTUAL_FILE, a.virtualFile.parent)
+        val request = ContextRequest(project, directory, listOf(directory), ContextOrigin.OTHER, data, null)
+        val copied = copyAndWait("copy.markdown", request)!!
+        assertTrue(copied, copied.startsWith("# Directory lib `lib/`"))
+        assertTrue(copied, copied.contains("**File A.java** `lib/A.java`\n```java\nclass A {}\n```"))
+        assertTrue(copied, copied.contains("class B {}"))
+        assertEquals("lib/A.java\nlib/sub/B.java", copyAndWait("copy.references", request))
+    }
+
+    fun testCopyOfACutFileExportsTheCapturedSourceRatherThanTheChangedFile() {
+        val captured = (1..5000).joinToString("\n", postfix = "\n") { "captured line $it" }
+        val file = myFixture.addFileToProject("big/Captured.txt", "changed since the review\n")
+        val pick =
+            dev.insight.context.capturedSourcePick(
+                project,
+                ContextOrigin.OTHER,
+                "big/Captured.txt",
+                file.virtualFile.path,
+                captured,
+                null,
+            )
+        val copied = copyAndWait("copy.markdown", request(pick, ContextScopeKind.FILE))!!
+        assertTrue(copied.contains("captured line 5000\n"))
+        assertFalse(copied.contains("changed since the review"))
+    }
+
+    fun testCopyOfACutHunkRecoversTheWholeHunkFromThePatch() {
+        val added = (1..5000).joinToString("") { "+added line $it\n" }
+        val patch = "@@ -1 +1,5001 @@\n a\n$added"
+        val after = "a\n" + (1..5000).joinToString("") { "added line $it\n" }
+        val review = ReviewFile("src/Big.java", "/nowhere/src/Big.java", null, "modified", patch, "1", "a\n", after)
+        val pick = reviewDiffPick(project, ContextOrigin.OTHER, review, 3, SourceSide.AFTER, null)
+        val hunk = request(pick, ContextScopeKind.HUNK)
+        assertTrue(dev.insight.context.isCappedText(hunk.context.text))
+        val copied = copyAndWait("copy.markdown", hunk)!!
+        assertTrue(copied.contains("+added line 5000\n"))
+    }
+
+    fun testCopyOfALongReportSelectionKeepsTheWholeSelection() {
+        val text = (1..5000).joinToString("\n") { "report line $it" }
+        val pick =
+            dev.insight.review.ui.reportSelectionContextPick(
+                dev.insight.review.ui.ReportTextSelection(0, text.length, text),
+                dev.insight.context.ReportSelectionActions({}),
+                emptyMap(),
+            )
+        val copied = copyAndWait("copy.markdown", request(pick, ContextScopeKind.SELECTION))!!
+        assertTrue(copied.contains("report line 5000"))
+        assertFalse(copied.contains("truncated"))
+    }
+
+    fun testCopyReferencesOfADirectoryListsFilesPastTheContentLimit() {
+        val big = myFixture.addFileToProject("refs/A.txt", "x".repeat(1_100_000))
+        myFixture.addFileToProject("refs/B.txt", "b")
+        myFixture.addFileToProject("refs/C.txt", "c")
+        val directory =
+            CodeContext(
+                ContextScopeKind.DIRECTORY,
+                "Directory refs",
+                "refs",
+                null,
+                null,
+                SourceSide.CURRENT,
+                "",
+                files = emptyList(),
+            )
+        val data = ContextData().put(ContextKeys.VIRTUAL_FILE, big.virtualFile.parent)
+        val request = ContextRequest(project, directory, listOf(directory), ContextOrigin.OTHER, data, null)
+        assertEquals("refs/A.txt\nrefs/B.txt\nrefs/C.txt", copyAndWait("copy.references", request))
+    }
+
+    fun testCopyOfAChangeExportsEachFileDiffFromTheReview() {
+        val first = ReviewFile("src/A.java", "/nowhere/src/A.java", null, "modified", "@@ -1 +1 @@\n-a\n+b\n", "1", "a\n", "b\n")
+        val second = ReviewFile("src/B.java", "/nowhere/src/B.java", null, "added", "@@ -0,0 +1 @@\n+c\n", "2", null, "c\n")
+        val change = dev.insight.context.changeScope(listOf(first, second), SourceSide.AFTER)
+        val summary =
+            CodeContext(ContextScopeKind.SUMMARY, "Change summary", null, null, null, SourceSide.AFTER, "Adds c.", files = change.files)
+        val data = ContextData().put(dev.insight.diff.REVIEW_CONTEXT_FILES, listOf(first, second))
+        val request = ContextRequest(project, change, listOf(change, summary), ContextOrigin.OTHER, data, null)
+        val copied = copyAndWait("copy.markdownWithSummaries", request)!!
+        assertTrue(copied, copied.indexOf("Adds c.") < copied.indexOf("**Diff of A.java** `src/A.java`"))
+        assertTrue(copied, copied.contains("**Diff of B.java** `src/B.java`\n```diff\n@@ -0,0 +1 @@\n+c\n```"))
     }
 
     fun testOpenInEditorSelectsTheRange() {

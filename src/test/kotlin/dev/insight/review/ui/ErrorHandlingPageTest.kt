@@ -1354,6 +1354,56 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
         }
     }
 
+    fun `test a pending single score does not outlive its question`() {
+        val path = "src/Mixed.kt"
+        val files = listOf(codeFile(path, "fun run(value: String?) {\n    requireNotNull(value)\n    return\n}"))
+        val first = ErrorHandlingRange(2, 2, ErrorHandlingKind.ASSERTION, "assertion", "")
+        val second = ErrorHandlingRange(3, 3, ErrorHandlingKind.RETURN, "return", "")
+        val report = ErrorHandlingReport(listOf(FileErrorHandling(path, "/p/$path", listOf(first, second))), 1, 0)
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val page =
+            ErrorHandlingPage(
+                project = null,
+                onClose = {},
+                onOpenInEditor = { _, _ -> },
+                decisions = {
+                    { request: DecisionRequest ->
+                        // The first request, a single score for the old question, waits; the others answer no at once.
+                        if (calls.getAndIncrement() == 0) gate.await()
+                        val score = if (gate.isCompleted) 0.9 else 0.0
+                        DecisionResponse("test", request.questions.keys.associateWith { DecisionAnswer.Noul(score) }, DecisionUsage(1, 1))
+                    }
+                },
+            )
+        try {
+            ApplicationManager.getApplication().invokeAndWait {
+                page.show(ErrorHandlingCard(files, ErrorHandlingResult.Ready(report), isDiff = false, revision = 1))
+                page.setKindSelection(setOf(first.kind, second.kind))
+                page.step(1)
+                page.rankOccurrence("Is it ignored?", page.currentItem()!!.file, second)
+                // The occurrence being scored stays listed while its request is in flight.
+                assertEquals(1, page.itemCount())
+            }
+            PlatformTestUtil.waitWithEventsDispatching("Single score should start", { calls.get() == 1 }, 10)
+            ApplicationManager.getApplication().invokeAndWait {
+                page.clearRank()
+                page.rank("Is it logged?")
+            }
+            PlatformTestUtil.waitWithEventsDispatching("Batch rank should finish", {
+                calls.get() >= 2 && page.rankButton.text == "Rank"
+            }, 10)
+            ApplicationManager.getApplication().invokeAndWait {
+                // Both occurrences scored no for the new question; the old pending score does not keep one listed.
+                assertEquals(0, page.itemCount())
+                gate.complete(Unit)
+            }
+            ApplicationManager.getApplication().invokeAndWait { assertEquals(0, page.itemCount()) }
+        } finally {
+            ApplicationManager.getApplication().invokeAndWait { Disposer.dispose(page) }
+        }
+    }
+
     fun `test single occurrence can be scored or asked in Chats without sending the others`() {
         val path = "src/Mixed.kt"
         val files = listOf(codeFile(path, "fun run(value: String?) {\n    requireNotNull(value)\n    return\n}"))
