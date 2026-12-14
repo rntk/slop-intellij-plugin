@@ -24,9 +24,13 @@ internal fun revealCanvasTrace(
     target: String,
 ) {
     val hierarchy = descendantsOf(body).filterIsInstance<HierarchyColumnsPanel>().firstOrNull()
+    val components = descendantsOf(body).filterIsInstance<JComponent>()
     val row =
         hierarchy?.anchors?.get(target)
-            ?: descendantsOf(body).filterIsInstance<JComponent>().firstOrNull { it.name == "summary:$target" } ?: return
+            ?: components.firstOrNull { it.name == "summary:$target" }
+            // A folder shown as its only file, or an explorer page's lead, answers for its node too.
+            ?: components.firstOrNull { (it.getClientProperty(SUMMARY_ALIASES) as? Set<*>)?.contains(target) == true }
+            ?: return
     row.scrollRectToVisible(Rectangle(0, 0, row.width, row.height))
 }
 

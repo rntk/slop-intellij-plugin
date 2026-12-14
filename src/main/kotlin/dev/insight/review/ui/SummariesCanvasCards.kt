@@ -832,10 +832,12 @@ internal class SummariesCanvasCards(
                             },
                         )
                     }
-                    crumb("Overview", null, path.isEmpty())
-                    path.forEachIndexed { index, node ->
+                    // The overview is the root's page, so the root never repeats as a crumb of its own.
+                    val pages = path.filter { it.kind != SummaryKind.ROOT }
+                    crumb("Overview", null, pages.isEmpty())
+                    pages.forEachIndexed { index, node ->
                         add(JLabel("›").apply { foreground = UIUtil.getContextHelpForeground() })
-                        crumb(tree.shownLabel(node), node.identity, index == path.lastIndex)
+                        crumb(tree.shownLabel(node), node.identity, index == pages.lastIndex)
                     }
                 }
             add(

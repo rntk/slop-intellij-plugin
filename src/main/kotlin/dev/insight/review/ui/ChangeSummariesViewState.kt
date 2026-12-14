@@ -87,8 +87,14 @@ internal class ChangeSummariesViewState(
         private set
     private var tree: ReviewSummaryTree? = null
 
-    /** Open containers, from the root to the current page; an empty path shows only the scope summary. */
+    /**
+     * Open containers, from the root to the current page. An empty path is the overview: the scope summary with its
+     * top-level entries, so the root alone never makes a page of its own.
+     */
     private var explorerPath = emptyList<String>()
+
+    /** Entries whose clamped summaries the reader expanded in full; survives rebuilds like folding does. */
+    val unclamped = hashSetOf<String>()
 
     fun explorerBreadcrumbs(tree: ReviewSummaryTree): List<SummaryNode> {
         val nodes = tree.nodes.associateBy { it.identity }
@@ -108,21 +114,28 @@ internal class ChangeSummariesViewState(
                         .asReversed()
                         .map { it.identity }
                 }.orEmpty()
+                .let(::overviewOnly)
     }
 
     fun explorerBack() {
-        explorerPath = explorerPath.dropLast(1)
+        explorerPath = overviewOnly(explorerPath.dropLast(1))
     }
 
-    fun explorerEntries(summaries: ReviewSummaries): List<SummaryNode> {
+    /** The root alone is the overview. */
+    private fun overviewOnly(path: List<String>) = if (path.size == 1) emptyList() else path
+
+    /** The node whose page shows: the deepest visible breadcrumb, else the root's overview. */
+    fun explorerPage(summaries: ReviewSummaries): SummaryNode {
         val tree = summaries.tree
-        val current = explorerBreadcrumbs(tree).lastOrNull { shows(it, summaries) }
-        return (current?.let(tree::shownChildren) ?: listOf(tree.root)).filter { shows(it, summaries) }
+        return explorerBreadcrumbs(tree).lastOrNull { shows(it, summaries) } ?: tree.root
     }
+
+    fun explorerEntries(summaries: ReviewSummaries): List<SummaryNode> =
+        summaries.tree.shownChildren(explorerPage(summaries)).filter { shows(it, summaries) }
 
     /** A filter that removes the current folder returns to its closest visible ancestor. */
     fun updateExplorer(summaries: ReviewSummaries) {
-        explorerPath = explorerBreadcrumbs(summaries.tree).takeWhile { shows(it, summaries) }.map { it.identity }
+        explorerPath = overviewOnly(explorerBreadcrumbs(summaries.tree).takeWhile { shows(it, summaries) }.map { it.identity })
     }
 
     /** A search tab's searches, broadest first; each narrows the one before it. */
@@ -429,6 +442,7 @@ internal class ChangeSummariesViewState(
             it.folded += folded
             it.tree = tree
             it.explorerPath = explorerPath
+            it.unclamped += unclamped
             it.crumbs += crumbs
         }
 

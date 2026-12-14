@@ -66,13 +66,13 @@ class SummaryExplorerTest {
         fun back() = (named("summary-explorer-back") as JButton).doClick()
         try {
             canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true)))
-            assertEquals(listOf("summary:root"), rows())
+            // The overview leads with the scope summary and lists its entries; a folder holding one file shows as that file.
+            assertEquals(listOf("summary:directory:src", "summary:file:docs/readme.md"), rows())
             assertFalse((named("summary-explorer-back") as JButton).isEnabled)
-            assertTrue(descendants(canvas).filterIsInstance<JTextComponent>().any { it.text == summaries.text(0) })
-            clickRow("root", MouseEvent.BUTTON3)
-            assertEquals(listOf("summary:root"), rows())
-            clickRow("root")
-            assertEquals(listOf("summary:directory:docs", "summary:directory:src"), rows())
+            val lead = descendants(named("summary-page:root") as Container)
+            assertTrue(lead.filterIsInstance<JTextComponent>().any { it.text == summaries.text(0) })
+            clickRow("directory:src", MouseEvent.BUTTON3)
+            assertEquals(listOf("summary:directory:src", "summary:file:docs/readme.md"), rows())
             clickRow("directory:src")
             assertEquals(listOf("summary:directory:src/nested", "summary:file:src/a.kt"), rows())
             clickRow("file:src/a.kt", MouseEvent.BUTTON2)
@@ -90,10 +90,9 @@ class SummaryExplorerTest {
             assertEquals(listOf("summary:file:src/nested/b.kt", "summary:file:src/nested/c.kt"), rows())
             back()
             assertEquals(listOf("summary:directory:src/nested", "summary:file:src/a.kt"), rows())
-            (named("summary-explorer-crumb:root") as ActionLink).doClick()
-            assertEquals(listOf("summary:directory:docs", "summary:directory:src"), rows())
-            back()
-            assertEquals(listOf("summary:root"), rows())
+            (named("summary-explorer-crumb:overview") as ActionLink).doClick()
+            assertEquals(listOf("summary:directory:src", "summary:file:docs/readme.md"), rows())
+            assertTrue(descendants(canvas).none { it.name == "summary-explorer-crumb:root" })
             assertFalse((named("summary-explorer-back") as JButton).isEnabled)
         } finally {
             canvas.dispose()
@@ -216,7 +215,7 @@ class SummaryExplorerTest {
         val target = tree.nodes.single { it.path == "src/nested/b.kt" }
 
         fun visible() = state.explorerEntries(summaries).map { it.identity }.toSet()
-        assertEquals(setOf("root"), visible())
+        assertEquals(setOf("directory:docs", "directory:src"), visible())
         state.browse(nested.identity, tree)
         assertEquals(setOf("file:src/nested/b.kt", "file:src/nested/c.kt"), visible())
         val fork = state.fork()
@@ -226,7 +225,7 @@ class SummaryExplorerTest {
 
         state.fuzzy = "readme"
         state.updateExplorer(summaries)
-        assertEquals(listOf("root"), state.explorerBreadcrumbs(tree).map { it.identity })
+        assertTrue(state.explorerBreadcrumbs(tree).isEmpty())
         assertEquals(listOf("directory:docs"), state.explorerEntries(summaries).map { it.identity })
         state.fuzzy = "no-such-summary"
         state.updateExplorer(summaries)

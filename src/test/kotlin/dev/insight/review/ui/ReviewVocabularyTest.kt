@@ -552,7 +552,7 @@ class ReviewVocabularyTest {
                 ChangeSummaryActions({
                 }, {}, {}, {}),
             )
-        val rows = panel.components.count { it.name?.startsWith("summary:") == true }
+        val rows = descendants(panel).count { it.name?.startsWith("summary:") == true }
         assertEquals(HierarchyColumnsPanel.MAX_ROWS, rows)
         assertEquals(1, panel.components.count { it.name?.startsWith("more") == true })
         val note = descendants(panel).filterIsInstance<JTextComponent>().single { it.name?.startsWith("more") == true }

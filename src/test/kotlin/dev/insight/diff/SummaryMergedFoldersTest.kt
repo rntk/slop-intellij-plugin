@@ -83,7 +83,7 @@ class SummaryMergedFoldersTest {
                 rows(),
             )
             val name = descendants(canvas).single { it.name == "summary-name:directory:src/main/kotlin/dev/insight" } as JLabel
-            assertTrue(name.text, name.text.startsWith("src/main/kotlin/dev/insight/ · folder"))
+            assertTrue(name.text, name.text == "src/main/kotlin/dev/insight/")
             assertEquals(1, descendants(canvas).filterIsInstance<javax.swing.text.JTextComponent>().count { it.text == "Insight folder." })
         } finally {
             canvas.dispose()
@@ -150,7 +150,7 @@ class SummaryMergedFoldersTest {
         assertEquals(listOf("file:src/nested/b.kt"), state.explorerEntries(ReviewSummaries(merged)).map { it.identity })
 
         state.explorerBack()
-        assertEquals(listOf("root"), state.explorerBreadcrumbs(merged).map { it.identity })
+        assertTrue(state.explorerBreadcrumbs(merged).isEmpty())
         assertEquals(listOf("directory:src/nested", "file:README.md"), state.explorerEntries(ReviewSummaries(merged)).map { it.identity })
 
         state.browse("directory:src/nested", merged)

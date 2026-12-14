@@ -301,7 +301,6 @@ class NoteCanvasTest : BasePlatformTestCase() {
                     assertWordFitsOnOneLine(area(), "cache")
                     // A leaf sizes words from its own source.
                     if (mode != ReviewSummariesMode.HIERARCHY) {
-                        if (mode == ReviewSummariesMode.EXPLORER) clickSummary(canvas)
                         if (mode == ReviewSummariesMode.DOCUMENT) {
                             // The Document shows a file's summary in the margin once the file is focused.
                             val panel = descendants(canvas).filterIsInstance<ChangeSummaryDocumentPanel>().single()
@@ -321,9 +320,6 @@ class NoteCanvasTest : BasePlatformTestCase() {
                                 ).size
                         assertTrue(leafToken > leafCache)
                         assertTrue(leafCache > leaf.font.size)
-                        if (mode == ReviewSummariesMode.EXPLORER) {
-                            (descendants(canvas).single { it.name == "summary-explorer-back" } as javax.swing.JButton).doClick()
-                        }
                     }
                     assertTrue(canvas.summariesView.fork().tagsCloud)
                     cloud().doClick()
@@ -1511,7 +1507,8 @@ class NoteCanvasTest : BasePlatformTestCase() {
             assertEquals(1, descendants(canvas).filterIsInstance<ChangeSummariesPanel>().size)
             assertTrue(descendants(canvas).none { it.name?.startsWith("details:") == true })
             val folderHeader = descendants(canvas).single { it.name == "summary-name:directory:src" } as JLabel
-            assertEquals("src/ · folder · 3 files", folderHeader.text)
+            assertEquals("src/", folderHeader.text)
+            assertEquals("3 files", (descendants(canvas).single { it.name == "summary-facts:directory:src" } as JLabel).text)
             assertTrue(folderHeader.toolTipText.contains("/repo/src/"))
         } finally {
             canvas.dispose()
@@ -1561,11 +1558,14 @@ class NoteCanvasTest : BasePlatformTestCase() {
                             .railKeys
                             .isNotEmpty(),
                     )
-                } else {
+                } else if (mode == ReviewSummariesMode.HIERARCHY) {
                     assertTrue(descendants(canvas).filterIsInstance<JLabel>().any { it.text == "Level 4" })
                 }
                 if (mode == ReviewSummariesMode.OUTLINE) {
-                    assertEquals("Level 1", (descendants(canvas).single { it.name == "summary-level-label:root" } as JLabel).text)
+                    // The outline shows levels by nesting; the level stays in the name's tooltip.
+                    val root = descendants(canvas).single { it.name == "summary-name:root" } as JLabel
+                    assertTrue(root.toolTipText, root.toolTipText.contains("Level 1"))
+                    assertTrue(descendants(canvas).filterIsInstance<JLabel>().any { it.toolTipText.orEmpty().contains("Level 4") })
                 }
                 selector().selectedItem = 3
                 for (node in tree.nodes.filter(::isFolderBranch)) {
@@ -2261,12 +2261,6 @@ class NoteCanvasTest : BasePlatformTestCase() {
             setSize(1000, 700)
             showNotes(CanvasState(listOf(note)))
         }
-
-    private fun clickSummary(canvas: NoteCanvas) {
-        val row = descendants(canvas).single { it.name == "summary:root" }
-        row.dispatchEvent(MouseEvent(row, MouseEvent.MOUSE_CLICKED, 0, 0, 5, 5, 1, false, MouseEvent.BUTTON1))
-        layoutTree(canvas)
-    }
 
     private fun descendants(component: Container): List<Component> =
         component.components.flatMap {

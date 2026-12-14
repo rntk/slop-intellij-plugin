@@ -14,12 +14,15 @@ import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
 import java.awt.BorderLayout
 import java.awt.Color
+import java.awt.Component
 import java.awt.Cursor
 import java.awt.Dimension
 import java.awt.FlowLayout
 import java.awt.Font
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
+import javax.swing.AbstractButton
+import javax.swing.BorderFactory
 import javax.swing.Icon
 import javax.swing.JComponent
 import javax.swing.JLabel
@@ -27,9 +30,16 @@ import javax.swing.JPanel
 import javax.swing.SwingUtilities
 
 /**
- * The summary tree as an outline: every file and folder reads as its summary, so the top levels tell the change
- * and deeper levels how it was done. Names, metadata and file actions stay in the header; clicking a summary folds or
- * unfolds its children.
+ * The summary tree in two reading modes that share one entry style.
+ *
+ * The **Outline** is a one-pager: the scope summary leads, each top-level folder is its own card, and nested entries
+ * hang from their folder on guide lines. Folders keep their whole summary while file summaries are clamped to a couple of
+ * lines; a folder that holds a single file shows once, as that file. Clicking a folder folds or unfolds it.
+ *
+ * The **Explorer** ([browse] set) walks the tree a page at a time: the page's own summary leads, then its folders as
+ * cards to step into and its files as a list to open.
+ *
+ * Names and file facts sit in each entry's header; its actions show while the pointer is over it.
  */
 internal class ChangeSummariesPanel(
     private val card: SummariesCard,
@@ -58,49 +68,48 @@ internal class ChangeSummariesPanel(
     private var rows = 0
     private var skipped = 0
 
+    /**
+     * An entry as it shows: [node] itself, or a file standing in for [via], the folder that holds only it and so repeats
+     * its summary.
+     */
+    private class Entry(
+        val node: SummaryNode,
+        val via: SummaryNode?,
+    )
+
+    private enum class Role { LEAD, FOLDER, FILE }
+
+    private fun entry(node: SummaryNode): Entry =
+        if (node.kind == SummaryKind.DIRECTORY && isFolderBranch(node) && tree.holdsOnlyFile(node.id)) {
+            Entry(tree.shownChildren(node).single(), node)
+        } else {
+            Entry(node, null)
+        }
+
     init {
         isOpaque = false
         add(
-            text(
-                summariesStatus(card, vocabulary.noFiles),
-                cardWidth,
-                font(JBFont.small()),
-                help,
-            ).apply { border = pad(bottom = scaled(8)) },
+            text(summariesStatus(card, vocabulary.noFiles), cardWidth, font(JBFont.small()), help).apply {
+                border = pad(bottom = scaled(8))
+            },
         )
         if (summaries.total > 0 && state.shows(tree.root, summaries)) {
-            if (browse != null) {
-                val entries = state.explorerEntries(summaries)
-                entries.forEach { add(row(it, 0)) }
-                if (entries.isEmpty()) {
-                    add(
-                        text(state.emptyFilterMessage(), cardWidth, italic(JBFont.label()), help).apply {
-                            name =
-                                "no-matches"
-                        },
-                    )
-                }
-            } else {
-                addNode(tree.root, 0)
-            }
-        } else if (summaries.total >
-            0
-        ) {
-            add(text(state.emptyFilterMessage(), cardWidth, italic(JBFont.label()), help).apply { name = "no-matches" })
+            if (browse != null) explorerPage(browse) else outline()
+        } else if (summaries.total > 0) {
+            add(noMatches())
         }
         if (skipped > 0) {
             add(
-                text("+$skipped more — fold or pick a level", cardWidth, italic(JBFont.small()), help)
-                    .apply {
-                        name = "more"
-                        border = pad(scaled(4), scaled(TOGGLE), scaled(4), 0)
-                    },
+                text("+$skipped more — fold or pick a level", cardWidth, italic(JBFont.small()), help).apply {
+                    name = "more"
+                    border = pad(scaled(4), scaled(TOGGLE), scaled(4), 0)
+                },
             )
         }
         add(
             text(
                 if (browse != null) {
-                    "Click a folder to browse its summaries, or a file to open it. Use Back or the breadcrumbs to return."
+                    "Click a folder card to step into it, or a file to open it. Use Back or the breadcrumbs to return."
                 } else {
                     vocabulary.summariesFooter
                 },
@@ -111,105 +120,255 @@ internal class ChangeSummariesPanel(
         )
     }
 
-    private fun addNode(
+    private fun noMatches() = text(state.emptyFilterMessage(), cardWidth, italic(JBFont.label()), help).apply { name = "no-matches" }
+
+    // ---- Outline ------------------------------------------------------------------------------------------------------
+
+    private val sectionPad get() = scaled(8)
+    private val sectionWidth get() = cardWidth - 2 * sectionPad
+
+    private fun outline() {
+        val root = tree.root
+        val open = isFolderBranch(root) && state.isOpen(root, summaries)
+        rows++
+        add(
+            lead(
+                Entry(root, null),
+                rowName = "summary:${root.identity}",
+                open = open,
+                toggle = { actions.toggle(root.identity) }.takeIf { isFolderBranch(root) },
+                activate = { if (isFolderBranch(root)) actions.toggle(root.identity) else actions.select(root.identity) },
+            ),
+        )
+        if (!open) return
+        val rootText = summaries.text(root.id)
+        val children = tree.shownChildren(root).filter { state.shows(it, summaries) }
+        // Consecutive top-level files share one card; every top-level folder gets its own.
+        var loose: JPanel? = null
+        for ((index, child) in children.withIndex()) {
+            if (rows >= HierarchyColumnsPanel.MAX_ROWS) {
+                skipped += children.size - index
+                return
+            }
+            val shown = entry(child)
+            val container =
+                if (shown.via == null && isFolderBranch(child)) {
+                    loose = null
+                    section().also(::add)
+                } else {
+                    loose ?: section().also {
+                        add(it)
+                        loose = it
+                    }
+                }
+            addOutline(container, child, 0, rootText)
+        }
+    }
+
+    private fun addOutline(
+        container: JPanel,
         node: SummaryNode,
         depth: Int,
+        parentText: String?,
     ) {
         rows++
-        add(row(node, depth))
-        if (!state.isOpen(node, summaries)) return
+        val shown = entry(node)
+        val folder = shown.via == null && isFolderBranch(node)
+        val open = folder && state.isOpen(node, summaries)
+        container.add(
+            row(
+                shown,
+                if (folder) Role.FOLDER else Role.FILE,
+                depth,
+                sectionWidth,
+                parentText,
+                open = open,
+                clampLines = if (folder) null else FILE_LINES,
+                toggle = { actions.toggle(node.identity) }.takeIf { folder },
+                activate = { if (folder) actions.toggle(node.identity) else actions.select(shown.node.identity) },
+            ),
+        )
+        if (!open) return
+        val text = summaries.text(node.id)
         val children = tree.shownChildren(node).filter { state.shows(it, summaries) }
         for ((index, child) in children.withIndex()) {
             if (rows >= HierarchyColumnsPanel.MAX_ROWS) {
                 skipped += children.size - index
                 return
             }
-            addNode(child, depth + 1)
+            addOutline(container, child, depth + 1, text)
+        }
+    }
+
+    // ---- Explorer -----------------------------------------------------------------------------------------------------
+
+    private fun explorerPage(browse: (String) -> Unit) {
+        val page = state.explorerPage(summaries)
+        add(
+            lead(
+                Entry(page, null),
+                rowName = "summary-page:${page.identity}",
+                open = true,
+                toggle = null,
+                activate = { if (page.file != null) actions.openNode(page) },
+            ),
+        )
+        val pageText = summaries.text(page.id)
+        val entries = state.explorerEntries(summaries).map(::entry)
+        if (entries.isEmpty()) {
+            if (isFolderBranch(page)) add(noMatches())
+            return
+        }
+        val (folders, fileEntries) = entries.partition { it.via == null && isFolderBranch(it.node) }
+        if (folders.isNotEmpty()) {
+            add(groupLabel("Folders", folders.size, "folders"))
+            for (folder in folders) {
+                add(
+                    section().apply {
+                        add(
+                            row(
+                                folder,
+                                Role.FOLDER,
+                                0,
+                                sectionWidth,
+                                pageText,
+                                open = false,
+                                clampLines = FOLDER_CARD_LINES,
+                                toggle = null,
+                                activate = { browse(folder.node.identity) },
+                                drill = { browse(folder.node.identity) },
+                            ),
+                        )
+                    },
+                )
+            }
+        }
+        if (fileEntries.isNotEmpty()) {
+            add(groupLabel("Files", fileEntries.size, "files"))
+            add(
+                section().apply {
+                    fileEntries.forEachIndexed { index, file ->
+                        add(
+                            row(
+                                file,
+                                Role.FILE,
+                                0,
+                                sectionWidth,
+                                pageText,
+                                open = false,
+                                clampLines = FILE_LINES,
+                                toggle = null,
+                                activate = { actions.openNode(file.node) },
+                                separated = index > 0,
+                            ),
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    private fun groupLabel(
+        title: String,
+        count: Int,
+        key: String,
+    ) = label("${title.uppercase()} · $count", font(JBFont.small().asBold()), help).apply {
+        name = "summary-group:$key"
+        border = pad(scaled(4), scaled(4), scaled(6), 0)
+    }
+
+    // ---- Entries ------------------------------------------------------------------------------------------------------
+
+    private fun section(): JPanel =
+        SummarySection(VerticalLayout(0), scaled(10), scaled(SECTION_GAP)).apply {
+            border = pad(scaled(4), sectionPad, scaled(4) + scaled(SECTION_GAP), sectionPad)
+        }
+
+    /** The scope or page summary above its entries, set apart by an accent bar. */
+    private fun lead(
+        entry: Entry,
+        rowName: String,
+        open: Boolean,
+        toggle: (() -> Unit)?,
+        activate: () -> Unit,
+    ): JComponent {
+        val bar = scaled(3)
+        return SummaryLead(BorderLayout(), bar, scaled(8), scaled(LEAD_GAP)).apply {
+            border = pad(scaled(6), bar + scaled(6), scaled(6) + scaled(LEAD_GAP), scaled(8))
+            add(
+                row(
+                    entry,
+                    Role.LEAD,
+                    0,
+                    cardWidth - bar - scaled(14),
+                    null,
+                    open = open,
+                    clampLines = null,
+                    toggle = toggle,
+                    activate = activate,
+                    rowName = rowName,
+                ),
+                BorderLayout.CENTER,
+            )
         }
     }
 
     private fun row(
-        node: SummaryNode,
+        entry: Entry,
+        role: Role,
         depth: Int,
+        width: Int,
+        parentText: String?,
+        open: Boolean,
+        clampLines: Int?,
+        toggle: (() -> Unit)?,
+        activate: () -> Unit,
+        drill: (() -> Unit)? = null,
+        separated: Boolean = false,
+        rowName: String = "summary:${entry.node.identity}",
     ): JComponent {
-        val selected = node.identity == state.selected
-        val open = state.isOpen(node, summaries)
+        val node = entry.node
+        val identities = listOfNotNull(node.identity, entry.via?.identity)
+        val selected = state.selected in identities
+        val match = identities.firstNotNullOfOrNull(matches::get)
+        val indent = depth * scaled(INDENT)
         val gutter = scaled(TOGGLE) + scaled(ICON) + scaled(8)
-        val textWidth = (cardWidth - depth * scaled(INDENT) - gutter - scaled(8)).coerceAtLeast(scaled(160))
-        val summary = summaries.text(node.id)
-        val match = matches[node.identity]
-        val activate = {
-            if (browse != null) {
-                if (node.file != null) {
-                    actions.openNode(node)
-                } else if (isFolderBranch(node)) {
-                    browse.invoke(node.identity)
-                }
-            } else if (isFolderBranch(node)) {
-                actions.toggle(node.identity)
-            } else {
-                actions.select(node.identity)
-            }
-        }
-        val header = header(node, textWidth)
-        val missing = if (card.running) "summarizing…" else "no summary yet"
-        val summaryText =
-            if (summary != null) {
-                WrappedSummaryText(
-                    summary,
-                    textWidth,
-                    font(JBFont.label().asPlain()).forSummaryText(),
-                    if (state.tagsCloud) wordWeights[node.id] else emptyMap(),
-                ).also { area ->
-                    actions.review?.decorate(area, node)
-                    if (state.traced(node)) {
-                        installWordTracing(
-                            area,
-                            node.identity,
-                            summary,
-                            state,
-                            actions.trace,
-                            actions.searchSelection,
-                            actions.searchTab.takeIf { isFolderBranch(node) },
-                            actions.follow,
-                            select = activate,
-                        )
-                    }
-                }
-            } else {
-                actions.fillLink(node, font(JBFont.small())) ?: text(missing, textWidth, italic(JBFont.label()), help)
+        val textWidth = (width - indent - gutter - scaled(8)).coerceAtLeast(scaled(160))
+        // A merged folder lends its summary to its file until the file has its own.
+        val owner = if (summaries.text(node.id) == null && entry.via != null && summaries.text(entry.via.id) != null) entry.via else node
+        val summary = summaries.text(owner.id)
+        // The parent already says it word for word, as a folder holding only this entry usually does.
+        val repeats = summary != null && summary == parentText
+        val header = header(entry, role, textWidth, selected, drill)
+        val clickTargets = mutableListOf<Component>()
+        val body: JComponent? =
+            when {
+                repeats -> null
+                summary != null -> summaryBody(owner, summary, role, textWidth, clampLines, match != null, activate, clickTargets)
+                else -> actions.fillLink(node, font(JBFont.small())) ?: text(missing, textWidth, italic(JBFont.label()), help)
             }
         val content =
-            JPanel(VerticalLayout(scaled(4))).apply {
+            JPanel(VerticalLayout(scaled(if (role == Role.FILE) 2 else 4))).apply {
                 isOpaque = false
-                add(header)
-                add(summaryText)
+                add(header.panel)
+                body?.let(::add)
             }
         val gutterPanel =
             JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
                 isOpaque = false
                 add(
-                    if (!isFolderBranch(node)) {
+                    if (toggle == null) {
                         JLabel().apply { preferredSize = Dimension(scaled(TOGGLE), 1) }
                     } else {
-                        label(if (browse == null && open) "▾" else "▸", font(JBFont.label()), help).apply {
+                        label(if (open) "▾" else "▸", font(JBFont.label()), help).apply {
                             preferredSize = Dimension(scaled(TOGGLE), preferredSize.height)
                             cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-                            toolTipText =
-                                if (browse != null) {
-                                    "Open folder"
-                                } else if (open) {
-                                    "Collapse"
-                                } else {
-                                    "Expand"
-                                }
+                            toolTipText = if (open) "Collapse" else "Expand"
                             name = "toggle:${node.identity}"
                             addMouseListener(
                                 object : MouseAdapter() {
                                     override fun mouseClicked(e: MouseEvent) {
-                                        if (SwingUtilities.isLeftMouseButton(e) && e.clickCount == 1) {
-                                            if (browse != null) browse.invoke(node.identity) else actions.toggle(node.identity)
-                                        }
+                                        if (SwingUtilities.isLeftMouseButton(e) && e.clickCount == 1) toggle()
                                     }
                                 },
                             )
@@ -218,8 +377,13 @@ internal class ChangeSummariesPanel(
                 )
                 add(JLabel(icon(node)).apply { preferredSize = Dimension(scaled(ICON) + scaled(8), preferredSize.height) })
             }
+        val vertical = scaled(if (role == Role.FILE) 5 else 6)
+        val rails = (0 until depth).map { it * scaled(INDENT) + scaled(TOGGLE) / 2 }
+        val railBorder = SummaryRailBorder(vertical, indent, vertical, scaled(4), rails, scaled(1).toFloat())
         return JPanel(BorderLayout()).apply {
-            name = "summary:${node.identity}"
+            name = rowName
+            entry.via?.let { putClientProperty(SUMMARY_ALIASES, setOf(it.identity)) }
+            if (rowName != "summary:${node.identity}") putClientProperty(SUMMARY_ALIASES, setOf(node.identity))
             isOpaque = selected || match != null
             background =
                 when {
@@ -234,86 +398,163 @@ internal class ChangeSummariesPanel(
                     repaint()
                 }
             }
-            border = pad(scaled(4), depth * scaled(INDENT), scaled(4), scaled(4))
-            toolTipText = node.location
+            border =
+                if (separated) {
+                    BorderFactory.createCompoundBorder(
+                        BorderFactory.createMatteBorder(scaled(1).coerceAtLeast(1), 0, 0, 0, SummaryEntryStyle.SEPARATOR),
+                        railBorder,
+                    )
+                } else {
+                    railBorder
+                }
+            toolTipText = entry.via?.location ?: node.location
             add(gutterPanel, BorderLayout.WEST)
             add(content, BorderLayout.CENTER)
-            // Linked words keep their trace action; the rest of the row opens the entry or toggles the outline.
+            // Linked words keep their trace action; the rest of the row opens, steps into or folds the entry.
             val click =
                 object : MouseAdapter() {
                     override fun mouseClicked(e: MouseEvent) {
                         if (SwingUtilities.isLeftMouseButton(e) && e.clickCount == 1) activate()
                     }
                 }
-            (
-                listOf(this, gutterPanel, content, header) + header.components.filterIsInstance<JLabel>() +
+            val targets =
+                listOf(this, gutterPanel, content, header.panel) + header.targets +
                     gutterPanel.components.filterIsInstance<JLabel>().filter { it.name == null } +
-                    listOfNotNull(summaryText.takeIf { it !is ActionLink && (summary == null || !state.traced(node)) })
-            ).forEach { it.addMouseListener(click) }
+                    listOfNotNull(body?.takeIf { summary == null && it !is AbstractButton }) +
+                    clickTargets
+            targets.forEach { it.addMouseListener(click) }
             cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
             actions.installEntryMenu(this, node)
+            // Components that already listen (summary text, links, the review mark) also keep the actions shown.
+            val listening = descendantsOfComponent(this).filter { it.mouseListeners.isNotEmpty() }
+            installHoverReveal(this, header.actions, targets + listening)
         }
     }
 
-    /** A file or folder name, a group's range, or the root's label. */
-    private fun displayName(node: SummaryNode): String =
-        when (node.kind) {
-            SummaryKind.FILE, SummaryKind.GROUP, SummaryKind.CHUNK -> node.label
-            SummaryKind.DIRECTORY -> "${tree.shownLabel(node)}/"
-            SummaryKind.ROOT -> node.location
-        }
+    private val missing get() = if (card.running) "summarizing…" else "no summary yet"
 
-    /** Headers use local names; full paths and metadata remain available in the tooltip. */
-    private fun header(
-        node: SummaryNode,
+    /** Summary prose, clamped to [clampLines] unless the reader expanded it or it holds a match. */
+    private fun summaryBody(
+        owner: SummaryNode,
+        summary: String,
+        role: Role,
         width: Int,
-    ): JPanel {
-        val count = pluralFiles(node.files.size)
-        val title =
-            when (node.kind) {
-                SummaryKind.FILE -> "${displayName(node)} · ${vocabulary.describeFile(node.file)}"
-                SummaryKind.CHUNK -> "${displayName(node)} of ${node.path.substringAfterLast('/')}"
-                SummaryKind.DIRECTORY -> "${displayName(node)} · folder · $count"
-                SummaryKind.GROUP -> "${displayName(node)} · ${node.children.size} entries of ${node.path.ifEmpty { "." }}/ · $count"
-                SummaryKind.ROOT -> "${displayName(node)} · ${vocabulary.rootName} · $count"
+        clampLines: Int?,
+        matched: Boolean,
+        activate: () -> Unit,
+        clickTargets: MutableList<Component>,
+    ): JComponent {
+        val area =
+            WrappedSummaryText(
+                summary,
+                width,
+                summaryFont(role),
+                if (state.tagsCloud) wordWeights[owner.id] else emptyMap(),
+            ).also { area ->
+                actions.review?.decorate(area, owner)
+                if (state.traced(owner)) {
+                    installWordTracing(
+                        area,
+                        owner.identity,
+                        summary,
+                        state,
+                        actions.trace,
+                        actions.searchSelection,
+                        actions.searchTab.takeIf { isFolderBranch(owner) },
+                        actions.follow,
+                        select = activate,
+                    )
+                }
             }
-        // Folders have no review file of their own; their location follows from any file beneath them.
-        val absolute =
-            node.file?.absolutePath ?: files[node.files.firstOrNull()]?.let { file ->
-                val base = file.absolutePath.removeSuffix(file.path).removeSuffix("/")
-                if (node.path.isEmpty()) "$base/" else "$base/${node.path}/"
+        // Untraced prose takes the row's clicks; traced prose selects through its own listener.
+        if (!state.traced(owner)) clickTargets += area
+        if (clampLines == null) return area
+        val expanded = owner.identity in state.unclamped
+        val clamp = ClampedSummary(area, clampLines)
+        if (!clamp.clamped) return area
+        val searching = matched || state.fuzzy.isNotBlank() || state.selected == owner.identity
+        val full = expanded || searching
+        val toggle =
+            ActionLink(if (full) "Show less" else "Show more") {
+                if (!state.unclamped.remove(owner.identity)) state.unclamped += owner.identity
+                actions.refresh()
+            }.apply {
+                name = "summary-more:${owner.identity}"
+                font = font(JBFont.small())
+                isVisible = !searching
             }
-        val metadata =
-            (
-                listOf(title) +
-                    listOfNotNull(node.location, absolute)
-                        .distinct()
-                        .filter { it != displayName(node) }
-            ).joinToString(" · ")
-        val heading =
-            when (node.kind) {
-                SummaryKind.FILE -> node.path.substringAfterLast('/')
-                SummaryKind.DIRECTORY -> "${tree.shownLabel(node)}/ · folder · $count"
-                SummaryKind.ROOT -> "${node.path.substringAfterLast('/').ifEmpty { "." }}/ · ${vocabulary.rootName} · $count"
-                SummaryKind.GROUP -> "${node.label} · ${node.children.size} entries · $count"
-                SummaryKind.CHUNK -> title
+        return JPanel(VerticalLayout(scaled(2))).apply {
+            isOpaque = false
+            add(if (full) area else clamp)
+            add(toggle)
+        }
+    }
+
+    private fun summaryFont(role: Role): Font {
+        val base = font(JBFont.label().asPlain())
+        return when (role) {
+            Role.LEAD -> base.forSummaryText().let { it.deriveFont(it.size2D * 1.08f) }
+            Role.FOLDER -> base.forSummaryText()
+            Role.FILE -> base.deriveFont(base.size2D * 1.05f)
+        }
+    }
+
+    private class Header(
+        val panel: JPanel,
+        val targets: List<Component>,
+        val actions: SummaryHoverActions,
+    )
+
+    /** The entry's name and facts on the left; its actions, review mark and match badge on the right. */
+    private fun header(
+        entry: Entry,
+        role: Role,
+        width: Int,
+        selected: Boolean,
+        drill: (() -> Unit)?,
+    ): Header {
+        val node = entry.node
+        val nameFont =
+            when (role) {
+                Role.LEAD -> font(JBFont.label().asBold()).forReviewName()
+                Role.FOLDER -> font(JBFont.label().asBold()).let { it.deriveFont(it.size2D * 1.1f) }
+                Role.FILE -> font(JBFont.label().asPlain()).let { it.deriveFont(it.size2D * 1.05f) }
             }
         val nameText =
-            label(heading, font(JBFont.label().asBold()).forReviewName(), help).apply {
+            label(heading(entry, role), nameFont).apply {
                 name = "summary-name:${node.identity}"
-                toolTipText = metadata
+                toolTipText = metadata(entry)
             }
-        val links =
+        val facts = facts(entry, role)
+        val left =
+            JPanel(FlowLayout(FlowLayout.LEFT, scaled(6), 0)).apply {
+                isOpaque = false
+                add(nameText)
+                facts?.let(::add)
+            }
+        val hover =
+            SummaryHoverActions(scaled(8)).apply {
+                if (node.kind == SummaryKind.FILE || node.kind == SummaryKind.CHUNK) {
+                    add(link(if (node.kind == SummaryKind.CHUNK) "Open lines" else vocabulary.openLabel) { actions.openNode(node) })
+                    val show = actions.showNode
+                    val showText = vocabulary.showOnCanvas
+                    if (show != null && showText != null) add(link(showText) { show(node) })
+                }
+                actions.wholeFileAction(node)?.let { open -> add(link("Open file") { open() }) }
+                actions.directoryAction(node)?.let { open -> add(link("View diff") { open() }) }
+                freeze()
+                pinned = selected
+            }
+        val right =
             JPanel(FlowLayout(FlowLayout.RIGHT, scaled(8), 0)).apply {
                 isOpaque = false
-                actions.review?.control(node, font(JBFont.small()))?.let(::add)
-                add(
-                    label("Level ${tree.shownDepth(node.id) + 1}", font(JBFont.small()), help).apply {
-                        name = "summary-level-label:${node.identity}"
-                    },
-                )
-                matches[node.identity]?.let { match ->
-                    val badge = if (node.identity == best) "● Best match" else "● Related"
+                add(hover)
+                actions.review?.control(node, font(JBFont.small()))?.let { box ->
+                    (box as? AbstractButton)?.text = null
+                    add(box)
+                }
+                listOfNotNull(node.identity, entry.via?.identity).firstNotNullOfOrNull(matches::get)?.let { match ->
+                    val badge = if (match.identity == best) "● Best match" else "● Related"
                     add(
                         label("$badge · ${levelsBelow(match)}", font(JBFont.small()), TraceStyle.MATCH_TEXT).apply {
                             name = "match:${node.identity}"
@@ -327,29 +568,100 @@ internal class ChangeSummariesPanel(
                         },
                     )
                 }
-                if (node.kind == SummaryKind.FILE || node.kind == SummaryKind.CHUNK) {
+                drill?.let {
                     add(
-                        ActionLink(if (node.kind == SummaryKind.CHUNK) "Open lines" else vocabulary.openLabel) { actions.openNode(node) }
-                            .apply { font = font(JBFont.small()) },
+                        label("›", font(JBFont.label().asBold()).forReviewName(), help).apply {
+                            name = "summary-drill:${node.identity}"
+                            toolTipText = "Open this folder's page"
+                        },
                     )
-                    val show = actions.showNode
-                    val showText = vocabulary.showOnCanvas
-                    if (show != null && showText != null) add(ActionLink(showText) { show(node) }.apply { font = font(JBFont.small()) })
-                }
-                actions.wholeFileAction(node)?.let { open ->
-                    add(ActionLink("Open file") { open() }.apply { font = font(JBFont.small()) })
-                }
-                actions.directoryAction(node)?.let { open ->
-                    add(ActionLink("View diff") { open() }.apply { font = font(JBFont.small()) })
                 }
             }
-        return JPanel(BorderLayout(scaled(8), 0)).apply {
-            name = "summary-header:${node.identity}"
-            isOpaque = false
-            add(nameText, BorderLayout.CENTER)
-            add(links, BorderLayout.EAST)
-            preferredSize = Dimension(width, maxOf(nameText.preferredSize.height, links.preferredSize.height))
+        val panel =
+            JPanel(BorderLayout(scaled(8), 0)).apply {
+                name = "summary-header:${node.identity}"
+                isOpaque = false
+                add(left, BorderLayout.CENTER)
+                add(right, BorderLayout.EAST)
+                preferredSize = Dimension(width, maxOf(left.preferredSize.height, right.preferredSize.height))
+            }
+        // The panels around the labels take the row's clicks too; match badges keep their own tooltip only.
+        val targets =
+            listOf<Component>(nameText, left, right, hover) + listOfNotNull(facts) +
+                right.components.filterIsInstance<JLabel>().filter { it.name?.startsWith("match:") != true }
+        return Header(panel, targets, hover)
+    }
+
+    /** Local names only; the scope's name for the root, the merged folder before a lone file. */
+    private fun heading(
+        entry: Entry,
+        role: Role,
+    ): String {
+        val node = entry.node
+        entry.via?.let { return "${tree.shownLabel(it)}/${node.label}" }
+        return when (node.kind) {
+            SummaryKind.FILE -> node.label
+            SummaryKind.CHUNK -> "${node.label} of ${node.path.substringAfterLast('/')}"
+            SummaryKind.DIRECTORY -> "${tree.shownLabel(node)}/"
+            SummaryKind.GROUP -> node.label
+            SummaryKind.ROOT -> if (role == Role.LEAD) vocabulary.rootName else node.location
         }
+    }
+
+    /** A file-count chip for folders, the change facts for files; nothing that only repeats the name. */
+    private fun facts(
+        entry: Entry,
+        role: Role,
+    ): JLabel? {
+        val node = entry.node
+        if (node.kind == SummaryKind.FILE || node.kind == SummaryKind.CHUNK) {
+            val described = vocabulary.describeFile(node.file).removeSuffix(" file").replace(" file · ", " · ")
+            if (described.isBlank() || described == "file" || described == "changed") return null
+            return label(described, font(JBFont.small()), help).apply { name = "summary-facts:${node.identity}" }
+        }
+        val count = node.files.size
+        val text =
+            buildString {
+                if (role == Role.LEAD && node.kind == SummaryKind.ROOT) {
+                    tree.rootDirectoryPrefix.takeIf { it.isNotEmpty() }?.let { append("$it/ · ") }
+                }
+                append("$count file${if (count == 1) "" else "s"}")
+            }
+        return SummaryChip(text, scaled(6), scaled(1)).apply {
+            name = "summary-facts:${node.identity}"
+            font = font(JBFont.small())
+            foreground = help
+        }
+    }
+
+    /** The entry's kind, location and absolute path, for its name's tooltip. */
+    private fun metadata(entry: Entry): String {
+        val node = entry.node
+        val kind =
+            when (node.kind) {
+                SummaryKind.FILE -> vocabulary.describeFile(node.file)
+                SummaryKind.CHUNK -> "part of ${node.path.substringAfterLast('/')}"
+                SummaryKind.DIRECTORY -> "folder · ${node.files.size} files"
+                SummaryKind.GROUP -> "${node.children.size} entries · ${node.files.size} files"
+                SummaryKind.ROOT -> "${vocabulary.rootName} · ${node.files.size} files"
+            }
+        // Folders have no review file of their own; their location follows from any file beneath them.
+        val absolute =
+            node.file?.absolutePath ?: files[node.files.firstOrNull()]?.let { file ->
+                val base = file.absolutePath.removeSuffix(file.path).removeSuffix("/")
+                if (node.path.isEmpty()) "$base/" else "$base/${node.path}/"
+            }
+        val preview =
+            if (isFolderBranch(node) && browse != null) {
+                tree.shownChildren(node).take(PREVIEW_ENTRIES).joinToString(", ") { it.label } +
+                    if (tree.shownChildren(node).size > PREVIEW_ENTRIES) ", …" else ""
+            } else {
+                null
+            }
+        val level = "Level ${tree.shownDepth((entry.via ?: node).id) + 1}"
+        return listOfNotNull(kind, level, node.location, absolute, preview?.let { "Contains: $it" })
+            .distinct()
+            .joinToString(" · ")
     }
 
     private fun icon(node: SummaryNode): Icon =
@@ -362,6 +674,11 @@ internal class ChangeSummariesPanel(
             SummaryKind.GROUP -> AllIcons.Actions.GroupBy
             SummaryKind.ROOT -> AllIcons.Vcs.Changelist
         }
+
+    private fun link(
+        text: String,
+        run: () -> Unit,
+    ) = ActionLink(text) { run() }.apply { font = font(JBFont.small()) }
 
     /** Pixel insets: values here are already scaled for the screen and the canvas zoom, unlike JBUI's self-scaling borders. */
     private fun pad(
@@ -398,11 +715,19 @@ internal class ChangeSummariesPanel(
             color?.let { foreground = it }
         }
 
-    private fun pluralFiles(count: Int) = "$count file${if (count == 1) "" else "s"}"
-
     companion object {
         const val INDENT = 20
         const val TOGGLE = 14
         const val ICON = 16
+
+        /** File summaries show this many lines until expanded; folder cards on an explorer page a few more. */
+        const val FILE_LINES = 2
+        const val FOLDER_CARD_LINES = 3
+        private const val SECTION_GAP = 10
+        private const val LEAD_GAP = 14
+        private const val PREVIEW_ENTRIES = 8
     }
 }
+
+/** Identities a row also stands for: a folder shown as its only file, or the node an explorer page leads with. */
+internal const val SUMMARY_ALIASES = "summary-aliases"
