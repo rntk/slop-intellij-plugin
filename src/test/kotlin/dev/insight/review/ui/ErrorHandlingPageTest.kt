@@ -137,8 +137,8 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                         "Context…",
                         "Chat about occurrence",
                         "Chat about file",
-                        "Ask: score this occurrence…",
-                        "Chats: ask the LLM about this occurrence…",
+                        "Score with a yes/no question…",
+                        "Get an answer in Answers…",
                     ),
                     actions(occurrence),
                 )
@@ -468,7 +468,7 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                 assertTrue(page.ignorePanel.isVisible)
                 page.setIgnorePatterns("test/\nlegacy-module/")
 
-                assertEquals("Ignore (2)", page.ignoreToggleButton.text)
+                assertEquals("Paths: 2 ignored", page.ignoreToggleButton.text)
                 assertFalse(page.ignoreErrorLabel.isVisible)
                 assertEquals(1, page.itemCount())
                 assertEquals("app/src/main/Prod.kt", page.currentItem()?.file?.path)
@@ -481,15 +481,15 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                 assertTrue(page.ignoreErrorLabel.isVisible)
                 assertEquals(1, page.itemCount())
 
-                // Restore valid ignore patterns before running Ask
+                // Restore valid ignore patterns before running rank
                 page.setIgnorePatterns("test/\nlegacy-module/")
                 assertFalse(page.ignoreErrorLabel.isVisible)
 
-                // Ask Decisions API: only Prod.kt should be sent, never ProdTest.kt or Legacy.kt
-                page.ask("Is this exception unhandled?")
+                // Rank Decisions API: only Prod.kt should be sent, never ProdTest.kt or Legacy.kt
+                page.rank("Is this exception unhandled?")
             }
 
-            PlatformTestUtil.waitWithEventsDispatching("Ask ranking should finish", {
+            PlatformTestUtil.waitWithEventsDispatching("Rank should finish", {
                 askedFiles.isNotEmpty() && page.itemCount() == 1 && page.currentItem()?.score != null
             }, 10)
 
@@ -498,10 +498,11 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
             // Clearing the ignore list restores all 4 occurrences
             ApplicationManager.getApplication().invokeAndWait {
                 page.clearIgnoreButton.doClick()
-                assertEquals("Ignore", page.ignoreToggleButton.text)
+                assertEquals("Paths: all", page.ignoreToggleButton.text)
                 assertEquals("", page.ignorePatternsArea.text)
-                // Switch back to All tab to see all 4 occurrences without Ask filter
-                page.leftTabs.selectedIndex = 0
+                // Clearing the rank filter shows all 4 occurrences again
+                page.clearRank()
+                assertFalse(page.isRankActive())
                 assertEquals(4, page.itemCount())
             }
         } finally {
@@ -914,29 +915,44 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
             lateinit var occurrenceKey: String
             lateinit var fileKey: String
             ApplicationManager.getApplication().invokeAndWait {
+                assertFalse(page.chatButton.isEnabled)
+                assertNull(page.chatMenu())
                 page.show(ErrorHandlingCard(files, ErrorHandlingResult.Ready(report), isDiff = false, revision = 1))
                 val item = page.currentItem()!!
                 occurrenceKey = ErrorChatScope.Occurrence(item.file, item.range).key
                 fileKey = ErrorChatScope.File(item.file).key
 
-                assertTrue(page.chatOccurrenceButton.isEnabled)
-                assertTrue(page.chatFileButton.isEnabled)
-                assertNull(page.shownChatKey())
+                fun clickChat(name: String) {
+                    page
+                        .chatMenu()!!
+                        .components
+                        .filterIsInstance<JMenuItem>()
+                        .single { it.name == name }
+                        .doClick()
+                }
 
-                // Open occurrence chat via toolbar button, then toggle it closed and back open.
-                page.chatOccurrenceButton.doClick()
+                assertTrue(page.chatButton.isEnabled)
+                assertNull(page.shownChatKey())
+                assertNull(page.chatMenu()!!.components.filterIsInstance<JMenuItem>().find { it.name == "error-handling-chat-close" })
+
+                // Open occurrence chat via the Chat menu; choosing it again keeps it open.
+                clickChat("error-handling-chat-occurrence")
                 assertEquals(occurrenceKey, page.shownChatKey())
                 assertNotNull(page.chatWindow(occurrenceKey))
 
-                page.chatOccurrenceButton.doClick()
+                clickChat("error-handling-chat-occurrence")
+                assertEquals(occurrenceKey, page.shownChatKey())
+
+                // Close is offered while a chat is shown.
+                clickChat("error-handling-chat-close")
                 assertNull(page.shownChatKey())
 
-                // Open file chat via toolbar button, then switch back to occurrence chat.
-                page.chatFileButton.doClick()
+                // Open file chat via the menu, then switch back to occurrence chat.
+                clickChat("error-handling-chat-file")
                 assertEquals(fileKey, page.shownChatKey())
                 assertNotNull(page.chatWindow(fileKey))
 
-                page.chatOccurrenceButton.doClick()
+                clickChat("error-handling-chat-occurrence")
                 assertEquals(occurrenceKey, page.shownChatKey())
                 page.chatWindow(occurrenceKey)!!.send("What can loadData() throw?")
             }
@@ -973,7 +989,7 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
         }
     }
 
-    fun `test exportButton lifecycle and exportMenu copies filtered and Ask-ranked locations`() {
+    fun `test exportButton lifecycle and exportMenu copies filtered and rank-filtered locations`() {
         val alphaSource =
             """
             package demo
@@ -1044,13 +1060,12 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                 page.show(ErrorHandlingCard(files, ErrorHandlingResult.Ready(report), isDiff = false, revision = 4))
                 assertTrue(page.exportButton.isEnabled)
 
-                // Empty Ask tab disables export until a question matches; switching to Topics re-enables it.
-                page.leftTabs.selectedIndex = 1
-                assertFalse(page.exportButton.isEnabled)
+                // The Export button carries the number of occurrences it writes, in every tab.
+                assertEquals("Export 4", page.exportButton.text)
                 page.mainTabs.selectedComponent = page.topicsTab.component
                 assertTrue(page.exportButton.isEnabled)
+                assertEquals("Export 4", page.exportButton.text)
                 page.mainTabs.selectedIndex = 0
-                page.leftTabs.selectedIndex = 0
                 assertTrue(page.exportButton.isEnabled)
 
                 // Filter by kind + ignore pattern and copy Paths & lines, Markdown, and JSON.
@@ -1088,13 +1103,13 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                 assertEquals(listOf("THROW_RAISE"), json["filters"].asJsonObject["kinds"].asJsonArray.map { it.asString })
                 assertEquals("src/demo/Alpha.kt:6", json["occurrences"].asJsonArray[0].asJsonObject["location"].asString)
 
-                // Reset filters, then ask a question so only TRY_CATCH >= 70% remains.
+                // Reset filters, then rank a question so only TRY_CATCH >= 70% remains.
                 page.setKindSelection(ErrorHandlingKind.DEFAULT_SELECTION)
                 page.setIgnorePatterns("")
-                page.ask("Is this a try/catch?")
+                page.rank("Is this a try/catch?")
             }
 
-            PlatformTestUtil.waitWithEventsDispatching("Ask ranking for export should finish", {
+            PlatformTestUtil.waitWithEventsDispatching("Rank for export should finish", {
                 page.itemCount() == 1 && page.currentItem()?.score != null
             }, 10)
 
@@ -1276,7 +1291,7 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
             ApplicationManager.getApplication().invokeAndWait {
                 page.show(ErrorHandlingCard(listOf(codeFile(path, text)), ErrorHandlingResult.Ready(report), isDiff = false, revision = 1))
                 assertEquals(ErrorHandlingKind.DEFAULT_SELECTION, page.kindChooser.selection)
-                assertEquals("Error handling", page.kindFilterButton.text)
+                assertEquals("Kinds: Error handling", page.kindFilterButton.text)
                 assertEquals(1, page.itemCount())
 
                 // Checking the Control flow category selects all its kinds, including ones with no occurrences.
@@ -1288,7 +1303,7 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                 assertFalse(controlFlow.isChecked)
                 tree.setNodeState(controlFlow, true)
                 assertTrue(page.kindChooser.selection.containsAll(ConstructCategory.CONTROL_FLOW.kinds))
-                assertEquals("Error handling, Control flow", page.kindFilterButton.text)
+                assertEquals("Kinds: Error handling, Control flow", page.kindFilterButton.text)
                 assertEquals(4, page.itemCount())
                 val loopNode =
                     (0 until controlFlow.childCount)
@@ -1308,7 +1323,7 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
 
                 // Mixed kinds across categories, and the selection survives a rescan.
                 page.setKindSelection(setOf(ErrorHandlingKind.LOOP, ErrorHandlingKind.RETURN, ErrorHandlingKind.ASYNC_AWAIT))
-                assertEquals("3 kinds", page.kindFilterButton.text)
+                assertEquals("Kinds: 3 kinds", page.kindFilterButton.text)
                 assertEquals(
                     listOf(ErrorHandlingKind.LOOP, ErrorHandlingKind.RETURN, ErrorHandlingKind.ASYNC_AWAIT),
                     (0 until page.itemCount())
@@ -1328,10 +1343,10 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                 assertEquals(setOf(ErrorHandlingKind.LOOP, ErrorHandlingKind.RETURN, ErrorHandlingKind.ASYNC_AWAIT), context.kinds)
 
                 page.setKindSelection(emptySet())
-                assertEquals("No constructs", page.kindFilterButton.text)
+                assertEquals("Kinds: No constructs", page.kindFilterButton.text)
                 assertEquals(0, page.itemCount())
                 page.setKindSelection(ErrorHandlingKind.entries.toSet())
-                assertEquals("All constructs", page.kindFilterButton.text)
+                assertEquals("Kinds: All constructs", page.kindFilterButton.text)
                 assertEquals(5, page.itemCount())
             }
         } finally {
@@ -1358,7 +1373,7 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                             val site = question.instructions.asJsonObject.getAsJsonObject("site")
                             synchronized(scoredConstructs) { scoredConstructs += site["construct"].asString }
                         }
-                        DecisionResponse("test", request.questions.keys.associateWith { DecisionAnswer.Noul(0.2) }, DecisionUsage(1, 1))
+                        DecisionResponse("test", request.questions.keys.associateWith { DecisionAnswer.Noul(0.9) }, DecisionUsage(1, 1))
                     }
                 },
                 completion = {
@@ -1376,7 +1391,6 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                 assertEquals(2, page.itemCount())
                 page.step(1)
                 assertEquals(second, page.currentItem()?.range)
-                assertTrue(page.askOccurrenceButton.isEnabled)
                 page.rankOccurrence("Is it   ignored?", page.currentItem()!!.file, second)
             }
             PlatformTestUtil.waitWithEventsDispatching("Single score should finish", {
@@ -1385,16 +1399,26 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
 
             ApplicationManager.getApplication().invokeAndWait {
                 assertEquals(listOf("${second.kind.label}: return"), scoredConstructs)
-                // The All tab keeps every occurrence and shows the score only on the scored one, below the threshold.
-                assertFalse(page.isAskActive())
-                assertEquals(2, page.itemCount())
+                // Scoring one occurrence turns the rank filter on: the scored yes stays and the unranked one is dropped.
+                assertTrue(page.isRankActive())
+                assertEquals(1, page.itemCount())
                 assertEquals(second, page.currentItem()?.range)
-                assertEquals(0.2, page.currentItem()?.score!!, 1e-9)
+                assertEquals(0.9, page.currentItem()?.score!!, 1e-9)
                 assertEquals("Is it ignored?", page.questionField.text)
-                page.step(-1)
-                assertNull(page.currentItem()?.score)
-                // The All tab export does not carry scores.
+                // Browse export carries the score and the question.
+                val (entries, context) = page.currentExport()
+                assertEquals(listOf(0.9), entries.map { it.score })
+                assertEquals("Is it ignored?", context.question)
+
+
+                // Clearing the rank filter lists both occurrences again, without scores or a question in the export.
+                page.clearRank()
+                assertFalse(page.isRankActive())
+                assertEquals(2, page.itemCount())
                 assertTrue(page.currentExport().first.all { it.score == null })
+                assertNull(page.currentExport().second.question)
+                page.step(-1)
+                assertEquals(first, page.currentItem()?.range)
 
                 page.askChatsAboutOccurrence("What does it guard?", page.currentItem()!!)
                 assertTrue(page.isChatsActive())
@@ -1483,7 +1507,7 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                 tree.setNodeState(comments, true)
 
                 assertEquals(ConstructCategory.COMMENTS.kinds.toSet(), page.kindChooser.selection)
-                assertEquals("Comments", page.kindFilterButton.text)
+                assertEquals("Kinds: Comments", page.kindFilterButton.text)
                 assertEquals(3, page.itemCount())
 
                 // Iterate all 3 comment occurrences and verify kinds.
@@ -1498,10 +1522,10 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                 )
 
                 // Rank comments against a user query.
-                page.ask("Is this a TODO or temporary workaround?")
+                page.rank("Is this a TODO or temporary workaround?")
             }
 
-            PlatformTestUtil.waitWithEventsDispatching("Comment Ask ranking should finish", {
+            PlatformTestUtil.waitWithEventsDispatching("Comment rank should finish", {
                 rankedConstructs.size == 3 && page.itemCount() > 0 && page.currentItem()?.score != null
             }, 10)
 
@@ -1513,6 +1537,138 @@ class ErrorHandlingPageTest : BasePlatformTestCase() {
                 assertEquals(0.92, top.score!!, 1e-9)
             }
         } finally {
+            ApplicationManager.getApplication().invokeAndWait { Disposer.dispose(page) }
+        }
+    }
+
+    fun `test rank filter narrows Answers Topics and Export and clearRank restores everything`() {
+        val path = "src/Mixed.kt"
+        val files = listOf(codeFile(path, "fun run(value: String?) {\n    requireNotNull(value)\n    return\n}"))
+        val first = ErrorHandlingRange(2, 2, ErrorHandlingKind.ASSERTION, "assertion", "")
+        val second = ErrorHandlingRange(3, 3, ErrorHandlingKind.RETURN, "return", "")
+        val report = ErrorHandlingReport(listOf(FileErrorHandling(path, "/p/$path", listOf(first, second))), 1, 0)
+        val chatPrompts = mutableListOf<String>()
+        val page =
+            ErrorHandlingPage(
+                project = null,
+                onClose = {},
+                onOpenInEditor = { _, _ -> },
+                decisions = {
+                    { request: DecisionRequest ->
+                        val answers =
+                            request.questions.mapValues { (_, q) ->
+                                val construct = q.instructions.asJsonObject.getAsJsonObject("site")["construct"].asString
+                                DecisionAnswer.Noul(if (construct.endsWith(": return")) 0.9 else 0.1)
+                            }
+                        DecisionResponse("test", answers, DecisionUsage(1, 1))
+                    }
+                },
+                completion = {
+                    { request ->
+                        synchronized(chatPrompts) { chatPrompts += request.messages.first { it.role == LlmRole.SYSTEM }.content }
+                        Completion("An answer")
+                    }
+                },
+            )
+        try {
+            ApplicationManager.getApplication().invokeAndWait {
+                page.show(ErrorHandlingCard(files, ErrorHandlingResult.Ready(report), isDiff = false, revision = 1))
+                page.setKindSelection(setOf(first.kind, second.kind))
+                // Before any question is ranked, everything is listed and the rank filter is off.
+                assertFalse(page.isRankActive())
+                assertEquals(2, page.itemCount())
+                assertFalse(page.listOrderCombo.isVisible)
+                assertEquals("Rank…", page.rankToggleButton.text)
+                assertEquals("Export 2", page.exportButton.text)
+                assertEquals(ErrorHandlingPage.ListOrder.SCORE, page.listOrderCombo.selectedItem)
+                page.rank("Is it a return?")
+            }
+            PlatformTestUtil.waitWithEventsDispatching("Rank should finish", {
+                page.isRankActive() && page.itemCount() == 1 && page.currentItem()?.score != null
+            }, 10)
+
+            ApplicationManager.getApplication().invokeAndWait {
+                assertEquals(second, page.currentItem()?.range)
+                assertTrue(page.listOrderCombo.isVisible)
+                assertEquals("Rank: ≥ 70%", page.rankToggleButton.text)
+                assertEquals("Export 1", page.exportButton.text)
+                val (browse, browseContext) = page.currentExport()
+                assertEquals(listOf(second), browse.map { it.range })
+                assertEquals("Is it a return?", browseContext.question)
+                assertEquals(70, browseContext.thresholdPercent)
+                assertTrue(browseContext.rankedByScore)
+
+                // The folders order keeps the filter but no longer ranks the export by score.
+                page.listOrderCombo.selectedItem = ErrorHandlingPage.ListOrder.FOLDERS
+                assertEquals(1, page.itemCount())
+                assertFalse(page.currentExport().second.rankedByScore)
+                page.listOrderCombo.selectedItem = ErrorHandlingPage.ListOrder.SCORE
+
+                // The Answers tab asks only about the occurrences the rank question kept.
+                page.mainTabs.selectedComponent = page.chatsTab.component
+                page.chatsTab.ask("What does it do?")
+            }
+            PlatformTestUtil.waitWithEventsDispatching("Answers should finish", {
+                !page.chatsTab.isRunning() && chatPrompts.isNotEmpty()
+            }, 20)
+
+            ApplicationManager.getApplication().invokeAndWait {
+                assertEquals(1, chatPrompts.size)
+                assertTrue("lines: 3-3\n" in chatPrompts.single())
+                assertEquals(listOf(second), page.chatsTab.visibleCases().map { it.range })
+                val (answers, answersContext) = page.currentExport()
+                assertEquals(listOf(second), answers.map { it.range })
+                assertEquals(listOf(0.9), answers.map { it.score })
+                assertEquals("Is it a return?", answersContext.question)
+                assertFalse(answersContext.rankedByScore)
+
+                // Topics and its export use the rank-filtered set as well.
+                page.mainTabs.selectedComponent = page.topicsTab.component
+                val (topics, topicsContext) = page.currentExport()
+                assertEquals(listOf(second), topics.map { it.range })
+                assertEquals(listOf(0.9), topics.map { it.score })
+                assertEquals("Is it a return?", topicsContext.question)
+                assertFalse(topicsContext.rankedByScore)
+
+                // Clearing the rank restores the full list, the export, and drops the question everywhere.
+                page.clearRank()
+                assertFalse(page.isRankActive())
+                assertEquals("Rank…", page.rankToggleButton.text)
+                assertFalse(page.listOrderCombo.isVisible)
+                assertEquals(listOf(first, second), page.currentExport().first.map { it.range })
+                assertTrue(page.currentExport().first.all { it.score == null })
+                assertNull(page.currentExport().second.question)
+                assertNull(page.currentExport().second.thresholdPercent)
+                assertEquals("Export 2", page.exportButton.text)
+                page.mainTabs.selectedIndex = 0
+                assertEquals(2, page.itemCount())
+                assertTrue(page.currentItem()?.score == null)
+            }
+        } finally {
+            ApplicationManager.getApplication().invokeAndWait { Disposer.dispose(page) }
+        }
+    }
+
+    fun `test Paths and Export buttons follow the ignore filter`() {
+        val files =
+            listOf(
+                codeFile("src/demo/Alpha.kt", "fun a() {\n    throw IllegalStateException()\n}\n"),
+                codeFile("src/demo/Beta.kt", "fun b() {\n    throw IllegalStateException()\n}\n"),
+            )
+        val report = runBlockingWithTimeout { ErrorHandlingAnalyzer(project).analyze(files) }
+        val page = ErrorHandlingPage(project = project, onClose = {}, onOpenInEditor = { _, _ -> })
+        try {
+            ApplicationManager.getApplication().invokeAndWait {
+                page.show(ErrorHandlingCard(files, ErrorHandlingResult.Ready(report), isDiff = false, revision = 1))
+                assertEquals("Paths: all", page.ignoreToggleButton.text)
+                assertEquals("Export 2", page.exportButton.text)
+
+                page.setIgnorePatterns("*Beta.kt")
+                assertEquals("Paths: 1 ignored", page.ignoreToggleButton.text)
+                assertEquals("Export 1", page.exportButton.text)
+            }
+        } finally {
+            PropertiesComponent.getInstance(project).unsetValue(PreferenceKeys.ERROR_HANDLING_IGNORE_PATTERNS)
             ApplicationManager.getApplication().invokeAndWait { Disposer.dispose(page) }
         }
     }

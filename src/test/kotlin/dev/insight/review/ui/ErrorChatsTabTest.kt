@@ -101,7 +101,9 @@ class ErrorChatsTabTest : BasePlatformTestCase() {
             ApplicationManager.getApplication().invokeAndWait {
                 page.show(ErrorHandlingCard(files, ErrorHandlingResult.Ready(report), isDiff = false, revision = 1))
                 assertEquals(3, page.mainTabs.tabCount)
-                assertEquals("Chats", page.mainTabs.getTitleAt(2))
+                assertEquals(listOf("Browse", "Answers", "Topics"), (0 until 3).map { page.mainTabs.getTitleAt(it) })
+                assertEquals(page.chatsTab.component, page.mainTabs.getComponentAt(1))
+                assertEquals(page.topicsTab.component, page.mainTabs.getComponentAt(2))
                 page.mainTabs.selectedComponent = page.chatsTab.component
                 assertTrue(page.isChatsActive())
                 assertEquals(0, page.chatsTab.cardCount())
@@ -198,7 +200,7 @@ class ErrorChatsTabTest : BasePlatformTestCase() {
             page.chatsTab.ask("Does this swallow failures?")
             PlatformTestUtil.waitWithEventsDispatching("Replacement should be cancelled", { replacementCancelled.isCompleted }, 20)
             PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-            assertEquals("Ask LLM", page.chatsTab.askButton.text)
+            assertEquals("Get answers", page.chatsTab.askButton.text)
             assertFalse(page.chatsTab.progressBar.isVisible)
             assertEquals("2 of 2 answered · 1 with follow-ups", page.chatsTab.statusLabel.text)
         } finally {

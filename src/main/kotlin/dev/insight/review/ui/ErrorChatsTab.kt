@@ -119,7 +119,7 @@ import javax.swing.SwingUtilities
 import javax.swing.event.DocumentEvent
 
 /**
- * The Chats tab of the Constructs view: sends the user's question to the LLM once per filtered construct
+ * The Answers tab of the Constructs view: sends the user's question to the LLM once per filtered construct
  * occurrence, displays each answer in a structured card with clickable Report Viewer links, and lets the reader
  * click any item to continue an interactive follow-up chat thread for that occurrence.
  */
@@ -203,15 +203,15 @@ internal class ErrorChatsTab(
     internal val questionField =
         JBTextField().apply {
             name = "error-chats-question"
-            emptyText.text = "Ask the LLM about each construct occurrence, e.g. Could this swallow an error?"
+            emptyText.text = "Question for every occurrence, e.g. Could this swallow an error?"
             toolTipText = "Sends one focused LLM request per occurrence in the current filter"
             addActionListener { askOrStop() }
         }
 
     internal val askButton =
-        JButton("Ask LLM").apply {
+        JButton("Get answers").apply {
             name = "error-chats-ask"
-            toolTipText = "Ask the LLM about every construct occurrence in the current filter"
+            toolTipText = "Send the question to the LLM once per occurrence in the current filters"
             keyboardReachable()
             addActionListener { askOrStop() }
         }
@@ -243,8 +243,8 @@ internal class ErrorChatsTab(
     internal val filterField =
         JBTextField(16).apply {
             name = "error-chats-filter"
-            emptyText.text = "Filter results…"
-            toolTipText = "Filter cards by file path, construct kind, or answer text"
+            emptyText.text = "Filter answers…"
+            toolTipText = "Filter the answer cards by file path, construct kind, or answer text"
             document.addDocumentListener(
                 object : DocumentAdapter() {
                     override fun textChanged(e: DocumentEvent) {
@@ -307,7 +307,7 @@ internal class ErrorChatsTab(
     private val viewCodeFromChatButton =
         compactIconButton(
             AllIcons.Actions.Preview,
-            "Reveal this occurrence in the Occurrences tab",
+            "Show this occurrence in the Browse tab",
         ) {
             shownChatCaseId?.let { casesById[it] }?.let { c -> revealSite(c.file.path, c.range) }
         }.apply { name = "error-chats-chat-view-code" }
@@ -493,7 +493,7 @@ internal class ErrorChatsTab(
 
     internal fun stop() {
         invalidateRun()
-        runNotice = "Stopped. Ask again to answer the remaining occurrences."
+        runNotice = "Stopped. Get answers again to answer the remaining occurrences."
         updateStatus()
         refreshAllCards()
     }
@@ -517,7 +517,7 @@ internal class ErrorChatsTab(
         runNotice = null
         val cases = currentCases
         if (filteredReport == null) {
-            runNotice = "Wait for the scan to finish, then ask."
+            runNotice = "Wait for the scan to finish, then get answers."
             rebuildCards()
             updateStatus()
             return
@@ -575,7 +575,7 @@ internal class ErrorChatsTab(
 
     /**
      * Answers [question] for one case, reusing a cached answer. A running batch stops first unless it is already
-     * answering this case; its answers stay cached, so Ask LLM resumes the rest.
+     * answering this case; its answers stay cached, so Get answers resumes the rest.
      */
     private fun askCase(
         question: String,
@@ -602,7 +602,7 @@ internal class ErrorChatsTab(
             failures.clear()
         }
         failures.remove(caseId)
-        runNotice = if (stoppedBatch) "Stopped the batch to ask about one occurrence; Ask LLM resumes the rest." else null
+        runNotice = if (stoppedBatch) "Stopped the batch to ask about one occurrence; Get answers resumes the rest." else null
         if (caseId in cache.answers(normalized)) {
             rebuildCards()
             updateStatus()
@@ -730,7 +730,7 @@ internal class ErrorChatsTab(
                         pendingIds.clear()
                         runningIds.clear()
                         runningToolNote.clear()
-                        runNotice = "Stopped. Ask again to answer the remaining occurrences."
+                        runNotice = "Stopped. Get answers again to answer the remaining occurrences."
                     }
                     throw e
                 } finally {
@@ -929,7 +929,7 @@ internal class ErrorChatsTab(
         val question = activeQuestion
         val report = filteredReport
         if (report == null) {
-            listHost.add(emptyState("Chats appear once the scan finishes."), BorderLayout.CENTER)
+            listHost.add(emptyState("Answers appear once the scan finishes."), BorderLayout.CENTER)
             refreshListHost()
             return
         }
@@ -940,7 +940,7 @@ internal class ErrorChatsTab(
         }
         if (question == null) {
             listHost.add(
-                emptyState("Ask a question above to query the LLM for each of the ${currentCases.size} occurrences individually."),
+                emptyState("Type a question above and click Get answers to ask the LLM about each of the ${currentCases.size} occurrences individually."),
                 BorderLayout.CENTER,
             )
             refreshListHost()
@@ -1043,7 +1043,7 @@ internal class ErrorChatsTab(
 
     private fun updateStatus() {
         val running = isRunning()
-        askButton.text = if (running) "Stop" else "Ask LLM"
+        askButton.text = if (running) "Stop" else "Get answers"
         progressBar.isVisible = running && runTotal > 0
         if (running && runTotal > 0) {
             progressBar.maximum = runTotal
@@ -1196,7 +1196,7 @@ internal class ErrorChatsTab(
             }
 
         private val viewButton =
-            compactIconButton(AllIcons.Actions.Preview, "Show in Occurrences tab") {
+            compactIconButton(AllIcons.Actions.Preview, "Show in Browse tab") {
                 revealSite(case.file.path, case.range)
             }.apply { name = "error-chats-card-view" }
 
@@ -1616,14 +1616,14 @@ internal class ErrorChatsTab(
                         JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
                             isOpaque = false
                             add(
-                                JBLabel("Not answered yet. Ask about this occurrence only, or click Ask LLM for all.").apply {
+                                JBLabel("Not answered yet. Answer this occurrence only, or click Get answers for all.").apply {
                                     foreground = UIUtil.getContextHelpForeground()
                                     font = JBUI.Fonts.smallFont()
                                 },
                                 BorderLayout.CENTER,
                             )
                             add(
-                                JButton("Ask").apply {
+                                JButton("Answer this one").apply {
                                     name = "error-chats-card-ask"
                                     toolTipText = "Ask the current question about this occurrence only"
                                     isEnabled = !isRunning()

@@ -128,7 +128,6 @@ import java.awt.Color
 import java.awt.Cursor
 import java.awt.Dimension
 import java.awt.FlowLayout
-import java.awt.Point
 import java.awt.datatransfer.StringSelection
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
@@ -175,10 +174,11 @@ internal enum class ErrorViewMode(
 }
 
 /**
- * Two-column Constructs view:
- * - Left: compacted directory/file/range tree with kind and diff filters.
- * - Right: syntax-highlighted source/snippet/diff viewer scrolled and highlighted at the active range,
- *   with Prev/Next stepping across occurrences.
+ * Constructs view: a filter bar (kinds, paths, changed lines, search, and an optional yes/no rank question) whose
+ * result every tab and Export share, over three tabs:
+ * - Browse: the occurrence list beside a source/snippet/diff viewer with Prev/Next and a docked chat.
+ * - Answers: one LLM answer per occurrence ([ErrorChatsTab]).
+ * - Topics: occurrences grouped into topics ([ErrorTopicsTab]).
  */
 internal class ErrorHandlingPage(
     private val project: Project?,
@@ -199,7 +199,7 @@ internal class ErrorHandlingPage(
         val file: FileErrorHandling,
         val range: ErrorHandlingRange,
         val globalIndex: Int,
-        /** Probability that the asked question holds, shown while the Ask tab filters. */
+        /** Probability that the asked question holds, shown while a rank question filters. */
         val score: Double? = null,
         /** True in the flat ranked list, where no file node names the file. */
         val showPath: Boolean = false,
@@ -257,7 +257,7 @@ internal class ErrorHandlingPage(
                 "<code>test/</code> or <code>legacy-module/</code> ignores a folder or module at any depth;<br>" +
                 "<code>*Test.kt</code> or <code>*.spec.ts</code> ignores matching file names;<br>" +
                 "<code>src/test/**</code> or <code>**/__tests__/**</code> matches paths.<br>" +
-                "Ignored paths are hidden from the list and skipped when ranking with Ask.</html>"
+                "Hidden paths are left out of every tab, ranking, and export.</html>"
             document.addDocumentListener(
                 object : DocumentAdapter() {
                     override fun textChanged(e: DocumentEvent) {
@@ -319,7 +319,7 @@ internal class ErrorHandlingPage(
             textEditor.toolTipText = "<html>Every word must match the fields chosen on the right, as a substring, " +
                 "as letters of one word in order (<code>ioex</code> for <code>IOException</code>), or with one typo.<br>" +
                 "A word starting with <code>-</code> hides occurrences containing it.<br>" +
-                "Hidden occurrences are skipped by Ask, Chats, Topics, and Export.</html>"
+                "Hidden occurrences are left out of every tab, ranking, and export.</html>"
             addDocumentListener(
                 object : DocumentAdapter() {
                     override fun textChanged(e: DocumentEvent) {
@@ -361,9 +361,10 @@ internal class ErrorHandlingPage(
         }
 
     internal val ignoreToggleButton =
-        JToggleButton("Ignore", AllIcons.General.Filter).apply {
+        JToggleButton(pathsButtonText(0), AllIcons.General.Filter).apply {
             name = "error-handling-ignore-toggle"
-            toolTipText = "Filter out tests, files, folders, or modules using gitignore-style patterns (also skipped by Ask)"
+            toolTipText = "Hide tests, files, folders, or modules with gitignore-style patterns. " +
+                "Hidden paths are left out of every tab, ranking, and export."
             addActionListener {
                 ignorePanel.isVisible = isSelected
                 card.revalidate()
@@ -375,7 +376,7 @@ internal class ErrorHandlingPage(
     internal val exportButton =
         JButton("Export", AllIcons.ToolbarDecorator.Export).apply {
             name = "error-handling-export"
-            toolTipText = "Copy or save the current filtered list of files and line ranges"
+            toolTipText = "Copy or save the occurrences the current tab shows, with their files and line ranges"
             isEnabled = false
             addActionListener { exportMenu().show(this, 0, height) }
         }
@@ -464,50 +465,53 @@ internal class ErrorHandlingPage(
         }
 
     internal val openEditorButton =
-        JButton("Open in Editor", AllIcons.Actions.EditSource).apply {
+        JButton(AllIcons.Actions.EditSource).apply {
             name = "error-handling-open-editor"
-            toolTipText = "Open this file at the selected line in the IDE editor"
+            toolTipText = "Open in Editor at the selected line"
+            accessibleContext.accessibleName = toolTipText
             isEnabled = false
             addActionListener {
                 currentItem()?.let { item -> onOpenInEditor(item.file.path, item.range.startLine) }
             }
         }
 
-    internal val chatOccurrenceButton =
+    /** Opens the interactive chat about the selected occurrence or its whole file, docked beside the source. */
+    internal val chatButton =
         JButton("Chat", AllIcons.Toolwindows.ToolWindowMessages).apply {
-            name = "error-handling-chat-occurrence"
-            toolTipText = "Chat with the LLM about the selected construct occurrence"
+            name = "error-handling-chat"
+            toolTipText = "Chat with the LLM about the selected occurrence or its whole file"
             isVisible = project != null
             isEnabled = false
-            addActionListener {
-                currentItem()?.let { item -> toggleChat(ErrorChatScope.Occurrence(item.file, item.range)) }
-            }
+            addActionListener { chatMenu()?.show(this, 0, height) }
         }
 
-    internal val chatFileButton =
-        JButton("Chat file", AllIcons.Toolwindows.ToolWindowMessages).apply {
-            name = "error-handling-chat-file"
-            toolTipText = "Chat with the LLM about the selected constructs in this file"
-            isVisible = project != null
-            isEnabled = false
-            addActionListener {
-                currentItem()?.let { item -> toggleChat(ErrorChatScope.File(item.file)) }
+    /** The Chat button's menu for the selected occurrence, or null without a selection. */
+    internal fun chatMenu(): JPopupMenu? {
+        val item = currentItem() ?: return null
+        return JPopupMenu().apply {
+            add(
+                JMenuItem("Chat about this occurrence", AllIcons.Toolwindows.ToolWindowMessages).apply {
+                    name = "error-handling-chat-occurrence"
+                    addActionListener { openChat(ErrorChatScope.Occurrence(item.file, item.range)) }
+                },
+            )
+            add(
+                JMenuItem("Chat about this file", AllIcons.Toolwindows.ToolWindowMessages).apply {
+                    name = "error-handling-chat-file"
+                    addActionListener { openChat(ErrorChatScope.File(item.file)) }
+                },
+            )
+            if (shownChatKey != null) {
+                addSeparator()
+                add(
+                    JMenuItem("Close chat", AllIcons.Actions.Close).apply {
+                        name = "error-handling-chat-close"
+                        addActionListener { hideChat() }
+                    },
+                )
             }
         }
-
-    internal val askOccurrenceButton =
-        JButton("Ask", AllIcons.General.ArrowDown).apply {
-            name = "error-handling-ask-occurrence"
-            toolTipText = "Score the selected occurrence with a yes/no question, or ask the LLM about it in Chats"
-            horizontalTextPosition = SwingConstants.LEFT
-            isEnabled = false
-            addActionListener {
-                val item = currentItem() ?: return@addActionListener
-                val menu = JPopupMenu()
-                addAskOccurrenceItems(menu, item, RelativePoint(this, Point(0, height)))
-                menu.show(this, 0, height)
-            }
-        }
+    }
 
     private val viewerHost =
         JPanel(BorderLayout()).apply {
@@ -557,7 +561,7 @@ internal class ErrorHandlingPage(
             foreground = UIUtil.getContextHelpForeground()
         }
 
-    // Ask tab: rank occurrences against a question with the Decisions API; answers are cached per question.
+    // Rank filter: score occurrences against a yes/no question with the Decisions API; answers are cached per question.
     private val rankingScope = lazy { uiCoroutineScope(project) }
     private val rankingCache = ErrorRankingCache()
     private var rankingJob: Job? = null
@@ -579,25 +583,34 @@ internal class ErrorHandlingPage(
     internal val questionField =
         JBTextField().apply {
             name = "error-handling-question"
-            emptyText.text = "Ask about each case, e.g. Is the caught exception ignored?"
-            toolTipText = "A yes/no question asked about every occurrence in the current filter"
-            addActionListener { askOrStop() }
+            emptyText.text = "Yes/no question, e.g. Is the caught exception ignored?"
+            toolTipText = "Scored once per occurrence; only occurrences likely to be a yes stay in every tab"
+            addActionListener { rankOrStop() }
         }
 
-    internal val askButton =
-        JButton("Ask").apply {
-            name = "error-handling-ask"
-            toolTipText = "Rank the occurrences in the current filter against the question"
-            addActionListener { askOrStop() }
+    internal val rankButton =
+        JButton("Rank").apply {
+            name = "error-handling-rank"
+            toolTipText = "Score every occurrence in the current filters against the question"
+            addActionListener { rankOrStop() }
+        }
+
+    internal val clearRankButton =
+        JButton("Clear", AllIcons.Actions.Close).apply {
+            name = "error-handling-rank-clear"
+            toolTipText = "Stop filtering by the question; scores stay cached if you rank with it again"
+            isEnabled = false
+            addActionListener { clearRank() }
         }
 
     internal val thresholdSlider =
         JSlider(0, 100, DEFAULT_THRESHOLD).apply {
             name = "error-handling-threshold"
-            toolTipText = "Show cases whose probability of a yes is at least this value"
+            toolTipText = "Keep occurrences whose probability of a yes is at least this value"
             addChangeListener {
                 thresholdLabel.text = "≥ $value%"
-                if (isAskActive()) rebuildTreeAndSelection()
+                updateRankToggleText()
+                if (isRankActive()) rebuildTreeAndSelection()
             }
         }
 
@@ -609,13 +622,6 @@ internal class ErrorHandlingPage(
             preferredSize = Dimension(JBUI.scale(44), preferredSize.height)
         }
 
-    internal val sortByScoreCheckBox =
-        JBCheckBox("Rank by score", true).apply {
-            name = "error-handling-sort-by-score"
-            toolTipText = "List matching cases by probability instead of by folder"
-            addActionListener { if (isAskActive()) rebuildTreeAndSelection() }
-        }
-
     internal val rankingStatusLabel =
         JBLabel().apply {
             name = "error-handling-ranking-status"
@@ -624,17 +630,47 @@ internal class ErrorHandlingPage(
             setCopyable(true)
         }
 
-    private val treeScroll = JBScrollPane(tree)
-    private val allTab = JPanel(BorderLayout())
-    private val askTab = JPanel(BorderLayout()).apply { add(buildAskControls(), BorderLayout.NORTH) }
+    /** Inline rank editor under the filter bar: question, threshold, and progress. */
+    internal val rankPanel: JPanel by lazy { buildRankPanel() }
 
-    internal val leftTabs =
-        JBTabbedPane().apply {
-            name = "error-handling-left-tabs"
-            addTab("All", allTab)
-            addTab("Ask", askTab)
-            addChangeListener { onLeftTabChanged() }
+    internal val rankToggleButton =
+        JToggleButton(rankButtonText(null, DEFAULT_THRESHOLD), AllIcons.Actions.Find).apply {
+            name = "error-handling-rank-toggle"
+            toolTipText = "Filter by a yes/no question: the LLM scores each occurrence and every tab keeps the likely yeses"
+            addActionListener {
+                rankPanel.isVisible = isSelected
+                card.revalidate()
+                card.repaint()
+                if (isSelected) questionField.requestFocusInWindow()
+            }
         }
+
+    /** List order while a rank filter is active. */
+    internal enum class ListOrder(
+        val label: String,
+    ) {
+        SCORE("By score"),
+        FOLDERS("By folder"),
+        ;
+
+        override fun toString(): String = label
+    }
+
+    internal val listOrderCombo =
+        ComboBox(ListOrder.entries.toTypedArray()).apply {
+            name = "error-handling-list-order"
+            toolTipText = "Order ranked occurrences by score or group them by folder"
+            isVisible = false
+            addActionListener { if (isRankActive()) rebuildTreeAndSelection() }
+        }
+
+    private val listCountLabel =
+        JBLabel().apply {
+            name = "error-handling-list-count"
+            foreground = UIUtil.getContextHelpForeground()
+        }
+
+    private val treeScroll = JBScrollPane(tree)
 
     // Topics tab: the model classifies each site in the current filter into a hierarchical topic.
     internal val topicsTab =
@@ -658,7 +694,7 @@ internal class ErrorHandlingPage(
                 },
         )
 
-    // Chats tab: asks the LLM separately about each filtered site and lets readers continue per-item chats.
+    // Answers tab: asks the LLM separately about each filtered site and lets readers continue per-item chats.
     internal val chatsTab = ErrorChatsTab(project, onOpenInEditor, ::revealSite, completion, chatTools)
 
     internal val mainTabs = JBTabbedPane().apply { name = "error-handling-main-tabs" }
@@ -668,11 +704,13 @@ internal class ErrorHandlingPage(
             name = "error-handling"
             preferredSize = Dimension(JBUI.scale(720), JBUI.scale(480))
             add(buildHeader(), BorderLayout.NORTH)
-            allTab.add(treeScroll, BorderLayout.CENTER)
             val leftColumn =
-                leftTabs.apply {
+                JPanel(BorderLayout()).apply {
+                    name = "error-handling-list"
                     border = JBUI.Borders.customLineRight(JBColor.border())
                     minimumSize = Dimension(JBUI.scale(180), 0)
+                    add(buildListHeader(), BorderLayout.NORTH)
+                    add(treeScroll, BorderLayout.CENTER)
                 }
             val rightColumn =
                 JPanel(BorderLayout()).apply {
@@ -686,9 +724,12 @@ internal class ErrorHandlingPage(
                     firstComponent = leftColumn
                     secondComponent = rightColumn
                 }
-            mainTabs.addTab("Occurrences", splitter)
+            mainTabs.addTab("Browse", splitter)
+            mainTabs.setToolTipTextAt(0, "List the occurrences and read each one in its source")
+            mainTabs.addTab("Answers", chatsTab.component)
+            mainTabs.setToolTipTextAt(1, "Ask one question about every occurrence and read the LLM's answer for each")
             mainTabs.addTab("Topics", topicsTab.component)
-            mainTabs.addTab("Chats", chatsTab.component)
+            mainTabs.setToolTipTextAt(2, "Group the occurrences into topics with the LLM")
             chatsTab.onVisibleCasesChanged = { if (isChatsActive()) updateExportEnabled() }
             mainTabs.addChangeListener {
                 syncTopics()
@@ -702,34 +743,37 @@ internal class ErrorHandlingPage(
 
     internal fun isChatsActive(): Boolean = mainTabs.selectedComponent === chatsTab.component
 
-    /** Passes the scan and the current filters to the Topics tab while it is shown. */
+    /** Passes the scan and the current filters, including the rank filter, to the Topics tab while it is shown. */
     private fun syncTopics() {
         if (!isTopicsActive()) return
         val ready = content?.result as? ErrorHandlingResult.Ready
-        topicsTab.update(ready?.report?.filtered(ignore = activeIgnore), baseFilteredReport(), content?.files.orEmpty())
+        topicsTab.update(ready?.report?.filtered(ignore = activeIgnore), filteredReport, content?.files.orEmpty())
     }
 
-    /** Passes the current filtered scan and sources to the Chats tab while it is shown. */
+    /** Passes the current filtered scan, including the rank filter, and sources to the Answers tab while it is shown. */
     private fun syncChats() {
         if (!isChatsActive()) return
         val cardContent = content
         val ready = cardContent?.result as? ErrorHandlingResult.Ready
-        chatsTab.update(baseFilteredReport(), cardContent?.files.orEmpty(), cardContent?.isDiff == true, ready?.report)
+        chatsTab.update(filteredReport, cardContent?.files.orEmpty(), cardContent?.isDiff == true, ready?.report)
     }
 
-    /** Shows the occurrence at [path] and [range] in the Occurrences tab, when the current filters list it. */
+    /** Shows the occurrence at [path] and [range] in the Browse tab, when the current filters list it. */
     private fun revealSite(
         path: String,
         range: ErrorHandlingRange,
     ) {
         mainTabs.selectedIndex = 0
-        if (isAskActive()) leftTabs.selectedComponent = allTab
         val index = flatItems.indexOfFirst { it.file.path == path && it.range == range }
         if (index >= 0) selectFlatIndex(index, syncTree = true)
     }
 
+    /**
+     * Header: the result count with Export, then one filter bar whose filters apply to every tab and to Export,
+     * then the expandable path and rank editors.
+     */
     private fun buildHeader(): JComponent =
-        JPanel(BorderLayout(0, JBUI.scale(4))).apply {
+        JPanel(BorderLayout(0, JBUI.scale(6))).apply {
             border =
                 JBUI.Borders.compound(
                     JBUI.Borders.customLineBottom(JBColor.border()),
@@ -742,20 +786,34 @@ internal class ErrorHandlingPage(
                     val controls =
                         JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(6), 0)).apply {
                             isOpaque = false
-                            add(changedOnlyCheckBox)
-                            add(kindChooser.button)
-                            add(ignoreToggleButton)
                             add(exportButton)
                             add(closeButton)
                         }
                     add(controls, BorderLayout.EAST)
                 }
             add(topBar, BorderLayout.NORTH)
+            val filterBar =
+                JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
+                    name = "error-handling-filter-bar"
+                    isOpaque = false
+                    add(
+                        JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
+                            isOpaque = false
+                            add(kindChooser.button)
+                            add(ignoreToggleButton)
+                            add(changedOnlyCheckBox)
+                        },
+                        BorderLayout.WEST,
+                    )
+                    add(searchRow, BorderLayout.CENTER)
+                    add(rankToggleButton, BorderLayout.EAST)
+                }
             add(
                 JPanel(BorderLayout(0, JBUI.scale(4))).apply {
                     isOpaque = false
-                    add(searchRow, BorderLayout.NORTH)
+                    add(filterBar, BorderLayout.NORTH)
                     add(ignorePanel, BorderLayout.CENTER)
+                    add(rankPanel, BorderLayout.SOUTH)
                 },
                 BorderLayout.CENTER,
             )
@@ -779,7 +837,7 @@ internal class ErrorHandlingPage(
             }
             activeIgnore = runCatching { ErrorHandlingIgnore.parse(saved) }.getOrDefault(ErrorHandlingIgnore.NONE)
             clearIgnoreButton.isEnabled = true
-            ignoreToggleButton.text = if (activeIgnore.isEmpty) "Ignore" else "Ignore (${activeIgnore.size})"
+            ignoreToggleButton.text = pathsButtonText(activeIgnore.size)
         }
     }
 
@@ -797,79 +855,119 @@ internal class ErrorHandlingPage(
                     add(prevButton)
                     add(nextButton)
                     add(viewModeCombo)
-                    add(askOccurrenceButton)
-                    add(chatOccurrenceButton)
-                    add(chatFileButton)
+                    add(chatButton)
                     add(openEditorButton)
                 }
             add(nav, BorderLayout.EAST)
         }
 
-    private fun buildAskControls(): JComponent =
-        JPanel(BorderLayout(0, JBUI.scale(4))).apply {
+    /** Count and order above the occurrence list. */
+    private fun buildListHeader(): JComponent =
+        JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
             border =
                 JBUI.Borders.compound(
                     JBUI.Borders.customLineBottom(JBColor.border()),
-                    JBUI.Borders.empty(6, 8),
+                    JBUI.Borders.empty(4, 8),
+                )
+            add(listCountLabel, BorderLayout.CENTER)
+            add(listOrderCombo, BorderLayout.EAST)
+        }
+
+    private fun buildRankPanel(): JPanel =
+        JPanel(BorderLayout(0, JBUI.scale(4))).apply {
+            name = "error-handling-rank-panel"
+            isOpaque = false
+            isVisible = false
+            border =
+                JBUI.Borders.compound(
+                    JBUI.Borders.customLineTop(JBColor.border()),
+                    JBUI.Borders.empty(6, 0, 2, 0),
                 )
             add(
-                JPanel(BorderLayout(JBUI.scale(4), 0)).apply {
+                JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
                     isOpaque = false
-                    add(questionField, BorderLayout.CENTER)
-                    add(askButton, BorderLayout.EAST)
+                    add(
+                        JBLabel("Rank by a yes/no question (scored by the LLM; every tab and Export keep only likely yeses)").apply {
+                            foreground = UIUtil.getContextHelpForeground()
+                            font = JBFont.small()
+                        },
+                        BorderLayout.WEST,
+                    )
                 },
                 BorderLayout.NORTH,
             )
             add(
-                JPanel(BorderLayout(JBUI.scale(4), 0)).apply {
+                JPanel(BorderLayout(0, JBUI.scale(4))).apply {
                     isOpaque = false
-                    add(JBLabel("Threshold"), BorderLayout.WEST)
-                    add(thresholdPanel, BorderLayout.CENTER)
-                    add(thresholdLabel, BorderLayout.EAST)
+                    add(
+                        JPanel(BorderLayout(JBUI.scale(4), 0)).apply {
+                            isOpaque = false
+                            add(questionField, BorderLayout.CENTER)
+                            add(
+                                JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(4), 0)).apply {
+                                    isOpaque = false
+                                    add(rankButton)
+                                    add(clearRankButton)
+                                },
+                                BorderLayout.EAST,
+                            )
+                        },
+                        BorderLayout.NORTH,
+                    )
+                    add(
+                        JPanel(BorderLayout(JBUI.scale(4), 0)).apply {
+                            isOpaque = false
+                            add(JBLabel("Threshold"), BorderLayout.WEST)
+                            add(thresholdPanel, BorderLayout.CENTER)
+                            add(thresholdLabel, BorderLayout.EAST)
+                        },
+                        BorderLayout.CENTER,
+                    )
                 },
                 BorderLayout.CENTER,
             )
-            add(
-                JPanel(BorderLayout(0, JBUI.scale(2))).apply {
-                    isOpaque = false
-                    add(sortByScoreCheckBox, BorderLayout.NORTH)
-                    add(rankingStatusLabel, BorderLayout.CENTER)
-                },
-                BorderLayout.SOUTH,
-            )
-            updateRankingStatus()
+            add(rankingStatusLabel, BorderLayout.SOUTH)
         }
 
-    internal fun isAskActive(): Boolean = leftTabs.selectedComponent === askTab
+    /** True while a question filters the occurrences in every tab. */
+    internal fun isRankActive(): Boolean = askedQuestion != null
 
-    /** Moves the one tree into the selected tab, then re-filters it for that tab. */
-    private fun onLeftTabChanged() {
-        val host = if (isAskActive()) askTab else allTab
-        if (treeScroll.parent !== host) {
-            treeScroll.parent?.remove(treeScroll)
-            host.add(treeScroll, BorderLayout.CENTER)
-            host.revalidate()
-            host.repaint()
-        }
-        if (isAskActive()) questionField.requestFocusInWindow()
+    /** Stops filtering by the question; cached scores are kept for when it is ranked again. */
+    internal fun clearRank() {
+        rankingJob?.cancel()
+        rankingRun++
+        rankingJob = null
+        rankingProgress = null
+        askedQuestion = null
+        rankingFailures.clear()
+        scoringFailures.clear()
+        rankingNotice = null
         rebuildTreeAndSelection()
+    }
+
+    private fun updateRankToggleText() {
+        rankToggleButton.text = rankButtonText(askedQuestion, thresholdSlider.value)
+        rankToggleButton.toolTipText =
+            askedQuestion?.let { "Ranked by “$it”, keeping occurrences ≥ ${thresholdSlider.value}%. Click to edit." }
+                ?: "Filter by a yes/no question: the LLM scores each occurrence and every tab keeps the likely yeses"
+        clearRankButton.isEnabled = askedQuestion != null
     }
 
     internal fun threshold(): Double = thresholdSlider.value / 100.0
 
-    private fun askOrStop() {
+    private fun rankOrStop() {
         if (rankingJob?.isActive == true) {
             rankingJob?.cancel()
             return
         }
-        ask(questionField.text)
+        rank(questionField.text)
     }
 
     /**
-     * Asks [question] about every occurrence in the current kind and diff filter. Cached answers are reused, so only
-     * new cases are sent; the tree updates as each request returns.
+     * Ranks every occurrence in the current filters against [question], which then filters every tab. Cached scores are
+     * reused, so only new cases are sent; the list updates as each request returns.
      */
-    internal fun ask(question: String) {
+    internal fun rank(question: String) {
         val normalized = normalizeRankQuestion(question)
         if (normalized.isEmpty()) {
             rankingNotice = "Type a question first."
@@ -881,11 +979,10 @@ internal class ErrorHandlingPage(
         rankingFailures.clear()
         scoringFailures.clear()
         rankingNotice = null
-        if (!isAskActive()) leftTabs.selectedComponent = askTab
         val cardContent = content
         val report = baseFilteredReport()
         if (cardContent == null || report == null) {
-            rankingNotice = "Wait for the scan to finish, then ask."
+            rankingNotice = "Wait for the scan to finish, then rank."
             rebuildTreeAndSelection()
             return
         }
@@ -946,7 +1043,7 @@ internal class ErrorHandlingPage(
                         }
                     }
                 } catch (e: CancellationException) {
-                    if (current()) rankingNotice = "Stopped. Ask again to rank the remaining cases."
+                    if (current()) rankingNotice = "Stopped. Rank again to score the remaining cases."
                     throw e
                 } finally {
                     if (current()) {
@@ -959,20 +1056,21 @@ internal class ErrorHandlingPage(
         updateRankingStatus()
     }
 
-    /** Recomputes the status line and the Ask/Stop button from the ranking state. */
+    /** Recomputes the status line, the Rank/Stop button, and the rank toggle from the ranking state. */
     private fun updateRankingStatus() {
         val running = rankingJob?.isActive == true
-        askButton.text = if (running) "Stop" else "Ask"
+        rankButton.text = if (running) "Stop" else "Rank"
+        updateRankToggleText()
         rankingStatusLabel.text =
             errorRankingStatus(rankingProgress, askedQuestion, askStats, thresholdSlider.value, rankingFailures.values, rankingNotice)
     }
 
-    /** The Ask question in the field, or the last one asked when the field is empty. */
-    private fun currentAskQuestion(): String = normalizeRankQuestion(questionField.text).ifEmpty { askedQuestion.orEmpty() }
+    /** The rank question in the field, or the last one ranked when the field is empty. */
+    private fun currentRankQuestion(): String = normalizeRankQuestion(questionField.text).ifEmpty { askedQuestion.orEmpty() }
 
     /**
-     * Scores only [range] in [file] against [question] and shows the score on its row in either tab. Asking a new
-     * question this way makes it the Ask tab's question; scores cached for other occurrences are kept.
+     * Scores only [range] in [file] against [question] and shows the score on its row. A new question this way becomes
+     * the rank filter, so the list shows the occurrences scored so far; scores cached for other occurrences are kept.
      */
     internal fun rankOccurrence(
         question: String,
@@ -1019,7 +1117,7 @@ internal class ErrorHandlingPage(
         }
     }
 
-    /** Asks [question] about only [item] in the Chats tab, which it opens on the answer's card. */
+    /** Asks [question] about only [item] in the Answers tab, which it opens on the answer's card. */
     internal fun askChatsAboutOccurrence(
         question: String,
         item: RangeItem,
@@ -1028,21 +1126,21 @@ internal class ErrorHandlingPage(
         chatsTab.askOccurrence(question, item.file.path, item.range)
     }
 
-    /** Adds the per-occurrence Ask (yes/no score) and Chats (LLM answer) actions, each prompting for a question. */
+    /** Adds the per-occurrence rank score (yes/no) and Answers (LLM answer) actions, each prompting for a question. */
     private fun addAskOccurrenceItems(
         menu: JPopupMenu,
         item: RangeItem,
         at: RelativePoint?,
     ) {
         menu.add(
-            JMenuItem("Ask: score this occurrence…", AllIcons.Actions.Find).apply {
+            JMenuItem("Score with a yes/no question…", AllIcons.Actions.Find).apply {
                 name = "error-handling-score-occurrence"
-                toolTipText = "Estimate how likely a yes/no question holds for this occurrence only"
+                toolTipText = "Try a rank question on this occurrence only before ranking them all"
                 addActionListener {
                     promptQuestion(
                         "Score This Occurrence",
                         "Yes/no question, e.g. Is the caught exception ignored?",
-                        currentAskQuestion(),
+                        currentRankQuestion(),
                         at,
                     ) {
                         rankOccurrence(it, item.file, item.range)
@@ -1051,9 +1149,9 @@ internal class ErrorHandlingPage(
             },
         )
         menu.add(
-            JMenuItem("Chats: ask the LLM about this occurrence…", AllIcons.Toolwindows.ToolWindowMessages).apply {
+            JMenuItem("Get an answer in Answers…", AllIcons.Toolwindows.ToolWindowMessages).apply {
                 name = "error-handling-ask-chats-occurrence"
-                toolTipText = "Send one LLM request about this occurrence and show the answer in the Chats tab"
+                toolTipText = "Send one LLM request about this occurrence and show the answer in the Answers tab"
                 addActionListener {
                     promptQuestion(
                         "Ask the LLM About This Occurrence",
@@ -1226,7 +1324,7 @@ internal class ErrorHandlingPage(
         }
         if (parsed == activeIgnore) return
         activeIgnore = parsed
-        ignoreToggleButton.text = if (parsed.isEmpty) "Ignore" else "Ignore (${parsed.size})"
+        ignoreToggleButton.text = pathsButtonText(parsed.size)
         val ready = content?.result as? ErrorHandlingResult.Ready ?: return
         updateKindFilter(unkindedReport(ready.report))
         rebuildTreeAndSelection()
@@ -1395,43 +1493,31 @@ internal class ErrorHandlingPage(
     }
 
     private fun rebuildTreeAndSelection() {
-        syncTopics()
-        syncChats()
-        val cardContent = content ?: return updateRankingStatus()
-        val ready = cardContent.result as? ErrorHandlingResult.Ready ?: return updateRankingStatus()
+        val cardContent = content ?: return afterRebuild()
+        val ready = cardContent.result as? ErrorHandlingResult.Ready ?: return afterRebuild()
         val changedOnly = cardContent.isDiff && changedOnlyCheckBox.isSelected
-        val base = baseFilteredReport() ?: return
-        val question = askedQuestion?.takeIf { isAskActive() }
-        val asking = isAskActive()
-        // The All tab also shows cached scores, so occurrences scored one at a time stay visible with their score.
-        val scores = askedQuestion?.let { askScores(base, it) }.orEmpty()
+        val base = baseFilteredReport() ?: return afterRebuild()
+        val question = askedQuestion
+        val scores = question?.let { askScores(base, it) }.orEmpty()
         thresholdPanel.setScores(scores.values)
         val threshold = threshold()
-        val filtered =
-            when {
-                !asking -> base
-                question == null -> ErrorHandlingReport(emptyList(), base.totalFilesScanned, base.unsupportedFiles)
-                else -> filterReportByScore(base, scores, threshold)
-            }
+        // Occurrences being scored one at a time, or whose score failed, stay listed so their state shows.
+        val pending = scoringItems + scoringFailures.keys
+        val filtered = if (question == null) base else filterReportByScore(base, scores, threshold, keep = pending::contains)
         askStats = question?.let { ErrorAskStats(scores.size, filtered.totalRanges, base.totalRanges - scores.size) }
         filteredReport = filtered
 
-        val ignoredFiles = if (activeIgnore.isEmpty) 0 else ready.report.filesWithErrors.count { activeIgnore.isIgnored(it.path) }
-        summaryLabel.text =
-            errorSummaryText(
-                filtered.totalRanges,
-                filtered.filesWithErrors.size,
-                question != null,
-                ignoredFiles,
-                !activeSearch.isEmpty,
-                ready.report.unsupportedFiles,
-            )
+        val kindTotal = ready.report.filtered(kinds = kindChooser.selection).totalRanges
+        summaryLabel.text = errorSummaryText(filtered.totalRanges, filtered.filesWithErrors.size, kindTotal)
+        summaryLabel.toolTipText = errorSummaryTooltip(ready.report.unsupportedFiles)
+        listCountLabel.text = errorListCountText(filtered.totalRanges, question != null)
+        listOrderCombo.isVisible = question != null
 
         val prevSelected = currentItem()
         val items = mutableListOf<RangeItem>()
         rootNode.removeAllChildren()
 
-        if (question != null && sortByScoreCheckBox.isSelected) {
+        if (question != null && listOrderCombo.selectedItem == ListOrder.SCORE) {
             val ranked =
                 filtered.files
                     .flatMap { file -> file.ranges.map { file to it } }
@@ -1472,8 +1558,7 @@ internal class ErrorHandlingPage(
             populate(rootNode, buildErrorHandlingTree(filtered.files))
         }
         flatItems = items
-        updateExportEnabled()
-        updateRankingStatus()
+        afterRebuild()
 
         syncingSelection = true
         try {
@@ -1485,7 +1570,6 @@ internal class ErrorHandlingPage(
                     searchActive = !activeSearch.isEmpty,
                     searchLeavesNothing = { unkindedReport(ready.report).totalRanges == 0 },
                     noKindsSelected = kindChooser.selection.isEmpty(),
-                    asking = asking,
                     hasQuestion = question != null,
                     ranking = rankingProgress != null,
                     thresholdPercent = thresholdSlider.value,
@@ -1515,9 +1599,19 @@ internal class ErrorHandlingPage(
         selectFlatIndex(restoredIndex, syncTree = true)
     }
 
+    /** Refreshes what depends on the filtered occurrences: the other tabs, Export, and the rank status. */
+    private fun afterRebuild() {
+        syncTopics()
+        syncChats()
+        updateExportEnabled()
+        updateRankingStatus()
+    }
+
     private fun clearTree(emptyMessage: String) {
         flatItems = emptyList()
         filteredReport = null
+        listCountLabel.text = ""
+        listOrderCombo.isVisible = false
         updateExportEnabled()
         syncingSelection = true
         try {
@@ -1551,12 +1645,11 @@ internal class ErrorHandlingPage(
         val item = flatItems[index]
         prevButton.isEnabled = flatItems.size > 1
         nextButton.isEnabled = flatItems.size > 1
-        chatOccurrenceButton.isEnabled = project != null
-        chatFileButton.isEnabled = project != null
-        askOccurrenceButton.isEnabled = true
+        chatButton.isEnabled = project != null
         openEditorButton.isEnabled = true
-        selectionLabel.text = "${item.file.path} · Range ${index + 1} / ${flatItems.size} · " +
-            "${formatLineSpan(item.range)} · ${item.range.label}"
+        selectionLabel.text = "${item.file.path} · ${index + 1} of ${flatItems.size} · " +
+            "${formatLineSpan(item.range)} · ${item.range.label}" +
+            (item.score?.let { " · ${(it * 100).toInt()}% yes" } ?: "")
 
         if (syncTree) {
             findTreePath(rootNode, item)?.let { path ->
@@ -1608,9 +1701,7 @@ internal class ErrorHandlingPage(
         selectedIndex = -1
         prevButton.isEnabled = false
         nextButton.isEnabled = false
-        chatOccurrenceButton.isEnabled = false
-        chatFileButton.isEnabled = false
-        askOccurrenceButton.isEnabled = false
+        chatButton.isEnabled = false
         openEditorButton.isEnabled = false
         selectionLabel.text = "No selection"
         releaseViewer()
@@ -1770,6 +1861,8 @@ internal class ErrorHandlingPage(
         val fileRanges = active.file.ranges.filter { it.side == active.range.side }
         for (range in fileRanges) {
             val isSelected = range == active.range
+            // A passive range enclosing the selected one would tint the whole area around it and hide where it is.
+            if (!isSelected && range.startLine <= active.range.startLine && range.endLine >= active.range.endLine) continue
             val startZero = (range.startLine - firstVisibleLine).coerceIn(0, document.lineCount - 1)
             val endZero = (range.endLine - firstVisibleLine).coerceIn(startZero, document.lineCount - 1)
             if (snippetData != null && (range.endLine < snippetData.firstLine || range.startLine > snippetData.lastLine)) {
@@ -1792,6 +1885,14 @@ internal class ErrorHandlingPage(
         val targetLine = (active.range.startLine - firstVisibleLine).coerceIn(0, document.lineCount - 1)
         editor.caretModel.moveToOffset(document.getLineStartOffset(targetLine))
         editor.scrollingModel.scrollToCaret(ScrollType.CENTER)
+        // A viewer created for this selection has no size until it is laid out, so the scroll above may not take;
+        // repeat it once layout has run.
+        SwingUtilities.invokeLater {
+            if (editor.isDisposed || activeEditor !== editor || currentItem() != active) return@invokeLater
+            editor.scrollingModel.disableAnimation()
+            editor.scrollingModel.scrollToCaret(ScrollType.CENTER)
+            editor.scrollingModel.enableAnimation()
+        }
     }
 
     private fun showDiffViewer(
@@ -1965,48 +2066,47 @@ internal class ErrorHandlingPage(
             }
         }
 
+    /** What Export writes: the occurrences the current tab shows, with the filters and rank question that chose them. */
     internal fun currentExport(): Pair<List<ErrorExportEntry>, ErrorExportContext> {
         val cardContent = content
-        val selectedKinds = kindChooser.selection
         val isDiff = cardContent?.isDiff == true
-        val changedOnly = isDiff && changedOnlyCheckBox.isSelected
-        if (isTopicsActive() || isChatsActive()) {
-            val entries =
-                if (isChatsActive()) {
-                    chatsTab.visibleCases().map { ErrorExportEntry(it.file, it.range) }
-                } else {
-                    baseFilteredReport()
-                        ?.files
-                        .orEmpty()
-                        .sortedBy { it.path }
-                        .flatMap { file -> file.ranges.map { ErrorExportEntry(file, it) } }
-                }
-            return entries to
-                ErrorExportContext(
-                    kinds = selectedKinds,
-                    changedOnly = changedOnly,
-                    isDiff = isDiff,
-                    ignorePatterns = activeIgnore.patterns,
-                    search = activeSearch.takeUnless { it.isEmpty },
-                )
-        }
-        val question = askedQuestion?.takeIf { isAskActive() }
-        val entries = flatItems.map { ErrorExportEntry(it.file, it.range, it.score?.takeIf { question != null }) }
+        val question = askedQuestion
+        val browsing = !isTopicsActive() && !isChatsActive()
+        val entries =
+            if (browsing) {
+                flatItems.map { ErrorExportEntry(it.file, it.range, it.score) }
+            } else {
+                val report = filteredReport
+                val scores = if (question != null && report != null) askScores(report, question) else emptyMap()
+                val cases =
+                    if (isChatsActive()) {
+                        chatsTab.visibleCases().map { it.file to it.range }
+                    } else {
+                        report
+                            ?.files
+                            .orEmpty()
+                            .sortedBy { it.path }
+                            .flatMap { file -> file.ranges.map { file to it } }
+                    }
+                cases.map { (file, range) -> ErrorExportEntry(file, range, scores[file.path to range]) }
+            }
         return entries to
             ErrorExportContext(
-                kinds = selectedKinds,
-                changedOnly = changedOnly,
+                kinds = kindChooser.selection,
+                changedOnly = isDiff && changedOnlyCheckBox.isSelected,
                 isDiff = isDiff,
                 ignorePatterns = activeIgnore.patterns,
                 search = activeSearch.takeUnless { it.isEmpty },
                 question = question,
                 thresholdPercent = if (question != null) thresholdSlider.value else null,
-                rankedByScore = question != null && sortByScoreCheckBox.isSelected,
+                rankedByScore = browsing && question != null && listOrderCombo.selectedItem == ListOrder.SCORE,
             )
     }
 
     private fun updateExportEnabled() {
-        exportButton.isEnabled = if (isChatsActive()) chatsTab.cardCount() > 0 else currentExport().first.isNotEmpty()
+        val count = if (isChatsActive()) chatsTab.visibleCases().size else currentExport().first.size
+        exportButton.isEnabled = count > 0
+        exportButton.text = exportButtonText(count)
     }
 
     internal fun exportMenu(): JPopupMenu =

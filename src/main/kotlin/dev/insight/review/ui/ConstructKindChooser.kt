@@ -45,7 +45,7 @@ internal class ConstructKindChooser(
     private var liveTree: CheckboxTree? = null
 
     val button: JButton =
-        JButton(constructSelectionSummary(initial), AllIcons.General.ChevronDown).apply {
+        JButton("Kinds: " + constructSelectionSummary(initial), AllIcons.General.ChevronDown).apply {
             name = "error-handling-kind-filter"
             horizontalTextPosition = SwingConstants.LEADING
             toolTipText = "Choose which constructs to show: error handling, control flow, resources, concurrency, comments"
@@ -155,7 +155,7 @@ internal class ConstructKindChooser(
     }
 
     private fun updateButton() {
-        button.text = constructSelectionSummary(selection)
+        button.text = "Kinds: " + constructSelectionSummary(selection)
         val shown = counts?.let { c -> selection.sumOf { c[it] ?: 0 } }
         button.toolTipText = "Choose which constructs to show" + (shown?.let { " ($it occurrences selected)" } ?: "")
     }

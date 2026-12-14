@@ -6,6 +6,7 @@ import dev.insight.review.errors.ErrorHandlingReport
 import dev.insight.review.errors.FileErrorHandling
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ErrorHandlingPageTextTest {
@@ -27,7 +28,7 @@ class ErrorHandlingPageTextTest {
     ) = errorRankingStatus(progress, question, stats, 60, failures, notice)
 
     @Test fun `ranking status prompts for a question when idle`() {
-        assertEquals("Ask a yes/no question to keep only the cases it fits.", status())
+        assertEquals("Rank by a yes/no question to keep only the occurrences it fits.", status())
     }
 
     @Test fun `ranking status shows preparing and progress`() {
@@ -47,19 +48,39 @@ class ErrorHandlingPageTextTest {
 
     @Test fun `ranking status lists failures and notice`() {
         assertEquals(
-            "2 failed (second); ask again to retry · be careful",
+            "2 failed (second); rank again to retry · be careful",
             status(failures = listOf("first", "second"), notice = "be careful"),
         )
         assertEquals("only notice", status(notice = "only notice"))
     }
 
-    @Test fun `summary text pluralizes and appends notes`() {
-        assertEquals("Constructs · 1 occurrence in 1 file", errorSummaryText(1, 1, false, 0, false, 0))
-        assertEquals(
-            "Constructs · 2 occurrences in 3 files match the question · 1 file ignored · search on · 4 unsupported",
-            errorSummaryText(2, 3, true, 1, true, 4),
-        )
-        assertEquals("Constructs · 0 occurrences in 0 files · 2 files ignored", errorSummaryText(0, 0, false, 2, false, 0))
+    @Test fun `summary text pluralizes and compares with the kind total`() {
+        assertEquals("Constructs · 1 occurrence · 1 file", errorSummaryText(1, 1, 1))
+        assertEquals("Constructs · 5 occurrences · 2 files", errorSummaryText(5, 2, 5))
+        assertEquals("Constructs · 34 of 1113 occurrences · 32 files", errorSummaryText(34, 32, 1113))
+        assertEquals("Constructs · 0 of 1 occurrence · 1 file", errorSummaryText(0, 1, 1))
+        assertEquals("Constructs · 0 occurrences · 0 files", errorSummaryText(0, 0, 0))
+    }
+
+    @Test fun `summary tooltip explains skipped files only when there are some`() {
+        assertNull(errorSummaryTooltip(0))
+        assertEquals("1 file was skipped: no construct support for their language", errorSummaryTooltip(1))
+        assertEquals("4 files were skipped: no construct support for their language", errorSummaryTooltip(4))
+    }
+
+    @Test fun `list count text marks ranked lists`() {
+        assertEquals("1 occurrence", errorListCountText(1, false))
+        assertEquals("34 occurrences", errorListCountText(34, false))
+        assertEquals("3 occurrences · ranked", errorListCountText(3, true))
+    }
+
+    @Test fun `filter bar button texts`() {
+        assertEquals("Paths: all", pathsButtonText(0))
+        assertEquals("Paths: 3 ignored", pathsButtonText(3))
+        assertEquals("Rank…", rankButtonText(null, 70))
+        assertEquals("Rank: ≥ 70%", rankButtonText("Does it swallow?", 70))
+        assertEquals("Export", exportButtonText(0))
+        assertEquals("Export 34", exportButtonText(34))
     }
 
     private fun empty(
@@ -69,23 +90,21 @@ class ErrorHandlingPageTextTest {
         search: Boolean = false,
         searchEmpty: Boolean = false,
         noKinds: Boolean = false,
-        asking: Boolean = false,
         hasQuestion: Boolean = false,
         ranking: Boolean = false,
         changedOnly: Boolean = false,
     ) = errorTreeEmptyText(noRanges, ignore, {
         hiddenByIgnore
-    }, search, { searchEmpty }, noKinds, asking, hasQuestion, ranking, 70, changedOnly)
+    }, search, { searchEmpty }, noKinds, hasQuestion, ranking, 70, changedOnly)
 
     @Test fun `tree empty text picks the first matching reason`() {
         assertEquals("No constructs found in scope", empty(noRanges = true, noKinds = true))
-        assertEquals("All construct occurrences are hidden by the ignore list", empty(ignore = true, hiddenByIgnore = true))
+        assertEquals("All construct occurrences are hidden by the ignored paths", empty(ignore = true, hiddenByIgnore = true))
         assertEquals("No occurrences of the selected constructs", empty(ignore = true, hiddenByIgnore = false))
         assertEquals("No occurrences match the search", empty(search = true, searchEmpty = true))
-        assertEquals("No constructs selected; choose some with the constructs button", empty(noKinds = true))
-        assertEquals("Ask a question above to filter occurrences", empty(asking = true))
-        assertEquals("Ranking occurrences…", empty(asking = true, hasQuestion = true, ranking = true))
-        assertEquals("No ranked occurrences at or above 70%", empty(asking = true, hasQuestion = true))
+        assertEquals("No constructs selected; choose some with the Kinds button", empty(noKinds = true))
+        assertEquals("Ranking occurrences…", empty(hasQuestion = true, ranking = true))
+        assertEquals("No ranked occurrences at or above 70%", empty(hasQuestion = true))
         assertEquals("No selected constructs on changed lines", empty(changedOnly = true))
         assertEquals("No occurrences of the selected constructs", empty())
     }
@@ -100,7 +119,6 @@ class ErrorHandlingPageTextTest {
                 searchActive = false,
                 searchLeavesNothing = { calls++ > 0 },
                 noKindsSelected = false,
-                asking = false,
                 hasQuestion = false,
                 ranking = false,
                 thresholdPercent = 50,
@@ -128,5 +146,16 @@ class ErrorHandlingPageTextTest {
         val strict = filterReportByScore(report, scores, 0.95)
         assertFalse(strict.files.isNotEmpty())
         assertEquals(0, filterReportByScore(report, emptyMap(), 0.0).totalRanges)
+    }
+
+    @Test fun `filter by score keeps occurrences the keep predicate accepts`() {
+        val a = file("a.kt", 1, 2)
+        val b = file("b.kt", 5)
+        val report = ErrorHandlingReport(listOf(a, b), totalFilesScanned = 3, unsupportedFiles = 0)
+        val scores = mapOf(("a.kt" to a.ranges[0]) to 0.9, ("a.kt" to a.ranges[1]) to 0.1)
+        val filtered = filterReportByScore(report, scores, 0.5) { it == ("b.kt" to b.ranges[0]) }
+        assertEquals(listOf("a.kt", "b.kt"), filtered.files.map { it.path })
+        assertEquals(listOf(a.ranges[0]), filtered.files[0].ranges)
+        assertEquals(listOf(b.ranges[0]), filtered.files[1].ranges)
     }
 }

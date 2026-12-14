@@ -10,7 +10,7 @@ internal data class ErrorAskStats(
     val unranked: Int,
 )
 
-/** Status line of the Ask tab from the ranking state: [progress] is done to total while ranking, null otherwise. */
+/** Status line of the rank panel from the ranking state: [progress] is done to total while ranking, null otherwise. */
 internal fun errorRankingStatus(
     progress: Pair<Int, Int>?,
     question: String?,
@@ -29,10 +29,10 @@ internal fun errorRankingStatus(
         if (stats.unranked > 0 && progress == null) parts += "${stats.unranked} not ranked"
     }
     if (failures.isNotEmpty()) {
-        parts += "${failures.size} failed (${failures.last()}); ask again to retry"
+        parts += "${failures.size} failed (${failures.last()}); rank again to retry"
     }
     notice?.let { parts += it }
-    if (question == null && parts.isEmpty()) parts += "Ask a yes/no question to keep only the cases it fits."
+    if (question == null && parts.isEmpty()) parts += "Rank by a yes/no question to keep only the occurrences it fits."
     return parts.joinToString(" · ")
 }
 
@@ -42,22 +42,45 @@ private fun plural(
     plural: String,
 ) = if (count == 1) singular else plural
 
-/** Header line above the construct tree summarizing what the current filters leave. */
+/** Header line: how many occurrences the filters leave, out of all occurrences of the chosen kinds. */
 internal fun errorSummaryText(
-    totalOccurrences: Int,
+    shownOccurrences: Int,
     fileCount: Int,
-    matchesQuestion: Boolean,
-    ignoredFiles: Int,
-    searchActive: Boolean,
-    unsupportedFiles: Int,
+    kindOccurrences: Int,
 ): String {
-    val ignoredNote = if (ignoredFiles > 0) " · $ignoredFiles ${plural(ignoredFiles, "file", "files")} ignored" else ""
-    val searchNote = if (searchActive) " · search on" else ""
-    val unsupportedNote = if (unsupportedFiles > 0) " · $unsupportedFiles unsupported" else ""
-    return "Constructs · $totalOccurrences ${plural(totalOccurrences, "occurrence", "occurrences")} in " +
-        "$fileCount ${plural(fileCount, "file", "files")}" +
-        (if (matchesQuestion) " match the question" else "") + ignoredNote + searchNote + unsupportedNote
+    val occurrences =
+        if (shownOccurrences == kindOccurrences) {
+            "$shownOccurrences ${plural(shownOccurrences, "occurrence", "occurrences")}"
+        } else {
+            "$shownOccurrences of $kindOccurrences ${plural(kindOccurrences, "occurrence", "occurrences")}"
+        }
+    return "Constructs · $occurrences · $fileCount ${plural(fileCount, "file", "files")}"
 }
+
+/** Tooltip of the header line, explaining files the scan skipped; null when it skipped none. */
+internal fun errorSummaryTooltip(unsupportedFiles: Int): String? =
+    unsupportedFiles.takeIf { it > 0 }?.let {
+        "$it ${plural(it, "file was", "files were")} skipped: no construct support for their language"
+    }
+
+/** Label above the occurrence list. */
+internal fun errorListCountText(
+    shownOccurrences: Int,
+    ranked: Boolean,
+): String =
+    "$shownOccurrences ${plural(shownOccurrences, "occurrence", "occurrences")}" + if (ranked) " · ranked" else ""
+
+/** Text of the filter-bar button that edits the ignore patterns, e.g. `Paths: 3 ignored`. */
+internal fun pathsButtonText(ignorePatterns: Int): String = if (ignorePatterns == 0) "Paths: all" else "Paths: $ignorePatterns ignored"
+
+/** Text of the filter-bar button that edits the rank question, e.g. `Rank: ≥ 70%` while a question filters. */
+internal fun rankButtonText(
+    question: String?,
+    thresholdPercent: Int,
+): String = if (question == null) "Rank…" else "Rank: ≥ $thresholdPercent%"
+
+/** Text of the Export button with the number of occurrences it would write. */
+internal fun exportButtonText(count: Int): String = if (count == 0) "Export" else "Export $count"
 
 /** Why the construct tree is empty. The ignore and search checks are lazy because they rescan the report. */
 internal fun errorTreeEmptyText(
@@ -67,7 +90,6 @@ internal fun errorTreeEmptyText(
     searchActive: Boolean,
     searchLeavesNothing: () -> Boolean,
     noKindsSelected: Boolean,
-    asking: Boolean,
     hasQuestion: Boolean,
     ranking: Boolean,
     thresholdPercent: Int,
@@ -75,25 +97,32 @@ internal fun errorTreeEmptyText(
 ): String =
     when {
         reportHasNoRanges -> "No constructs found in scope"
-        ignoreActive && allHiddenByIgnore() -> "All construct occurrences are hidden by the ignore list"
+        ignoreActive && allHiddenByIgnore() -> "All construct occurrences are hidden by the ignored paths"
         searchActive && searchLeavesNothing() -> "No occurrences match the search"
-        noKindsSelected -> "No constructs selected; choose some with the constructs button"
-        asking && !hasQuestion -> "Ask a question above to filter occurrences"
-        asking && ranking -> "Ranking occurrences…"
-        asking -> "No ranked occurrences at or above $thresholdPercent%"
+        noKindsSelected -> "No constructs selected; choose some with the Kinds button"
+        hasQuestion && ranking -> "Ranking occurrences…"
+        hasQuestion -> "No ranked occurrences at or above $thresholdPercent%"
         changedOnly -> "No selected constructs on changed lines"
         else -> "No occurrences of the selected constructs"
     }
 
-/** Keeps the occurrences whose [scores] reach [threshold]; unranked occurrences and files left empty are dropped. */
+/**
+ * Keeps the occurrences whose [scores] reach [threshold], plus those [keep] accepts; other unranked occurrences and
+ * files left empty are dropped.
+ */
 internal fun filterReportByScore(
     report: ErrorHandlingReport,
     scores: Map<Pair<String, ErrorHandlingRange>, Double>,
     threshold: Double,
+    keep: (Pair<String, ErrorHandlingRange>) -> Boolean = { false },
 ): ErrorHandlingReport =
     ErrorHandlingReport(
         report.files.mapNotNull { file ->
-            val matching = file.ranges.filter { range -> scores[file.path to range]?.let { it >= threshold } == true }
+            val matching =
+                file.ranges.filter { range ->
+                    val key = file.path to range
+                    scores[key]?.let { it >= threshold } == true || keep(key)
+                }
             if (matching.isEmpty()) null else file.copy(ranges = matching)
         },
         report.totalFilesScanned,
