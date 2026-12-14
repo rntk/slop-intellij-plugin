@@ -601,6 +601,8 @@ internal class ErrorHandlingPage(
             }
         }
 
+    private val thresholdPanel = ThresholdSliderPanel(thresholdSlider)
+
     private val thresholdLabel =
         JBLabel("≥ $DEFAULT_THRESHOLD%").apply {
             name = "error-handling-threshold-label"
@@ -822,7 +824,7 @@ internal class ErrorHandlingPage(
                 JPanel(BorderLayout(JBUI.scale(4), 0)).apply {
                     isOpaque = false
                     add(JBLabel("Threshold"), BorderLayout.WEST)
-                    add(thresholdSlider, BorderLayout.CENTER)
+                    add(thresholdPanel, BorderLayout.CENTER)
                     add(thresholdLabel, BorderLayout.EAST)
                 },
                 BorderLayout.CENTER,
@@ -1403,6 +1405,7 @@ internal class ErrorHandlingPage(
         val asking = isAskActive()
         // The All tab also shows cached scores, so occurrences scored one at a time stay visible with their score.
         val scores = askedQuestion?.let { askScores(base, it) }.orEmpty()
+        thresholdPanel.setScores(scores.values)
         val threshold = threshold()
         val filtered =
             when {

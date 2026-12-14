@@ -24,6 +24,7 @@ import dev.insight.review.errors.normalizeRankQuestion
 import dev.insight.review.ui.CameraKeys
 import dev.insight.review.ui.CodeHeatmapDocumentPanel
 import dev.insight.review.ui.HeatScores
+import dev.insight.review.ui.ThresholdSliderPanel
 import dev.insight.review.ui.PillButton
 import dev.insight.review.ui.PillCheckBox
 import dev.insight.review.ui.SourceSyntaxHighlights
@@ -113,12 +114,14 @@ internal class CodeHeatmapView(
         JSlider(0, 100, DEFAULT_THRESHOLD).apply {
             name = "code-heatmap-threshold"
             toolTipText = "Tint blocks whose probability of matching is at least this value"
-            preferredSize = Dimension(JBUI.scale(120), preferredSize.height)
+            preferredSize = Dimension(JBUI.scale(170), preferredSize.height)
             addChangeListener {
                 thresholdLabel.text = "≥ $value%"
                 applyScores()
             }
         }
+
+    private val thresholdPanel = ThresholdSliderPanel(thresholdSlider)
 
     private val thresholdLabel =
         JBLabel("≥ $DEFAULT_THRESHOLD%").apply {
@@ -183,7 +186,7 @@ internal class CodeHeatmapView(
                 isOpaque = false
                 add(
                     pillToolbarRow(
-                        listOf(JBLabel("Threshold").apply { font = JBFont.small() }, thresholdSlider, thresholdLabel),
+                        listOf(JBLabel("Threshold").apply { font = JBFont.small() }, thresholdPanel, thresholdLabel),
                         listOf(sortCheckBox),
                         listOf(
                             PillButton(
@@ -414,6 +417,8 @@ internal class CodeHeatmapView(
 
     /** Updates the shown panel in place; files are reordered only by [render], so they stay put while answers arrive. */
     private fun applyScores() {
+        val scores = scores()
+        thresholdPanel.setScores(files.flatMap { it.blocks }.distinctBy { it.id }.mapNotNull { scores[it.id] })
         if (shown) document.applyScores(heat())
         updateStatus()
     }
