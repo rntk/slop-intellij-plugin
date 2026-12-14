@@ -108,7 +108,7 @@ class ReviewVocabularyTest {
             // Without a source preview, headers offer no show-in-tab link; their title opens the file.
             val labels = documentLinkLabels(panel)
             assertTrue(labels.none { it == "Show source in tab" || it == "Show diff in tab" })
-            assertTrue(clickFileLink(panel, "src/auth.kt", "src/auth.kt"))
+            assertTrue(clickFileLink(panel, "src/auth.kt", "auth.kt"))
             assertEquals(listOf("src/auth.kt", "src/auth.kt"), opened)
         } finally {
             canvas.dispose()
@@ -284,7 +284,7 @@ class ReviewVocabularyTest {
                 assertTrue(card.x >= section.x + section.width)
                 document.focusFile(index)
                 assertEquals("summary:${file.path}", document.shownNote()?.name)
-                assertTrue(linkLabels(document).contains(file.path))
+                assertTrue(linkLabels(document).contains(file.path.substringAfterLast('/')))
                 val source = document.sectionView(index) as SourceTextView
                 assertEquals(file.lineCount, source.lineCount)
                 if (file == big) assertEquals("val line620 = 620", source.line(619))
@@ -294,7 +294,7 @@ class ReviewVocabularyTest {
             layoutTree(canvas)
             assertEquals(3, (0 until panel().sectionCount).count { panel().sectionView(it) is SourceTextView })
             assertEquals(3, panel().railKeys.count { it.startsWith("file:") })
-            assertTrue(clickFileLink(panel(), big.path, big.path))
+            assertTrue(clickFileLink(panel(), big.path, big.path.substringAfterLast('/')))
             assertEquals(listOf(bigNode), opened)
 
             val smallNode = tree.nodes.single { it.identity == "file:src/Small.kt" }

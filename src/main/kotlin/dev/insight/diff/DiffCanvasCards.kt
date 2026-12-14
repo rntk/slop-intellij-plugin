@@ -364,7 +364,7 @@ internal class DiffCanvasCards(
         state: ChangeSummariesViewState,
         zoom: Double,
         actions: ChangeSummaryActions,
-    ): SummaryDiffView = ChangeSummaryDiffPanel(card, state, zoom, actions, project)
+    ): SummaryDiffView = ChangeSummaryDiffPanel(card, state, zoom, actions, project, openWallDiff)
 
     internal fun revealWallContext(
         file: ReviewFile,

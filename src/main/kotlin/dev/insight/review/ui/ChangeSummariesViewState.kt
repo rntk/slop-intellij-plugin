@@ -69,6 +69,9 @@ internal class ChangeSummariesViewState(
     var tagsCloud = false
     var softWrap = false
 
+    /** Show summaries in Diff mode: the selected folder's under the heading, and each file's above its diff. */
+    var diffSummaries = true
+
     /** Show directory summaries in Split view; when false, only root and file summaries show unless toggled per directory. */
     var showDirectorySummaries = false
 
@@ -432,6 +435,7 @@ internal class ChangeSummariesViewState(
             it.mode = mode
             it.tagsCloud = tagsCloud
             it.softWrap = softWrap
+            it.diffSummaries = diffSummaries
             it.showDirectorySummaries = showDirectorySummaries
             it.shownDirectorySummaries += shownDirectorySummaries
             it.showOnlyUnviewed = showOnlyUnviewed

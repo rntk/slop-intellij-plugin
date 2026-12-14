@@ -17,6 +17,7 @@ import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import com.intellij.util.ui.WrapLayout
 import dev.insight.canvas.openCanvasSession
 import dev.insight.context.ContextSummaryActions
 import dev.insight.review.CanvasTabKey
@@ -129,6 +130,7 @@ internal class SummariesCanvasCards(
             SearchTextField(false).apply {
                 name = "summaries-search"
                 textEditor.emptyText.text = "Filter summaries"
+                textEditor.accessibleContext.accessibleName = "Filter summaries"
                 toolTipText = "Hide summaries whose name, path or text does not match the typed words (fuzzy)"
                 addDocumentListener(
                     object : DocumentAdapter() {
@@ -222,13 +224,13 @@ internal class SummariesCanvasCards(
                 document -> DocumentColumnsPanel.defaultWidth(ChangeSummaryDocumentPanel.railDepth(tree, summariesView))
                 else -> cardWidth(SUMMARIES_WIDTH)
             }
-        val compactControls = document || hierarchy
+        val compactControls = summariesView.mode != ReviewSummariesMode.TREE
         val header =
             JPanel(BorderLayout(scaled(8), 0)).apply {
                 name = "summaries-controls"
                 isOpaque = false
                 border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(JBColor.border()), JBUI.Borders.empty(6, 12, 6, 8))
-                add(
+                val titleLabel =
                     JLabel(
                         when (key) {
                             CanvasTabKey.Hierarchy, CanvasTabKey.Document -> title(key)
@@ -240,9 +242,7 @@ internal class SummariesCanvasCards(
                         foreground = UIUtil.getContextHelpForeground()
                         toolTipText = vocabulary.summariesTooltip
                         installReviewStatus(this, project, summariesStatus(content, vocabulary.noFiles))
-                    },
-                    BorderLayout.CENTER,
-                )
+                    }
                 val summaries = content.summaries
                 val toggles = mutableListOf<JComponent>()
                 if (document) toggles += zoomSlot
@@ -289,19 +289,35 @@ internal class SummariesCanvasCards(
                             }
                         }
                 }
-                toggles +=
-                    PillCheckBox(
-                        "Tags cloud",
-                        "summaries-tags-cloud",
-                        "Size summary words by their importance in the child summaries or file source",
-                        summariesView.tagsCloud,
-                    ).apply {
-                        font = scaledFont(JBFont.small())
-                        addActionListener {
-                            summariesView.tagsCloud = isSelected
-                            refreshSummaries(tab)
+                if (diffMode) {
+                    toggles +=
+                        PillCheckBox(
+                            "Summaries",
+                            "summaries-diff-summaries",
+                            "Show the selected folder's summary and each file's summary above its diff; they stay in view while the diff scrolls",
+                            summariesView.diffSummaries,
+                        ).apply {
+                            font = scaledFont(JBFont.small())
+                            addActionListener {
+                                summariesView.diffSummaries = isSelected
+                                refreshSummaries(tab)
+                            }
                         }
-                    }
+                } else {
+                    toggles +=
+                        PillCheckBox(
+                            "Tags cloud",
+                            "summaries-tags-cloud",
+                            "Size summary words by their importance in the child summaries or file source",
+                            summariesView.tagsCloud,
+                        ).apply {
+                            font = scaledFont(JBFont.small())
+                            addActionListener {
+                                summariesView.tagsCloud = isSelected
+                                refreshSummaries(tab)
+                            }
+                        }
+                }
                 if (compactControls) toggles += unviewedToggle(tab)
                 val views = mutableListOf<JComponent>()
                 if (branchLevels > 0 &&
@@ -326,8 +342,7 @@ internal class SummariesCanvasCards(
                             refreshSummaries(tab)
                         }
                 }
-                val buttons = mutableListOf<JComponent>()
-                buttons +=
+                val summarizeButton =
                     PillButton(
                         when {
                             version != null -> "Regenerate original"
@@ -342,25 +357,49 @@ internal class SummariesCanvasCards(
                         isEnabled = content.canRun && summaries.total > 0 && !summaryGenerationRunning
                         addActionListener { summaryActions.summarize() }
                     }
-                buttons +=
+                val closeButton =
                     if (key is CanvasTabKey.SummaryPage) {
-                        InplaceButton(IconButton("Close ${title(key)}", AllIcons.Actions.Close, AllIcons.Actions.CloseHovered)) {
+                        val closeTitle = "Close ${title(key)}"
+                        InplaceButton(IconButton(closeTitle, AllIcons.Actions.Close, AllIcons.Actions.CloseHovered)) {
                             summaryActions.removeSummaries(key)
-                        }.apply { cursor = Cursor.getDefaultCursor() }
+                        }.apply {
+                            cursor = Cursor.getDefaultCursor()
+                            accessibleContext.accessibleName = closeTitle
+                        }
                     } else {
                         InplaceButton(IconButton("Close search tab", AllIcons.Actions.Close, AllIcons.Actions.CloseHovered)) {
                             closeSearchTab(tab)
                         }.apply {
                             name = "close-search-tab"
                             cursor = Cursor.getDefaultCursor()
+                            accessibleContext.accessibleName = "Close search tab"
                         }
                     }
-                add(pillToolbarRow(toggles, views, buttons), BorderLayout.WEST)
                 if (compactControls) {
-                    add(
-                        summaryVersionRow(tab, original, includeVersions = false, includeUnviewed = false),
-                        BorderLayout.EAST,
-                    )
+                    installReviewStatus(this, project, summariesStatus(content, vocabulary.noFiles))
+                    val searchField = preparedSearchField(tab, width = 180)
+                    val searchButtons = contextSearchButtons(tab, original)
+                    val bar =
+                        JPanel(WrapLayout(FlowLayout.LEFT, scaled(4), scaled(2))).apply {
+                            isOpaque = false
+                            var first = true
+                            fun addCluster(items: List<JComponent>) {
+                                if (items.isEmpty()) return
+                                if (!first) add(ToolbarDivider())
+                                items.forEach(::add)
+                                first = false
+                            }
+                            addCluster(toggles)
+                            addCluster(views)
+                            addCluster(listOf(searchField))
+                            addCluster(searchButtons)
+                            addCluster(listOf(summarizeButton))
+                        }
+                    add(bar, BorderLayout.CENTER)
+                    add(closeButton, BorderLayout.EAST)
+                } else {
+                    add(titleLabel, BorderLayout.CENTER)
+                    add(pillToolbarRow(toggles, views, listOf(summarizeButton, closeButton)), BorderLayout.WEST)
                 }
             }
         val panelActions =
@@ -676,6 +715,45 @@ internal class SummariesCanvasCards(
             }
         }
 
+    private fun preparedSearchField(
+        tab: SummariesTab,
+        width: Int,
+    ): SearchTextField =
+        tab.searchField.apply {
+            preferredSize = Dimension(scaled(width), preferredSize.height)
+            if (text != tab.view.fuzzy) text = tab.view.fuzzy
+        }
+
+    private fun contextSearchButtons(
+        tab: SummariesTab,
+        content: SummariesCard,
+    ): List<JComponent> {
+        val request = contextSummaryRequest(tab)
+        return listOf(
+            PillButton(
+                "Resummarize with context",
+                "resummarize-with-context",
+                request?.let { "Rewrite only related summaries in the context of “${it.query}”, keeping a separate version" }
+                    ?: "Search related summaries to choose a query and the summaries to rewrite",
+            ).apply {
+                font = scaledFont(JBFont.small())
+                isEnabled = summaryActions.contextSummaries != null &&
+                    content.canRun &&
+                    request != null &&
+                    !summaryGenerationRunning
+                addActionListener { startContextSummaries(tab) }
+            },
+            PillButton(
+                "Cancel search",
+                "summaries-cancel-search",
+                "Cancel the current search and clear highlights, selected words and all filters in this tab",
+            ).apply {
+                font = scaledFont(JBFont.small())
+                addActionListener { cancelSearch(tab) }
+            },
+        )
+    }
+
     private fun summaryVersionRow(
         tab: SummariesTab,
         content: SummariesCard,
@@ -689,38 +767,10 @@ internal class SummariesCanvasCards(
             } else {
                 emptyList()
             }
-        val request = contextSummaryRequest(tab)
         val search = mutableListOf<JComponent>()
-        search +=
-            tab.searchField.apply {
-                preferredSize = Dimension(scaled(260), preferredSize.height)
-                if (text != tab.view.fuzzy) text = tab.view.fuzzy
-            }
+        search += preparedSearchField(tab, width = 260)
         if (includeUnviewed) search += unviewedToggle(tab)
-        val buttons =
-            listOf<JComponent>(
-                PillButton(
-                    "Resummarize with context",
-                    "resummarize-with-context",
-                    request?.let { "Rewrite only related summaries in the context of “${it.query}”, keeping a separate version" }
-                        ?: "Search related summaries to choose a query and the summaries to rewrite",
-                ).apply {
-                    font = scaledFont(JBFont.small())
-                    isEnabled = summaryActions.contextSummaries != null &&
-                        content.canRun &&
-                        request != null &&
-                        !summaryGenerationRunning
-                    addActionListener { startContextSummaries(tab) }
-                },
-                PillButton(
-                    "Cancel search",
-                    "summaries-cancel-search",
-                    "Cancel the current search and clear highlights, selected words and all filters in this tab",
-                ).apply {
-                    font = scaledFont(JBFont.small())
-                    addActionListener { cancelSearch(tab) }
-                },
-            )
+        val buttons = contextSearchButtons(tab, content)
         return pillToolbarRow(versions, search, buttons).apply {
             border = if (includeVersions) JBUI.Borders.empty(4, 12) else JBUI.Borders.empty()
         }
@@ -1031,7 +1081,7 @@ internal class SummariesCanvasCards(
             ReviewSummariesMode.SPLIT -> "The file tree beside aligned summaries; hover a row to match it with its summary"
             ReviewSummariesMode.TREE -> "Follow linked summary parts from left to right; fold branches and unfold file diffs"
             ReviewSummariesMode.DIFF ->
-                "The selected file, or every file in the selected folder, in the IDE’s native diff viewer beside a navigable file tree"
+                "The selected file, or every file in the selected folder, rendered in full height beside a navigable file tree"
         }
 
     /** Open folders through the picked 1-based level and fold deeper folders. */
