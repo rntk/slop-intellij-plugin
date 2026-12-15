@@ -366,14 +366,10 @@ internal class DiffReviewWorkspace(
                 summarySubViews(),
             ) { summaryStats(state.summaries) },
             ReviewViewOption(
-                CanvasTabKey.Hierarchy,
-                "Hierarchy",
-                "Browse folders from broad to specific, with each file's summary",
-            ),
-            ReviewViewOption(
-                CanvasTabKey.Document,
-                "Document",
-                "Read each file in folder order alongside its summary and folder cards",
+                CanvasTabKey.FileTree,
+                "File tree",
+                ReviewVocabulary.DIFF.fileTreeHint,
+                fileTreeSubViews(),
             ),
             ReviewViewOption(
                 CanvasTabKey.Topics,

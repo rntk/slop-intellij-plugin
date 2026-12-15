@@ -251,8 +251,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                 listOf(
                     "Diff",
                     "Summaries",
-                    "Hierarchy",
-                    "Document",
+                    "File tree",
                     "Topics",
                     "Deep topics",
                     "Grouping",
@@ -303,7 +302,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             assertTrue(tab.state.isShown(CanvasTabKey.SummarySplit))
             assertEquals(dev.insight.review.CanvasTabKey.SummarySplit, tab.canvas.selectedKey)
 
-            chooseView(tab, "Hierarchy")
+            dev.insight.review.ui.chooseFileTreeSubView(tab, "Hierarchy")
             assertEquals(dev.insight.review.CanvasTabKey.Hierarchy, tab.canvas.selectedKey)
             val hierarchy = manager.openFiles.filterIsInstance<ReviewCanvasFile>().single { it.name.endsWith("Hierarchy") }
             assertTrue(
@@ -312,7 +311,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             )
 
             tab.reviewDestinations().getValue(dev.insight.context.ReviewDestination.DOCUMENT)()
-            assertEquals("Document", shownView(tab))
+            assertEquals("File tree", shownView(tab))
             assertEquals(dev.insight.review.CanvasTabKey.Document, tab.canvas.selectedKey)
             val document = manager.openFiles.filterIsInstance<ReviewCanvasFile>().single { it.name.endsWith("Document") }
             assertTrue(
@@ -1836,8 +1835,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             assertEquals(
                 listOf(
                     "Summaries",
-                    "Hierarchy",
-                    "Document",
+                    "File tree",
                     "Topics",
                     "Deep topics",
                     "Grouping",
@@ -2171,7 +2169,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
         assertTrue(manager.openFiles.none { it is ReviewCanvasFile })
     }
 
-    fun testChartsTileOpensCategoryWithFourSubviewTilesAndNoChartSelector() {
+    fun testChartsTileOpensCategoryWithThreeSubviewTilesAndNoChartSelector() {
         val tab = DiffReviewWorkspace(project, { emptyList() }, {})
         val manager = FileEditorManager.getInstance(project)
         try {
@@ -2181,13 +2179,12 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             assertTrue(manager.isFileOpen(tab.categoryScreen(CanvasTabKey.Charts).file))
             assertEquals("Diff Review: Charts", tab.categoryScreen(CanvasTabKey.Charts).file.name)
             assertEquals(
-                listOf("Changed lines", "Tree", "Circles", "Radar"),
+                listOf("Changed lines", "Circles", "Radar"),
                 tab.categoryScreen(CanvasTabKey.Charts).tileGrid.tiles.map { it.title },
             )
 
             for ((title, key) in listOf(
                 "Changed lines" to CanvasTabKey.ChartLines,
-                "Tree" to CanvasTabKey.ChartTree,
                 "Circles" to CanvasTabKey.ChartCircles,
                 "Radar" to CanvasTabKey.ChartRadar,
             )) {
@@ -2197,6 +2194,38 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                 val openFile = manager.openFiles.filterIsInstance<ReviewCanvasFile>().single { it.name == "Diff Review: $title" }
                 assertTrue(manager.isFileOpen(openFile))
                 assertTrue(descendants(tab.canvas.editorPage(key)).none { it.name == "charts-type-selector" })
+            }
+        } finally {
+            Disposer.dispose(tab)
+        }
+        assertTrue(manager.openFiles.none { it is ReviewCanvasFile })
+    }
+
+    fun testFileTreeTileOpensCategoryWithThreeSubviewTiles() {
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {})
+        val manager = FileEditorManager.getInstance(project)
+        try {
+            tab.update(ReviewSnapshot(listOf(file("a.kt")), emptyList()))
+
+            chooseView(tab, "File tree")
+            assertTrue(manager.isFileOpen(tab.categoryScreen(CanvasTabKey.FileTree).file))
+            assertEquals("Diff Review: File tree", tab.categoryScreen(CanvasTabKey.FileTree).file.name)
+            assertEquals(
+                listOf("Hierarchy", "Tree", "Document"),
+                tab.categoryScreen(CanvasTabKey.FileTree).tileGrid.tiles.map { it.title },
+            )
+
+            for ((title, key) in listOf(
+                "Hierarchy" to CanvasTabKey.Hierarchy,
+                "Tree" to CanvasTabKey.ChartTree,
+                "Document" to CanvasTabKey.Document,
+            )) {
+                tab.categoryScreen(CanvasTabKey.FileTree).tileGrid.click(dev.insight.review.ui.viewTileId(key))
+                assertTrue(tab.state.isShown(key))
+                assertEquals(key, tab.canvas.selectedKey)
+                assertEquals("File tree", shownView(tab))
+                val openFile = manager.openFiles.filterIsInstance<ReviewCanvasFile>().single { it.name == "Diff Review: $title" }
+                assertTrue(manager.isFileOpen(openFile))
             }
         } finally {
             Disposer.dispose(tab)

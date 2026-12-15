@@ -1,8 +1,10 @@
 # Review shell flow
 
-Code Review and Diff Review share one shell around their views, reached from a single tool window icon. Its Start page shows both flows side by side: the diff to review on the left, the code scope on the right, each with its files and the analyses to generate. Starting either opens that review's hub, which shows the review's scope and tiles that open its views or second-level category tabs of subview tiles (such as [Summaries](summaries-views.md), [Charts](charts-tab.md), [Topics](topics-tab.md), and Diff Review's [Words](diff-words.md)), as well as [Document](document.md), or the [Code heatmap](code-heatmap.md).
+Code Review and Diff Review share one shell around their views, reached from a single tool window icon. Its Start page shows both flows side by side: the diff to review on the left, the code scope on the right, each with its files and the analyses to generate. Starting either opens that review's hub, which shows the review's scope and tiles that open its views or second-level category tabs of subview tiles (such as [Summaries](summaries-views.md), **File tree**, [Charts](charts-tab.md), [Topics](topics-tab.md), and Diff Review's [Words](diff-words.md)), or the [Code heatmap](code-heatmap.md).
 
 Each panel holds a single review of the chosen source. Narrower questions are answered inside it rather than by separate reviews: views take their own sub-scope (a wall, an Atoms scope, a picked file), To Chat focuses the review's chat on a file or summary, and reviewed marks track progress. Reviews opened from elsewhere, such as a folder's Topics or a file's summary, move the review to that source.
+
+In both review hubs, the **File tree** tile opens a category tab of file-structure-first views — [Hierarchy](hierarchy.md), [Tree](tree-view.md), and [Document](document.md). Each opens its own editor tab.
 
 In Diff Review, the Grouping hub tile opens a category tab with Hierarchy, Tree, Radar, and Document tiles. Each opens its own editor tab and uses the same grouping results.
 

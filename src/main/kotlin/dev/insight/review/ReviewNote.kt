@@ -106,6 +106,9 @@ internal sealed interface CanvasTabKey {
 
     data object Summaries : CategoryKey
 
+    /** The File tree category: its hub tile opens a screen of file-structure-first subview tiles. */
+    data object FileTree : CategoryKey
+
     sealed interface SummaryPage : CanvasTabKey
 
     data object SummarySplit : SummaryPage

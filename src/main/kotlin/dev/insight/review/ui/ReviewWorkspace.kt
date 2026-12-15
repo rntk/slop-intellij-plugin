@@ -247,8 +247,10 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
             if (key in available) destinations[destination] = { if (!disposed && !state.refreshing) openView(key) }
         }
         add(ReviewDestination.SUMMARIES, CanvasTabKey.Summaries)
-        add(ReviewDestination.HIERARCHY, CanvasTabKey.Hierarchy)
-        add(ReviewDestination.DOCUMENT, CanvasTabKey.Document)
+        if (CanvasTabKey.FileTree in available) {
+            destinations[ReviewDestination.HIERARCHY] = { if (!disposed && !state.refreshing) openView(CanvasTabKey.Hierarchy) }
+            destinations[ReviewDestination.DOCUMENT] = { if (!disposed && !state.refreshing) openView(CanvasTabKey.Document) }
+        }
         if (CanvasTabKey.Summaries in available) {
             summaryDestinations().forEach { (destination, key) ->
                 destinations[destination] = { if (!disposed && !state.refreshing) openSummaryPage(key) }
@@ -341,11 +343,33 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
             ReviewViewOption(page, page.mode.label, hint)
         }
 
+    /** Subviews of the File tree category. */
+    protected fun fileTreeSubViews(): List<ReviewViewOption> =
+        listOf(
+            ReviewViewOption(
+                CanvasTabKey.Hierarchy,
+                "Hierarchy",
+                "Browse folders from broad to specific, with each file's summary",
+            ),
+            ReviewViewOption(
+                CanvasTabKey.ChartTree,
+                ChartType.TREE.label(vocabulary == ReviewVocabulary.DIFF),
+                ChartType.TREE.hint(vocabulary == ReviewVocabulary.DIFF),
+            ),
+            ReviewViewOption(
+                CanvasTabKey.Document,
+                "Document",
+                "Read each file in folder order alongside its summary and folder cards",
+            ),
+        )
+
     /** Subviews of the Charts category. */
     protected fun chartSubViews(): List<ReviewViewOption> =
-        ChartType.entries.map { type ->
-            ReviewViewOption(type.toTabKey(), type.label(vocabulary == ReviewVocabulary.DIFF), type.hint(vocabulary == ReviewVocabulary.DIFF))
-        }
+        ChartType.entries
+            .filter { it != ChartType.TREE }
+            .map { type ->
+                ReviewViewOption(type.toTabKey(), type.label(vocabulary == ReviewVocabulary.DIFF), type.hint(vocabulary == ReviewVocabulary.DIFF))
+            }
 
     /** Subviews of the Metrics category. */
     protected fun metricSubViews(): List<ReviewViewOption> =

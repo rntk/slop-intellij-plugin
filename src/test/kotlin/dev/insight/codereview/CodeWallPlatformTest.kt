@@ -54,8 +54,7 @@ class CodeWallPlatformTest : BasePlatformTestCase() {
             assertEquals(
                 listOf(
                     "Summaries",
-                    "Hierarchy",
-                    "Document",
+                    "File tree",
                     "Topics",
                     "Deep topics",
                     "Atoms",

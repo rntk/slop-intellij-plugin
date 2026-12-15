@@ -32,6 +32,12 @@ internal fun chooseSummarySubView(
     label: String,
 ) = chooseCategorySubView(tab, "Summaries", dev.insight.review.CanvasTabKey.Summaries, label)
 
+/** Opens the File tree category and clicks the subview tile with [label]; disabled tiles do nothing. */
+internal fun chooseFileTreeSubView(
+    tab: ReviewWorkspace<*, *>,
+    label: String,
+) = chooseCategorySubView(tab, "File tree", dev.insight.review.CanvasTabKey.FileTree, label)
+
 /** Opens the Words category and clicks the subview tile with [label]; disabled tiles do nothing. */
 internal fun chooseWordsSubView(
     tab: ReviewWorkspace<*, *>,

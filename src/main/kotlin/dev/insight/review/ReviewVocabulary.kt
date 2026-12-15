@@ -50,6 +50,7 @@ internal data class ReviewVocabulary(
     val hubHeading: String,
     val hubHint: String,
     /** The Charts category's hint and the hints of the Metrics category's Metrics and Complexity subviews. */
+    val fileTreeHint: String,
     val chartsHint: String,
     val metricsTotalsHint: String,
     val metricsComplexityHint: String,
@@ -105,9 +106,12 @@ internal data class ReviewVocabulary(
                 hubHeading = "Diff review views",
                 hubHint =
                     "Pick a view of the chosen diff to open it in the editor; the side panel holds the review's chat.",
+                fileTreeHint =
+                    "Explore the changed files by folder and file structure first — " +
+                        "as a hierarchy, a pannable tree board, or a continuous document",
                 chartsHint =
-                    "Explore added or removed lines by directory and file, inspect the change as a tree, " +
-                        "walk through it as circles, or compare it on a radar",
+                    "Explore added or removed lines by directory and file, " +
+                        "walk through the change as circles, or compare it on a radar",
                 metricsTotalsHint = "Compare metric totals before and after the change",
                 metricsComplexityHint = "Compare each function's complexity before and after the change",
             )
@@ -154,8 +158,11 @@ internal data class ReviewVocabulary(
                 hubHeading = "Code review views",
                 hubHint =
                     "Pick a view of the chosen scope to open it in the editor; the side panel holds the review's chat.",
+                fileTreeHint =
+                    "Explore the scope by folder and file structure first — " +
+                        "as a hierarchy, a pannable tree board, or a continuous document",
                 chartsHint =
-                    "Explore source lines, byte sizes and file counts by directory, inspect the project as a tree, " +
+                    "Explore source lines, byte sizes and file counts by directory, " +
                         "walk through it as circles, or compare code structure on a radar",
                 metricsTotalsHint = "See metric totals for the files in scope",
                 metricsComplexityHint = "Rank functions in scope by complexity",
