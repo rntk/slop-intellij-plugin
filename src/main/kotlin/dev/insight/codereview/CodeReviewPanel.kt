@@ -1010,17 +1010,18 @@ internal class CodeReviewPanel(
             .mapNotNull { ((it as DefaultMutableTreeNode).userObject as? CodeFile)?.path }
             .sorted()
 
-    /** Folders, then files, by path. Only the first level opens at first; a reload keeps folders as the user left them. */
+    /** Folders, then files, by path. Folders start folded; a reload keeps folders as the user left them. */
     private fun renderFiles(snapshot: CodeSnapshot) {
         val oldRoot = tree.model.root as DefaultMutableTreeNode
-        val oldFolders =
+        val expanded =
             oldRoot
                 .depthFirstEnumeration()
                 .toList()
                 .mapNotNull { node ->
-                    ((node as DefaultMutableTreeNode).userObject as? FolderEntry)?.let { it.path to node }
-                }.toMap()
-        val expanded = oldFolders.filterValues { tree.isExpanded(TreePath(it.path)) }.keys
+                    ((node as DefaultMutableTreeNode).userObject as? FolderEntry)
+                        ?.takeIf { tree.isExpanded(TreePath(node.path)) }
+                        ?.path
+                }.toSet()
         val selection =
             tree.selectionPaths
                 .orEmpty()
@@ -1040,7 +1041,7 @@ internal class CodeReviewPanel(
             when (val entry = node.userObject) {
                 is FolderEntry -> {
                     val parent = node.parent as DefaultMutableTreeNode
-                    val open = if (entry.path in oldFolders) entry.path in expanded else parent === root
+                    val open = entry.path in expanded
                     if (open && (parent === root || tree.isExpanded(TreePath(parent.path)))) tree.expandPath(TreePath(node.path))
                     if ("${entry.path}/" in selection) selected += TreePath(node.path)
                 }

@@ -1133,6 +1133,49 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
         assertTrue(manager.openFiles.none { it is ReviewCanvasFile })
     }
 
+    fun `test code file tree folds directories by default and retains expanded directories on refresh`() {
+        val panel = CodeReviewPanel(project)
+        try {
+            val renderFiles =
+                CodeReviewPanel::class.java
+                    .getDeclaredMethod("renderFiles", CodeSnapshot::class.java)
+                    .apply { isAccessible = true }
+            val tree = descendants(panel.start.page as Container).filterIsInstance<Tree>().single()
+
+            fun folder(name: String) =
+                (tree.model.root as DefaultMutableTreeNode)
+                    .depthFirstEnumeration()
+                    .toList()
+                    .filterIsInstance<DefaultMutableTreeNode>()
+                    .single { (it.userObject as? FolderEntry)?.name == name }
+
+            val initial =
+                codeSnapshot(
+                    codeFile("src/a.kt", "fun a() = 1\n"),
+                    codeFile("src/nested/b.kt", "fun b() = 2\n"),
+                    codeFile("README.md", "hi\n"),
+                )
+            renderFiles.invoke(panel, initial)
+            assertFalse(tree.isExpanded(TreePath(folder("src").path)))
+            assertFalse(tree.isExpanded(TreePath(folder("nested").path)))
+
+            tree.expandPath(TreePath(folder("src").path))
+            val refreshed =
+                codeSnapshot(
+                    codeFile("src/a.kt", "fun a() = 1\n"),
+                    codeFile("src/nested/b.kt", "fun b() = 2\n"),
+                    codeFile("other/c.kt", "fun c() = 3\n"),
+                    codeFile("README.md", "hi\n"),
+                )
+            renderFiles.invoke(panel, refreshed)
+            assertTrue(tree.isExpanded(TreePath(folder("src").path)))
+            assertFalse(tree.isExpanded(TreePath(folder("nested").path)))
+            assertFalse(tree.isExpanded(TreePath(folder("other").path)))
+        } finally {
+            Disposer.dispose(panel)
+        }
+    }
+
     private fun runWithEvents(action: suspend () -> Unit) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
         var failure: Throwable? = null

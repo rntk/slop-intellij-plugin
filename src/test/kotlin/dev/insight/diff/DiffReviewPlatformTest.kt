@@ -978,16 +978,25 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
         assertEquals(0, changes)
         val src = folder("src")
         assertEquals(2, src.childCount)
-        assertTrue(tree.isExpanded(TreePath(src.path)))
+        assertFalse(tree.isExpanded(TreePath(src.path)))
+        assertFalse(tree.isExpanded(TreePath(folder("nested").path)))
         assertSame(src, folder("nested").parent)
         tree.setNodeState(src, true)
         assertEquals(files.take(2).map { it.absolutePath }.toSet(), included)
         tree.setNodeState(src, false)
         assertTrue(included.isEmpty())
-        tree.collapsePath(TreePath(src.path))
+        tree.expandPath(TreePath(src.path))
         val previousChanges = changes
-        tree.showFiles(files + UntrackedFile("src/new.kt", "/project/src/new.kt"), included)
+        tree.showFiles(
+            files + UntrackedFile("src/new.kt", "/project/src/new.kt") + UntrackedFile("other/c.kt", "/project/other/c.kt"),
+            included,
+        )
         assertEquals(previousChanges, changes)
+        assertTrue(tree.isExpanded(TreePath(folder("src").path)))
+        assertFalse(tree.isExpanded(TreePath(folder("nested").path)))
+        assertFalse(tree.isExpanded(TreePath(folder("other").path)))
+        tree.collapsePath(TreePath(folder("src").path))
+        tree.showFiles(files, included)
         assertFalse(tree.isExpanded(TreePath(folder("src").path)))
         tree.showFiles(emptyList(), emptySet())
         assertEquals(0, (tree.model.root as com.intellij.ui.CheckedTreeNode).childCount)
@@ -1701,6 +1710,49 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                 PlatformTestUtil.waitWithEventsDispatching("The review should load", { !state.refreshing }, 10)
                 review.captureContext()
             }
+        } finally {
+            Disposer.dispose(panel)
+        }
+    }
+
+    fun `test diff file tree folds directories by default and retains expanded directories on refresh`() {
+        val panel = DiffReviewPanel(project)
+        try {
+            PlatformTestUtil.waitWithEventsDispatching("Local changes should load", {
+                withStart(panel).filterIsInstance<JLabel>().any { it.text.startsWith("0 files") }
+            }, 10)
+            val state = panel.review.state
+            val renderFiles =
+                DiffReviewPanel::class.java
+                    .getDeclaredMethod("renderFiles")
+                    .apply { isAccessible = true }
+            val page = panel.start.page as Container
+            val untracked = descendants(page).filterIsInstance<UntrackedFilesTree>().single()
+            val changed = descendants(page).filterIsInstance<JTree>().single { it !== untracked }
+
+            fun folder(name: String) =
+                (changed.model.root as javax.swing.tree.DefaultMutableTreeNode)
+                    .depthFirstEnumeration()
+                    .toList()
+                    .filterIsInstance<javax.swing.tree.DefaultMutableTreeNode>()
+                    .single { it.userObject == name }
+
+            state.update(ReviewSnapshot(listOf(file("src/a.kt"), file("src/nested/b.kt"), file("README.md")), emptyList()))
+            renderFiles.invoke(panel)
+            assertFalse(changed.isExpanded(TreePath(folder("src").path)))
+            assertFalse(changed.isExpanded(TreePath(folder("nested").path)))
+
+            changed.expandPath(TreePath(folder("src").path))
+            state.update(
+                ReviewSnapshot(
+                    listOf(file("src/a.kt"), file("src/nested/b.kt"), file("other/c.kt"), file("README.md")),
+                    emptyList(),
+                ),
+            )
+            renderFiles.invoke(panel)
+            assertTrue(changed.isExpanded(TreePath(folder("src").path)))
+            assertFalse(changed.isExpanded(TreePath(folder("nested").path)))
+            assertFalse(changed.isExpanded(TreePath(folder("other").path)))
         } finally {
             Disposer.dispose(panel)
         }

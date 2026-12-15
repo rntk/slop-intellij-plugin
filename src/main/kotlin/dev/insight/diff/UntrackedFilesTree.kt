@@ -73,8 +73,10 @@ internal class UntrackedFilesTree(
                 .filterIsInstance<CheckedTreeNode>()
                 .filter { it.userObject !is UntrackedFile }
                 .associateBy { node -> node.path.drop(1).joinToString("/") { (it as CheckedTreeNode).userObject.toString() } }
-        val oldFolders = folderPaths(model.root as CheckedTreeNode)
-        val expanded = oldFolders.filterValues { isExpanded(TreePath(it.path)) }.keys
+        val expanded =
+            folderPaths(model.root as CheckedTreeNode)
+                .filterValues { isExpanded(TreePath(it.path)) }
+                .keys
         val root = CheckedTreeNode("Untracked")
         val folders = mutableMapOf("" to root)
         for (file in files.sortedBy { it.path }) {
@@ -93,8 +95,8 @@ internal class UntrackedFilesTree(
         }
         model = DefaultTreeModel(root)
         for ((path, node) in folderPaths(root).entries.sortedBy { it.key.count { c -> c == '/' } }) {
-            if ((path !in oldFolders || path in expanded) &&
-                (node === root || node.parent === root || isExpanded(TreePath((node.parent as CheckedTreeNode).path)))
+            if (node === root ||
+                (path in expanded && (node.parent === root || isExpanded(TreePath((node.parent as CheckedTreeNode).path))))
             ) {
                 expandPath(TreePath(node.path))
             }

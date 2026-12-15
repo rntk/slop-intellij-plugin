@@ -761,10 +761,30 @@ internal class DiffReviewPanel(
     private fun selectedPaths(): List<String> = tree.selectedFilePaths<ReviewFile>()
 
     private fun renderFiles() {
+        fun folderPaths(root: DefaultMutableTreeNode) =
+            root
+                .depthFirstEnumeration()
+                .toList()
+                .filterIsInstance<DefaultMutableTreeNode>()
+                .filter { it !== root && it.userObject !is ReviewFile }
+                .associateBy { node ->
+                    node.path.drop(1).joinToString("/") { (it as DefaultMutableTreeNode).userObject.toString() }
+                }
+        val expanded =
+            folderPaths(tree.model.root as DefaultMutableTreeNode)
+                .filterValues { tree.isExpanded(TreePath(it.path)) }
+                .keys
         val (root, selectedNodes) = buildDiffFileTree(state.snapshot.files, selectedPaths().toSet())
         tree.model = DefaultTreeModel(root)
-        var row = 0
-        while (row < tree.rowCount) tree.expandRow(row++)
+        for (node in root.preorderEnumeration().toList()) {
+            node as DefaultMutableTreeNode
+            if (node === root || node.userObject is ReviewFile) continue
+            val path = node.path.drop(1).joinToString("/") { (it as DefaultMutableTreeNode).userObject.toString() }
+            val parent = node.parent as DefaultMutableTreeNode
+            if (path in expanded && (parent === root || tree.isExpanded(TreePath(parent.path)))) {
+                tree.expandPath(TreePath(node.path))
+            }
+        }
         tree.selectionPaths = selectedNodes.map { TreePath(it.path) }.toTypedArray()
         untrackedBlock.isVisible = request.mode.usesWorkingTree
         untracked.showFiles(state.snapshot.untracked, included)
