@@ -209,8 +209,8 @@ internal class CodeReviewWorkspace(
             openDeepTopicsNode = { node -> showSourceBlock(node.path, node.lines) },
             metricActions =
                 CodeMetricCardActions(
-                    removeSemantic = {
-                        state.hide(CanvasTabKey.Semantic)
+                    removeMetricPage = { page ->
+                        state.hide(page)
                         renderCanvas()
                     },
                     loadMetricTrend = ::loadMetricTrend,
@@ -383,7 +383,7 @@ internal class CodeReviewWorkspace(
                     .orEmpty()
             },
             ReviewViewOption(
-                CanvasTabKey.Semantic,
+                CanvasTabKey.Metrics,
                 "Metrics",
                 "Count code metrics and function complexity for the current scope, and plot commit-range trends",
             ) {
@@ -409,7 +409,7 @@ internal class CodeReviewWorkspace(
     override fun openView(key: CanvasTabKey) {
         when (key) {
             CanvasTabKey.Words -> openWords()
-            CanvasTabKey.Semantic -> openSemantic()
+            is CanvasTabKey.MetricPage -> openMetrics(key)
             CanvasTabKey.Wall -> openCodeWall(state.snapshot.files, ALL_FILES)
             CanvasTabKey.Heatmap -> openCodeHeatmapFiles(project, "code-review", "Code review", state.snapshot.files)
             else -> super.openView(key)
@@ -676,7 +676,7 @@ internal class CodeReviewWorkspace(
             sourcePoints.clear()
         }
         if (state.isShown(CanvasTabKey.Words)) countWords()
-        if (state.isShown(CanvasTabKey.Semantic)) countSemantic()
+        countSemantic()
         // The viewed file closes when it leaves the scope; an edit to it, or to code it reaches, is followed again.
         if (fileViewPath != null && fileViewPath !in state.snapshot.byPath) {
             closeFileView()
@@ -747,16 +747,16 @@ internal class CodeReviewWorkspace(
     }
 
     /** Counted from the current snapshot by code, so the metrics card needs no chat turn. */
-    fun openSemantic() {
-        state.show(CanvasTabKey.Semantic)
+    private fun openMetrics(page: CanvasTabKey.MetricPage) {
+        state.show(page)
         countSemantic()
         renderCanvas()
-        showCanvas { canvas.focusSemantic() }
+        showCanvas { canvas.focusMetrics(page) }
     }
 
     private fun countSemantic() {
         val files = state.snapshot.files
-        if (!state.isShown(CanvasTabKey.Semantic) || !state.semantic.pending || semanticCounting === files) return
+        if (state.visibleMetricPages.isEmpty() || !state.semantic.pending || semanticCounting === files) return
         semanticJob?.cancel()
         semanticCounting = files
         semanticJob =
@@ -1122,7 +1122,8 @@ internal class CodeReviewWorkspace(
         codeCards.wall = state.wallScope?.let { CodeWallContent(it, state.wallFiles, snapshot.files) }
         codeCards.deepTopicsPages = state.visibleDeepTopicsPages
         codeCards.deepTopicsFiles = state.snapshot.files
-        codeCards.semantic = if (state.isShown(CanvasTabKey.Semantic)) state.semantic.result else null
+        codeCards.semantic = state.semantic.result.takeIf { state.visibleMetricPages.isNotEmpty() }
+        codeCards.metricPages = state.visibleMetricPages
         codeCards.metricTrend = state.metricTrend
         canvas.showNotes(
             CanvasState(

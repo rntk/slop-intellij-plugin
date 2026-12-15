@@ -1,6 +1,12 @@
 # Metrics flow
 
-Metrics in Diff Review compares code before and after a change, while Metrics in [Code Review](code-review.md) analyzes the current state of the selected scope. Both views offer a high-level summary of structural metrics, function complexity, and scoped per-commit metric trends, with paths back to the relevant code or diffs.
+The Metrics hub tile in Diff Review and [Code Review](code-review.md) opens a category tab with three tiles. Each tile opens its own editor tab.
+
+- **Metrics** shows structural metric totals. Diff Review compares both sides of the change, and Code Review shows totals for the current scope.
+- **Complexity** compares function complexity across the change in Diff Review and ranks functions by complexity in Code Review.
+- **Trend** plots the selected metric across a Git commit range.
+
+The views link back to the relevant code or diffs.
 
 Entry points for further exploration:
 

@@ -8,6 +8,8 @@ In Diff Review, the Grouping hub tile opens a category tab with Hierarchy, Tree,
 
 In both review hubs, the [Deep topics](deep-topics.md) tile opens a category tab with Hierarchy, Tree, Radar, and Document tiles. Each opens its own editor tab and uses the same deep topic results.
 
+In both review hubs, the [Metrics](metrics.md) tile opens a category tab with Metrics, Complexity, and Trend tiles. Each opens its own editor tab.
+
 The review's state follows its source snapshot by revision: results of unchanged files are kept and saved per source, and the views read the same state. Analyses such as summaries, topics, and walkthroughs run as background pipelines started from the views, not as chat commands. Views are hosted on a shared canvas that also holds notes and single-file views; the chats of both reviews live in the side tool window. The Code heatmap is the exception: its tile opens an editor tab of its own, scoped to the review's files, which for a diff are only the changed files.
 
 The Start page and each hub have a Tools section that opens pages that do not depend on the review's source: the [Report viewer](report-viewer.md), saved [Canvas sessions](canvas-session.md), and [API logs](api-logs.md). The Report viewer opens on the review canvas so its links can reach the review's files.

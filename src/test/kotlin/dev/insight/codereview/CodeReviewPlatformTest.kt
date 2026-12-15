@@ -27,6 +27,7 @@ import dev.insight.review.ui.ChangeTopicHierarchyPanel
 import dev.insight.review.ui.DeepTopicsDocumentPanel
 import dev.insight.review.ui.LineChartPanel
 import dev.insight.review.ui.RadarChartPanel
+import dev.insight.review.ui.chooseCategorySubView
 import dev.insight.review.ui.chooseSummarySubView
 import dev.insight.review.ui.chooseView
 import dev.insight.review.ui.tileStats
@@ -547,31 +548,43 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
         }
     }
 
-    fun `test metrics count current state in the background and support trend mode`() {
+    fun `test metrics category opens separate pages for the current scope`() {
         val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
         try {
             tab.update(codeSnapshot(codeFile("src/a.kt", "fun alpha(x: Int): Int = if (x > 0) x else 0\n")))
-            tab.openSemantic()
-            assertEquals(dev.insight.review.CanvasTabKey.Semantic, tab.canvas.selectedKey)
-            assertEquals("Metrics", tab.canvas.pageTitle(dev.insight.review.CanvasTabKey.Semantic))
+            val manager = FileEditorManager.getInstance(project)
+            chooseCategorySubView(tab, "Metrics", CanvasTabKey.Metrics, "Metrics")
+            assertEquals(CanvasTabKey.MetricPage.METRICS, tab.canvas.selectedKey)
 
             fun metricsTable() = descendants(tab.canvas).filterIsInstance<CodeMetricsTable>().singleOrNull()
             PlatformTestUtil.waitWithEventsDispatching("Metrics should be counted", { metricsTable() != null }, 20)
             assertEquals(listOf("1 function counted"), tileStats(tab, "view-metrics"))
             assertTrue(metricsTable()!!.rows().any { it.metric == dev.insight.diff.Metric.FUNCTIONS && it.value == 1 })
 
-            dev.insight.review.ui
-                .selectView(descendants(tab.canvas), "semantic-mode", "COMPLEXITY")
+            chooseCategorySubView(tab, "Metrics", CanvasTabKey.Metrics, "Complexity")
+            assertEquals(CanvasTabKey.MetricPage.COMPLEXITY, tab.canvas.selectedKey)
             val complexity = descendants(tab.canvas).filterIsInstance<CodeComplexityChart>().single()
             assertEquals(listOf("alpha"), complexity.rows().map { it.qualifiedName })
 
-            dev.insight.review.ui
-                .selectView(descendants(tab.canvas), "semantic-mode", "TREND")
+            chooseCategorySubView(tab, "Metrics", CanvasTabKey.Metrics, "Trend")
+            assertEquals(CanvasTabKey.MetricPage.TREND, tab.canvas.selectedKey)
             assertTrue(descendants(tab.canvas).filterIsInstance<JLabel>().any { it.name == "trend-idle" })
+            assertTrue(descendants(tab.canvas).none { it.name == "semantic-mode" })
+            val files = manager.openFiles.filterIsInstance<ReviewCanvasFile>()
+            assertTrue(files.any { it == tab.categoryScreen(CanvasTabKey.Metrics).file })
+            CanvasTabKey.MetricPage.entries.forEach { page ->
+                assertTrue(files.any { it.name.endsWith(page.title) })
+            }
+            descendants(tab.canvas.editorPage(CanvasTabKey.MetricPage.TREND))
+                .filterIsInstance<com.intellij.ui.InplaceButton>()
+                .single { it.toolTipText == "Close Trend page" }
+                .doClick()
+            assertEquals(setOf(CanvasTabKey.MetricPage.METRICS, CanvasTabKey.MetricPage.COMPLEXITY), tab.state.visibleMetricPages)
+            assertTrue(manager.openFiles.none { it is ReviewCanvasFile && it.name.endsWith("Metrics · Trend") })
 
             descendants(tab).filterIsInstance<JButton>().single { it.text == "Clear canvas" }.doClick()
-            assertFalse(tab.state.isShown(CanvasTabKey.Semantic))
-            assertFalse(dev.insight.review.CanvasTabKey.Semantic in tab.canvas.pageKeys)
+            assertTrue(tab.state.visibleMetricPages.isEmpty())
+            assertTrue(tab.canvas.pageKeys.none { it is CanvasTabKey.MetricPage })
         } finally {
             Disposer.dispose(tab)
         }

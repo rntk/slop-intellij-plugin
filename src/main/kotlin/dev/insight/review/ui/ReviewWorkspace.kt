@@ -273,7 +273,7 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
         add(ReviewDestination.ERROR_HANDLING, CanvasTabKey.ErrorHandling)
         add(ReviewDestination.WALKTHROUGH, CanvasTabKey.Walkthrough)
         add(ReviewDestination.WORDS, CanvasTabKey.Words)
-        add(ReviewDestination.METRICS, CanvasTabKey.Semantic)
+        add(ReviewDestination.METRICS, CanvasTabKey.Metrics)
         add(ReviewDestination.MOVES, CanvasTabKey.Moves)
         // The Report viewer is a hub tool rather than one of the review's views, but it still opens on the review canvas.
         destinations[ReviewDestination.REPORT_VIEWER] = { if (!disposed && !state.refreshing) openReportViewer() }
@@ -385,6 +385,31 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
                         "Explore source lines, byte sizes and file counts by directory, inspect the project as a tree, walk through it as circles, or compare code structure on a radar"
                     },
                 subViews = chartSubViews(),
+            ),
+            ReviewViewCategory(
+                key = CanvasTabKey.Metrics,
+                title = "Metrics",
+                hint = "Explore structural metrics, function complexity, and trends across Git commits",
+                subViews =
+                    CanvasTabKey.MetricPage.entries.map { page ->
+                        val hint =
+                            when (page) {
+                                CanvasTabKey.MetricPage.METRICS ->
+                                    if (vocabulary == ReviewVocabulary.DIFF) {
+                                        "Compare metric totals before and after the change"
+                                    } else {
+                                        "See metric totals for the files in scope"
+                                    }
+                                CanvasTabKey.MetricPage.COMPLEXITY ->
+                                    if (vocabulary == ReviewVocabulary.DIFF) {
+                                        "Compare each function's complexity before and after the change"
+                                    } else {
+                                        "Rank functions in scope by complexity"
+                                    }
+                                CanvasTabKey.MetricPage.TREND -> "Plot how a metric changes across a Git commit range"
+                            }
+                        ReviewViewOption(page, page.label, hint)
+                    },
             ),
         )
 

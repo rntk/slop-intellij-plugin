@@ -44,7 +44,7 @@ import javax.swing.JPanel
 /** Metric card removal and Words controls supplied by the review hosting the canvas. */
 internal data class MetricCardActions(
     val removeWords: (CanvasTabKey.DiffWordPage) -> Unit = {},
-    val removeSemantic: () -> Unit = {},
+    val removeMetricPage: (CanvasTabKey.MetricPage) -> Unit = {},
     val removeMoves: () -> Unit = {},
     val chooseWordScope: (WordScope) -> Unit = {},
     val loadMetricTrend: (String) -> Unit = {},
@@ -64,6 +64,7 @@ internal data class DiffCanvasContent(
     val wordPages: Map<CanvasTabKey.DiffWordPage, DiffWordsPage> = emptyMap(),
     val wordFiles: List<ReviewFile> = emptyList(),
     val semantic: SemanticResult? = null,
+    val metricPages: Set<CanvasTabKey.MetricPage> = emptySet(),
     val metricTrend: MetricTrendResult = MetricTrendResult.Idle,
     val defaultTrendRange: String = "HEAD~10..HEAD",
     val moves: CodeMoves? = null,
@@ -266,7 +267,7 @@ internal class DiffCanvasCards(
                 openDirectoryDiff = openDirectoryDiff,
                 openOnWall = openMovesOnWall,
                 removeWords = metricActions.removeWords,
-                removeSemantic = metricActions.removeSemantic,
+                removeMetricPage = metricActions.removeMetricPage,
                 removeMoves = metricActions.removeMoves,
                 chooseWordScope = metricActions.chooseWordScope,
                 loadMetricTrend = metricActions.loadMetricTrend,
@@ -312,9 +313,9 @@ internal class DiffCanvasCards(
         listOfNotNull(
             content.wall?.let { CanvasTabKey.Wall to wallCard(it) },
             content.walkthrough?.let { CanvasTabKey.Walkthrough to walkthroughCard(it) },
-            content.semantic?.let { CanvasTabKey.Semantic to metricsCards.semanticCard(it) },
-            content.moves?.let { CanvasTabKey.Moves to metricsCards.movesCard(it) },
-        ).toMap() + content.wordPages.mapValues { (_, page) -> metricsCards.wordsCard(page) } +
+        ).toMap() + content.semantic?.let { result -> content.metricPages.associateWith { metricsCards.semanticCard(it, result) } }.orEmpty() +
+            listOfNotNull(content.moves?.let { CanvasTabKey.Moves to metricsCards.movesCard(it) }).toMap() +
+            content.wordPages.mapValues { (_, page) -> metricsCards.wordsCard(page) } +
             content.deepTopics?.let { evidence -> content.deepTopicsPages.associateWith { deepTopicsCard(it, evidence) } }.orEmpty()
 
     override fun trailingCards(snapshots: SnapshotCanvasCards): Map<CanvasTabKey, JPanel> =
@@ -327,7 +328,7 @@ internal class DiffCanvasCards(
         when (key) {
             is CanvasTabKey.DeepTopicsPage -> content.deepTopics?.takeIf { key in content.deepTopicsPages }?.let { deepTopicsCard(key, it) }
             is CanvasTabKey.DiffWordPage -> content.wordPages[key]?.let(metricsCards::wordsCard)
-            CanvasTabKey.Semantic -> content.semantic?.let(metricsCards::semanticCard)
+            is CanvasTabKey.MetricPage -> content.semantic?.takeIf { key in content.metricPages }?.let { metricsCards.semanticCard(key, it) }
             CanvasTabKey.Moves -> content.moves?.let(metricsCards::movesCard)
             CanvasTabKey.Wall -> content.wall?.let(::wallCard)
             CanvasTabKey.Walkthrough -> content.walkthrough?.let(::walkthroughCard)
@@ -339,7 +340,6 @@ internal class DiffCanvasCards(
         when (key) {
             is CanvasTabKey.DiffWordPage -> key.toWordView().label
             CanvasTabKey.Words -> "Words"
-            CanvasTabKey.Semantic -> "Semantic changes"
             CanvasTabKey.Moves -> "Moved code"
             CanvasTabKey.Wall -> ReviewVocabulary.DIFF.wallName
             CanvasTabKey.Walkthrough -> "Walkthrough"

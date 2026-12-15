@@ -226,8 +226,8 @@ internal class DiffReviewWorkspace(
                         state.hide(key)
                         renderCanvas()
                     },
-                    removeSemantic = {
-                        state.hide(CanvasTabKey.Semantic)
+                    removeMetricPage = { page ->
+                        state.hide(page)
                         renderCanvas()
                     },
                     chooseWordScope = ::chooseWordScope,
@@ -436,7 +436,7 @@ internal class DiffReviewWorkspace(
                 "Explore added and removed words and source constructs, line counts, and vocabulary balance",
             ) { lineStats() },
             ReviewViewOption(
-                CanvasTabKey.Semantic,
+                CanvasTabKey.Metrics,
                 "Metrics",
                 "Count code metrics from both sides of every changed file, function complexity, and commit-range trends",
             ) {
@@ -497,7 +497,7 @@ internal class DiffReviewWorkspace(
     override fun openView(key: CanvasTabKey) {
         when (key) {
             is CanvasTabKey.DiffWordPage -> openWords(key)
-            CanvasTabKey.Semantic -> openSemantic()
+            is CanvasTabKey.MetricPage -> openMetrics(key)
             CanvasTabKey.Moves -> openMoves()
             CanvasTabKey.Walkthrough -> openWalkthrough()
             CanvasTabKey.Wall -> openDiffsWall(state.snapshot.files, ALL_CHANGES)
@@ -881,10 +881,10 @@ internal class DiffReviewWorkspace(
     }
 
     /** Counting parses both sides of every file, so it runs in a background read action and fills the card when done. */
-    fun openSemantic() {
-        state.show(CanvasTabKey.Semantic)
+    private fun openMetrics(page: CanvasTabKey.MetricPage) {
+        state.show(page)
         renderCanvas()
-        showCanvas { canvas.focusSemantic() }
+        showCanvas { canvas.focusMetrics(page) }
     }
 
     /** Matched from the snapshot patches by code, so the chart needs no chat turn. */
@@ -1436,7 +1436,8 @@ internal class DiffReviewWorkspace(
                 state.diffs,
                 wordPages = state.visibleWordPages.associateWith { key -> state.wordsModel.page(key.toWordView(), state.semantic.result) },
                 wordFiles = state.snapshot.files,
-                semantic = if (state.isShown(CanvasTabKey.Semantic)) state.semantic.result else null,
+                semantic = state.semantic.result.takeIf { state.visibleMetricPages.isNotEmpty() },
+                metricPages = state.visibleMetricPages,
                 metricTrend = state.metricTrend,
                 defaultTrendRange = defaultTrendRange(state.snapshot.comparison),
                 moves = if (state.isShown(CanvasTabKey.Moves)) state.moves else null,

@@ -538,8 +538,8 @@ internal class NoteCanvas(
         focusCard(key)
     }
 
-    internal fun focusSemantic() {
-        focusCard(CanvasTabKey.Semantic)
+    internal fun focusMetrics(page: CanvasTabKey.MetricPage) {
+        focusCard(page)
     }
 
     internal fun focusMoves() {
@@ -611,7 +611,8 @@ internal class NoteCanvas(
             CanvasTabKey.ErrorHandling -> "Constructs"
             CanvasTabKey.ReportViewer -> "Report viewer"
             CanvasTabKey.FileView -> "File · ${fileView?.file?.path?.substringAfterLast('/').orEmpty()}"
-            CanvasTabKey.Words, CanvasTabKey.Semantic, CanvasTabKey.Moves -> key.toString()
+            CanvasTabKey.Words, CanvasTabKey.Metrics, CanvasTabKey.Moves -> key.toString()
+            is CanvasTabKey.MetricPage -> key.title
             CanvasTabKey.WordChanges -> "Word changes"
             CanvasTabKey.DiffOverview -> "Diff overview"
             CanvasTabKey.WordConstructs -> "Constructs"
@@ -1057,7 +1058,7 @@ internal class NoteCanvas(
                 is CanvasTabKey.DeepTopicsPage,
                 CanvasTabKey.Words,
                 is CanvasTabKey.DiffWordPage,
-                CanvasTabKey.Semantic,
+                is CanvasTabKey.MetricPage,
                 CanvasTabKey.Moves,
                 CanvasTabKey.Wall,
                 CanvasTabKey.Walkthrough,
@@ -1071,7 +1072,13 @@ internal class NoteCanvas(
                 CanvasTabKey.ErrorHandling -> errorHandling?.let(::errorHandlingCard)
                 CanvasTabKey.ReportViewer -> reportViewer?.let(reportViewerCardBuilder::card)
                 CanvasTabKey.FileView -> fileView?.let(::fileViewCard)
-                CanvasTabKey.Summaries, CanvasTabKey.Charts, CanvasTabKey.Grouping, CanvasTabKey.DeepTopics, CanvasTabKey.Heatmap -> null
+                CanvasTabKey.Summaries,
+                CanvasTabKey.Charts,
+                CanvasTabKey.Metrics,
+                CanvasTabKey.Grouping,
+                CanvasTabKey.DeepTopics,
+                CanvasTabKey.Heatmap,
+                -> null
                 CanvasTabKey.SymbolFlow -> snapshotCards.flowCard(changeFlow(notes))
                 is ReviewNoteKey ->
                     notes.firstOrNull { it.key == key }?.let(snapshotCards::noteCard)

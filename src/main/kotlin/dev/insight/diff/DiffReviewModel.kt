@@ -100,15 +100,15 @@ class DiffReviewState(
     internal val semantic = SemanticSlot { snapshot.files }
 
     internal override fun show(key: CanvasTabKey) {
-        if (key == CanvasTabKey.Semantic || key == CanvasTabKey.WordConstructs) semantic.retryFailed()
+        if (key is CanvasTabKey.MetricPage || key == CanvasTabKey.WordConstructs) semantic.retryFailed()
         super.show(key)
     }
 
     /** Whether the semantic count is wanted by a visible card. */
     internal val semanticWanted: Boolean get() =
-        isShown(CanvasTabKey.Semantic) || isShown(CanvasTabKey.WordConstructs)
+        visibleMetricPages.isNotEmpty() || isShown(CanvasTabKey.WordConstructs)
 
-    /** Commit-range metric trend state for the Trend view of the Metrics card. */
+    /** Commit-range metric trend state for the Trend page. */
     internal var metricTrend: MetricTrendResult = MetricTrendResult.Idle
         private set
 

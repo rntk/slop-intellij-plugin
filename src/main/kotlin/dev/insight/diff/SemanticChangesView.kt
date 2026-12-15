@@ -39,15 +39,6 @@ internal sealed interface SemanticResult {
     ) : SemanticResult
 }
 
-/** The views of the semantic changes card. */
-internal enum class SemanticMode(
-    val label: String,
-) {
-    METRICS("Metrics"),
-    COMPLEXITY("Complexity"),
-    TREND("Trend"),
-}
-
 /** The metrics the complexity scatter can plot per function. */
 internal val COMPLEXITY_METRICS =
     listOf(Metric.CYCLOMATIC, Metric.COGNITIVE, Metric.MAX_NESTING, Metric.CODE_LINES, Metric.PARAMETERS, Metric.FAN_OUT)

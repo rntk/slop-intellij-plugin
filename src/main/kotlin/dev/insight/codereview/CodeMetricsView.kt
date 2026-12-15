@@ -25,13 +25,12 @@ import dev.insight.diff.MetricGroup
 import dev.insight.diff.MetricTrendChart
 import dev.insight.diff.MetricTrendResult
 import dev.insight.diff.SemanticChanges
-import dev.insight.diff.SemanticMode
 import dev.insight.diff.SemanticResult
 import dev.insight.graph.SymbolKind
+import dev.insight.review.CanvasTabKey
 import dev.insight.review.ui.PillButton
 import dev.insight.review.ui.PillComboBox
 import dev.insight.review.ui.addReviewContextItem
-import dev.insight.review.ui.viewSelector
 import dev.insight.ui.AccessibleCanvas
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.itemAnnouncement
@@ -529,9 +528,8 @@ internal class CodeComplexityChart(
 internal class CodeMetricsCard(
     private val openFile: (path: String, line: Int?) -> Unit,
     private val actions: CodeMetricCardActions,
-    private val refresh: () -> Unit,
+    private val refresh: (CanvasTabKey.MetricPage) -> Unit,
 ) : Disposable {
-    private var semanticMode = SemanticMode.METRICS
     private var semanticMetric = Metric.CYCLOMATIC
     private var trendMetric = Metric.CYCLOMATIC
     private var trendRangeDraft: String? = null
@@ -539,6 +537,7 @@ internal class CodeMetricsCard(
     private var trendChart: MetricTrendChart? = null
 
     fun card(
+        page: CanvasTabKey.MetricPage,
         result: SemanticResult,
         metricTrend: MetricTrendResult,
     ): JPanel {
@@ -551,36 +550,7 @@ internal class CodeMetricsCard(
                 isOpaque = false
                 border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(JBColor.border()), JBUI.Borders.empty(8, 12, 8, 8))
                 add(
-                    JPanel(FlowLayout(FlowLayout.LEFT, scaled(4), 0)).apply {
-                        isOpaque = false
-                        add(
-                            viewSelector(
-                                "semantic-mode",
-                                SemanticMode.entries,
-                                semanticMode,
-                                scaled(4),
-                                scaledFont(JBFont.small()),
-                                SemanticMode::label,
-                                { mode ->
-                                    when (mode) {
-                                        SemanticMode.METRICS ->
-                                            "Totals of each metric in the current scope; click a row to open its files"
-                                        SemanticMode.COMPLEXITY ->
-                                            "Functions in the current scope ranked by complexity; click a row to open it"
-                                        SemanticMode.TREND ->
-                                            "Plot how a metric changes across a Git commit range"
-                                    }
-                                },
-                            ) {
-                                semanticMode = it
-                                refresh()
-                            },
-                        )
-                    },
-                    BorderLayout.EAST,
-                )
-                add(
-                    if (semanticMode == SemanticMode.TREND) {
+                    if (page == CanvasTabKey.MetricPage.TREND) {
                         JLabel(if (trendSkippedCount == 0) "" else "${filesLabel(trendSkippedCount)} skipped").apply {
                             font = scaledFont(JBFont.small())
                             foreground = UIUtil.getContextHelpForeground()
@@ -615,7 +585,7 @@ internal class CodeMetricsCard(
                 add(
                     JPanel(FlowLayout(FlowLayout.LEFT, scaled(4), 0)).apply {
                         isOpaque = false
-                        if (changes != null && semanticMode == SemanticMode.COMPLEXITY) {
+                        if (changes != null && page == CanvasTabKey.MetricPage.COMPLEXITY) {
                             add(
                                 PillComboBox(COMPLEXITY_METRICS, name = "semantic-metric", prefix = "Metric").apply {
                                     font = scaledFont(JBFont.small())
@@ -625,12 +595,12 @@ internal class CodeMetricsCard(
                                     addActionListener {
                                         (selectedItem as? Metric)?.takeIf { it != semanticMetric }?.let {
                                             semanticMetric = it
-                                            refresh()
+                                            refresh(page)
                                         }
                                     }
                                 },
                             )
-                        } else if (semanticMode == SemanticMode.TREND) {
+                        } else if (page == CanvasTabKey.MetricPage.TREND) {
                             add(
                                 PillComboBox(Metric.entries, name = "trend-metric", prefix = "Metric").apply {
                                     font = scaledFont(JBFont.small())
@@ -640,7 +610,7 @@ internal class CodeMetricsCard(
                                     addActionListener {
                                         (selectedItem as? Metric)?.takeIf { it != trendMetric }?.let {
                                             trendMetric = it
-                                            refresh()
+                                            refresh(page)
                                         }
                                     }
                                 },
@@ -648,8 +618,8 @@ internal class CodeMetricsCard(
                         }
                         add(
                             InplaceButton(
-                                IconButton("Remove metrics", AllIcons.Actions.Close, AllIcons.Actions.CloseHovered),
-                            ) { actions.removeSemantic() }
+                                IconButton("Close ${page.label} page", AllIcons.Actions.Close, AllIcons.Actions.CloseHovered),
+                            ) { actions.removeMetricPage(page) }
                                 .apply { cursor = Cursor.getDefaultCursor() },
                         )
                     },
@@ -662,7 +632,7 @@ internal class CodeMetricsCard(
             JPanel(BorderLayout()).apply {
                 isOpaque = false
                 border = JBUI.Borders.empty(10, PADDING, 12, PADDING)
-                if (semanticMode == SemanticMode.TREND) {
+                if (page == CanvasTabKey.MetricPage.TREND) {
                     val activeRange = trendRangeDraft ?: DEFAULT_TREND_RANGE
                     val presets = listOf(activeRange, DEFAULT_TREND_RANGE, "HEAD~20..HEAD", "HEAD~50..HEAD").distinct()
                     val rangeBox =
@@ -733,8 +703,8 @@ internal class CodeMetricsCard(
                                     foreground = JBColor.RED
                                 }
                             is SemanticResult.Ready ->
-                                when (semanticMode) {
-                                    SemanticMode.METRICS ->
+                                when (page) {
+                                    CanvasTabKey.MetricPage.METRICS ->
                                         CodeMetricsTable(
                                             result.changes,
                                             chartWidth,
@@ -749,7 +719,7 @@ internal class CodeMetricsCard(
                                                 scrollBody(table, chartWidth, scaled(CARD_HEIGHT))
                                             }
                                         }
-                                    SemanticMode.COMPLEXITY ->
+                                    CanvasTabKey.MetricPage.COMPLEXITY ->
                                         (
                                             complexityChart?.takeIf { it.changes === result.changes && it.metric == semanticMetric }
                                                 ?: CodeComplexityChart(
@@ -766,7 +736,7 @@ internal class CodeMetricsCard(
                                                 note("No functions in the files in scope.")
                                             }
                                         }
-                                    SemanticMode.TREND -> error("Handled above")
+                                    CanvasTabKey.MetricPage.TREND -> error("Handled above")
                                 }
                         },
                         BorderLayout.CENTER,

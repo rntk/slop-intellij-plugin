@@ -10,12 +10,10 @@ import dev.insight.diff.MetricTrendChart
 import dev.insight.diff.MetricTrendPoint
 import dev.insight.diff.MetricTrendResult
 import dev.insight.diff.SemanticChanges
-import dev.insight.diff.SemanticMode
 import dev.insight.diff.SemanticResult
 import dev.insight.graph.SymbolKind
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ui.NoteCanvas
-import dev.insight.review.ui.selectView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -176,7 +174,7 @@ class CodeMetricsViewTest {
     }
 
     @Test
-    fun testCodeCanvasCardsMetricsModesAndTrendStates() {
+    fun testCodeCanvasMetricsPagesAndTrendStates() {
         val openedFiles = mutableListOf<Pair<String, Int?>>()
         val requestedTrends = mutableListOf<String>()
         val cards =
@@ -190,23 +188,23 @@ class CodeMetricsViewTest {
             )
         val canvas = NoteCanvas({ openedFiles += it to null }, {}, extension = cards).apply { setSize(1200, 800) }
         try {
+            cards.metricPages = setOf(CanvasTabKey.MetricPage.METRICS)
             cards.semantic = SemanticResult.Counting
             canvas.showNotes(
                 dev.insight.review.ui
                     .CanvasState(emptyList()),
             )
-            assertEquals(setOf(CanvasTabKey.Semantic), canvas.pageKeys)
-            assertEquals("Metrics", canvas.tabs.getTitleAt(0))
+            assertEquals(setOf(CanvasTabKey.MetricPage.METRICS), canvas.pageKeys)
+            assertEquals("Metrics · Overview", canvas.tabs.getTitleAt(0))
             assertEquals("Counting…", descendants(canvas).filterIsInstance<JLabel>().single { it.name == "semantic-counting" }.text)
 
-            val modes = descendants(canvas).filterIsInstance<JComboBox<*>>().single { it.name == "semantic-mode" }
-            assertEquals(
-                listOf("Metrics", "Complexity", "Trend"),
-                (0 until modes.itemCount).map { (modes.getItemAt(it) as SemanticMode).label },
-            )
+            assertTrue(descendants(canvas).none { it.name == "semantic-mode" })
 
-            // Trend mode works even while initial metric counting is in progress.
-            selectView(descendants(canvas), "semantic-mode", "TREND")
+            // Trend is available while the snapshot metrics are still being counted.
+            cards.metricPages = CanvasTabKey.MetricPage.entries.toSet()
+            canvas.showNotes(dev.insight.review.ui.CanvasState(emptyList()))
+            assertEquals(CanvasTabKey.MetricPage.entries.toSet(), canvas.pageKeys)
+            canvas.focusMetrics(CanvasTabKey.MetricPage.TREND)
             assertEquals(
                 "Enter a Git commit range such as HEAD~10..HEAD or HEAD~10..main and click Analyze.",
                 descendants(canvas).filterIsInstance<JLabel>().single { it.name == "trend-idle" }.text,
@@ -290,9 +288,10 @@ class CodeMetricsViewTest {
             trendMetricBox.selectedItem = Metric.CODE_LINES
             assertEquals(Metric.CODE_LINES, descendants(canvas).filterIsInstance<MetricTrendChart>().single().metric)
 
-            // Switch to Complexity mode and verify ranked chart & metric switcher.
-            selectView(descendants(canvas), "semantic-mode", "COMPLEXITY")
-            assertEquals("1 file skipped", descendants(canvas).filterIsInstance<JLabel>().single { it.name == "semantic-skipped" }.text)
+            // Open Complexity and verify the ranked chart and metric selector.
+            canvas.focusMetrics(CanvasTabKey.MetricPage.COMPLEXITY)
+            val complexityPage = canvas.tabs.selectedComponent as Container
+            assertEquals("1 file skipped", descendants(complexityPage).filterIsInstance<JLabel>().single { it.name == "semantic-skipped" }.text)
             val complexity = descendants(canvas).filterIsInstance<CodeComplexityChart>().single()
             assertEquals(listOf("B.beta", "A.alpha"), complexity.rows().map { it.qualifiedName })
 
@@ -310,7 +309,7 @@ class CodeMetricsViewTest {
             )
 
             // Switch back to Metrics and click a single-file metric (TODOS -> src/b.kt).
-            selectView(descendants(canvas), "semantic-mode", "METRICS")
+            canvas.focusMetrics(CanvasTabKey.MetricPage.METRICS)
             val table = descendants(canvas).filterIsInstance<CodeMetricsTable>().single()
             val todosBounds = table.rowBounds(table.rows().indexOfFirst { it.metric == Metric.TODOS })
             table.dispatchEvent(

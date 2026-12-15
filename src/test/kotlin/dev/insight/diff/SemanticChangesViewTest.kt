@@ -2,8 +2,8 @@ package dev.insight.diff
 
 import com.intellij.openapi.util.Disposer
 import dev.insight.graph.SymbolKind
+import dev.insight.review.CanvasTabKey
 import dev.insight.review.ui.NoteCanvas
-import dev.insight.review.ui.selectView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -89,29 +89,29 @@ class SemanticChangesViewTest {
     }
 
     @Test
-    fun testCanvasShowsCardInItsOwnTabWithTwoModesAndKeepsTheMode() {
+    fun testMetricsAndComplexityHaveSeparateTabs() {
         val opened = mutableListOf<String>()
         val directories = mutableListOf<List<String>>()
         val files = listOf(file("a.kt"), file("b.kt"))
         val cards = DiffCanvasCards({ opened += it }, openDirectoryDiff = { directories += it.map { f -> f.path } })
         val canvas = NoteCanvas({ opened += it }, {}, extension = cards).apply { setSize(1200, 800) }
         try {
-            canvas.showNotes(cards, DiffCanvasContent(wordFiles = files, semantic = SemanticResult.Ready(changes)))
-            assertEquals(1, canvas.tabs.tabCount)
-            assertEquals("Semantic changes", canvas.tabs.getTitleAt(0))
-            val modes = descendants(canvas).filterIsInstance<javax.swing.JComboBox<*>>().single { it.name == "semantic-mode" }
-            assertEquals(
-                listOf("Metrics", "Complexity", "Trend"),
-                (0 until modes.itemCount).map { (modes.getItemAt(it) as SemanticMode).label },
+            canvas.showNotes(
+                cards,
+                DiffCanvasContent(
+                    wordFiles = files,
+                    semantic = SemanticResult.Ready(changes),
+                    metricPages = setOf(CanvasTabKey.MetricPage.METRICS, CanvasTabKey.MetricPage.COMPLEXITY),
+                ),
             )
-            assertEquals("1 file skipped", descendants(canvas).filterIsInstance<JLabel>().single { it.name == "semantic-skipped" }.text)
-            assertTrue(
-                descendants(canvas)
-                    .filterIsInstance<JLabel>()
-                    .single { it.name == "semantic-skipped" }
-                    .toolTipText
-                    .contains("logo.png"),
-            )
+            assertEquals(2, canvas.tabs.tabCount)
+            assertEquals("Metrics · Overview", canvas.tabs.getTitleAt(0))
+            assertEquals("Metrics · Complexity", canvas.tabs.getTitleAt(1))
+            assertTrue(descendants(canvas).none { it.name == "semantic-mode" })
+            val overview = canvas.tabs.getComponentAt(0) as Container
+            val skipped = descendants(overview).filterIsInstance<JLabel>().single { it.name == "semantic-skipped" }
+            assertEquals("1 file skipped", skipped.text)
+            assertTrue(skipped.toolTipText.contains("logo.png"))
 
             val table = descendants(canvas).filterIsInstance<SemanticMetricsTable>().single()
 
@@ -137,8 +137,8 @@ class SemanticChangesViewTest {
             click(Metric.CODE_LINES)
             assertEquals(listOf(listOf("a.kt", "b.kt")), directories)
 
-            selectView(descendants(canvas), "semantic-mode", "COMPLEXITY")
-            assertTrue(descendants(canvas).none { it is SemanticMetricsTable })
+            canvas.focusMetrics(CanvasTabKey.MetricPage.COMPLEXITY)
+            assertTrue(descendants(canvas.tabs.selectedComponent as Container).none { it is SemanticMetricsTable })
             assertEquals(Metric.CYCLOMATIC, descendants(canvas).filterIsInstance<SemanticComplexityChart>().single().metric)
             @Suppress("UNCHECKED_CAST")
             val selector = descendants(canvas).filterIsInstance<JComboBox<*>>().single { it.name == "semantic-metric" } as JComboBox<Metric>
@@ -208,9 +208,9 @@ class SemanticChangesViewTest {
         val cards = DiffCanvasCards({})
         val canvas = NoteCanvas({}, {}, extension = cards).apply { setSize(1200, 800) }
         try {
-            canvas.showNotes(cards, DiffCanvasContent(semantic = SemanticResult.Counting))
+            canvas.showNotes(cards, DiffCanvasContent(semantic = SemanticResult.Counting, metricPages = setOf(CanvasTabKey.MetricPage.METRICS)))
             assertEquals("Counting…", descendants(canvas).filterIsInstance<JLabel>().single { it.name == "semantic-counting" }.text)
-            canvas.showNotes(cards, DiffCanvasContent(semantic = SemanticResult.Failed("boom")))
+            canvas.showNotes(cards, DiffCanvasContent(semantic = SemanticResult.Failed("boom"), metricPages = setOf(CanvasTabKey.MetricPage.METRICS)))
             assertEquals(
                 "Could not count semantic changes: boom",
                 descendants(canvas)
@@ -220,7 +220,7 @@ class SemanticChangesViewTest {
                             "semantic-error"
                     }.text,
             )
-            assertEquals("Semantic changes", canvas.tabs.getTitleAt(0))
+            assertEquals("Metrics · Overview", canvas.tabs.getTitleAt(0))
             canvas.showNotes(cards, DiffCanvasContent())
             assertTrue(descendants(canvas).none { it.name == "semantic-error" })
         } finally {
@@ -354,8 +354,10 @@ class SemanticChangesViewTest {
         val cards = DiffCanvasCards({})
         val canvas = NoteCanvas({}, {}, extension = cards).apply { setSize(1200, 800) }
         try {
-            canvas.showNotes(cards, DiffCanvasContent(semantic = SemanticResult.Ready(data)))
-            selectView(descendants(canvas), "semantic-mode", "COMPLEXITY")
+            canvas.showNotes(
+                cards,
+                DiffCanvasContent(semantic = SemanticResult.Ready(data), metricPages = setOf(CanvasTabKey.MetricPage.COMPLEXITY)),
+            )
             assertTrue(descendants(canvas).none { it is SemanticComplexityChart })
             assertTrue(descendants(canvas).filterIsInstance<JLabel>().any { it.text == "No functions in the changed files." })
         } finally {
@@ -364,7 +366,7 @@ class SemanticChangesViewTest {
     }
 
     @Test
-    fun testTrendModeStatesMetricSwitchingAndAnalyzeSubmission() {
+    fun testTrendPageStatesMetricSwitchingAndAnalyzeSubmission() {
         val requested = mutableListOf<String>()
         val openedCommits = mutableListOf<MetricTrendPoint>()
         lateinit var canvas: NoteCanvas
@@ -379,8 +381,14 @@ class SemanticChangesViewTest {
             )
         canvas = NoteCanvas({}, {}, extension = cards).apply { setSize(1200, 800) }
         try {
-            canvas.showNotes(cards, DiffCanvasContent(semantic = SemanticResult.Counting, defaultTrendRange = "main..topic"))
-            selectView(descendants(canvas), "semantic-mode", "TREND")
+            canvas.showNotes(
+                cards,
+                DiffCanvasContent(
+                    semantic = SemanticResult.Counting,
+                    metricPages = setOf(CanvasTabKey.MetricPage.TREND),
+                    defaultTrendRange = "main..topic",
+                ),
+            )
 
             assertEquals(
                 "Calculating… / Idle should be reachable even while semantic diff counts",
@@ -404,6 +412,7 @@ class SemanticChangesViewTest {
                 cards,
                 DiffCanvasContent(
                     semantic = SemanticResult.Counting,
+                    metricPages = setOf(CanvasTabKey.MetricPage.TREND),
                     metricTrend = MetricTrendResult.Loading("HEAD~5..HEAD", 2, 5),
                 ),
             )
@@ -416,6 +425,7 @@ class SemanticChangesViewTest {
                 cards,
                 DiffCanvasContent(
                     semantic = SemanticResult.Counting,
+                    metricPages = setOf(CanvasTabKey.MetricPage.TREND),
                     metricTrend = MetricTrendResult.Failed("HEAD~5..HEAD", "bad revision"),
                 ),
             )
@@ -464,6 +474,7 @@ class SemanticChangesViewTest {
                 cards,
                 DiffCanvasContent(
                     semantic = SemanticResult.Ready(changes),
+                    metricPages = setOf(CanvasTabKey.MetricPage.TREND),
                     metricTrend = MetricTrendResult.Ready(trend),
                 ),
             )

@@ -123,7 +123,12 @@ class NoteCanvasTest : BasePlatformTestCase() {
         try {
             canvas.showNotes(
                 cards,
-                DiffCanvasContent(wordPages = mapOf(CanvasTabKey.WordChanges to model.page(DiffWordView.CHANGES)), wordFiles = files, semantic = SemanticResult.Counting),
+                DiffCanvasContent(
+                    wordPages = mapOf(CanvasTabKey.WordChanges to model.page(DiffWordView.CHANGES)),
+                    wordFiles = files,
+                    semantic = SemanticResult.Counting,
+                    metricPages = setOf(CanvasTabKey.MetricPage.METRICS),
+                ),
                 CanvasState(notes = listOf(note)),
             )
             canvas.focusWords(CanvasTabKey.WordChanges)
@@ -161,7 +166,12 @@ class NoteCanvasTest : BasePlatformTestCase() {
             model.setWordCount(files, model.scope, scoped)
             canvas.showNotes(
                 cards,
-                DiffCanvasContent(wordPages = mapOf(CanvasTabKey.WordChanges to model.page(DiffWordView.CHANGES)), wordFiles = files, semantic = SemanticResult.Counting),
+                DiffCanvasContent(
+                    wordPages = mapOf(CanvasTabKey.WordChanges to model.page(DiffWordView.CHANGES)),
+                    wordFiles = files,
+                    semantic = SemanticResult.Counting,
+                    metricPages = setOf(CanvasTabKey.MetricPage.METRICS),
+                ),
                 CanvasState(notes = listOf(note)),
             )
             assertEquals(scoped, descendants(canvas).filterIsInstance<WordChangeChart>().single().changes)
@@ -191,7 +201,12 @@ class NoteCanvasTest : BasePlatformTestCase() {
         try {
             canvas.showNotes(
                 cards,
-                DiffCanvasContent(wordPages = mapOf(CanvasTabKey.WordChanges to model.page(DiffWordView.CHANGES)), wordFiles = files, semantic = SemanticResult.Counting),
+                DiffCanvasContent(
+                    wordPages = mapOf(CanvasTabKey.WordChanges to model.page(DiffWordView.CHANGES)),
+                    wordFiles = files,
+                    semantic = SemanticResult.Counting,
+                    metricPages = setOf(CanvasTabKey.MetricPage.METRICS),
+                ),
                 CanvasState(summaries = SummariesCard(summaries, false, true)),
             )
             canvas.focusSummaries()

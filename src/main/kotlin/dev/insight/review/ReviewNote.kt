@@ -64,7 +64,16 @@ internal sealed interface CanvasTabKey {
 
     data object WordConstructs : DiffWordPage
 
-    data object Semantic : CanvasTabKey
+    data object Metrics : CanvasTabKey
+
+    enum class MetricPage(
+        val label: String,
+        val title: String = "Metrics · $label",
+    ) : CanvasTabKey {
+        METRICS("Metrics", "Metrics · Overview"),
+        COMPLEXITY("Complexity"),
+        TREND("Trend"),
+    }
 
     data object Moves : CanvasTabKey
 

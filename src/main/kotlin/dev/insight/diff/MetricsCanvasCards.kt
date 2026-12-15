@@ -21,7 +21,6 @@ import dev.insight.review.WordScope
 import dev.insight.review.ui.PillButton
 import dev.insight.review.ui.PillComboBox
 import dev.insight.review.ui.pillToolbarRow
-import dev.insight.review.ui.viewSelector
 import dev.insight.ui.labelListCellRenderer
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
@@ -44,7 +43,7 @@ internal data class MetricsCanvasActions(
     val openDirectoryDiff: ((List<ReviewFile>) -> Unit)? = null,
     val openOnWall: (List<ReviewFile>) -> Unit = {},
     val removeWords: (CanvasTabKey.DiffWordPage) -> Unit = {},
-    val removeSemantic: () -> Unit = {},
+    val removeMetricPage: (CanvasTabKey.MetricPage) -> Unit = {},
     val removeMoves: () -> Unit = {},
     val chooseWordScope: (WordScope) -> Unit = {},
     val loadMetricTrend: (String) -> Unit = {},
@@ -69,8 +68,7 @@ internal class MetricsCanvasCards(
     private var wordChart: WordChangeChart? = null
     private var diffOverviewChart: DiffOverviewChart? = null
 
-    /** The selected view and plotted metric of the semantic changes card, kept across rebuilds. */
-    private var semanticMode = SemanticMode.METRICS
+    /** The plotted complexity metric, kept across rebuilds. */
     private var semanticMetric = Metric.CYCLOMATIC
     private var semanticChart: SemanticComplexityChart? = null
     private var trendMetric = Metric.CYCLOMATIC
@@ -251,9 +249,12 @@ internal class MetricsCanvasCards(
 
     /**
      * Semantic metrics counted from both sides of the changed files, as a delta table, a scatter of function complexity,
-     * or a commit-range trend chart. The mode and the plotted metrics survive rebuilds.
+     * or a commit-range trend chart. The plotted metrics survive rebuilds.
      */
-    fun semanticCard(result: SemanticResult): JPanel {
+    fun semanticCard(
+        page: CanvasTabKey.MetricPage,
+        result: SemanticResult,
+    ): JPanel {
         val width = scaled(WORDS_WIDTH)
         val changes = (result as? SemanticResult.Ready)?.changes
         val skipped = changes?.files?.filter { it.skipped != null }.orEmpty()
@@ -263,37 +264,7 @@ internal class MetricsCanvasCards(
                 isOpaque = false
                 border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(JBColor.border()), JBUI.Borders.empty(8, 12, 8, 8))
                 add(
-                    JPanel(FlowLayout(FlowLayout.LEFT, scaled(4), 0)).apply {
-                        isOpaque = false
-                        add(
-                            viewSelector(
-                                "semantic-mode",
-                                SemanticMode.entries,
-                                semanticMode,
-                                scaled(4),
-                                scaledFont(JBFont.small()),
-                                SemanticMode::label,
-                                { mode ->
-                                    when (mode) {
-                                        SemanticMode.METRICS ->
-                                            "Totals of each metric before and after the change; click a row " +
-                                                "to open the diffs of its files"
-                                        SemanticMode.COMPLEXITY ->
-                                            "Each function's value before and after the change; click a point to open its diff"
-                                        SemanticMode.TREND ->
-                                            "Plot how a metric changes across a Git commit range"
-                                    }
-                                },
-                            ) {
-                                semanticMode = it
-                                actions.refresh(CanvasTabKey.Semantic)
-                            },
-                        )
-                    },
-                    BorderLayout.EAST,
-                )
-                add(
-                    if (semanticMode == SemanticMode.TREND) {
+                    if (page == CanvasTabKey.MetricPage.TREND) {
                         JLabel(if (trendSkippedCount == 0) "" else "${files(trendSkippedCount)} skipped").apply {
                             font = scaledFont(JBFont.small())
                             foreground = UIUtil.getContextHelpForeground()
@@ -328,7 +299,7 @@ internal class MetricsCanvasCards(
                 add(
                     JPanel(FlowLayout(FlowLayout.LEFT, scaled(4), 0)).apply {
                         isOpaque = false
-                        if (changes != null && semanticMode == SemanticMode.COMPLEXITY) {
+                        if (changes != null && page == CanvasTabKey.MetricPage.COMPLEXITY) {
                             add(
                                 PillComboBox(COMPLEXITY_METRICS, name = "semantic-metric", prefix = "Metric").apply {
                                     font = scaledFont(JBFont.small())
@@ -338,12 +309,12 @@ internal class MetricsCanvasCards(
                                     addActionListener {
                                         (selectedItem as? Metric)?.takeIf { it != semanticMetric }?.let {
                                             semanticMetric = it
-                                            actions.refresh(CanvasTabKey.Semantic)
+                                            actions.refresh(page)
                                         }
                                     }
                                 },
                             )
-                        } else if (semanticMode == SemanticMode.TREND) {
+                        } else if (page == CanvasTabKey.MetricPage.TREND) {
                             add(
                                 PillComboBox(Metric.entries, name = "trend-metric", prefix = "Metric").apply {
                                     font = scaledFont(JBFont.small())
@@ -353,7 +324,7 @@ internal class MetricsCanvasCards(
                                     addActionListener {
                                         (selectedItem as? Metric)?.takeIf { it != trendMetric }?.let {
                                             trendMetric = it
-                                            actions.refresh(CanvasTabKey.Semantic)
+                                            actions.refresh(page)
                                         }
                                     }
                                 },
@@ -361,8 +332,8 @@ internal class MetricsCanvasCards(
                         }
                         add(
                             InplaceButton(
-                                IconButton("Remove semantic changes", AllIcons.Actions.Close, AllIcons.Actions.CloseHovered),
-                            ) { actions.removeSemantic() }
+                                IconButton("Close ${page.label} page", AllIcons.Actions.Close, AllIcons.Actions.CloseHovered),
+                            ) { actions.removeMetricPage(page) }
                                 .apply { cursor = Cursor.getDefaultCursor() },
                         )
                     },
@@ -374,7 +345,7 @@ internal class MetricsCanvasCards(
             JPanel(BorderLayout()).apply {
                 isOpaque = false
                 border = JBUI.Borders.empty(10, PADDING, 12, PADDING)
-                if (semanticMode == SemanticMode.TREND) {
+                if (page == CanvasTabKey.MetricPage.TREND) {
                     val activeRange = trendRangeDraft ?: defaultTrendRange
                     val presets = listOf(activeRange, defaultTrendRange, "HEAD~10..HEAD", "HEAD~20..HEAD", "HEAD~50..HEAD").distinct()
                     val rangeBox =
@@ -445,8 +416,8 @@ internal class MetricsCanvasCards(
                                     foreground = JBColor.RED
                                 }
                             is SemanticResult.Ready ->
-                                when (semanticMode) {
-                                    SemanticMode.METRICS ->
+                                when (page) {
+                                    CanvasTabKey.MetricPage.METRICS ->
                                         SemanticMetricsTable(
                                             result.changes,
                                             chartWidth,
@@ -459,7 +430,7 @@ internal class MetricsCanvasCards(
                                                 scrollBody(table, chartWidth, scaled(WORDS_HEIGHT))
                                             }
                                         }
-                                    SemanticMode.COMPLEXITY ->
+                                    CanvasTabKey.MetricPage.COMPLEXITY ->
                                         (
                                             semanticChart?.takeIf { it.changes === result.changes && it.metric == semanticMetric }
                                                 ?: SemanticComplexityChart(
@@ -471,7 +442,7 @@ internal class MetricsCanvasCards(
                                                     open = ::openDeclarationDiff,
                                                 ).also { semanticChart = it }
                                         ).let { if (it.hasFunctions()) it else note("No functions in the changed files.") }
-                                    SemanticMode.TREND -> error("Handled above")
+                                    CanvasTabKey.MetricPage.TREND -> error("Handled above")
                                 }
                         },
                         BorderLayout.CENTER,

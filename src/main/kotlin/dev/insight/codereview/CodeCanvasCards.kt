@@ -57,7 +57,7 @@ internal data class CodeWallLinks(
 
 /** Optional metrics card actions supplied by [CodeReviewWorkspace]. */
 internal data class CodeMetricCardActions(
-    val removeSemantic: () -> Unit = {},
+    val removeMetricPage: (CanvasTabKey.MetricPage) -> Unit = {},
     val loadMetricTrend: (String) -> Unit = {},
     val openTrendCommit: ((MetricTrendPoint) -> Unit)? = null,
     /** Opens the Context picker for the files and functions the metrics cover; null leaves the card without it. */
@@ -139,6 +139,7 @@ internal class CodeCanvasCards(
     private var toggleReviewed: ((List<String>, Boolean) -> Unit)? = null
     var wall: CodeWallContent? = null
     var semantic: SemanticResult? = null
+    var metricPages: Set<CanvasTabKey.MetricPage> = emptySet()
     var metricTrend: MetricTrendResult = MetricTrendResult.Idle
 
     private val metricsCard =
@@ -147,7 +148,7 @@ internal class CodeCanvasCards(
             actions =
                 project?.let { metricActions.copy(context = codeContextHost(it, reviewDestinations, contextSummaryActions)) }
                     ?: metricActions,
-            refresh = { refresh(CanvasTabKey.Semantic) },
+            refresh = { refresh(it) },
         ).also { Disposer.register(this, it) }
 
     // One view for the review session, so block positions survive canvas rebuilds.
@@ -221,8 +222,8 @@ internal class CodeCanvasCards(
         listOfNotNull(
             wall?.let { CanvasTabKey.Wall to wallCard(it) },
             words?.let { CanvasTabKey.Words to wordsCard(it) },
-            semantic?.let { CanvasTabKey.Semantic to metricsCard.card(it, metricTrend) },
-        ).toMap() + deepTopicsPages.associateWith(::deepTopicsCard)
+        ).toMap() + semantic?.let { result -> metricPages.associateWith { metricsCard.card(it, result, metricTrend) } }.orEmpty() +
+            deepTopicsPages.associateWith(::deepTopicsCard)
 
     override fun trailingCards(snapshots: SnapshotCanvasCards): Map<CanvasTabKey, JPanel> = emptyMap()
 
@@ -233,7 +234,7 @@ internal class CodeCanvasCards(
         when (key) {
             is CanvasTabKey.DeepTopicsPage -> key.takeIf { it in deepTopicsPages }?.let(::deepTopicsCard)
             CanvasTabKey.Words -> words?.let(::wordsCard)
-            CanvasTabKey.Semantic -> semantic?.let { metricsCard.card(it, metricTrend) }
+            is CanvasTabKey.MetricPage -> semantic?.takeIf { key in metricPages }?.let { metricsCard.card(key, it, metricTrend) }
             CanvasTabKey.Wall -> wall?.let(::wallCard)
             else -> null
         }
@@ -241,7 +242,6 @@ internal class CodeCanvasCards(
     override fun title(key: CanvasTabKey): String? =
         when (key) {
             CanvasTabKey.Words -> "Words"
-            CanvasTabKey.Semantic -> "Metrics"
             CanvasTabKey.Wall -> ReviewVocabulary.CODE.wallName
             else -> null
         }
@@ -416,6 +416,7 @@ internal class CodeCanvasCards(
         deepTopicsPages = emptySet()
         wall = null
         semantic = null
+        metricPages = emptySet()
         metricTrend = MetricTrendResult.Idle
         cloud = null
     }

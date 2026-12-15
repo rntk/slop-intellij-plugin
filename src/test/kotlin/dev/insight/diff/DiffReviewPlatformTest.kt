@@ -59,6 +59,7 @@ import dev.insight.review.ui.ReviewHubScreen
 import dev.insight.review.ui.ReviewSidePages
 import dev.insight.review.ui.SourcePreviewViewers
 import dev.insight.review.ui.WorkbenchToolPages
+import dev.insight.review.ui.chooseCategorySubView
 import dev.insight.review.ui.chooseSummarySubView
 import dev.insight.review.ui.chooseView
 import dev.insight.review.ui.chooseWordsSubView
@@ -291,8 +292,13 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             assertTrue(tab.state.isShown(CanvasTabKey.WordChanges))
             assertEquals(CanvasTabKey.WordChanges, tab.canvas.selectedKey)
             chooseView(tab, "Metrics")
-            assertTrue(tab.state.isShown(CanvasTabKey.Semantic))
-            assertEquals(dev.insight.review.CanvasTabKey.Semantic, tab.canvas.selectedKey)
+            val metricsCategory = tab.categoryScreen(CanvasTabKey.Metrics)
+            assertTrue(manager.isFileOpen(metricsCategory.file))
+            assertTrue(tab.state.visibleMetricPages.isEmpty())
+            assertEquals(listOf("Metrics", "Complexity", "Trend"), metricsCategory.tileGrid.tiles.map { it.title })
+            chooseCategorySubView(tab, "Metrics", CanvasTabKey.Metrics, "Metrics")
+            assertTrue(tab.state.isShown(CanvasTabKey.MetricPage.METRICS))
+            assertEquals(CanvasTabKey.MetricPage.METRICS, tab.canvas.selectedKey)
             chooseSummarySubView(tab, "Split")
             assertTrue(tab.state.isShown(CanvasTabKey.SummarySplit))
             assertEquals(dev.insight.review.CanvasTabKey.SummarySplit, tab.canvas.selectedKey)

@@ -55,15 +55,15 @@ class CodeReviewState(
 
     override fun resolveSource(range: ReviewSourceRange): ReviewSourceBlock = resolveCodeSource(snapshot, range)
 
-    /** The Metrics card's count; it needs PSI, so the workspace delivers it to the slot. */
+    /** The shared count for the Metrics pages; it needs PSI, so the workspace delivers it to the slot. */
     internal val semantic = SemanticSlot { snapshot.files }
 
     internal override fun show(key: CanvasTabKey) {
-        if (key == CanvasTabKey.Semantic) semantic.retryFailed()
+        if (key is CanvasTabKey.MetricPage) semantic.retryFailed()
         super.show(key)
     }
 
-    /** Commit-range metric trend state for the Trend view of the Metrics card. */
+    /** Commit-range metric trend state for the Trend page. */
     internal var metricTrend: MetricTrendResult = MetricTrendResult.Idle
         private set
 
