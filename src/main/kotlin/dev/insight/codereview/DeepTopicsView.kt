@@ -17,6 +17,7 @@ import dev.insight.agent.projectContextTools
 import dev.insight.context.ContextSummaryActions
 import dev.insight.context.ReviewDestination
 import dev.insight.llm.CompletionFn
+import dev.insight.review.CanvasTabKey
 import dev.insight.review.ReviewCacheSession
 import dev.insight.review.ReviewDiskCache
 import dev.insight.review.ReviewSource
@@ -28,7 +29,6 @@ import dev.insight.review.ReviewedFiles
 import dev.insight.review.SummaryNode
 import dev.insight.review.ui.CameraKeys
 import dev.insight.review.ui.CameraMemory
-import dev.insight.review.ui.DeepTopicsDocumentPanel
 import dev.insight.review.ui.DocumentCameraHost
 import dev.insight.review.ui.ReviewTileStat
 import dev.insight.review.ui.SourceCanvasActions
@@ -100,7 +100,7 @@ internal class DeepTopicsView(
     /** Resolved once before a run; throws, or returns null, when no model is usable, so no symbol is attempted. */
     private val completion: suspend () -> CompletionFn? = { configuredCompletion() },
     private val tools: () -> List<ChatTool> = { project?.let(::projectContextTools).orEmpty() },
-    private val onClose: (() -> Unit)? = null,
+    private val onClose: (CanvasTabKey.DeepTopicsPage) -> Unit = {},
     private val onChanged: () -> Unit = {},
     private val openOnCanvas: ((SummaryNode) -> Unit)? = null,
     private val openOnWall: ((List<ReviewSource>, String) -> Unit)? = null,
@@ -116,7 +116,7 @@ internal class DeepTopicsView(
     /** Marker panel so [dev.insight.review.ui.NoteCanvas] fills the viewport and skips outer card borders. */
     class Card : JPanel(BorderLayout())
 
-    val component = Card()
+    val component: Card get() = presentation(null).component
 
     private val scope = lazy { uiCoroutineScope(project) }
     private val reviewed = ReviewedFiles()
@@ -181,53 +181,73 @@ internal class DeepTopicsView(
             null
         }
 
-    private val topicsCard: TopicsCanvasCard =
-        TopicsCanvasCard(
-            ReviewVocabulary.CODE,
-            reviewed,
-            sourceActions = SourceCanvasActions(showDiffCard = { path -> open(path) }),
-            summaryActions = SummaryCanvasActions(),
-            topicActions =
-                TopicCanvasActions(
-                    generateTopics = ::classifyOrStop,
-                    fillTopicSummaries = ::summarizeOrStop,
-                    topicSummariesRunning = ::isSummarizing,
-                    removeTopics = { onClose?.invoke() ?: clearTopics() },
-                ),
-            canvasActions =
-                TopicsCanvasActions(
-                    openFile = ::open,
-                    openNode = { open(it.path) },
-                    showNode = { open(it.path) },
-                    openLines = { node, _ -> open(node.path) },
-                    toggleReviewed = { node, value ->
-                        reviewed.set(node.files, value)
-                        topicsCard.syncReview()
-                    },
-                    refresh = ::render,
-                ),
-            project = project,
-            labels =
-                TopicsCardLabels(
-                    title = "Deep topics",
-                    tooltip = "Functions, methods, and types grouped by responsibility using PSI",
-                    closeText = if (onClose != null) "Remove deep topics" else "Clear deep topics",
-                    entry = "symbol",
-                    entries = "symbols",
-                    fillSummaries = true,
-                ),
-            stickHeadersToBodyViewport = true,
-        )
+    private val presentations = mutableMapOf<CanvasTabKey.DeepTopicsPage?, Presentation>()
 
-    /** Where the Document view's camera is and the way back, kept across rebuilds of the card. */
-    private val cameraMemory = CameraMemory()
+    private fun presentation(page: CanvasTabKey.DeepTopicsPage?): Presentation =
+        presentations.getOrPut(page) { Presentation(page).also { render(it, content()) } }
 
-    /** Zoom and navigation keys for whichever Document view is shown. */
-    private val cameraKeys = CameraKeys(component)
+    fun component(page: CanvasTabKey.DeepTopicsPage): Card = presentation(page).component
 
-    /** The Document view shown now, if any. */
-    internal var documentPanel: DeepTopicsDocumentPanel? = null
-        private set
+    fun retainPages(pages: Set<CanvasTabKey.DeepTopicsPage>) {
+        val iterator = presentations.iterator()
+        while (iterator.hasNext()) {
+            val (key, presentation) = iterator.next()
+            if (key == null || key in pages) continue
+            iterator.remove()
+            presentation.dispose()
+        }
+        if (pages.isEmpty()) stop()
+    }
+
+    private inner class Presentation(page: CanvasTabKey.DeepTopicsPage?) {
+        val component = Card()
+        val cameraMemory = CameraMemory()
+        val cameraKeys = CameraKeys(component)
+        val topicsCard: TopicsCanvasCard =
+            TopicsCanvasCard(
+                ReviewVocabulary.CODE,
+                reviewed,
+                sourceActions = SourceCanvasActions(showDiffCard = { path -> open(path) }),
+                summaryActions = SummaryCanvasActions(),
+                topicActions =
+                    TopicCanvasActions(
+                        generateTopics = ::classifyOrStop,
+                        fillTopicSummaries = ::summarizeOrStop,
+                        topicSummariesRunning = ::isSummarizing,
+                        removeTopics = { if (page == null) clearTopics() else onClose(page) },
+                    ),
+                canvasActions =
+                    TopicsCanvasActions(
+                        openFile = ::open,
+                        openNode = { open(it.path) },
+                        showNode = { open(it.path) },
+                        openLines = { node, _ -> open(node.path) },
+                        toggleReviewed = { node, value ->
+                            reviewed.set(node.files, value)
+                            presentations.values.forEach { it.topicsCard.syncReview() }
+                        },
+                        refresh = { render(this, content()) },
+                    ),
+                project = project,
+                labels =
+                    TopicsCardLabels(
+                        title = "Deep topics",
+                        tooltip = "Functions, methods, and types grouped by responsibility using PSI",
+                        closeText = if (page == null) "Clear deep topics" else "Close ${page.mode.label}",
+                        entry = "symbol",
+                        entries = "symbols",
+                        fillSummaries = true,
+                    ),
+                stickHeadersToBodyViewport = true,
+                fixedMode = page?.mode,
+            )
+
+        fun dispose() {
+            cameraKeys.dispose()
+            topicsCard.dispose()
+            component.removeAll()
+        }
+    }
 
     fun setLoading(message: String) {
         placeholderMessage = message
@@ -423,7 +443,7 @@ internal class DeepTopicsView(
         topics = restored
         reasons.keys.retainAll(restored.labels.keys)
         reviewed.restore(units + importUnits)
-        cameraMemory.clear()
+        presentations.values.forEach { it.cameraMemory.clear() }
         placeholderMessage = null
         card = null
         render()
@@ -476,9 +496,14 @@ internal class DeepTopicsView(
 
     private fun render() {
         val content = content()
-        topicsCard.update(content)
+        presentations.values.forEach { render(it, content) }
+    }
+
+    private fun render(presentation: Presentation, content: TopicsCard?) {
+        val component = presentation.component
+        val cameraKeys = presentation.cameraKeys
+        presentation.topicsCard.update(content)
         component.removeAll()
-        documentPanel = null
         cameraKeys.target = null
         if (content == null) {
             val text = placeholderMessage ?: "Deep topics appear once symbols are loaded."
@@ -492,14 +517,13 @@ internal class DeepTopicsView(
             val running = classifyJob?.isActive == true
             val shownStatus = deepTopicsStatusLine(scopeLabel, isExtracting(), status)
             component.add(
-                topicsCard.card(
+                presentation.topicsCard.card(
                     content,
                     generationRunning = running,
                     status = shownStatus,
                     entryMenu = entryMenu(content),
                     camera =
-                        DocumentCameraHost(cameraMemory, ownsKeys = true) { panel ->
-                            documentPanel = panel as? DeepTopicsDocumentPanel
+                        DocumentCameraHost(presentation.cameraMemory, ownsKeys = true) { panel ->
                             cameraKeys.target = panel
                         },
                 ),
@@ -879,7 +903,7 @@ internal class DeepTopicsView(
         stopClassification()
         stopSummaries()
         if (scope.isInitialized()) scope.value.cancel()
-        cameraKeys.dispose()
-        topicsCard.dispose()
+        presentations.values.forEach { it.dispose() }
+        presentations.clear()
     }
 }

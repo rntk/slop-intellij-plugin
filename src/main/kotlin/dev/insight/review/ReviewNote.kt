@@ -31,6 +31,15 @@ internal sealed interface CanvasTabKey {
 
     data object DeepTopics : CanvasTabKey
 
+    enum class DeepTopicsPage(
+        val mode: TopicPage,
+    ) : CanvasTabKey {
+        HIERARCHY(TopicPage.HIERARCHY),
+        TREE(TopicPage.TREE),
+        RADAR(TopicPage.RADAR),
+        DOCUMENT(TopicPage.DOCUMENT),
+    }
+
     data object Grouping : CanvasTabKey
 
     enum class GroupingPage(

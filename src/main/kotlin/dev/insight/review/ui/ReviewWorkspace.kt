@@ -222,6 +222,7 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
         when (key) {
             is CanvasTabKey.SummaryPage -> openSummaryPage(key)
             is CanvasTabKey.TopicPage -> openTopics(key)
+            is CanvasTabKey.DeepTopicsPage -> openDeepTopics(key)
             is CanvasTabKey.GroupingPage -> openGrouping(key)
             CanvasTabKey.Atoms -> openAtoms()
             is CanvasTabKey.ChartPage -> openCharts(key)
@@ -356,6 +357,22 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
                                 CanvasTabKey.TopicPage.DOCUMENT -> "Read files in topic order alongside their summaries"
                             }
                         ReviewViewOption(page, page.label, hint)
+                    },
+            ),
+            ReviewViewCategory(
+                key = CanvasTabKey.DeepTopics,
+                title = "Deep topics",
+                hint = "Explore functions, methods, and types grouped by topic",
+                subViews =
+                    CanvasTabKey.DeepTopicsPage.entries.map { page ->
+                        val hint =
+                            when (page) {
+                                CanvasTabKey.DeepTopicsPage.HIERARCHY -> "Read topics from broad to specific with each symbol’s summary"
+                                CanvasTabKey.DeepTopicsPage.TREE -> "Expand topics and subtopics to explore their symbols"
+                                CanvasTabKey.DeepTopicsPage.RADAR -> "Compare how many source lines each topic contains"
+                                CanvasTabKey.DeepTopicsPage.DOCUMENT -> "Read source files with annotations beside their declarations"
+                            }
+                        ReviewViewOption(page, page.mode.label, hint)
                     },
             ),
             ReviewViewCategory(
@@ -935,6 +952,12 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
         state.show(key)
         renderCanvas()
         showCanvas { canvas.focusTopics(key) }
+    }
+
+    fun openDeepTopics(key: CanvasTabKey.DeepTopicsPage = CanvasTabKey.DeepTopicsPage.HIERARCHY) {
+        state.show(key)
+        renderCanvas()
+        showCanvas { canvas.focusDeepTopics(key) }
     }
 
     private fun openGrouping(key: CanvasTabKey.GroupingPage) {

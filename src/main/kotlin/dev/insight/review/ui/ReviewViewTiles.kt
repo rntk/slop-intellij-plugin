@@ -46,6 +46,7 @@ internal fun viewTileId(key: CanvasTabKey): String =
         CanvasTabKey.Topics -> "view-topics"
         is CanvasTabKey.TopicPage -> "view-topics-${key.name.lowercase(Locale.ROOT)}"
         CanvasTabKey.DeepTopics -> "view-deep-topics"
+        is CanvasTabKey.DeepTopicsPage -> "view-deep-topics-${key.name.lowercase(Locale.ROOT)}"
         CanvasTabKey.Grouping -> "view-grouping"
         is CanvasTabKey.GroupingPage -> "view-grouping-${key.name.lowercase(Locale.ROOT)}"
         CanvasTabKey.Atoms -> "view-atoms"

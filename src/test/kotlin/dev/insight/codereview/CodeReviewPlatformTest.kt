@@ -5,6 +5,7 @@ import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.FileEditorManagerTestCase
 import com.intellij.testFramework.PlatformTestUtil
+import com.intellij.ui.InplaceButton
 import com.intellij.ui.components.JBTextField
 import com.intellij.ui.treeStructure.Tree
 import dev.insight.agent.ChatRole
@@ -21,11 +22,16 @@ import dev.insight.review.SummaryKind
 import dev.insight.review.WordScope
 import dev.insight.review.summarize
 import dev.insight.review.ui.CanvasState
+import dev.insight.review.ui.ChangeSummaryTreePanel
+import dev.insight.review.ui.ChangeTopicHierarchyPanel
+import dev.insight.review.ui.DeepTopicsDocumentPanel
 import dev.insight.review.ui.LineChartPanel
+import dev.insight.review.ui.RadarChartPanel
 import dev.insight.review.ui.chooseSummarySubView
 import dev.insight.review.ui.chooseView
 import dev.insight.review.ui.tileStats
 import dev.insight.review.ui.viewLabels
+import dev.insight.review.ui.viewTileId
 import dev.insight.review.ui.viewsEnabled
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -188,7 +194,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             assertSame(review, panel.scopedReview(snapshot))
             assertEquals(files, review.state.snapshot.files)
             review.openDeepTopics()
-            assertTrue(manager.openFiles.any { it is ReviewCanvasFile && it.name.endsWith("Deep topics") })
+            assertTrue(manager.openFiles.any { it is ReviewCanvasFile && it.name.endsWith("Deep topics · Hierarchy") })
             review.openErrorHandling()
             assertTrue(manager.openFiles.any { it is ReviewCanvasFile && it.name.endsWith("Constructs") })
             review.openAtoms()
@@ -959,6 +965,50 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
                     .filterIsInstance<javax.swing.JLabel>()
                     .any { it.name == "summary-version-status" && it.text == "3 of 3 summaries rewritten" },
             )
+        } finally {
+            Disposer.dispose(tab)
+        }
+    }
+
+    fun testDeepTopicsTileOpensIndependentEditorTabsWithoutASelector() {
+        val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
+        val manager = FileEditorManager.getInstance(project)
+        try {
+            tab.update(codeSnapshot(codeFile("a.kt", "fun a() = 1\n")))
+            chooseView(tab, "Deep topics")
+            val category = tab.categoryScreen(CanvasTabKey.DeepTopics)
+            assertTrue(manager.isFileOpen(category.file))
+            assertTrue(tab.state.visibleDeepTopicsPages.isEmpty())
+            assertEquals(listOf("Hierarchy", "Tree", "Radar", "Document"), category.tileGrid.tiles.map { it.title })
+
+            val presentations =
+                mapOf(
+                    CanvasTabKey.DeepTopicsPage.HIERARCHY to ChangeTopicHierarchyPanel::class.java,
+                    CanvasTabKey.DeepTopicsPage.TREE to ChangeSummaryTreePanel::class.java,
+                    CanvasTabKey.DeepTopicsPage.RADAR to RadarChartPanel::class.java,
+                    CanvasTabKey.DeepTopicsPage.DOCUMENT to DeepTopicsDocumentPanel::class.java,
+                )
+            for ((page, presentation) in presentations) {
+                category.tileGrid.click(viewTileId(page))
+                val file = manager.openFiles.single { it.name == "Code Review: Deep topics · ${page.mode.label}" }
+                val editor = manager.getEditors(file).single()
+                PlatformTestUtil.waitWithEventsDispatching("The Deep topics subview should render", {
+                    descendants(editor.component).any(presentation::isInstance)
+                }, 10)
+                assertTrue(descendants(editor.component).none { it.name == "topics-mode" })
+                assertEquals(page, tab.canvas.selectedKey)
+                assertEquals(viewTileId(page), category.tileGrid.selectedId)
+            }
+            assertEquals(presentations.keys, tab.state.visibleDeepTopicsPages)
+
+            val document = CanvasTabKey.DeepTopicsPage.DOCUMENT
+            descendants(tab.canvas.editorPage(document))
+                .filterIsInstance<InplaceButton>()
+                .single { it.toolTipText == "Close Document" }
+                .doClick()
+            assertEquals(presentations.keys - document, tab.state.visibleDeepTopicsPages)
+            assertFalse(manager.openFiles.any { it.name == "Code Review: Deep topics · Document" })
+            assertTrue(manager.isFileOpen(category.file))
         } finally {
             Disposer.dispose(tab)
         }

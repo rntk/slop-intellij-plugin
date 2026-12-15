@@ -100,6 +100,8 @@ abstract class ReviewState<S : ReviewSource> internal constructor(
 
     internal val visibleTopicPages: Set<CanvasTabKey.TopicPage> get() = visiblePagesOf(CanvasTabKey.TopicPage::class.java)
 
+    internal val visibleDeepTopicsPages: Set<CanvasTabKey.DeepTopicsPage> get() = visiblePagesOf(CanvasTabKey.DeepTopicsPage::class.java)
+
     internal val visibleGroupingPages: Set<CanvasTabKey.GroupingPage> get() = visiblePagesOf(CanvasTabKey.GroupingPage::class.java)
 
     internal val visibleChartPages: Set<CanvasTabKey.ChartPage> get() = visiblePagesOf(CanvasTabKey.ChartPage::class.java)

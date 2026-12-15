@@ -88,7 +88,7 @@ internal class CodeCanvasCards(
     private val metricActions: CodeMetricCardActions = CodeMetricCardActions(),
 ) : CanvasExtension {
     private var wallLinks: CodeWallLinks? = null
-    private var removeDeepTopics: () -> Unit = {}
+    private var removeDeepTopics: (CanvasTabKey.DeepTopicsPage) -> Unit = {}
     private var onDeepTopicsChanged: () -> Unit = {}
     private var deepTopicsCompletion: (suspend () -> CompletionFn?)? = null
     private var openDeepTopicsNode: ((SummaryNode) -> Unit)? = null
@@ -105,7 +105,7 @@ internal class CodeCanvasCards(
         reviewDestinations: () -> Map<ReviewDestination, () -> Unit>,
         contextSummaryActions: ContextSummaryActions?,
         wallLinks: CodeWallLinks,
-        removeDeepTopics: () -> Unit = {},
+        removeDeepTopics: (CanvasTabKey.DeepTopicsPage) -> Unit = {},
         onDeepTopicsChanged: () -> Unit = {},
         deepTopicsCompletion: (suspend () -> CompletionFn?)? = null,
         openDeepTopicsNode: ((SummaryNode) -> Unit)? = null,
@@ -132,12 +132,8 @@ internal class CodeCanvasCards(
 
     var words: CodeWordsPage? = null
 
-    /** The files of the Deep topics page; null removes the page, which also stops the view's extraction and classification. */
-    var deepTopicsFiles: List<CodeFile>? = null
-        set(value) {
-            field = value
-            if (value == null && deepTopicsView.isInitialized()) deepTopicsView.value.stop()
-        }
+    var deepTopicsFiles: List<CodeFile> = emptyList()
+    var deepTopicsPages: Set<CanvasTabKey.DeepTopicsPage> = emptySet()
     private var refresh: (CanvasTabKey) -> Unit = {}
     private var reviewed: ReviewedFiles? = null
     private var toggleReviewed: ((List<String>, Boolean) -> Unit)? = null
@@ -178,7 +174,7 @@ internal class CodeCanvasCards(
                 // Relative paths resolve within the review's snapshot.
                 openAt = { path, _, line -> openWallFile(path, line) },
                 completion = { deepTopicsCompletion?.invoke() ?: configuredCompletion() },
-                onClose = { removeDeepTopics() },
+                onClose = { removeDeepTopics(it) },
                 onChanged = { onDeepTopicsChanged() },
                 openOnCanvas = openDeepTopicsNode,
                 openOnWall = wallLinks?.openOnWall?.let { opener -> { files, title -> opener(files.filterIsInstance<CodeFile>(), title) } },
@@ -218,15 +214,15 @@ internal class CodeCanvasCards(
 
     override fun update() {
         if (cloud?.words !== words?.count?.words) cloud = null
+        if (deepTopicsView.isInitialized()) deepTopicsView.value.retainPages(deepTopicsPages)
     }
 
     override fun leadingCards(): Map<CanvasTabKey, JPanel> =
         listOfNotNull(
             wall?.let { CanvasTabKey.Wall to wallCard(it) },
-            deepTopicsFiles?.let { CanvasTabKey.DeepTopics to deepTopicsCard(it) },
             words?.let { CanvasTabKey.Words to wordsCard(it) },
             semantic?.let { CanvasTabKey.Semantic to metricsCard.card(it, metricTrend) },
-        ).toMap()
+        ).toMap() + deepTopicsPages.associateWith(::deepTopicsCard)
 
     override fun trailingCards(snapshots: SnapshotCanvasCards): Map<CanvasTabKey, JPanel> = emptyMap()
 
@@ -235,7 +231,7 @@ internal class CodeCanvasCards(
         snapshots: SnapshotCanvasCards,
     ): JPanel? =
         when (key) {
-            CanvasTabKey.DeepTopics -> deepTopicsFiles?.let(::deepTopicsCard)
+            is CanvasTabKey.DeepTopicsPage -> key.takeIf { it in deepTopicsPages }?.let(::deepTopicsCard)
             CanvasTabKey.Words -> words?.let(::wordsCard)
             CanvasTabKey.Semantic -> semantic?.let { metricsCard.card(it, metricTrend) }
             CanvasTabKey.Wall -> wall?.let(::wallCard)
@@ -244,7 +240,6 @@ internal class CodeCanvasCards(
 
     override fun title(key: CanvasTabKey): String? =
         when (key) {
-            CanvasTabKey.DeepTopics -> "Deep topics"
             CanvasTabKey.Words -> "Words"
             CanvasTabKey.Semantic -> "Metrics"
             CanvasTabKey.Wall -> ReviewVocabulary.CODE.wallName
@@ -253,7 +248,8 @@ internal class CodeCanvasCards(
 
     internal fun deepTopicsStats(): List<ReviewTileStat> = if (deepTopicsView.isInitialized()) deepTopicsView.value.stats() else emptyList()
 
-    private fun deepTopicsCard(files: List<CodeFile>): JPanel = deepTopicsView.value.also { it.updateFiles(files) }.component
+    private fun deepTopicsCard(page: CanvasTabKey.DeepTopicsPage): JPanel =
+        deepTopicsView.value.also { it.updateFiles(deepTopicsFiles) }.component(page)
 
     override fun summaryDiffView(
         card: SummariesCard,
@@ -416,7 +412,8 @@ internal class CodeCanvasCards(
 
     override fun dispose() {
         words = null
-        deepTopicsFiles = null
+        deepTopicsFiles = emptyList()
+        deepTopicsPages = emptySet()
         wall = null
         semantic = null
         metricTrend = MetricTrendResult.Idle

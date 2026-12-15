@@ -200,8 +200,8 @@ internal class CodeReviewWorkspace(
             reviewDestinations = { reviewDestinations() },
             contextSummaryActions = contextSummaryActions,
             wallLinks = CodeWallLinks(scope, { state.snapshot.files }, { state.summaries.tree }, ::openCodeWall),
-            removeDeepTopics = {
-                state.hide(CanvasTabKey.DeepTopics)
+            removeDeepTopics = { key ->
+                state.hide(key)
                 renderCanvas()
             },
             onDeepTopicsChanged = ::scheduleTileRefresh,
@@ -408,7 +408,6 @@ internal class CodeReviewWorkspace(
 
     override fun openView(key: CanvasTabKey) {
         when (key) {
-            CanvasTabKey.DeepTopics -> openDeepTopics()
             CanvasTabKey.Words -> openWords()
             CanvasTabKey.Semantic -> openSemantic()
             CanvasTabKey.Wall -> openCodeWall(state.snapshot.files, ALL_FILES)
@@ -738,13 +737,6 @@ internal class CodeReviewWorkspace(
                 )
             }
         }
-
-    /** Shows the Deep topics page on the canvas and focuses it. */
-    fun openDeepTopics() {
-        state.show(CanvasTabKey.DeepTopics)
-        renderCanvas()
-        showCanvas { canvas.focusDeepTopics() }
-    }
 
     /** Counted from the snapshot by code, so the cloud needs no chat turn. */
     fun openWords() {
@@ -1128,7 +1120,8 @@ internal class CodeReviewWorkspace(
         codeCards.words =
             if (state.isShown(CanvasTabKey.Words)) CodeWordsPage(wordsModel.count, wordsModel.scope, wordsModel.scopes, wordView) else null
         codeCards.wall = state.wallScope?.let { CodeWallContent(it, state.wallFiles, snapshot.files) }
-        codeCards.deepTopicsFiles = if (state.isShown(CanvasTabKey.DeepTopics)) state.snapshot.files else null
+        codeCards.deepTopicsPages = state.visibleDeepTopicsPages
+        codeCards.deepTopicsFiles = state.snapshot.files
         codeCards.semantic = if (state.isShown(CanvasTabKey.Semantic)) state.semantic.result else null
         codeCards.metricTrend = state.metricTrend
         canvas.showNotes(

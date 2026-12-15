@@ -249,8 +249,8 @@ internal class DiffReviewWorkspace(
             wallLinks = DiffWallLinks(scope, { state.snapshot.files }, { state.summaries.tree }),
             deepTopicsActions =
                 DiffDeepTopicsActions(
-                    remove = {
-                        state.hide(CanvasTabKey.DeepTopics)
+                    remove = { key ->
+                        state.hide(key)
                         renderCanvas()
                     },
                     onChanged = ::scheduleTileRefresh,
@@ -496,7 +496,6 @@ internal class DiffReviewWorkspace(
 
     override fun openView(key: CanvasTabKey) {
         when (key) {
-            CanvasTabKey.DeepTopics -> openDeepTopics()
             is CanvasTabKey.DiffWordPage -> openWords(key)
             CanvasTabKey.Semantic -> openSemantic()
             CanvasTabKey.Moves -> openMoves()
@@ -893,12 +892,6 @@ internal class DiffReviewWorkspace(
         state.show(CanvasTabKey.Moves)
         renderCanvas()
         showCanvas { canvas.focusMoves() }
-    }
-
-    fun openDeepTopics() {
-        state.show(CanvasTabKey.DeepTopics)
-        renderCanvas()
-        showCanvas { canvas.focusDeepTopics() }
     }
 
     override fun createAtomsMode(): AtomsMode<ReviewFile> =
@@ -1449,7 +1442,8 @@ internal class DiffReviewWorkspace(
                 moves = if (state.isShown(CanvasTabKey.Moves)) state.moves else null,
                 wall = state.wallScope?.let { DiffsWallContent(it, state.wallFiles, snapshot.files) },
                 walkthrough = walkthroughContent(),
-                deepTopics = if (state.isShown(CanvasTabKey.DeepTopics)) state.deepTopicsEvidence else null,
+                deepTopics = if (state.visibleDeepTopicsPages.isNotEmpty()) state.deepTopicsEvidence else null,
+                deepTopicsPages = state.visibleDeepTopicsPages,
             )
         canvas.showNotes(
             CanvasState(

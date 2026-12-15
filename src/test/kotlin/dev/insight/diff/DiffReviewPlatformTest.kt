@@ -1950,7 +1950,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
         }
     }
 
-    fun `test diff review builds deep topics files and opens deep topics view`() {
+    fun `test diff review builds deep topics files and opens deep topics subviews`() {
         val modified = ReviewFile("src/Mod.kt", "/p/src/Mod.kt", null, "modified", "-a\n+b\n", "1", "fun old() {}", "fun updated() {}")
         val deleted = ReviewFile("src/Del.kt", "/p/src/Del.kt", null, "deleted", "-gone\n", "2", "fun gone() {}", null)
         val noSource = ReviewFile("src/Empty.kt", "/p/src/Empty.kt", null, "modified", "", "3", null, null)
@@ -1972,14 +1972,26 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
         assertFalse(historical.sources.getValue("src/Mod.kt").isCurrentCheckout())
 
         val tab = DiffReviewWorkspace(project, { emptyList() }, {})
+        val manager = FileEditorManager.getInstance(project)
         try {
             tab.update(ReviewSnapshot(listOf(modified, deleted), emptyList()))
             assertTrue(ReviewDestination.DEEP_TOPICS in tab.reviewDestinations())
             assertTrue("Deep topics" in viewLabels(tab))
 
             chooseView(tab, "Deep topics")
-            assertEquals(CanvasTabKey.DeepTopics, tab.canvas.selectedKey)
-            assertTrue(tab.state.isShown(CanvasTabKey.DeepTopics))
+            val category = tab.categoryScreen(CanvasTabKey.DeepTopics)
+            assertTrue(manager.isFileOpen(category.file))
+            assertTrue(tab.state.visibleDeepTopicsPages.isEmpty())
+            val radar = CanvasTabKey.DeepTopicsPage.RADAR
+            category.tileGrid.click(viewTileId(radar))
+            assertEquals(radar, tab.canvas.selectedKey)
+            assertEquals(setOf(radar), tab.state.visibleDeepTopicsPages)
+            val file = manager.openFiles.single { it.name == "Diff Review: Deep topics · Radar" }
+            val editor = manager.getEditors(file).single()
+            PlatformTestUtil.waitWithEventsDispatching("Deep topics should render the selected radar", {
+                descendants(editor.component).any { it is RadarChartPanel }
+            }, 10)
+            assertTrue(descendants(editor.component).none { it.name == "topics-mode" })
             assertEquals("Deep topics", shownView(tab))
         } finally {
             Disposer.dispose(tab)

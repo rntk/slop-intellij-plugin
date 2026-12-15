@@ -518,8 +518,8 @@ internal class NoteCanvas(
         focusCard(CanvasTabKey.Atoms)
     }
 
-    internal fun focusDeepTopics() {
-        focusCard(CanvasTabKey.DeepTopics)
+    internal fun focusDeepTopics(key: CanvasTabKey.DeepTopicsPage) {
+        focusCard(key)
     }
 
     internal fun focusCharts(key: CanvasTabKey.ChartPage = CanvasTabKey.ChartLines) {
@@ -600,6 +600,7 @@ internal class NoteCanvas(
             CanvasTabKey.Topics -> "Topics"
             is CanvasTabKey.TopicPage -> "Topics · ${key.label}"
             CanvasTabKey.DeepTopics -> "Deep topics"
+            is CanvasTabKey.DeepTopicsPage -> "Deep topics · ${key.mode.label}"
             CanvasTabKey.Atoms -> "Atoms"
             CanvasTabKey.Grouping -> "Grouping"
             is CanvasTabKey.GroupingPage -> "Grouping · ${key.mode.label}"
@@ -1053,7 +1054,7 @@ internal class NoteCanvas(
         }
         val card =
             when (key) {
-                CanvasTabKey.DeepTopics,
+                is CanvasTabKey.DeepTopicsPage,
                 CanvasTabKey.Words,
                 is CanvasTabKey.DiffWordPage,
                 CanvasTabKey.Semantic,
@@ -1070,7 +1071,7 @@ internal class NoteCanvas(
                 CanvasTabKey.ErrorHandling -> errorHandling?.let(::errorHandlingCard)
                 CanvasTabKey.ReportViewer -> reportViewer?.let(reportViewerCardBuilder::card)
                 CanvasTabKey.FileView -> fileView?.let(::fileViewCard)
-                CanvasTabKey.Summaries, CanvasTabKey.Charts, CanvasTabKey.Grouping, CanvasTabKey.Heatmap -> null
+                CanvasTabKey.Summaries, CanvasTabKey.Charts, CanvasTabKey.Grouping, CanvasTabKey.DeepTopics, CanvasTabKey.Heatmap -> null
                 CanvasTabKey.SymbolFlow -> snapshotCards.flowCard(changeFlow(notes))
                 is ReviewNoteKey ->
                     notes.firstOrNull { it.key == key }?.let(snapshotCards::noteCard)
